@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
@@ -31,6 +31,7 @@ import { OutlinePlan } from "./outline-plan";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Button } from "@/components/ui/button";
 import { canonicalRotation, rotationAngle } from "@/lib/rotation";
+import type { XrStage } from "@/lib/xr-present";
 import {
   useViewportBridge,
   viewportBridge,
@@ -149,6 +150,8 @@ interface Props {
   minimalReadouts?: boolean;
   /** Cap the backing buffer without changing the CSS layout or picking coordinates. */
   maxPixelRatio?: number;
+  /** Filled with the drawn scene, for a headset session to draw it too (#384). */
+  xrStage?: MutableRefObject<XrStage | null>;
 }
 export function Viewport({
   scene,
@@ -187,6 +190,7 @@ export function Viewport({
   restartFocus,
   minimalReadouts = false,
   maxPixelRatio = 2,
+  xrStage,
 }: Props) {
   useDisplayUnits();
   const host = useRef<HTMLDivElement>(null),
@@ -978,6 +982,8 @@ export function Viewport({
     const cleanupExtras = extras?.({ world, roots, camera, renderer, orbit });
     const observer = new ResizeObserver(resize);
     observer.observe(container);
+    // The canvas can't be resized in VR; catch up with the window on the way out.
+    renderer.xr.addEventListener("sessionend", resize);
     resize();
     const started = performance.now();
     let last = started,
@@ -1031,9 +1037,12 @@ export function Viewport({
       renderer.render(world, camera);
       return renderer.domElement.toDataURL("image/png");
     });
+    if (xrStage) xrStage.current = { renderer, world };
     const render = () => {
       if (disposed) return;
       frame = requestAnimationFrame(render);
+      // The headset's own frames draw the scene while someone is in VR.
+      if (renderer.xr.isPresenting) return;
       if (!isolatedPreview) syncBridge();
       const view = isolatedPreview ? null : viewportBridge.get().view;
       // Lens view overrides are perspective shots. The plan camera stays orthographic.
@@ -1139,6 +1148,7 @@ export function Viewport({
     render();
     return () => {
       disposed = true;
+      if (xrStage) xrStage.current = null;
       live.current = undefined;
       abort.abort();
       worldDisposers.forEach((d) => d());
@@ -1159,6 +1169,7 @@ export function Viewport({
       if (typeof cleanupExtras === "function") cleanupExtras();
       cancelAnimationFrame(frame);
       observer.disconnect();
+      renderer.xr.removeEventListener("sessionend", resize);
       controls?.dispose();
       orbit.dispose();
       clearOverlays();

@@ -121,3 +121,20 @@ it('a cached recovery refusal does not deny a new mount or run a check without a
   expect(onDenied).not.toHaveBeenCalled();expect(fetch).not.toHaveBeenCalled();expect(screen.queryByTestId('admin-failed')).toBeNull();
   fireEvent.click(screen.getByTestId('button-recovery-run'));await screen.findByText('Synthetic empty source');expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+it('ends a person\'s access only after a second confirmation, and says what ended',async()=>{
+  const posts:[string,unknown][]=[];
+  vi.stubGlobal('fetch',vi.fn((url:string,init?:RequestInit)=>{
+    if(init?.method==='POST'){posts.push([url,JSON.parse(String(init.body))]);return Promise.resolve(Response.json({ended:{userId:'fixture-leaver',sessionsEnded:2,appsEnded:1}}));}
+    return Promise.resolve(Response.json({grants:[]}));
+  }));
+  mount(<GrantsView onDenied={vi.fn()}/>);
+  const type=(label:string,value:string)=>fireEvent.change(screen.getByLabelText(label),{target:{value}});
+  type("Person's user id",'fixture-leaver');type('Reason for ending access','Left the company');
+  fireEvent.click(screen.getByRole('button',{name:'End access'}));expect(posts).toEqual([]);
+  // Changing the person asks again.
+  type("Person's user id",'fixture-leaver ');fireEvent.click(screen.getByRole('button',{name:'End access'}));expect(posts).toEqual([]);
+  fireEvent.click(screen.getByRole('button',{name:'Confirm end access'}));
+  expect((await screen.findByTestId('admin-end-access-done')).textContent).toBe('Access ended for fixture-leaver: 2 sign-ins and 1 connected apps.');
+  expect(posts).toEqual([['/api/admin/users/fixture-leaver/end-access',{reason:'Left the company'}]]);
+});

@@ -7,6 +7,7 @@ import { CostLine } from "@/components/ui/cost-line";
 import { disciplineSchema, type Discipline } from "@shared/scene";
 import { FREE_SAMPLES, type FreeSample, type SceneCreation } from "@shared/scene-creation";
 import type { Project } from "@shared/schema";
+import type { CreationCheck } from "@/lib/free-scene-recovery";
 import { cn } from "@/lib/utils";
 
 /** Value of the destination control for a project created with the scene. */
@@ -34,6 +35,23 @@ function useOnline() {
 
 const clock = (at: Date) => at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const row = "min-h-16 sm:min-h-14";
+
+/**
+ * A refusal on a phone could land outside the scrolled sheet, with focus lost
+ * to the dialog with the button that was busy (#543 F10). Its alert speaks
+ * once by itself; bring it into view and give lost focus back to the action.
+ */
+function useRefusal(error: string, busy: boolean) {
+  const alert = useRef<HTMLDivElement>(null), action = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!error || busy) return;
+    const at = document.activeElement;
+    if (!at || at === document.body || at.getAttribute("role") === "dialog") action.current?.focus({ preventScroll: true });
+    alert.current?.scrollIntoView?.({ block: "nearest" });
+  }, [error, busy]);
+  return { alert, action };
+}
+const refusalClass = "scroll-mb-28 scroll-mt-4 border border-destructive p-3 whitespace-pre-wrap break-words";
 
 /**
  * The shared creation sheet body (#353): Start blank or Try a sample, both
@@ -65,6 +83,7 @@ export function CreationPanel(props: {
   const picker = useRef<HTMLSelectElement>(null);
   useEffect(() => { if (changing) picker.current?.focus(); }, [changing]);
   const { destination } = props;
+  const refusal = useRefusal(props.error, props.busy);
   // Palette commands for the sheet's controls (design system: every control
   // is in ⌘K). Palette-only: plain keys are typed into the sheet's fields.
   const latest = useRef(props);
@@ -91,7 +110,8 @@ export function CreationPanel(props: {
     { value: SAMPLE, label: "Try a sample", detail: `${FREE_SAMPLES[SAMPLE].label}: ${FREE_SAMPLES[SAMPLE].summary}.` },
   ];
   return (
-    <form className="py-5 space-y-5 text-sm" aria-label="Create a scene" onSubmit={submit} data-testid="creation-panel">
+    // The scroll margin keeps a focused field clear of the phone's action row.
+    <form className="py-5 space-y-5 text-sm [&_:is(input,select,summary,button)]:scroll-mb-28" aria-label="Create a scene" onSubmit={submit} data-testid="creation-panel">
       <fieldset className="space-y-2">
         <legend className="font-mono text-xs text-muted-foreground mb-2">Start from</legend>
         {startOptions.map(option => (
@@ -191,25 +211,30 @@ export function CreationPanel(props: {
       </details>
 
       {props.error && (
-        <div role="alert" className="border border-destructive p-3 whitespace-pre-wrap break-words">
+        <div ref={refusal.alert} role="alert" className={refusalClass}>
           <span aria-hidden>▲ </span>{props.error}
         </div>
       )}
 
-      <footer className="border-t pt-4 flex flex-col-reverse sm:flex-row gap-3 sm:justify-between sm:items-center">
+      {/* On a phone the action row stays in view while the choices scroll:
+          stuck to the sheet's edge, past its 24 px padding. */}
+      <div data-testid="creation-actions" className="border-t bg-background pt-4 flex flex-col sm:flex-row gap-3 sm:justify-between sm:items-center max-sm:sticky max-sm:-bottom-6 max-sm:z-10 max-sm:gap-2 max-sm:pt-2 max-sm:pb-[max(.75rem,env(safe-area-inset-bottom))] [@media(max-height:499px)]:sticky [@media(max-height:499px)]:-bottom-6 [@media(max-height:499px)]:z-10 [@media(max-height:499px)]:py-2">
         <span className="font-mono text-xs text-muted-foreground" data-testid="creation-cost">One saved scene · 0 credits</span>
-        <span className="flex flex-col-reverse sm:flex-row gap-2">
-          <Button type="button" variant="outline" className="h-11 sm:h-9" onClick={props.onCancel}>
-            Cancel <kbd className="ml-2 text-xs" aria-hidden>Esc</kbd>
+        <span className="flex gap-2">
+          <Button type="button" variant="outline" className="h-12 sm:h-9 touch:min-h-11" onClick={props.onCancel}>
+            Cancel <kbd className="hidden sm:inline ml-2 text-xs" aria-hidden>Esc</kbd>
           </Button>
-          <Button type="submit" className="h-12 sm:h-9" disabled={!ready || props.busy}>
-            {props.busy ? "Creating…" : action} <kbd className="ml-2 text-xs" aria-hidden>↵</kbd>
+          <Button ref={refusal.action} type="submit" className="min-w-0 flex-1 h-12 whitespace-normal leading-tight sm:h-9 sm:flex-none touch:min-h-11" disabled={!ready || props.busy}>
+            {props.busy ? "Creating…" : action} <kbd className="hidden sm:inline ml-2 text-xs" aria-hidden>↵</kbd>
           </Button>
         </span>
-      </footer>
+      </div>
     </form>
   );
 }
+
+/** The last attempt: `lost` while a scene may exist, `status` when the server turned it away. */
+export interface CreationFailure { at: Date; lost: boolean; status?: number }
 
 /**
  * A creation that sent but has no acknowledgement (#353). The choices are
@@ -218,7 +243,9 @@ export function CreationPanel(props: {
 export function InterruptedCreation(props: {
   request: SceneCreation;
   projects: Project[] | undefined;
-  failure: { at: Date; lost: boolean } | null;
+  failure: CreationFailure | null;
+  /** Whether the server has a saved scene for a request found on opening (#543). */
+  check?: CreationCheck;
   failures: number;
   busy: boolean;
   error: string;
@@ -231,6 +258,7 @@ export function InterruptedCreation(props: {
     ? `${request.project.title} · new`
     : props.projects?.find(p => p.id === (request.project as { id: string }).id)?.title ?? "Your existing project";
   const exhausted = props.failures >= 2;
+  const refusal = useRefusal(props.error, props.busy);
   return (
     <section className="py-5 space-y-4 text-sm" aria-label="Interrupted creation" data-testid="creation-interrupted">
       <p className="font-mono text-xs text-muted-foreground">Choices kept · nothing else was sent</p>
@@ -238,9 +266,19 @@ export function InterruptedCreation(props: {
         <span aria-hidden>▲ </span>
         {props.failure?.lost === false
           ? `Not created · refused ${clock(props.failure.at)}`
-          : `Not confirmed · ${props.failure ? `connection lost ${clock(props.failure.at)}` : "the last attempt had no reply"}`}
+          : `Not confirmed · ${props.failure
+            ? props.failure.status ? `last attempt refused ${clock(props.failure.at)}` : `connection lost ${clock(props.failure.at)}`
+            : props.busy ? "asking Scenographist…"
+              : props.check === "sending" ? "still being created, no reply yet"
+              : props.check === "checking" ? "checking whether it was saved…"
+              : props.check === "none" ? "no saved scene was found" : "whether it was saved could not be checked"}`}
       </p>
-      <p>Retry sends the same request once, so it cannot make two. If the reply was lost after saving, retry opens that scene. No credits are used.</p>
+      <p>
+        {props.failure?.lost === false
+          ? "Retry sends the same choices again. No credits are used."
+          : "Retry sends the same request once, so it cannot make two. If the reply was lost after saving, retry opens that scene. No credits are used."}
+        {props.failure?.status === 401 && <>{" "}<a href="/login" target="_blank" rel="noopener" className="underline inline-flex min-h-11 sm:min-h-0 items-center">Sign in in a new tab</a></>}
+      </p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border p-3">
         <dt className="text-muted-foreground">Start from</dt>
         <dd>{request.sample ? `Try a sample · ${FREE_SAMPLES[request.sample].label}` : "Start blank"} · Free</dd>
@@ -250,7 +288,7 @@ export function InterruptedCreation(props: {
         <dd>{request.title}</dd>
       </dl>
       {props.error && (
-        <div role="alert" className="border border-destructive p-3 whitespace-pre-wrap break-words">
+        <div ref={refusal.alert} role="alert" className={refusalClass}>
           <span aria-hidden>▲ </span>{props.error}
         </div>
       )}
@@ -260,7 +298,7 @@ export function InterruptedCreation(props: {
         </p>
       )}
       <div className="flex flex-col sm:flex-row gap-2">
-        <Button className="h-12 sm:h-9" disabled={props.busy || (exhausted && !online)} onClick={props.onRetry}>
+        <Button ref={refusal.action} className="h-12 sm:h-9" disabled={props.busy || (exhausted && !online)} onClick={props.onRetry}>
           {props.busy ? "Retrying…" : exhausted ? "Create scene" : "Retry once"}
         </Button>
         <Button variant="outline" className="h-11 sm:h-9" disabled={props.busy} onClick={props.onStartOver}>Start a different scene</Button>

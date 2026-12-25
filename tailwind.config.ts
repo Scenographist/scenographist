@@ -1,4 +1,5 @@
 import type { Config } from "tailwindcss";
+import plugin from "tailwindcss/plugin";
 
 export default {
   darkMode: ["class"],
@@ -116,5 +117,9 @@ export default {
       },
     },
   },
-  plugins: [require("tailwindcss-animate"), require("@tailwindcss/typography")],
+  plugins: [
+    require("tailwindcss-animate"), require("@tailwindcss/typography"),
+    // Thumb-sized targets: any coarse pointer, and phone widths (#543 F11).
+    plugin(({ addVariant }) => addVariant("touch", ["@media (pointer: coarse)", "@media (max-width: 767px)"])),
+  ],
 } satisfies Config;

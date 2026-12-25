@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -158,4 +158,16 @@ test('dependency-change evidence is bound to committed lock bytes and distinguis
   assert.deepEqual(receipt.unknown.after, [{ path: 'node_modules/linked', reason: 'unsupported-package-record' }]);
   assert.doesNotMatch(JSON.stringify(receipt), /private-two/);
   assert.deepEqual(dependencyRevisions(f.root, a, b), receipt);
+});
+
+test('the stored qualification from two real CI runs still meets both contracts', () => {
+  // docs/intelligence/repair.md, "Evidence (real CI, 23 December 2026)".
+  const stored = JSON.parse(readFileSync(new URL('./fixtures/repair/ci-still-failing.qualification.json', import.meta.url), 'utf8'));
+  const { digest, ...body } = stored;
+  assert.equal(digest, recordDigest(body));
+  assert.deepEqual(validate('repair', stored.record), []);
+  assert.deepEqual([stored.status, stored.reason, stored.record.status], ['rejected', 'still-failing', 'rejected']);
+  assert.deepEqual([stored.reproduction.workflow.runId, stored.regression.workflow.runId], ['51029118712', '51296712091']);
+  assert.equal(stored.record.fix.commits.length, 26);
+  assert.ok(stored.record.verification.failed.includes(stored.record.failure.assertions[0]));
 });

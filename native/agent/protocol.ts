@@ -1,17 +1,14 @@
 /**
  * Agent-side view of the node protocol (#388 F3).
  *
- * F1 (#376, enrollment and identity) and F2 (#381, claims, leases and results)
- * are owned by S06 and have no published wire contract yet. Every field here
- * is a LOCAL MOCK of what the agent needs, kept behind the ControlPlane
- * interface so the real F1/F2 client replaces one adapter, not the agent.
- * Nothing in this file is a protocol proposal; field names follow the issue
- * text only.
+ * What the agent needs from F1 (#376, enrollment and identity) and F2 (#381,
+ * claims, leases and results). http-client.ts translates it to the routes in
+ * worker/routes/fleet.ts, which answer only in the test environment.
  */
 
 export const PROTOCOL_SOURCE = {
-  f1: { issue: 376, status: 'unpublished: local mock' },
-  f2: { issue: 381, status: 'unpublished: local mock' },
+  f1: { issue: 376, status: 'fleet/v1: test environment only' },
+  f2: { issue: 381, status: 'fleet/v1: test environment only' },
 } as const;
 
 /** F1: a single-use, expiring code scoped to one environment and pool. */
