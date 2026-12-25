@@ -8,12 +8,13 @@
  */
 import { assessAuthoringRules, authoringRules, AUTHORING_REQUIREMENTS } from "./authoring-constraints";
 import { diagnose, type Problem, type Rule } from "./constraint-diagnosis";
-import { objectBox, takesBounds, type Scene } from "./scene";
+import { objectBox, takesBounds, type Scene, type SceneOp } from "./scene";
 import { spatialMetres } from "./spatial-intent";
 import { writeLength } from "./spatial-meaning";
 import { workspacePlan, type WorkspaceAction } from "./workspace-edit";
 
-export interface WorkspaceAlternative { action: WorkspaceAction; after: number }
+/** `op` is the change itself, so the plan can draw it. Apply plans the action again. */
+export interface WorkspaceAlternative { action: WorkspaceAction; after: number; op: SceneOp }
 export type WorkspaceHelp =
   | { state: "alternatives"; requested: number; alternatives: WorkspaceAlternative[] }
   /** Proved: no allowed value of this dimension meets these requirements. */
@@ -126,7 +127,7 @@ export function workspaceHelp(scene: Scene, action: WorkspaceAction): WorkspaceH
       const next: WorkspaceAction = { ...action, quantity: { ...action.quantity, text: writeLength(target.write(after), action.quantity.locale), evidence: "checked-alternative" } };
       const checked = workspacePlan(scene, next);
       if (checked.state === "ready" && Math.abs(checked.after - after) < 1e-6) {
-        if (!alternatives.some(a => Math.abs(a.after - checked.after) < 1e-6)) alternatives.push({ action: next, after: checked.after });
+        if (!alternatives.some(a => Math.abs(a.after - checked.after) < 1e-6)) alternatives.push({ action: next, after: checked.after, op: checked.op });
         break;
       }
       if (checked.state === "blocked") checked.violations.forEach(v => refused.add(v.message));
