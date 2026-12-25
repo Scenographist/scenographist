@@ -12,7 +12,7 @@
 //      bomb or duplicate gets through;
 //   5. bound to the run by its manifest.json (#586), against a manifest digest
 //      and job the caller holds, never against anything in the zip;
-//   6. reduced to a record, and its JSON, JSONL and text members are redacted
+//   6. reduced to a record, and its JSON and JSONL members are redacted
 //      (#587) before anything is persisted.
 //
 // The run's provenance decides trust: a run from a fork or from an event that
@@ -386,21 +386,31 @@ function bindManifest(entries, run, artifact, expected, problems) {
   return digest;
 }
 
-/** Redacted bytes to persist for one member, or null when the type is not kept. */
+/** A string that runs over several lines is log text, whatever file it is in. */
+const holdsRawText = (v) =>
+  typeof v === 'string' ? /\n/.test(v) : v !== null && typeof v === 'object' && Object.entries(v).some(([k, x]) => holdsRawText(k) || holdsRawText(x));
+
+/**
+ * Redacted bytes to persist for one member, or null when the type is not kept.
+ * Pattern redaction cannot promise that free text holds no secret, so .txt and .log
+ * files, and any JSON with a string over several lines, are recorded by hash
+ * and never written. A log in another form is not recognised (collector.md).
+ */
 export function storable(path, data) {
   const lower = path.toLowerCase();
   try {
-    if (lower.endsWith('.jsonl')) return { text: prepareJsonl(parseJsonl(data)).text };
+    if (lower.endsWith('.jsonl')) {
+      const records = parseJsonl(data);
+      return holdsRawText(records) ? { refused: 'raw-text' } : { text: prepareJsonl(records).text };
+    }
     if (lower.endsWith('.json')) {
-      const { value } = redactValue(parseJson(decodeUtf8(data)));
+      const parsed = parseJson(decodeUtf8(data));
+      if (holdsRawText(parsed)) return { refused: 'raw-text' };
+      const { value } = redactValue(parsed);
       assertNoSecrets(value);
       return { text: JSON.stringify(value) + '\n' };
     }
-    if (lower.endsWith('.txt') || lower.endsWith('.log')) {
-      const { text } = redactString(decodeUtf8(data));
-      assertNoSecrets(text);
-      return { text };
-    }
+    if (lower.endsWith('.txt') || lower.endsWith('.log')) return { refused: 'raw-text' };
   } catch (e) {
     return { refused: e instanceof BoundedInputError ? e.code : e.code === 'secret-residue' ? 'secret-residue' : 'unreadable' };
   }
