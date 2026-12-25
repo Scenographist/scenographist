@@ -3,7 +3,7 @@
  * (#5, #156, #543). The time is the server's own, from its edit log.
  */
 import { useEffect, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { Scene, SceneLog } from "@shared/scene";
 import { takesSettings, type Take } from "@shared/takes";
 
@@ -11,6 +11,15 @@ export interface SavedEdit { revision: number; time: string }
 export const savedKey = (sceneId: string | undefined) => ["scene-saved", sceneId];
 /** A live edit usually brings its time; only what it did not bring is asked for. */
 export const ASK_AFTER = 1500;
+
+/**
+ * What a panel on the page has read, or is reading, of the same list: an account
+ * has a limited number of requests a minute, and this is not worth a second one.
+ */
+async function alreadyRead<T>(client: QueryClient, url: string): Promise<T | undefined> {
+  if (!client.getQueryCache().find({ queryKey: [url] })?.isActive()) return undefined;
+  return client.fetchQuery<T>({ queryKey: [url], staleTime: Infinity }).catch(() => undefined);
+}
 
 /** The time of this revision's save; undefined while it is not known, or for a scene never edited. */
 export function useSavedAt(scene: Pick<Scene, "id" | "revision"> | undefined, settled: boolean) {
@@ -22,9 +31,14 @@ export function useSavedAt(scene: Pick<Scene, "id" | "revision"> | undefined, se
     const { id, revision } = scene, aborted = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/scenes/${id}/ops?since=${revision - 1}`, { credentials: "include", signal: aborted.signal });
-        if (!res.ok) return;
-        const entry = ((await res.json()) as SceneLog[]).find((e) => e.revision === revision);
+        // Advanced shows the history.
+        let entry = (await alreadyRead<SceneLog[]>(client, `/api/scenes/${id}/ops?since=0`))?.find((e) => e.revision === revision);
+        if (aborted.signal.aborted) return;
+        if (!entry) {
+          const res = await fetch(`/api/scenes/${id}/ops?since=${revision - 1}`, { credentials: "include", signal: aborted.signal });
+          if (!res.ok) return;
+          entry = ((await res.json()) as SceneLog[]).find((e) => e.revision === revision);
+        }
         if (entry) client.setQueryData<SavedEdit>(savedKey(id), { revision, time: entry.time });
       } catch { /* Without the time it says Saved, as before. */ }
     }, data ? ASK_AFTER : 0);
@@ -35,13 +49,15 @@ export function useSavedAt(scene: Pick<Scene, "id" | "revision"> | undefined, se
 
 /** The number of the take the scene was last kept as, or brought back from. */
 export function useSourceTake(scene: Pick<Scene, "id" | "settings" | "bounds"> | undefined) {
-  const id = scene ? takesSettings(scene).currentTakeId : null;
+  const client = useQueryClient(), id = scene ? takesSettings(scene).currentTakeId : null;
   // Its own small answer, read once for each take: the takes list is read again on
   // every job event. Asking for that list makes a first take when there is none, so
   // it is asked only when the scene names one.
   const { data } = useQuery<number | null>({
     queryKey: ["scene-source-take", scene?.id, id], enabled: !!id, staleTime: Infinity, retry: false,
     queryFn: async ({ signal }) => {
+      const read = (await alreadyRead<{ takes: Take[] }>(client, `/api/scenes/${scene!.id}/takes`))?.takes.find((t) => t.id === id);
+      if (read) return read.number;
       const res = await fetch(`/api/scenes/${scene!.id}/takes`, { credentials: "include", signal });
       if (!res.ok) throw new Error(String(res.status));
       return ((await res.json()) as { takes: Take[] }).takes.find((t) => t.id === id)?.number ?? null;
