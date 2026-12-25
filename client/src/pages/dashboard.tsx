@@ -34,6 +34,7 @@ import { useShortcut } from "@/lib/shortcuts";
 import { relativeTime } from "@/lib/relative-time";
 import { keepBrief, onKeptBriefChanged, onKeptBriefElsewhere, readKeptBrief } from "@/lib/kept-brief";
 import { briefDestination, destinationKnown, destinationReason, type BriefDestination } from "@/lib/brief-destination";
+import { cn } from "@/lib/utils";
 import { disciplineSchema, type Discipline } from "@shared/scene";
 import {
   sceneStages,
@@ -814,14 +815,14 @@ function FirstScene({ briefToggle, primaryRef, onStart }: { briefToggle: ReactNo
         <h2 id="first-scene-title" className="font-serif text-2xl">Start your first scene</h2>
         <p className="text-sm text-muted-foreground">Three starts, one New scene sheet. Each opens the same Studio.</p>
       </div>
-      <div className="border rounded-md p-4 md:p-6 flex flex-col md:flex-row gap-4" data-testid="start-sample">
+      <div className="border rounded-md p-4 md:p-6 md:[@media(max-height:499px)]:p-3 flex flex-col md:flex-row gap-4" data-testid="start-sample">
         <SamplePlan />
-        <div className="flex-1 min-w-0 space-y-2">
+        <div className="flex-1 min-w-0 space-y-2 md:[@media(max-height:499px)]:grid md:[@media(max-height:499px)]:grid-cols-[minmax(0,1fr)_auto] md:[@media(max-height:499px)]:gap-x-4">
           <p className="text-xs uppercase tracking-wider text-muted-foreground">Suggested for a first scene</p>
           <h3 className="font-serif text-xl">{sample.label}</h3>
           <p className="text-sm text-muted-foreground">A copy that is yours to edit: {sample.summary}. Closing it never deletes or charges.</p>
           <p className="text-xs font-mono">Free · 0 credits · Undo kept in Studio</p>
-          <Button ref={primaryRef} className={touch} onClick={() => onStart(SAMPLE)} data-testid="button-try-sample">
+          <Button ref={primaryRef} className={cn(touch, "touch:min-h-11 md:[@media(max-height:499px)]:col-start-2 md:[@media(max-height:499px)]:row-span-4 md:[@media(max-height:499px)]:row-start-1 md:[@media(max-height:499px)]:self-start")} onClick={() => onStart(SAMPLE)} data-testid="button-try-sample">
             Try a sample <kbd aria-hidden className="ml-2 text-xs">↵</kbd>
           </Button>
         </div>
@@ -1041,7 +1042,7 @@ export default function Dashboard() {
         : `${scenes.data?.length ?? 0} ${scenes.data?.length === 1 ? "scene" : "scenes"}${latest ? ` · last ${savedLabel(latest.updatedAt).toLowerCase()}` : ""}`;
   return (
     <div className="flex-1 overflow-auto">
-      <div className="max-w-6xl mx-auto p-4 md:p-8 space-y-6">
+      <div className="max-w-6xl mx-auto p-4 md:p-8 space-y-6 md:[@media(max-height:499px)]:p-4 md:[@media(max-height:499px)]:space-y-3">
         <header className="flex flex-wrap items-baseline justify-between gap-2">
           <h1 className="font-serif text-3xl">Scenes</h1>
           <p className="text-xs font-mono text-muted-foreground" data-testid="scenes-status">{status}</p>
