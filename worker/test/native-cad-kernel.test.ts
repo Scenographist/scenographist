@@ -15,6 +15,37 @@ describe('native CAD kernels in the Worker runtime',()=>{
     expect(result.volumeM3).toBeCloseTo(.178,12);expect(result.halfEdges.every(e=>e.twin>=0)).toBe(true);
     expect(evaluatePlanarCad(spec)).toEqual(result);
   });
+  it('evaluates outlines whose openings line up or share a bridge corner',()=>{
+    type P=[number,number];
+    const rect=(x:number,y:number,w:number,h:number):P[]=>([[x,y],[x+w,y],[x+w,y+h],[x,y+h],[x,y]] as P[]).map(([a,b])=>[a/10,b/10]);
+    // Expected volumes are plain width × height sums; the last part is a five-sided outline with three voids.
+    const part=(outer:P[],holes:P[][],pockets:{id:string;loop:P[];depth:number}[]=[])=>evaluatePlanarCad({version:2,units:'m',id:'panel',revision:0,tolerance:1e-7,workplane:plane,
+      profile:{id:'outline',outer,holes:holes.map((loop,i)=>({id:`h${i}`,loop}))},extrusion:{id:'thickness',distance:.1},pockets});
+    for(const holes of [[[3,2,2,1],[8,2,2,1],[15,3,1,1]],[[5,6,1,2],[11,4,1,3],[16,6,2,1]],[[2,5,3,1],[9,4,3,3],[15,3,1,2]]]) {
+      const result=part(rect(0,0,20,10),holes.map(h=>rect(...h as [number,number,number,number])));
+      expect(result.volumeM3).toBeCloseTo((200-holes.reduce((sum,h)=>sum+h[2]*h[3],0))/1000,12);
+      expect(result.halfEdges.every(e=>e.twin>=0)).toBe(true);
+    }
+    const result=part([[1.92,-3.7],[-1.28,-4.58],[-2.79,1.71],[1.22,4.64],[3.8,2.59],[1.92,-3.7]],
+      [[[1.42,.13],[.89,.19],[.76,-.15],[1.27,-.4],[1.42,.13]],[[-.63,.87],[-1.06,1.16],[-1.35,.71],[-.76,.4],[-.63,.87]]],
+      [{id:'pocket',loop:[[-.44,-.67],[-.81,-.8],[-1.15,-.91],[-1.11,-1.36],[-.54,-1.3],[-.44,-.67]],depth:.05}]);
+    const shoelace=(l:P[])=>Math.abs(l.slice(1).reduce((sum,b,i)=>sum+l[i][0]*b[1]-b[0]*l[i][1],0))/2;
+    const top=result.spec.profile;
+    expect(result.volumeM3).toBeCloseTo((shoelace(top.outer)-shoelace(top.holes[0].loop)-shoelace(top.holes[1].loop))*.1-shoelace(result.spec.pockets[0].loop)*.05,12);
+  });
+  it('evaluates slanted openings whose edge points straight at a panel corner',()=>{
+    type P=[number,number];
+    const part=(width:number,holes:P[][])=>evaluatePlanarCad({version:2,units:'m',id:'panel',revision:0,tolerance:1e-7,workplane:plane,
+      profile:{id:'outline',outer:[[0,0],[width,0],[width,1],[0,1],[0,0]],holes:holes.map((loop,i)=>({id:`h${i}`,loop}))},extrusion:{id:'thickness',distance:.1},pockets:[]});
+    // Areas by hand: the first diamond is .4 × .4 / 2, the second .6 × .2 / 2, the rectangle .8 × .6.
+    for(const [result,area] of [
+      [part(1,[[[.1,.5],[.3,.3],[.5,.5],[.3,.7],[.1,.5]]]),1-.08],
+      [part(3,[[[2.1,.2],[2.9,.2],[2.9,.8],[2.1,.8],[2.1,.2]],[[.3,.3],[.6,.2],[.9,.3],[.6,.4],[.3,.3]]]),3-.48-.06],
+    ] as const) {
+      expect(result.volumeM3).toBeCloseTo(area*.1,12);
+      expect(result.halfEdges.every(e=>e.twin>=0)).toBe(true);
+    }
+  });
   it('keeps exact analytic bore dimensions separate from the display error budget',()=>{
     const result=evaluateAnalyticCad({version:3,units:'m',id:'plate',revision:0,tolerance:1e-7,workplane:plane,
       kind:'plate-bore',width:.5,height:.4,thickness:.02,bore:{id:'hole',center:[.05,0],radius:.1},chordError:.001,maximumSegments:23});

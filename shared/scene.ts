@@ -378,6 +378,8 @@ export interface SceneLog {
   ops: SceneOp[];
   time: string;
   provenance: Record<string, SceneObject["provenance"]>;
+  /** The command that made this batch, so a retried apply can find its own commit (#552). */
+  commandId?: string;
 }
 export type ViolationCode =
   | "non-finite"
@@ -800,6 +802,8 @@ export function replacementOps(
   // first, then restore the explicit part params, independent of node order.
   return [...ops.filter(o=>o.type==='add'||o.type==='remove'), ...ops.filter(o=>o.type==='set asset'), ...ops.filter(o=>o.type!=='add'&&o.type!=='remove'&&o.type!=='set asset'), ...tail];
 }
+/** Whether objects of this kind must stay inside the scene boundary. */
+export const takesBounds = (kind: string) => kindRegistry.get(kind)?.bounds === true;
 export function validateScene(scene: Scene): SceneViolation[] {
   const errors: SceneViolation[] = [];
   const add = (code: ViolationCode, message: string, ...objectIds: string[]) =>

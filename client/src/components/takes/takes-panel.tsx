@@ -20,8 +20,8 @@ import {
   type TakeDifference,
 } from "@shared/takes";
 import { apiRequest } from "@/lib/queryClient";
+import { serverReason as reasonText } from "@/lib/request-reason";
 import { registerShortcut } from "@/lib/shortcuts";
-import { useDialogReturnFocus } from "@/hooks/use-dialog-return-focus";
 import { formatLength } from "@/lib/units";
 import {
   AlertDialog,
@@ -38,7 +38,9 @@ import { Input } from "@/components/ui/input";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Viewport, type ViewportExtras } from "@/components/studio/viewport";
+import { ComponentChanges, useComponentDelta } from "./component-changes";
 import { PublishTake } from "./publish-take";
+import { FrozenCells } from "./frozen-cells";
 import { SightlineReviewPanel } from "./sightline-review";
 import { StillRequest } from "./still-request";
 
@@ -82,6 +84,12 @@ export function takeTree(takes: Take[]) {
 
 function useTake(id: string | null) {
   return useQuery<Take>({ queryKey: [`/api/takes/${id}`], enabled: !!id, staleTime: Infinity });
+}
+
+function NativeTakeTools({ takeId }: { takeId: string }) {
+  const take = useTake(takeId);
+  if (!take.data) return null;
+  return <><NativeStepDownload take={take.data} /><FrozenCells take={take.data} /></>;
 }
 
 function NativeStepDownload({ take }: { take: Take }) {
@@ -307,6 +315,7 @@ export function Compare({
   scene,
   takes,
   onPair,
+  onShowObject,
 }: {
   a: Take;
   b: Take;
@@ -314,6 +323,8 @@ export function Compare({
   /** With takes and onPair, Compare shows A and B pickers to change the pair in place. */
   takes?: Take[];
   onPair?: (a: string, b: string) => void;
+  /** Selects a piece in the working scene. */
+  onShowObject?: (objectId: string) => void;
 }) {
   const [mode, setMode] = useState<"wipe" | "overlay">("wipe"),
     [split, setSplit] = useState(50);
@@ -322,6 +333,9 @@ export function Compare({
   const diff = useQuery<{ differences: TakeDifference[] }>({
     queryKey: [`/api/takes/${a.id}/diff/${b.id}`],
   });
+  const components = useComponentDelta(left.data?.snapshot, right.data?.snapshot, a.id, b.id);
+  const sideA = useMemo(() => left.data?.snapshot && { id: a.id, number: a.number, snapshot: left.data.snapshot }, [left.data, a.id, a.number]),
+    sideB = useMemo(() => right.data?.snapshot && { id: b.id, number: b.number, snapshot: right.data.snapshot }, [right.data, b.id, b.number]);
   const camera = takesSettings(scene).camera;
   const box = useRef<HTMLDivElement>(null);
   const extras = useMemo(() => tintExtras(diff.data?.differences ?? []), [diff.data]);
@@ -362,10 +376,10 @@ export function Compare({
         {mode === "wipe" ? (
           <>
             <div className="absolute inset-0">
-              <Viewport scene={left.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} />
+              <Viewport scene={left.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} noticeSide="left" />
             </div>
             <div className="absolute inset-0" style={{ clipPath: `inset(0 0 0 ${split}%)` }}>
-              <Viewport scene={right.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} />
+              <Viewport scene={right.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} noticeSide="right" />
             </div>
             <div
               role="slider"
@@ -415,7 +429,11 @@ export function Compare({
         <tbody>
           {differences?.length === 0 && (
             <tr>
-              <td className="text-muted-foreground">No differences.</td>
+              <td className="text-muted-foreground">
+                {components && components.counts.preserved < components.lines.length
+                  ? "Nothing here moved or changed size by 5 cm or more, or was swapped, added or removed. What changed on the pieces is under Components."
+                  : "No differences."}
+              </td>
             </tr>
           )}
           {differences?.map((d, i) => (
@@ -430,6 +448,7 @@ export function Compare({
           ))}
         </tbody>
       </table>
+      <ComponentChanges a={sideA!} b={sideB!} delta={components} scene={scene} onShow={onShowObject} />
       <SightlineReviewPanel a={left.data} b={right.data} />
     </section>
   );
@@ -463,31 +482,23 @@ const noun: Record<ActionKind, string> = {
   rename: "Rename",
 };
 
-/** "422: {"error":"…"}" from apiRequest → the server's reason. */
-export function serverReason(e: Error) {
-  const text = e.message.replace(/^\d{3}:\s*/, "");
-  try {
-    const body = JSON.parse(text) as { error?: unknown };
-    if (typeof body.error === "string" && body.error) return body.error;
-  } catch {
-    // Not JSON: keep the plain text.
-  }
-  return text || "request failed";
-}
+/** The server's reason from an apiRequest error, never raw transport text. */
+export const serverReason = (e: Error) => reasonText(e.message);
 
 export function TakesPanel({
   scene,
   open,
   onOpenChange,
   initialTakeId,
+  onShowObject,
 }: {
   scene: Scene;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialTakeId?: string | null;
+  /** Selects a piece in the working scene; the panel has closed by then. */
+  onShowObject?: (objectId: string) => void;
 }) {
-  const returnFocus = useDialogReturnFocus();
-  const restoreFocus = useDialogReturnFocus();
   const client = useQueryClient();
   const key = [`/api/scenes/${scene.id}/takes`];
   const list = useQuery<TakeList>({ queryKey: key, enabled: open });
@@ -692,7 +703,6 @@ export function TakesPanel({
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
-        {...returnFocus}
         side="right"
         className="w-full sm:w-[720px] sm:max-w-[720px] overflow-auto font-mono"
         // Escape in the rename field cancels the rename; it must not also close the panel.
@@ -911,7 +921,7 @@ export function TakesPanel({
                           Publish…
                         </Button>
                       </div>
-                      {open && focused?.id === take.id && <NativeStepDownload key={take.id} take={take} />}
+                      {open && focused?.id === take.id && <NativeTakeTools key={take.id} takeId={take.id} />}
                       {(restoreWhy || approveWhy) && (
                         <p className="text-muted-foreground">
                           {restoreWhy && <span id={`restore-why-${take.id}`}>Restore is off · {restoreWhy}. </span>}
@@ -977,6 +987,7 @@ export function TakesPanel({
                 b={pair[1]}
                 scene={scene}
                 takes={takes}
+                onShowObject={onShowObject}
                 onPair={(a, b) => {
                   setComparing([a, b]);
                   setPicked([a, b]);
@@ -987,7 +998,7 @@ export function TakesPanel({
         )}
       </SheetContent>
       <AlertDialog open={!!confirming} onOpenChange={(next) => !next && setConfirming(null)}>
-        <AlertDialogContent {...restoreFocus}>
+        <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Restore Take {confirming?.take.number} over the working scene?</AlertDialogTitle>
             <AlertDialogDescription>

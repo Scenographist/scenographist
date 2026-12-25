@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { spatialMetres, spatialQuantity } from "./spatial-intent";
+import { lengthQuestion, spatialMetres, spatialQuantity } from "./spatial-intent";
 import { applyOps, validateScene, SceneValidationError, type Scene, type SceneOp } from "./scene";
 import { assessAuthoringRules } from "./authoring-constraints";
 
@@ -13,7 +13,7 @@ export const workspaceAction = z.discriminatedUnion("kind", [
     observer: z.enum(["facing-positive-z", "facing-negative-z"]).nullable(), quantity }).strict(),
 ]);
 export type WorkspaceAction = z.infer<typeof workspaceAction>;
-export const WORKSPACE_ADAPTER = "offline-designer-actions/v1";
+export const WORKSPACE_ADAPTER = "offline-designer-actions/v2";
 export const WORKSPACE_VALIDATOR = "workspace-scene-guard/v1";
 
 export const workspacePreviewInput = z.object({
@@ -31,7 +31,7 @@ export function workspacePlan(scene: Scene, action: WorkspaceAction) {
   const target = scene.objects.find(object => object.id === action.target);
   if (!target) return clarify("Choose an object in this scene");
   const metres = spatialMetres(action.quantity);
-  if (metres === null) return clarify("Enter a supported quantity with explicit units");
+  if (metres === null) return clarify(lengthQuestion(action.quantity)!);
   if (action.quantity.evidence === "reference-estimate")
     return clarify("Confirm the dimension in the inspector before proposing this edit");
   let op: SceneOp;

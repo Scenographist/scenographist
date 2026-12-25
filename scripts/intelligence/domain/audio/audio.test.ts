@@ -81,6 +81,12 @@ for (const [name, [patch, expected]] of Object.entries(mutants))
     assert.deepEqual(validateAudioReceipt(r), []);
   });
 
+test('adversarial product: a listener that never moves fails exactly the impulses heard after the move', () => {
+  const frozen: typeof PRODUCT.renderOffline = (o) => PRODUCT.renderOffline({ ...o, listenerAt: () => o.listenerAt(0) });
+  const failed = buildAudioReceipt({ product: { ...PRODUCT, renderOffline: frozen }, revision: REV }).measurements.filter((m) => m.verdict === 'fail').map((m) => m.id);
+  assert.deepEqual(failed, ['render.amp.44100.12153.left', 'render.amp.48000.13128.left', 'render.amp.96000.25128.left']);
+});
+
 test('adversarial product: a throwing implementation is a recorded failure, not a crash', () => {
   const r = buildAudioReceipt({ product: { ...PRODUCT, tickToSample: () => { throw new TypeError('boom'); } }, revision: REV });
   const m = r.measurements.find((m) => m.id === 'time.anchor.one-second-48k')!;
@@ -191,4 +197,24 @@ test('replay: no trusted commit, a different checkout, a dirty checkout or a fai
   assert.ok(replayCodes(evidence(), SHA, { revision: SHA, dirtyFiles: ['x.ts'] }).includes('dirty-checkout'));
   const r = evidence(); r.verdict = 'fail';
   assert.ok(replayCodes(r).includes('not-passing'));
+});
+
+test('every case records what its expected value depends on', () => {
+  const time = 'ticksPerSecond', model = ['refDistanceM', 'maxDistanceM', 'rolloff'], place = [...model, 'listener', 'forward', 'up', 'source'];
+  const render = [time, ...place, 'cueTick', 'frames', 'blockSize', 'impulses', 'gainDb', 'listenerFromSample', 'listenerThen'];
+  const tone = ['frequencyHz', 'delaySamples'];
+  const needs: Record<string, string[]> = {
+    'time.ticks-per-second': [], 'time.tick-to-sample': [time, 'tick'], 'time.sample-to-tick': [time, 'sample'], 'time.tick-to-frame': [time, 'framesPerSecond', 'tick'],
+    'time.buffer-offset': [time, 'cue', 'head'], 'time.late-decode': [time, 'cue', 'frames', 'head'],
+    'gain.ramp-length': ['seconds'], 'gain.ramp': ['from', 'to', 'startTime', 'seconds', 'time'], 'guard.refusal': ['from', 'to', 'startTime'], 'gain.envelope': ['nodes', 'tick'], 'gain.db': ['db'],
+    'spatial.distance-gain': model, 'spatial.pan-position': place, 'spatial.pan-power': ['pan'],
+    'render.onset': render, 'render.nonzero-count': render, 'render.amplitude': [...render, 'sample'],
+    'signal.phase': tone, 'signal.amplitude': [...tone, ...place, 'amplitude', 'gainDb', 'channel'],
+  };
+  for (const m of buildAudioReceipt().measurements) {
+    const one = m.quantity === 'spatial.distance-gain' ? ['distanceM' in m.inputs ? 'distanceM' : 'source'] : m.quantity === 'spatial.pan-left' || m.quantity === 'spatial.pan-right' ? ('pan' in m.inputs ? ['pan'] : place) : [];
+    const wanted = [...(needs[m.quantity] ?? []), ...one];
+    assert.ok(m.quantity in needs || one.length, `no rule for ${m.quantity}`);
+    assert.deepEqual(wanted.filter((k) => !(k in m.inputs)), [], m.id);
+  }
 });

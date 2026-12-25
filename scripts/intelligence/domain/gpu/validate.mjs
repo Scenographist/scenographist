@@ -103,6 +103,7 @@ export function validateGpuVisualReceipt(doc) {
     if (!DEVICE_CLASSES.includes(d.deviceClass)) p('device-class', 'device.deviceClass');
     const derived = classifyDevice({ executed: e?.executed, adapter: d.adapter, device: d.device, driver: d.driver });
     if (d.deviceClass !== derived.deviceClass) p('device-class-mismatch', `device.deviceClass:${d.deviceClass}≠${derived.deviceClass}`);
+    else if (JSON.stringify(d.reasons) !== JSON.stringify(derived.reasons)) p('device-reasons-mismatch', 'device.reasons');
     if (d.selfReported !== true) p('device-not-self-reported', 'device.selfReported');
   }
 

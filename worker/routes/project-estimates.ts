@@ -1,3 +1,4 @@
+import { requireStorageRoom } from "../services/storage-limit";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { clientEstimate, clientEstimateCsv, estimateSchema, type EstimateVersion } from "../../shared/project-estimates";
@@ -52,6 +53,8 @@ routes.post(path, bodyLimit({ maxSize: 256 * 1024 }), async c => {
   const bytes = JSON.stringify(estimate);
   const id = await hashToken(bytes);
   const key = prefix + id;
+  // Saving the same version again stores nothing new.
+  if (!(await c.env.BUCKET.head(key))) await requireStorageRoom(c.env, userId, new TextEncoder().encode(bytes).byteLength);
   const inserted = await c.env.BUCKET.put(key, bytes, {
     onlyIf: { etagDoesNotMatch: "*" },
     httpMetadata: { contentType: "application/json", cacheControl: "private, no-store" },

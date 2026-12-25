@@ -50,10 +50,17 @@ made it: signing belongs to #584 and #586.
 | dB | `listener.dbToGain` | 0, ±6, ±20, −40 and −96 dB; anchors of 20 dB = 10 and −20 dB = 0.1 | 1e-12 |
 | Distance gain | `listener.distanceGain` | Inside the reference distance, 2 m = 0.5, 4 m = 0.25, clamp at 50 m = 0.02, rolloff 2 at 2 m = 1/3 | 1e-12 |
 | Pan | `listener.equalPowerPan`, `spatialise` | Left² + right² = 1. Hard left, hard right, centre at √½, out-of-range input clamped, NaN centred. Source left, right, ahead, behind, above, at 45° and at the listener, in a Y-up right-handed frame looking along −Z. | 1e-12 |
-| Offline render | `offline.renderOffline` | Impulses from a cue between samples. Onset sample, count of non-zero samples, left and right amplitudes at −6 dB. The listener moves mid-block, so control must be block-held (k-rate, 128 samples). | onset exact; amplitude 1e-6 (float32) |
+| Offline render | `offline.renderOffline` | Impulses from a cue between samples. Onset sample, count of non-zero samples, left and right amplitudes at −6 dB. The listener moves mid-block, so control must be block-held (k-rate, 128 samples), and one impulse in the next block is heard from the new place. | onset exact; amplitude 1e-6 (float32) |
 | Known signal | `offline.renderOffline` | A 1 kHz cosine delayed 137 samples. Phase and amplitude of both channels, by correlation over 90 whole cycles, at each sample rate. | 1e-6 rad; 1e-6 |
 
 Hand-stated anchors check the reference itself, not only its agreement with the product. Examples: 14,700 flicks is one sample at 48 kHz, 16,000 flicks is one sample at 44.1 kHz, and 29,429,400 flicks is one frame at 23.976 fps.
+
+Each case's `inputs` hold everything its expected value depends on: tick base, ramp,
+envelope points, distance model, listener, and the render and signal settings. The
+receipt can therefore be recomputed without this source. Two recalculations in
+Python share no code with either side. The first gave all 279 values the receipt then
+had. The second, at 285, gave the 284 numeric ones within their tolerances; the other
+is a refusal.
 
 ## Adversarial fixtures
 

@@ -190,14 +190,15 @@ rename would leave an empty claim, and the attempt would read as
 
 ## Limitations and unknowns
 
-- **Not run against the live API.** This session cannot reach GitHub's artifact
-  storage. The response shapes follow the REST API documentation (version
-  `2022-11-28`), but the following are unverified against a real run:
-  - the redirect hosts;
-  - the `@ref` suffix on a run's `path`, which is handled whether or not it is
-    there;
-  - the `digest` field on artifacts uploaded with `actions/upload-artifact`
-    v4.
+- **One live run so far.** On 25 December 2026 a reviewer ran the command on pull
+  request run `51557606608`, with no token set in the shell. One artifact was
+  `verified` with the digest from that run's own job log (so consistent, not trusted), eight were `unbound`, one was
+  `refused`, and every stored file matched its digest. An expired token, a rate
+  limit, a fork and a run with several attempts are tested with synthetic
+  answers only.
+- **`receiving-blender` is always `refused` (`invalid-manifest`).** It carries a
+  `manifest.json` of its own format (`scripts/receiving/stage_evidence.py`),
+  under the name this collector reads as the #586 manifest.
 - **GitHub's digest is computed by the uploading runner.** It proves the bytes
   did not change after upload. It does not prove the job was honest; that is
   the manifest and job separation (#586, #582).
@@ -226,8 +227,11 @@ rename would leave an empty claim, and the attempt would read as
   exits `1` unless everything is `verified`.
 - **Whole zip in memory:** the zip is read into memory (64 MiB at most), as
   `readZip` requires.
-- **Record schema:** the record has no schema in #583 yet. When #661 lands, the
-  record and its member list should become a closed schema there.
+- **Record schema:** `_run.json` and `record.json` follow the closed schema
+  `schemas/intelligence/collection.v1.schema.json`. `validateCollectionRecord`
+  checks it, and that IDs, trust and outcomes agree with the rest of the record.
+  `writeCollection` stores nothing if either record fails (`invalid-record`).
+  It is separate from the eight kinds of #583, whose registry it does not change.
 
 ## Rollback
 

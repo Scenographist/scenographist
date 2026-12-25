@@ -16,7 +16,7 @@
  */
 import { createMiddleware } from "hono/factory";
 import type { AppEnv, Env } from "../env";
-import { tooManyRequests } from "../lib/errors";
+import { serviceUnavailable, tooManyRequests } from "../lib/errors";
 import { recordAuthEvent } from "./telemetry";
 
 export type LimiterName =
@@ -46,10 +46,13 @@ export function rateLimit(binding: LimiterName) {
   return createMiddleware<AppEnv>(async (c, next) => {
     const limiter = c.env[binding as keyof Env] as Env["RL_DEFAULT"] | undefined;
 
-    // Rate-limit bindings are not available in some local/test configurations;
-    // failing open there is intentional so tests don't depend on them, but in
-    // production the binding is always present.
+    // Local and test configurations may run without the binding. In production
+    // a missing one is a release mistake: refuse rather than run without a limit.
     if (!limiter?.limit) {
+      if (c.env.ENVIRONMENT === "production") {
+        console.error(`Rate limiter ${binding} is not bound`);
+        throw serviceUnavailable("This is not available right now. Please try again later.");
+      }
       return next();
     }
 

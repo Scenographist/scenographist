@@ -4,8 +4,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
 import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
 import { NewSceneSheet } from "@/components/new-scene/new-scene-sheet";
+import { CommandPalette } from "@/components/command-palette";
 import type { DashboardScene } from "@shared/schema";
 import Dashboard from "./dashboard";
+
+// cmdk measures its list; jsdom has neither API.
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= () => {};
 
 beforeEach(() => window.addEventListener("keydown", handleShortcut));
 afterEach(() => {
@@ -152,10 +157,39 @@ it("offers a newcomer Try a sample first, then Start blank and From brief, with 
     expect.stringContaining("Handed off"),
   ]);
   expect(within(screen.getByTestId("beside-this-step")).getByTestId("beside-spend").textContent).toContain("Spend on this path · 0 credits");
+  expect(screen.getByRole("link", { name: "Studio tool guide" }).getAttribute("href")).toBe("/help");
   fireEvent.click(sample);
   fireEvent.click(within(firstRun).getByRole("button", { name: /^Start blank/ }));
   expect(opened).toEqual([{ projectId: "p1", start: "three-room" }, { projectId: "p1", start: "blank" }]);
   stop();
+});
+
+it("draws the newest scene's objects inside its Resume plan, and only the footprint without them", async () => {
+  const room: [number, number][] = [[-5, -4], [0, -4], [0, 0], [-5, 0]];
+  serve([scene({ id: "planned", footprint: { width: 10, depth: 8, height: 6 }, plan: [room, room.map(([x, z]) => [x + 5, z] as [number, number])] })]);
+  renderDashboard();
+  const shapes = Array.from((await screen.findByTestId("resume-preview")).querySelectorAll("polygon"));
+  // 10 m across 100 units, centred: the first room fills the upper left quarter.
+  expect(shapes.map((shape) => shape.getAttribute("points"))).toEqual(["0,10 50,10 50,50 0,50", "50,10 100,10 100,50 50,50"]);
+  cleanup();
+  serve([scene({ id: "older-server" })]);
+  renderDashboard();
+  const preview = await screen.findByTestId("resume-preview");
+  expect(preview.querySelectorAll("polygon")).toHaveLength(0);
+  expect(preview.querySelector("rect")).toBeTruthy();
+});
+
+it.each([
+  ["a JSON body", () => Response.json({ error: "Database unavailable" }, { status: 503 }), "Database unavailable"],
+  ["an HTML page", () => new Response("<html>Bad gateway</html>", { status: 502 }), "Scenographist is not answering right now."],
+  ["no reply", () => Promise.reject(new TypeError("Failed to fetch")), "Scenographist could not be reached. Check your connection."],
+])("says why a list failed in plain words for %s", async (_name, answer, text) => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+    url === "/api/auth/user" ? Response.json({ id: "account-plain", email: "account-plain@example.test" }) : answer()));
+  renderDashboard();
+  const failed = await screen.findByTestId("scenes-failed");
+  expect(failed.textContent).toContain(text);
+  expect(failed.textContent).not.toMatch(/Failed to fetch|\{"|<html|50[23]:/);
 });
 
 it("shows a returning artist Resume on the last saved scene, then New scene, four recent rows and All scenes", async () => {
@@ -187,6 +221,36 @@ it("shows a returning artist Resume on the last saved scene, then New scene, fou
   expect(screen.getByRole("region", { name: "Brief" })).toBeTruthy();
   expect(screen.getByTestId("button-from-brief").getAttribute("aria-expanded")).toBe("true");
   stop();
+});
+
+it.each([
+  ["after the palette closed onto the page", false, false, "button-resume"],
+  ["while the palette is open over nothing focused", true, false, "button-resume"],
+  ["while the palette is open over a control in use", true, true, "opener"],
+])("initial focus when the list arrives %s (#543)", async (_when, whileOpen, fromControl, target) => {
+  serve(fourScenes);
+  const answer = fetch;
+  let arrive!: () => void;
+  const listed = new Promise<void>((resolve) => { arrive = resolve; });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/dashboard/scenes") await listed;
+    return answer(url);
+  }));
+  render(<main><button data-testid="opener">Opener</button><CommandPalette /></main>);
+  renderDashboard();
+  if (fromControl) screen.getByTestId("opener").focus();
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  if (whileOpen) {
+    await act(async () => arrive());
+    await waitFor(() => expect(document.querySelector("[data-testid=button-resume]")).toBeTruthy());
+    expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
+  }
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  if (!whileOpen) {
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("main")));
+    await act(async () => arrive());
+  }
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId(target)));
 });
 
 it("states the brief's price before it runs, and continues free when assisted breakdown is unavailable", async () => {

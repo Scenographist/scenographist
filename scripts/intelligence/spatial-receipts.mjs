@@ -57,7 +57,7 @@ const SHA64 = /^[0-9a-f]{64}$/;
 const FIXTURE = /^authored-[a-z0-9-]{1,48}$/;
 const SOURCE_FILE = /^[a-z0-9-]{1,48}\.json$/;
 const ROUTE_ID = /^[a-z][a-z0-9-]{0,47}$/;
-const LAYOUT_COLUMNS = ['ID', 'Name', 'Distance (m)', 'Centreline clearance (m)', 'Centred corridor width (m)', 'Target width (m)'];
+const LAYOUT_COLUMNS = ['ID', 'Name', 'Distance (m)', 'Centreline clearance (m)', 'Centred corridor width (m)', 'Target width (m)', 'Assumed speed (m/s)', 'Assumed travel (s)'];
 
 export class SpatialReceiptError extends Error {
   /** @param {string} code @param {string} message */
@@ -289,6 +289,12 @@ export function routeReceipts(options) {
       const below = expected && expected.corridorWidthM !== null && target !== null ? (expected.corridorWidthM < target ? 1 : 0) : null;
       const value = (v) => (out ? finiteOrNull(v) : null);
       const prefix = `route.${route.id}`;
+      // Speed is authored or absent, never assumed by the product, and a travel time needs a speed. `null` is an empty cell.
+      const speed = route.assumedSpeedMps === null ? null : finiteOrNull(route.assumedSpeedMps) ?? refuse('MALFORMED_REPORT', `${route.id} assumedSpeedMps`);
+      const travel = speed === null || !expected ? null : expected.lengthM / speed;
+      const near = (v, want) => (want === null ? v === null : finiteOrNull(v) !== null && Math.abs(v - want) <= TOLERANCE_M);
+      const cell = (column, want) => (want === null ? row[column] === '' : near(csvNumber(row[column]), want));
+      const same = (name, compare) => measurement(`${prefix}.${name}`, 'count', 'count', 2, out && row ? compare().filter(Boolean).length : null, 0);
       measurements.push(
         measurement(`${prefix}.waypoints-in-place`, 'count', 'count', points.length, inPlace, 0),
         measurement(`${prefix}.waypoint-count`, 'count', 'count', points.length, outCount, 0),
@@ -301,6 +307,9 @@ export function routeReceipts(options) {
         measurement(`${prefix}.target-width`, 'length', 'm', target, value(out?.targetWidthM), 0),
         measurement(`${prefix}.target-width-schedule`, 'length', 'm', target, row ? csvNumber(row['Target width (m)']) : null, 0),
         measurement(`${prefix}.below-target`, 'count', 'count', below, out && typeof out.underTarget === 'boolean' ? (out.underTarget ? 1 : 0) : null, 0),
+        same('name', () => [out.name === route.name, row.Name === route.name]),
+        same('assumed-speed', () => [near(out.assumedSpeedMps, speed), cell('Assumed speed (m/s)', speed)]),
+        same('assumed-travel', () => [near(out.assumedTravelSeconds, travel), cell('Assumed travel (s)', travel)]),
       );
     }
     for (const entry of reported) if (!seen.has(entry.routeId)) refuse('UNEXPECTED_FIXTURE', `${fixture} ${entry.routeId} is not an authored route`);

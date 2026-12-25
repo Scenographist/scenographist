@@ -112,6 +112,7 @@ it("architecture: the plan PDF reports a failure inline and retries", async () =
   pdfMock.fail = "";
   fireEvent.click(screen.getByText("Retry"));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-  expect(URL.createObjectURL).toHaveBeenCalled();
+  // The alert clears when the retry starts; the file follows once the PDF writer has loaded.
+  await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalled());
   expect(m.edits).toHaveLength(0);
 });
