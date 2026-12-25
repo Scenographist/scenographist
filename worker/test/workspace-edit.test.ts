@@ -254,6 +254,18 @@ describe("owner-scoped workspace draft", () => {
     expect(await blocked.json()).toMatchObject({ state: "blocked", help: null, violations: [{ message: expect.stringContaining("Keep check points apart") }] });
   });
 
+  it("records a value as computed only when the server offered it for this revision", async () => {
+    const claimed = (text: string): WorkspaceAction => { const action = position("a", text); return { ...action, quantity: { ...action.quantity, evidence: "checked-alternative" } }; };
+    const label = async (action: WorkspaceAction, baseRevision = scene.revision) =>
+      (await (await send("preview", { action, baseRevision })).json<{ evidence: { evidence: string } }>()).evidence.evidence;
+    expect(await label(claimed("1 m"))).toBe("designer-supplied");
+    await send("preview", { action: position("a", "2 m"), baseRevision: scene.revision });
+    expect(await label(claimed("1 m"))).toBe("checked-alternative");
+    expect(await label(claimed("0.5 m"))).toBe("designer-supplied");
+    expect((await send("apply", await preview(position("a", "0.5 m")))).status).toBe(200);
+    expect(await label(claimed("1 m"), scene.revision + 1)).toBe("designer-supplied");
+  });
+
   it("applies once after duplicate delivery, undoes by compensating revision and preserves frozen bytes", async () => {
     const saved = await requestAs(owner, `/api/scenes/${scene.id}/takes`, json("POST", { name: "Frozen before edits" }));
     expect(saved.status).toBe(201);
