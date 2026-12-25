@@ -93,11 +93,16 @@ optical distortion, curved surface, blend/warp, acoustic performance, electrical
 compliance, crowd capacity, human behavior, fire safety or accessibility approval
 is calculated. Off-axis/coplanar unknowns are kept explicit rather than passed.
 
-Boolean area operations reuse [polygon-clipping](https://github.com/mfogel/polygon-clipping)
-**0.15.7**, MIT, exactly pinned with npm integrity and transitive locks
-(`splaytree` 3.2.4, MIT; `robust-predicates` 3.0.3, Unlicense). No CDN or network
-request is used by the modules. Distributed notices are retained in
-`client/public/third-party/experience-geometry.txt`.
+Stand areas, overlaps and the combined allocated area are computed in
+`shared/lens/experience/planar.ts`, without a library. The plan is cut into
+vertical strips at every corner and edge crossing. No edges cross inside a
+strip, so its covered length times its width is the exact area. Stands that
+only share an edge are `edge-touch`: a sliver up to 1e-9 m wide along the shared
+length is rounding, not an overlap. Outlines that cross each other very many
+times are refused with the work-budget error.
+
+This replaced `polygon-clipping` 0.15.7, which could stop the analysis or lose
+whole pieces when turned stands shared an edge.
 
 ## Original reference scenes and reproduction
 

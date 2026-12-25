@@ -23,14 +23,14 @@ node --import tsx --test native/agent/*.test.ts
 
 | Area | Owner | State here |
 | --- | --- | --- |
-| Enrollment, identity, revocation (F1 #376) | S06 | **Unpublished.** `protocol.ts` and the paths in `http-client.ts` are local mocks behind the `ControlPlane` interface. |
-| Claims, leases, attempts, results (F2 #381) | S06 | **Unpublished.** Same interface; `testing/mock-control-plane.ts` enforces the issue's rules for tests only. |
+| Enrollment, identity, revocation (F1 #376) | S06 | `http-client.ts` speaks the `/api/fleet/v1` routes. They answer only in the test environment. |
+| Claims, leases, attempts, results (F2 #381) | S06 | Same routes, checked in `fleet-service.test.ts` against the real Worker in local emulation. The other tests use `testing/mock-control-plane.ts`. |
 | Immutable take inputs (A1 #374) | S05 | Not used yet; the render recipe (#391) reads it through a local adapter. |
 | Agent, transport policy, execution limits, restart | S07 | This directory. |
 
-When F1/F2 publish, `http-client.ts` changes to the published routes and
-`protocol.ts` to the published types. The agent loop, executor and tests use
-only the interface.
+The agent loop, executor and most tests use only the `ControlPlane` interface.
+The service leases one job to a node at a time, whatever `slots` says, and
+keeps no progress checkpoints yet.
 
 ## What the agent guarantees
 
@@ -76,8 +76,6 @@ only the interface.
 ## Not shown here (pending)
 
 - A run on an owned workstation or dedicated host, and a real NAT path.
-- The real F1/F2 service. Every lifecycle result here is against the mock.
+- A deployed control plane. The real routes run only in local emulation here.
 - GPU capability on real hardware: this container has no GPU, and the probe
   correctly reports `unavailable`.
-- CI: these tests are not wired into `.github/workflows/ci.yml` (shared file).
-  Suggested step for the CI owner: `node --import tsx --test native/agent/*.test.ts`.

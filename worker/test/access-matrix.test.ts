@@ -28,8 +28,8 @@ type Access =
   | "public"
   /** No session; the handler checks its own credential (signature, code, node key). */
   | "own-credential"
-  /** Review-link token, MCP bearer token or signed file URL; never the session cookie. */
-  | "link-token" | "bearer" | "signed-url"
+  /** Review-link token, MCP bearer token, signed file URL or fleet node credential; never the session cookie. */
+  | "link-token" | "bearer" | "signed-url" | "node-key"
   /** A super admin's session. */
   | "admin"
   /** Any session; answers from the caller's own records and names no stored record in its path. */
@@ -46,6 +46,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/capabilities": "public",
   "POST /api/auth/login": "public",
   "POST /api/auth/register": "public",
+  "POST /api/auth/password/forgot": "public",
   "GET /api/auth/user": "public",
   "GET /api/auth/google": "public",
   "GET /api/auth/google/callback": "public",
@@ -58,6 +59,8 @@ const ACCESS: Record<string, Access> = {
   "OPTIONS /api/oauth/revoke": "public",
   "OPTIONS /api/oauth/register": "public",
 
+  // The emailed link's one-use token.
+  "POST /api/auth/password/reset": "own-credential",
   "POST /api/stripe/webhook": "own-credential",
   "GET /api/oauth/authorize": "own-credential",
   "POST /api/oauth/authorize": "own-credential",
@@ -71,6 +74,10 @@ const ACCESS: Record<string, Access> = {
   "POST /api/fleet/v1/claim": "own-credential",
   "POST /api/fleet/v1/renew": "own-credential",
   "POST /api/fleet/v1/complete": "own-credential",
+  "GET /api/fleet/v1/attempts/:jobId/:attemptId": "node-key",
+  "GET /api/fleet/v1/attempts/:jobId/:attemptId/inputs/:name": "node-key",
+  "PUT /api/fleet/v1/attempts/:jobId/:attemptId/outputs/:name": "node-key",
+  "POST /api/fleet/v1/attempts/:jobId/:attemptId/result": "node-key",
 
   "GET /api/review/:token": "link-token",
   "POST /api/review/:token/unlock": "link-token",
@@ -168,6 +175,11 @@ const ACCESS: Record<string, Access> = {
   "GET /api/exports/:id": "owner",
   "GET /api/exports/:id/readiness": "owner",
   "GET /api/exports/:id/archive": "owner",
+  "GET /api/exports/:id/receipts": "owner",
+  "POST /api/exports/:id/receipts": "owner",
+  "GET /api/exports/:id/receipts/:sequence": "owner",
+  "POST /api/exports/:id/receipts/:sequence/claims": "owner",
+  "POST /api/exports/:id/receipts/:sequence/revoke": "owner",
   "HEAD /api/exports/:id/archive": "owner",
   "GET /api/exports/:id/files/*": "owner",
   "POST /api/exports/:id/cancel": "owner",
@@ -420,6 +432,7 @@ async function ownerFixture(user: TestUser) {
 
   const pkg = (await ok(await send(`/api/scenes/${scene.id}/exports`, json("POST", { kind: "engine", options: { target: "ue5", takeId: take } }), user), "export")).id;
   await runQueue();
+  await ok(await send(`/api/exports/${pkg}/receipts`, json("POST", { recipient: MARK, purpose: "Review" }), user), "receipt");
   const publication = await ok<{ files: { url: string }[] }>(
     await send(`/api/takes/${take}/publication`, json("POST", {}), user), "publication");
   const sheet = await ok<{ dimensions: { key: string }[] }>(
@@ -489,7 +502,7 @@ function ownerPath(route: string, f: Ids): string {
   if (!id) throw new Error(`No fixture for ${route}`);
   return path
     .replace(/:(id|sceneId|chatId)\b/, id)
-    .replace(":fileId", f.file).replace(":objectId", "deck").replace(":worldId", "deck")
+    .replace(":sequence", "1").replace(":fileId", f.file).replace(":objectId", "deck").replace(":worldId", "deck")
     .replace(":jobId", "job-layout").replace(":other", f.take2).replace(":digest", f.nativeFile)
     .replace(":estimateId", f.estimate).replace(":format", "csv");
 }
@@ -545,6 +558,12 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     },
     "POST /api/scenes/:id/exports/plan": { kind: "engine", options: { target: "ue5" } },
     "POST /api/scenes/:id/exports": { kind: "engine", options: { target: "ue5" } },
+    "POST /api/exports/:id/receipts": { recipient: "changed", purpose: "Review" },
+    "POST /api/exports/:id/receipts/:sequence/claims": {
+      aspect: "geometry", files: ["engine/scene.glb"], receiver: { application: "Godot", version: "4.7.2", environment: "Linux" },
+      test: "changed", result: "passed", observedLoss: "None", evidence: "software", reviewer: "changed",
+    },
+    "POST /api/exports/:id/receipts/:sequence/revoke": { reason: "changed" },
     "POST /api/scenes/:id/worlds": { source: "text", quality: "draft", prompt: "changed" },
     "POST /api/scenes/:id/worlds/scans": { key: `users/${alice.id}/worlds/scans/scan.ply` },
     "POST /api/scenes/:id/review-links": { access: "view" },
@@ -653,7 +672,7 @@ describe("no session", () => {
   });
 
   it("does not accept the owner's session where a token is required", async () => {
-    for (const route of routesOf("link-token", "bearer", "signed-url")) {
+    for (const route of routesOf("link-token", "bearer", "signed-url", "node-key")) {
       const { method, path } = split(route);
       const res = await send(placeholder(path), body(method), alice);
       expect([400, 401, 403, 404, 405], `${route}: ${res.status}`).toContain(res.status);
@@ -955,5 +974,6 @@ describe("the owner, with the same requests", () => {
       if (got === refusals.get(route) || /^(401|403|500)/.test(got)) wrong.push(`${route}: ${got}`);
     }
     expect(wrong).toEqual([]);
-  });
+    // Two requests for every owner route. CI took 1.4 to 4.0 s, and once over 5 s: docs/ci.md ("Worker test phases").
+  }, 15_000);
 });

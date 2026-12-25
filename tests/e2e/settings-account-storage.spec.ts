@@ -119,3 +119,30 @@ test('storage text stays whole at 200% text', async ({ page, context }) => {
   const dialog = await page.getByTestId('settings-modal').boundingBox();
   expect(box!.x + box!.width).toBeLessThanOrEqual(dialog!.x + dialog!.width + 1);
 });
+
+test('signing out and into another account shows only the new one everywhere', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const settingsShows = async () => {
+    const { email } = await (await context.request.get('/api/auth/user')).json() as { email: string };
+    await page.goto('/settings');
+    await expect(page.getByTestId('settings-account-name')).toHaveText(email);
+    return email;
+  };
+  await fixtureOwner(context, 'switch-first');
+  const first = await settingsShows();
+  await page.goto('/projects'); // Settings is a dialog over the page
+  await page.getByRole('button', { name: 'More: apps, draw, voice, jobs, account', exact: true }).click();
+  await page.getByTestId('menu-signout').click();
+  await expect(page).toHaveURL(/\/$/);
+  await page.goto('/settings');
+  await expect(page.getByTestId('settings-account-name')).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText(first);
+  await fixtureOwner(context, 'switch-second');
+  const second = await settingsShows();
+  expect(second).not.toBe(first);
+  await page.reload();
+  await expect(page.getByTestId('settings-account-name')).toHaveText(second);
+  await page.goto('/projects');
+  await accountInMore(page, second);
+  await expect(page.locator('body')).not.toContainText(first);
+});

@@ -8,6 +8,8 @@ Generated objects are always drawn as nominal bounding-box proxies in CAD/BIM fi
 meshes are never written into IFC or DXF. No export calls a provider or a
 Workers AI model, creates a generation job, or spends credits.
 
+See [Package receipts](package-receipts.md) for recording what was delivered and to whom.
+
 ## API
 
 | Route | Purpose |
@@ -258,6 +260,22 @@ See the [R2 conditional-write contract](https://developers.cloudflare.com/r2/api
 Only `Built in` targets appear in a file tree; every other badge carries its
 reason. The table is `worker/services/export/targets.ts`.
 
+`Built in` means the format can be written, not that this package has the file.
+The plan also returns `inPackage` for each target (#842,
+`worker/services/export/target-status.ts`), and the Export sheet shows it before
+export:
+
+| State | Shown as | Meaning |
+| --- | --- | --- |
+| `included` | Included | `paths` lists its files. A `reason` says what it leaves out, such as a hidden fixture |
+| `omitted` | Omitted | The scene has something for it that is not written: hidden, left out by an option, or missing from storage |
+| `optional` | Not needed | The scene has nothing for it, such as no lighting fixtures |
+| `unavailable` | Unavailable | It cannot be written here |
+
+The plan is `complete` only when nothing is omitted, partly included or left out
+by an option. That describes the package's contents. It does not say that any
+receiving tool has opened it.
+
 | Pack | Target | Status | Files | Fidelity |
 | --- | --- | --- | --- | --- |
 | Previs | USD scene (shared writer, #15) | Built in | `previs/scene.usda` (root, sublayers the others), `previs/layout.usda`, `previs/assets.usda` when a generated object exists | each layer states its mark in `customLayerData.scenographistProvenance`; the manifest uses the same mark |
@@ -274,7 +292,7 @@ reason. The table is `worker/services/export/targets.ts`.
 | Engine | Generated meshes | Built in | `models/{objectId}.glb` | visual only |
 | Engine | Manifest JSON | Built in | `engine/manifest.json` (units metres, Y up, per-engine import note, per-object `fbx`, `lods`, `collision`) | per objects drawn |
 | Engine | FBX | Built in when present | `models/{objectId}.fbx`, copied when the dress job's `output_keys` hold one. Never converted. | visual only |
-| Engine | Collision meshes | Built in | `engine/collision.glb`, one node per collider from `colliders()` (#17): box, or wedge for ramps. Unreal and Unity: `UCX_{objectId}`. Godot (#377): `{objectId}-convcolonly`, unique per package, imported as a `StaticBody3D` with a convex shape | visual only if any collider comes from a generated object |
+| Engine | Collision meshes | Built in | `engine/collision.glb`, one node per collider from `colliders()` (#17): box, or wedge for ramps. A wall with doors is several boxes (writer profile 2). Unreal and Unity: `UCX_{objectId}`. Godot (#377): `{objectId}-convcolonly`, unique per package, imported as a `StaticBody3D` with a convex shape | visual only if any collider comes from a generated object |
 | Engine | LODs | Built in | `engine/lods/{objectId}_lod{n}.glb`, copied from the keys #17 persists in `settings["lens-games"].lods` | visual only |
 | Engine | Separate textures | Soon | Textures stay embedded in each generated GLB | |
 | BIM | IFC4 | Built in | `bim/scene.ifc` | per objects drawn |

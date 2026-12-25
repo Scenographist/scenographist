@@ -140,6 +140,10 @@
     {
       "name": "0035_review_comment_playback.sql",
       "sha256": "fc8430f1d3a6fac05adcecd49093a06473e300a871fa36ead2aa2ba4a94cd9fa"
+    },
+    {
+      "name": "0037_password_resets.sql",
+      "sha256": "2246a545948ac4608944f22b1dee4b438743b51b93b03b3ef5531da1498634c6"
     }
   ],
   "durableObjects": [

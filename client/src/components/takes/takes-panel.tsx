@@ -21,7 +21,6 @@ import {
 } from "@shared/takes";
 import { apiRequest } from "@/lib/queryClient";
 import { registerShortcut } from "@/lib/shortcuts";
-import { useDialogReturnFocus } from "@/hooks/use-dialog-return-focus";
 import { formatLength } from "@/lib/units";
 import {
   AlertDialog,
@@ -39,6 +38,7 @@ import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Viewport, type ViewportExtras } from "@/components/studio/viewport";
 import { PublishTake } from "./publish-take";
+import { FrozenCells } from "./frozen-cells";
 import { SightlineReviewPanel } from "./sightline-review";
 import { StillRequest } from "./still-request";
 
@@ -82,6 +82,12 @@ export function takeTree(takes: Take[]) {
 
 function useTake(id: string | null) {
   return useQuery<Take>({ queryKey: [`/api/takes/${id}`], enabled: !!id, staleTime: Infinity });
+}
+
+function NativeTakeTools({ takeId }: { takeId: string }) {
+  const take = useTake(takeId);
+  if (!take.data) return null;
+  return <><NativeStepDownload take={take.data} /><FrozenCells take={take.data} /></>;
 }
 
 function NativeStepDownload({ take }: { take: Take }) {
@@ -374,10 +380,10 @@ export function Compare({
         {mode === "wipe" ? (
           <>
             <div className="absolute inset-0">
-              <Viewport scene={left.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} />
+              <Viewport scene={left.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} noticeSide="left" />
             </div>
             <div className="absolute inset-0" style={{ clipPath: `inset(0 0 0 ${split}%)` }}>
-              <Viewport scene={right.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} />
+              <Viewport scene={right.data.snapshot} assetUrl={assetUrl} readOnly cameraPose={camera} noticeSide="right" />
             </div>
             <div
               role="slider"
@@ -501,8 +507,6 @@ export function TakesPanel({
   onExport?: (takeId: string) => void;
   initialTakeId?: string | null;
 }) {
-  const returnFocus = useDialogReturnFocus();
-  const restoreFocus = useDialogReturnFocus();
   const client = useQueryClient();
   const key = [`/api/scenes/${scene.id}/takes`];
   const list = useQuery<TakeList>({ queryKey: key, enabled: open, staleTime: 0 });
@@ -713,7 +717,6 @@ export function TakesPanel({
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
-        {...returnFocus}
         side="right"
         className="w-full sm:w-[720px] sm:max-w-[720px] overflow-auto font-mono"
         // Escape in the rename field cancels the rename; it must not also close the panel.
@@ -944,7 +947,7 @@ export function TakesPanel({
                           Publish…
                         </Button>
                       </div>
-                      {open && focused?.id === take.id && <NativeStepDownload key={take.id} take={take} />}
+                      {open && focused?.id === take.id && <NativeTakeTools key={take.id} takeId={take.id} />}
                       {(restoreWhy || approveWhy) && (
                         <p className="text-muted-foreground">
                           {restoreWhy && <span id={`restore-why-${take.id}`}>Restore is off · {restoreWhy}. </span>}
@@ -1020,7 +1023,7 @@ export function TakesPanel({
         )}
       </SheetContent>
       <AlertDialog open={!!confirming} onOpenChange={(next) => !next && setConfirming(null)}>
-        <AlertDialogContent {...restoreFocus}>
+        <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Restore Take {confirming?.take.number} over the working scene?</AlertDialogTitle>
             <AlertDialogDescription>

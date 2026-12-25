@@ -54,7 +54,7 @@ test("previews, recovers from a stale edit, saves, reopens and restores the fram
   const before = (await read()).objects[0];
   await page.goto(studio);
   await perspectiveMode(page).press("Enter");
-  await page.getByRole("button", { name: /^Collapse dock/ }).press("Enter");
+  await expect(page.getByRole("button", { name: /^Expand dock/ })).toBeVisible();
   await selectFrame(page).press("Enter");
 
   const panel = openingPanel(page);
@@ -143,7 +143,7 @@ test.describe("phone", () => {
     const { studio, read } = await setup(context, "cad-opening-phone");
     await page.goto(studio);
     await perspectiveMode(page).tap();
-    await page.getByRole("button", { name: /^Collapse dock/ }).tap();
+    await expect(page.getByRole("button", { name: /^Expand dock/ })).toBeVisible();
     const tab = (name: string) => page.getByRole("button", { name, exact: true });
     await tab("Outliner").tap();
     await selectFrame(page).tap();
