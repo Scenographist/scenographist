@@ -95,7 +95,7 @@ it("tells a validation refusal apart from a missing binding, and an empty or bla
   const blank = await call(counting, "/api/breakdowns", json("POST", { projectId, brief: "   \n\t ", discipline: "stage" }));
   expect(blank.status).toBe(422);
   const refused = (await blank.json()) as { error: string; details: { breakdownId: string } };
-  expect(refused.error).toBe("Add a place and the objects or spatial details to break down");
+  expect(refused.error).toBe("Too short to break down: 0 words, and at least 12 are needed. Add a place and the objects or spatial details.");
   const retry = await call(counting, `/api/breakdowns/${refused.details.breakdownId}/retry`, json("POST", {}));
   expect(retry.status).toBe(422);
   expect(((await (await call(counting, `/api/breakdowns/${refused.details.breakdownId}`)).json()) as { status: string }).status).toBe("failed");

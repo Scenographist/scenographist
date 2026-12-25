@@ -42,9 +42,11 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { escapeForbidden, parseJson } from './bounded-input.mjs';
 import { assertionId, validate } from './schemas.mjs';
 import { readEvidenceText } from './manifest.mjs';
-import { assertNoSecrets, redactString } from './redact.mjs';
+import { MARKERS } from '../ci/artifact-check.mjs';
+import { assertNoSecrets, MARK, redactString } from './redact.mjs';
 
 export { assertionId };
 
@@ -80,6 +82,11 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 const isInt = (v) => Number.isSafeInteger(v) && v >= 0;
 const millis = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1e10 ? Math.round(v) : null);
+/**
+ * A test title as it is published. The markers of the CI artifact check are masked too: a test may name
+ * one in its title, and the check would then fail a job whose tests all passed.
+ */
+const redactTitle = (title) => MARKERS.reduce((text, { id, re }) => text.replace(new RegExp(re.source, 'g'), MARK(id)), redactString(title).text);
 
 
 /** The repository-relative path of a reported file, or null when it is outside root or not a test file path. */
@@ -170,7 +177,8 @@ export function testEvents(report, { suite, testedSha, repository, run = null, r
       const ancestors = Array.isArray(a?.ancestorTitles) ? a.ancestorTitles : null;
       const titles = ancestors ? [...ancestors, a?.title] : null;
       const titlePath = titles && titles.length <= MAX_DEPTH && titles.every(validTitle)
-        ? titles.map((title) => redactString(title).text)
+        // Direction marks and zero-width spaces are fine in a title, but no evidence reader accepts them.
+        ? titles.map((title) => redactTitle(escapeForbidden(title)))
         : null;
       if (!titlePath || !titlePath.every(validTitle)) {
         add({ code: 'invalid-title', file });
@@ -363,8 +371,14 @@ async function main(argv, env) {
   } catch {
     throw new Error('refusing to write test events containing sensitive text');
   }
+  const text = JSON.stringify(doc, null, 2) + '\n';
+  try {
+    parseJson(text);
+  } catch (error) {
+    throw new Error(`refusing to write a document that evidence readers refuse (${error?.code ?? 'unreadable'})`);
+  }
   await mkdir(dirname(output), { recursive: true });
-  await writeFile(output, JSON.stringify(doc, null, 2) + '\n');
+  await writeFile(output, text);
   const c = doc.counts;
   console.log(
     `test-events ${doc.suite}: ${c.files} files, ${c.assertions} assertions (${c.passed} passed, ${c.skipped} skipped, ${c.todo} todo, ${c.assertionFailures} assertion failures, ${c.setupBlocked} setup-blocked; ${c.setupFailures} setup failures)`,

@@ -20,7 +20,8 @@ the records.
 - `validate`: the `npm test` step is spelled out as the same two commands in the
   same order (`npm run test:worker && npm run test:client`). Each also gets
   `--reporter=default --reporter=json --outputFile.json=…`. The default
-  reporter's output is the same, and so is the exit code (see Evidence).
+  reporter's output is the same, and so is the exit code, unless the report
+  cannot be written (see Evidence and Limitations).
 - Then, in each of the two jobs, three steps run after the job's existing upload:
   1. the sidecar, with `if: always()`, `continue-on-error: true` and
      `timeout-minutes: 3`;
@@ -44,7 +45,7 @@ No `pull_request_target`, no secrets, no `id-token`.
 | The sidecar hangs | It is stopped at 3 minutes (each child at 2), and the job's result is kept. |
 | No run identity or another manifest build failure | There is no readiness output. The guard still scans the directory, and the upload is skipped. |
 | The advisory upload fails or times out | The step records the transport failure. The existing test and gate results are kept. |
-| `artifact-check.mjs` finds a secret marker, a symlink or an unexpected file in `test-results/intelligence/` | This step has no `continue-on-error`, the same as every other artifact check: a leak fails the job and nothing is uploaded. This is deliberate. Only the sidecar writes that directory, and nothing is required (`require: []`), so a missing record never trips it. |
+| `artifact-check.mjs` finds a secret marker, a symlink or an unexpected file in `test-results/intelligence/` | This step has no `continue-on-error`, the same as every other artifact check: a leak fails the job and nothing is uploaded. This is deliberate. Only the sidecar writes that directory, and nothing is required (`require: []`), so a missing record never trips it. A marker in a test title does not trip it either: titles are masked first. |
 
 The step summary carries fixed text, artifact names, exit codes and the digest.
 It never carries report text, test messages or stack traces.
@@ -102,10 +103,13 @@ nothing was written.
 ## Limitations
 
 - Cross-slot verification (`browser-receipt.mjs verify`) is not run in CI. It
-  needs both slots' receipts, and the `studio-e2e` reconcile job is
+  needs every slot's receipt, and the `studio-e2e` reconcile job is
   deliberately left untouched. It belongs to the out-of-run collector
   (#595/#596), which has a trusted digest.
 - `device-software` and the other report-producing jobs get no sidecar here.
+- The JSON reporter runs inside the required test step. If it cannot write its
+  report (a full disk, or a file where `test-results/` should be), Vitest exits
+  1 even when every test passed. The job then fails; it never passes wrongly.
 - Vitest writes the JSON report only when the run reaches its reporters. A run
   that crashes before that leaves no report, so no test-events record.
 - Artifacts are kept for 7 days, like the others.

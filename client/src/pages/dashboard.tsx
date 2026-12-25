@@ -3,6 +3,7 @@
 // on the last saved scene, then New scene. Every start opens the one New scene
 // sheet (#353); the brief opens it at its Breakdown step. Filters, Needs you
 // and usage fold into Scene options. This page creates no scene itself.
+import { briefLengthRefusal, briefLongEnough } from "@shared/brief-policy";
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { Link } from "wouter";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
@@ -15,7 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { CostLine } from "@/components/ui/cost-line";
 import { SavedBrief } from "@/components/dashboard/saved-brief";
 import type { BriefDraft, DraftReference } from "@shared/brief-draft";
-import { SceneCard } from "@/components/dashboard/scene-card";
+import { SceneCard, takeLabel } from "@/components/dashboard/scene-card";
 import { openNewScene, type BreakdownPrice } from "@/components/new-scene/new-scene-sheet";
 import { SAMPLE, type CreationStart } from "@/components/new-scene/creation-panel";
 import { FREE_SAMPLES } from "@shared/scene-creation";
@@ -23,6 +24,7 @@ import { formatLength } from "@/lib/units";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
+import { nothingFocused, onceFocusReturned } from "@/lib/return-focus";
 import { useShortcut } from "@/lib/shortcuts";
 import { relativeTime } from "@/lib/relative-time";
 import { briefDestination, destinationKnown, destinationReason, type BriefDestination } from "@/lib/brief-destination";
@@ -35,6 +37,7 @@ import {
   type NeedsYouItem,
   type Project,
   type SceneStage,
+  type SceneUsage,
   type UsageResponse,
 } from "@shared/schema";
 
@@ -81,7 +84,10 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
     newName,
     brief,
   );
-  const reason = destinationReason(destination);
+  const missing = destinationReason(destination);
+  // The one brief rule the sheet and the server also apply (#836), said before
+  // anything opens instead of after.
+  const reason = missing ?? (brief.trim() ? briefLengthRefusal(brief) : null);
   const existingProject = destination.state === "chosen" ? destination.projectId : undefined;
   const scopedReferences = references.filter(reference => !reference.projectId || reference.projectId === existingProject);
   const fixedDimensions = existingProject && savedDimensions?.projectId === existingProject ? savedDimensions.dimensions : undefined;
@@ -118,7 +124,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
       setUploading(false);
     }
   }
-  const canStart = !!brief.trim() && !uploading && destinationKnown(destination);
+  const canStart = briefLongEnough(brief) && !uploading && destinationKnown(destination);
   // One start per press: while the New scene sheet is open over the page, or
   // in the moment before it renders, a second click or ⌘↵ is ignored, so a
   // rapid double submit opens one flow.
@@ -493,7 +499,19 @@ export function NeedsYouList({ items, now, truncated = [] }: { items: NeedsYouIt
   );
 }
 
-function UsagePanel({ data, error }: { data?: UsageResponse; error: Error | null }) {
+/**
+ * What a scene's credits cell can say truthfully (#841). No job at all is a
+ * known zero; a job without a recorded cost is not zero, and an older or
+ * unprepared server leaves it unknown.
+ */
+export function creditsLabel(row: SceneUsage, available: boolean, unit: string | null): string {
+  const amount = (n: number) => `${n} ${unit ?? "credits"}`;
+  if (!available || row.jobs === undefined) return row.credits === null ? "Unavailable" : amount(row.credits);
+  if (row.jobs === 0) return `${amount(0)} · no jobs`;
+  if (row.credits === null) return "Not recorded";
+  return row.unpricedJobs ? `${amount(row.credits)} + ${row.unpricedJobs} not recorded` : amount(row.credits);
+}
+export function UsagePanel({ data, error }: { data?: UsageResponse; error: Error | null }) {
   return (
     <section aria-label="Usage" className="border rounded-md p-4 space-y-2">
       <h2 className="text-xs uppercase tracking-wider text-muted-foreground">Cost per scene</h2>
@@ -503,18 +521,28 @@ function UsagePanel({ data, error }: { data?: UsageResponse; error: Error | null
         <Skeleton className="h-16 w-full" />
       ) : (
         <>
-          {!data.available && <p className="text-xs text-muted-foreground">Per-object job costs arrive with Dress mode (#9).</p>}
-          <table className="w-full text-sm font-mono">
+          <p className="text-xs text-muted-foreground" id="usage-notes">
+            {data.available
+              ? "Objects in scene counts everything placed, including free blockout boxes. Generated counts what a job made. Credits are the quotes on every job, including failed and cancelled ones; they are not your balance or a charge."
+              : "Job costs can't be read here, so credits and generated counts are unavailable, not zero."}
+          </p>
+          <table className="w-full text-xs sm:text-sm font-mono" aria-label="Cost per scene" aria-describedby="usage-notes">
             <thead className="text-xs text-muted-foreground text-left">
-              <tr><th className="font-normal">Scene</th><th className="font-normal text-right">Credits spent</th><th className="font-normal text-right">Objects</th><th className="font-normal text-right">Worlds</th></tr>
+              <tr className="align-bottom">
+                <th scope="col" className="font-normal">Scene</th>
+                {["Objects in scene", "Generated objects", "Generated worlds", "Credits quoted"].map((name) => (
+                  <th key={name} scope="col" className="font-normal text-right pl-2">{name}</th>
+                ))}
+              </tr>
             </thead>
             <tbody>
               {data.rows.map((r) => (
                 <tr key={r.sceneId} className="border-t">
-                  <td className="py-1">{r.title}</td>
-                  <td className="text-right">{r.credits === null ? "—" : `${r.credits} ${data.unit ?? ""}`.trim()}</td>
-                  <td className="text-right">{r.objects}</td>
-                  <td className="text-right">{r.worlds}</td>
+                  <td className="py-1 break-words">{r.title}</td>
+                  {[r.sceneObjects, r.generatedObjects, r.generatedWorlds].map((n, i) => (
+                    <td key={i} className="text-right pl-2">{n ?? "Unavailable"}</td>
+                  ))}
+                  <td className="text-right pl-2">{creditsLabel(r, data.available, data.unit)}</td>
                 </tr>
               ))}
             </tbody>
@@ -591,7 +619,7 @@ function ResumeCard({ scene, onNew, briefToggle, primaryRef }: { scene: Dashboar
         <h2 id="resume-title" className="font-serif text-2xl leading-tight break-words">{scene.title}</h2>
         <p className="text-xs font-mono text-muted-foreground">
           {formatLength(width)} × {formatLength(depth)} × {formatLength(height)} · <span className="capitalize">{scene.discipline}</span> · {stageLabels[scene.stage]}
-          {scene.latestTake ? ` · take ${scene.latestTake}` : ""}
+          {scene.latestTake ? ` · ${takeLabel(scene.latestTake)}` : ""}
         </p>
         <p className="text-xs font-mono" data-testid="resume-saved">
           <Check className="inline h-3 w-3 mr-1" aria-hidden />
@@ -767,7 +795,9 @@ function BesideThisStep() {
           ))}
         </ol>
       </details>
-      <p className="text-xs text-muted-foreground">Every tool's purpose, inputs and cost: Help, beside Commands.</p>
+      <p className="text-xs text-muted-foreground">
+        Every tool's purpose, inputs and cost: <Link href="/help" className="inline-flex min-h-11 items-center underline underline-offset-4 text-foreground sm:min-h-0">Studio tool guide</Link>
+      </p>
     </aside>
   );
 }
@@ -813,13 +843,15 @@ export default function Dashboard() {
   const primaryButton = useRef<HTMLButtonElement>(null),
     primaryLink = useRef<HTMLAnchorElement>(null);
   // Initial focus on the primary start (Try a sample, or Resume) once the
-  // list arrives, so Enter opens it; never taken from a control in use.
+  // list arrives, so Enter opens it; never taken from a control in use
+  // or from one an open dialog will return focus to.
   const focused = useRef(false);
   useEffect(() => {
     if (focused.current || !scenes.isSuccess) return;
-    focused.current = true;
-    if (document.activeElement && document.activeElement !== document.body) return;
-    (primaryButton.current ?? primaryLink.current)?.focus({ preventScroll: true });
+    return onceFocusReturned(() => {
+      focused.current = true;
+      if (nothingFocused()) (primaryButton.current ?? primaryLink.current)?.focus({ preventScroll: true });
+    });
   }, [scenes.isSuccess, firstRun]);
   const filtersOnRef = useRef(filtersOn);
   filtersOnRef.current = filtersOn;

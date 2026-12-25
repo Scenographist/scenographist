@@ -56,6 +56,8 @@ const state = {
   stats: new Map<string, ObjectStats>(),
   version: 0,
 };
+type Orbit = Record<"position" | "target", { x: number; y: number; z: number }>;
+let orbit: (() => Orbit) | null = null;
 let capture: (() => string | null) | null = null;
 const renderers = new Set<THREE.WebGLRenderer>();
 const listeners = new Set<() => void>();
@@ -71,6 +73,15 @@ export const viewportBridge = {
     };
   },
   renderer: () => Array.from(renderers).at(-1),
+  /** The 3D view on screen reports its orbit on request, so a view nobody has turned yet has one too. */
+  registerOrbit(read: () => Orbit) {
+    orbit = read;
+    return () => {
+      if (orbit === read) orbit = null;
+    };
+  },
+  /** Null with no 3D view open, or while a panel holds the camera. */
+  orbit: () => (state.view ? null : (orbit?.() ?? null)),
   get: () => state,
   version: () => state.version,
   setView(view: ViewOverride | null) {

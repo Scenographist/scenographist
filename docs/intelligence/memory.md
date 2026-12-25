@@ -174,9 +174,9 @@ evaluation epochs are refused. These paths make no external requests or
 changes to model weights.
 
 The integration is single-process and exercised with synthetic qualification
-and evaluation receipts. Wiring the actual #605 qualification and #609
-evaluation producers, and durable generation exchange under #604, remains
-separate. Candidate processes should receive scoped calls and never the
+and evaluation receipts. [learning-loop.md](learning-loop.md) joins it to the #605
+qualification, the #616 isolated verification, the #609 scorer and the #604
+on-disk store, and [memory-store.md](memory-store.md) keeps the memory across restarts; a real evaluation has not been run. Candidate processes should receive scoped calls and never the
 authority, store, trusted readers or operator rollback handle.
 
 Withdrawing an admission, for any reason, revokes the claim. The same patch for

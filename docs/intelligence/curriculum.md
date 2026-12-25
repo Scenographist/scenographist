@@ -8,15 +8,17 @@ The module is deterministic, with no I/O, and never mutates its inputs. It reuse
 - the task was introduced after the generation's round;
 - no entry the generation holds was learned from it.
 
-## Contracts (v0, provisional; #583 owns the closed schemas)
+## Contracts (provisional; #583 owns the closed schemas)
 
-### `sceno.intelligence.curriculum/v0`
+### `sceno.intelligence.curriculum/v1`
 
 | Field | Rules |
 | --- | --- |
 | `capabilities` | A list of `{ id, levels (1-5), requires: [{ capability, level }] }` |
-| `mastery` | `{ threshold (0-1], minTasks ≥ 1 }` |
+| `mastery` | `{ threshold (0-1], minTasks ≥ 1, minLowerBound }`. The last is above 0 and below the threshold |
 | `approvedSources` | Plain ids |
+
+A `v0` curriculum is refused, not upgraded, because it doesn't say how sure a promotion must be. **The owner chooses `minLowerBound`.** The fixture's 0.4 only suits its handful of made-up tasks; routing uses 0.70.
 
 Refused: unknown fields, duplicate ids, unknown prerequisites, prerequisite levels out of range, and prerequisite cycles.
 
@@ -27,7 +29,7 @@ Refused: unknown fields, duplicate ids, unknown prerequisites, prerequisite leve
 
 ### Outputs
 
-- `sceno.intelligence.gap-report/v0`
+- `sceno.intelligence.gap-report/v1`
 - `sceno.intelligence.research-request/v0`
 - `sceno.intelligence.generation-comparison/v0`
 
@@ -35,12 +37,13 @@ Refused: unknown fields, duplicate ids, unknown prerequisites, prerequisite leve
 
 ### `discoverGaps`
 
-Requires an approved generation. Each capability level gets one row with one of three statuses:
+Requires an approved generation. Each capability level gets one row with one of four statuses:
 
 | Status | Condition |
 | --- | --- |
 | `unmeasured` | Fewer than `minTasks` fresh results, whatever the pass rate |
-| `mastered` | Pass rate ≥ threshold |
+| `mastered` | Pass rate ≥ threshold, and its Wilson 95% lower bound ≥ `minLowerBound` |
+| `unconfirmed` | Pass rate ≥ threshold, but over too few tasks to rule out luck. 3 of 4 passes a 75% threshold with a lower bound of 0.30 |
 | `gap` | Otherwise |
 
 A level is `blockedBy` the level below it and by its capability's prerequisites until those are mastered.
@@ -59,7 +62,7 @@ Produces one request per finding:
 | Request | When | Content |
 | --- | --- | --- |
 | `research` | An unblocked gap | The failing tasks as evidence, and the curriculum's approved sources only |
-| `fresh-tasks` | An unblocked, unmeasured level | How many tasks are needed |
+| `fresh-tasks` | An unblocked, unmeasured or unconfirmed level | The fewest further tasks that could settle it, if all of them pass. `null` when no number would |
 | `wait` | A blocked level | The blockers |
 
 Ordering:
@@ -74,7 +77,9 @@ Moves the state at most one level per call:
 - **Up:** when the next level is mastered and the prerequisites are held in the state given.
 - **Down one:** when the held level is now a gap.
 
-Unmeasured levels change nothing. A level is never skipped.
+Unmeasured and unconfirmed levels change nothing. A level is never skipped.
+
+**Suspended:** when a prerequisite is no longer held, every capability that depends on it, directly or through another, is listed in `suspended` and can't move up. It keeps its level, because its own tasks still pass, and counts again once the prerequisite is regained. Whoever uses the state must not rely on a suspended capability.
 
 ### `compareGenerations`
 
@@ -111,9 +116,9 @@ There are 21 tests: 8 malformed-curriculum fixtures plus the gap, routing, progr
 
 ## Limitations
 
-- **Provisional contracts.** The v0 contracts are provisional. Results are trusted as given until #609 seals them.
-- **Pass rate only.** Mastery is a pass-rate threshold with a minimum task count. There is no confidence interval, so a small `minTasks` can promote on luck.
-- **Prerequisites are not rechecked.** Prerequisites gate advancement but do not demote dependants: a capability keeps its level if a prerequisite later regresses. The regression shows in the gap report as a block on higher levels.
+- **Provisional contracts.** The contracts are provisional. Results are trusted as given until #609 seals them.
+- **Repeated tries.** The bound covers one measurement. Measuring again until a level passes would still promote on luck; `VerifiedMemory` accepts each evaluation receipt once, but doesn't limit how many are made.
+- **Tasks are treated as independent.** Several near-copies of one task make the bound look better than it is.
 - **Research requests are plans.** Approved source ids are not resolved or fetched here. Research reconciliation is SCENO-INT-33 (#613); admission of what research finds is SCENO-INT-35 (#615).
 - **Synthetic fixtures.** The fixtures are synthetic.
 
@@ -121,7 +126,7 @@ There are 21 tests: 8 malformed-curriculum fixtures plus the gap, routing, progr
 
 - Every refusal returns `problems` with a stable `code` and no partial result.
 - Progression returns a new state with its `changes`. To undo it, keep the previous state.
-- To remove the feature, revert the PR. It adds only this document, the module, its test and its fixtures. Nothing imports them.
+- To remove the feature, revert the PR. Only `verified-memory.mjs` imports the module.
 
 VerifiedMemory's assess and compare methods source approved generations from
 the active lineage and require a trusted evaluation receipt. Research requests
