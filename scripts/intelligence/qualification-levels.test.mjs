@@ -34,7 +34,7 @@ test('an open question blocks its row however good the receipt', () => {
   const levels = run(doc, rows.map((row) => receipt(row)));
   const open = new Set(rows.filter((row) => row.openQuestions.length).map((row) => row.id));
   for (const row of levels.flatMap((level) => level.requirements)) assert.equal(row.met, !open.has(row.id), row.id);
-  assert.ok(levels.every((level) => !level.met));
+  assert.deepEqual(levels.map((level) => level.met), [true, false, false, false, false, false], 'only L0 has no open question left');
 });
 
 test('with every question answered, real, accepted receipts meet all levels in order', () => {
@@ -47,7 +47,7 @@ test('with every question answered, real, accepted receipts meet all levels in o
 });
 
 test('a receipt is refused for each thing that is wrong with it', () => {
-  for (const [over, reason] of [[{ evidence: 'synthetic' }, /made-up/], [{ evidence: 'fixture' }, /made-up/], [{ commit: 'c'.repeat(40) }, /another commit/], [{ reviewer: 'producer' }, /producer reviewed/],
+  for (const [over, reason] of [[{ evidence: 'synthetic' }, /made-up/], [{ evidence: 'fixture' }, /made-up/], [{ commit: 'c'.repeat(40) }, /another commit/], [{ reviewer: 'producer' }, /producer reviewed/], [{ producer: ['reviewer'] }, /fields/],
     [{ expiresAt: '2026-12-25T12:00:00Z' }, /expired/], [{ reviewedAt: '2026-12-27T00:00:00Z' }, /not reviewed/], [{ reviewedAt: 'soon' }, /not reviewed/], [{ measured: { passed: 3, of: 2 } }, /value/], [{ measured: { done: true } }, /value/], [{ note: 'x' }, /fields/],
     [{ measured: { passed: 49, of: 49 } }, /needs 50 trials/], [{ measured: { passed: 84, of: 100 } }, /needs 85%/]]) assert.match(reasonsFor('L2-routine', over).join(), reason);
   assert.deepEqual(reasonsFor('L2-routine', { measured: { passed: 51, of: 60 } }), [], 'exactly 85%');
@@ -81,10 +81,16 @@ test('a failed receipt is not hidden by one that passed', () => {
 });
 
 test('a broken document or stray receipt is refused', () => {
-  const change = (edit) => { const copy = structuredClone(doc); edit(copy); return validateLevels(copy).length; };
+  const problems = (edit) => { const copy = structuredClone(doc); edit(copy); return validateLevels(copy).join(); };
+  const change = (edit) => problems(edit).length;
   assert.ok(change((d) => d.levels.pop()));
   assert.ok(change((d) => { d.levels[3].after = []; }));
   assert.ok(change((d) => { d.levels[3].requirements[0].openQuestions = []; }));
+  assert.match(problems((d) => { Object.assign(d.levels[3].requirements[0], { openQuestions: [], proposal: null }); }), /open threshold needs its question/);
+  assert.match(problems((d) => { d.levels[3].requirements[1].id = d.levels[3].requirements[0].id; }), /fields/);
+  assert.match(problems((d) => { d.levels[3].requirements[0].external = 5; }), /state/);
+  assert.match(problems((d) => { d.levels[3].requirements[0].answer = { text: 'x', source: 'y' }; }), /settles the question/, 'not while it is open');
+  assert.match(problems((d) => { d.levels[0].requirements[1].answer.source = ''; }), /names its source/);
   assert.ok(change((d) => { d.levels[3].requirements[0].measure.min = 90; }));
   assert.ok(change((d) => { d.levels[1].requirements[0].id = 'L2-x'; }));
   assert.throws(() => run(doc, [{ requirement: 'L9' }]), /names no requirement/);
