@@ -21,6 +21,11 @@ const run = (attempt = 1, job = SHARD_JOB) => ({ id: '555', attempt, job });
 const receipt = (slot, { report = read(`shard-${slot}.results.json`), plan = read('plan.json'), ...o } = {}) =>
   browserReceipt(report, { plan, slot, approved, repository: REPO, testedSha: SHA, run: run(), ...o });
 const expected = { total: 2, repository: REPO, testedSha: SHA, runId: '555', attempt: 1 };
+/** The workflow with another shard list, however many it has now. */
+const withShards = (ci, list) => {
+  assert.equal(ci.match(/shard: \[[\d, ]+\]/g)?.length, 1);
+  return ci.replace(/shard: \[[\d, ]+\]/, `shard: ${list}`);
+};
 const codes = (x) => x.problems.map((p) => p.code);
 
 test('a normal shard gives a verified receipt bound to repository, commit, run, attempt, job and plan', () => {
@@ -50,9 +55,9 @@ test('exact partition: both slots verify, and the total comes from the workflow 
   assert.equal(v.ok, true);
   assert.equal(v.cases, 5);
   const ci = readFileSync(fileURLToPath(new URL('../../.github/workflows/ci.yml', import.meta.url)), 'utf8');
-  assert.equal(totalFromWorkflow(ci), 2);
-  assert.equal(totalFromWorkflow(ci.replace(/shard: \[1, 2\]/, 'shard: [1]')), 1);
-  assert.equal(totalFromWorkflow(ci.replace(/shard: \[1, 2\]/, 'shard: [1, 3]')), null);
+  assert.equal(totalFromWorkflow(ci), 3);
+  assert.equal(totalFromWorkflow(withShards(ci, '[1]')), 1);
+  assert.equal(totalFromWorkflow(withShards(ci, '[1, 3]')), null);
 });
 
 test('negative: a missing slot, a duplicate slot and an extra slot are refused', () => {
@@ -173,10 +178,15 @@ test('CLI: receipt and verify exit 0 when verified, 1 when not, 2 when nothing u
 
   assert.equal(make(1).status, 0);
   assert.equal(make(2).status, 0);
-  const verify = (files, extra = []) => cli(['verify', ...files, '--sha', SHA, '--run', '555', '--attempt', '1', ...extra]);
+  // The fixtures are a two-slot plan, so the count comes from a two-slot workflow.
+  const workflow = join(dir, 'ci.yml');
+  writeFileSync(workflow, withShards(readFileSync(fileURLToPath(new URL('../../.github/workflows/ci.yml', import.meta.url)), 'utf8'), '[1, 2]'));
+  const verify = (files, extra = ['--workflow', workflow]) => cli(['verify', ...files, '--sha', SHA, '--run', '555', '--attempt', '1', ...extra]);
   const both = verify([join(dir, 'r1.json'), join(dir, 'r2.json')]);
   assert.equal(both.status, 0, both.stderr);
   assert.equal(verify([join(dir, 'r1.json')]).status, 1);
+  // By default it is this repository's own: two receipts are not its three shards.
+  assert.equal(verify([join(dir, 'r1.json'), join(dir, 'r2.json')], []).status, 1);
   assert.equal(verify([join(dir, 'r1.json'), join(dir, 'r1.json'), join(dir, 'r2.json')]).status, 1);
 
   writeFileSync(join(dir, 'garbage.json'), '{"PRIVATE_TOKEN": ');
