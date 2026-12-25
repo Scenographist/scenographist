@@ -197,7 +197,8 @@ export function GuidedStudio({
   const narrow = useMedia("(max-width: 639px)"), short = useMedia("(max-height: 500px)"), phone = mobile && (narrow || short);
   const tiny = useMedia("(max-height: 640px)");
   // At large text the words need a phone's screen: the scene waits behind Show plan, 3D (#137).
-  const large = useLargeText() && mobile, [sceneShown, setSceneShown] = useState(false);
+  // A tablet has room for both.
+  const enlarged = useLargeText() && mobile, large = enlarged && phone, [sceneShown, setSceneShown] = useState(false);
   // On a low screen that is not enough: there Guided scrolls as a page does.
   const scrolls = large && tiny;
   const sideways = useMedia("(min-width: 560px) and (max-height: 500px)") && mobile && !large;
@@ -503,14 +504,14 @@ export function GuidedStudio({
           so no state or name takes height from the model. The details stay
           for AT. */}
       {mobile ? (
-        <header className={cn("flex min-w-0 items-center gap-2 border-b px-3", large && "shrink-0 flex-wrap gap-y-1 py-1.5")}>
+        <header className={cn("flex min-w-0 items-center gap-2 border-b px-3", enlarged && "shrink-0 gap-y-1 py-1.5", large && "flex-wrap")}>
           <div className={cn("min-w-0 flex-1", large && "basis-full")}>
-            <h1 className={cn("font-serif text-lg leading-6", large ? "line-clamp-2 break-words" : "truncate")} title={scene.title}>{scene.title}</h1>
+            <h1 className={cn("font-serif text-lg leading-6", enlarged ? "line-clamp-2 break-words" : "truncate")} title={scene.title}>{scene.title}</h1>
             <span className="sr-only">{details}</span>
-            <div className={cn("flex min-w-0 items-center gap-x-1.5 text-[11px] leading-4", large ? "flex-wrap" : "h-4")}>
+            <div className={cn("flex min-w-0 items-center gap-x-1.5 text-[11px] leading-4", enlarged ? "flex-wrap" : "h-4")}>
               <GuidedSaveState inline savedAt={savedAt} take={take} pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} />
               <p role="status" data-testid="guided-selection-bar" className={cn("relative min-w-0 truncate", panelOpen && object && "hidden")}>
-                {!large && <span aria-hidden className="text-muted-foreground">· </span>}
+                {!enlarged && <span aria-hidden className="text-muted-foreground">· </span>}
                 {object ? (<>
                   <span className="text-muted-foreground">Selected</span>{" "}
                   <span className="text-primary">{object.name}</span>

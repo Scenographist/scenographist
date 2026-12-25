@@ -1493,7 +1493,7 @@ export function Viewport({
         <RestoredNotice revision={scene.revision} selection={scene.objects.filter((o) => selected.includes(o.id)).map((o) => o.name)}
           below={!!noticeInset} onDismiss={() => setRestored(false)} />
       )}
-      <div className={`absolute ${minimalReadouts === true ? "bottom-16" : "bottom-3"} left-3 pointer-events-none text-[11px] font-mono text-gray-300 space-y-1`}>
+      <div className={`absolute ${minimalReadouts === true ? "bottom-[64px]" : "bottom-3"} left-3 pointer-events-none text-[11px] font-mono text-gray-300 space-y-1`}>
         {caption && !unavailable && <p data-testid="canvas-caption">{caption}</p>}
         {!minimalReadouts && <p>{stats}</p>}
         {!minimalReadouts && <p>

@@ -70,7 +70,8 @@ left is saved by a swipe, as by Close.
 
 From 1.5 times the usual text size the words need the screen. The top bar keeps
 Back, the workspace and More, which then has Commands. In Guided the scene waits
-behind "Show plan, 3D" and the object list or an open sheet has its room; a walk, a
+behind "Show plan, 3D" and the object list or an open sheet has its room (a tablet has
+room for both); a walk, a
 placement, or a notice from the 3D view opens it by itself. The scene goes on
 behind it, so showing it again is immediate and the camera is where it was. Find by
 name is in Options, and Scene tools has the way to Advanced.
