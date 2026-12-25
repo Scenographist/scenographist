@@ -652,7 +652,7 @@ export default function Studio() {
       ...rows.slice(-49),
       {
         time: new Date().toISOString(),
-        message: `rail · ${applied.summary || "applied"} · ${applied.takeName}`,
+        message: ["rail", applied.summary || "applied", applied.takeName].filter(Boolean).join(" · "),
         failed: false,
         commandId: applied.command.id,
         action: {
@@ -660,15 +660,17 @@ export default function Studio() {
           run: () => undo(applied.command.id),
           note: "reverts only this command's operations",
         },
-        more: [
-          {
-            label: `open ${applied.takeName}`,
-            run: () => {
-              setRailTake(applied.takeId);
-              setTakesOpen(true);
-            },
-          },
-        ],
+        more: applied.takeId
+          ? [
+              {
+                label: `open ${applied.takeName}`,
+                run: () => {
+                  setRailTake(applied.takeId!);
+                  setTakesOpen(true);
+                },
+              },
+            ]
+          : [],
       },
     ]);
   const consoleRows = [
