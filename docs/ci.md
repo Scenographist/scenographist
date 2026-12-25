@@ -31,7 +31,7 @@ reads `ci.yml` to confirm three things:
 A job added to `ci.yml` without updating the table fails that test.
 
 The existing check names are unchanged. A skipped routed job still reports its
-own check, as "skipped". `studio-e2e` still passes only when both shards pass,
+own check, as "skipped". `studio-e2e` still passes only when every shard passes,
 or when both were skipped on the prose route.
 
 ## Browser shards: one count, verified reports, reconciled results
@@ -42,7 +42,7 @@ or when both were skipped on the prose route.
   hold one weight per slot.
   - `scripts/ci/shards.test.mjs` (in `workflow-lint`, every pull request)
     checks the current `ci.yml` and fails altered copies: a matrix slot
-    removed, the denominator changed to 3, a literal discovery count, a wrong
+    removed, the denominator changed to 2, a literal discovery count, a wrong
     weight count, a matrix `include`, `exclude` or second dimension, and
     `PWTEST_SHARD_WEIGHTS` set anywhere but the job's `env`.
   - The matrix and the weights are still two literals that this check holds
@@ -65,10 +65,10 @@ or when both were skipped on the prose route.
 
   The draw-input, Experience Studio and review-walkthrough workflows call the
   same script without a plan, so the first six causes apply there too.
-- **The two shards are reconciled** (#483). Each shard's
+- **The shards are reconciled** (#483). Each shard's
   `public-summary.json` carries a record: commit, run, attempt, slot, the
   digest of the complete assignment, and the ids it planned and completed
-  (Playwright id hashes; no titles). `studio-e2e` downloads both and runs
+  (Playwright id hashes; no titles). `studio-e2e` downloads them all and runs
   `scripts/ci/e2e-reconcile.mjs`, which passes only when:
   - there is one record per matrix slot;
   - every record is for this commit and run, and verified by its own shard;
@@ -78,7 +78,7 @@ or when both were skipped on the prose route.
 
   A partial re-run passes with the earlier shard's verified record from the
   same run. A record that is unverified, from a later attempt or from another
-  run fails; re-run both shards. The documentation-only skip is unchanged.
+  run fails; re-run every shard. The documentation-only skip is unchanged.
   Observed locally on 13 December 2026 (not in GitHub Actions): the full
   suite listed 312 cases, planned 126 and 186, and ran as two shards in 15.0
   and 19.4 minutes: 117 and 181 passed, 9 and 5 skipped, all approved. Both
@@ -86,7 +86,7 @@ or when both were skipped on the prose route.
   record marked as a later attempt.
   Not yet observed in GitHub Actions: a run of these jobs, and whether
   `download-artifact` returns the earlier attempt's artifact on a partial
-  re-run. If it does not, the step fails with `missing-slot` and both shards
+  re-run. If it does not, the step fails with `missing-slot` and every shard
   must be re-run.
 
 ## Routing: which pull requests skip the heavy jobs
@@ -417,8 +417,13 @@ packages already downloaded. `apt` still checks every package against Ubuntu's
 signed index. The run shows a warning when this happens. A download that fails
 twice fails the job.
 
-Browser jobs install their packages through `playwright install --with-deps` and
-do not use this script.
+Browser jobs use `scripts/ci/playwright-install.sh`. Playwright chooses its own
+packages (22 MB for Chromium) and downloads and installs them in one command,
+which must not be stopped halfway. The script therefore has it download only,
+for at most 180 seconds, drops the Azure line if that runs out, and then runs the
+usual `playwright install --with-deps`. In 160 CI runs of 22 to 24 December 2026
+the old step took 18 seconds at the median, but over 5 minutes in 7 of 556 cases.
+The slowest was cancelled after 20 minutes, and its job with it.
 
 ## Not yet shown on GitHub Actions
 
@@ -486,7 +491,17 @@ Waits varied with load, not with the change. Heads created between 15:00 and
 18:00 UTC mostly waited more than 20 minutes for their first job; those created
 after 18:00 waited under two.
 
-**Decision: keep two shards and the 35-minute limit.** With the browser work
+**Decision, 25 December 2026: three shards, still 35 minutes each.** Owner
+approved. The reason is the limit, not the time a pull request waits. By then
+both shards took 31 to 34 minutes, evenly split, and several runs were cancelled
+at 35 with no failed test. Replayed from measured times, 34:34:32 puts the
+slowest shard at 21 minutes of tests, with 478 cases and with 538. The cost is
+one more runner for each full run and its three minutes of set-up; on a busy day
+that job waits in the same queue. Not yet measured: the effect on gate time.
+
+The figures above and the reasoning below are from the two-shard runs.
+
+**Earlier decision: keep two shards and the 35-minute limit.** With the browser work
 split evenly and no extra wait, a third shard would save at most 10 / 12 min.
 It also adds a job to the same queue, so on a busy day it could make the gate
 slower. Starting shards earlier does not help while the first job waits too.

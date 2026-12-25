@@ -450,7 +450,7 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
             }
           }}
           placeholder="lower the ring truss by 1.5 m · @ object · / action"
-          className="flex-1 min-w-0 bg-transparent py-2 outline-none"
+          className="min-w-24 flex-1 bg-transparent py-2 outline-none"
         />
         {planning && (
           <span role="status" className="truncate max-w-[50%]">
@@ -458,7 +458,7 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
           </span>
         )}
         {!planning && (
-          <span className="hidden md:inline text-[11px] text-muted-foreground" data-testid="command-rail-hint">
+          <span className="hidden xl:inline text-[11px] text-muted-foreground" data-testid="command-rail-hint">
             @ object · / action · ↑ ↓ choose
           </span>
         )}
