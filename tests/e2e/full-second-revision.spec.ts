@@ -123,12 +123,12 @@ test('Take B widens the aperture, reorders the route, moves the emitter and shif
     packages.push({ kind, sha256: hash(bytes), files: Object.keys(files).sort(), route: true, cue: mentions(cueId), emitter: mentions(Q1_FIXTURE.emitters[0].id), assumptions: readiness.assumptions });
     await testInfo.attach(`${kind}-B.zip`, { body: bytes, contentType: 'application/zip' });
   }
-  // Known gap (#543): no package carries the score or the sound layout, and only Stage says it leaves cues out.
+  // Known gap (#543): no package carries the score or the sound layout, but every plan says so.
   // When either changes, this fails: replace it with a check of the 48-frame hold and the moved emitter.
   expect(packages.map(({ kind, cue, emitter }) => ({ kind, cue, emitter }))).toEqual(Object.keys(primary).map(kind => ({ kind, cue: false, emitter: false })));
 
   const disclosing = (pattern: RegExp) => packages.filter(row => row.assumptions.some(text => pattern.test(text))).map(row => row.kind);
-  expect({ cues: disclosing(/\bcues?\b/i), sound: disclosing(/\b(sounds?|audio|emitters?)\b/i) }).toEqual({ cues: ['stage'], sound: [] });
+  expect({ cues: disclosing(/\bcues?\b/i), sound: disclosing(/\b(sounds?|audio|emitters?)\b/i) }).toEqual({ cues: Object.keys(primary), sound: Object.keys(primary) });
 
   expect(hash(JSON.stringify((await payload<Take>(await api.get(`/api/takes/${a.id}`))).snapshot))).toBe(aDigest);
   await testInfo.attach('full-second-revision-local', { contentType: 'application/json', body: JSON.stringify({

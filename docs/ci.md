@@ -208,8 +208,8 @@ git grep -nE "docs/" -- ':!docs' ':!*.md'
   - It never fails the gate: the script exits 0 on every path, the step has
     `continue-on-error: true` and a 3-minute bound, and the script stops
     building after 2 minutes. `continue-on-error` does not cover the job's own
-    15-minute bound: with the slowest sampled `validate` run (7.37 min) the
-    step leaves at least 4.6 min. Rollback: remove the step.
+    25-minute bound: with the slowest finished `validate` run (14.6 min) the
+    step leaves at least 7.4 min. Rollback: remove the step.
   - `scripts/ci/build-size.test.mjs` runs in `workflow-lint` with synthetic
     manifests and the manifest shape of `c629d6e`. It also runs the `ci`
     subcommand end to end in a synthetic git repository with stand-ins for
@@ -228,7 +228,7 @@ git grep -nE "docs/" -- ':!docs' ':!*.md'
 
   | Job | Max | Bound |
   |---|---|---|
-  | `validate` | 7.37 min | 15 |
+  | `validate` | 14.6 min (106 successful runs, 22 to 24 December 2026) | 25 |
   | `sam3d-cpu` | 0.32 min | 5 |
   | `sam3d-container-check` | 0.45 min | 5 |
 
@@ -287,9 +287,14 @@ Retries stay at zero and no rate limit changed.
   are checked by count and status; a non-200 fails as
   `review load contract: …` with its position. Measured on a 4-core host on
   2026-12-13: seed 123 to 288 ms, request 852 to 1790 ms, assertion 0 to 1 ms,
-  alone and inside the full Worker suite (eleven runs). The slowest run used
-  about 2.1 s of the default 5 s limit, so the case keeps the default; if CI's printed phases
-  show a healthy runner near it, set a limit from those numbers.
+  alone and inside the full Worker suite (eleven runs). Both 60-mesh cases
+  have a 15 s limit, set from CI on 24 December 2026: in 36 finished `validate`
+  jobs the refused-read case took 1.3 to 3.6 s, and on two slower runs it passed
+  the default 5 s and failed (5.5 s and 6.4 s) with nothing wrong. The same goes
+  for the access matrix's owner pass, two requests for every owner route: 1.4 to
+  4.0 s in 31 jobs, and 5.3 s in the same slow run. These cases check
+  statuses, not speed. If CI's printed phases come near 15 s, look for a slower
+  product path first.
   Vitest hides console output of passing tests when it detects an AI agent
   environment; CI and a plain terminal show the line.
 

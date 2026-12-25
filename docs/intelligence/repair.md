@@ -129,8 +129,35 @@ Base `9f0cde63ad632c58d2c03a0cfa8896b4de8438ce`, Node v22.23.5:
   4. `repair.mjs fingerprints` found one fingerprint, `f_025cd384…`.
   5. `repair.mjs verify` wrote `status: unverified`, `reason: regression-not-independent`, and exited 1. Both runs were local, so this is the correct result. The patch digest, `493744de…`, equals `git diff --binary --full-index 0ebd0e2 c6beebe | sha256sum`.
 
-No `verified` record from real CI exists yet. Producing one needs events
-collected from two CI runs (SCENO-INT-08 #588 and SCENO-INT-16 #596).
+## Evidence (real CI, 23 December 2026)
+
+Seven `intelligence-tests` artifacts of `main` runs went through
+`qualifyRepair()`. Each zip matched the digest that GitHub's API reports. The
+run, commit, workflow, job and attempt came from the same API, not from the
+artifact.
+
+| Failing run | Later run | Failures | Result |
+|---|---|---|---|
+| `1653962a` (51029118712) | `406cebae` (51296712091) | 5 | `rejected`, `still-failing`: the CAD tests failed again |
+| `1653962a` | `b948c28b` and `2a4ce18c`, both passed | 5 | `unverified`, `test-source-changed`: the fix (#766) also added a case to the failing test file |
+| `406cebae`, `f07f69b2` (51302122208) | `d97a8d5b` (51333310432) and `6a23bf2d`, both passed | 6 and 7 | refused: the reader could not read the reports |
+
+The first `rejected` record is stored in
+`fixtures/repair/ci-still-failing.qualification.json`. The artifacts expire
+after 7 days, so later the digests can be compared but not replayed.
+
+**Fault found.** The refused reports held a test title with U+200F, a
+right-to-left mark. `test-events.mjs` accepted it, and the bounded reader
+refuses such characters on purpose. All three Worker reports checked from
+`f07f69b2` on were therefore written, uploaded and unreadable. The writer now
+writes such characters as visible text (`\u200f`) and reads its own output back
+before saving. The reader is unchanged. Reports that are already stored stay
+unreadable.
+
+Read without the trusted path, `d97a8d5b` repairs all 6 and 7 failures with the
+same tests. That is an assessment, not a record: **no `verified` record from
+real CI exists yet.** It needs a failure and its repair on `main` that are both
+reported after this change.
 
 ## Limitations
 

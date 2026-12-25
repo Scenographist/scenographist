@@ -5,7 +5,7 @@ import { FRESHNESS_MS, requireLocalFleet, type FleetIdentity } from "./registry"
 const LEASE_MS = 30_000;
 const FIXTURE_GLOBAL_CAP = 20;
 const pending = "status IN ('queued','leased')";
-const validCredential = "n.id = ? AND n.environment = ? AND n.credential_version = ? AND n.credential_digest = ? AND n.credential_expires_ms > ? AND n.desired_state <> 'revoked'";
+export const validCredential = "n.id = ? AND n.environment = ? AND n.credential_version = ? AND n.credential_digest = ? AND n.credential_expires_ms > ? AND n.desired_state <> 'revoked'";
 const readyNode = `n.desired_state='active' AND n.last_seen_ms > ?
   AND (n.tenant_id IS NULL OR n.tenant_id=j.tenant_id)`;
 const compatibleSlot = `json_extract(slot.value,'$.vramBytes') >= j.minimum_vram
@@ -14,7 +14,7 @@ const compatibleSlot = `json_extract(slot.value,'$.vramBytes') >= j.minimum_vram
 const freeNode = `NOT EXISTS (SELECT 1 FROM fleet_fixture_jobs busy
   WHERE busy.node_id=n.id AND busy.status='leased' AND busy.deadline_ms > ?)`;
 
-function credential(node: FleetIdentity, now: number) {
+export function credential(node: FleetIdentity, now: number) {
   return [node.id, node.environment, node.credential_version, node.credential_digest, now] as const;
 }
 
@@ -139,7 +139,8 @@ export async function cancelFixtureJob(env: Env, tenantId: string, jobId: string
     `UPDATE fleet_fixture_jobs SET status='cancelled',finished_ms=?
       WHERE environment=? AND tenant_id=? AND id=? AND ${pending}`,
   ).bind(now, env.ENVIRONMENT, tenantId, jobId).run();
-  if (result.meta.changes !== 1) throw notFound();
+  // Cancelling a leased job also closes its attempt in a trigger, which D1 counts.
+  if (!result.meta.changes) throw notFound();
 }
 
 export async function fixtureQueueSummary(env: Env, now = Date.now()) {

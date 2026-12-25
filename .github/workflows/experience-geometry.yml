@@ -43,6 +43,14 @@ jobs:
       - id: spatial-receipts
         if: ${{ !cancelled() && steps.geometry-check.outcome == 'success' }}
         run: node scripts/intelligence/spatial-receipts.mjs test-results/experience-geometry --route-report test-results/experience-geometry/route-report.json --out test-results/experience-geometry --tested-sha "$(git rev-parse HEAD)"
+      # Whether each item fits its zone and the venue, worked out again without the product's polygon code (#591).
+      - name: Equipment fit receipts
+        if: ${{ !cancelled() && steps.geometry-evaluate.outcome == 'success' }}
+        run: node scripts/intelligence/equipment-receipts.mjs test-results/experience-geometry --out test-results/experience-geometry --tested-sha "$(git rev-parse HEAD)"
+      # The material schedule and the text columns of the equipment schedules, cell by cell (#591).
+      - name: Material schedule receipts
+        if: ${{ !cancelled() && steps.geometry-evaluate.outcome == 'success' }}
+        run: node scripts/intelligence/schedule-receipts.mjs material-schedule test-results/experience-geometry --out test-results/experience-geometry --tested-sha "$(git rev-parse HEAD)"
       - name: Opening schedule receipt
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: node --import tsx script/evaluate-opening-receipts.ts test-results/experience-geometry "$(git rev-parse HEAD)"
@@ -56,6 +64,10 @@ jobs:
       - id: av-check
         if: ${{ !cancelled() && steps.av-evaluate.outcome == 'success' }}
         run: python scripts/check-av-inspector.py test-results/experience-geometry/av-inspector.json --self-test | tee test-results/experience-geometry/av-check.json
+      # Every A/V answer and evidence label against values worked out by hand (#591).
+      - name: A/V inspector receipts
+        if: ${{ !cancelled() && steps.av-evaluate.outcome == 'success' }}
+        run: node scripts/intelligence/schedule-receipts.mjs av-inspector test-results/experience-geometry --out test-results/experience-geometry --tested-sha "$(git rev-parse HEAD)"
       # Alters the passing outputs 146 ways plus further classes; rejections are counted per copy and all must be rejected.
       - id: mutation-controls
         if: ${{ !cancelled() && steps.geometry-evaluate.outcome == 'success' && steps.av-evaluate.outcome == 'success' }}
