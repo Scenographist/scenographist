@@ -7,7 +7,9 @@ permissions:
   contents: read
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push to a pull request replaces its run. On main the running one
+  # finishes and only the newest waiting one follows, so main gets results.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   # Routing (docs/ci.md): a pull request that changes only Markdown under docs/
   # (outside docs/receiving/ and docs/contracts/) skips the heavy jobs; any
