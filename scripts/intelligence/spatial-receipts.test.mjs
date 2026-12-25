@@ -4,13 +4,13 @@
 // experience-geometry workflow runs the builder on fresh output.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { ROUTES_CHECK, SpatialReceiptError, main, parseCsv, receiptFileName, routeReceipts } from './spatial-receipts.mjs';
+import { ROUTES_CHECK, ROUTE_FIXTURES, SpatialReceiptError, main, parseCsv, receiptFileName, routeReceipts } from './spatial-receipts.mjs';
 import { recordDigest, validate } from './schemas.mjs';
 
 const FIXTURES = fileURLToPath(new URL('./fixtures/int-11/', import.meta.url));
@@ -112,6 +112,23 @@ describe('the #496 mutations fail the measurement they break', () => {
     assert.deepEqual(failing(receiptFor(root, MUSEUM)), ['route.route-0.distance', 'route.route-0.distance-schedule']);
   });
 
+  test('a wrong clearance or target, or an extra row, in the schedule only', () => {
+    const edit = (from, to) => {
+      const root = copy();
+      const csv = join(root, MUSEUM, 'visitor-routes.csv');
+      const text = readFileSync(csv, 'utf8');
+      assert.ok(text.includes(from));
+      writeFileSync(csv, text.replace(from, to));
+      return failing(receiptFor(root, MUSEUM));
+    };
+    assert.deepEqual(edit('"18","0.5","1","2"', '"18","9","1","2"'), ['route.route-0.clearance-schedule']);
+    assert.deepEqual(edit('"18","0.5","1","2"', '"18","0.5","1","1"'), ['route.route-0.target-width-schedule']);
+    assert.deepEqual(edit('"route-0"', '"route-0","copy","18","0.5","9","2","",""\r\n"route-0"'), ['route.route-0.corridor-width-schedule', 'routes.count-schedule']);
+    const root = copy();
+    editJson(join(root, MUSEUM, 'geometry-analysis.json'), (a) => a.journeys.routes.push({ ...a.journeys.routes[0], id: 'route-9' }));
+    assert.deepEqual(failing(receiptFor(root, MUSEUM)), ['routes.count-analysis']);
+  });
+
   test('a corridor reported 1 mm wider than the scene allows', () => {
     const root = copy();
     editLayout(root, MUSEUM, (l) => (l.routes[0].centredCorridorWidthM += 0.001));
@@ -132,7 +149,7 @@ describe('the #496 mutations fail the measurement they break', () => {
     assert.deepEqual(failing(doc), ['routes.count', 'routes.in-order']);
     const route1 = doc.measurements.filter((m) => m.name.startsWith('route.route-1.'));
     // The schedule still lists the route, so its schedule values are still measured.
-    assert.deepEqual(route1.filter((m) => m.outcome !== 'unmeasured').map((m) => m.name), ['route.route-1.corridor-width-schedule', 'route.route-1.distance-schedule']);
+    assert.deepEqual(route1.filter((m) => m.outcome !== 'unmeasured').map((m) => m.name), ['route.route-1.clearance-schedule', 'route.route-1.corridor-width-schedule', 'route.route-1.distance-schedule', 'route.route-1.target-width-schedule']);
   });
 
   test('a route the checker did not report is incomplete, not passed', () => {
@@ -195,6 +212,30 @@ describe('refusals', () => {
     assert.equal(routeReceipts(options(root)).length, 2);
   });
 
+  test('an expected fixture that is gone, with its report entries', () => {
+    const root = copy();
+    rmSync(join(root, MUSEUM), { recursive: true });
+    editJson(join(root, 'route-report.json'), (r) => (r.routes = r.routes.filter((e) => e.fixture !== MUSEUM)));
+    assert.equal(routeReceipts(options(root)).length, 1, 'without a list the builder cannot know');
+    assert.throws(() => routeReceipts({ ...options(root), expectedFixtures: [IMMERSIVE, MUSEUM] }), refusal('MISSING_INPUT'));
+  });
+
+  test('a fixture directory behind a symbolic link', () => {
+    const root = copy();
+    renameSync(join(root, MUSEUM), join(root, 'elsewhere'));
+    symlinkSync(join(root, 'elsewhere'), join(root, MUSEUM));
+    assert.throws(build(root), refusal('UNSAFE_PATH'));
+  });
+
+  test('outputs in another unit', () => {
+    const root = copy();
+    editLayout(root, MUSEUM, (l) => (l.units = 'ft'));
+    assert.throws(build(root), refusal('MALFORMED_REPORT'));
+    const other = copy();
+    editJson(join(other, MUSEUM, 'geometry-analysis.json'), (a) => (a.units = 'ft'));
+    assert.throws(build(other), refusal('MALFORMED_REPORT'));
+  });
+
   test('unsafe fixture, source and route names', () => {
     for (const [key, value] of [['fixture', '../authored-museum'], ['source', '../museum.json'], ['routeId', 'Route 0']]) {
       const root = copy();
@@ -243,7 +284,18 @@ describe('command line', () => {
       [console.log, console.error] = [log, error];
     }
   };
-  const args = (root, out, extra = []) => [root, '--source', join(root, 'source'), '--route-report', join(root, 'route-report.json'), '--out', join(root, out), '--tested-sha', SHA, '--measured-at', AT, ...extra];
+  const args = (root, out, extra = []) => [root, '--source', join(root, 'source'), '--route-report', join(root, 'route-report.json'), '--out', join(root, out), '--tested-sha', SHA, '--measured-at', AT, '--expect', `${IMMERSIVE},${MUSEUM}`, ...extra];
+
+  test('every built fixture is expected by default, and an old receipt does not survive a refusal', () => {
+    assert.equal(ROUTE_FIXTURES.length, 5);
+    const root = copy();
+    assert.equal(quiet(() => main(args(root, 'a'), {})), 0);
+    writeFileSync(join(root, 'a', 'opening-schedule-receipt.json'), '{}');
+    const all = args(root, 'a');
+    assert.equal(quiet(() => main(all.filter((_, i) => i !== all.indexOf('--expect') && i !== all.indexOf('--expect') + 1), {})), 2);
+    assert.deepEqual(readdirSync(join(root, 'a')), ['opening-schedule-receipt.json']);
+    assert.ok(existsSync(join(root, MUSEUM)));
+  });
 
   test('exit 0 with one file per fixture; 1 on a failed receipt; 2 on a refusal', () => {
     const root = copy();

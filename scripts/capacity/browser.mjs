@@ -59,7 +59,7 @@ try {
     await page.goto(`/studio/${scene.id}`);
     // Dress shows the 3D view alone; Blockout splits the space with the plan.
     await page.getByRole('button', { name: 'Dress 2', exact: true }).click();
-    await page.getByRole('button', { name: /Collapse dock/ }).click();
+    await page.getByRole('button', { name: /Expand dock/ }).waitFor(); // the dock starts collapsed
     const viewport = page.getByLabel('Scene viewport').filter({ hasText: /tris/ });
     await viewport.getByText(/fps/).last().waitFor({ timeout: 45_000 });
     const readyMs = Math.round(performance.now() - opened);

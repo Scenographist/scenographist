@@ -41,7 +41,7 @@ test('a held project list blocks click and keyboard alike, then the brief starts
     const opens = await countOpens(page);
 
     // Delayed: typing stays open, no project is assumed, Start explains itself.
-    await brief.fill('Hall');
+    await brief.fill('Hall with a long table, six chairs, two doors and one tall window');
     await expect(line).toHaveAttribute('data-state', 'loading');
     await expect(line).toContainText('Loading projects · no project assumed');
     await expect(region.getByRole('combobox', { name: 'Project', exact: true })).toHaveCount(0);
@@ -58,7 +58,7 @@ test('a held project list blocks click and keyboard alike, then the brief starts
     const select = region.getByRole('combobox', { name: 'Project', exact: true });
     await expect(select).toHaveValue(project.id);
     await expect(line).toContainText('most recent');
-    await expect(brief).toHaveValue('Hall');
+    await expect(brief).toHaveValue('Hall with a long table, six chairs, two doors and one tall window');
     await expect(region.getByTestId('brief-start-reason')).toHaveCount(0);
 
     // An explicit pick is what starts; a rapid double submit opens one flow.
@@ -73,7 +73,7 @@ test('a held project list blocks click and keyboard alike, then the brief starts
     await brief.press('ControlOrMeta+Enter');
     await expect(sheet.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue(older.id);
     expect(await opens()).toBe(2);
-    // No mutation, quote or model request: a short brief fails its check.
+    // No mutation, quote or model request: the model is unavailable here.
     expect(writes).toEqual([]);
   } finally { release(); }
 });
@@ -94,7 +94,7 @@ for (const width of [1440, 390]) {
     const line = region.getByTestId('brief-destination');
     const start = region.getByRole('button', { name: 'Start breakdown', exact: true });
     const sheet = page.getByRole('dialog', { name: 'New scene' });
-    await brief.fill('Three-room harbour exhibition, arrival stays dim');
+    await brief.fill('Three-room harbour exhibition, arrival stays dim, with one low bench in each room');
     await expect(line).toHaveAttribute('data-state', 'failed');
     await expect(line.getByRole('alert')).toContainText("Couldn't load projects");
     // No implicit project after an error: neither a list pick nor a new project.
@@ -116,7 +116,7 @@ for (const width of [1440, 390]) {
     await expect(retry).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(region.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue(project.id);
-    await expect(brief).toHaveValue('Three-room harbour exhibition, arrival stays dim');
+    await expect(brief).toHaveValue('Three-room harbour exhibition, arrival stays dim, with one low bench in each room');
     await expect(start).toBeEnabled();
     expect(writes).toEqual([]);
   });
@@ -134,9 +134,9 @@ test('a confirmed empty list names the new project before the action, and cancel
   const sheet = page.getByRole('dialog', { name: 'New scene' });
   await expect(line).toHaveAttribute('data-state', 'new');
   await expect(line).toContainText('No projects yet · confirmed');
-  await brief.fill('Hall');
+  await brief.fill('Hall with a long table, six chairs, two doors and one tall window');
   const name = region.getByRole('textbox', { name: 'New project name' });
-  await expect(name).toHaveValue('Hall');
+  await expect(name).toHaveValue('Hall with a long table, six chairs, two doors and ');
   await name.fill('Harbour light exhibition');
   const start = region.getByRole('button', { name: 'Create project and start', exact: true });
   await expect(start).toBeEnabled();
@@ -153,5 +153,5 @@ test('a confirmed empty list names the new project before the action, and cancel
   // No orphan and no charge on cancel.
   expect(await (await context.request.get('/api/projects')).json()).toEqual([]);
   expect(writes).toEqual([]);
-  await expect(brief).toHaveValue('Hall');
+  await expect(brief).toHaveValue('Hall with a long table, six chairs, two doors and one tall window');
 });
