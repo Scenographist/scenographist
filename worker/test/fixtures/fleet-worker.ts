@@ -40,7 +40,7 @@ export default {
       }
       case 'attempts':
         return Response.json((await env.DB.prepare(
-          'SELECT a.id, a.number, a.outcome, a.failure, a.node_id AS nodeId, a.slot_id AS slotId, j.status, j.request_id AS requestId FROM fleet_fixture_attempts a JOIN fleet_fixture_jobs j ON j.id=a.job_id WHERE j.id=? ORDER BY a.number').bind(args.jobId).all()).results);
+          'SELECT a.id, a.number, a.outcome, a.failure, a.node_id AS nodeId, a.slot_id AS slotId, a.finished_ms - a.started_ms AS ms, j.status, j.request_id AS requestId FROM fleet_fixture_attempts a JOIN fleet_fixture_jobs j ON j.id=a.job_id WHERE j.id=? ORDER BY a.number').bind(args.jobId).all()).results);
       case 'operate':
         return answer(runFleetOperation(env, 'fixture-operator', args as unknown as Parameters<typeof runFleetOperation>[2]));
       case 'receipt':

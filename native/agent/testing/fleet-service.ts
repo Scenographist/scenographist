@@ -21,7 +21,7 @@ export const SERVICE = 'https://control.example.test';
 const root = path.resolve(import.meta.dirname, '../../..'), entry = path.join(root, 'worker/test/fixtures/fleet-worker.ts');
 /** Runs for each agent request; may answer in place of the service, change the request or break the connection. */
 export type Intercept = (path: string, send: (init?: RequestInit) => Promise<Response>, init: RequestInit) => Promise<Response>;
-export interface AttemptRow { id: string; number: number; outcome: string | null; failure: string | null; nodeId: string; slotId: string; status: string; requestId: string }
+export interface AttemptRow { id: string; number: number; outcome: string | null; failure: string | null; nodeId: string; slotId: string; ms: number | null; status: string; requestId: string }
 export type FleetService = Awaited<ReturnType<typeof startFleetService>>;
 
 /** Statements of the migrations the fleet needs. A trigger body holds its own semicolons. */
