@@ -163,7 +163,9 @@ so that it cannot become vacuous.
 
 - **Raw volume is not a verdict.** `meshVolume` and `exactSignedVolume6` sum
   any indexed mesh, closed or not. Use them as a solid's volume only when
-  `watertight` is true. Even then the faces may cross.
+  `watertight` is true. Even then the faces may cross, or lie on each other
+  without being the same: a square folded flat with two different diagonals is
+  watertight with genus 0 and volume 0.
 
 ## Rollback
 
