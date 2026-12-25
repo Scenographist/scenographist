@@ -1,0 +1,132 @@
+// Offline tests for scripts/ci/stacked-merges.mjs (#487), each on a real throwaway repository.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { lost, report } from './stacked-merges.mjs';
+
+const SCRIPT = fileURLToPath(new URL('./stacked-merges.mjs', import.meta.url));
+const base = Array.from({ length: 12 }, (_, i) => `line ${i}\n`).join('');
+
+/** main, plus `first` branched from it and already merged to main: the point where a stack goes wrong. */
+function stack(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'stacked-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const commit = (files, message = 'change') => {
+    for (const [path, text] of Object.entries(files)) writeFileSync(join(dir, path), text);
+    git('add', '-A'); git('commit', '-qm', message);
+    return git('rev-parse', 'HEAD');
+  };
+  const merge = (branch) => { git('merge', '-q', '--no-ff', '-m', `Merge ${branch}`, branch); return git('rev-parse', 'HEAD'); };
+  git('init', '-qb', 'main');
+  commit({ 'a.txt': base });
+  git('switch', '-qc', 'first'); commit({ 'first.txt': 'first change\n' });
+  git('switch', '-qc', 'second'); const head = commit({ 'second.txt': 'second one\nsecond two\n', 'a.txt': base.replace('line 6', 'line six') });
+  git('switch', '-q', 'main'); merge('first');
+  git('switch', '-q', 'first');
+  const pull = (merge_commit_sha, over = {}) => ({ number: 2, title: 'Second', merged_at: '2026-01-01T00:00:00Z', merge_commit_sha, base: { ref: 'first' }, head: { ref: 'second', sha: head }, ...over });
+  const state = async (pulls, open = []) => report(dir, { default_branch: 'main', merged: [pulls].flat(), open }, 'main');
+  return { dir, git, commit, merge, pull, state, head };
+}
+const only = async (result) => { const { rows } = await result; assert.equal(rows.length, 1); return rows[0]; };
+
+test('a pull request merged into a branch that had already landed is missing, file by file', async (t) => {
+  const { git, merge, pull, state } = stack(t);
+  const p = pull(merge('second')); git('switch', '-q', 'main');
+  const result = await state(p);
+  assert.equal(result.rows[0].state, 'missing');
+  assert.deepEqual(result.rows[0].lost, [{ path: 'a.txt', lines: 2, arrived: 0 }, { path: 'second.txt', lines: 2, arrived: 0 }]);
+  assert.equal(lost(result).length, 1);
+});
+
+test('it is reached once the branch is merged again', async (t) => {
+  const { git, merge, pull, state } = stack(t);
+  const p = pull(merge('second')); git('switch', '-q', 'main'); merge('first');
+  assert.equal((await only(state(p))).state, 'reached');
+});
+
+test('a squash and a cherry-pick are recognised by their patch, also after main has undone them', async (t) => {
+  for (const way of ['squash', 'cherry-pick']) await t.test(way, async (t) => {
+    const { git, merge, commit, pull, state, head } = stack(t);
+    const p = pull(merge('second')); git('switch', '-q', 'main');
+    if (way === 'squash') { git('merge', '-q', '--squash', 'second'); git('commit', '-qm', 'squashed'); } else git('cherry-pick', head);
+    assert.equal((await only(state(p))).state, 'same-patch');
+    commit({ 'a.txt': base });
+    assert.equal((await only(state(p))).state, 'same-patch', 'a deliberate revert is not a lost change');
+  });
+});
+
+test('a change that arrived in pieces is present, and one main has rewritten since has arrived', async (t) => {
+  const { git, merge, commit, pull, state } = stack(t);
+  const p = pull(merge('second')); git('switch', '-q', 'main');
+  commit({ 'second.txt': 'second one\nsecond two\n' }); commit({ 'a.txt': base.replace('line 6', 'line six') });
+  assert.equal((await only(state(p))).state, 'present');
+  commit({ 'a.txt': base.replace('line 6', 'line VI') });
+  assert.equal((await only(state(p))).state, 'arrived');
+});
+
+test('one line short is partial, never present', async (t) => {
+  const { git, merge, commit, pull, state } = stack(t);
+  const p = pull(merge('second')); git('switch', '-q', 'main');
+  commit({ 'second.txt': 'second one\n', 'a.txt': base.replace('line 6', 'line six') });
+  const row = await only(state(p));
+  assert.equal(row.state, 'partial');
+  assert.deepEqual(row.lost, [{ path: 'second.txt', lines: 2, arrived: 1 }]);
+});
+
+test('a lost deletion and a lost image are not overlooked', async (t) => {
+  const { git, merge, commit, pull, state } = stack(t);
+  git('switch', '-q', 'second'); git('rm', '-q', 'a.txt'); commit({ 'icon.png': Buffer.from([0, 1, 2, 0]) });
+  git('switch', '-q', 'first'); const p = pull(merge('second')); git('switch', '-q', 'main');
+  commit({ 'second.txt': 'second one\nsecond two\n', 'icon.png': Buffer.from([0, 9, 0]) });
+  assert.deepEqual((await only(state(p))).lost.map(({ path }) => path), ['a.txt', 'icon.png']);
+});
+
+test('an open pull request that carries the change is named, and is not a loss', async (t) => {
+  const { git, merge, pull, state } = stack(t);
+  const p = pull(merge('second')); git('switch', '-q', 'main');
+  const result = await state(p, [{ number: 9, head: { sha: p.merge_commit_sha } }, { number: 8, head: { sha: git('rev-parse', 'main') } }]);
+  assert.deepEqual([result.rows[0].state, result.rows[0].carriers, lost(result).length], ['open', [9], 0]);
+});
+
+test('a squash and a rebase into the base branch are measured whole, not by their last commit', async (t) => {
+  for (const way of ['squash', 'rebase']) await t.test(way, async (t) => {
+    const { git, commit, pull, state } = stack(t);
+    git('switch', '-q', 'second'); const head = commit({ 'third.txt': 'third one\n' });
+    git('switch', '-q', 'first'); commit({ 'other.txt': 'moved on\n' });
+    if (way === 'squash') { git('merge', '-q', '--squash', 'second'); git('commit', '-qm', 'squashed'); } else git('cherry-pick', 'first~1..second');
+    const p = pull(git('rev-parse', 'HEAD'), { head: { ref: 'second', sha: head } }); git('switch', '-q', 'main');
+    assert.deepEqual((await only(state(p))).lost.map(({ path }) => path), ['a.txt', 'second.txt', 'third.txt']);
+  });
+});
+
+test('what cannot be checked is reported, not assumed safe', async (t) => {
+  const { dir, git, merge, pull, state } = stack(t);
+  const merged = merge('second'); git('switch', '-q', 'main');
+  assert.equal((await only(state(pull('f'.repeat(40))))).state, 'unavailable');
+  assert.equal((await only(state(pull(null)))).state, 'unavailable');
+  assert.equal(lost(await state(pull('f'.repeat(40)))).length, 1);
+  assert.equal((await state(pull(merged, { base: { ref: 'main' } }))).rows.length, 0, 'only stacked pull requests are listed');
+  const shallow = join(dir, 'shallow'); execFileSync('git', ['clone', '-q', '--depth', '1', `file://${dir}`, shallow]);
+  await assert.rejects(report(shallow, { default_branch: 'main', merged: [], open: [] }, 'origin/main'), /shallow/);
+  await assert.rejects(report(dir, [], 'main'), /collect/);
+});
+
+test('the command writes nothing and its exit code separates safe, lost and refused', async (t) => {
+  const { dir, git, merge, pull } = stack(t);
+  const p = pull(merge('second')); git('switch', '-q', 'main');
+  const file = join(dir, '..', `${Date.now()}-pulls.json`); t.after(() => rmSync(file, { force: true }));
+  writeFileSync(file, JSON.stringify({ default_branch: 'main', merged: [p], open: [] }));
+  const run = (...args) => spawnSync(process.execPath, [SCRIPT, 'report', ...args], { cwd: dir, encoding: 'utf8' });
+  const before = git('for-each-ref') + git('status', '--porcelain');
+  const first = run(file, '--ref', 'main');
+  assert.equal(first.status, 1); assert.match(first.stdout, /missing +#2 into first: Second/);
+  assert.equal(git('for-each-ref') + git('status', '--porcelain'), before);
+  assert.equal(run(file, '--ref', 'nowhere').status, 2);
+  merge('first');
+  assert.equal(run(file, '--ref', 'main').status, 0);
+});

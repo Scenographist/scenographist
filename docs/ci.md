@@ -608,3 +608,46 @@ Even an eligible record says `releaseAuthorized:false` and
 `listeningPassInferred:false`: authenticity, listening judgment and release are
 owner decisions. A software-packet success cannot substitute for that record.
 No actual physical-record success was observed in this session.
+
+## Merged, but not on `main`
+
+GitHub calls a pull request merged when it goes into any branch. If its base
+branch has already landed, the change stays there. `stacked-merges.mjs` finds
+these. It only reads:
+
+```bash
+git fetch origin
+node scripts/ci/stacked-merges.mjs collect Scenographist/scenographist > pulls.json
+node scripts/ci/stacked-merges.mjs report pulls.json
+```
+
+It needs a full clone and refuses a shallow one. It compares content, not only
+history, so a squash, a cherry-pick or a change that arrived in pieces is not
+reported. Exit 0: nothing is lost. 1: something needs a person. 2: refused.
+
+| State | The change |
+| --- | --- |
+| `reached`, `same-patch`, `present` | is on `main` |
+| `arrived` | every changed line reached `main`, which has moved on since |
+| `open` | is carried by the open pull requests it names |
+| `partial`, `missing` | some or all of its lines never reached `main` |
+| `unavailable` | could not be checked |
+
+`partial` is a question, not a verdict: a change rewritten on its way to `main`
+looks the same as one half lost. A line counts as arrived if that file's history
+on `main` ever added or removed it, so a common line can be counted by chance.
+
+### Result at `a182cc46` (25 December 2026)
+
+692 merged, 83 of them into another branch: 30 `reached`, 10 `same-patch`,
+5 `arrived`, 21 `open` and 17 `partial`. The 17, read by hand:
+
+| Pull request | Finding |
+| --- | --- |
+| #749, #750, #754, #756, #757 | **Lost.** Each merged after its base had landed on 22 December. No other pull request carries them |
+| #192 | **Lost.** The stopped-job statuses for #159. Reported on the pull request on 9 December |
+| #193, #684, #685, #732, #778 | Carried later by #345, #763 with #813, #775 with #786, #859 and #858. `partial` because they were adapted |
+| #26, #198, #201, #220, #409, #413 | Reworked on the way. In #198, #201, #220, #409 and #413 only a few lines differ, or one file was replaced; #26 is the first review and handoff build, since replaced. Their features are on `main`, but not every line was compared |
+
+To avoid it, change a stacked pull request's base to `main` once its base branch
+has landed, before merging it.
