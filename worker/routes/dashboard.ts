@@ -16,6 +16,7 @@ import type {
 } from "../../shared/schema";
 import type { Discipline, Scene, SceneObject } from "../../shared/scene";
 import { hasColumns } from "../lib/schema-probe";
+import { footprint } from "../../shared/lens/geometry";
 import { liveJob, liveScene } from "../db/deleted";
 import { objectChanged } from "./review";
 
@@ -29,6 +30,17 @@ interface SummaryRow {
   stage: SceneStage;
   updated_at: string;
 }
+/** Outlines the Resume preview draws at most; the largest come first. */
+export const PLAN_OUTLINE_LIMIT = 200;
+/** The scene's visible boxes seen from above, from the graph already read for the list (#543). */
+export function planOutlines(objects: SceneObject[]): [number, number][][] {
+  const cm = (v: number) => Math.round(v * 100) / 100;
+  return objects
+    .filter((o) => o.visible && o.kind !== "world" && o.kind !== "part")
+    .sort((a, b) => b.size.width * b.size.depth - a.size.width * a.size.depth)
+    .slice(0, PLAN_OUTLINE_LIMIT)
+    .map((o) => footprint(o).map((p) => [cm(p.x), cm(p.z)] as [number, number]));
+}
 export function toDashboardScene(
   row: SummaryRow,
   extra: {
@@ -37,6 +49,7 @@ export function toDashboardScene(
     handoffFormats: string[];
     review?: SceneReviewStatus | null;
   },
+  withPlan = false,
 ): DashboardScene {
   const graph = JSON.parse(row.graph) as Pick<Scene, "objects">;
   return {
@@ -46,6 +59,7 @@ export function toDashboardScene(
     discipline: row.discipline,
     footprint: JSON.parse(row.bounds),
     objectCount: graph.objects?.length ?? 0,
+    ...(withPlan ? { plan: planOutlines(graph.objects ?? []) } : {}),
     stage: row.stage,
     updatedAt: row.updated_at,
     ...extra,
@@ -415,13 +429,14 @@ dashboard.get("/api/dashboard/scenes", async (c) => {
     reviewStatuses(c.env.DB, userId),
   ]);
   return c.json(
-    results.map((row) =>
+    results.map((row, index) =>
       toDashboardScene(row, {
         latestTake: takes?.get(row.id) ?? null,
         latestReview: reviews ? (reviews.get(row.id) ?? "none") : null,
         handoffFormats: formats?.get(row.id) ?? [],
         review: statuses ? (statuses.get(row.id) ?? noReview) : null,
-      }),
+        // Newest first, so only the scene Resume shows carries its plan.
+      }, index === 0),
     ),
   );
 });

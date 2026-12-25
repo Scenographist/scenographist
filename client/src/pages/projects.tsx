@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/select";
 import { categoryInfo, chatTypeInfo } from "@shared/schema";
 import type { ProjectListItem, ProjectCategory, ProjectStatus, ChatType } from "@shared/schema";
+import { CreationNotice } from "@/components/new-scene/creation-notice";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { useShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
@@ -166,6 +167,7 @@ export default function Projects() {
             </Button>
           </div>
         </div>
+        <CreationNotice />
 
         <div className="flex flex-col sm:flex-row gap-4">
           <div className="relative flex-1">

@@ -198,6 +198,34 @@ it("offers a newcomer Try a sample first, then Start blank and From brief, with 
   stop();
 });
 
+it("draws the newest scene's objects inside its Resume plan, and only the footprint without them", async () => {
+  const room: [number, number][] = [[-5, -4], [0, -4], [0, 0], [-5, 0]];
+  serve([scene({ id: "planned", footprint: { width: 10, depth: 8, height: 6 }, plan: [room, room.map(([x, z]) => [x + 5, z] as [number, number])] })]);
+  renderDashboard();
+  const shapes = Array.from((await screen.findByTestId("resume-preview")).querySelectorAll("polygon"));
+  // 10 m across 100 units, centred: the first room fills the upper left quarter.
+  expect(shapes.map((shape) => shape.getAttribute("points"))).toEqual(["0,10 50,10 50,50 0,50", "50,10 100,10 100,50 50,50"]);
+  cleanup();
+  serve([scene({ id: "older-server" })]);
+  renderDashboard();
+  const preview = await screen.findByTestId("resume-preview");
+  expect(preview.querySelectorAll("polygon")).toHaveLength(0);
+  expect(preview.querySelector("rect")).toBeTruthy();
+});
+
+it.each([
+  ["a JSON body", () => Response.json({ error: "Database unavailable" }, { status: 503 }), "Database unavailable"],
+  ["an HTML page", () => new Response("<html>Bad gateway</html>", { status: 502 }), "Scenographist is not answering right now."],
+  ["no reply", () => Promise.reject(new TypeError("Failed to fetch")), "Scenographist could not be reached. Check your connection."],
+])("says why a list failed in plain words for %s", async (_name, answer, text) => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+    url === "/api/auth/user" ? Response.json({ id: "account-plain", email: "account-plain@example.test" }) : answer()));
+  renderDashboard();
+  const failed = await screen.findByTestId("scenes-failed");
+  expect(failed.textContent).toContain(text);
+  expect(failed.textContent).not.toMatch(/Failed to fetch|\{"|<html|50[23]:/);
+});
+
 it("shows a returning artist Resume on the last saved scene, then New scene, four recent rows and All scenes", async () => {
   const many = Array.from({ length: 12 }, (_, i) =>
     scene({ id: `m${i}`, title: `Scene ${i}`, updatedAt: new Date(Date.UTC(2026, 11, 1 + i)).toISOString(), stage: i === 10 ? "handed_off" : "blockout" }),

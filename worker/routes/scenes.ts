@@ -1,3 +1,4 @@
+import { withdraw } from "../services/withdrawals";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -17,12 +18,12 @@ import {
   type Discipline,
   type Scene,
 } from "../../shared/scene";
-import { sceneRequest, writeScene } from "../services/scene";
+import { sceneRequest, writeScene, ownedScene } from "../services/scene";
 import { ApiError, notFound } from "../lib/errors";
 import { liveProject, liveScene } from "../db/deleted";
 import { createTake, readScene } from "../services/takes";
 import { sceneCreationSchema } from "../../shared/scene-creation";
-import { createFreeScene } from "../services/scene-creation";
+import { createFreeScene, creationOutcome } from "../services/scene-creation";
 import { NATIVE_COMPOSITION_KEY, nativeCompositionSchema, nativeRegenerationDiff } from "../../shared/native/composition";
 
 const nativePreviewSchema = z.object({
@@ -94,6 +95,11 @@ const scenes = new Hono<AppEnv>();
 scenes.post("/api/scenes/create", async c => {
   const input = await parseBody(await c.req.json().catch(() => null), sceneCreationSchema);
   return c.json(await createFreeScene(c.env, c.get("userId"), input), 201);
+});
+// #543: a page that lost the reply asks whether its request committed.
+scenes.get("/api/scene-creations/:id", async c => {
+  c.header("Cache-Control", "private, no-store");
+  return c.json(await creationOutcome(c.env, c.get("userId"), c.req.param("id")));
 });
 scenes.get("/api/projects/:id/scenes", async (c) => {
   await ownedProject(c.env.DB, c.req.param("id"), c.get("userId"));
@@ -176,9 +182,12 @@ scenes.get("/api/scenes/:id/live", async (c) => {
     return c.json({ error: "Origin not allowed" }, 403);
   return sceneRequest(c.env, c.get("userId"), c.req.param("id"), "/live");
 });
-scenes.delete("/api/scenes/:id", (c) =>
-  sceneRequest(c.env, c.get("userId"), c.req.param("id"), "/delete", "DELETE"),
-);
+scenes.delete("/api/scenes/:id", async (c) => {
+  const userId = c.get("userId"), id = c.req.param("id");
+  const scene = await ownedScene(c.env.DB, id, userId);
+  return withdraw(c.env, userId, { kind: "scene", id, projectId: scene.project_id }, () =>
+    sceneRequest(c.env, userId, id, "/delete", "DELETE"));
+});
 scenes.put("/api/scenes/:id", async c => {
  const body=await parseBody(await c.req.json().catch(()=>null),sceneReplacementSchema);
  return sceneRequest(c.env,c.get("userId"),c.req.param("id"),"/replace","PUT",body);

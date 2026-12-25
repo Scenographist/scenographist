@@ -76,11 +76,10 @@ Removing any one rule from the plan made the rehearsal fail (11 of 11 tried).
 
 ## Known gaps
 
-- **No withdrawal history is kept outside the database today**, so the plan holds.
-  A real restore would first have to read it from the damaged database. Keeping a
-  record elsewhere is a product decision.
-- **The restore plan does not read the highest revision yet.** Each scene's coordinator
-  now keeps it (below); connecting the two is a later step.
+- **The restore plan reads neither record yet**, so it holds. The
+  [withdrawal record](withdrawal-record.md) keeps deletions outside the database once
+  it is switched on, and each scene's coordinator keeps the highest revision (below).
+  Connecting them is a later step.
 - **D1 Time Travel restores the whole database in place**, not one project, and does
   not touch R2. A deleted file returns only if R2 is also restored from a copy. The
   rehearsal restores both.

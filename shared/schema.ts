@@ -325,6 +325,12 @@ export interface DashboardScene {
   discipline: SceneDiscipline;
   footprint: { width: number; depth: number; height: number };
   objectCount: number;
+  /**
+   * Plan outlines of the visible objects, as [x, z] corners in metres about the
+   * scene centre, for the Resume card. Only on the newest scene of the list;
+   * absent from older servers.
+   */
+  plan?: [number, number][][];
   /** Null until takes (#10) exist for the scene. */
   latestTake: string | null;
   stage: SceneStage;

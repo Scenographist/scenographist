@@ -1,5 +1,5 @@
 import type { Env } from '../env';
-import { sampleObjects, type SceneCreation } from '../../shared/scene-creation';
+import { sampleObjects, type CreationOutcome, type SceneCreation } from '../../shared/scene-creation';
 import type { Scene } from '../../shared/scene';
 import { defaultTakeCamera } from '../../shared/takes';
 import { ownedProject } from '../routes/projects';
@@ -55,4 +55,15 @@ export async function createFreeScene(env: Env, userId: string, input: SceneCrea
   const row = await env.DB.prepare(`SELECT * FROM scenes WHERE id=? AND user_id=? AND ${liveScene('scenes.id')}`).bind(receipt.scene_id,userId).first<SceneRow>();
   if (!row) throw new ApiError(409, 'This creation completed, but its scene was deleted; start a new scene');
   return toScene(row);
+}
+
+/** Read only, the caller's own receipts only: did this request commit (#543)?
+ * A receipt without completion committed nothing, so it reads as not found. */
+export async function creationOutcome(env: Env, userId: string, requestId: string): Promise<CreationOutcome> {
+  const row = await env.DB.prepare(`SELECT s.id, s.project_id, s.title FROM scene_creations c
+    LEFT JOIN scenes s ON s.id=c.scene_id AND s.user_id=c.user_id AND ${liveScene('s.id')} AND ${liveProject('s.project_id')}
+    WHERE c.user_id=? AND c.request_id=? AND c.completed=1`)
+    .bind(userId, requestId).first<{ id: string | null; project_id: string; title: string }>();
+  if (!row) throw new ApiError(404, 'No saved scene is recorded for this request', { account: userId });
+  return row.id ? { state: 'saved', scene: { id: row.id, projectId: row.project_id, title: row.title } } : { state: 'deleted' };
 }

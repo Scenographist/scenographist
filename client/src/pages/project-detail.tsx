@@ -103,6 +103,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { planAction, planActionMessage, runPlanAction, type BillingUser, type PlanAction } from "@/lib/plan-checkout";
 import { usePlanPrices } from "@/components/billing/plan-prices";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { serverReason } from "@/lib/request-reason";
 import { categoryInfo, chatTypeInfo, styleOptions, materialOptions, lightingOptions, cameraOptions, colorPaletteOptions, densityOptions } from "@shared/schema";
 import { Download, Eye, Link as LinkIcon, Copy, Upload } from "lucide-react";
 import type { Project, ProjectChat, ChatMessage as ChatMessageType, ProjectVersion, ProjectCategory, FileAttachment, ChatType, AIOutput, InsertChatMessage } from "@shared/schema";
@@ -278,7 +279,7 @@ export default function ProjectDetail() {
     onError: (error: Error) => {
       toast({
         title: "Generation failed",
-        description: error.message || "Failed to generate content. Please try again.",
+        description: serverReason(error.message),
         variant: "destructive",
       });
     },

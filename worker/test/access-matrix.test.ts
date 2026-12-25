@@ -108,6 +108,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/projects": "session",
   "POST /api/projects": "session",
   "POST /api/scenes/create": "session",
+  "GET /api/scene-creations/:id": "owner",
   "GET /api/tasks": "session",
   "POST /api/tasks": "session",
   "GET /api/sprints": "session",
@@ -469,7 +470,12 @@ async function ownerFixture(user: TestUser) {
   const revision = (await getScene(user, scene.id)).revision;
   const edit1 = await ok<{ id: string; digest: string }>(
     await send(`/api/scenes/${scene.id}/workspace-edit/preview`, json("POST", { baseRevision: revision, action: widen }), user), "edit preview");
+  const creation = crypto.randomUUID();
+  await ok(await send("/api/scenes/create", json("POST", {
+    requestId: creation, project: { kind: "existing", id: project }, title: MARK, discipline: "stage",
+  }), user), "creation receipt");
   return {
+    creation,
     edit: { id: edit1.id, digest: edit1.digest, quotedCredits: 0 }, publicationFile: publication.files[0].url, dimension: sheet.dimensions[0].key,
     project, estimate: estimateId, scene: scene.id, take, take2, cadObject, chat, task, sprint: "sprint-a", token: token.id, secret: token.token,
     file: file.id, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
@@ -498,7 +504,7 @@ function ownerPath(route: string, f: Ids): string {
   if (special[route]) return special[route];
   const first: [string, string][] = [
     ["/api/deleted/projects/", f.project], ["/api/deleted/scenes/", f.scene],
-    ["/api/projects/", f.project], ["/api/scenes/", f.scene], ["/api/takes/", f.take], ["/api/tasks/", f.task],
+    ["/api/projects/", f.project], ["/api/scenes/", f.scene], ["/api/scene-creations/", f.creation], ["/api/takes/", f.take], ["/api/tasks/", f.task],
     ["/api/sprints/", f.sprint], ["/api/tokens/", f.token], ["/api/live-links/proposals/", "prop-a"],
     ["/api/breakdowns/", f.breakdown], ["/api/commands/", f.command], ["/api/exports/", f.pkg],
     ["/api/generate/jobs/", "job-done"], ["/api/jobs/", "job-done"], ["/api/review-links/", f.link], ["/api/chats/", f.chat],
@@ -959,7 +965,7 @@ const KEPT = ["projects", "scenes", "takes", "review_links", "review_comments", 
 describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => `/api/scenes/${a.scene}`]] as const)("a deleted %s", (kind, path) => {
   // Records that belong to the account, not to the project or scene, and the way back.
   const apart = (route: string) => /\/api\/(tasks|sprints|tokens|assets|deleted)\//.test(route) ||
-    (kind === "scene" && /\/api\/(projects|chats|breakdowns)\//.test(route));
+    (kind === "scene" && /\/api\/(projects|chats|breakdowns|scene-creations)\//.test(route));
   it("answers its owner as unknown on every route, link and token, shows in no list, and comes back whole", async () => {
     const reads = routesOf("owner").filter((r) => r.startsWith("GET ") && !apart(r) && !r.endsWith("/live"));
     const statuses = async () => Promise.all(reads.map(async (r) => `${r}: ${(await send(...ownerRequest(r, a), alice)).status}`));
@@ -971,6 +977,8 @@ describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => 
     for (const route of routesOf("owner").filter((r) => !apart(r))) {
       const res = await send(...ownerRequest(route, a), alice);
       const status = res.status, text = await res.text();
+      // A page that lost the reply is told its scene was deleted, and nothing about it.
+      if (route === "GET /api/scene-creations/:id" && status === 200 && text === '{"state":"deleted"}') continue;
       if (status !== 404 || text.includes(MARK)) wrong.push(`${route}: ${status} ${text.slice(0, 120)}`);
     }
     // What belongs to the account still answers, without naming what is deleted. A token names its
