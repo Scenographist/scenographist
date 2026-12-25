@@ -9,6 +9,24 @@ import { ApiError } from "../lib/errors";
 
 const STRIPE_API = "https://api.stripe.com/v1";
 
+type StripeSettings = { STRIPE_SECRET_KEY?: string; STRIPE_WEBHOOK_SECRET?: string; STRIPE_LIVE?: string };
+const keyMode = (key?: string) => /^(?:sk|rk)_(test|live)_\S+$/.exec(key?.trim() ?? "")?.[1];
+export const usableStripeKey = (key?: string) => !!keyMode(key);
+export const usableWebhookSecret = (secret?: string) => /^whsec_\S+$/.test(secret?.trim() ?? "");
+/**
+ * Settings that keep payment off: absent, blank, swapped, or a key of the wrong
+ * mode. Real payments need STRIPE_LIVE = "on" as well as a live key, and then a
+ * test key is refused too: test cards must not buy a plan where people pay.
+ * Read from the values alone, so checking never contacts Stripe.
+ */
+export function unusableCheckoutSettings(env: StripeSettings): string[] {
+  const mode = keyMode(env.STRIPE_SECRET_KEY), unusable: string[] = [];
+  if (!mode) unusable.push("STRIPE_SECRET_KEY");
+  else if ((mode === "live") !== (env.STRIPE_LIVE === "on")) unusable.push("STRIPE_LIVE");
+  if (!usableWebhookSecret(env.STRIPE_WEBHOOK_SECRET)) unusable.push("STRIPE_WEBHOOK_SECRET");
+  return unusable;
+}
+
 export interface StripeSubscription {
   id: string;
   status: string;

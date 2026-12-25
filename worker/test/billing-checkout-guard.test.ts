@@ -147,13 +147,20 @@ it.each([
   ["no API key", undefined, "whsec_synthetic", false],
   ["a blank API key", " ", "whsec_synthetic", false],
   ["neither", undefined, undefined, false],
-])("prices, readiness and checkout agree with %s", async (_name, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, ready) => {
+  ["the two swapped", "whsec_synthetic", "sk_test_synthetic", false],
+  ["a publishable key", "pk_test_synthetic", "whsec_synthetic", false],
+  ["a restricted test key", "rk_test_synthetic", "whsec_synthetic", true],
+  ["a live key nobody approved", "sk_live_synthetic", "whsec_synthetic", false],
+  ["a live key and any other word", "sk_live_synthetic", "whsec_synthetic", false, "yes"],
+  ["an approved live key", "sk_live_synthetic", "whsec_synthetic", true, "on"],
+  ["a test key where people pay", "sk_test_synthetic", "whsec_synthetic", false, "on"],
+] as [string, string | undefined, string | undefined, boolean, string?][])("prices, readiness and checkout agree with %s", async (_name, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, ready, STRIPE_LIVE) => {
   const provider = vi.fn(async (url: string) => Response.json(url.includes("/v1/prices")
     ? { data: prices } : { id: "cs_test_synthetic", url: "https://checkout.stripe.com/c/pay/synthetic" }));
   vi.stubGlobal("fetch", provider);
   await resetDatabase();
   const user = await registerUser("readiness@example.test");
-  const settings = { ...env, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET };
+  const settings = { ...env, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_LIVE };
   const call = (path: string, init: RequestInit = {}) => {
     const headers = new Headers(init.headers);
     headers.set("Cookie", user.cookie);

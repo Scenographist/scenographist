@@ -12,6 +12,9 @@ import {
   listPrices,
   listCustomerSubscriptions,
   verifyWebhookSignature,
+  unusableCheckoutSettings,
+  usableStripeKey,
+  usableWebhookSecret,
   tierFromLookupKey,
   type StripeEvent,
 } from "../services/stripe";
@@ -19,14 +22,16 @@ import {
 const billing = new Hono<AppEnv>();
 
 function requireStripe(secret: string | undefined): string {
-  if (!secret?.trim()) throw capabilityRefused("Billing is not configured", "billing.checkout", "setting_missing");
-  return secret;
+  if (!usableStripeKey(secret)) throw capabilityRefused("Billing is not configured", "billing.checkout", "setting_missing");
+  return secret!.trim();
 }
 
 function checkoutSecret(env: AppEnv["Bindings"]) {
   const key = requireStripe(env.STRIPE_SECRET_KEY);
-  if (!env.STRIPE_WEBHOOK_SECRET?.trim())
+  if (!usableWebhookSecret(env.STRIPE_WEBHOOK_SECRET))
     throw capabilityRefused("Payment confirmation is not configured", "billing.checkout", "setting_missing");
+  if (unusableCheckoutSettings(env).length)
+    throw capabilityRefused("Billing is not configured", "billing.checkout", "setting_missing");
   return key;
 }
 
@@ -175,8 +180,8 @@ billing.post("/api/stripe/portal", async (c) => {
  * is a duplicate and has no effect.
  */
 billing.post("/api/stripe/webhook", async (c) => {
-  const secret = c.env.STRIPE_WEBHOOK_SECRET;
-  if (!secret?.trim()) throw capabilityRefused("Billing is not configured", "billing.webhook", "setting_missing");
+  const secret = c.env.STRIPE_WEBHOOK_SECRET?.trim();
+  if (!secret || !usableWebhookSecret(secret)) throw capabilityRefused("Billing is not configured", "billing.webhook", "setting_missing");
 
   const signature = c.req.header("stripe-signature");
   if (!signature) throw badRequest("Missing stripe-signature header");
