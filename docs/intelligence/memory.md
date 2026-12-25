@@ -173,6 +173,29 @@ affected generations and rolls back to the newest valid ancestor. Old
 evaluation epochs are refused. These paths make no external requests or
 changes to model weights.
 
+### What an entry counts as
+
+`standing()` lists every admitted entry with one state. **Only `verified` is in use.**
+
+| State | Meaning |
+| --- | --- |
+| `proposed` | A reviewer admitted it, but no evaluation has promoted it, or the memory went back to before it. |
+| `verified` | It is in the active generation, which passed on fresh tasks. |
+| `withdrawn` | Its admission was withdrawn or changed. The same claim is never accepted again. |
+| `expired` | Its approval is older than the owner allows. |
+
+A repair that nobody admitted isn't in the memory at all.
+
+### Expiry
+
+`limits.maxAgeDays` says how many days an approval lasts, counted from the reviewer's signed decision. **The owner sets it. Without it, nothing expires.**
+
+- When an entry in use expires, the memory goes back to the newest generation without it. A restart, a restored backup or an operator rollback doesn't bring it back.
+- An expired claim isn't withdrawn. It can return once someone has qualified, reviewed and evaluated it again, as a new record.
+- An expired failure still blocks the same patch from being promoted as a success.
+- If the clock says that an approval is still to come, every call is refused and nothing is changed. Once the clock is right, the memory is too.
+- **A clock that runs ahead does lasting harm:** the memory goes back, and the generation has to be evaluated again. Use a machine whose clock is kept right.
+
 The integration is single-process and exercised with synthetic qualification
 and evaluation receipts. [learning-loop.md](learning-loop.md) joins it to the #605
 qualification, the #616 isolated verification, the #609 scorer and the #604

@@ -287,3 +287,18 @@ test('with the learning loop: installed knowledge stays readable after a restart
   assert.equal(f.open().active().digest, parent.digest, 'the rollback went through the file');
   assert.equal(start().read('evaluation', after), null, 'and nothing is installed any more');
 });
+
+test('expired knowledge does not come back with a restart or a restored backup', (t) => {
+  const f = fixture(t);
+  const at = (time) => f.open({ limits: { maxAgeDays: 30 }, clock: () => Date.parse(time) });
+  const { generation, parent, entry } = f.learn('c');
+  assert.equal(at('2027-01-10T00:00:00Z').active().digest, generation.digest);
+  const backup = at('2027-01-10T00:00:00Z').backup();
+  rmSync(f.file);
+  at('2027-02-10T00:00:00Z').restore(backup);
+  assert.equal(at('2027-02-10T00:00:00Z').approved(), null);
+  assert.deepEqual(at('2027-02-10T00:00:00Z').standing().map((row) => [row.id, row.state]), [[entry.id, 'expired']]);
+  assert.equal(at('2027-02-10T00:00:00Z').active().digest, parent.digest);
+  assert.equal(at('2027-01-10T00:00:00Z').active().digest, parent.digest, 'and a clock put back does not return it');
+  rejects(() => at('2027-02-10T00:00:00Z').restore(backup), 'older-backup');
+});

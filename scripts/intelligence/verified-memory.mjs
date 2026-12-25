@@ -13,6 +13,7 @@ const ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
 /** A string only: a pattern alone also accepts null and ['name'], which then equals no principal. */
 const isId = (value) => typeof value === 'string' && ID.test(value);
 const denied = (code) => ({ ok: false, code });
+const DAY = 86_400_000;
 const subjectOf = (repair) => ({ kind: 'repair', digest: recordDigest(repair) });
 const approvedFor = (admission, purpose) => effectiveRights(admission)[purpose] === 'granted';
 
@@ -35,8 +36,9 @@ export class VerifiedMemory {
   #measured = new Set();
   #promotions = new Set();
   #limits;
+  #clock;
 
-  constructor({ authority, qualificationOf, evaluationOf, repository, baselineSha, tasks, curriculum, limits = {}, saved }) {
+  constructor({ authority, qualificationOf, evaluationOf, repository, baselineSha, tasks, curriculum, limits = {}, clock = Date.now, saved }) {
     const root = buildGeneration({ parent: null, round: 0, baseSha: baselineSha, entries: [] });
     const taskIds = new Set(tasks.map((task) => task.id));
     const validTasks = tasks.length <= 10_000 && taskIds.size === tasks.length && tasks.every((task) =>
@@ -52,8 +54,11 @@ export class VerifiedMemory {
     const policy = { minFreshTasks: 5, maxNewFailures: 0, maxCapabilityDrop: 0.05, ...limits };
     if (!Number.isSafeInteger(policy.minFreshTasks) || policy.minFreshTasks < 1 ||
         !Number.isSafeInteger(policy.maxNewFailures) || policy.maxNewFailures < 0 ||
-        !(policy.maxCapabilityDrop >= 0 && policy.maxCapabilityDrop <= 1)) throw new TypeError('invalid memory policy');
+        !(policy.maxCapabilityDrop >= 0 && policy.maxCapabilityDrop <= 1) ||
+        // How long an approval lasts is the owner's choice. Without one, nothing expires.
+        (policy.maxAgeDays !== undefined && !(Number.isSafeInteger(policy.maxAgeDays) && policy.maxAgeDays >= 1 && policy.maxAgeDays <= 3650))) throw new TypeError('invalid memory policy');
     this.#limits = policy;
+    this.#clock = clock;
     this.#admissionEpoch = authority.epoch();
     this.#store = install(this.#store, root.generation, {
       schema: SCHEMAS.decision, candidate: root.generation.digest, outcome: 'promote',
@@ -103,6 +108,13 @@ export class VerifiedMemory {
     }
   }
 
+  /** Whether an approval is too old, or null when the clock can't be right: it says the approval is still to come. */
+  #expired(admission) {
+    if (this.#limits.maxAgeDays === undefined) return false;
+    const age = this.#clock() - Date.parse(admission.history.find((step) => step.to === 'approved').at);
+    return age >= 0 ? age >= this.#limits.maxAgeDays * DAY : null;
+  }
+
   admit(qualification, admissionId) {
     if (!this.#refresh()) return denied('stale-authority');
     const repair = qualification?.record;
@@ -124,6 +136,8 @@ export class VerifiedMemory {
     if (!approvedFor(admission, 'repair-guidance') || admission.subject?.kind !== subject.kind ||
         admission.subject.digest !== subject.digest || admission.testedSha !== repair.testedSha ||
         admission.repository !== repair.repository) return denied('admission-or-rights');
+    const expired = this.#expired(admission);
+    if (expired !== false) return denied(expired ? 'expired' : 'clock');
     if (proof.verifier === admission.producer.principal || proof.verifier === admission.reviewer.principal) {
       return denied('not-independent');
     }
@@ -151,19 +165,35 @@ export class VerifiedMemory {
     const item = this.#entries.get(id);
     if (!item || isRevoked(this.#store, item.entry)) return false;
     const admission = this.#admission(item.admissionId);
-    return approvedFor(admission, purpose) && recordDigest(admission) === item.admissionDigest;
+    return approvedFor(admission, purpose) && recordDigest(admission) === item.admissionDigest && this.#expired(admission) === false;
   }
 
   #refresh() {
     const epoch = this.#authority.epoch();
     if (!Number.isSafeInteger(epoch) || epoch < this.#admissionEpoch) return false;
     const active = this.#store.active;
+    const old = new Set();
+    for (const [id, { entry, admissionId }] of this.#entries) {
+      const admission = isRevoked(this.#store, entry) ? null : this.#admission(admissionId);
+      if (!approvedFor(admission, 'repair-guidance')) continue;
+      const expired = this.#expired(admission);
+      // Refuse, and forget nothing: once the clock is right again, so is the memory.
+      if (expired === null) return false;
+      if (expired) old.add(id);
+    }
     let changed = epoch !== this.#admissionEpoch;
     for (const [id, { entry }] of this.#entries) {
-      if (!isRevoked(this.#store, entry) && !this.#eligible(id, 'repair-guidance')) {
+      if (!isRevoked(this.#store, entry) && !old.has(id) && !this.#eligible(id, 'repair-guidance')) {
         this.#store = revoke(this.#store, entry, this.#store.epoch + 1, 'Admission changed').store;
         changed = true;
       }
+    }
+    // An expired claim is not withdrawn: it may come back when someone has checked and approved it again.
+    // The baseline holds no entries, so there is always a generation to go back to.
+    const usable = lineage(this.#store).find((id) => !this.#store.generations[id].entries.some((entry) => old.has(entry)));
+    if (usable !== this.#store.active) {
+      this.#store = rollback(this.#store, usable).store;
+      changed = true;
     }
     if (changed) {
       this.#admissionEpoch = epoch;
@@ -200,6 +230,17 @@ export class VerifiedMemory {
       seen.add(key);
     }
     return receipt.results;
+  }
+
+  /**
+   * What each entry counts as now. Only `verified` is in use. `proposed` was admitted, but no evaluation has promoted
+   * it, or the memory went back to before it. A repair that nobody admitted isn't here at all.
+   */
+  standing() {
+    if (!this.#refresh()) return null;
+    const used = new Set(this.#store.generations[this.#store.active].entries);
+    return [...this.#entries].map(([id, { entry, admissionId }]) => ({ id, kind: entry.kind, repair: entry.evidence.repair, admissionId,
+      state: isRevoked(this.#store, entry) ? 'withdrawn' : this.#expired(this.#admission(admissionId)) !== false ? 'expired' : used.has(id) ? 'verified' : 'proposed' }));
   }
 
   active() {
@@ -277,7 +318,7 @@ export class VerifiedMemory {
   rollback(target, before) {
     if (!this.#refresh()) return denied('stale-authority');
     const result = rollback(this.#store, target);
-    if (result.problems.length) return denied('invalid-rollback');
+    if (result.problems.length || !this.#store.generations[target].entries.every((id) => this.#eligible(id, 'repair-guidance'))) return denied('invalid-rollback');
     before?.();
     this.#store = result.store;
     this.#learner = {};
