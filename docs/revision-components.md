@@ -14,6 +14,10 @@ Each line has:
 
 A finish covers the object and each of its parts. Recolouring a palette entry changes every component that uses it. Moving an object is not a component change. Objects outside the furniture schedule, such as walls, are not listed.
 
+## On screen
+
+Takes, Compare has a Components section under the differences: how many pieces changed, were added, were removed or are unchanged, then a line for each that differs with what changed (name, size, model, finish or provenance), the takes it is in, and "Show in scene" while the working scene still has it. Unchanged pieces are in a disclosure. It is worked out in the browser with the same function, from the two takes already loaded, so it asks the server for nothing more. The differences table above does not cover finishes; when only those changed it says so and points here.
+
 ## Limits
 
 - There are no prices, quotes, currencies or lead times here. Those belong to the estimate worksheet in #726, whose lines are typed by hand today. It can use `id` to reprice only the changed lines once it merges.
@@ -23,6 +27,8 @@ A finish covers the object and each of its parts. Recolouring a palette entry ch
 ## Evidence
 
 `worker/test/revision-components.test.ts` covers the five-finish case. It also saves takes A and B, reissues B, and checks that A and the first comparison read the same afterwards. All fixtures are synthetic.
+
+`client/src/components/takes/component-changes.test.tsx` and `tests/e2e/take-components.spec.ts` cover the Compare section.
 
 Not run: the estimate screens, the client PDF and CSV, and a real production's schedule.
 

@@ -38,6 +38,7 @@ import { Input } from "@/components/ui/input";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Viewport, type ViewportExtras } from "@/components/studio/viewport";
+import { ComponentChanges, useComponentDelta } from "./component-changes";
 import { PublishTake } from "./publish-take";
 import { SightlineReviewPanel } from "./sightline-review";
 import { StillRequest } from "./still-request";
@@ -307,6 +308,7 @@ export function Compare({
   scene,
   takes,
   onPair,
+  onShowObject,
 }: {
   a: Take;
   b: Take;
@@ -314,6 +316,8 @@ export function Compare({
   /** With takes and onPair, Compare shows A and B pickers to change the pair in place. */
   takes?: Take[];
   onPair?: (a: string, b: string) => void;
+  /** Selects a piece in the working scene. */
+  onShowObject?: (objectId: string) => void;
 }) {
   const [mode, setMode] = useState<"wipe" | "overlay">("wipe"),
     [split, setSplit] = useState(50);
@@ -322,6 +326,7 @@ export function Compare({
   const diff = useQuery<{ differences: TakeDifference[] }>({
     queryKey: [`/api/takes/${a.id}/diff/${b.id}`],
   });
+  const components = useComponentDelta(left.data?.snapshot, right.data?.snapshot, a.id, b.id);
   const camera = takesSettings(scene).camera;
   const box = useRef<HTMLDivElement>(null);
   const extras = useMemo(() => tintExtras(diff.data?.differences ?? []), [diff.data]);
@@ -415,7 +420,11 @@ export function Compare({
         <tbody>
           {differences?.length === 0 && (
             <tr>
-              <td className="text-muted-foreground">No differences.</td>
+              <td className="text-muted-foreground">
+                {components && components.counts.preserved < components.lines.length
+                  ? "Nothing moved, resized, swapped, added or removed. What changed on the pieces is under Components."
+                  : "No differences."}
+              </td>
             </tr>
           )}
           {differences?.map((d, i) => (
@@ -430,6 +439,7 @@ export function Compare({
           ))}
         </tbody>
       </table>
+      <ComponentChanges a={{ ...a, snapshot: left.data.snapshot }} b={{ ...b, snapshot: right.data.snapshot }} scene={scene} onShow={onShowObject} />
       <SightlineReviewPanel a={left.data} b={right.data} />
     </section>
   );
@@ -480,11 +490,14 @@ export function TakesPanel({
   open,
   onOpenChange,
   initialTakeId,
+  onShowObject,
 }: {
   scene: Scene;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialTakeId?: string | null;
+  /** Selects a piece in the working scene; the panel has closed by then. */
+  onShowObject?: (objectId: string) => void;
 }) {
   const returnFocus = useDialogReturnFocus();
   const restoreFocus = useDialogReturnFocus();
@@ -977,6 +990,7 @@ export function TakesPanel({
                 b={pair[1]}
                 scene={scene}
                 takes={takes}
+                onShowObject={onShowObject}
                 onPair={(a, b) => {
                   setComparing([a, b]);
                   setPicked([a, b]);
