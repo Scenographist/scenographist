@@ -1,0 +1,1070 @@
+{
+ "version": 1,
+ "measuredOn": "2026-12-25",
+ "scope": "Simulated nodes and the real Worker in local emulation on one 4-processor container. Nothing else was running. Not a deployed service, not GPU evidence. The owner has set no speed limit, so no speed result is a pass or a fail.",
+ "command": "node --import tsx native/agent/testing/load-test.ts",
+ "runs": [
+  {
+   "args": "5 100 --bytes 2",
+   "run": "c768e63f-c8b9-4b04-b52e-305f452e6a19",
+   "measuredAt": "2026-12-25T19:18:03.276Z",
+   "evidence": "simulated nodes, local emulation on one machine",
+   "processors": 4,
+   "nodes": 5,
+   "jobs": 100,
+   "bytesPerFile": 2,
+   "seconds": 5.6,
+   "jobsPerSecond": 17.7,
+   "claimsPerSecond": 18.8,
+   "claimsWithoutWork": 6,
+   "claimMs": {
+    "count": 106,
+    "p50": 45,
+    "p95": 83,
+    "p99": 96,
+    "max": 138
+   },
+   "readJobAndInputMs": {
+    "count": 100,
+    "p50": 72,
+    "p95": 102,
+    "p99": 127,
+    "max": 127
+   },
+   "uploadMs": {
+    "count": 100,
+    "p50": 31,
+    "p95": 48,
+    "p99": 68,
+    "max": 68
+   },
+   "finishMs": {
+    "count": 100,
+    "p50": 48,
+    "p95": 93,
+    "p99": 136,
+    "max": 136
+   },
+   "renewCredentialMs": {
+    "count": 5,
+    "p50": 41,
+    "p95": 45,
+    "p99": 45,
+    "max": 45
+   },
+   "transferredMiBPerSecond": 0,
+   "tenants": {
+    "load": {
+     "jobs": 100,
+     "finished": 100,
+     "cap": 20,
+     "mostAtOnce": 20,
+     "refusedOverCap": 110
+    }
+   },
+   "lostNodes": {
+    "lost": 0,
+    "recovered": 0,
+    "recoveryMs": {
+     "count": 0,
+     "p50": null,
+     "p95": null,
+     "p99": null,
+     "max": null
+    },
+    "lateResultsRefused": "0 of 0"
+   },
+   "repeatedResults": {
+    "sent": 20,
+    "different": 0
+   },
+   "jobsThatSucceededTwice": 0,
+   "logs": {
+    "load": {
+     "attempts": 100,
+     "ended": 100,
+     "logs": 100,
+     "bytes": 43180,
+     "largest": 432,
+     "endedWithoutLog": 0,
+     "logsWithoutAttempt": 0
+    }
+   },
+   "calls": {
+    "r2.put": 740,
+    "statements": 2164,
+    "rowsRead": 40108,
+    "rowsWritten": 1815,
+    "r2.get": 640,
+    "r2.head": 120,
+    "perFinishedJob": {
+     "r2.put": 7.4,
+     "statements": 21.6,
+     "rowsRead": 401.1,
+     "rowsWritten": 18.1,
+     "r2.get": 6.4,
+     "r2.head": 1.2
+    }
+   },
+   "unexpected": {},
+   "problems": [],
+   "limitMs": null,
+   "result": "correct; no speed limit set by the owner"
+  },
+  {
+   "args": "20 100 --bytes 2",
+   "run": "14aec0bb-d2df-4754-81cc-0504cfa663d2",
+   "measuredAt": "2026-12-25T19:18:11.667Z",
+   "evidence": "simulated nodes, local emulation on one machine",
+   "processors": 4,
+   "nodes": 20,
+   "jobs": 100,
+   "bytesPerFile": 2,
+   "seconds": 5.1,
+   "jobsPerSecond": 19.8,
+   "claimsPerSecond": 33.6,
+   "claimsWithoutWork": 70,
+   "claimMs": {
+    "count": 170,
+    "p50": 92,
+    "p95": 158,
+    "p99": 199,
+    "max": 203
+   },
+   "readJobAndInputMs": {
+    "count": 100,
+    "p50": 199,
+    "p95": 246,
+    "p99": 252,
+    "max": 252
+   },
+   "uploadMs": {
+    "count": 100,
+    "p50": 84,
+    "p95": 114,
+    "p99": 158,
+    "max": 158
+   },
+   "finishMs": {
+    "count": 100,
+    "p50": 124,
+    "p95": 161,
+    "p99": 180,
+    "max": 180
+   },
+   "renewCredentialMs": {
+    "count": 20,
+    "p50": 141,
+    "p95": 208,
+    "p99": 208,
+    "max": 208
+   },
+   "transferredMiBPerSecond": 0,
+   "tenants": {
+    "load": {
+     "jobs": 100,
+     "finished": 100,
+     "cap": 20,
+     "mostAtOnce": 20,
+     "refusedOverCap": 22
+    }
+   },
+   "lostNodes": {
+    "lost": 0,
+    "recovered": 0,
+    "recoveryMs": {
+     "count": 0,
+     "p50": null,
+     "p95": null,
+     "p99": null,
+     "max": null
+    },
+    "lateResultsRefused": "0 of 0"
+   },
+   "repeatedResults": {
+    "sent": 20,
+    "different": 0
+   },
+   "jobsThatSucceededTwice": 0,
+   "logs": {
+    "load": {
+     "attempts": 100,
+     "ended": 100,
+     "logs": 100,
+     "bytes": 43180,
+     "largest": 432,
+     "endedWithoutLog": 0,
+     "logsWithoutAttempt": 0
+    }
+   },
+   "calls": {
+    "statements": 2281,
+    "rowsRead": 39283,
+    "rowsWritten": 1860,
+    "r2.put": 564,
+    "r2.get": 640,
+    "r2.head": 120,
+    "perFinishedJob": {
+     "statements": 22.8,
+     "rowsRead": 392.8,
+     "rowsWritten": 18.6,
+     "r2.put": 5.6,
+     "r2.get": 6.4,
+     "r2.head": 1.2
+    }
+   },
+   "unexpected": {},
+   "problems": [],
+   "limitMs": null,
+   "result": "correct; no speed limit set by the owner"
+  },
+  {
+   "args": "50 100 --bytes 2",
+   "run": "1cae730a-d4a5-41d2-9c56-2b6f66cf6405",
+   "measuredAt": "2026-12-25T19:18:20.741Z",
+   "evidence": "simulated nodes, local emulation on one machine",
+   "processors": 4,
+   "nodes": 50,
+   "jobs": 100,
+   "bytesPerFile": 2,
+   "seconds": 5.3,
+   "jobsPerSecond": 19,
+   "claimsPerSecond": 90.3,
+   "claimsWithoutWork": 375,
+   "claimMs": {
+    "count": 475,
+    "p50": 86,
+    "p95": 215,
+    "p99": 216,
+    "max": 221
+   },
+   "readJobAndInputMs": {
+    "count": 100,
+    "p50": 207,
+    "p95": 275,
+    "p99": 313,
+    "max": 313
+   },
+   "uploadMs": {
+    "count": 100,
+    "p50": 78,
+    "p95": 135,
+    "p99": 153,
+    "max": 153
+   },
+   "finishMs": {
+    "count": 100,
+    "p50": 131,
+    "p95": 188,
+    "p99": 220,
+    "max": 220
+   },
+   "renewCredentialMs": {
+    "count": 48,
+    "p50": 92,
+    "p95": 149,
+    "p99": 185,
+    "max": 185
+   },
+   "transferredMiBPerSecond": 0,
+   "tenants": {
+    "load": {
+     "jobs": 100,
+     "finished": 100,
+     "cap": 20,
+     "mostAtOnce": 20,
+     "refusedOverCap": 10
+    }
+   },
+   "lostNodes": {
+    "lost": 0,
+    "recovered": 0,
+    "recoveryMs": {
+     "count": 0,
+     "p50": null,
+     "p95": null,
+     "p99": null,
+     "max": null
+    },
+    "lateResultsRefused": "0 of 0"
+   },
+   "repeatedResults": {
+    "sent": 20,
+    "different": 0
+   },
+   "jobsThatSucceededTwice": 0,
+   "logs": {
+    "load": {
+     "attempts": 100,
+     "ended": 100,
+     "logs": 100,
+     "bytes": 43180,
+     "largest": 432,
+     "endedWithoutLog": 0,
+     "logsWithoutAttempt": 0
+    }
+   },
+   "calls": {
+    "statements": 3560,
+    "rowsRead": 55718,
+    "rowsWritten": 1944,
+    "r2.put": 540,
+    "r2.get": 640,
+    "r2.head": 120,
+    "perFinishedJob": {
+     "statements": 35.6,
+     "rowsRead": 557.2,
+     "rowsWritten": 19.4,
+     "r2.put": 5.4,
+     "r2.get": 6.4,
+     "r2.head": 1.2
+    }
+   },
+   "unexpected": {},
+   "problems": [],
+   "limitMs": null,
+   "result": "correct; no speed limit set by the owner"
+  },
+  {
+   "args": "50 100 --bytes 2",
+   "run": "2b728914-ea15-4dec-8386-fe87303cb390",
+   "measuredAt": "2026-12-25T19:18:30.076Z",
+   "evidence": "simulated nodes, local emulation on one machine",
+   "processors": 4,
+   "nodes": 50,
+   "jobs": 100,
+   "bytesPerFile": 2,
+   "seconds": 5.4,
+   "jobsPerSecond": 18.5,
+   "claimsPerSecond": 92,
+   "claimsWithoutWork": 398,
+   "claimMs": {
+    "count": 498,
+    "p50": 84,
+    "p95": 213,
+    "p99": 214,
+    "max": 221
+   },
+   "readJobAndInputMs": {
+    "count": 100,
+    "p50": 209,
+    "p95": 274,
+    "p99": 285,
+    "max": 285
+   },
+   "uploadMs": {
+    "count": 100,
+    "p50": 93,
+    "p95": 132,
+    "p99": 144,
+    "max": 144
+   },
+   "finishMs": {
+    "count": 100,
+    "p50": 133,
+    "p95": 184,
+    "p99": 211,
+    "max": 211
+   },
+   "renewCredentialMs": {
+    "count": 47,
+    "p50": 88,
+    "p95": 168,
+    "p99": 185,
+    "max": 185
+   },
+   "transferredMiBPerSecond": 0,
+   "tenants": {
+    "load": {
+     "jobs": 100,
+     "finished": 100,
+     "cap": 20,
+     "mostAtOnce": 20,
+     "refusedOverCap": 8
+    }
+   },
+   "lostNodes": {
+    "lost": 0,
+    "recovered": 0,
+    "recoveryMs": {
+     "count": 0,
+     "p50": null,
+     "p95": null,
+     "p99": null,
+     "max": null
+    },
+    "lateResultsRefused": "0 of 0"
+   },
+   "repeatedResults": {
+    "sent": 20,
+    "different": 0
+   },
+   "jobsThatSucceededTwice": 0,
+   "logs": {
+    "load": {
+     "attempts": 100,
+     "ended": 100,
+     "logs": 100,
+     "bytes": 43180,
+     "largest": 432,
+     "endedWithoutLog": 0,
+     "logsWithoutAttempt": 0
+    }
+   },
+   "calls": {
+    "statements": 3646,
+    "rowsRead": 56435,
+    "rowsWritten": 1941,
+    "r2.put": 536,
+    "r2.get": 640,
+    "r2.head": 120,
+    "perFinishedJob": {
+     "statements": 36.5,
+     "rowsRead": 564.4,
+     "rowsWritten": 19.4,
+     "r2.put": 5.4,
+     "r2.get": 6.4,
+     "r2.head": 1.2
+    }
+   },
+   "unexpected": {},
+   "problems": [],
+   "limitMs": null,
+   "result": "correct; no speed limit set by the owner"
+  },
+  {
+   "args": "50 100 --bytes 2",
+   "run": "9e8cdc13-7605-4d6b-9bd7-c130a53777a4",
+   "measuredAt": "2026-12-25T19:18:40.671Z",
+   "evidence": "simulated nodes, local emulation on one machine",
+   "processors": 4,
+   "nodes": 50,
+   "jobs": 100,
+   "bytesPerFile": 2,
+   "seconds": 6.4,
+   "jobsPerSecond": 15.7,
+   "claimsPerSecond": 87.4,
+   "claimsWithoutWork": 456,
+   "claimMs": {
+    "count": 556,
+    "p50": 93,
+    "p95": 178,
+    "p99": 199,
+    "max": 223
+   },
+   "readJobAndInputMs": {
+    "count": 100,
+    "p50": 243,
+    "p95": 318,
+    "p99": 324,
+    "max": 324
+   },
+   "uploadMs": {
+    "count": 100,
+    "p50": 106,
+    "p95": 144,
+    "p99": 168,
+    "max": 168
+   },
+   "finishMs": {
+    "count": 100,
+    "p50": 164,
+    "p95": 226,
+    "p99": 238,
+    "max": 238
+   },
+   "renewCredentialMs": {
+    "count": 46,
+    "p50": 123,
+    "p95": 189,
+    "p99": 212,
+    "max": 212
+   },
+   "transferredMiBPerSecond": 0,
+   "tenants": {
+    "load": {
+     "jobs": 100,
+     "finished": 100,
+     "cap": 20,
+     "mostAtOnce": 20,
+     "refusedOverCap": 25
+    }
+   },
+   "lostNodes": {
+    "lost": 0,
+    "recovered": 0,
+    "recoveryMs": {
+     "count": 0,
+     "p50": null,
+     "p95": null,
+     "p99": null,
+     "max": null
+    },
+    "lateResultsRefused": "0 of 0"
+   },
+   "repeatedResults": {
+    "sent": 20,
+    "different": 0
+   },
+   "jobsThatSucceededTwice": 0,
+   "logs": {
+    "load": {
+     "attempts": 100,
+     "ended": 100,
+     "logs": 100,
+     "bytes": 43180,
+     "largest": 432,
+     "endedWithoutLog": 0,
+     "logsWithoutAttempt": 0
+    }
+   },
+   "calls": {
+    "statements": 3911,
+    "rowsRead": 59791,
+    "rowsWritten": 1938,
+    "r2.put": 570,
+    "r2.get": 640,
+    "r2.head": 120,
+    "perFinishedJob": {
+     "statements": 39.1,
+     "rowsRead": 597.9,
+     "rowsWritten": 19.4,
+     "r2.put": 5.7,
+     "r2.get": 6.4,
+     "r2.head": 1.2
+    }
+   },
+   "unexpected": {},
+   "problems": [],
+   "limitMs": null,
+   "result": "correct; no speed limit set by the owner"
+  },
+  {
+   "args": "100 200",
+   "run": "9424b587-ea50-4835-b442-d3e4bb08958d",
+   "measuredAt": "2026-12-25T19:19:13.499Z",
+   "evidence": "simulated nodes, local emulation on one machine",
+   "processors": 4,
+   "nodes": 100,
+   "jobs": 200,
+   "bytesPerFile": 65536,
+   "seconds": 27.6,
+   "jobsPerSecond": 7.3,
+   "claimsPerSecond": 216.2,
+   "claimsWithoutWork": 5759,
+   "claimMs": {
+    "count": 5959,
+    "p50": 65,
+    "p95": 136,
+    "p99": 324,
+    "max": 332
+   },
+   "readJobAndInputMs": {
+    "count": 200,
+    "p50": 182,
+    "p95": 276,
+    "p99": 344,
+    "max": 345
+   },
+   "uploadMs": {
+    "count": 200,
+    "p50": 117,
+    "p95": 266,
+    "p99": 297,
+    "max": 297
+   },
+   "finishMs": {
+    "count": 200,
+    "p50": 111,
+    "p95": 168,
+    "p99": 254,
+    "max": 255
+   },
+   "renewCredentialMs": {
+    "count": 87,
+    "p50": 86,
+    "p95": 132,
+    "p99": 173,
+    "max": 173
+   },
+   "transferredMiBPerSecond": 0.9,
+   "tenants": {
+    "load": {
+     "jobs": 200,
+     "finished": 200,
+     "cap": 20,
+     "mostAtOnce": 16,
+     "refusedOverCap": 0
+    }
+   },
+   "lostNodes": {
+    "lost": 0,
+    "recovered": 0,
+    "recoveryMs": {
+     "count": 0,
+     "p50": null,
+     "p95": null,
+     "p99": null,
+     "max": null
+    },
+    "lateResultsRefused": "0 of 0"
+   },
+   "repeatedResults": {
+    "sent": 40,
+    "different": 0
+   },
+   "jobsThatSucceededTwice": 0,
+   "logs": {
+    "load": {
+     "attempts": 200,
+     "ended": 200,
+     "logs": 200,
+     "bytes": 86580,
+     "largest": 434,
+     "endedWithoutLog": 0,
+     "logsWithoutAttempt": 0
+    }
+   },
+   "calls": {
+    "statements": 27350,
+    "rowsRead": 297120,
+    "rowsWritten": 3961,
+    "r2.put": 1040,
+    "r2.get": 1280,
+    "r2.head": 240,
+    "perFinishedJob": {
+     "statements": 136.8,
+     "rowsRead": 1485.6,
+     "rowsWritten": 19.8,
+     "r2.put": 5.2,
+     "r2.get": 6.4,
+     "r2.head": 1.2
+    }
+   },
+   "unexpected": {},
+   "problems": [],
+   "limitMs": null,
+   "result": "correct; no speed limit set by the owner"
+  },
+  {
+   "args": "50 200 --tenants a:70,b:20,c:10 --bad d:12 --lose 3",
+   "run": "2cfce9b5-1228-4f1a-a440-5a6b03e99cb5",
+   "measuredAt": "2026-12-25T19:19:49.109Z",
+   "evidence": "simulated nodes, local emulation on one machine",
+   "processors": 4,
+   "nodes": 50,
+   "jobs": 200,
+   "bytesPerFile": 65536,
+   "seconds": 31.5,
+   "jobsPerSecond": 6.4,
+   "claimsPerSecond": 109.9,
+   "claimsWithoutWork": 3232,
+   "claimMs": {
+    "count": 3459,
+    "p50": 32,
+    "p95": 110,
+    "p99": 219,
+    "max": 220
+   },
+   "readJobAndInputMs": {
+    "count": 224,
+    "p50": 157,
+    "p95": 258,
+    "p99": 336,
+    "max": 338
+   },
+   "uploadMs": {
+    "count": 200,
+    "p50": 101,
+    "p95": 200,
+    "p99": 294,
+    "max": 296
+   },
+   "finishMs": {
+    "count": 200,
+    "p50": 97,
+    "p95": 161,
+    "p99": 177,
+    "max": 187
+   },
+   "renewCredentialMs": {
+    "count": 30,
+    "p50": 97,
+    "p95": 114,
+    "p99": 132,
+    "max": 132
+   },
+   "transferredMiBPerSecond": 0.8,
+   "tenants": {
+    "a": {
+     "jobs": 140,
+     "finished": 140,
+     "cap": 11,
+     "mostAtOnce": 11,
+     "refusedOverCap": 1
+    },
+    "b": {
+     "jobs": 40,
+     "finished": 40,
+     "cap": 3,
+     "mostAtOnce": 3,
+     "refusedOverCap": 51
+    },
+    "c": {
+     "jobs": 20,
+     "finished": 20,
+     "cap": 2,
+     "mostAtOnce": 2,
+     "refusedOverCap": 35
+    }
+   },
+   "failingTenant": {
+    "name": "d",
+    "cap": 4,
+    "mostAtOnce": 4,
+    "states": {
+     "exhausted": 12
+    }
+   },
+   "lostNodes": {
+    "lost": 3,
+    "recovered": 3,
+    "recoveryMs": {
+     "count": 3,
+     "p50": 30035,
+     "p95": 30102,
+     "p99": 30102,
+     "max": 30102
+    },
+    "lateResultsRefused": "3 of 3"
+   },
+   "repeatedResults": {
+    "sent": 40,
+    "different": 0
+   },
+   "jobsThatSucceededTwice": 0,
+   "logs": {
+    "a": {
+     "attempts": 142,
+     "ended": 142,
+     "logs": 142,
+     "bytes": 61086,
+     "largest": 434,
+     "endedWithoutLog": 0,
+     "logsWithoutAttempt": 0
+    },
+    "b": {
+     "attempts": 41,
+     "ended": 41,
+     "logs": 41,
+     "bytes": 17556,
+     "largest": 434,
+     "endedWithoutLog": 0,
+     "logsWithoutAttempt": 0
+    },
+    "c": {
+     "attempts": 20,
+     "ended": 20,
+     "logs": 20,
+     "bytes": 8658,
+     "largest": 434,
+     "endedWithoutLog": 0,
+     "logsWithoutAttempt": 0
+    },
+    "d": {
+     "attempts": 24,
+     "ended": 24,
+     "logs": 24,
+     "bytes": 6824,
+     "largest": 286,
+     "endedWithoutLog": 0,
+     "logsWithoutAttempt": 0
+    }
+   },
+   "calls": {
+    "statements": 17711,
+    "rowsRead": 305763,
+    "rowsWritten": 4239,
+    "r2.put": 1286,
+    "r2.get": 1352,
+    "r2.head": 240,
+    "perFinishedJob": {
+     "statements": 88.6,
+     "rowsRead": 1528.8,
+     "rowsWritten": 21.2,
+     "r2.put": 6.4,
+     "r2.get": 6.8,
+     "r2.head": 1.2
+    }
+   },
+   "unexpected": {},
+   "problems": [],
+   "limitMs": null,
+   "result": "correct; no speed limit set by the owner"
+  },
+  {
+   "args": "20 60 --bytes 4194304",
+   "run": "90179932-f645-45f7-a957-848e499a247f",
+   "measuredAt": "2026-12-25T19:20:26.225Z",
+   "evidence": "simulated nodes, local emulation on one machine",
+   "processors": 4,
+   "nodes": 20,
+   "jobs": 60,
+   "bytesPerFile": 4194304,
+   "seconds": 33.9,
+   "jobsPerSecond": 1.8,
+   "claimsPerSecond": 30.5,
+   "claimsWithoutWork": 974,
+   "claimMs": {
+    "count": 1034,
+    "p50": 123,
+    "p95": 603,
+    "p99": 928,
+    "max": 1059
+   },
+   "readJobAndInputMs": {
+    "count": 60,
+    "p50": 507,
+    "p95": 1475,
+    "p99": 1764,
+    "max": 1764
+   },
+   "uploadMs": {
+    "count": 60,
+    "p50": 535,
+    "p95": 1389,
+    "p99": 1598,
+    "max": 1598
+   },
+   "finishMs": {
+    "count": 60,
+    "p50": 55,
+    "p95": 957,
+    "p99": 958,
+    "max": 958
+   },
+   "renewCredentialMs": {
+    "count": 20,
+    "p50": 411,
+    "p95": 511,
+    "p99": 511,
+    "max": 511
+   },
+   "transferredMiBPerSecond": 14.2,
+   "tenants": {
+    "load": {
+     "jobs": 60,
+     "finished": 60,
+     "cap": 20,
+     "mostAtOnce": 7,
+     "refusedOverCap": 0
+    }
+   },
+   "lostNodes": {
+    "lost": 0,
+    "recovered": 0,
+    "recoveryMs": {
+     "count": 0,
+     "p50": null,
+     "p95": null,
+     "p99": null,
+     "max": null
+    },
+    "lateResultsRefused": "0 of 0"
+   },
+   "repeatedResults": {
+    "sent": 12,
+    "different": 0
+   },
+   "jobsThatSucceededTwice": 0,
+   "logs": {
+    "load": {
+     "attempts": 60,
+     "ended": 60,
+     "logs": 60,
+     "bytes": 25900,
+     "largest": 432,
+     "endedWithoutLog": 0,
+     "logsWithoutAttempt": 0
+    }
+   },
+   "calls": {
+    "statements": 5241,
+    "rowsRead": 46195,
+    "rowsWritten": 1180,
+    "r2.put": 312,
+    "r2.get": 384,
+    "r2.head": 72,
+    "perFinishedJob": {
+     "statements": 87.3,
+     "rowsRead": 769.9,
+     "rowsWritten": 19.7,
+     "r2.put": 5.2,
+     "r2.get": 6.4,
+     "r2.head": 1.2
+    }
+   },
+   "unexpected": {},
+   "problems": [],
+   "limitMs": null,
+   "result": "correct; no speed limit set by the owner"
+  },
+  {
+   "args": "3 20 --tenants a:1,b:1,c:1,d:1",
+   "run": "fafce4b4-8a6d-4c5c-a7df-da7a90064118",
+   "measuredAt": "2026-12-25T19:21:14.218Z",
+   "evidence": "simulated nodes, local emulation on one machine",
+   "processors": 4,
+   "nodes": 3,
+   "jobs": 20,
+   "bytesPerFile": 65536,
+   "seconds": 45.3,
+   "jobsPerSecond": 0.1,
+   "claimsPerSecond": 7.9,
+   "claimsWithoutWork": 351,
+   "claimMs": {
+    "count": 356,
+    "p50": 11,
+    "p95": 16,
+    "p99": 31,
+    "max": 54
+   },
+   "readJobAndInputMs": {
+    "count": 5,
+    "p50": 37,
+    "p95": 52,
+    "p99": 52,
+    "max": 52
+   },
+   "uploadMs": {
+    "count": 5,
+    "p50": 21,
+    "p95": 28,
+    "p99": 28,
+    "max": 28
+   },
+   "finishMs": {
+    "count": 5,
+    "p50": 28,
+    "p95": 38,
+    "p99": 38,
+    "max": 38
+   },
+   "renewCredentialMs": {
+    "count": 3,
+    "p50": 32,
+    "p95": 34,
+    "p99": 34,
+    "max": 34
+   },
+   "transferredMiBPerSecond": 0,
+   "tenants": {
+    "a": {
+     "jobs": 5,
+     "finished": 0,
+     "cap": 5,
+     "mostAtOnce": 5,
+     "refusedOverCap": 0
+    },
+    "b": {
+     "jobs": 5,
+     "finished": 0,
+     "cap": 5,
+     "mostAtOnce": 5,
+     "refusedOverCap": 0
+    },
+    "c": {
+     "jobs": 5,
+     "finished": 0,
+     "cap": 5,
+     "mostAtOnce": 5,
+     "refusedOverCap": 0
+    },
+    "d": {
+     "jobs": 5,
+     "finished": 5,
+     "cap": 5,
+     "mostAtOnce": 5,
+     "refusedOverCap": 0
+    }
+   },
+   "lostNodes": {
+    "lost": 0,
+    "recovered": 0,
+    "recoveryMs": {
+     "count": 0,
+     "p50": null,
+     "p95": null,
+     "p99": null,
+     "max": null
+    },
+    "lateResultsRefused": "0 of 0"
+   },
+   "repeatedResults": {
+    "sent": 1,
+    "different": 0
+   },
+   "jobsThatSucceededTwice": 0,
+   "logs": {
+    "a": {
+     "attempts": 0,
+     "ended": 0,
+     "logs": 0,
+     "bytes": 0,
+     "largest": 0,
+     "endedWithoutLog": 0,
+     "logsWithoutAttempt": 0
+    },
+    "b": {
+     "attempts": 0,
+     "ended": 0,
+     "logs": 0,
+     "bytes": 0,
+     "largest": 0,
+     "endedWithoutLog": 0,
+     "logsWithoutAttempt": 0
+    },
+    "c": {
+     "attempts": 0,
+     "ended": 0,
+     "logs": 0,
+     "bytes": 0,
+     "largest": 0,
+     "endedWithoutLog": 0,
+     "logsWithoutAttempt": 0
+    },
+    "d": {
+     "attempts": 5,
+     "ended": 5,
+     "logs": 5,
+     "bytes": 2156,
+     "largest": 432,
+     "endedWithoutLog": 0,
+     "logsWithoutAttempt": 0
+    }
+   },
+   "calls": {
+    "statements": 1819,
+    "rowsRead": 20117,
+    "rowsWritten": 180,
+    "r2.put": 56,
+    "r2.get": 32,
+    "r2.head": 6,
+    "perFinishedJob": {
+     "statements": 363.8,
+     "rowsRead": 4023.4,
+     "rowsWritten": 36,
+     "r2.put": 11.2,
+     "r2.get": 6.4,
+     "r2.head": 1.2
+    }
+   },
+   "unexpected": {},
+   "problems": [
+    "15 jobs not finished"
+   ],
+   "limitMs": null,
+   "result": "fail"
+  }
+ ]
+}
