@@ -109,8 +109,13 @@ hand. It also deletes a chat and a task, and deletes a file and uploads it again
 - **A review comment, decision or export made after the backup** is lost and is not counted.
 - **An editor's open connection** outlives its deleted session until the Worker restarts.
   Its old edits are refused, but restart the Worker before opening.
-- **Accounts and admin grants** are outside this plan. `fromRecords` lists the account's
-  revoked admin grants; check by hand that they are still revoked.
+- **Admin access is checked, not changed.** The environment stays closed while an admin
+  grant of this account that was revoked after the backup works again. A named operator
+  revokes it, because the database requires one. Other accounts need their own plan.
+- **A record that was put back in time** is noticed when it has had no hourly run since
+  closing, is shorter than at the backup, or a coordinator is below the restored scene.
+  One account's record rewound on its own to just after the backup is not noticed. Nothing
+  in the Worker can do that, and a test keeps it so.
 
 ## Highest revision
 

@@ -28,6 +28,8 @@ export interface RestoredState {
   unfinishedJobs: string[];
   /** Export packages still queued or running and not cancelled. */
   unfinishedExports: string[];
+  /** Admin grants that still work, by id. */
+  adminGrants: string[];
   sessions: number;
   /** Password recovery links, used or not (#844). */
   recoveryLinks: number;
@@ -45,6 +47,8 @@ export interface CurrentCounters {
   briefDraftDiscarded: boolean;
   /** Unfinished jobs proven never to have reached a provider. */
   neverDispatched: readonly string[];
+  /** Admin grants the withdrawal record says were revoked: `adminGrants` from `fromRecords`. */
+  revokedAdminGrants: readonly string[];
 }
 
 export interface Statement { sql: string; params: (string | number)[] }
@@ -61,6 +65,8 @@ export interface ReopenPlan {
   briefDraft: RestoredState["briefDraft"];
   media: Record<string, string>;
   grants: string[];
+  /** Must be revoked before opening. The plan does not do it: the database wants a named operator for that. */
+  revokedAdminGrants: string[];
   /** Jobs whose outcome at the provider must be looked up by a person. */
   unresolvedJobs: string[];
 }
@@ -158,7 +164,7 @@ export function planReopen(
     else briefDraft = { version, discarded: !restored.briefDraft || restored.briefDraft.discarded || current.briefDraftDiscarded };
   }
   if (missing.length) return { state: "held", missing };
-  return { state: "ready", statements, deleteMedia, sceneRevisions, chats, tasks, briefDraft, media, grants, unresolvedJobs };
+  return { state: "ready", statements, deleteMedia, sceneRevisions, chats, tasks, briefDraft, media, grants, revokedAdminGrants: [...current.revokedAdminGrants], unresolvedJobs };
 }
 
 /** Compare the environment, read back after the plan ran, with the plan. Empty means it may open. */
@@ -173,6 +179,7 @@ export function reopenProblems(plan: ReopenPlan, observed: RestoredState): strin
     for (const id of new Set([...plan[kind], ...observed[kind]]))
       if (!plan[kind].includes(id) || !observed[kind].includes(id)) problems.push(`${kind.slice(0, -1)} ${id} is not as planned`);
   for (const grant of observed.grants) if (!plan.grants.includes(grant)) problems.push(`${grant} still works`);
+  for (const id of observed.adminGrants) if (plan.revokedAdminGrants.includes(id)) problems.push(`admin grant ${id} still works`);
   for (const id of observed.unfinishedJobs) problems.push(`job ${id} can still run`);
   for (const id of observed.unfinishedExports) problems.push(`export ${id} can still run`);
   if (observed.recoveryLinks) problems.push(`${observed.recoveryLinks} password recovery links remain`);

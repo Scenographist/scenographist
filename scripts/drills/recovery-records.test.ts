@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { RestoreRecords, WithdrawalEntry } from "../../shared/withdrawal-history";
 import { prepareIsolatedRestore } from "./recovery-fence";
+import { planReopen, reopenProblems, type RestoredState } from "./recovery-reopen";
+import { readdirSync, readFileSync } from "node:fs";
 import { fromRecords, type Decisions, type RestorePoint } from "./recovery-records";
 
 const day = (n: number) => new Date(Date.UTC(2026, 5, n)).toISOString();
@@ -87,7 +89,27 @@ test("takes the highest revision from the coordinator, or from a backup newer th
   assert.deepEqual(missing(undefined, { revisionsKeptSince: day(11) }), ["a backup taken after the highest revision was kept"]);
 });
 
-test("names revoked admin access for a person to check", () => {
+test("stays closed while admin access that was revoked works again", () => {
   const out = run(records([...usual, entry(6, "admin-grant", "g")]));
-  assert.deepEqual(out.state === "read" && out.adminGrants, ["g"]);
+  assert(out.state === "read");
+  assert.deepEqual(out.adminGrants, ["g"]);
+  const restore = verified([...usual, entry(6, "admin-grant", "g")]);
+  assert(restore.state === "verified");
+  const state = (adminGrants: string[]): RestoredState => ({ scenes: [], chats: [], tasks: [], media: { [file("b")]: "x" }, grants: [], adminGrants,
+    unfinishedJobs: [], unfinishedExports: [], sessions: 0, recoveryLinks: 0, briefDraft: null });
+  const plan = planReopen(restore, state(["g", "other"]), { [file("b")]: "x" },
+    { sceneRevisions: {}, briefDraftVersion: 0, briefDraftDiscarded: false, neverDispatched: [], revokedAdminGrants: out.adminGrants }, day(21));
+  assert(plan.state === "ready");
+  assert.deepEqual(reopenProblems(plan, state(["g", "other"])), ["admin grant g still works"]);
+  assert.deepEqual(reopenProblems(plan, state(["other"])), []);
+});
+
+/**
+ * The records are only worth something if they are not taken back with the
+ * database. Cloudflare rewinds an object only when its own code asks for it.
+ */
+test("no Worker code can put a live record or coordinator back to an earlier time", () => {
+  const files = readdirSync("worker", { recursive: true, encoding: "utf8" }).filter(f => f.endsWith(".ts") && !f.startsWith("test"));
+  assert(files.length > 50);
+  for (const f of files) assert.doesNotMatch(readFileSync(`worker/${f}`, "utf8"), /RestoreBookmark|getBookmarkForTime/, f);
 });

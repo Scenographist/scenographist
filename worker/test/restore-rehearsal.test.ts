@@ -203,7 +203,7 @@ async function authorize(w: World, backup: Backup) {
   if (records.state !== "read") throw new Error(records.missing.join(", "));
   const verified = prepareIsolatedRestore(records.backup, { projectId: w.project, ...people, ...records.history }, await graphDigest(w.scene), 10);
   if (verified.state !== "verified") throw new Error("The restore was held");
-  const current: CurrentCounters = { sceneRevisions: records.sceneRevisions, briefDraftVersion: 2, briefDraftDiscarded: false, neverDispatched: [w.unsentJob] };
+  const current: CurrentCounters = { sceneRevisions: records.sceneRevisions, briefDraftVersion: 2, briefDraftDiscarded: false, neverDispatched: [w.unsentJob], revokedAdminGrants: records.adminGrants };
   return { verified, current };
 }
 
@@ -226,6 +226,7 @@ async function observe(w: World): Promise<RestoredState> {
     ],
     unfinishedJobs: await ids("SELECT id FROM generation_jobs WHERE status IN ('queued','running')"),
     unfinishedExports: await ids("SELECT id FROM export_packages WHERE status IN ('queued','running') AND cancelled_at IS NULL"),
+    adminGrants: await ids("SELECT id FROM admin_grants WHERE revoked_at IS NULL"),
     sessions: (await env.DB.prepare("SELECT COUNT(*) AS n FROM sessions").first<{ n: number }>())!.n,
     recoveryLinks: (await env.DB.prepare("SELECT COUNT(*) AS n FROM password_resets").first<{ n: number }>())!.n,
     briefDraft: stored && { version: stored.version, discarded: !!stored.discarded },
@@ -418,6 +419,48 @@ it("stays closed when evidence is missing, and when the reconciliation did not r
   await reconcile(w, nine);
   const again = planReopen(verified, await observe(w), nine.digests, current, at);
   expect(again.state).toBe("held");
+});
+
+it.each(["the database statements", "the object deletes"])("stays closed when interrupted after %s, and a new start from the backup reopens", async (stop) => {
+  const { w, nine } = await timeline();
+  await restore(nine.copy);
+  const { verified, current } = await authorize(w, nine);
+  const plan = planReopen(verified, await observe(w), nine.digests, current, new Date().toISOString());
+  if (plan.state !== "ready") throw new Error("Expected a plan");
+  await env.DB.batch(plan.statements.map(s => env.DB.prepare(s.sql).bind(...s.params)));
+  if (stop !== "the database statements")
+    for (const key of plan.deleteMedia) await env.BUCKET.delete(key);
+  const left = ["the brief draft is not as planned"];
+  if (stop === "the database statements") left.unshift(`object ${fileKey(w, w.deletedFile)} is not as planned`);
+  expect(reopenProblems(plan, await observe(w))).toEqual(left);
+  // Continuing on the changed copy is refused; the backup is untouched, so start again.
+  expect(planReopen(verified, await observe(w), nine.digests, current, "now").state).toBe("held");
+  await restore(nine.copy);
+  const again = await reconcile(w, nine);
+  expect(reopenProblems(again.plan, await observe(w))).toEqual([]);
+  expect(again.plan.sceneRevisions[w.scene]).toBe(13);
+});
+
+it("stays closed when the record itself was put back to the time of the backup", async () => {
+  const { w, nine } = await timeline();
+  await restore(nine.copy);
+  // As a copy made with the backup would be: nothing after it, and no hourly run since.
+  await runInDurableObject(env.WITHDRAWAL_LOG.get(env.WITHDRAWAL_LOG.idFromName(owner.id)), (_, state) => {
+    state.storage.sql.exec("DELETE FROM entries");
+    state.storage.sql.exec("DELETE FROM state");
+  });
+  await runInDurableObject(env.WITHDRAWAL_LOG.get(env.WITHDRAWAL_LOG.idFromName("coverage")), (_, state) => {
+    state.storage.sql.exec("UPDATE state SET value = ? WHERE key = 'last'", nine.takenAt);
+  });
+  // And a coordinator below the restored scene.
+  await runInDurableObject(env.SCENE_GRAPH.get(env.SCENE_GRAPH.idFromName(w.scene)), (_, state) => {
+    state.storage.sql.exec("UPDATE issued_revision SET revision = 7");
+  });
+  const r = await read(w, nine);
+  expect(r.state === "held" && r.missing).toEqual([
+    "an hourly run of the withdrawal record after closing",
+    `the highest revision of scene ${w.scene}: its coordinator says 7, below the backup's 9`,
+  ]);
 });
 
 it("does not bring back the text of a brief draft discarded after the backup", async () => {

@@ -41,6 +41,9 @@ hourly job fails for more than two days, and is cleared when it finds recording 
 
 ## Turning it on
 
+The staged procedure, with checks and what to do when a stage fails, is in
+[withdrawal-record-rollout.md](withdrawal-record-rollout.md). In short:
+
 1. Deploy with `WITHDRAWAL_RECORD = "off"`. This adds the Durable Object class, and
    Cloudflare does not allow rolling back to a version from before it.
 2. In a later release set `WITHDRAWAL_RECORD = "on"` for that environment.

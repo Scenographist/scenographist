@@ -86,7 +86,7 @@ export function fromRecords(
     backup: { ...backup, historyThrough: prunedThrough },
     history: { historyThrough: through, withdrawals } satisfies Pick<RestoreAuthority, "historyThrough" | "withdrawals">,
     sceneRevisions,
-    /** Outside the project plan: a person checks these are still revoked. */
+    /** For `planReopen`: the environment stays closed while one of these works. */
     adminGrants: withdrawals.filter(w => w.id.startsWith("admin-grant:")).map(w => w.id.slice("admin-grant:".length)),
   };
 }
