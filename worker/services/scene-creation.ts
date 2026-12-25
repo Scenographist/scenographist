@@ -1,5 +1,5 @@
 import type { Env } from '../env';
-import { NO_BRIEF_TEXT, sampleObjects, type CreationOutcome, type SceneBrief, type SceneCreation } from '../../shared/scene-creation';
+import { NO_BRIEF_TEXT, sampleContent, type CreationOutcome, type SceneBrief, type SceneCreation } from '../../shared/scene-creation';
 import type { Scene } from '../../shared/scene';
 import { defaultTakeCamera } from '../../shared/takes';
 import { ownedProject } from '../routes/projects';
@@ -19,9 +19,9 @@ export async function createFreeScene(env: Env, userId: string, input: SceneCrea
   if (input.project.kind === 'existing') await ownedProject(env.DB, input.project.id, userId);
   // A sample is laid out before anything is written, so one that does not fit
   // the requested bounds is refused with no receipt, project or scene.
-  let objects: Scene['objects'] = [];
+  let content: Pick<Scene, 'objects' | 'settings'> = { objects: [], settings: {} };
   if (input.sample) {
-    try { objects = sampleObjects(input.sample, input.bounds); }
+    try { content = sampleContent(input.sample, input.bounds); }
     catch (e) { throw new ApiError(422, e instanceof Error ? e.message : 'The sample could not be laid out'); }
   }
   if (!receipt) {
@@ -32,8 +32,8 @@ export async function createFreeScene(env: Env, userId: string, input: SceneCrea
   }
   if (!receipt.completed) {
     const scene: Scene = { id: receipt.scene_id, projectId: receipt.project_id, title: input.title,
-      discipline: input.discipline, bounds: input.bounds, objects, revision: 0,
-      settings: { takes: { currentTakeId: receipt.take_id, approvedTakeId: null, camera: defaultTakeCamera(input.bounds) } } };
+      discipline: input.discipline, bounds: input.bounds, objects: content.objects, revision: 0,
+      settings: { ...content.settings, takes: { currentTakeId: receipt.take_id, approvedTakeId: null, camera: defaultTakeCamera(input.bounds) } } };
     // Each conditional write also checks completion inside the transaction. A
     // concurrent replay cannot overwrite edits or resurrect a deleted scene.
     const pending = 'SELECT 1 FROM scene_creations WHERE user_id=? AND request_id=? AND completed=0';

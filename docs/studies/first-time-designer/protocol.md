@@ -10,7 +10,7 @@ Contents:
 | --- | --- |
 | `protocol.md` | This page: design, the scripted tasks, what to record, how it is scored, and the operator brief. |
 | `record-template.json` | One filled-in session showing every field. It is marked `synthetic`, so it can never be read as evidence. |
-| `dry-run-synthetic.json` | The record from the automated dry run on the local server (two journeys: one complete, one blocked). |
+| `dry-run-synthetic.json` | The record from the automated dry run on the local server (two journeys: one complete, one blocked), made with the earlier empty-scene fixture. |
 | `dry-run-hand-scored.json` | The same dry run scored by hand from section 5, to check the scorer against. |
 | `../../../scripts/study/score.mjs` | Offline validator, scorer and retest comparison. It makes no network calls. |
 | `../../../scripts/study/score.test.mjs` | Tests for every rule in section 5 (`node --test scripts/study/score.test.mjs`). |
@@ -58,13 +58,15 @@ A person is eligible when they answer yes to (1) and no to (2). The record keeps
 
 Record the commit as `build.commit` and `main` or `pull/<n>` as `build.ref`. **Do not run the study on production:** a priced action there can spend real credits.
 
-**Sample scene.** #362 asks for "Try a sample scene". The product has no such entry: the New scene sheet only has a **Use sample** button that fills in example brief text. So the study uses the free **Create empty scene** path and records `sampleFixture: "empty-scene"`. Once a sample scene ships, record its scene digest there instead. Builds that use different fixtures are never compared (section 6).
+**Sample scene.** Each person starts from the free sample the app offers, **Harbour light exhibition**: three rooms (Arrival, Archive and Reveal), a measured opening between each pair, one visitor route and three stops. It is synthetic, costs nothing and is the same for everyone. Record `sampleFixture: "harbour-light/1"`, the version named in `shared/harbour-light.ts`. A change to the sample's content gets a new version there.
+
+**Change of fixture, 24 December 2026.** Before this date the protocol started from an empty scene (`sampleFixture: "empty-scene"`), and the app's sample was a different one, "Three-room exhibition". Records made then, including the committed dry run, used the earlier fixture and the earlier wording of T1 to T3. They are never compared or pooled with `harbour-light/1` sessions: `compare` lists each as excluded (section 6), and `validate` refuses a record whose first sessions used different fixtures.
 
 **Device.** Each session records `device.class` (`phone`, `tablet` or `desktop`) and an anonymous `device.label` (`D1`, `D2`…). The operator keeps the label list, which notes the model, OS and browser for each label, in the #147 packet's builds table. Personal devices are not used.
 
 ## 3. Events, help and outcomes
 
-- **Start event:** the moment the dashboard **Brief** field is enabled after sign-in, measured on one session clock kept by the observer. Every `startMs` and `endMs` is milliseconds after that moment. Do not use the page's own clock: it restarts on every navigation, which the dry run confirmed.
+- **Start event:** the moment the Scenes page shows **Try a sample** after sign-in, measured on one session clock kept by the observer. Every `startMs` and `endMs` is milliseconds after that moment. Do not use the page's own clock: it restarts on every navigation, which the dry run confirmed.
 - **End event:** each task ends at its observable result (section 4). The session ends when T4's reopened scene shows the saved object, or at the last task reached.
 - **Wait and decide time:** the observer marks `waitMs`, the time the screen was busy (a spinner, "Working", a disabled button waiting for the server). Decide time = elapsed − wait. If the wait was not marked, it is reported as missing and never estimated.
 - **Help:**
@@ -90,9 +92,9 @@ Read each task card as written. Do not name menus, buttons, icons or shortcuts. 
 
 | Id | Read to the participant | Observable result |
 | --- | --- | --- |
-| T1-first-scene | "This is a new account with nothing in it. Start a scene for an entrance hall without paying anything." | Studio opens on a new, empty scene. In the dry run, the header **New scene** route with no projects reached "Choose a project for the scene" and no project could be chosen (#353, reproduced locally). The Brief route then worked. |
-| T2-place | "Put one block in the scene where a plinth for a sculpture could go." | The scene has one object, and it shows in the outliner. |
-| T3-undo | "Change something about that block, then take the change back." | The scene is back to how it was before the change, by any route. Record each route the person tries. In the dry run, Ctrl/⌘+Z did not remove a placed object, and searching Commands for "undo" found no scene undo (gap against #362's "place, undo"). Renaming the object and renaming it back worked. |
+| T1-first-scene | "This is a new account with nothing in it. Open an example exhibition to work on, without paying anything." | Studio opens on the person's own copy of the sample: Arrival, Archive and Reveal show in the scene. |
+| T2-place | "Put one block in the scene where a plinth for a sculpture could go." | The scene has one more object than the sample, and it shows in the outliner. |
+| T3-undo | "The opening into the last room is too narrow. Make it 2.20 metres wide, then take the change back." | Opening B has been 2.20 m wide and is 2.00 m again, by any route, and the block from T2 is still there. The clear width is **Length** in Guided and **Width** in Advanced; either counts. Record each route the person tries. |
 | T4-save-reopen | "Make sure this is kept. Go back to the start, then come back to this scene." | After a fresh load, the scene shows the object with its name. |
 | T5-find-tool | "A colleague needs the distance between two points in the scene. Find the tool for that." *(round 1)* / "…find where you would send this scene to someone else." *(alternate)* | The person opens the tool, or says where it is and opens it. In the dry run, Commands found "Studio: measure (m)". |
 | T6-format | "Your colleague builds the scene in Unreal Engine 5. Choose the files they need." | The Export dialog shows the Engine pack with the UE5 target chosen. |
@@ -146,7 +148,7 @@ Within a round it uses each person's latest attempt. Every other session is list
 | Task start | Route | Load | #157 harness row (`tests/e2e/route-measurements.spec.ts`) |
 | --- | --- | --- | --- |
 | T1 | `/dashboard` | cold (first visit, fresh profile) | **Not measured.** The harness measures `/`, `/projects` and two `/studio/:id` scenes. `/projects` is the nearest, but it is a different route. |
-| T2, T3 | `/studio/:id` (empty scene) | cold, then in-page | Studio rows measure seeded scenes (208 objects; large GLB), not an empty one. Use "first editable" for orientation only. |
+| T2, T3 | `/studio/:id` (the sample, 10 objects) | cold, then in-page | Studio rows measure seeded scenes (208 objects; large GLB), not the sample. Use "first editable" for orientation only. |
 | T4 | `/studio/:id` after navigation | repeat | Studio warm rows: the same route and load type, but a different scene size. |
 | T5–T7 | in-page Studio | — | No route load. Export wait is `waitMs` (T7). |
 | T8, T9 | `/dashboard` sheet | repeat | Not measured; the price request `GET /api/breakdowns/price` shows as wait. |
@@ -161,13 +163,11 @@ To link a session, run the #147 packet's collector on the same device label. Put
 STUDY_DRY_RUN=1 npx playwright test tests/e2e/study-dry-run.spec.ts --trace off
 ```
 
-The dry run drives one synthetic participant through T1–T9 on the disposable server and asserts that no paid request is sent (`POST /api/breakdowns`, generation, or Stripe). It then builds a two-session `synthetic` record:
-- P1 completes the journey;
-- P2 tries only the header entry and is blocked there by #353.
+The dry run drives one synthetic participant through T1–T9 on the sample, on the disposable server, and asserts that no paid request is sent (`POST /api/breakdowns`, generation, or Stripe). It validates and scores the one-session `synthetic` record, then writes it to `test-results/study/`.
 
-It validates and scores that record, then writes it to `test-results/study/`. The committed `dry-run-synthetic.json` comes from the run on main `036904c`. Its scored result, `dry-run`, which would be `incomplete` with two of five slots, matches the hand score in `dry-run-hand-scored.json`.
+**The committed record is older than the sample.** It started from an empty scene and had two sessions: P1 completes the journey, and P2 tries only the header entry and is blocked there by #353, since fixed. The committed `dry-run-synthetic.json` comes from the run on main `036904c`. Its scored result, `dry-run`, which would be `incomplete` with two of five slots, matches the hand score in `dry-run-hand-scored.json`.
 
-Recorded observations from that run (synthetic, desktop Chromium, not evidence about people):
+Recorded observations from that earlier run (synthetic, desktop Chromium, not evidence about people):
 
 | Observation | Value |
 | --- | --- |
@@ -188,7 +188,7 @@ Recorded observations from that run (synthetic, desktop Chromium, not evidence a
    2. Read the consent and privacy line: "We note what happens on screen, not who you are; no recording."
    3. The person draws a card.
    4. Read the balance in Settings and note it.
-   5. Start the session clock when the Brief field is enabled.
+   5. Start the session clock when Try a sample shows.
    6. Read T1–T10 as written, allowing at most 5 minutes per task. Give only the two neutral prompts, and only after 60 s without progress.
    7. Read the balance again.
    8. Enter the record and run `node scripts/study/score.mjs validate`.
@@ -199,4 +199,4 @@ Recorded observations from that run (synthetic, desktop Chromium, not evidence a
 - five eligible first-time designers, recruited by the owner (this repository does none);
 - an observer who is not the instructor;
 - devices for each class tested, listed in the #147 table;
-- a fix or decision on #353 (first project), the missing scene undo, #360 (balance) and #361 (price card) before T1, T3, T8's balance and T10 can be tested as #362 describes.
+- a fix or decision on #360 (balance) and #361 (price card) before T8's balance and T10 can be tested as #362 describes.

@@ -1,9 +1,11 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { strFromU8, unzipSync } from 'fflate';
 import { openBrief } from './brief-destination';
 import { fixtureOwner } from './fixture-auth';
 
-// Starting a scene (#353, #362, #514): the sample takes the edit the page
-// suggests, a brief stays with its scene and with this device, Start is in
+// Starting a scene (#353, #362, #514): the sample takes every step the page
+// names, a brief stays with its scene and with this device, Start is in
 // view when the brief opens, and a new scene has a free name and opens in Plan.
 // Studio opens in Guided, as it does for a newcomer.
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -18,28 +20,65 @@ const sceneId = (page: Page) => new URL(page.url()).pathname.split('/').pop()!;
 const scene = async (context: BrowserContext, id: string) => await (await context.request.get(`/api/scenes/${id}`)).json();
 
 for (const size of sizes) {
-  test(`the sample takes the first edit the page suggests at ${size.width}`, async ({ page, context }) => {
-    test.setTimeout(120_000);
+  test(`each of the six lines beside the sample can be done as worded at ${size.width}`, async ({ page, context }) => {
+    test.setTimeout(180_000);
     await page.setViewportSize(size);
     await fixtureOwner(context, `start-sample-${size.width}`);
+    const paid: string[] = [];
+    page.on('request', (r) => {
+      const path = new URL(r.url()).pathname;
+      if (r.method() === 'POST' && (/^\/api\/(breakdowns|generate|generations|jobs|images)(\/|$)/.test(path) || path.startsWith('/api/stripe/'))) paid.push(path);
+    });
     await page.goto('/dashboard');
-    await expect(page.getByTestId('beside-this-step')).toContainText("One edit, for example a room's Length · Adjust");
-    await page.getByTestId('button-try-sample').click();
+    const steps = page.getByRole('list', { name: 'First scene steps' }).getByRole('listitem');
+    await expect(steps).toHaveText([
+      /Open the sample · Try a sample · ↵$/, /One edit: widen Opening B to 2\.20 m · Adjust · Length$/, /Undo it · Undo scene edit · ⌘Z$/,
+      /Saved as you go · Studio header$/, /Reopen from Scenes · Resume$/, /Hand off a revision · Studio · Export$/,
+    ]);
+    // 1 · Try a sample has focus, so Enter opens the sheet on it.
+    await expect(page.getByTestId('button-try-sample')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(sheetOf(page).getByRole('radio', { name: /Try a sample/ })).toBeChecked();
     await sheetOf(page).getByRole('button', { name: /^Create project and scene/ }).click();
     await expect(page).toHaveURL(/\/studio\//);
     const id = sceneId(page);
-    let revision = 0;
-    for (const [room, length] of [['Projection', 6.4], ['Entrance', 4.4], ['Quiet exit', 4.4]] as const) {
-      await page.getByRole('option', { name: new RegExp(room) }).click();
-      const panel = page.getByRole('complementary', { name: `${room} size and position` });
-      if (!await panel.isVisible()) await page.getByRole('button', { name: /^Adjust/ }).click();
-      const field = panel.getByRole('textbox', { name: 'Length', exact: true });
-      await field.fill(String(length)); await field.press('Enter');
-      await expect.poll(async () => (await scene(context, id)).revision).toBe(++revision);
-      expect((await scene(context, id)).objects.find((o: { name: string }) => o.name === room).size.width).toBe(length);
-      await expect(page.getByText(/Edit rolled back/)).toHaveCount(0);
-      await panel.getByRole('button', { name: 'Close' }).click();
-    }
+    const widthOfB = async () => (await scene(context, id)).objects.find((o: { name: string }) => o.name === 'Opening B').size.width;
+    expect(await widthOfB()).toBe(2);
+    // 2 · Opening B, Adjust, Length.
+    await page.getByRole('option', { name: /^Opening B/ }).click();
+    const panel = page.getByRole('complementary', { name: 'Opening B size and position' });
+    if (!await panel.isVisible()) await page.getByRole('button', { name: /^Adjust/ }).click();
+    const length = panel.getByRole('textbox', { name: 'Length', exact: true });
+    await length.fill('2.20 m'); await length.press('Enter');
+    await expect.poll(widthOfB).toBe(2.2);
+    await expect(page.getByText(/Edit rolled back/)).toHaveCount(0);
+    // 3 · ⌘Z, away from the text field.
+    await panel.getByRole('button', { name: 'Close' }).click();
+    await expect(page.getByRole('button', { name: /^Undo scene edit/ })).toBeEnabled();
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(widthOfB).toBe(2);
+    // 4 · The header says it is saved.
+    await expect(page.getByTestId('guided-save-state')).toHaveText(/All changes saved/);
+    // 5 · Back on Scenes, Resume opens the same scene.
+    await page.goto('/dashboard');
+    await page.getByTestId('resume').getByRole('link', { name: /^Resume/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/studio/${id}$`));
+    // 6 · Export, from Studio, down to a file that names the route's stops.
+    await page.getByRole('button', { name: /^Export/ }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Export', exact: true });
+    await dialog.getByRole('button', { name: 'Export', exact: true }).click();
+    const zip = dialog.getByRole('button', { name: 'Download ZIP', exact: true });
+    await expect(zip).toBeEnabled({ timeout: 60_000 });
+    const download = page.waitForEvent('download');
+    await zip.click();
+    const files = unzipSync(await readFile((await (await download).path())!));
+    const route = strFromU8(files[Object.keys(files).find((path) => path.endsWith('experience/visitor-route.csv'))!]).trim().split('\r\n');
+    expect(route).toHaveLength(4);
+    for (const [i, room] of ['Arrival', 'Archive', 'Reveal'].entries()) expect(route[i + 1]).toContain(room);
+    // The openings are ways through: the route keeps its clear width.
+    const below = route[0].split(',').indexOf('"Clearance below target"');
+    expect(route.slice(1).map((line) => line.split(',')[below])).toEqual(['"no"', '"no"', '"no"']);
+    expect(paid).toEqual([]);
   });
 
   test(`opening the brief brings Start, its reason and the project line into view at ${size.width}`, async ({ page, context }) => {
@@ -442,4 +481,47 @@ test('only a scene that opens empty opens in Plan, and adding to it keeps the vi
   const second = await (await context.request.post(`/api/projects/${id}/scenes`, { data: { title: 'Second', discipline: 'stage', bounds: { width: 12, depth: 8, height: 4 } } })).json() as { id: string };
   await page.goto(`/studio/${second.id}?workspace=advanced`);
   await expect(page.getByRole('toolbar', { name: 'Blockout tools' })).toBeVisible();
+});
+
+test('Plan, Rehearse, Takes and Review read the sample like any other scene', async ({ page, context, browser, baseURL }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await fixtureOwner(context, 'start-sample-tools');
+  await page.goto('/dashboard');
+  await page.getByTestId('button-try-sample').click();
+  await sheetOf(page).getByRole('button', { name: /^Create project and scene/ }).click();
+  await expect(page).toHaveURL(/\/studio\//);
+  const id = sceneId(page);
+  await page.goto(`/studio/${id}?workspace=advanced`);
+
+  // Plan: the saved zones and the one route, in walking order.
+  await page.getByText('Experience / Exhibition planning', { exact: true }).click();
+  await expect(page.getByRole('list', { name: 'Saved zones' }).getByRole('listitem')).toHaveText([/^Arrival/, /^Archive/, /^Reveal/]);
+  await expect(page.getByRole('list', { name: 'Visitor route ordered zones' }).getByRole('listitem')).toHaveText([/1\. Arrival/, /2\. Archive/, /3\. Reveal/]);
+
+  // Rehearse: three stops, and a score that plays with no edit first.
+  await page.getByRole('button', { name: 'Rehearsal', exact: true }).click();
+  const dock = page.getByTestId('rehearsal-dock');
+  await expect(dock.getByRole('combobox', { name: 'Stop' }).getByRole('option')).toHaveText([/stop 1 · Arrival$/, /stop 2 · Archive$/, /stop 3 · Reveal$/]);
+  await dock.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(dock.getByTestId('rehearsal-captions')).toContainText('Arrival stays dim');
+  await dock.getByRole('button', { name: 'Pause', exact: true }).click();
+  expect((await scene(context, id)).revision).toBe(0);
+
+  // Takes: Take 1 is the sample as it was opened.
+  await page.getByRole('button', { name: /^Takes/ }).first().click();
+  const takes = page.getByRole('list', { name: 'Take tree' }).getByRole('listitem');
+  await expect(takes).toHaveCount(1);
+  await expect(takes.first()).toContainText('Take 1');
+  await expect(takes.first().getByText('Working scene changed')).toHaveCount(0);
+
+  // Review: the shared take has its three stops.
+  const shared = await context.request.post(`/api/scenes/${id}/review-links`, { data: { access: 'view' } });
+  expect(shared.status()).toBe(201);
+  const reviewer = await browser.newContext({ baseURL });
+  try {
+    const review = await reviewer.newPage();
+    await review.goto((await shared.json() as { path: string }).path);
+    await expect(review.locator('[data-review-stop]')).toHaveText([/^1\. Arrival/, /^2\. Archive/, /^3\. Reveal/]);
+  } finally { await reviewer.close(); }
 });

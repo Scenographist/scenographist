@@ -57,8 +57,33 @@ text from the receipt; the receipt itself stays, so a replay is still refused.
 The sheet proposes a scene name the destination does not already hold (#353).
 It waits for the scene list to do so unless a name is typed, and says when the
 list could not be read.
-Every sample room keeps a clear metre on all sides where the scene has it, so
-making a room longer saves.
+
+### The free sample
+
+The sheet offers one sample, **Harbour light exhibition** (`harbour-light`, #362,
+#353), built by `shared/harbour-light.ts`: Arrival, Archive and Reveal, Opening A
+(1.80 m) and Opening B (2.00 m) between them, one visitor route, one stop per room
+and three silent light cues. It is stored as ordinary objects, an experience plan
+and a playback score, so Plan, Rehearse, Takes, Export and Review read it like any
+other scene. It needs a scene of at least 18 × 8 × 3 m and is refused with those
+sizes in a smaller one, before anything is written.
+
+Its content has a version, `HARBOUR_LIGHT_VERSION`, which the first-time designer
+study records. Change any value and give it a new version.
+
+The earlier sample, `three-room`, is no longer offered but is still accepted, so a
+request sent or stored before the change completes as it was asked. Scenes made
+from it are not touched. The three-room *recipe* for briefs is a separate thing
+and stays (`docs/free-breakdown-authoring.md`).
+
+A route's clearance counts a door in a wall as a way through, in every scene: it
+is measured to the jambs. The door's **Parent** in the Inspector must be that
+wall; a door drawn in Studio starts without one. It must also stand on the wall's
+foot, be at least 2 m high, lie inside the wall's length and height, sit on its
+centre line at the same angle and be at least as thick. A window, or an opening
+that misses any of these or is not exact, leaves the wall whole
+(`shared/lens/experience/passages.ts`). It is a plan check, not an accessibility
+or egress assessment.
 
 Closing before the Create action does not send a write. Closing after dispatch
 cannot revoke an already committed creation; its outcome is recovered instead.

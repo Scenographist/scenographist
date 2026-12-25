@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { LengthInput } from "@/components/ui/length-input";
 import { CostLine } from "@/components/ui/cost-line";
 import { disciplineSchema, type Discipline } from "@shared/scene";
-import { FREE_SAMPLES, type FreeSample, type SceneCreation } from "@shared/scene-creation";
+import { CURRENT_SAMPLE, FREE_SAMPLES, type FreeSample, type SceneCreation } from "@shared/scene-creation";
 import type { Project } from "@shared/schema";
 import type { CreationCheck } from "@/lib/free-scene-recovery";
 import { cn } from "@/lib/utils";
@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 /** Value of the destination control for a project created with the scene. */
 export const NEW_DESTINATION = "new";
 export type CreationStart = "blank" | FreeSample;
-export const SAMPLE: FreeSample = "three-room";
+export const SAMPLE: FreeSample = CURRENT_SAMPLE;
 
 /** Where the scene goes: only a known destination can be created into (#514). */
 export type DestinationState =

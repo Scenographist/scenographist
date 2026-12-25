@@ -44,7 +44,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     }
     // The free sample starts from here too, and sends nothing by itself.
     await page.goto('/help');
-    await page.getByRole('button', { name: 'Open free three-room sample' }).click();
-    await expect(page.getByRole('dialog', { name: /New scene/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Open the free sample' }).click();
+    await expect(page.getByRole('dialog', { name: /New scene/ }).getByRole('radio', { name: /Try a sample/ })).toBeChecked();
   });
 }

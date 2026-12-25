@@ -22,6 +22,7 @@ import { SAMPLE, type CreationStart } from "@/components/new-scene/creation-pane
 import { CreationNotice } from "@/components/new-scene/creation-notice";
 import { useFreeSceneRecovery } from "@/lib/free-scene-recovery";
 import { serverReason } from "@/lib/request-reason";
+import { SamplePlan } from "@/components/dashboard/sample-plan";
 import { FREE_SAMPLES } from "@shared/scene-creation";
 import { formatLength } from "@/lib/units";
 import { useToast } from "@/hooks/use-toast";
@@ -786,14 +787,7 @@ function FirstScene({ briefToggle, primaryRef, onStart }: { briefToggle: ReactNo
         <p className="text-sm text-muted-foreground">Three starts, one New scene sheet. Each opens the same Studio.</p>
       </div>
       <div className="border rounded-md p-4 md:p-6 flex flex-col md:flex-row gap-4" data-testid="start-sample">
-        <ol className="grid grid-cols-3 gap-1 shrink-0 md:w-64 font-mono text-xs text-muted-foreground" aria-label="Sample rooms">
-          {["Entrance", "Projection", "Quiet exit"].map((room, i) => (
-            <li key={room} className="border rounded-sm p-2 h-20 flex flex-col justify-between">
-              <span>{i + 1}</span>
-              <span>{room}</span>
-            </li>
-          ))}
-        </ol>
+        <SamplePlan />
         <div className="flex-1 min-w-0 space-y-2">
           <p className="text-xs uppercase tracking-wider text-muted-foreground">Suggested for a first scene</p>
           <h3 className="font-serif text-xl">{sample.label}</h3>
@@ -838,7 +832,7 @@ function BesideThisStep() {
       <ol className="space-y-2 font-mono text-xs" aria-label="First scene steps">
         {[
           ["Open the sample", "Try a sample · ↵"],
-          ["One edit, for example a room's Length", "Adjust"],
+          ["One edit: widen Opening B to 2.20 m", "Adjust · Length"],
           ["Undo it", "Undo scene edit · ⌘Z"],
           ["Saved as you go", "Studio header"],
           ["Reopen from Scenes", "Resume"],

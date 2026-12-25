@@ -26,7 +26,7 @@ afterEach(async () => {
 
 const request: SceneCreation = {
   requestId: "0b0f5a0e-5b0c-4b7e-9a53-6f6d1f2f3a4b", project: { kind: "existing", id: "older" }, title: "Synthetic lost",
-  discipline: "game", bounds: { width: 9, depth: 7, height: 4 }, sample: "three-room",
+  discipline: "game", bounds: { width: 9, depth: 7, height: 4 }, sample: "harbour-light",
 };
 const other: SceneCreation = { ...request, requestId: "9c5b94b1-35ad-49bb-b118-8e8fc24abf80", title: "Other account's scene" };
 const store = (id: string, value: SceneCreation) => sessionStorage.setItem(`free-scene-creation:${id}`, JSON.stringify(value));
@@ -181,6 +181,22 @@ it("a refused retry stays not confirmed while the first attempt cannot be checke
   await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("still not known"));
   expect(screen.getByTestId("creation-interrupted").textContent).toContain("Not confirmed");
   expect(kept()).toBe(true);
+});
+
+it("a request stored before the sample changed is retried as it was; refused, its form offers the sample there is now", async () => {
+  const earlier: SceneCreation = { ...request, sample: "three-room", title: "Three-room exhibition", bounds: { width: 12, depth: 9, height: 4 } };
+  store("earlier-sample", earlier);
+  const sent: SceneCreation[] = [];
+  setup({ account: "earlier-sample", lookup: absent, create: (body) => { sent.push(body); return refusal(403); }, page: false });
+  act(() => openNewScene());
+  await waitFor(() => expect(screen.getByTestId("creation-interrupted").textContent).toContain("Try a sample · Three-room exhibition · Free"));
+  fireEvent.click(screen.getByRole("button", { name: "Retry once" }));
+  const panel = await screen.findByTestId("creation-panel");
+  expect(sent).toEqual([earlier]);
+  expect(within(panel).getByRole("radio", { name: /Try a sample/ })).toHaveProperty("checked", true);
+  fireEvent.click(within(panel).getByRole("button", { name: /^Create/ }));
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[1]).toMatchObject({ sample: "harbour-light", title: "Harbour light exhibition", bounds: { width: 18, depth: 9, height: 4 } });
 });
 
 it("a stored request refused after reopening puts its own choices back in the form", async () => {
@@ -416,7 +432,8 @@ it("New scene for another project is not filled from an older refusal", async ()
   act(() => openNewScene({ projectId: "recent" }));
   const panel = await screen.findByTestId("creation-panel");
   await waitFor(() => expect(panel.textContent).toMatch(/Mirror pavilion/));
-  expect(panel.textContent).not.toContain("Harbour light exhibition");
+  // The refused one was for the project of that name; the sample shares it.
+  expect(within(panel).getByTestId("creation-destination").textContent).not.toBe("Harbour light exhibition");
   expect(within(panel).getByLabelText(/Scene name/)).not.toHaveProperty("value", "Synthetic lost");
   expect(within(panel).queryByRole("alert")).toBeNull();
   await closeSheet();

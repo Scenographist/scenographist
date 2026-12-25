@@ -37,6 +37,7 @@ import { proposedSceneName } from "@/lib/scene-name";
 import { RecoveredCreationRow } from "./creation-notice";
 import type { CreationFailure } from "./creation-panel";
 import { FREE_SAMPLES, MAX_BRIEF_LENGTH, NO_BRIEF_TEXT, sceneCreationSchema, type SceneCreation } from "@shared/scene-creation";
+import { HARBOUR_LIGHT_SIZE } from "@shared/harbour-light";
 import {
   breakdownSummary,
   REFERENCE_IMAGE_TYPES, MAX_REFERENCE_IMAGE_BYTES, MAX_REFERENCE_TOTAL_BYTES,
@@ -49,7 +50,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { deterministicBreakdown, THREE_ROOM_BRIEF } from "@shared/deterministic-breakdown";
 import { createFreeBreakdown, FreeDraftError, freeBreakdownRequestSchema, type FreeBreakdownRequest } from "@/lib/free-breakdown";
-import { CreationPanel, InterruptedCreation, type CreationStart, type DestinationState } from "./creation-panel";
+import { CreationPanel, InterruptedCreation, SAMPLE, type CreationStart, type DestinationState } from "./creation-panel";
 import { MIN_BRIEF_WORDS, briefReady, checkBrief, countWords, missingItems, type BriefCheck } from "./brief-check";
 /** A sample brief for "Use sample": illustrative text only, not a saved scene. */
 export const SAMPLE_BRIEF =
@@ -668,13 +669,18 @@ function BreakdownFlow({
       setMode("create");
       setStep(breakdown ? step : 0);
       destinationRestored.current = true;
-      setTypedName(request.title);
+      // The form offers one sample: an earlier one starts from it instead, under its name and at a size it fits.
+      const replaced = !!request.sample && request.sample !== SAMPLE;
+      setTypedName(replaced && request.title === FREE_SAMPLES[request.sample!].label ? FREE_SAMPLES[SAMPLE].label : request.title);
       setChoicesBrief(request.brief);
       if (request.brief && !brief.trim()) setBrief(request.brief);
       setDiscipline(request.discipline);
-      setCreationStart(request.sample ?? "blank");
+      setCreationStart(request.sample ? SAMPLE : "blank");
       setFixed(true);
-      setDimensions(request.bounds);
+      const { bounds } = request;
+      setDimensions(replaced ? {
+        width: Math.max(bounds.width, HARBOUR_LIGHT_SIZE.width), depth: Math.max(bounds.depth, HARBOUR_LIGHT_SIZE.depth), height: Math.max(bounds.height, HARBOUR_LIGHT_SIZE.height),
+      } : bounds);
       destinationTouched.current = true;
       setProjectId(request.project.kind === "new" ? NEW_PROJECT : request.project.id);
       if (request.project.kind === "new") { setNewProjectTitle(request.project.title); setNewProjectCategory(request.project.category); }
@@ -1029,7 +1035,7 @@ function BreakdownFlow({
           <div className="flex flex-wrap gap-2">
             <Button disabled={busy} onClick={() => void startFree("manual")}>Write rows manually</Button>
             <Button variant="outline" disabled={busy || !brief.trim()} onClick={() => void startFree("deterministic")}>Parse explicit dimensions</Button>
-            <Button variant="outline" disabled={busy} onClick={() => {setBrief(THREE_ROOM_BRIEF);setStep(0);setPrecheck(null);}}>Use three-room sample</Button>
+            <Button variant="outline" disabled={busy} onClick={() => {setBrief(THREE_ROOM_BRIEF);setStep(0);setPrecheck(null);}}>Use three-room recipe</Button>
           </div>
           <p>Recipe: Name | set/prop/light/people | quantity | width x depth x height (each with units) | material. Prefix a room name with “room:”. Missing scale stays unresolved; edit manually instead. These actions do not analyze or attach images. Keep project reference files in Files; existing saved brief drafts are unchanged.</p>
         </>}

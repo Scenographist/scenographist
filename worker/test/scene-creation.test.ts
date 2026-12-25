@@ -2,7 +2,7 @@ import { env } from 'cloudflare:test';
 import { beforeEach, expect, it } from 'vitest';
 import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from './helpers';
 import { sceneSchema, type Scene } from '../../shared/scene';
-import { NO_BRIEF_TEXT, sampleObjects } from '../../shared/scene-creation';
+import { NO_BRIEF_TEXT, sampleContent } from '../../shared/scene-creation';
 let user: TestUser;
 beforeEach(async () => { await resetDatabase(); user = await registerUser('free-creation@example.test'); });
 const input = () => ({ requestId: crypto.randomUUID(), project: { kind: 'new', title: 'First production', category: 'stage-design' },
@@ -55,7 +55,7 @@ it('a completed replay returns current edits and never resurrects a deleted scen
   expect((await create(body)).status).toBe(409);
   expect(await count('scenes')).toBe(0);
 });
-it('a free sample creates its measured rooms in the same single operation, replays to the same scene and refuses a sample that does not fit', async () => {
+it('the sample before Harbour light still completes a request that names it: its measured rooms in the same single operation, replays to the same scene and refuses a sample that does not fit', async () => {
   const body = {...input(), title: 'Three-room exhibition', bounds: {width: 24, depth: 18, height: 12}, sample: 'three-room'};
   const [first, second] = await Promise.all([create(body), create(body)]);
   expect([first.status, second.status]).toEqual([201, 201]);
@@ -187,7 +187,7 @@ it('deletes the kept brief with its scene, and a replay still never brings the s
   expect(await (await lookUp(body.requestId)).json()).toEqual({ state: 'deleted' });
   expect(await count('scenes')).toBe(0);
 });
-it('leaves every sample room room to grow, so the suggested first edit saves', async () => {
+it('keeps the earlier sample as it was, with room for every room to grow', async () => {
   const scene = await (await create({ ...input(), sample: 'three-room', bounds: { width: 24, depth: 18, height: 12 } })).json() as Scene;
   expect(scene.objects.map(o => [o.size.width, o.size.depth, o.size.height])).toEqual([[4, 3, 3], [6, 4, 3], [4, 3, 3]]);
   for (const room of scene.objects) for (const axis of ['width', 'depth'] as const) {
@@ -200,9 +200,9 @@ it('leaves every sample room room to grow, so the suggested first edit saves', a
     expect((await edit(room.size[axis])).status).toBe(200);
   }
 });
-it('still lays the sample out where the rooms only just fit', () => {
-  expect(sampleObjects('three-room', { width: 14, depth: 4, height: 3 }).map(o => o.position.x)).toEqual([-5, 0, 5]);
-  expect(sampleObjects('three-room', { width: 10, depth: 7, height: 3 })).toHaveLength(3);
+it('still lays the earlier sample out where the rooms only just fit', () => {
+  expect(sampleContent('three-room', { width: 14, depth: 4, height: 3 }).objects.map(o => o.position.x)).toEqual([-5, 0, 5]);
+  expect(sampleContent('three-room', { width: 10, depth: 7, height: 3 }).objects).toHaveLength(3);
 });
 it('says one broken rule once, however many objects it is broken against', async () => {
   const scene = await (await create({ ...input(), sample: 'three-room', bounds: { width: 24, depth: 18, height: 12 } })).json() as Scene;
