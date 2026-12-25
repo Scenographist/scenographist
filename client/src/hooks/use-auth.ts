@@ -37,7 +37,7 @@ async function logout(): Promise<void> {
 
 export function useAuth() {
   const queryClient = useQueryClient();
-  const { data: user, isLoading, error, refetch, isFetching } = useQuery<User | null>({
+  const { data: user, isLoading, error, refetch, isFetching, dataUpdatedAt, errorUpdateCount } = useQuery<User | null>({
     queryKey: ["/api/auth/user"],
     queryFn: () => fetchUser(!!queryClient.getQueryData(["/api/auth/user"])),
     retry: false,
@@ -61,6 +61,9 @@ export function useAuth() {
     expired: !!user && error instanceof SessionExpiredError,
     /** The account could not be refreshed; what is shown was loaded earlier. */
     stale: !!user && !!error && !(error instanceof SessionExpiredError),
+    /** No account check has answered yet and one failed, which does not mean
+     * nobody is signed in. It stays true during a retry, which clears `error`. */
+    failed: !dataUpdatedAt && errorUpdateCount > 0,
     checking: isFetching,
     recheck,
     logout: logoutMutation.mutate,

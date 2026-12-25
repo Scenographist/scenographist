@@ -36,11 +36,15 @@ test('every CI apt install drops the unused Microsoft source first', () => {
   for (const name of workflows) {
     const text = readFileSync(new URL(`.github/workflows/${name}`, root), 'utf8');
     for (const line of text.split('\n')) {
-      if (line.includes('playwright install --with-deps') || line.includes('apt-get install')) installs.push(`${name}: ${line.trim()}`);
+      // Only through the two scripts below, never directly.
+      assert.doesNotMatch(line, /playwright install|install-deps|apt-get/, `${name}: ${line.trim()}`);
+      if (/scripts\/ci\/(playwright|apt)-install\.sh/.test(line)) installs.push(line);
     }
   }
   assert.ok(installs.length > 0);
-  for (const line of installs) {
-    assert.match(line, /bash scripts\/ci\/drop-microsoft-apt\.sh &&/);
+  for (const name of ['playwright-install.sh', 'apt-install.sh']) {
+    const commands = readFileSync(new URL(`scripts/ci/${name}`, root), 'utf8').split('\n').filter((line) => !line.startsWith('#')).join('\n');
+    const drop = commands.indexOf('/drop-microsoft-apt.sh"');
+    assert.ok(drop > 0 && drop < commands.search(/apt-get|install-deps/), name);
   }
 });

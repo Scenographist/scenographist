@@ -13,8 +13,8 @@ numbered journey rail, native orthographic Plan and the existing AV inspector.
 Desktop places the rail beside the Plan; phone starts with the Plan and a
 compact horizontal stop rail below it. Object drawing tools remain available in
 a secondary disclosure and through their existing keyboard commands. The
-secondary dock starts collapsed for untouched preset workspaces; explicit dock
-choices and the legacy non-preset default are preserved. The Plan retains at
+secondary dock starts collapsed, as in every scene; the person's own choice to
+open or collapse it is remembered in that browser. The Plan retains at
 least 300 CSS px, with at least 200 px actually visible through all scrolling/
 clipping ancestors before the user scrolls. Scenes without the preset retain
 the existing Plan/perspective layout. The existing discipline,

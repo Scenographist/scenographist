@@ -28,7 +28,10 @@ node scripts/intelligence/spatial-receipts.mjs test-results/experience-geometry 
 node --test scripts/intelligence/spatial-receipts.test.mjs
 ```
 
-`--source` defaults to `tests/fixtures/experience`. `--report` records the main
+`--source` defaults to `tests/fixtures/experience`. `--expect` lists the
+fixtures that must be present and defaults to the five that have visitor
+routes (`ROUTE_FIXTURES`); add a new one there. Route receipts of an earlier
+run are removed from `--out` first, so none outlives a refusal. `--report` records the main
 run only: the checker's self-test mutants are never written to it.
 
 ## Measurements
@@ -42,14 +45,17 @@ and `visitor-routes.csv`).
 |---|---|---|---|---|
 | `routes.in-order` | count | number of authored routes | routes whose id is at the authored index in all three outputs | 0 |
 | `routes.count` | count | number of authored routes | routes in the layout | 0 |
+| `routes.count-analysis`, `routes.count-schedule` | count | number of authored routes | routes in the analysis, rows in the schedule | 0 |
 | `route.<id>.waypoints-in-place` | count | authored points | layout points and analysis waypoints equal to the authored point at the same index (builder's own comparison) | 0 |
 | `route.<id>.waypoint-count` | count | authored points | the longer of the layout and analysis lists | 0 |
 | `route.<id>.distance` | length, m | polyline length (checker) | layout `lengthM` | 1e-9 |
 | `route.<id>.distance-schedule` | length, m | the same | `Distance (m)` in the schedule | 1e-9 |
 | `route.<id>.clearance` | length, m | smallest plan distance from the centreline to a scene obstacle (checker) | layout `clearanceM` | 1e-9 |
+| `route.<id>.clearance-schedule` | length, m | the same | `Centreline clearance (m)` in the schedule | 1e-9 |
 | `route.<id>.corridor-width` | length, m | twice the clearance (checker) | layout `centredCorridorWidthM` | 1e-9 |
 | `route.<id>.corridor-width-schedule` | length, m | the same | `Centred corridor width (m)` in the schedule | 1e-9 |
 | `route.<id>.target-width` | length, m | authored `targetWidthM` | layout `targetWidthM` | 0 |
+| `route.<id>.target-width-schedule` | length, m | the same | `Target width (m)` in the schedule | 0 |
 | `route.<id>.below-target` | count | 1 when the recomputed width is below the authored target (builder's comparison) | layout `underTarget` | 0 |
 
 1e-9 m is the checker's own tolerance (`TOLERANCE_M`). The builder refuses a
@@ -61,10 +67,11 @@ the TypeScript writer. `receiver` is `null`.
 
 ## Outcomes and refusals
 
-- **Failed:** a measurement fails. The receipt is written and the command
-  exits 1.
-- **Incomplete:** a route has no checker value, or is missing from an output.
-  Its measurements are `unmeasured`. Exit 1.
+- **Failed:** a measurement fails, including a route missing from an output.
+  The receipt is written and the command exits 1.
+- **Incomplete:** a route has no checker value, or a value is absent or `null`
+  (a scene without obstacles has no clearance). Those measurements are
+  `unmeasured`. Exit 1.
 - **Refused:** exit 2, nothing written.
 
 | Code | When |
@@ -72,9 +79,9 @@ the TypeScript writer. `receiver` is `null`.
 | `REPORT_DIGEST_MISMATCH` | The route report read another source or layout than the files on disk |
 | `REPORT_UNBOUND` | A report entry has no `sourceSha256` or `layoutSha256` |
 | `UNEXPECTED_FIXTURE`, `DUPLICATE_FIXTURE` | A reported route that is not authored, or one reported twice |
-| `UNSAFE_PATH` | A fixture, source or route name outside its pattern (no `/`, no `..`) |
-| `MALFORMED_REPORT`, `NON_FINITE` | Not JSON (including `NaN`), another report schema or tolerance, a schedule without the route columns, an unterminated CSV quote, or a non-finite value |
-| `MISSING_INPUT` | A file is absent, the report lists no routes, or it has no route from a built fixture that has visitor routes |
+| `UNSAFE_PATH` | A fixture, source or route name outside its pattern (no `/`, no `..`), or a fixture directory that is a symbolic link |
+| `MALFORMED_REPORT`, `NON_FINITE` | Not JSON (including `NaN`), another report schema or tolerance, a schedule without the route columns, an unterminated CSV quote, outputs not in metres, or a non-finite value |
+| `MISSING_INPUT` | A file is absent, the report lists no routes, or it has no route from an expected fixture or from a built one that has visitor routes |
 
 ## Fixtures
 
@@ -96,8 +103,11 @@ can catch the change:
 
 A route the checker did not report makes the receipt incomplete. If the report
 leaves out every route of a built fixture, the whole run is refused,
-because that fixture would otherwise get no receipt. Every refusal is
-exercised.
+because that fixture would otherwise get no receipt.
+
+**Trust.** The receipt trusts the route report. Someone who edits the outputs
+and the report consistently gets a pass; the workflow makes the report and the
+receipts in one job.
 
 ## Opening schedule
 
