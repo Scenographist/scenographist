@@ -87,6 +87,13 @@ it("names the finishes of an added piece's parts", () => {
   expect(screen.getByText("Chair 9").closest("[data-change]")!.textContent).toContain("Oak, Legs: Ash");
 });
 
+it("says a CAD part's recipe and volume changed though its outer size did not", () => {
+  const frame = (recipeSha256: string, volumeM3: number) => ({ ...chair(5), id: "cad", name: "Display frame", kind: "native-cad", role: "", params: { recipeSha256, volumeM3 } }) as SceneObject;
+  const a: Scene = { ...base, objects: [frame("1", 0.3)] }, b: Scene = { ...a, revision: 4, objects: [frame("2", 0.27)] };
+  render(<ComponentChanges a={{ id: "A", number: 1, snapshot: a }} b={{ id: "B", number: 2, snapshot: b }} delta={revisionDelta({ takeId: "A", scene: a }, { takeId: "B", scene: b })} scene={b} />);
+  expect(screen.getByText("Display frame").closest("[data-change]")!.textContent).toContain("Details · Recipe changedDetails · Volume 0.30 m³ → 0.27 m³");
+});
+
 it("lists structure before equipment, with what makes each another product", () => {
   const light = { ...chair(7), id: "spot", name: "Spot", kind: "fixture", group: "lights", params: { type: "profile", mode: "Basic", beamAngle: 26, colour: "#ffffff" }, material: null } as SceneObject;
   const deck = { ...chair(8), id: "deck", name: "Deck", kind: "platform", group: "set", params: { deckThickness: 0.018 }, material: null } as SceneObject;

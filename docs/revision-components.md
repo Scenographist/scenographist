@@ -13,7 +13,7 @@ Each line has:
 - `before` and `after`: the component on each side;
 - `source`: the take and object each side came from.
 
-A finish covers the object and each of its parts. Recolouring a palette entry changes every component that uses it. `spec` holds the settings that make a piece another product at the same size, such as a fixture's mode or a stair's riser; `COMPONENT_SPEC` lists them. Moving an object, aiming a light and patching it are not component changes. Parts belong to their object. Massing volumes, rooms, scale figures and worlds are not listed.
+A finish covers the object and each of its parts. Recolouring a palette entry changes every component that uses it. `spec` holds the settings that make a piece another product at the same size, such as a fixture's mode, a stair's riser, or a CAD part's recipe and volume; `COMPONENT_SPEC` lists them. Moving an object, aiming a light and patching it are not component changes. Parts belong to their object. Massing volumes, rooms, scale figures and worlds are not listed.
 
 The response is `revision-components/v2`. Version 1 listed the furniture schedule only and had no `category` or `spec`. Nothing stores either version.
 

@@ -60,6 +60,14 @@ describe("component changes between revisions (#572)", () => {
     expect(d.counts).toEqual({ preserved: 6, changed: 1, added: 0, removed: 0 });
     expect(d.lines.find((l) => l.change === "changed")).toMatchObject({ id: "aperture", fields: ["size"], before: { category: "structure", size: { width: 2 } }, after: { size: { width: 2.2 } } });
   });
+  it("sees a wider opening inside a CAD part, and not a second save of the same recipe", () => {
+    const cad = (sha: string, volumeM3: number, operationId: string) => ({ recipeSha256: sha.repeat(64), meshSha256: operationId.repeat(64), volumeM3, operationId });
+    const a = scene();
+    a.objects.push(obj("cad-frame", { kind: "native-cad", group: "set", size: { width: 3, height: 2, depth: 0.1 }, params: cad("1", 0.3, "a") }));
+    const to = (params: object) => revisionDelta({ takeId: "A", scene: a }, { takeId: "B", scene: { ...a, objects: a.objects.map((o) => (o.id === "cad-frame" ? { ...o, params: params as typeof o.params } : o)) } });
+    expect(to(cad("2", 0.27, "b")).lines.filter((l) => l.change === "changed")).toMatchObject([{ id: "cad-frame", fields: ["spec"], before: { spec: { volumeM3: 0.3 } }, after: { spec: { volumeM3: 0.27 } } }]);
+    expect(to(cad("1", 0.3, "c")).counts).toEqual({ preserved: 6, changed: 0, added: 0, removed: 0 });
+  });
   it("tells another product of the same size from another aim, patch or purpose", () => {
     const fixture = { type: "profile", mode: "Basic", channel: 1, universe: 1, address: 1, colour: "#ffffff", purpose: "Key", positionId: null, offset: 0, focus: { x: 0, y: 0, z: 0 }, beamAngle: 26 };
     const a = scene();

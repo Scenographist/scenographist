@@ -59,9 +59,12 @@ export interface RevisionDelta {
 /**
  * The parameters of each kind that change what is bought, hired or built.
  * Where a fixture points, its patch and its purpose are not among them, as moving is not.
- * Lengths are in metres, angles in degrees.
+ * Lengths are in metres, angles in degrees. A CAD part is told by its recipe and
+ * volume: an opening inside it leaves the outer size alone, and its other saved
+ * fields name one save, so they change when nothing was altered.
  */
-export const COMPONENT_SPEC: Record<string, Partial<Record<string, { label: string; unit?: "m" | "°" | "mm" }>>> = {
+export const COMPONENT_SPEC: Record<string, Partial<Record<string, { label: string; unit?: "m" | "°" | "mm" | "m³" | "digest" }>>> = {
+  "native-cad": { recipeSha256: { label: "Recipe", unit: "digest" }, volumeM3: { label: "Volume", unit: "m³" } },
   platform: { deckThickness: { label: "Deck", unit: "m" } },
   stair: { riser: { label: "Riser", unit: "m" }, going: { label: "Going", unit: "m" } },
   stepped_platform: { steps: { label: "Steps" }, treadDepth: { label: "Tread", unit: "m" }, riserHeight: { label: "Riser", unit: "m" }, thickness: { label: "Board", unit: "m" } },

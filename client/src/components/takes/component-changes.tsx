@@ -9,7 +9,7 @@ import { COMPONENT_SPEC, revisionDelta, type Component, type ComponentCategory, 
 import type { Scene } from "@shared/scene";
 import type { Take } from "@shared/takes";
 import { Button } from "@/components/ui/button";
-import { formatLength, formatWorkshop } from "@/lib/units";
+import { formatLength, formatVolume, formatWorkshop } from "@/lib/units";
 
 type Side = Pick<Take, "id" | "number"> & { snapshot: Scene };
 const size = (s: Component["size"]) => `${formatLength(s.width)} × ${formatLength(s.depth)} × ${formatLength(s.height)}`;
@@ -49,7 +49,8 @@ function sizeChanges(a: Component["size"], b: Component["size"]) {
 function specChanges(a: Component, b: Component, kind: string) {
   return Object.entries(COMPONENT_SPEC[kind] ?? {}).filter(([k]) => a.spec[k] !== b.spec[k]).map(([k, what]) => {
     const { label, unit } = what!;
-    const said = (v: SpecValue | undefined) => (v === undefined ? "not set" : unit === "m" ? formatWorkshop(v as number) : unit === "mm" ? `${v} mm` : `${v}${unit ?? ""}`);
+    if (unit === "digest") return `${label} changed`;
+    const said = (v: SpecValue | undefined) => (v === undefined ? "not set" : unit === "m" ? formatWorkshop(v as number) : unit === "m³" ? formatVolume(v as number) : unit === "mm" ? `${v} mm` : `${v}${unit ?? ""}`);
     const [x, y] = [said(a.spec[k]), said(b.spec[k])];
     return x === y ? `${label} ${y}, changed by less than this shows` : `${label} ${x} → ${y}`;
   });
