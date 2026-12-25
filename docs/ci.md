@@ -638,19 +638,29 @@ looks the same as one half lost, and a replacement in other words looks `missing
 A line counts as arrived if `main` added or removed it in that file in a commit the
 pull request did not start from, so a common line can still be counted by chance.
 
-### Result at `a182cc46` (25 December 2026)
+The report also names files of a landed change that hold none of its lines today
+(rewritten or taken out since), and an open recovery that targets another branch,
+which can be lost the same way.
 
-692 merged, 83 of them into another branch: 36 `reached`, 8 `same-patch`,
-3 `arrived`, 24 `open` and 12 `partial`. Read by hand:
+**What a person decided** about each loss is in
+`scripts/ci/stacked-merges.decisions.json`: `recovery-open`, `recovered`,
+`superseded` or `not-needed`, the pull requests it relies on, and why. The report
+looks up where each of those is now (`landed`, `open`, `open-elsewhere`,
+`merged-elsewhere`, `closed`). A loss counts as settled only while all of them
+have landed. Add an entry when the report lists a new one. `--json` prints
+everything for other tools.
 
-| Pull request | Finding |
-| --- | --- |
-| #749, #750, #754, #756 | **Never reached `main`.** Each merged after its base had landed on 22 December. Open recoveries: #1007 and #1022 (the same patch), #1012, #1017 and #1009 |
-| #757 | Never reached `main`. #870 replaced most of it with other code; the check at the moment of purchase is still missing, noted on #132 |
-| #192 | **Partly missing.** A later design (#787) replaced its statuses. #1024 recovers three rules. The queue page's keyboard behaviour is on `main` in other code |
-| #193, #684, #685, #732, #778 | Carried later by #345, #763 with #813, #775 with #786, #859 and #858. `partial` because they were adapted |
-| #198, #201, #409, #413 | Only a few lines differ, or one file was replaced |
-| #197, #202, #348 | `arrived`: their lines are on `main` |
+### Result at `c6376331` (25 December 2026)
+
+710 merged, 85 of them into another branch: 40 `reached`, 8 `same-patch`,
+3 `arrived`, 21 `open` and 13 `partial`.
+
+- **Six wait for a recovery:** #192 (#1024, #1034), #749 (#1022), #750 (#1012),
+  #754 (#1017), #756 (#1009) and #1019 (#1042, which targets
+  `s04/838-server-generation-gate`, not `main`).
+- **#757** was replaced by #870 in other code. Two gaps are noted on #132.
+- **Nine more** are recovered or differ in a few lines.
+- The other `open` ones are stacks that have not landed yet. #973 alone carries 12.
 
 To avoid it, change a stacked pull request's base to `main` once its base branch
 has landed, before merging it.

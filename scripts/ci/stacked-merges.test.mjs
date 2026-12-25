@@ -121,7 +121,8 @@ test('the command writes nothing and its exit code separates safe, lost and refu
   const p = pull(merge('second')); git('switch', '-q', 'main');
   const file = join(dir, '..', `${Date.now()}-pulls.json`); t.after(() => rmSync(file, { force: true }));
   writeFileSync(file, JSON.stringify({ default_branch: 'main', merged: [p], open: [] }));
-  const run = (...args) => spawnSync(process.execPath, [SCRIPT, 'report', ...args], { cwd: dir, encoding: 'utf8' });
+  writeFileSync(`${file}.none`, '[]'); t.after(() => rmSync(`${file}.none`, { force: true }));
+  const run = (...args) => spawnSync(process.execPath, [SCRIPT, 'report', ...args, '--decisions', `${file}.none`], { cwd: dir, encoding: 'utf8' });
   const before = git('for-each-ref') + git('status', '--porcelain');
   const first = run(file, '--ref', 'main');
   assert.equal(first.status, 1); assert.match(first.stdout, /missing +#2 into first: Second/);
@@ -176,4 +177,44 @@ test('an open cherry-pick is named, and an adapted one says how much it makes', 
   assert.deepEqual([row.state, row.carriers], ['open', [9]]);
   const partly = await only(state(p, [adapted]));
   assert.deepEqual([partly.state, partly.recovered], ['missing', [{ number: 8, lines: 3, of: 4 }]]);
+});
+
+test('a change of which one file was taken out again is on the branch, and names that file', async (t) => {
+  for (const way of ['merge', 'squash']) await t.test(way, async (t) => {
+    const { git, merge, commit, pull, state } = stack(t);
+    const p = pull(merge('second')); git('switch', '-q', 'main');
+    if (way === 'merge') merge('first'); else { git('merge', '-q', '--squash', 'second'); commit({}, 'Squash'); }
+    assert.equal((await only(state(p))).gone_files, undefined);
+    git('rm', '-q', 'second.txt'); commit({}, 'Take one file out');
+    const row = await only(state(p));
+    assert.deepEqual([row.gone, row.gone_files], [undefined, ['second.txt']]);
+  });
+});
+
+test('a recovery that targets another branch still needs action', async (t) => {
+  const { git, merge, pull, state, head } = stack(t);
+  const p = pull(merge('second')); git('switch', '-qc', 'copy', 'main'); git('cherry-pick', head);
+  const open = (ref) => [{ number: 9, base: { ref }, head: { sha: git('rev-parse', 'copy') } }];
+  const right = await state(p, open('main')), wrong = await state(p, open('first'));
+  assert.deepEqual([right.rows[0].state, right.rows[0].elsewhere, lost(right).length], ['open', undefined, 0]);
+  assert.deepEqual([wrong.rows[0].state, wrong.rows[0].elsewhere, lost(wrong).length], ['open', true, 1]);
+});
+
+test('a decision settles a loss only while the pull request it names is on the branch', async (t) => {
+  const { dir, git, merge, commit, pull } = stack(t);
+  const p = pull(merge('second')); git('switch', '-q', 'main');
+  const fix = commit({ 'second.txt': 'one, second\n' });
+  const done = { number: 7, title: 'Fix', merged_at: 'x', merge_commit_sha: fix, base: { ref: 'main' }, head: { ref: 'fix', sha: fix } };
+  const run = (decision, { merged = [p, done], open = [] } = {}) => report(dir, { default_branch: 'main', merged, open }, 'main', [{ number: 2, note: 'why', ...decision }]);
+  const left = async (...args) => lost(await run(...args)).length;
+  assert.equal(await left({ status: 'superseded', by: [7] }), 0);
+  assert.equal(await left({ status: 'not-needed' }), 0);
+  assert.equal(await left({ status: 'recovery-open', by: [7] }), 1);
+  const state = async (...args) => (await run(...args)).rows[0].decision.by[0].state;
+  assert.equal(await state({ status: 'recovery-open', by: [7] }), 'landed');
+  assert.equal(await state({ status: 'superseded', by: [7] }, { merged: [p], open: [{ ...done, base: { ref: 'main' } }] }), 'open');
+  assert.equal(await state({ status: 'superseded', by: [7] }, { merged: [p], open: [{ ...done, base: { ref: 'first' } }] }), 'open-elsewhere');
+  assert.equal(await state({ status: 'superseded', by: [7] }, { merged: [p] }), 'closed');
+  assert.equal(await left({ status: 'superseded', by: [7] }, { merged: [p] }), 1);
+  for (const bad of [{ status: 'fine', by: [7] }, { status: 'superseded' }, { status: 'not-needed', note: '' }, { number: 3, status: 'not-needed' }]) await assert.rejects(run(bad), /decision for #/);
 });
