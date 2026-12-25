@@ -451,14 +451,14 @@ dashboard.get("/api/usage/scenes", async (c) => {
   const available = await hasColumns(c.env.DB, "generation_jobs", "kind", "scene_id", "cost_credits");
   if (!available) {
     const { results } = await c.env.DB.prepare(
-      "SELECT id,title FROM scenes WHERE user_id=? ORDER BY updated_at DESC",
+      "SELECT id,title,COALESCE(json_array_length(graph,'$.objects'),0) AS scene_objects FROM scenes WHERE user_id=? ORDER BY updated_at DESC",
     )
       .bind(userId)
-      .all<{ id: string; title: string }>();
+      .all<{ id: string; title: string; scene_objects: number }>();
     const body: UsageResponse = {
       available: false,
       unit: null,
-      rows: results.map((r) => ({ sceneId: r.id, title: r.title, credits: null, objects: 0, worlds: 0 })),
+      rows: results.map((r) => ({ sceneId: r.id, title: r.title, credits: null, objects: 0, worlds: 0, sceneObjects: r.scene_objects })),
     };
     return c.json(body);
   }
@@ -467,12 +467,17 @@ dashboard.get("/api/usage/scenes", async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT s.id AS id, s.title AS title, SUM(j.cost_credits) AS credits, COUNT(j.cost_credits) AS priced,
        SUM(CASE WHEN j.kind='object' THEN 1 ELSE 0 END) AS objects,
-       SUM(CASE WHEN j.kind='world' THEN 1 ELSE 0 END) AS worlds
+       SUM(CASE WHEN j.kind='world' THEN 1 ELSE 0 END) AS worlds,
+       COALESCE(json_array_length(s.graph,'$.objects'),0) AS scene_objects,
+       COUNT(DISTINCT CASE WHEN j.kind='object' AND j.status='succeeded' THEN COALESCE(j.object_id,j.id) END) AS generated_objects,
+       COUNT(CASE WHEN j.kind='world' AND j.status='succeeded' THEN 1 END) AS generated_worlds,
+       COUNT(j.id) AS jobs
      FROM scenes s LEFT JOIN generation_jobs j ON j.scene_id=s.id AND j.user_id=s.user_id
      WHERE s.user_id=? GROUP BY s.id ORDER BY s.updated_at DESC`,
   )
     .bind(userId)
-    .all<{ id: string; title: string; credits: number | null; priced: number; objects: number | null; worlds: number | null }>();
+    .all<{ id: string; title: string; credits: number | null; priced: number; objects: number | null; worlds: number | null;
+      scene_objects: number; generated_objects: number; generated_worlds: number; jobs: number }>();
   const body: UsageResponse = {
     available: true,
     unit: "credits",
@@ -482,6 +487,11 @@ dashboard.get("/api/usage/scenes", async (c) => {
       credits: r.priced ? r.credits : null,
       objects: r.objects ?? 0,
       worlds: r.worlds ?? 0,
+      sceneObjects: r.scene_objects,
+      generatedObjects: r.generated_objects,
+      generatedWorlds: r.generated_worlds,
+      jobs: r.jobs,
+      unpricedJobs: r.jobs - r.priced,
     })),
   };
   return c.json(body);

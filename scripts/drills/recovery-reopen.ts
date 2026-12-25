@@ -29,6 +29,8 @@ export interface RestoredState {
   /** Export packages still queued or running and not cancelled. */
   unfinishedExports: string[];
   sessions: number;
+  /** Password recovery links, used or not (#844). */
+  recoveryLinks: number;
   /** Null when there is no draft object. A discarded draft is a marker that keeps counting. */
   briefDraft: { version: number; discarded: boolean } | null;
 }
@@ -124,6 +126,8 @@ export function planReopen(
   run("DELETE FROM sessions");
   run("DELETE FROM oauth_codes");
   run("DELETE FROM oauth_refresh_tokens");
+  // A recovery link used after the backup would work again (#844).
+  run("DELETE FROM password_resets");
 
   // The queue message, or the job's own alarm, would send a restored queued job
   // again. Only a job proven unsent may be retried by its owner; a blocked one may not.
@@ -165,6 +169,7 @@ export function reopenProblems(plan: ReopenPlan, observed: RestoredState): strin
   for (const grant of observed.grants) if (!plan.grants.includes(grant)) problems.push(`${grant} still works`);
   for (const id of observed.unfinishedJobs) problems.push(`job ${id} can still run`);
   for (const id of observed.unfinishedExports) problems.push(`export ${id} can still run`);
+  if (observed.recoveryLinks) problems.push(`${observed.recoveryLinks} password recovery links remain`);
   if (observed.sessions) problems.push(`${observed.sessions} sessions remain`);
   if (observed.briefDraft?.version !== plan.briefDraft?.version || observed.briefDraft?.discarded !== plan.briefDraft?.discarded)
     problems.push("the brief draft is not as planned");

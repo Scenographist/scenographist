@@ -103,6 +103,10 @@ Software checks now have their own command and CI budget, described in
 physical record. The original80 device/design obligations remain pending
 until a named operator records them on actual equipment.
 
+No workflow or deployment script runs `check:device:release`: the owner runs it
+on each claim before a release says anything about a physical device, and makes
+no such claim if it exits with anything but 0.
+
 The private input to `check:device:release` uses
 `schema:"scenographist.device-release-claim/v1"`. For `kind:"device"`, supply
 full tested `commit`, `releasedAt`, `deviceClass` and the complete existing
@@ -117,6 +121,10 @@ The command accepts one local JSON file up to1MiB. There is no permissive/draft
 flag or missing-record fallback, and no external lookup/upload. A successful
 structural preflight means eligible for owner review, not released or certified.
 No genuine device/listening record was supplied or fabricated here; the tests
-prove missing/automated/relabeled/stale records refuse. Retain physical records
+prove missing/automated/relabeled/stale records refuse. A record also refuses when
+its model, browser or any row names an emulator, simulator or software renderer,
+when a row has no graphics renderer and vendor, or when a row predates the
+release. These catch records that say what they are. They cannot detect a false
+statement, so the owner still checks who ran it and on which device. Retain physical records
 privately and publish only the agreed sanitized result. Phone/tablet/headset,
 OS permission UI, spoken AT and listening remain unobserved in this session.

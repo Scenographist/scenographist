@@ -22,6 +22,18 @@ export function typingIn(element: Element | null) {
   );
 }
 
+/** I in Advanced ("Studio panel: Inspector") takes focus to that panel. Not
+ * into its Name field: the single-key shortcuts would be typed there. */
+export function focusInspector() {
+  const panel = document.querySelector<HTMLElement>(
+    'aside:has(input[aria-label="Name"]), aside[aria-label="Scene summary"], aside[aria-label="Selection"], aside[aria-label="Inspector"]',
+  );
+  if (!panel) return;
+  if (panel.tabIndex < 0) panel.tabIndex = -1;
+  panel.style.outlineOffset = "-2px";
+  panel.focus();
+}
+
 export function useStudioShortcuts(state: {
   scene: Scene | undefined;
   selected: string[];

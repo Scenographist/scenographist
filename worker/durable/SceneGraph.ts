@@ -284,6 +284,10 @@ export class SceneGraph implements DurableObject {
         JSON.parse(body),
         (request.headers.get("X-Scene-Origin") as SceneOrigin) ?? "drawn",
         request.headers.get("X-Scene-Source") ?? "client",
+        undefined,
+        undefined,
+        undefined,
+        request.headers.get("X-Scene-Command") ?? undefined,
       );
     }
     return new Response(null, { status: 404 });
@@ -380,6 +384,7 @@ export class SceneGraph implements DurableObject {
     metadata?: Partial<Pick<Scene,"title"|"discipline"|"bounds"|"settings">>,
     workspaceEvidence?: SceneLog["workspaceEvidence"],
     cad?: { receipt: CadApplyReceipt; requestDigest: string },
+    commandId?: string,
   ): Promise<Response> {
     // A bounded snapshot can change every mutable field of all 500 objects.
     // Keep ordinary client batches capped separately; replacements are also
@@ -505,6 +510,7 @@ export class SceneGraph implements DurableObject {
         ops: batch.ops,
         time,
         ...(metadata ? {snapshotRequired:true} : {}),
+        ...(commandId ? { commandId } : {}),
         ...(workspaceEvidence ? { workspaceEvidence } : {}),
         provenance,
       };

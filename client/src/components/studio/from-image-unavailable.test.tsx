@@ -17,7 +17,6 @@ afterEach(() => {
 
 function mount(estimate: object, start: () => Response, file = new File([new Uint8Array([1])], "a.png", { type: "image/png" })) {
   const calls: string[] = [];
-  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x" }));
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     calls.push(`${init?.method ?? "GET"} ${url}`);
     if (url === "/api/assets") return new Response(JSON.stringify({ key: "users/u/a.png" }), { status: 201 });

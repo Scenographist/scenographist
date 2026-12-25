@@ -3,8 +3,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import '@shared/registrations';
 import { applyOps, type Scene, type SceneOp } from '@shared/scene';
-import { avScene, avSetup } from '../../../../tests/fixtures/experience/av';
-import { avOf, avOp } from '@shared/lens/experience/av-scene';
+import { avScene, avSetup, projectionComparison } from '../../../../tests/fixtures/experience/av';
+import { AV_COMPARISON_KEY, avOf, avOp } from '@shared/lens/experience/av-scene';
 import { AvInspector } from './av-inspector';
 import type { RefusedEdit } from '@/hooks/use-scene';
 import { savedPreset } from '../../../../tests/fixtures/experience/saved-preset';
@@ -23,6 +23,36 @@ function mount(seed = avScene(), disabled = false) {
   fireEvent.click(screen.getByText('AV inspector · evidence and geometry'));
   return { read: () => current, calls, ...rendered };
 }
+
+it('keeps drafts and lens evidence independent when editing two saved setups', async () => {
+  const fixture = projectionComparison();
+  const seed = { ...avScene(), objects: fixture.objects };
+  seed.settings = applyOps(seed, [avOp(fixture.primary), avOp(fixture.comparison, AV_COMPARISON_KEY)]).settings;
+  const { read, calls } = mount(seed);
+  fireEvent.click(screen.getByText('Compare projection setups'));
+  const primary = await screen.findByRole('region', { name: 'Primary setup' });
+  const comparison = screen.getByRole('region', { name: 'Comparison setup' });
+  expect(within(primary).getByRole('status').textContent).toBe('4.800 m – 6.000 m · measured');
+  expect(within(comparison).getByRole('status').textContent).toBe('2.400 m – 3.000 m · measured');
+
+  fireEvent.change(screen.getByLabelText('Ceiling height (m)'), { target: { value: '4.1' } });
+  fireEvent.click(within(comparison).getByRole('button', { name: 'Edit comparison setup' }));
+  const viewer = screen.getByTestId('av-viewerDistanceM').textContent;
+  fireEvent.change(screen.getByLabelText('Projector lens object'), { target: { value: 'unknown-lens' } });
+  expect(within(comparison).getByRole('status').textContent).toBe('Blocked: missing Lens throw ratio');
+  expect(within(primary).getByRole('status').textContent).toBe('4.800 m – 6.000 m · measured');
+  expect(screen.getByTestId('av-viewerDistanceM').textContent).toBe(viewer);
+  fireEvent.click(within(primary).getByRole('button', { name: 'Edit primary setup' }));
+  expect(screen.getByLabelText('Ceiling height (m)')).toHaveProperty('value', '4.1');
+  fireEvent.click(within(comparison).getByRole('button', { name: 'Edit comparison setup' }));
+  expect(screen.getByLabelText('Projector lens object')).toHaveProperty('value', 'unknown-lens');
+  fireEvent.click(screen.getByRole('button', { name: 'Save AV setup' }));
+
+  expect(calls).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ key: AV_COMPARISON_KEY })]);
+  expect(avOf(read())).toEqual(fixture.primary);
+  expect(avOf(read(), AV_COMPARISON_KEY)).toMatchObject({ lensObjectId: 'unknown-lens', input: { lensThrowRatio: { state: 'missing' } } });
+  expect(within(comparison).getByText('Saved setup')).toBeTruthy();
+});
 it('binds existing objects, names the missing lens, saves evidence and supports linked keyboard selection', async () => {
   const { read } = mount();
   fireEvent.change(screen.getByLabelText('Screen object'), { target: { value: 'screen' } });
