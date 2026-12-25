@@ -36,7 +36,7 @@ import { keptBriefSent, keptBriefUsed } from "@/lib/kept-brief";
 import { proposedSceneName } from "@/lib/scene-name";
 import { RecoveredCreationRow } from "./creation-notice";
 import type { CreationFailure } from "./creation-panel";
-import { FREE_SAMPLES, MAX_BRIEF_LENGTH, NO_BRIEF_TEXT, SHOWN_ACCOUNT_HEADER, sceneCreationSchema, type SceneCreation } from "@shared/scene-creation";
+import { FREE_SAMPLES, MAX_BRIEF_LENGTH, NO_BRIEF_TEXT, sceneCreationSchema, type SceneCreation } from "@shared/scene-creation";
 import { HARBOUR_LIGHT_SIZE } from "@shared/harbour-light";
 import {
   breakdownSummary,
@@ -49,6 +49,7 @@ import type { DashboardScene, Project } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
 import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { deterministicBreakdown, THREE_ROOM_BRIEF } from "@shared/deterministic-breakdown";
+import { shownAccount } from "@/lib/shown-account";
 import { createFreeBreakdown, FreeDraftError, freeBreakdownRequestSchema, type FreeBreakdownRequest } from "@/lib/free-breakdown";
 import { CreationPanel, InterruptedCreation, SAMPLE, type CreationStart, type DestinationState } from "./creation-panel";
 import { MAX_SCENE_SIZE, MIN_SCENE_SIZE } from "@shared/brief-policy";
@@ -103,7 +104,6 @@ const refusedForGood = (status?: number) =>
   status !== undefined && status >= 400 && status < 500 && !waits(status) && status !== 408 && status !== 425;
 /** The answer when the destination was deleted elsewhere, or is no longer the caller's. */
 const projectGone = (reason: string) => reason === "Project not found";
-const shownAccount = (id?: string): Record<string, string> => (id ? { [SHOWN_ACCOUNT_HEADER]: id } : {});
 /** Why a creation was refused, in plain words. */
 function refusal(status: number | undefined, message: string): string {
   if (status === 401 && message.includes("another account")) return "This browser is now signed in to another account, so nothing was created there. Sign in to this account again, then retry. Your choices are kept.";
@@ -495,7 +495,7 @@ function BreakdownFlow({
         discipline,
         referenceKeys: references,
         ...(fixed ? { fixedDimensions: fixedSize } : {}),
-      });
+      }, shownAccount(user?.id));
       const b = (await res.json()) as Breakdown;
       setBreakdown(b);
       remember(`breakdown-draft:${id}`, b.id);
@@ -557,7 +557,7 @@ function BreakdownFlow({
       }
       if (request.input.brief === brief) sendBrief(brief);
       else keptText.current = undefined; // An earlier draft, not this text.
-      const draft = await createFreeBreakdown(request);
+      const draft = await createFreeBreakdown(request, undefined, user?.id);
       sessionStorage.removeItem(freeRequestKey); setFreeRequest(null);
       remember(`breakdown-draft:${draft.projectId}`,draft.id);
       if (!mounted.current || !isCurrent()) return;
@@ -869,7 +869,7 @@ function BreakdownFlow({
         const res = await fetch("/api/assets", {
           method: "POST",
           credentials: "include",
-          headers: { "Content-Type": file.type },
+          headers: { "Content-Type": file.type, ...shownAccount(user?.id) },
           body: file,
         });
         if (!res.ok) throw await uploadFailure(res);
