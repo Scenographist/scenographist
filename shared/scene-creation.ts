@@ -54,6 +54,11 @@ export interface SceneBrief { brief: string | null }
  * and exports copy, and it must not mention the brief. */
 export const SCENE_HAS_BRIEF_HEADER = 'X-Scene-Has-Brief';
 
+/** The account the page shows, sent with a brief. A second tab can sign this browser in
+ * to another account, whose cookie the request then carries: without this, a brief
+ * typed in one account would be saved in the other. Nothing is written on a mismatch. */
+export const SHOWN_ACCOUNT_HEADER = 'X-Shown-Account';
+
 /** What the server knows of a creation request whose reply was lost (#543):
  * GET /api/scene-creations/:requestId. */
 export const creationOutcomeSchema = z.discriminatedUnion('state', [

@@ -20,6 +20,7 @@ import {
 import { sceneRequest, writeScene } from "../services/scene";
 import { ApiError, notFound } from "../lib/errors";
 import { liveProject, liveScene } from "../db/deleted";
+import { requireShownAccount } from "../lib/shown-account";
 import { createTake, readScene } from "../services/takes";
 import { SCENE_HAS_BRIEF_HEADER, sceneCreationSchema } from "../../shared/scene-creation";
 import { createFreeScene, creationOutcome, sceneBrief } from "../services/scene-creation";
@@ -92,6 +93,7 @@ export async function createScene(
 }
 const scenes = new Hono<AppEnv>();
 scenes.post("/api/scenes/create", async c => {
+  requireShownAccount(c);
   const input = await parseBody(await c.req.json().catch(() => null), sceneCreationSchema);
   return c.json(await createFreeScene(c.env, c.get("userId"), input), 201);
 });

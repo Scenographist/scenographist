@@ -64,7 +64,11 @@ for (const size of sizes) {
     await page.getByTestId('resume').getByRole('link', { name: /^Resume/ }).click();
     await expect(page).toHaveURL(new RegExp(`/studio/${id}$`));
     // 6 · Export, from Studio, down to a file that names the route's stops.
-    await page.getByRole('button', { name: /^Export/ }).first().click();
+    // Export stands in the header, or in Scene tools where the layout keeps it there.
+    const exporting = page.getByRole('button', { name: /^Export/ }).first(), tools = page.getByRole('button', { name: /^Scene tools/ });
+    await expect(exporting.or(tools).first()).toBeVisible();
+    if (!await exporting.isVisible()) await tools.click();
+    await exporting.click();
     const dialog = page.getByRole('dialog', { name: 'Export', exact: true });
     await dialog.getByRole('button', { name: 'Export', exact: true }).click();
     const zip = dialog.getByRole('button', { name: 'Download ZIP', exact: true });

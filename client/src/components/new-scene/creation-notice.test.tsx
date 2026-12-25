@@ -163,6 +163,19 @@ it.each([[401, "Sign in again"], [429, "Wait a minute"]])("%i keeps the request,
   await waitFor(() => expect(navigate).toHaveBeenCalledWith("/studio/scene-1"));
 });
 
+it("sends the account it shows, and says so when the browser is signed in to another", async () => {
+  const shown: unknown[] = [];
+  setup({ account: "shown-a", lookup: absent, page: false, create: () => {
+    shown.push(new Headers((vi.mocked(fetch).mock.lastCall![1] as RequestInit).headers).get("X-Shown-Account"));
+    return refusal(401, "This browser is now signed in to another account. Nothing was created.");
+  } });
+  await fillAndCreate();
+  const interrupted = await screen.findByTestId("creation-interrupted");
+  expect(within(interrupted).getByRole("alert").textContent).toContain("signed in to another account");
+  expect(shown).toEqual(["shown-a"]);
+  expect(kept()).toBe(true);
+});
+
 it("a refused retry does not hide a scene the lost first attempt saved", async () => {
   let attempts = 0;
   setup({ account: "retry-saved", lookup: saved, create: () => ++attempts === 1 ? offline() : refusal(403), page: false });
