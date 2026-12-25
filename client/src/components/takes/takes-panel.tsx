@@ -327,6 +327,8 @@ export function Compare({
     queryKey: [`/api/takes/${a.id}/diff/${b.id}`],
   });
   const components = useComponentDelta(left.data?.snapshot, right.data?.snapshot, a.id, b.id);
+  const sideA = useMemo(() => left.data?.snapshot && { id: a.id, number: a.number, snapshot: left.data.snapshot }, [left.data, a.id, a.number]),
+    sideB = useMemo(() => right.data?.snapshot && { id: b.id, number: b.number, snapshot: right.data.snapshot }, [right.data, b.id, b.number]);
   const camera = takesSettings(scene).camera;
   const box = useRef<HTMLDivElement>(null);
   const extras = useMemo(() => tintExtras(diff.data?.differences ?? []), [diff.data]);
@@ -422,7 +424,7 @@ export function Compare({
             <tr>
               <td className="text-muted-foreground">
                 {components && components.counts.preserved < components.lines.length
-                  ? "Nothing moved, resized, swapped, added or removed. What changed on the pieces is under Components."
+                  ? "Nothing here moved or changed size by 5 cm or more, or was swapped, added or removed. What changed on the pieces is under Components."
                   : "No differences."}
               </td>
             </tr>
@@ -439,7 +441,7 @@ export function Compare({
           ))}
         </tbody>
       </table>
-      <ComponentChanges a={{ ...a, snapshot: left.data.snapshot }} b={{ ...b, snapshot: right.data.snapshot }} scene={scene} onShow={onShowObject} />
+      <ComponentChanges a={sideA!} b={sideB!} delta={components} scene={scene} onShow={onShowObject} />
       <SightlineReviewPanel a={left.data} b={right.data} />
     </section>
   );

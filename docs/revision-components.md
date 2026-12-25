@@ -16,7 +16,7 @@ A finish covers the object and each of its parts. Recolouring a palette entry ch
 
 ## On screen
 
-Takes, Compare has a Components section under the differences: how many pieces changed, were added, were removed or are unchanged, then a line for each that differs with what changed (name, size, model, finish or provenance), the takes it is in, and "Show in scene" while the working scene still has it. Unchanged pieces are in a disclosure. It is worked out in the browser with the same function, from the two takes already loaded, so it asks the server for nothing more. The differences table above does not cover finishes; when only those changed it says so and points here.
+Takes, Compare has a Components section under the differences: how many pieces changed, were added, were removed or are unchanged, then a line for each that differs with what changed (name, size, model, finish or provenance), the takes it is in, and "Show in scene" while the working scene still has it. Unchanged pieces are in a disclosure. A piece that is in both takes but on the schedule in only one, after a new name or role, is said to be that and not removed. It is worked out in the browser with the same function, from the two takes already loaded, so it asks the server for nothing more. The differences table above does not cover finishes; when only those changed it says so and points here.
 
 ## Limits
 

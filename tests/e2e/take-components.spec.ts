@@ -10,6 +10,7 @@ const chair = (n: number): SceneOp => ({ type: 'add', object: { id: `chair-${n}`
 const materials = [{ id: 'oak', name: 'Oak', color: '#aa3300', roughness: 0.6, metalness: 0 }, { id: 'ash', name: 'Ash', color: '#ddccaa', roughness: 0.5, metalness: 0 }];
 
 for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) test(`one of five matching finishes is one line between two takes at ${size.width}`, async ({ page, context }, info) => {
+  test.setTimeout(150_000);
   await page.setViewportSize(size);await page.emulateMedia({ reducedMotion: 'reduce' });
   await fixtureOwner(context, 'take-components');
   const api = context.request;
@@ -45,10 +46,36 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   expect((await new AxeBuilder({ page }).include('[data-testid="component-changes"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()).violations.map((v) => v.id)).toEqual([]);
   expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 
-  await list.getByRole('button', { name: 'Show Chair 3 in the scene' }).click();
+  await list.getByRole('button', { name: 'Show in scene: Chair 3' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   // Selected, with the scene in front.
   await expect(page.getByLabel('Scene viewport').first()).toBeVisible();
   if (size.width < 1024) await page.getByRole('button', { name: 'Outliner', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Chair 3', exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+  // With one chair alone in part view, another is still shown in the whole scene; and Field's open sheet gives way.
+  const again = async () => {
+    // The panel keeps its pair while the page is open.
+    const start = page.getByRole('button', { name: 'Contact sheet' });
+    await expect(start).toBeVisible();
+    if (!await page.getByLabel('Compare takes').isVisible()) {
+      await start.click();
+      for (const t of [a, b]) await page.getByLabel('Contact sheet').getByRole('button', { name: new RegExp(`^Take ${t.number} · `) }).click();
+      await page.getByRole('button', { name: 'Compare selected' }).click();
+    }
+    await list.getByRole('button', { name: 'Show in scene: Chair 3' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  };
+  if (size.width >= 1024) {
+    await page.getByRole('button', { name: 'Chair 1', exact: true }).dblclick();
+    await expect(page.getByText('Chair 1 · Parts')).toBeVisible();
+    await page.getByRole('button', { name: /^Takes/ }).first().click();await again();
+    await expect(page.getByText('Chair 1 · Parts')).toHaveCount(0);
+  }
+  await page.goto(`/studio/${scene.id}?field=1`);
+  await page.getByRole('navigation', { name: 'Field actions' }).getByRole('button', { name: /^More/ }).click();
+  await expect(page.getByRole('dialog', { name: 'More tools' })).toBeVisible();
+  await page.keyboard.press('t');await again();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByTestId('studio-field-mode')).toContainText('Chair 3');
 });

@@ -1057,7 +1057,7 @@ export default function Studio() {
           if (!next) setRailTake(null);
         }}
         initialTakeId={railTake ?? linkedTake}
-        onShowObject={(objectId) => { setTakesOpen(false); setRailTake(null); setSelected([objectId]); setMobilePanel("Viewport"); }}
+        onShowObject={(objectId) => { setTakesOpen(false); setRailTake(null); setFieldPanel(null); setIsolated(null); setExplode(0); setSelected([objectId]); setMobilePanel("Viewport"); }}
       />
       <ShareSheet
         open={shareOpen}
