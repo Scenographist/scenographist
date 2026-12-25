@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { objectDressState } from "./dress";
 import { Outliner } from "./outliner";
 import { partParams } from "./part-view";
+import { useCanvasNames } from "./canvas-names";
 import { Viewport, type CameraPose, type ViewportTool } from "./viewport";
 import { GuidedSaveState } from "./guided-studio";
 import { SceneHistoryControls } from "./scene-history-controls";
@@ -132,6 +133,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   useShortcut({ id: "studio-field-comment", label: "Field: comment on a saved take", key: "shift+j", run: comment, enabled: () => !!primary?.visible });
   useShortcut({ id: "studio-field-more", label: "Field: more tools", key: "shift+m", run: () => open("more") });
   useShortcut({ id: "studio-field-dimensions", label: "Field: dimensions of the selected object", key: "shift+i", run: openDimensions, enabled: () => !!primary });
+  const written = useCanvasNames(scene, selected, view);
   useShortcut({ id: "studio-field-plan", label: "Field: Plan view", key: "", run: () => { onViewChange("plan"); onPanelChange(null); } });
   useShortcut({ id: "studio-field-perspective", label: "Field: 3D view", key: "", run: () => { onViewChange("perspective"); onPanelChange(null); } });
   const size = primary && `${formatLength(primary.size.width)} × ${formatLength(primary.size.depth)} × ${formatLength(primary.size.height)}`;
@@ -153,7 +155,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
         <div className="relative min-h-0 flex-1" data-testid="field-viewport">
           <Viewport scene={scene} assetUrl={assetUrl} readOnly selected={selected} onShowObject={id => onSelect(id, false)} view={view} tool={tool === "measure" ? "measure" : "select"}
             onPick={hit => onSelect(hit.objectId, false)} onDistanceMeasured={setMeasurement} worldLayout="phone" maxPixelRatio={1.5}
-            minimalReadouts="scale" planZoom="controls" noticeInset="inset-x-1 bottom-1 top-14"
+            minimalReadouts="scale" names={written.names} caption={written.caption} planZoom="controls" noticeInset="inset-x-1 bottom-1 top-14"
             // The 3D camera carries across layouts; Plan stays north-up and keeps its own zoom.
             goTo={view === "perspective" ? goTo : undefined} onCamera={view === "perspective" ? onCamera : undefined} contextLostHint="Choose objects by name in Select, and edit sizes in Dimensions. Your selection, measurement and drafts are kept." />
           {measurement !== null && <p role="status" className="absolute left-2 right-[7.5rem] top-2 pointer-events-none bg-background/95 border px-2 py-1 text-xs" data-testid="field-measurement">Scene distance {formatLength(measurement)}</p>}

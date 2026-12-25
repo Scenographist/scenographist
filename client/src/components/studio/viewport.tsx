@@ -17,6 +17,7 @@ import {
   type SceneOp,
 } from "@shared/scene";
 import { surfaceMaterial } from "@shared/materials";
+import { freePlaces, nameAndSize, overlaps, shortName, type CanvasName, type Rect } from "./canvas-names";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { blockoutSettings } from "@shared/scene";
 import { planEdges, snapCoordinate } from "@shared/blockout-geometry";
@@ -150,6 +151,10 @@ interface Props {
    * selection bar along the bottom edge. "scale" (Field, #156) keeps only the
    * scale bar: its strip already names the selection and its size. */
   minimalReadouts?: boolean | "scale";
+  /** Names written on the canvas (#5, #543), in the order they are given a place. Already in the lists beside it, so not read out twice. */
+  names?: CanvasName[];
+  /** One line over the scale bar, such as the rooms, routes and stops in plan. */
+  caption?: string;
   /** Where the "3D paused" notice goes, clear of what the page draws over the
    * canvas, as inset classes (#137). */
   noticeInset?: string;
@@ -196,6 +201,8 @@ export function Viewport({
   restartFocus,
   onNotice,
   minimalReadouts = false,
+  names,
+  caption,
   noticeInset,
   planZoom,
   maxPixelRatio = 2,
@@ -204,6 +211,8 @@ export function Viewport({
   const host = useRef<HTMLDivElement>(null),
     overlay = useRef<HTMLDivElement>(null),
     dimensions = useRef<HTMLDivElement>(null),
+    nameLayer = useRef<HTMLDivElement>(null),
+    nameRef = useRef<CanvasName[] | undefined>(names),
     rendererRef = useRef<THREE.WebGLRenderer>(),
     modelCache = useRef<ReturnType<typeof createModelCache>>(),
     live = useRef<{
@@ -216,6 +225,7 @@ export function Viewport({
     cameraState = useRef<{ position: THREE.Vector3; target: THREE.Vector3 }>();
   latest.current = { onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onDistanceMeasured, onPick, onCamera, onDoubleSelect };
   markerRef.current = markers ?? [];
+  nameRef.current = names;
   const [error, setError] = useState(""),
     [stats, setStats] = useState(""),
     [measurement, setMeasurement] = useState<number | null>(null),
@@ -1092,6 +1102,7 @@ export function Viewport({
       renderer.render(world, camera);
       placeMarkers();
       placeDimensions();
+      placeNames();
       if (frames === 0 && last === started) latest.current.onReady?.(renderer.domElement);
       frames++;
       const now = performance.now();
@@ -1155,6 +1166,91 @@ export function Viewport({
         const size = axis === "width" ? max.x - min.x : axis === "depth" ? max.z - min.z : max.y - min.y;
         element.textContent = formatLength(size);
       }
+    }
+    // Placed again only when the view, the names or the selected object moved.
+    let placed = "", placedNames: CanvasName[] | undefined;
+    const widths = new Map<string, { w: number; h: number }>(), live3 = new THREE.Box3();
+    const sideLabels = () => Array.from(dimensions.current?.querySelectorAll<HTMLElement>("[data-dimension]") ?? []);
+    // What an earlier selection, or names now switched off, had hidden.
+    for (const el of sideLabels()) el.style.visibility = "";
+    function placeNames() {
+      const layer = nameLayer.current, list = nameRef.current;
+      if (!layer || !list) {
+        if (placedNames) { for (const el of sideLabels()) el.style.visibility = ""; placedNames = undefined; placed = ""; }
+        return;
+      }
+      const width = renderer!.domElement.clientWidth, height = renderer!.domElement.clientHeight, box = selectionHelper?.box;
+      const look = [...camera.matrixWorldInverse.elements, ...camera.projectionMatrix.elements, width, height, ...(box && !box.isEmpty() ? [...box.min.toArray(), ...box.max.toArray()] : [])].map((n) => n.toPrecision(8)).join();
+      if (look === placed && list === placedNames) return;
+      const elements = new Map(Array.from(layer.children, (el) => [(el as HTMLElement).dataset.name, el as HTMLElement]));
+      if (list.some((name) => !elements.has(name.id))) return; // React has not drawn them yet.
+      placed = look; placedNames = list;
+      const onScreen = (p: { x: number; y: number; z: number }) => {
+        projected.set(p.x, p.y, p.z).project(camera);
+        return projected.z > -1 && projected.z < 1 ? { x: ((projected.x + 1) / 2) * width, y: ((1 - projected.y) / 2) * height } : null;
+      };
+      const measure = (el: HTMLElement, text: string) => {
+        if (el.textContent !== text) el.textContent = text;
+        const key = `${el.dataset.kind} ${text}`;
+        let size = widths.get(key);
+        if (!size) { el.style.display = ""; widths.set(key, size = { w: el.offsetWidth, h: el.offsetHeight }); }
+        return size;
+      };
+      const places = (name: CanvasName, { w, h }: { w: number; h: number }): Rect[] => {
+        const at = onScreen(name.at), low = name.below && onScreen(name.below);
+        if (name.kind === "stop") return at ? [0, 1, -1].map((side) => ({ x: at.x - w / 2 + side * (w + 4), y: at.y - h / 2, w, h })) : [];
+        if (name.kind === "room") {
+          const far = name.far && onScreen(name.far);
+          if (!at || !low || !far) return [];
+          // Its corner out of view, it is named at the edge only while there is that much of the room there.
+          const x = at.x >= 0 ? at.x + 4 : 4, y = at.y >= 0 ? at.y + 4 : 4;
+          if ((at.x < 0 && far.x < x + w) || (at.y < 0 && far.y < y + h)) return [];
+          return [{ x, y, w, h }, { x, y: y + h + 4, w, h }, { x: low.x >= 0 ? low.x + 4 : 4, y: Math.min(height, low.y) - h - 4, w, h }];
+        }
+        if (name.kind === "route") return at ? [{ x: at.x - w / 2, y: at.y + 4, w, h }, { x: at.x - w / 2, y: at.y - h - 4, w, h }] : [];
+        // Moved in from the side when the object itself is in view.
+        const slide = (x: number) => (x >= 0 && x <= width ? Math.max(0, Math.min(width - w, x - w / 2)) : x - w / 2);
+        const above = at && { x: slide(at.x), y: at.y - h - 4, w, h }, under = low && { x: slide(low.x), y: low.y + 4, w, h };
+        return (plan ? [under, above] : [above, under]).filter((p): p is Rect => !!p);
+      };
+      const show = (el: HTMLElement, place: Rect | null) => {
+        el.style.display = place ? "" : "none";
+        if (place) el.style.transform = `translate(${place.x}px, ${place.y}px)`;
+      };
+      const taken: Rect[] = [], rest = list.filter((n) => n.kind !== "selected");
+      const chosen = list.filter((n) => n.kind === "selected").map((name): CanvasName => {
+        // Where it is now, also in the middle of a drag.
+        const root = name.objectId && roots.get(name.objectId), object = root && scene.objects.find((o) => o.id === name.objectId);
+        if (!root || !object) return name;
+        const half = new THREE.Vector3(object.size.width, object.size.height, object.size.depth).multiplyScalar(0.5);
+        live3.set(half.clone().negate(), half).applyMatrix4(root.matrixWorld);
+        const x = (live3.min.x + live3.max.x) / 2, z = (live3.min.z + live3.max.z) / 2;
+        return { ...name, at: { x, y: live3.max.y, z }, below: { x, y: live3.min.y, z: live3.max.z } };
+      });
+      for (const name of chosen) {
+        const el = elements.get(name.id)!, place = freePlaces([places(name, measure(el, shortName(name.text)))], width, height, taken)[0];
+        show(el, place);
+        if (place) taken.push(place);
+      }
+      // The three measurements, when they can be read apart from each other and the name; otherwise in one line with it.
+      const sides = sideLabels().filter((el) => el.style.display !== "none"), origin = layer.getBoundingClientRect();
+      for (const el of sides) el.style.visibility = "";
+      const inView = (r: Rect) => r.x < width && r.y < height && r.x + r.w > 0 && r.y + r.h > 0;
+      const rects = sides.map((el): Rect => { const r = el.getBoundingClientRect(); return { x: r.x - origin.x, y: r.y - origin.y, w: r.width, h: r.height }; });
+      const seen = rects.filter(inView), clash = seen.some((r, i) => [...taken, ...seen.slice(i + 1)].some((other) => overlaps(r, other)));
+      let joined = false;
+      if (clash && chosen.length === 1 && selected.length === 1 && sides.length === 3) {
+        const name = chosen[0], el = elements.get(name.id)!, place = freePlaces([places(name, measure(el, nameAndSize(name.text, sides.map((side) => side.textContent).join(" × "))))], width, height, [])[0];
+        if (place) { show(el, place); taken.splice(0, taken.length, place); joined = true; }
+        else measure(el, shortName(name.text));
+      }
+      // No line for them all: as many as can be read.
+      rects.forEach((r, i) => {
+        const hide = joined || (clash && inView(r) && taken.some((other) => overlaps(r, other)));
+        sides[i].style.visibility = hide ? "hidden" : "";
+        if (!hide && inView(r)) taken.push(r);
+      });
+      freePlaces(rest.map((name) => places(name, measure(elements.get(name.id)!, name.text))), width, height, taken).forEach((place, i) => show(elements.get(rest[i].id)!, place));
     }
     render();
     return () => {
@@ -1259,6 +1355,17 @@ export function Viewport({
             style={{ display: "none" }} />
         ))}
       </div>
+      {names && (
+        <div ref={nameLayer} aria-hidden data-testid="canvas-names" className={`absolute inset-0 pointer-events-none overflow-hidden font-mono text-[11px] leading-4 ${unavailable ? "invisible" : ""}`}>
+          {names.map((name) => (
+            <span key={name.id} dir="auto" data-name={name.id} data-kind={name.kind} style={{ display: "none" }}
+              // The canvas is dark in both themes, so these are too.
+              className={`absolute left-0 top-0 ${name.kind === "selected" ? "whitespace-nowrap bg-[#0b0f0e]/80 px-1 text-[#53f7cc]" : name.kind === "stop" ? "min-w-[1.25rem] rounded-full border border-[#e9c97c] bg-[#0b0f0e] px-1 text-center text-[#e6e9ec]" : name.kind === "object" ? "max-w-[14rem] truncate bg-[#0b0f0e]/70 px-1 text-[#a4abb3]" : "max-w-[14rem] truncate bg-[#0b0f0e]/70 px-1 text-[#e6e9ec]"}`}>
+              {name.text}
+            </span>
+          ))}
+        </div>
+      )}
       {markers && markers.length > 0 && (
         <div ref={overlay} className="absolute inset-0 pointer-events-none overflow-hidden">
           {markers.map((m) => (
@@ -1336,6 +1443,7 @@ export function Viewport({
           below={!!noticeInset} onDismiss={() => setRestored(false)} />
       )}
       <div className={`absolute ${minimalReadouts === true ? "bottom-16" : "bottom-3"} left-3 pointer-events-none text-[11px] font-mono text-gray-300 space-y-1`}>
+        {caption && !unavailable && <p data-testid="canvas-caption">{caption}</p>}
         {!minimalReadouts && <p>{stats}</p>}
         {!minimalReadouts && <p>
           {plan

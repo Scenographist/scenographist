@@ -37,6 +37,18 @@ B. Which steps were done is kept in this browser for that exact version; an edit
 starts it again. It does not ask for takes when the scene names none, because
 asking makes a first one. Sightlines and side by side stay in Takes.
 
+## Names on the canvas (#5, #156, #543)
+
+Guided and Field write object names on the scene, the selected one first. In Plan
+they also draw the rooms, the visitor route and its numbered stops, and say how
+many there are. A name that would lie over another is left out until the view
+moves. The selection's three measurements join its name when they would overlap.
+On a phone, Guided writes only the selected name, rooms and stops, so that 55% of
+the screen stays clear. The names are hidden from screen readers, because the lists
+beside the scene have the objects. Commands has "hide names on the canvas", kept in
+this browser. Advanced is as it was, with its planning view. Take thumbnails and
+Compare have their own camera and draw none of this.
+
 ## Fresh evidence
 
 Base `9da55ea1624662706e2ef9ff31fec7003d32af68`; macOS arm64, Node22.23.4,

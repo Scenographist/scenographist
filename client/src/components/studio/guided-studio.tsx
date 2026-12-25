@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { drawToOp } from "./blockout";
 import { SceneHistoryControls } from "./scene-history-controls";
 import { SceneWalk } from "./scene-walk";
+import { useCanvasNames } from "./canvas-names";
 import { cueCaptions } from "./object-list-model";
 import { GuidedPath } from "./guided-path";
 import { contentKey, hasRoute, readPath, writePath, type PathStep } from "./guided-path-model";
@@ -164,6 +165,7 @@ export function GuidedStudio({
   };
   const [viewportNotice, setViewportNotice] = useState(false);
   // A phone held sideways: the scene is about 140 px high, with width to spare.
+  const narrow = useMedia("(max-width: 639px)"), short = useMedia("(max-height: 500px)"), phone = mobile && (narrow || short);
   const sideways = useMedia("(min-width: 560px) and (max-height: 500px)") && mobile;
   const [toolsOpen, setToolsOpen] = useState(false);
   const [placing, setPlacing] = useState(false);
@@ -420,6 +422,7 @@ export function GuidedStudio({
   useShortcut({ id: "studio-guided-nudge-right", label: "Guided: move the selection right 0.1 m", key: "", run: nudgeRight, enabled: canPlace });
   useShortcut({ id: "studio-guided-nudge-back", label: "Guided: move the selection back 0.1 m", key: "", run: nudgeBack, enabled: canPlace });
   useShortcut({ id: "studio-guided-nudge-forward", label: "Guided: move the selection forward 0.1 m", key: "", run: nudgeForward, enabled: canPlace });
+  const written = useCanvasNames(scene, selected, view, { active: !walking, few: phone });
   const hasVisit = useMemo(() => routed && cueCaptions(scene).length > 0, [routed, scene.settings, scene.objects]);
   const details = `${scene.discipline} · ${objects.length} ${objects.length === 1 ? "object" : "objects"} · revision ${scene.revision}${edited.size ? ` · ${edited.size} edited this visit` : ""}`;
   const viewSwitch = (
@@ -470,7 +473,7 @@ export function GuidedStudio({
       ) : (
         <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1.5">
           <h1 className="min-w-0 truncate font-serif text-xl leading-tight">{scene.title}</h1>
-          <span className="text-[11px] text-muted-foreground">{details}</span>
+          <span className="text-[11px] text-muted-foreground">{details}{written.caption && <span data-testid="canvas-caption"> · {written.caption}</span>}</span>
           <div ref={setPathNav} className="contents" />
           <span className="ml-auto"><GuidedSaveState pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} /></span>
         </header>
@@ -504,6 +507,9 @@ export function GuidedStudio({
             contextLostHint="Scene objects stay in the object list and the size panel still edits. Your scene is safe."
             restartFocus={() => list.current?.focusRow() ?? false}
             minimalReadouts
+            names={written.names}
+            // On a wide screen the list lies over this corner: the title row has it there.
+            caption={mobile ? written.caption : undefined}
             planZoom="controls"
             onUnavailable={setLost}
             onNotice={setViewportNotice}
