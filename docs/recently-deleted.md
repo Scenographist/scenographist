@@ -38,6 +38,9 @@ Migration `0041_recently_deleted.sql` adds `deleted_at` to `projects` and
   safe to run twice. Due items are picked at random, so failing ones cannot block the rest.
 - The deletion records proposed for #548 (#911, #939, still open) go into that same
   handler, so an item will be recorded there only when it is gone for good.
+- A scene's highest revision (#548) follows the same rule: its coordinator keeps
+  everything while the scene is in Recently deleted, and only that number once it is
+  gone for good.
 
 ## Deploying
 

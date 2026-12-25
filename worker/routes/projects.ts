@@ -229,7 +229,8 @@ projects.delete("/api/projects/:id", async (c) => {
   const scenes = await c.env.DB.prepare("SELECT id FROM scenes WHERE project_id=? AND user_id=?").bind(c.req.param("id"), c.get("userId")).all<{id:string}>();
   for (const scene of scenes.results) {
     const res = await sceneRequest(c.env,c.get("userId"),scene.id,"/delete","DELETE");
-    if (!res.ok) throw new ApiError(503,"Could not clear scene state; retry deletion");
+    // 404: another deletion of this project cleared that scene a moment ago, so it has no state left.
+    if (!res.ok && res.status !== 404) throw new ApiError(503,"Could not clear scene state; retry deletion");
   }
   await deleteProjectFiles(c.env, c.get("userId"), c.req.param("id"));
   await deleteProjectCadMeshes(c.env, c.get("userId"), c.req.param("id"));
