@@ -93,6 +93,8 @@ export interface Env {
   /** The private scanner Worker, and the exact name it must answer with. None is approved yet. */
   FILE_SCANNER?: Fetcher;
   FILE_SCANNER_ID?: string;
+  /** Days to keep refused and unchecked files in quarantine. Unset keeps them until their project is deleted. */
+  QUARANTINE_RETENTION_DAYS?: string;
 
   /** Most bytes one account may store (#580). Unset means no limit. See services/storage-limit.ts. */
   ACCOUNT_STORAGE_LIMIT_BYTES?: string;

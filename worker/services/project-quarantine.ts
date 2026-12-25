@@ -5,9 +5,14 @@ import { projectMediaDigest, verifyProjectMedia, type FileVerifier, type MediaSc
 export type MediaIntake = MediaScope & Pick<MediaVersion, "sourceId" | "revision">;
 interface PreparedProjectMedia { version: MediaVersion; bytes: Uint8Array }
 
-const stageKey = async (version: MediaVersion) => {
+export const QUARANTINE_PREFIX = "quarantine/project-media/";
+/** Every private copy of one account, or of one of its projects. Neither id shows in the path. */
+export const quarantinePrefix = async (tenantId: string, projectId?: string) =>
+  `${QUARANTINE_PREFIX}${await hashToken(tenantId)}/${projectId === undefined ? "" : `${await hashToken(projectId)}/`}`;
+
+export const stagedMediaKey = async (version: MediaVersion) => {
   const { tenantId, projectId, sourceId, revision, digest } = version;
-  return `quarantine/project-media/${await hashToken(JSON.stringify([tenantId, projectId, sourceId, revision, digest]))}`;
+  return `${await quarantinePrefix(tenantId, projectId)}${await hashToken(JSON.stringify([sourceId, revision, digest]))}`;
 };
 
 export async function prepareProjectMedia(
@@ -25,11 +30,25 @@ export async function prepareProjectMedia(
 }
 
 export async function writeStagedProjectMedia(env: Pick<Env, "BUCKET">, prepared: PreparedProjectMedia) {
-  await env.BUCKET.put(await stageKey(prepared.version), prepared.bytes, {
+  const { tenantId, projectId, sourceId, revision, digest } = prepared.version;
+  await env.BUCKET.put(await stagedMediaKey(prepared.version), prepared.bytes, {
     onlyIf: { etagDoesNotMatch: "*" },
-    sha256: prepared.version.digest,
+    sha256: digest,
     httpMetadata: { contentType: "application/octet-stream", cacheControl: "private, no-store" },
+    // Lets the hourly sweep find the version this copy belongs to.
+    customMetadata: { tenantId, projectId, sourceId, revision, digest },
   });
+}
+
+/** Remove every private copy of a project that is being deleted. */
+export async function deleteQuarantinedProject(env: Pick<Env, "BUCKET">, tenantId: string, projectId: string): Promise<void> {
+  const prefix = await quarantinePrefix(tenantId, projectId);
+  let cursor: string | undefined;
+  do {
+    const page = await env.BUCKET.list({ prefix, cursor });
+    if (page.objects.length) await env.BUCKET.delete(page.objects.map((o) => o.key));
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
 }
 
 /** All callers must resolve scope while authenticated. No delivery route accepts this location. */
@@ -42,12 +61,12 @@ export async function stageProjectMedia(env: Pick<Env, "BUCKET">, scope: MediaIn
 
 /** Remove the private copy. Only for a caller that keeps the verified bytes elsewhere. */
 export async function deleteStagedProjectMedia(env: Pick<Env, "BUCKET">, version: MediaVersion) {
-  await env.BUCKET.delete(await stageKey(version));
+  await env.BUCKET.delete(await stagedMediaKey(version));
 }
 
 /** These bytes are still private. The release caller must check current policy and authority. */
 export async function readStagedProjectMedia(env: Pick<Env, "BUCKET">, version: MediaVersion, maxBytes: number) {
-  const object = await env.BUCKET.get(await stageKey(version));
+  const object = await env.BUCKET.get(await stagedMediaKey(version));
   if (!object) return { state: "missing" as const };
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0 || object.size > maxBytes) {
     await object.body.cancel();

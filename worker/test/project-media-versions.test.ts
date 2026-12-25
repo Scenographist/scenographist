@@ -1,10 +1,10 @@
 import { env } from "cloudflare:test";
 import { beforeEach, expect, it, vi } from "vitest";
-import { hashToken } from "../auth/session";
 import type { FileVerifier, MediaVersion } from "../services/project-media-policy";
 import {
   readReleasedProjectMediaVersion, revokeProjectMediaVersion, stageProjectMediaVersion, verifyProjectMediaVersion,
 } from "../services/project-media-versions";
+import { stagedMediaKey } from "../services/project-quarantine";
 import { writeNativeGlb } from "../../shared/native/glb";
 import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 
@@ -69,7 +69,7 @@ it("releases exact verified bytes for the authorized project and approved purpos
   expect((await verifyProjectMediaVersion(env, sameBytes.version, policy, scanner)).state).toBe("released");
   await expect(readReleasedProjectMediaVersion(env, sameBytes.version, policy, approval(version))).rejects.toMatchObject({ status: 409 });
 
-  const key = `quarantine/project-media/${await hashToken(JSON.stringify([scope.tenantId, scope.projectId, scope.sourceId, scope.revision, version.digest]))}`;
+  const key = await stagedMediaKey(version);
   await env.BUCKET.put(key, changed);
   await expect(readReleasedProjectMediaVersion(env, version, policy, approval(version))).rejects.toMatchObject({ status: 409 });
 });

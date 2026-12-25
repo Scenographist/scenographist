@@ -6,7 +6,7 @@ import {
   type MediaPurpose, type MediaVersion,
 } from "./project-media-policy";
 import {
-  inspectStagedProjectMedia, prepareProjectMedia, readStagedProjectMedia, writeStagedProjectMedia, type MediaIntake,
+  inspectStagedProjectMedia, prepareProjectMedia, readStagedProjectMedia, stagedMediaKey, writeStagedProjectMedia, type MediaIntake,
 } from "./project-quarantine";
 
 type Storage = Pick<Env, "DB" | "BUCKET">;
@@ -97,10 +97,11 @@ export async function stageProjectMediaVersion(
   if (existing.digest !== version.digest || !matches(existing, policy)) {
     throw new ApiError(409, "This revision already has a different file or policy");
   }
+  // A retry between the D1 insert and R2 acknowledgement repeats a conditional write,
+  // and so does one whose unchecked copy is gone: without it every check would fail.
+  if (existing.state === "staging" || ((existing.state === "pending" || existing.state === "unavailable")
+    && !(await env.BUCKET.head(await stagedMediaKey(version))))) await writeStagedProjectMedia(env, prepared);
   if (existing.state !== "staging") return describe(version, existing);
-
-  // A retry between the D1 insert and R2 acknowledgement repeats a conditional write.
-  await writeStagedProjectMedia(env, prepared);
   await env.DB.prepare(`
     UPDATE project_media_versions SET state = 'pending', updated_at = ?
     WHERE ${identity} AND digest = ? AND state = 'staging' AND ${ownership}

@@ -23,14 +23,30 @@ Built and **switched off**. No scanner is approved, and nothing here chooses one
 | `FILE_SCANNING` | unset or `off`: no scan, as today. Any other value turns scanning on |
 | `FILE_SCANNER` | service binding to a private scanner Worker |
 | `FILE_SCANNER_ID` | the exact name the scanner must answer with, including its version |
+| `QUARANTINE_RETENTION_DAYS` | whole days to keep refused and unchecked copies. Unset or mistyped keeps them until their project is deleted |
 
 With scanning on, `POST /api/projects/:id/files` and the Drive import keep the file in private quarantine, send its bytes to the scanner, and copy it to the project only after a clean answer for those exact bytes. The scanner gets the bytes alone: no name, project or account.
 
 - **Rejected:** 422, and the file is never listed or served. Sending it again does not scan it again.
 - **No scanner, an outage, a timeout or an unclear answer:** 503, and nothing is added. Sending the same file again retries, up to three times in all. After that it stays refused, even if the cause was a short outage, until `FILE_SCANNER_ID` changes.
 - **Other upload routes** (`POST /api/assets`, splat scans) have no quarantine yet, so they answer 503 while scanning is on.
-- **Not covered:** files stored earlier, generated files and files from rendering hosts are not scanned. The private copy is removed once the file is in the project. Copies of rejected and unchecked files stay, are not counted in anyone's storage, and outlive the project; how long to keep them is an owner decision, needed before scanning is turned on.
+- **Not covered:** files stored earlier, generated files and files from rendering hosts are not scanned.
 - **Not measured:** memory. An upload is held in several copies while it is checked. Try a 25 MB file on staging first; a Worker has 128 MB.
+
+### How long a private copy stays
+
+The copy of a clean file is removed once the file is in the project. Deleting a project removes all its copies. An hourly sweep, which also runs while scanning is off, removes what a failure left behind:
+
+| Copy | Removed by the sweep |
+| --- | --- |
+| Clean project file, but the request then failed | after an hour. Sending the file again stores it without another scan |
+| Its project no longer exists | after an hour |
+| Refused | after `QUARANTINE_RETENTION_DAYS`. The refusal itself stays, so the same file stays refused |
+| Never checked, for example because the scanner was down | after `QUARANTINE_RETENTION_DAYS`. The upload is forgotten too, so sending the file again starts over with three tries |
+
+Private copies count towards the account's storage limit. Sending the same file again does not count it twice. People cannot see or remove a refused copy themselves, so with a storage limit but no retention it takes up their room until they delete the project. **The owner must choose the retention before scanning is turned on.**
+
+One sweep reads up to 40,000 copies and logs a warning if it stops before the end.
 
 The scanner receives `POST /v1/scan` and answers `{ "contentValid": true, "clean": true, "verifier": "<FILE_SCANNER_ID>", "detectedMediaType": "image/png" }`. The detected type must equal the declared one.
 
