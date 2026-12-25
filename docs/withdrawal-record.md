@@ -5,7 +5,8 @@ backup. This record says what they were. It lives in a Durable Object per accoun
 (`WithdrawalLog`, named by user id), which a D1 restore does not touch.
 
 **Status: built, off by default, not deployed.** The
-[restore plan](project-restore-rehearsal.md) does not read it yet.
+[restore plan](project-restore-rehearsal.md) reads it in the local rehearsal; no tool
+runs that plan against a real environment yet.
 
 ## What it holds
 
@@ -39,6 +40,9 @@ up, from then to `last`. Hold a restore to any earlier point. `since` starts aga
 hourly job fails for more than two days, and is cleared when it finds recording off.
 
 ## Turning it on
+
+The staged procedure, with checks and what to do when a stage fails, is in
+[withdrawal-record-rollout.md](withdrawal-record-rollout.md). In short:
 
 1. Deploy with `WITHDRAWAL_RECORD = "off"`. This adds the Durable Object class, and
    Cloudflare does not allow rolling back to a version from before it.

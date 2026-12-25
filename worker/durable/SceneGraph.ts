@@ -125,6 +125,8 @@ export class SceneGraph implements DurableObject {
   }
   private async handle(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    // Internal (#548): asked while restoring, when D1 may not have the scene. No route leads here.
+    if (url.pathname === "/issued-revision") return Response.json({ revision: this.issuedRevision() });
     const identity = {
       sceneId: request.headers.get("X-Scene-Id")!,
       userId: request.headers.get("X-User-Id")!,
@@ -367,6 +369,11 @@ export class SceneGraph implements DurableObject {
     sql.exec("CREATE TABLE IF NOT EXISTS issued_revision (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL)");
     sql.exec(`INSERT INTO issued_revision VALUES (1, ?)
       ON CONFLICT(id) DO UPDATE SET revision = excluded.revision WHERE excluded.revision > revision`, revision);
+  }
+  private issuedRevision(): number | null {
+    const { sql } = this.state.storage;
+    if (!sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'issued_revision'").toArray().length) return null;
+    return sql.exec<{ revision: number }>("SELECT revision FROM issued_revision").toArray()[0]?.revision ?? null;
   }
   private async commit(
     identity: Identity,
