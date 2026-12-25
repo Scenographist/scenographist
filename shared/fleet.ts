@@ -157,14 +157,14 @@ export const fleetRecipeDigest = (recipe: { id: string; version: string }, runti
 
 export const FLEET_ACTIONS = [
   "pool.pause", "pool.resume", "node.drain", "node.resume", "node.revoke",
-  "job.cancel", "job.requeue", "release.approve", "release.withdraw",
+  "job.cancel", "job.requeue", "release.approve", "release.withdraw", "key.revoke",
 ] as const;
 export type FleetAction = (typeof FLEET_ACTIONS)[number];
 export const fleetOperationSchema = z.object({
   /** Chosen by the caller. Repeating it repeats the answer, not the change. */
   operationId: fleetId,
   action: z.enum(FLEET_ACTIONS),
-  /** A pool, node or job ID, or a release digest. */
+  /** A pool, node, job or signing key ID, or a release digest. */
   target: fleetId,
   reason: z.string().trim().min(3).max(300),
 }).strict();

@@ -2,12 +2,13 @@ import type { Env } from "../../env";
 import { ApiError, notFound } from "../../lib/errors";
 import type { FleetDeviceClass } from "../../../shared/fleet";
 import { failingNode } from "./health";
-import { FRESHNESS_MS, requireLocalFleet, type FleetIdentity } from "./registry";
+import { fewestNodesFirst, givesUp, rebalanceFrom } from "./fairness";
+import { FRESHNESS_MS, requireLocalFleet, validRelease, type FleetIdentity } from "./registry";
 
 const LEASE_MS = 30_000;
 const FIXTURE_GLOBAL_CAP = 20;
 const pending = "status IN ('queued','leased')";
-export const validCredential = "n.id = ? AND n.environment = ? AND n.credential_version = ? AND n.credential_digest = ? AND n.credential_expires_ms > ? AND n.desired_state <> 'revoked'";
+export const validCredential = "n.id = ? AND n.environment = ? AND n.credential_version = ? AND n.credential_digest = ? AND n.credential_expires_ms > ? AND n.desired_state <> 'revoked' AND " + validRelease;
 /** The time an attempt may spend moving its files, on top of its own run time. */
 export const TRANSFER_MS = 300_000;
 const readyNode = `n.desired_state='active' AND n.last_seen_ms > ?
@@ -53,9 +54,13 @@ const committedMs = `(
     WHERE b.environment=q.environment AND b.tenant_id=q.tenant_id AND a.finished_ms IS NOT NULL)
   + (SELECT coalesce(sum(b.attempt_limit_ms * b.slots_required * (b.max_attempts - (b.attempt_number - b.attempt_base) + (b.status='leased'))),0)
       FROM fleet_fixture_jobs b WHERE b.environment=q.environment AND b.tenant_id=q.tenant_id AND b.status IN ('queued','leased')))`;
-/** Room for one more pending job in the tenant's cap, the fixture's cap and the tenant's device time . `more` is the SQL for the device time it adds. */
+/** Places kept for tenants with nothing pending, at most half of all, so that a full queue still takes everyone's first job. */
+const reserved = `(CASE WHEN EXISTS (SELECT 1 FROM fleet_fixture_jobs WHERE environment=q.environment AND tenant_id=q.tenant_id AND ${pending}) THEN
+  min(${FIXTURE_GLOBAL_CAP / 2}, (SELECT count(*) FROM fleet_fixture_quotas idle WHERE idle.environment=q.environment AND idle.tenant_id<>q.tenant_id AND idle.pending_cap>0
+    AND NOT EXISTS (SELECT 1 FROM fleet_fixture_jobs WHERE environment=idle.environment AND tenant_id=idle.tenant_id AND ${pending}))) ELSE 0 END)`;
+/** Room for one more pending job in the tenant's cap, the fixture's cap and the tenant's device time. `more` is the SQL for the device time it adds. */
 export const pendingRoom = (more: string) => `(SELECT count(*) FROM fleet_fixture_jobs WHERE environment=q.environment AND tenant_id=q.tenant_id AND ${pending}) < q.pending_cap
-       AND (SELECT count(*) FROM fleet_fixture_jobs WHERE environment=q.environment AND ${pending}) < ${FIXTURE_GLOBAL_CAP}
+       AND (SELECT count(*) FROM fleet_fixture_jobs WHERE environment=q.environment AND ${pending}) + ${reserved} < ${FIXTURE_GLOBAL_CAP}
        AND ${committedMs} + ${more} <= q.compute_cap_ms`;
 
 /**
@@ -103,21 +108,34 @@ interface LeaseRow {
   device_class: FleetDeviceClass;
 }
 
+/**
+ * Queues again, or gives up, every job whose lease, bundle or node is no longer good.
+ * The attempt ended with its lease, not when a poll noticed, so the tenant pays for no more than that.
+ */
+export function recoverLeases(env: Env, now: number, node?: FleetIdentity) {
+  return env.DB.prepare(
+    `UPDATE fleet_fixture_jobs
+        SET status = CASE WHEN ${attemptsLeft} THEN 'queued' ELSE 'exhausted' END,
+            deadline_ms = NULL,node_id = NULL,slot_id = NULL,finished_ms = min(?, deadline_ms)
+      WHERE environment = ? AND status = 'leased'
+        AND (deadline_ms <= ? OR NOT ${approvedRelease("fleet_fixture_jobs")} OR EXISTS (
+          SELECT 1 FROM fleet_nodes prior WHERE prior.id = node_id
+           AND (prior.desired_state = 'revoked' OR prior.credential_expires_ms <= ? OR NOT ${validRelease.replaceAll("n.", "prior.")})))
+        ${node ? `AND pool_id = ? AND EXISTS (SELECT 1 FROM fleet_nodes n WHERE ${validCredential})` : ""}`,
+  ).bind(now, env.ENVIRONMENT, now, now, ...(node ? [node.pool_id, ...credential(node, now)] : []));
+}
+
 export async function claimFixtureLease(env: Env, node: FleetIdentity, now = Date.now()) {
   requireLocalFleet(env);
-  const [,, active] = await env.DB.batch<LeaseRow>([
+  const share = rebalanceFrom(env);
+  const results = await env.DB.batch<LeaseRow>([
     // Recovery runs at poll time. Every edit also independently fences by expiry.
-    // The attempt ended with its lease, not when a poll noticed, so the tenant pays for no more than that.
-    env.DB.prepare(
-      `UPDATE fleet_fixture_jobs
-          SET status = CASE WHEN ${attemptsLeft} THEN 'queued' ELSE 'exhausted' END,
-              deadline_ms = NULL,node_id = NULL,slot_id = NULL,finished_ms = min(?, deadline_ms)
-        WHERE environment = ? AND pool_id = ? AND status = 'leased'
-          AND (deadline_ms <= ? OR NOT ${approvedRelease("fleet_fixture_jobs")} OR EXISTS (
-            SELECT 1 FROM fleet_nodes prior WHERE prior.id = node_id
-             AND (prior.desired_state = 'revoked' OR prior.credential_expires_ms <= ?)))
-          AND EXISTS (SELECT 1 FROM fleet_nodes n WHERE ${validCredential})`,
-    ).bind(now, env.ENVIRONMENT, node.pool_id, now, now, ...credential(node, now)),
+    recoverLeases(env, now, node),
+    // Before asking for more work: the node may be needed for a tenant that has none.
+    ...(share ? [env.DB.prepare(
+      `UPDATE fleet_nodes AS n SET desired_state='revoked',replacement_due_ms=? WHERE ${validCredential}
+         AND ${givesUp({ compatibleSlot, approved: approvedRelease("j"), failingNode, validRelease, freshAfter: now - FRESHNESS_MS, now }, share)}`,
+    ).bind(now + share.replaceMs, ...credential(node, now))] : []),
     // A candidate pairs the oldest compatible job with one free node/slot.
     env.DB.prepare(
       `WITH candidate AS MATERIALIZED (
@@ -129,7 +147,7 @@ export async function claimFixtureLease(env: Env, node: FleetIdentity, now = Dat
             AND p.dispatch_enabled=1 AND j.status='queued' AND j.slots_required=1
             AND j.not_before_ms <= ? AND ${approvedRelease("j")}
             AND ${compatibleSlot} AND ${freeNode}
-          ORDER BY j.queued_ms, j.id, slot_id LIMIT 1)
+          ORDER BY ${fewestNodesFirst(now - FRESHNESS_MS)}, j.queued_ms, j.id, slot_id LIMIT 1)
        UPDATE fleet_fixture_jobs
           SET status='leased',attempt_id=?,attempt_number=attempt_number+1,
               node_id=?,slot_id=(SELECT slot_id FROM candidate),leased_ms=?,deadline_ms=?,finished_ms=NULL
@@ -142,7 +160,7 @@ export async function claimFixtureLease(env: Env, node: FleetIdentity, now = Dat
         WHERE ${validCredential} AND j.environment=n.environment AND j.status='leased' AND j.deadline_ms > ?`,
     ).bind(...credential(node, now), now),
   ]);
-  const row = active.results[0];
+  const row = results.at(-1)!.results[0];
   if (!row) return null;
   return { jobId: row.id, attemptId: row.attempt_id, attemptNumber: row.attempt_number, slotId: row.slot_id,
     leaseExpiresAt: new Date(row.deadline_ms).toISOString(), requestId: row.request_id, manifestSha256: row.manifest_digest,
@@ -208,7 +226,7 @@ export async function fixtureQueueSummary(env: Env, now = Date.now()) {
        WHERE j.slots_required=1 AND j.dispatch_enabled=1
          AND ${readyNode} AND n.credential_expires_ms > ?
      ), classified AS (
-       SELECT j.queued_ms, CASE
+       SELECT j.queued_ms, j.tenant_id, CASE
          WHEN j.slots_required > 1 THEN 'multipleSlotsRequired'
          WHEN j.dispatch_enabled=0 THEN 'poolPaused'
          WHEN NOT ${approvedRelease("j")} THEN 'releaseNotApproved'
@@ -228,12 +246,13 @@ export async function fixtureQueueSummary(env: Env, now = Date.now()) {
        count(CASE WHEN reason='noReadyNode' THEN 1 END) AS noReadyNode,
        count(CASE WHEN reason='noCompatibleGpu' THEN 1 END) AS noCompatibleGpu,
        count(CASE WHEN reason='compatibleNodesBusy' THEN 1 END) AS compatibleNodesBusy,
-       count(CASE WHEN reason='ready' THEN 1 END) AS ready
+       count(CASE WHEN reason='ready' THEN 1 END) AS ready,
+       count(DISTINCT CASE WHEN reason='noReadyNode' THEN tenant_id END) AS tenantsWithoutNode
      FROM classified`,
   ).bind(env.ENVIRONMENT, now, now - FRESHNESS_MS, now, now, env.ENVIRONMENT).first<{
     queued: number; oldest: number | null; multipleSlotsRequired: number;
     releaseNotApproved: number; waitingToRetry: number; deadLettered: number;
-    poolPaused: number; noReadyNode: number; noCompatibleGpu: number; compatibleNodesBusy: number; ready: number;
+    poolPaused: number; noReadyNode: number; noCompatibleGpu: number; compatibleNodesBusy: number; ready: number; tenantsWithoutNode: number;
   }>();
   if (!row) throw new ApiError(503, "Fleet fixture queue unavailable");
   return {
@@ -246,6 +265,8 @@ export async function fixtureQueueSummary(env: Env, now = Date.now()) {
       noCompatibleGpu: row.noCompatibleGpu, compatibleNodesBusy: row.compatibleNodesBusy,
     },
     ready: row.ready,
+    /** Tenants with work that no working node may take. Every node serves another tenant, or none works. */
+    tenantsWithoutNode: row.tenantsWithoutNode,
     /** Jobs that used every attempt. They wait for an operator. */
     deadLettered: row.deadLettered,
   };
