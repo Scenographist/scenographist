@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusDot, type DotStatus } from "@/components/ui/status-dot";
 import { StatusLabel } from "@/components/ui/status-label";
+import { nothingFocused } from "@/lib/return-focus";
 import { AdminRequestError, formatAbsolute, formatAge, parseTime, safeText, type SectionStatus } from "./api";
 
 /** A clock for relative times; it only re-renders, it never fetches. */
@@ -71,7 +72,7 @@ export function useFocusHandOff<T extends HTMLElement>(target?: () => HTMLElemen
     if (!ref.current || document.activeElement !== ref.current || !latest.current) return;
     const next = latest.current;
     requestAnimationFrame(() => {
-      if (document.activeElement && document.activeElement !== document.body) return;
+      if (!nothingFocused()) return;
       next()?.focus();
     });
   }, []);

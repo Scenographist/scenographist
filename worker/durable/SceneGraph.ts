@@ -197,13 +197,17 @@ export class SceneGraph implements DurableObject {
       return new Response(null, { status: 204 });
     }
     if (request.method === "DELETE") {
+      // A scene last edited before this record existed gets its number here.
+      this.noteIssued(scene.revision);
       await this.env.DB.prepare("DELETE FROM scenes WHERE id=? AND user_id=?")
         .bind(identity.sceneId, identity.userId)
         .run();
       for (const ws of this.state.getWebSockets())
         ws.close(1000, "Scene deleted");
       await this.state.storage.deleteAlarm();
-      await this.state.storage.deleteAll();
+      // Everything but the highest revision, which a restore still needs (#548).
+      const { kv } = this.state.storage;
+      for (const key of [...kv.list()].map(([key]) => key)) kv.delete(key);
       return new Response(null, { status: 204 });
     }
     if (url.pathname === "/snapshot") return Response.json(scene);
@@ -350,6 +354,19 @@ export class SceneGraph implements DurableObject {
       adapter: WORKSPACE_ADAPTER, validator: WORKSPACE_VALIDATOR, phase };
     const response = await this.commit(identity, scene, { baseRevision: scene.revision, ops: [op] }, "drawn", source, undefined, evidence);
     return Response.json({ scene: await response.json(), revision: scene.revision + 1, replayed: false });
+  }
+  /**
+   * The highest revision this scene may ever have used (#548), kept where a D1
+   * restore cannot lower it. Saved before the commit: the runtime sends nothing to
+   * D1 until it is stored, and a failure stops the edit. If the commit then fails,
+   * the number is one too high, which is safe. See docs/project-restore-rehearsal.md.
+   */
+  private noteIssued(revision: number) {
+    const { sql } = this.state.storage;
+    // A table, not key-value storage, so that a database export is readable.
+    sql.exec("CREATE TABLE IF NOT EXISTS issued_revision (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL)");
+    sql.exec(`INSERT INTO issued_revision VALUES (1, ?)
+      ON CONFLICT(id) DO UPDATE SET revision = excluded.revision WHERE excluded.revision > revision`, revision);
   }
   private async commit(
     identity: Identity,
@@ -508,6 +525,7 @@ export class SceneGraph implements DurableObject {
         break;
       }
     }
+    this.noteIssued(next.revision);
     // D1 is the recovery source. Snapshot, accepted batch and both retention
     // limits share one transaction. Only then acknowledge or broadcast.
     const result = await this.env.DB.batch([
