@@ -10,6 +10,8 @@ A receipt says exactly what was handed over, to whom and for what (#559). It is 
 | `POST /receipts/{n}/claims` | Records one check somebody made. |
 | `POST /receipts/{n}/revoke` with `reason` | Marks it revoked. The receipt stays readable, and the first reason stands. |
 
+In the app, the Export sheet lists a package's receipts once the package is made, and issues one, records a check and revokes one from there. A package made from the live scene has no receipt: the sheet says to choose a saved take under Export from.
+
 ## What a receipt holds
 
 - The take: its ID, number, name, scene revision and the SHA-256 of its frozen snapshot.
@@ -43,4 +45,3 @@ It reads local files only and exits with an error for a missing, altered or extr
 - A receipt covers at most 512 files and 256 MB.
 - Claims are statements by the person who enters them. Scenographist does not check the reviewer's identity, and receipts are not signed.
 - Media rights are not recorded, so a change of rights does not expire a claim. Revoke the receipt instead.
-- The Export sheet does not show receipts yet.
