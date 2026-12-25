@@ -524,7 +524,7 @@ export default function Studio() {
             <p role="status">Loading scenes…</p>
           ) : projects.error || scenes.error ? (
             <p role="alert">
-              {projects.error?.message ?? scenes.error?.message}
+              {serverReason((projects.error ?? scenes.error)!.message)}
             </p>
           ) : scenes.data?.length ? (
             <div className="grid md:grid-cols-3 gap-4">
@@ -647,7 +647,7 @@ export default function Studio() {
       .catch((e: Error) =>
         setRailRows((rows) => [
           ...rows,
-          { time: new Date().toISOString(), message: `Undo failed: ${e.message}`, failed: true },
+          { time: new Date().toISOString(), message: `Undo failed: ${serverReason(e.message)}`, failed: true },
         ]),
       );
   undoRail.current = undo;
@@ -1087,6 +1087,7 @@ export default function Studio() {
           if (!next) setRailTake(null);
         }}
         initialTakeId={railTake ?? linkedTake}
+        onShowObject={(objectId) => { setTakesOpen(false); setRailTake(null); setFieldPanel(null); setIsolated(null); setExplode(0); setSelected([objectId]); setMobilePanel("Viewport"); }}
       />
       <ShareSheet
         open={shareOpen}
