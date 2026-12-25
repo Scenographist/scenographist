@@ -45,6 +45,7 @@ import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { deterministicBreakdown, THREE_ROOM_BRIEF } from "@shared/deterministic-breakdown";
 import { createFreeBreakdown, FreeDraftError, freeBreakdownRequestSchema, type FreeBreakdownRequest } from "@/lib/free-breakdown";
 import { CreationPanel, InterruptedCreation, type CreationStart, type DestinationState } from "./creation-panel";
+import { MAX_SCENE_SIZE, MIN_SCENE_SIZE } from "@shared/brief-policy";
 import { MIN_BRIEF_WORDS, briefReady, checkBrief, countWords, missingItems, type BriefCheck } from "./brief-check";
 /** A sample brief for "Use sample": illustrative text only, not a saved scene. */
 export const SAMPLE_BRIEF =
@@ -247,6 +248,27 @@ function BreakdownFlow({
       depth: 18,
       height: 12,
     });
+  // The sizes as typed: null while a field does not hold a length in bounds.
+  // Every route that uses them reads this, so a value still being typed (no
+  // blur yet) is neither ignored nor replaced by the last valid one (#836).
+  const [typed, setTyped] = useState<Partial<Record<"width" | "depth" | "height", number | null>>>({});
+  const sized = { ...dimensions, ...typed };
+  const invalidSizes = fixed ? (["width", "depth", "height"] as const).filter((axis) => sized[axis] === null) : [];
+  const sizeRefusal = invalidSizes.length
+    ? `Correct the scene ${invalidSizes.join(", ")} first: each must be from ${formatLength(MIN_SCENE_SIZE, units)} to ${formatLength(MAX_SCENE_SIZE, units)}.` : "";
+  const fixedSize = sized as { width: number; depth: number; height: number };
+  const dimensionFields = (
+    <div className="grid grid-cols-3 gap-3">
+      {(["width", "depth", "height"] as const).map((axis) => (
+        <label key={axis}>
+          {axis} ({units === "imperial" ? "ft & in" : "m"})
+          <LengthInput aria-label={`Scene ${axis}`} min={MIN_SCENE_SIZE} max={MAX_SCENE_SIZE} value={dimensions[axis]}
+            onDraft={(v) => setTyped((now) => ({ ...now, [axis]: v }))}
+            onCommit={(v) => { setDimensions((now) => ({ ...now, [axis]: v })); setTyped((now) => ({ ...now, [axis]: v })); }} />
+        </label>
+      ))}
+    </div>
+  );
   const [step, setStep] = useState(initial.startBreakdown ? 1 : 0),
     [breakdown, setBreakdown] = useState<Breakdown | null>(null),
     [busy, setBusy] = useState(false),
@@ -382,6 +404,7 @@ function BreakdownFlow({
       return;
     }
     setPrecheck(null);
+    if (sizeRefusal) { setError(sizeRefusal); setStep(0); return; }
     if (!assistanceAvailable) {setError(assistanceReason);setStep(0);return;}
     if (!priceReady) {
       setError("Breakdown price unavailable. Retry the price before starting.");
@@ -409,7 +432,7 @@ function BreakdownFlow({
         brief,
         discipline,
         referenceKeys: references,
-        ...(fixed ? { fixedDimensions: dimensions } : {}),
+        ...(fixed ? { fixedDimensions: fixedSize } : {}),
       });
       const b = (await res.json()) as Breakdown;
       setBreakdown(b);
@@ -429,7 +452,7 @@ function BreakdownFlow({
     } finally {
       setBusy(false);
     }
-  }, [projectId, ensureProject, brief, discipline, references, fixed, dimensions, priceReady, isCurrent, remember, assistanceAvailable, assistanceReason]);
+  }, [projectId, ensureProject, brief, discipline, references, fixed, fixedSize.width, fixedSize.depth, fixedSize.height, sizeRefusal, priceReady, isCurrent, remember, assistanceAvailable, assistanceReason]);
   const retry = useCallback(async () => {
     if (!latest.current || !priceReady || !assistanceAvailable) return;
     setBusy(true);
@@ -458,10 +481,11 @@ function BreakdownFlow({
       let request = freeRequest;
       if (!request) {
         if (!projectId) throw new Error("Choose a project for the draft");
+        if (sizeRefusal) throw new Error(sizeRefusal);
         if (method === "deterministic") deterministicBreakdown(brief); // Refuse missing scale before a project write.
         const id = await ensureProject();
         const input = { projectId: id, requestId: crypto.randomUUID(), brief: brief.trim() ? brief : "Manual scene elements", discipline,
-          ...(fixed ? {fixedDimensions: dimensions} : {}) };
+          ...(fixed ? {fixedDimensions: fixedSize} : {}) };
         request = method === "deterministic" ? { method, input } : {method, input:{...input,rows:[{
           element:"New element",type:"set",quantity:1,size:{width:1,depth:1,height:1},material:"",sourcePhrase:null,
         }]}};
@@ -505,6 +529,7 @@ function BreakdownFlow({
         if (active && b.status !== "confirmed") {
           // Reopening a pending brief run restores its step (#6, #353),
           // even from the creation view: it is never charged twice.
+          setTyped({}); // the fields open again with the accepted sizes
           setMode("brief");
           setBreakdown(b);
           setBrief(b.brief);
@@ -587,6 +612,7 @@ function BreakdownFlow({
       setError(destinationId === NEW_PROJECT ? "Enter a project name" : "Choose a project for the scene");
       return;
     }
+    if (!pendingCreation && sizeRefusal) { setError(sizeRefusal); return; }
     sending.current = true;
     setBusy(true);
     setError("");
@@ -601,7 +627,7 @@ function BreakdownFlow({
           : { kind: "existing", id: destinationId },
         title: title || "Untitled scene",
         discipline,
-        bounds: fixed ? dimensions : venue.success ? venue.data : { width: 24, depth: 18, height: 12 },
+        bounds: fixed ? fixedSize : venue.success ? venue.data : { width: 24, depth: 18, height: 12 },
         ...(start !== "blank" ? { sample: start } : {}),
       });
       // Persist before dispatch. Closing the sheet or losing its acknowledgement
@@ -772,18 +798,11 @@ function BreakdownFlow({
         unitsLabel={units === "imperial" ? "feet and inches" : "metres"}
         sizeFields={<>
           <label className="flex gap-2 items-center min-h-11 sm:min-h-0">
-            <input type="checkbox" checked={fixed} onChange={(e) => setFixed(e.target.checked)} />
+            <input type="checkbox" checked={fixed} onChange={(e) => { setFixed(e.target.checked); setTyped({}); }} />
             Set scene size
           </label>
           {fixed && (
-            <div className="grid grid-cols-3 gap-3">
-              {(["width", "depth", "height"] as const).map((axis) => (
-                <label key={axis}>
-                  {axis} ({units === "imperial" ? "ft & in" : "m"})
-                  <LengthInput aria-label={`Scene ${axis}`} min={0.1} value={dimensions[axis]} onCommit={v => setDimensions({ ...dimensions, [axis]: v })} />
-                </label>
-              ))}
-            </div>
+            dimensionFields
           )}
           {!fixed && <p className="text-muted-foreground text-xs">Size · {formatLength(24, units)} × {formatLength(18, units)} × {formatLength(12, units)}, or the project venue when it has one.</p>}
         </>}
@@ -791,7 +810,7 @@ function BreakdownFlow({
         error={error}
         onCreate={() => void empty(creationStart)}
         onCancel={onClose}
-        onWriteBrief={() => { setError(""); setMode("brief"); }}
+        onWriteBrief={() => { setError(""); setTyped({}); setMode("brief"); }}
       />
     );
   }
@@ -970,19 +989,12 @@ function BreakdownFlow({
             <input
               type="checkbox"
               checked={fixed}
-              onChange={(e) => setFixed(e.target.checked)}
+              onChange={(e) => { setFixed(e.target.checked); setTyped({}); }}
             />
             Fixed dimensions
           </label>
           {fixed && (
-            <div className="grid grid-cols-3 gap-3">
-              {(["width", "depth", "height"] as const).map((axis) => (
-                <label key={axis}>
-                  {axis} ({units === 'imperial' ? 'ft & in' : 'm'})
-                  <LengthInput aria-label={`Scene ${axis}`} min={0.1} value={dimensions[axis]} onCommit={v => setDimensions({ ...dimensions, [axis]:v })} />
-                </label>
-              ))}
-            </div>
+            dimensionFields
           )}
           <details className="border p-3">
             <summary>Advanced · whole-scene parameters</summary>
@@ -1005,7 +1017,8 @@ function BreakdownFlow({
             <CostLine state={priceQuery.isError ? "unavailable" : "estimating"} unavailableReason="price could not be read" />
           )}
           <Button
-            disabled={busy || uploading || !brief.trim() || !priceReady || !assistanceAvailable}
+            disabled={busy || uploading || !briefReady(brief) || invalidSizes.length > 0 || !priceReady || !assistanceAvailable}
+            aria-describedby={briefHelpId}
             onClick={() => void start()}
           >
             Start breakdown
@@ -1330,14 +1343,14 @@ function BreakdownFlow({
           </div>
         </>
       )}
-      <footer className="border-t pt-4 flex flex-col sm:flex-row gap-3 sm:justify-between sm:items-center">
+      <div className="border-t pt-4 flex flex-col sm:flex-row gap-3 sm:justify-between sm:items-center">
         <span className="text-muted-foreground">
           No model call for an empty scene
         </span>
-        <Button variant="outline" disabled={busy} onClick={() => void empty()}>
+        <Button variant="outline" disabled={busy || (!pendingCreation && invalidSizes.length > 0)} onClick={() => void empty()}>
           Create empty scene
         </Button>
-      </footer>
+      </div>
     </div>
   );
 }

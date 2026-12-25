@@ -48,6 +48,8 @@ test('streams a labelled 32MB synthetic scan, serves ranges and refuses full-det
   const ranged=await api.get(`/api/assets/${key}`,{headers:{Range:'bytes=0-319'}});expect(ranged.status()).toBe(206);expect(ranged.headers()['content-range']).toBe(`bytes 0-319/${bytes.length}`);expect(await ranged.body()).toEqual(source);
   let assetRequests=0;page.on('request',r=>{if(r.url().includes(encodeURI(key)))assetRequests++;});
   await page.setViewportSize({width:390,height:844});await page.goto(`/studio/${scene.id}`);
+  // Scans are drawn only in 3D, which a phone shows on request (#156).
+  await page.getByRole('group',{name:'Scene view'}).getByRole('button',{name:'3D'}).click();
   await expect(page.getByLabel('Viewport legend')).toContainText('not loaded on this layout · 1,000,000 points (budget 150,000)');
   expect(assetRequests).toBe(0);
   await info.attach('large-scan-transport',{body:JSON.stringify({synthetic:true,bytes:bytes.length,points:1000000,uploadRegistrationRangeMs:performance.now()-started,phoneEmulationAssetRequests:assetRequests,physicalPhoneBenchmark:false}),contentType:'application/json'});

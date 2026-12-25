@@ -23,6 +23,8 @@ const ledger = z.object({
   assignments: z.array(z.object({
     studio: fieldId, author: fieldId, assignment: fieldId, industry: z.enum(['game', 'film', 'stage', 'architecture']),
     order: z.enum(['usual-first', 'scenographist-first']), assignedAt: instant,
+    /** The matched brief done in the usual tools; the other one is done in Scenographist. */
+    usualBrief: z.enum(['X', 'Y']).optional(),
     usual: task, scenographist: task, purchase: z.enum(['none', 'pending', 'settled', 'refunded']),
     firstProject: fieldId.nullable(),
     secondProject: z.object({ id: fieldId, createdAt: instant }).strict().nullable(),
@@ -51,6 +53,9 @@ export function summarizeRevisionPilot(input: unknown, asOf: Date) {
     if (assigned > now || (second !== null && (second < assigned || second > now || !row.firstProject || row.firstProject === row.secondProject?.id)))
       throw new Error('Invalid follow-up observation');
   }
+  // Someone who withdrew their data must not count towards the decision.
+  if (data.kind === 'participant' && rows.some(row => row.usual.state === 'withdrawn' && row.scenographist.state === 'withdrawn'
+    && (row.purchase !== 'none' || row.firstProject || row.secondProject))) throw new Error('A withdrawn studio cannot keep a purchase or project');
   const projectIds = rows.flatMap(row => [row.firstProject, row.secondProject?.id].filter((id): id is string => Boolean(id)));
   if (new Set(projectIds).size !== projectIds.length) throw new Error('Duplicate project cannot count toward follow-up');
   const compared = rows.filter(row => accepted(row.usual) && accepted(row.scenographist));
@@ -61,7 +66,11 @@ export function summarizeRevisionPilot(input: unknown, asOf: Date) {
   const purchased = rows.filter(row => row.purchase === 'settled');
   const repeated = rows.filter(row => row.secondProject && Date.parse(row.secondProject.createdAt) - Date.parse(row.assignedAt) <= windowMs);
   const openWindows = rows.filter(row => !repeated.includes(row) && now - Date.parse(row.assignedAt) < windowMs);
-  const completeAllocation = rows.length === 12 && rows.filter(row => row.order === 'usual-first').length === 6;
+  // Three studios per industry, and three for each order and brief together.
+  const threeEach = (keys: string[], groups: number) => keys.length === 12 && new Set(keys).size === groups
+    && Array.from(new Set(keys)).every(key => keys.filter(other => other === key).length === 3);
+  const completeAllocation = rows.every(row => row.usualBrief) && threeEach(rows.map(row => row.industry), 4)
+    && threeEach(rows.map(row => `${row.order} ${row.usualBrief}`), 4);
   return {
     kind: data.kind, currency: data.currency, assigned: rows.length,
     completePairs: rows.filter(row => row.usual.state === 'complete' && row.scenographist.state === 'complete').length,

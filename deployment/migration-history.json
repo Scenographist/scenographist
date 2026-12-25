@@ -140,9 +140,13 @@
     {
       "name": "0035_review_comment_playback.sql",
       "sha256": "fc8430f1d3a6fac05adcecd49093a06473e300a871fa36ead2aa2ba4a94cd9fa"
-      },
-      {
-      "name": "0036_project_media_versions.sql",
+    },
+    {
+      "name": "0037_password_resets.sql",
+      "sha256": "2246a545948ac4608944f22b1dee4b438743b51b93b03b3ef5531da1498634c6"
+    },
+    {
+      "name": "0038_project_media_versions.sql",
       "sha256": "c831dfcdf932b5a4f0ae4f65edd240a778fd0ff84fe086871bd280e9158d5baf"
     }
   ],
