@@ -142,12 +142,23 @@ it("keeps what is typed while a save is pending, and still counts it as unsaved"
   expect(content().brief).toBe("First and second");
 });
 
-it("asks when only the saved dimensions differ from what is typed here", async () => {
-  server({ ...saved, references: [], fields: {} });
+it("resumes without asking when this device kept only the brief and references of the same draft", async () => {
+  server(saved);
   open();
-  act(() => edit({ brief: saved.brief }));
+  act(() => edit({ brief: saved.brief, references: saved.references.map(({ ref }) => ref) }));
+  await press("Resume saved draft");
+  expect(screen.getByText("Saved draft reloaded.")).toBeTruthy();
+  expect(screen.getByLabelText("Audience")).toHaveProperty("value", "Families");
+});
+
+it.each<[string, () => void]>([
+  ["another brief", () => edit({ brief: "Kept here only" })],
+  ["references in another order", () => edit({ brief: saved.brief, references: saved.references.map(({ ref }) => ref).reverse() })],
+  ["another audience", () => fireEvent.change(screen.getByLabelText("Audience"), { target: { value: "Schools" } })],
+])("asks on a fresh form that holds %s", async (_name, change) => {
+  server(saved);
+  open();
+  act(change);
   await press("Resume saved draft");
   expect(screen.getByText(WHICH)).toBeTruthy();
-  await press("Use saved version");
-  expect(screen.getByText("Saved draft reloaded.")).toBeTruthy();
 });

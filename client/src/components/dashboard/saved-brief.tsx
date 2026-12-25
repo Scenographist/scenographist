@@ -18,17 +18,29 @@ const fieldsList = [
 const referenceId = (ref: DraftReference) => ref.kind === "asset" ? `asset:${ref.key}` : `file:${ref.fileId}`;
 const emptyContent: DraftContent = { brief: "", discipline: "stage", fields: {}, references: [] };
 
-function contentKey(content: DraftContent) {
+/** Every part of a draft, one comparable value each. */
+function parts(content: DraftContent) {
   const fields = normalizeFields(content.fields);
   const dims = content.fixedDimensions;
-  return JSON.stringify([
+  return [
     content.brief, content.discipline ?? "stage", content.references.map(referenceId),
     dims ? [dims.width, dims.depth, dims.height] : null, fields.units, ...fieldsList.map(([key]) => fields[key]),
-  ]);
+  ].map(part => JSON.stringify(part ?? null));
 }
+const contentKey = (content: DraftContent) => parts(content).join();
 
-const savedContentKey = (draft: BriefDraft) =>
-  contentKey({ ...draft, references: draft.references.map(({ ref }) => ref) });
+const savedContent = (draft: BriefDraft): DraftContent => ({ ...draft, references: draft.references.map(({ ref }) => ref) });
+const savedContentKey = (draft: BriefDraft) => contentKey(savedContent(draft));
+
+/**
+ * Whether each part is as in the draft or was never filled in. The brief and
+ * references kept on this device come back without the other parts, so on a
+ * form that has not been on a saved version yet, an empty part is not a change.
+ */
+function addsNothing(content: DraftContent, draft: BriefDraft) {
+  const saved = parts(savedContent(draft)), empty = parts(emptyContent);
+  return parts(content).every((part, i) => part === saved[i] || part === empty[i]);
+}
 
 export function SavedBrief({ projectId, content, onResume, disabled, active }: {
   projectId: string;
@@ -91,7 +103,8 @@ export function SavedBrief({ projectId, content, onResume, disabled, active }: {
       }
       const current = contentKey(latest.current.content);
       // Parent fields and upload receipts can change while the GET is in flight.
-      if (!attempt.current && !latest.current.disabled && (current === applied.current || current === savedContentKey(draft))) restore(draft);
+      if (!attempt.current && !latest.current.disabled && (current === applied.current || current === savedContentKey(draft)
+        || (applied.current === contentKey(emptyContent) && addsNothing(latest.current.content, draft)))) restore(draft);
       else setResume(draft);
     } catch {
       if (mounted.current) setError("Could not load the draft. Your current brief is kept.");
