@@ -20,7 +20,7 @@ function refreshAfterChange() {
 }
 
 /** A refused action, with the server's reason and correlation id. */
-function ActionFailed({ error, testId }: { error: unknown; testId: string }) {
+export function ActionFailed({ error, testId }: { error: unknown; testId: string }) {
   const known = error instanceof AdminActionError ? error : null;
   return (
     <div role="alert" className="text-xs text-destructive" data-testid={testId}>
