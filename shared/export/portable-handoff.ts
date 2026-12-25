@@ -110,6 +110,8 @@ function gltfDeps(path: string, bytes: Uint8Array): Dependency[] {
 function usdaDeps(path: string, bytes: Uint8Array): Dependency[] {
   const source = text(bytes);
   if (!source.startsWith("#usda 1.0")) bad(path, "unsupported USD encoding");
+  // Value clips name numbered files by a text template, not an asset path, so what it needs cannot be listed here.
+  if (/\bstring\s+["']?templateAssetPath["']?\s*=/.test(source)) bad(path, "value clip template cannot be checked here");
   const tokens = /#[^\r\n]*|"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|@([^@\r\n]+)@|[@'"]/g;
   const found: Dependency[] = [];
   let token: RegExpExecArray | null;

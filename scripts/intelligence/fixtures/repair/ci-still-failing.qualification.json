@@ -1,0 +1,110 @@
+{
+  "schema": "sceno.intelligence.repair-qualification/v1",
+  "status": "rejected",
+  "reason": "still-failing",
+  "record": {
+    "schema": "sceno.intelligence.repair/v1",
+    "repository": "Scenographist/scenographist",
+    "testedSha": "406cebae0f55fc43e950d052a7173b50284f02d8",
+    "run": {
+      "id": "51296712091",
+      "attempt": 1,
+      "job": "validate"
+    },
+    "id": "r_7341dfb763d03930a01d99d08cdd442d",
+    "status": "rejected",
+    "failure": {
+      "fingerprint": "f_1206093bf16a6d994219d398bec00171",
+      "beforeSha": "1653962af710aaaa9ddb351be04b6aa103b085e1",
+      "assertions": [
+        "a_c80975fb85d8ff6aaa5d27d648ada700"
+      ],
+      "evidence": [
+        "19efa6442c266128e8037c489a5fbcab96b0317945f2f79193647f055ec088f4"
+      ]
+    },
+    "fix": {
+      "commits": [
+        "b455d9bdde2e781daef517dca5390599de878e0d",
+        "f29792798827ea5fab5b86c29d9554cf5342a8c3",
+        "719da4f6129c949058b2156c46e829907b9e0409",
+        "b1a6ca79a85645e0a28d450b0991d34311cf12be",
+        "9ad6178d6a36539a679afa1bf8039cd08aa173eb",
+        "9ee2e8b8a247b95377a5827169f8461602000dc0",
+        "a70a20dad903f087aef5e0f10f37f60a6cda8921",
+        "7806376f40b298bbb140287e021cebed2dcb9db2",
+        "b948c28b471fef461d707803ef2ed49e50c7c581",
+        "61e74c72ebc374f6365c47af1a86494f03d7e595",
+        "425a25ae7b81552cc6c968ed8884c7275339228d",
+        "0edf2016b43c4dc4080a426a703909f9ac00678b",
+        "89cbb03fc7e2666f211067b51ee670fd1f335192",
+        "cfb9fc7e17d2ff63c1e3bbd03c4fdde592326d84",
+        "2a4ce18cebd248cecf0a8e1a7041454a49eec974",
+        "39daba23aee4643f1d86fd854681681cee752f98",
+        "b491dc71e117dcb538159c09ec5d38547d4767e6",
+        "c60d86d18b3ec135d8a5ec44440b6c6569088f24",
+        "422e3382437ddb1c1475f9e9d8decc72a0ca7db1",
+        "7364fff977fa3ad6a7255aa314dc55f8a5779515",
+        "069ed6bf0b6363b5335b6704b57cb8dcc2a61053",
+        "f7293e7f4e607a4171a01834080907bb4c926acb",
+        "cde82a5d2d2b3daaf9db15e210b196af16d10c34",
+        "7d13b30ceb523895b059d4775de8bd0602f19697",
+        "5c45edaf7a5192dbf68e4ded69b552463451d26b",
+        "406cebae0f55fc43e950d052a7173b50284f02d8"
+      ],
+      "patchSha256": "91b62ce8fa014ac041e88eea780c34194f84e0f4ab6a2199a23ae0f2d2faf04b"
+    },
+    "verification": {
+      "passed": [],
+      "failed": [
+        "a_23dfcb73d54c59774cc24d9ce2aa59f1",
+        "a_2688dc07e67b59d77d955aef63bc1920",
+        "a_a97c3281439c3abb56808a19323baf96",
+        "a_b521e50a0edd976f371e9416d69e6620",
+        "a_c80975fb85d8ff6aaa5d27d648ada700",
+        "a_cba2cc7d440c4d153fa65c912dca340e"
+      ],
+      "evidence": [
+        "0cd7dde19eb20b54764b30d8bceb3c418688ab10985776abab345fb25584c983"
+      ]
+    },
+    "recordedAt": "2026-12-23T23:30:00Z"
+  },
+  "fingerprint": "f_1206093bf16a6d994219d398bec00171",
+  "beforeSha": "1653962af710aaaa9ddb351be04b6aa103b085e1",
+  "afterSha": "406cebae0f55fc43e950d052a7173b50284f02d8",
+  "patchSha256": "91b62ce8fa014ac041e88eea780c34194f84e0f4ab6a2199a23ae0f2d2faf04b",
+  "reproduction": {
+    "repository": "Scenographist/scenographist",
+    "testedSha": "1653962af710aaaa9ddb351be04b6aa103b085e1",
+    "workflow": {
+      "path": ".github/workflows/ci.yml",
+      "runId": "51029118712",
+      "runAttempt": 1,
+      "job": "validate"
+    },
+    "artifact": {
+      "name": "intelligence-tests"
+    },
+    "manifestDigest": "2992395f9159a34c35530ffe334c0d043d4b6509b7c0583a264424f782a38387",
+    "member": "test-events-worker.json",
+    "memberDigest": "99888e56cd440e2e88bae420e0d9aee5e58bb7c6e48ef14c6c0f71b46ac657f1"
+  },
+  "regression": {
+    "repository": "Scenographist/scenographist",
+    "testedSha": "406cebae0f55fc43e950d052a7173b50284f02d8",
+    "workflow": {
+      "path": ".github/workflows/ci.yml",
+      "runId": "51296712091",
+      "runAttempt": 1,
+      "job": "validate"
+    },
+    "artifact": {
+      "name": "intelligence-tests"
+    },
+    "manifestDigest": "e9ab9aa992ecf64f6c0ddb31d2292ac6e735d72b8399c108b8add13be4891def",
+    "member": "test-events-worker.json",
+    "memberDigest": "daa2c22a3ef6c70eeca2ac54b8cfbdaf34c9151bd2edc73405ba2e3958891d90"
+  },
+  "digest": "bf3214da41f5bf7455a6770074a777257678877e091119c41d564556641f1a59"
+}

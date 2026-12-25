@@ -57,6 +57,8 @@ it.each<[string, Uint8Array]>([
   ["dependency depth or cycle", usdz([["scene.usda", layer("subLayers = [@./look.usda@]")], ["look.usda", layer("subLayers = [@./scene.usda@]")]])],
   ["binary USD layer cannot be checked here", usdz([["scene.usdc", "PXR-USDC"]])],
   ["the first USDZ member is not a USD layer", usdz([["a.png", png], ["scene.usda", layer("asset a = @./a.png@")]])],
+  // OpenUSD 26.11 wrote this line and reports ./clip.###.usda as unresolved.
+  ["ar/scene.usdz[scene.usda]: value clip template cannot be checked here", usdz([["scene.usda", `${layer()}def "R" (\n    clips = {\n        dictionary default = {\n            string templateAssetPath = "./clip.###.usda"\n        }\n    }\n)\n{\n}\n`]])],
   ["unsupported dependency format", usdz([["scene.usda", layer("asset a = @./b.usdz@")], ["b.usdz", original]])],
   ["compressed USDZ member", usdz([["scene.usda", layer()]], { method: 8 })],
   ["not aligned to 64 bytes", usdz([["scene.usda", layer()]], { align: 1 })],
