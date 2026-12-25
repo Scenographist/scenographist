@@ -4,11 +4,19 @@
   "allocations": [
     {
       "number": 38,
-      "name": "0038_project_media_versions.sql",
-      "pr": 791,
-      "summary": "Adds project_media_versions: one row per scanned upload version.",
-      "workerFirst": "Uploads fail once scanning is on, and the hourly quarantine sweep fails.",
-      "workerRollback": "Safe. The older Worker does not read the table."
+      "name": "0038_fleet_control.sql",
+      "pr": 960,
+      "summary": "Fleet fixture: approved bundles, device classes, limits.",
+      "workerFirst": "Fleet fixture routes fail. Nothing else reads it.",
+      "workerRollback": "Safe. Fails to apply if two fixture jobs of one tenant share a request id."
+    },
+    {
+      "number": 39,
+      "name": "0039_fleet_receipts.sql",
+      "pr": 960,
+      "summary": "Fleet fixture: node receipts and clean-up events.",
+      "workerFirst": "Fleet fixture routes fail. Nothing else reads it.",
+      "workerRollback": "Safe. The older Worker does not read it."
     },
     {
       "number": 40,
@@ -28,19 +36,19 @@
     },
     {
       "number": 42,
-      "name": "0042_fleet_control.sql",
-      "pr": 960,
-      "summary": "Fleet fixture: approved bundles, device classes, limits. On its branch this is still 0038_fleet_control.sql.",
-      "workerFirst": "Fleet fixture routes fail. Nothing else reads it.",
-      "workerRollback": "Safe. Fails to apply if two fixture jobs of one tenant share a request id."
+      "name": "0042_project_media_versions.sql",
+      "pr": 791,
+      "summary": "Adds project_media_versions: one row per scanned upload version.",
+      "workerFirst": "Uploads fail once scanning is on, and the hourly quarantine sweep fails.",
+      "workerRollback": "Safe. The older Worker does not read the table."
     },
     {
       "number": 43,
-      "name": "0043_fleet_receipts.sql",
-      "pr": 960,
-      "summary": "Fleet fixture: node receipts and clean-up events. On its branch this is still 0039_fleet_receipts.sql.",
+      "name": "0043_fleet_keys_and_shares.sql",
+      "pr": 1065,
+      "summary": "Fleet fixture: release signatures, revoked keys and node sharing. Needs the tables of 0038.",
       "workerFirst": "Fleet fixture routes fail. Nothing else reads it.",
-      "workerRollback": "Safe. The older Worker does not read it."
+      "workerRollback": "Safe for the schema. The older Worker does not read the new tables."
     }
   ]
 }

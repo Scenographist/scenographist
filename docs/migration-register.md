@@ -29,12 +29,13 @@ A migration on `main` is never renamed or edited: a database may already have it
 
 | Number | Pull request | Worker deployed before it is applied | Going back to the earlier Worker |
 | --- | --- | --- | --- |
-| 0038 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
+| 0038, 0039 | #960, fleet fixture | Fleet fixture routes fail | Safe |
 | 0040 | #943, reservation time | No credit can be reserved | Safe |
 | 0041 | #965, recently deleted | Project and scene lists fail | **Deleted projects and scenes show again.** Restore or purge them first |
-| 0042, 0043 | #960, fleet fixture | Fleet fixture routes fail | Safe |
+| 0042 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
+| 0043 | #1065, fleet keys and shares | Fleet fixture routes fail | Safe for the schema; the earlier Worker does not read the new tables |
 
-#960 still has its files as 0038 and 0039, and must rename them. 0039 stays unused.
+#977 carries the same two files as #960. The next free number is 0044.
 
 ## Applying and undoing
 
