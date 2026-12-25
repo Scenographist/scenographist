@@ -93,6 +93,12 @@ test("an altered report is refused, even with the summary or digest left as it w
   }
 });
 
+test("a report of another commit is refused when the commit is named", () => {
+  const doc = buildRouteExecution(usual(), [A, B], SHA);
+  assert.deepEqual(validateRouteExecution(doc, SHA), []);
+  for (const other of ["b".repeat(40), SHA.slice(0, 7), ""]) assert.deepEqual(validateRouteExecution(doc, other), ["another commit"]);
+});
+
 test("the recorder credits the handler that ran, in a real app", async () => {
   const seen: string[] = [], stop = recordRoutes((route, reached) => seen.push(`${reached} ${route}`));
   try {
