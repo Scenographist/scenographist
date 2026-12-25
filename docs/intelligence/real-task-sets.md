@@ -14,7 +14,7 @@ SCENO-INT-EPIC-11 (#631). How to prepare the tasks that L2 and L3 are measured w
 | Reviewer | Reads each passing patch and accepts or refuses it | Be the runner or the task's author |
 | Owner | Approves the set, budgets and model before the first run | Take any other part |
 
-The check compares names. It can't tell whether two names are one person.
+A grader may also be the reviewer of a task that someone else wrote. The check compares names, without regard to case. It can't tell whether two names are one person.
 
 **An agent that worked on this code must not write a sealed task.** That includes the sessions that wrote this document, so it proposes no tasks. Public tasks, such as the 36 qualification cases in #1013, are for development and never count.
 
@@ -28,7 +28,7 @@ The check compares names. It can't tell whether two names are one person.
 
 | Set | Class | Tasks |
 | --- | --- | --- |
-| L2 | routine | 50, from section 10 of the specification |
+| L2 | routine | 50 real tasks, from section 10 of the specification. That all of them are routine is [proposed](programme-register.md#decisions-for-the-owner), and this check already assumes it |
 | L3 | routine, feature, ci, numerical, cross-file | Not decided. 100 of each is [proposed](programme-register.md#decisions-for-the-owner) |
 
 ## Steps
@@ -64,6 +64,8 @@ The numbers go into a receipt for [the levels](qualification-levels.md). Someone
 ## What it doesn't do
 
 - It doesn't open the verification receipts. The reviewer must check that each digest belongs to a passing receipt for that task and start commit.
+- **It keeps nothing between calls.** A runner could try twice and hand in the better results. The reviewer of the receipt must ask for every results file and the runner's logs.
+- One task written twice with other random lines has two digests, and isn't noticed.
 - It believes the times it is given.
 - It doesn't decide the number of tasks or the pass mark.
 - The nine supervised gates of L2 aren't recorded, because the owner still has to name them.

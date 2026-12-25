@@ -15,7 +15,7 @@ import { pathToFileURL } from 'node:url';
 import { recordDigest } from './schemas.mjs';
 
 export const SCHEMAS = { set: 'sceno.intelligence.task-set/v1', approval: 'sceno.intelligence.task-set-approval/v1', results: 'sceno.intelligence.task-set-results/v1' };
-/** The rows of qualification-levels.json that a class of task counts for. */
+/** The rows of qualification-levels.json that a class of task counts for. That all L2 tasks are routine is a proposal, not the specification: see the open question on L2-routine. */
 export const CLASSES = { L2: ['routine'], L3: ['routine', 'feature', 'ci', 'numerical', 'cross-file'] };
 const HEX64 = /^[0-9a-f]{64}$/;
 const SHA = /^[0-9a-f]{40}$/;
@@ -28,23 +28,28 @@ export class TaskSetError extends Error {
 const need = (ok, code, detail) => { if (!ok) throw new TaskSetError(code, detail); };
 const closed = (value, keys) => Boolean(value) && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 const match = (pattern, value) => typeof value === 'string' && pattern.test(value);
-const time = (value) => match(TIME, value) && !Number.isNaN(Date.parse(value));
+/** Date.parse() turns 30 February into 2 March. */
+const time = (value) => match(TIME, value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 19) === value.slice(0, 19);
+/** Names that differ only in case are one person. */
+const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+const among = (list, name) => list.some((item) => same(item, name));
+const distinct = (list) => new Set(list.map((item) => item.toLowerCase())).size === list.length;
 
 /** Checks the set and returns its digest. */
 export function checkSet(set) {
   need(closed(set, ['schema', 'level', 'sealedAt', 'runner', 'graders', 'tasks']) && set.schema === SCHEMAS.set, 'invalid-set', 'fields');
   need(Object.hasOwn(CLASSES, set.level) && time(set.sealedAt) && match(NAME, set.runner), 'invalid-set', 'level, time or runner');
-  need(Array.isArray(set.graders) && set.graders.length && set.graders.every((name) => match(NAME, name)) && new Set(set.graders).size === set.graders.length, 'invalid-set', 'graders');
-  need(!set.graders.includes(set.runner), 'not-independent', 'the runner is a grader');
+  need(Array.isArray(set.graders) && set.graders.length && set.graders.every((name) => match(NAME, name)) && distinct(set.graders), 'invalid-set', 'graders');
+  need(!among(set.graders, set.runner), 'not-independent', 'the runner is a grader');
   need(Array.isArray(set.tasks) && set.tasks.length > 0 && set.tasks.length <= 1000, 'invalid-set', 'tasks');
   for (const task of set.tasks) {
     need(closed(task, ['id', 'class', 'startSha', 'task', 'oracle', 'author']) && match(NAME, task.id), 'invalid-set', `task ${task?.id}`);
     need(CLASSES[set.level].includes(task.class), 'invalid-set', `${task.id}: class`);
     need(match(SHA, task.startSha) && match(HEX64, task.task) && match(HEX64, task.oracle) && match(NAME, task.author), 'invalid-set', `${task.id}: digests or author`);
-    need(task.author !== set.runner, 'not-independent', `${task.id}: the runner wrote it`);
-    need(set.graders.some((name) => name !== task.author), 'not-independent', `${task.id}: nobody but its author can grade it`);
+    need(!same(task.author, set.runner), 'not-independent', `${task.id}: the runner wrote it`);
+    need(set.graders.some((name) => !same(name, task.author)), 'not-independent', `${task.id}: nobody but its author can grade it`);
   }
-  for (const key of ['id', 'task']) need(new Set(set.tasks.map((task) => task[key])).size === set.tasks.length, 'duplicate-task', key);
+  for (const key of ['id', 'task', 'oracle']) need(distinct(set.tasks.map((task) => task[key])), 'duplicate-task', key);
   return recordDigest(set);
 }
 
@@ -57,7 +62,7 @@ export function tally(set, approval, results, { isApproved = () => false } = {})
   const digest = checkSet(set);
   need(closed(approval, ['schema', 'set', 'approvedBy', 'approvedAt']) && approval.schema === SCHEMAS.approval && match(NAME, approval.approvedBy) && time(approval.approvedAt), 'invalid-approval');
   need(approval.set === digest, 'set-changed', 'the owner approved another set');
-  need(![set.runner, ...set.graders, ...set.tasks.map((task) => task.author)].includes(approval.approvedBy), 'not-independent', 'the approver takes part');
+  need(!among([set.runner, ...set.graders, ...set.tasks.map((task) => task.author)], approval.approvedBy), 'not-independent', 'the approver takes part');
   need(Date.parse(set.sealedAt) <= Date.parse(approval.approvedAt), 'time-order', 'approved before it was sealed');
   need(isApproved(recordDigest(approval)) === true, 'not-approved');
   need(closed(results, ['schema', 'set', 'tasks']) && results.schema === SCHEMAS.results && results.set === digest && Array.isArray(results.tasks), 'invalid-results', 'fields, or another set');
@@ -76,12 +81,12 @@ export function tally(set, approval, results, { isApproved = () => false } = {})
     if (r.outcome === 'not-started') { need([r.startedAt, r.grader, r.receipt, r.reviewer].every((v) => v === null), 'invalid-results', `${task.id}: not started`); continue; }
     need(time(r.startedAt), 'invalid-results', `${task.id}: start`);
     need(Date.parse(r.startedAt) >= Date.parse(approval.approvedAt), 'time-order', `${task.id} started before the set was approved`);
-    need(set.graders.includes(r.grader) && r.grader !== task.author, 'not-independent', `${task.id}: grader`);
+    need(set.graders.includes(r.grader) && !same(r.grader, task.author), 'not-independent', `${task.id}: grader`);
     need(match(HEX64, r.receipt) && !receipts.has(r.receipt), 'invalid-results', `${task.id}: its own verification receipt`);
     receipts.add(r.receipt);
     if (r.outcome !== 'passed') continue;
-    // The patch is accepted by a person who neither ran nor wrote the task. One that somebody edited is not the agent's.
-    need(match(NAME, r.reviewer) && r.reviewer !== set.runner && r.reviewer !== task.author, 'not-independent', `${task.id}: reviewer`);
+    // The patch is accepted by a person who neither ran nor wrote the task, nor approved the set. One that somebody edited is not the agent's.
+    need(match(NAME, r.reviewer) && !among([set.runner, task.author, approval.approvedBy], r.reviewer), 'not-independent', `${task.id}: reviewer`);
     if (!r.edited) cell.passed++;
   }
   return { set: digest, level: set.level, classes: out };

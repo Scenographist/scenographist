@@ -27,6 +27,8 @@ test('every task of the set counts, whatever happened to it', () => {
     r.tasks[1] = { id: 't1', outcome: 'not-started', startedAt: null, grader: null, receipt: null, reviewer: null, edited: false };
     r.tasks[2] = { ...r.tasks[2], outcome: 'unusable', reviewer: null };
   });
+  assert.equal(code(() => run((d) => { d.results.tasks[0].outcome = 'not-started'; })), 'invalid-results');
+  assert.equal(code(() => run((d) => { d.results.tasks[0].edited = 'no'; })), 'invalid-results');
   assert.deepEqual(mixed.classes, { routine: { passed: 0, of: 2 }, ci: { passed: 0, of: 1 }, numerical: { passed: 1, of: 1 } });
 });
 
@@ -43,6 +45,7 @@ test('a task cannot be dropped, added, swapped or counted twice after the approv
 test('nothing starts before the owner approved the set', () => {
   assert.equal(code(() => run(undefined, {})), 'not-approved');
   assert.equal(code(() => run((d) => { d.results.tasks[3].startedAt = '2027-01-04T09:59:59Z'; })), 'time-order');
+  assert.equal(code(() => run((d) => { Object.assign(d.results.tasks[3], { outcome: 'failed', startedAt: '2027-01-04T09:59:59Z' }); })), 'time-order', 'also for one that failed');
   assert.equal(code(() => run((d) => { d.approval.approvedAt = '2027-01-04T08:00:00Z'; })), 'time-order');
 });
 
@@ -50,15 +53,21 @@ test('author, runner, grader, reviewer and approver are kept apart', () => {
   const changed = (edit) => { const copy = structuredClone(set); edit(copy); return code(() => checkSet(copy)); };
   assert.equal(changed((s) => { s.tasks[0].author = 'runner-a'; }), 'not-independent');
   assert.equal(changed((s) => { s.graders = ['runner-a']; }), 'not-independent');
+  assert.equal(changed((s) => { s.graders = ['Runner-A']; }), 'not-independent');
+  assert.equal(changed((s) => { s.tasks[0].author = 'Runner-A'; }), 'not-independent');
+  assert.equal(changed((s) => { s.graders = ['Author-A']; }), 'not-independent');
+  assert.equal(changed((s) => { s.graders = ['grader-a', 'Grader-A']; }), 'invalid-set');
   assert.equal(changed((s) => { s.graders = ['author-a']; }), 'not-independent');
-  for (const [field, name] of [['grader', 'author-a'], ['grader', 'stranger'], ['reviewer', 'runner-a'], ['reviewer', 'author-a'], ['reviewer', null]])
+  for (const [field, name] of [['grader', 'author-a'], ['grader', 'stranger'], ['reviewer', 'runner-a'], ['reviewer', 'author-a'], ['reviewer', 'owner'], ['reviewer', 'Runner-A'], ['reviewer', null]])
     assert.equal(code(() => run((d) => { d.results.tasks[0][field] = name; })), 'not-independent', `${field} ${name}`);
   // A grader may write a task, as long as another one grades it.
   const shared = structuredClone(set);
   shared.tasks[0].author = 'grader-a';
   const graded = (name) => code(() => tally(shared, approve(shared), { ...results(shared), tasks: results(shared).tasks.map((r, i) => (i ? r : { ...r, grader: name })) }, { isApproved }));
   assert.deepEqual([graded('grader-b'), graded('grader-a')], ['accepted', 'not-independent']);
-  for (const name of ['author-a', 'runner-a', 'grader-b']) assert.equal(code(() => run((d) => { d.approval.approvedBy = name; })), 'not-independent', name);
+  shared.tasks[0].author = 'Grader-A';
+  assert.equal(graded('grader-a'), 'not-independent');
+  for (const name of ['author-a', 'runner-a', 'grader-b', 'Grader-B']) assert.equal(code(() => run((d) => { d.approval.approvedBy = name; })), 'not-independent', name);
 });
 
 test('the set cannot carry a task or an answer, and says what is wrong with it', () => {
@@ -66,7 +75,9 @@ test('the set cannot carry a task or an answer, and says what is wrong with it',
   assert.equal(changed(() => {}), 'accepted');
   for (const edit of [(s) => { s.tasks[0].prompt = 'fix it'; }, (s) => { s.tasks[0].oracle = 'the answer'; }, (s) => { s.answers = []; }, (s) => { s.level = 'L4'; }, (s) => { s.level = 'L2'; }, (s) => { s.tasks = []; }, (s) => { s.sealedAt = 'soon'; }])
     assert.equal(changed(edit), 'invalid-set');
-  assert.equal(changed((s) => { s.tasks[1].task = s.tasks[0].task; }), 'duplicate-task');
+  for (const key of ['id', 'task', 'oracle']) assert.equal(changed((s) => { s.tasks[1][key] = s.tasks[0][key]; }), 'duplicate-task', key);
+  assert.equal(changed((s) => { s.tasks[1].id = 'T0'; }), 'duplicate-task');
+  assert.equal(changed((s) => { s.sealedAt = '2027-02-30T00:00:00Z'; }), 'invalid-set');
 });
 
 test('each class is a row of the levels', () => {
