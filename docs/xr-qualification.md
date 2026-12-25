@@ -17,7 +17,7 @@ The check asks the browser about support for `immersive-vr`. The browser fixture
 
 ## Outstanding qualification
 
-The immersive VR and AR entry adapters remain isolated from the review route. A normal review route still needs to mount the frozen stereo renderer, and AR still needs binding to the real review scene and site placement flow. Physical headset and phone runs, field survey, physical drift and world-camera registration remain open in #384 and #385.
+The immersive VR and AR entry adapters remain isolated from the review route. A normal review route still needs to mount the frozen stereo renderer, and AR still needs binding to the real review scene and site placement flow. Physical headset and phone runs, field survey, physical drift and world-camera registration remain open in #384 and #385. Use the [headset and AR operator packet](devices/xr-operator-packet.md) once those views are mounted.
 
 ## Save an AR calibration observation
 
