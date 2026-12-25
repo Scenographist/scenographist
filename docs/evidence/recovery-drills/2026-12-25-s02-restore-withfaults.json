@@ -1,0 +1,251 @@
+{
+  "drill": "restore from D1 export plus R2 manifest into a separate environment",
+  "environment": "local wrangler dev (disposable state directories), synthetic data",
+  "commit": "0acab40ba690b025743e84a0dc04b70bad8b084e",
+  "started": "2026-12-25T18:44:49.388Z",
+  "finished": "2026-12-25T18:46:51.521Z",
+  "status": "incomplete",
+  "exit": 1,
+  "passed": false,
+  "knownSceneReopened": true,
+  "recoverySeconds": 42.3,
+  "stores": [
+    {
+      "store": "d1",
+      "lastConsistentRevision": 6,
+      "revisionBasis": "revision of the known scene in the restored database, set once it reopens",
+      "recoverySeconds": 2.3
+    },
+    {
+      "store": "scene-assets",
+      "objects": 3,
+      "restored": 2,
+      "affected": 1,
+      "lastConsistentRevision": null,
+      "revisionBasis": "revision of a scene in the exported D1 whose referenced assets all came back",
+      "recoverySeconds": 10.8
+    },
+    {
+      "store": "generation-outputs",
+      "objects": 0,
+      "restored": 0,
+      "affected": 0,
+      "lastConsistentRevision": null,
+      "revisionBasis": "none: a job's outputs carry no scene revision",
+      "recoverySeconds": null
+    },
+    {
+      "store": "export-files",
+      "objects": 5,
+      "restored": 4,
+      "affected": 1,
+      "lastConsistentRevision": null,
+      "revisionBasis": "scene revision frozen in the snapshot of a package whose files all came back",
+      "recoverySeconds": 26.3
+    },
+    {
+      "store": "archived-takes",
+      "objects": 3,
+      "restored": 2,
+      "affected": 1,
+      "lastConsistentRevision": null,
+      "revisionBasis": "scene revision a take was frozen at, for a take whose stored objects all came back",
+      "recoverySeconds": 35.6
+    },
+    {
+      "store": "project-uploads",
+      "objects": 1,
+      "restored": 0,
+      "affected": 1,
+      "lastConsistentRevision": null,
+      "revisionBasis": "none: uploads carry no scene revision; each key is the SHA-256 of its bytes",
+      "recoverySeconds": 39.2
+    }
+  ],
+  "storesReopened": true,
+  "oldPackageUnchangedAfterEdit": true,
+  "lostStore": null,
+  "failedMigration": null,
+  "affected": [
+    {
+      "owner": "scene sha256:9a93a52fc5bf object sha256:aa90c6cf49b9",
+      "store": "scene-assets",
+      "object": "sha256:a6b9bfbe06bb",
+      "reason": "missing in source"
+    },
+    {
+      "owner": "export sha256:68d6b963a5a7 file sha256:40b39e7e61fd",
+      "store": "export-files",
+      "object": "sha256:8d619a047a54",
+      "reason": "missing in source"
+    },
+    {
+      "owner": "take sha256:151253d3b907 publication file sha256:5da34e352480",
+      "store": "archived-takes",
+      "object": "sha256:a12c58837ee6",
+      "reason": "missing in source"
+    },
+    {
+      "owner": "project sha256:b9761b489c19 upload sha256:55f9b1436438",
+      "store": "project-uploads",
+      "object": "sha256:9b689046ae63",
+      "reason": "bytes differ"
+    }
+  ],
+  "unreferencedObjects": {
+    "source": 4,
+    "restored": 0,
+    "byStore": {
+      "export-files": 1,
+      "generation-outputs": 1,
+      "project-uploads": 1,
+      "archived-takes": 1
+    }
+  },
+  "steps": [
+    {
+      "step": "Prepare source",
+      "command": "wrangler d1 migrations apply scenographist --local --persist-to <source>",
+      "result": "migrations applied",
+      "ok": true
+    },
+    {
+      "step": "Seed stores",
+      "command": "POST /api/projects/:id/files, /api/scenes/:id/takes, /api/scenes/:id/exports (engine, takeId), /api/takes/:id/publication; POST /api/assets and PATCH /api/takes/:id (thumbnail)",
+      "result": "project sha256:b9761b489c19: 1 upload; take sha256:151253d3b907 with a thumbnail; package sha256:68d6b963a5a7 with 4 file(s); publication with 1 file(s)",
+      "ok": true
+    },
+    {
+      "step": "Seed source",
+      "command": "POST /api/auth/register, /api/projects, /api/projects/:id/scenes, /api/assets, /api/scenes/:id/ops",
+      "result": "scene sha256:9a93a52fc5bf at revision 4; asset sha256:1a24a5693447 (70 bytes)",
+      "ok": true
+    },
+    {
+      "step": "Seed store faults",
+      "command": "wrangler r2 object put <orphan> in exports/, publications/ and projects/<unknown>/files/; r2 object delete <one export file>, <one published file>; r2 object put <other bytes> over one upload",
+      "result": "3 orphans; export file sha256:8d619a047a54 and published file sha256:a12c58837ee6 deleted; upload sha256:9b689046ae63 overwritten",
+      "ok": true
+    },
+    {
+      "step": "Seed faults",
+      "command": "wrangler r2 object delete <lost asset>; wrangler r2 object put <orphan under models/>; PUT /api/worlds/scans/upload (1024 declared, 512 sent, dropped)",
+      "result": "object sha256:aa90c6cf49b9 references a deleted blob sha256:a6b9bfbe06bb; orphan sha256:2dbb3a58d90e has no row; interrupted upload: connection closed (ECONNRESET), 0 scan object(s) stored",
+      "ok": true
+    },
+    {
+      "step": "Export D1",
+      "command": "wrangler d1 export scenographist --local --output d1-export.sql (source config folder)",
+      "result": "56521 bytes",
+      "ok": true
+    },
+    {
+      "step": "Inventory stores",
+      "command": "restoreInventory(D1 rows, source bucket listing)",
+      "result": "scene-assets 3, generation-outputs 0, export-files 5, archived-takes 3, project-uploads 1; every seeded upload, export file and published file is listed: yes",
+      "ok": true
+    },
+    {
+      "step": "Manifest identity",
+      "command": "backup manifest: source, export, one entry per key with every owner",
+      "result": "3 scene asset key(s) for 4 referencing objects, 12 key(s) in all; shared asset sha256:f2194296737b listed once with 2 owners; source sha256:3e018c1745e3, export 8f5167bad16d",
+      "ok": true
+    },
+    {
+      "step": "Orphans by store",
+      "command": "objects under exports/, publications/ and projects/<unknown>/files/ that no row or project owns",
+      "result": "unreferenced: export-files 1, generation-outputs 1, project-uploads 1, archived-takes 1; none of the 4 seeded orphans is in the manifest: yes",
+      "ok": true
+    },
+    {
+      "step": "Write R2 manifest",
+      "command": "wrangler d1 execute scenographist --json (referenced keys); wrangler r2 object get scenographist-assets/<key> --local --persist-to <source>",
+      "result": "12 referenced object(s), 3 missing in source; 4 unreferenced object(s) not in the manifest",
+      "ok": false
+    },
+    {
+      "step": "Preflight",
+      "command": "restorePreflight(source, target, backup manifest, export, target state)",
+      "result": "warning objects_missing_in_source",
+      "ok": true
+    },
+    {
+      "step": "Restore D1",
+      "command": "wrangler d1 execute scenographist --local --persist-to <restored> --file d1-export.sql",
+      "result": "imported into an empty state directory",
+      "ok": true
+    },
+    {
+      "step": "Restore R2",
+      "command": "wrangler r2 object put scenographist-assets/<key> --local --persist-to <restored> (per manifest entry, store by store)",
+      "result": "9 object(s) copied",
+      "ok": true
+    },
+    {
+      "step": "Store scene-assets",
+      "command": "manifest entries of this store, restored and read back",
+      "result": "2 of 3 object(s) restored with matching SHA-256; last consistent revision none; verified 10.8 s after the first write",
+      "ok": false
+    },
+    {
+      "step": "Store generation-outputs",
+      "command": "manifest entries of this store, restored and read back",
+      "result": "0 of 0 object(s) restored with matching SHA-256; last consistent revision none; verified - s after the first write",
+      "ok": true
+    },
+    {
+      "step": "Store export-files",
+      "command": "manifest entries of this store, restored and read back",
+      "result": "4 of 5 object(s) restored with matching SHA-256; last consistent revision none; verified 26.3 s after the first write",
+      "ok": false
+    },
+    {
+      "step": "Store archived-takes",
+      "command": "manifest entries of this store, restored and read back",
+      "result": "2 of 3 object(s) restored with matching SHA-256; last consistent revision none; verified 35.6 s after the first write",
+      "ok": false
+    },
+    {
+      "step": "Store project-uploads",
+      "command": "manifest entries of this store, restored and read back",
+      "result": "0 of 1 object(s) restored with matching SHA-256; last consistent revision none; verified 39.2 s after the first write",
+      "ok": false
+    },
+    {
+      "step": "Fault classification",
+      "command": "affected owners against the seeded damage",
+      "result": "archived-takes missing in source; export-files missing in source; project-uploads bytes differ; scene-assets missing in source; exactly the 4 seeded faults: yes",
+      "ok": true
+    },
+    {
+      "step": "Verify restored objects",
+      "command": "wrangler r2 object get scenographist-assets/<key> --local --persist-to <restored> (every manifest entry)",
+      "result": "scene sha256:9a93a52fc5bf object sha256:aa90c6cf49b9 missing in source; export sha256:68d6b963a5a7 file sha256:40b39e7e61fd missing in source; take sha256:151253d3b907 publication file sha256:5da34e352480 missing in source; project sha256:b9761b489c19 upload sha256:55f9b1436438 bytes differ",
+      "ok": false
+    },
+    {
+      "step": "Reopen stores in restored environment",
+      "command": "GET /api/projects/:id/files/:id; GET /api/exports/:id/files/<path>; GET /api/takes/:id/publication and its files",
+      "result": "uploads 0 match, 1 affected; export files 3 match, 1 affected; published files 1 match, 1 affected; publication digest matches; unexpected: 0",
+      "ok": true
+    },
+    {
+      "step": "Old package after a scene edit",
+      "command": "POST /api/scenes/:id/ops (add an object); GET /api/exports/:id/files/<path> and the published files again",
+      "result": "scene revision 6 -> 7; 3 export file(s) and 1 published file(s) still have the SHA-256 the source served",
+      "ok": true
+    },
+    {
+      "step": "Reopen in restored environment",
+      "command": "POST /api/auth/login; GET /api/scenes/:id; GET /api/assets/<key>",
+      "result": "scene sha256:9a93a52fc5bf: revision matches, title matches, object asset matches, asset bytes match (HTTP 200), shared asset on both objects matches",
+      "ok": true
+    },
+    {
+      "step": "Repeat refused",
+      "command": "restorePreflight on the same, now restored target",
+      "result": "repeated_run, target_not_empty",
+      "ok": true
+    }
+  ]
+}

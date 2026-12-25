@@ -71,6 +71,12 @@ storage, as after an in-place restore, and their old alarms were run.
 
 Removing any one rule from the plan made the rehearsal fail (11 of 11 tried).
 
+**Repeated on 25 December 2026** on `7ad4fe66` with the changes of `0acab40b`: 10 of 10
+tests pass and both cases reopen at 13. D1 restored / R2 restored / verified: 9 / 13 / 113
+and 11 / 16 / 112 ms. The new tests cover a restore interrupted after the database step or
+after the file step (it stays closed, and starting again from the backup reopens at 13),
+an admin grant that works again, and a record put back together with the backup.
+
 The rehearsal now reads the real record and coordinators instead of a history written by
 hand. It also deletes a chat and a task, and deletes a file and uploads it again.
 
