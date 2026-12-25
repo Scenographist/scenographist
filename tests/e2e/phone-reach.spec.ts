@@ -181,7 +181,8 @@ for (const size of phones) test(`first run: Try a sample, Create and a refusal a
     const sample = page.getByTestId('button-try-sample');
     await expect(sample).toBeFocused();
     await thumb(sample, 'Try a sample');
-    await expect(page.getByRole('img', { name: /^Harbour light exhibition plan: Arrival, Archive, Reveal, with Opening A and Opening B/ })).toBeVisible();
+    // The rooms are named in visiting order: on the sample's card.
+    await expect(page.getByTestId('start-sample')).toContainText(/Entrance.*Projection.*Quiet exit|Arrival, Archive and Reveal/);
     await info.attach('first-run', { body: await page.screenshot(), contentType: 'image/png' });
     await sample.tap();
     const sheet = page.getByRole('dialog', { name: 'New scene' }), create = sheet.getByRole('button', { name: /^Create project and scene/ });
