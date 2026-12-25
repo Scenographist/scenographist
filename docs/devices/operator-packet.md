@@ -22,6 +22,7 @@ Contents:
 13. [Desktop validation of this packet](#13-desktop-validation-of-this-packet)
 14. [Cache revalidation: local vs deployed](#14-cache-revalidation-local-vs-deployed)
 15. [Run sheet: one path per OS, and resuming a partial run](#15-run-sheet-one-path-per-os)
+16. [Draw, Voice, brief and Studio size checks](#16-draw-voice-brief-and-studio-size-checks)
 
 ## 1. What you need
 
@@ -711,3 +712,45 @@ Nothing physical is recorded yet, so every cell is missing. The cell says what c
 | Review R1–R6 (step 6's link) | R1, R3, R3a, R4 | R1–R5 (R5 over plain http) | R6 (keyboard) | second participant |
 | Hardware-keyboard traversal | n/a | n/a | section 8 | optional |
 
+## 16. Draw, Voice, brief and Studio size checks
+
+Added 23 December 2026 for #151, #156, #358, #836 and #837. That day's production report used desktop Chrome with emulated sizes, so none of it is device evidence. These rows can run on their own, without the measurements in section 6.
+
+### First, which build is on the device
+
+On the local server the build is the commit you checked out. On `https://scenographist.com`, open `/build.json` first:
+- If it shows JSON, record its build ID.
+- If it shows the app instead, the site is an old build. Stop: a result there says nothing about main.
+
+On 23 December production still served the frontend of `dcd087ef` (8 December). Its four script files are byte-identical to a local build of that commit. A result there describes that build, not main.
+
+### Rows
+
+Use the path for your device in [section 15](#15-run-sheet-one-path-per-os) as far as the probe, then open each page in the same tab. Hold the phone upright unless the row says otherwise.
+
+| Row | Page | Do this | Passes when |
+| --- | --- | --- | --- |
+| P1 | Studio, `venue` | Open 3D view upright, then turn to landscape and back. Repeat with the Scene dock open and closed | The scene is visible each time, and no field, Dress control or price sits on top of another |
+| P2 | Studio, `fieldDirect` | Upright, all sheets closed. Take the canvas height from Web Inspector or `chrome://inspect` and divide by the visible page height | At least 60% |
+| P3 | `/draw` | Draw a line along each of the four edges with one finger | Each line appears under the finger, and the page does not scroll |
+| P4 | `/draw` | Draw, turn the device, draw again, then Undo twice | The first drawing survives the turn, the second lands under the finger, and Undo removes them one at a time |
+| P5 | `/draw`, tablet with a pen | As P3 with the pen, with your palm resting on the screen | Only the pen draws |
+| P6 | `/draw` | Without drawing over it, find **Generate Image** and **Generate Vector**. Do not press them | Both are fully on screen, upright and in landscape |
+| P7 | New scene › Write a brief | Tap the brief, type three words, then twelve | The keyboard does not cover the brief or its message. The message gives the length needed and goes away at twelve words |
+
+Screen reader rows, text only, with the same rules as [section 9](#9-spoken-assistive-technology):
+
+| Row | Page | Swipe to | Name that must be heard |
+| --- | --- | --- | --- |
+| P8 | `/draw` | The tool buttons | "Select tool", "Pen tool", "Eraser tool", "Line tool", "Rectangle tool" and "Circle tool", with the chosen one spoken as pressed or selected |
+| P9 | `/draw` | Colour, width, then the actions | "Stroke colour: Black" (or the current colour), "Stroke width: … px", "Undo", "Redo", "Download drawing as PNG to this device", "Clear drawing" |
+| P10 | `/voice` | The text field and its buttons | "Scene brief", "Send", "Start voice input" |
+| P11 | `/projects`, then a project | The view buttons and every button around the brief | Each has a name that says what it does. None is only "button" |
+
+P7 and P11 need [#903](https://github.com/Scenographist/scenographist/pull/903) and [#898](https://github.com/Scenographist/scenographist/pull/898); P1 needs [#891](https://github.com/Scenographist/scenographist/pull/891). Until each merges, run its rows on that pull request and set `build.ref` to match, as [section 8](#which-build-each-check-needs) explains.
+
+### Recording
+
+Add one line per row to `limitations` in the device record, for example `P3 pass: iPhone, Safari, finger, all four edges`. A failed row needs its own issue, linked in that line. A row nobody ran is `P5 not-run: no pen`. The validator does not check these rows, so read them back before you send the record.
+
+Nothing here generates, buys or uploads anything. If a price or a confirmation appears, cancel it.

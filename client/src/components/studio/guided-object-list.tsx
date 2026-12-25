@@ -225,8 +225,8 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
       // Desktop: a compact panel over the scene's left edge, so the scene keeps
       // most of the screen (#5); phone: a short strip under the canvas.
       className={cn("flex min-h-0 flex-col text-xs", hidden && "hidden",
-        mobile ? "max-h-[calc(20vh-0.75rem)] shrink-0 gap-1 overflow-y-auto border-t bg-background px-2 py-1" : "gap-1.5 overflow-y-auto p-2 absolute left-2 top-12 z-20 max-h-[calc(100%-7.5rem)] w-60 rounded-md border bg-background/90")}>
-      <div className="flex items-center gap-2">
+        mobile ? cn("max-h-[calc(20vh-0.75rem)] shrink-0 gap-1 overflow-y-auto border-t bg-background px-2 py-1", !large && "[@media(max-height:499px)]:max-h-none [@media(max-height:499px)]:w-52 [@media(max-height:499px)]:border-l [@media(max-height:499px)]:border-t-0") : "gap-1.5 overflow-y-auto p-2 absolute left-2 top-12 z-20 max-h-[calc(100%-7.5rem)] w-60 rounded-md border bg-background/90")}>
+      <div className={cn("flex items-center gap-2", mobile && !large && "[@media(max-height:499px)]:flex-wrap")}>
         <h2 id={`${ids}-heading`} className="font-serif text-lg leading-none">Objects</h2>
         <span className="text-muted-foreground">{objects.length}{mobile ? "" : ` · ${order}`}</span>
         {mobile && !large && find}

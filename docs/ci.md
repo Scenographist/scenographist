@@ -417,8 +417,13 @@ packages already downloaded. `apt` still checks every package against Ubuntu's
 signed index. The run shows a warning when this happens. A download that fails
 twice fails the job.
 
-Browser jobs install their packages through `playwright install --with-deps` and
-do not use this script.
+Browser jobs use `scripts/ci/playwright-install.sh`. Playwright chooses its own
+packages (22 MB for Chromium) and downloads and installs them in one command,
+which must not be stopped halfway. The script therefore has it download only,
+for at most 180 seconds, drops the Azure line if that runs out, and then runs the
+usual `playwright install --with-deps`. In 160 CI runs of 22 to 24 December 2026
+the old step took 18 seconds at the median, but over 5 minutes in 7 of 556 cases.
+The slowest was cancelled after 20 minutes, and its job with it.
 
 ## Not yet shown on GitHub Actions
 

@@ -265,6 +265,8 @@ export function Viewport({
   const measureKey = useMemo(() => (measured ? JSON.stringify([scene.id, view, geometryOf(scene)]) : ""), [measured, scene.id, view, scene.objects]);
   useEffect(() => { measureStart.current = undefined; if (measureMark.current) measureMark.current.visible = false; }, [measured, measureRound]);
   const showsFailures = useModelFailureNotice(assetErrors, isolatedPreview || !onShowObject);
+  const unavailable = !!error || contextLost;
+  useEffect(() => onUnavailable?.(unavailable), [unavailable, onUnavailable]);
   // Keep the WebGL context and parsed models across selection, tool and
   // document updates. Only changing scene/view tears down this viewport.
   const sceneContent = JSON.stringify([scene.bounds, scene.settings, scene.objects]);
@@ -433,6 +435,11 @@ export function Viewport({
     const roots = new Map<string, THREE.Object3D>(),
       pickables: THREE.Object3D[] = [];
     live.current = { camera, orbit };
+    const orbitPose = () => ({
+      position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+      target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z },
+    });
+    const unregisterOrbit = plan || isolatedPreview ? undefined : viewportBridge.registerOrbit(orbitPose);
     let lastPose = 0;
     // This view's own: by its teardown the props are the next view's, and Plan's
     // camera, 1 km up, must not become the 3D one.
@@ -441,10 +448,7 @@ export function Viewport({
       const now = performance.now();
       if (!latest.current.onCamera || now - lastPose < 250) return;
       lastPose = now;
-      latest.current.onCamera({
-        position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
-        target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z },
-      });
+      latest.current.onCamera(orbitPose());
     });
     const isolatedParent = isolatedId
       ? scene.objects.find((o) => o.id === isolatedId)
@@ -1311,6 +1315,7 @@ export function Viewport({
       worldDisposers.forEach((d) => d());
       ownedPartMaterials.forEach((material) => material.dispose());
       if (!isolatedPreview) viewportBridge.registerCapture(null);
+      unregisterOrbit?.();
       if (before) camera.position.copy(before.position);
       // A lens view override is temporary; keep the orbit the user left.
       if (before || !viewportBridge.get().view) {
@@ -1321,10 +1326,7 @@ export function Viewport({
         } as typeof cameraState.current;
         // The throttled reports can miss the last orbit step; a layout switch
         // (Guided and Advanced, #5) restores the camera from this final pose.
-        lastReport?.({
-          position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
-          target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z },
-        });
+        lastReport?.(orbitPose());
       }
       if (typeof cleanupExtras === "function") cleanupExtras();
       cancelAnimationFrame(frame);
@@ -1373,8 +1375,6 @@ export function Viewport({
     three.orbit.target.set(goTo.target.x, goTo.target.y, goTo.target.z);
     three.orbit.update();
   }, [goTo?.key]);
-  const unavailable = !!error || contextLost;
-  useEffect(() => onUnavailable?.(unavailable), [unavailable, onUnavailable]);
   const zoomPercent = usePlanZoom(scene.id);
   /** Zoom the Plan about its centre; `fit` also brings the scene back to it. */
   const zoomPlan = (zoom: (current: number, camera: THREE.OrthographicCamera) => number, fit = false) => {
@@ -1495,10 +1495,11 @@ export function Viewport({
       )}
       <div className={`absolute ${minimalReadouts === true ? "bottom-[64px]" : "bottom-3"} left-3 pointer-events-none text-[11px] font-mono text-gray-300 space-y-1`}>
         {caption && !unavailable && <p data-testid="canvas-caption">{caption}</p>}
-        {!minimalReadouts && <p>{stats}</p>}
+        {/* The zoom is on the shorter line: on the longer one it wraps in a narrow pane, up into the first-step card. */}
+        {!minimalReadouts && <p>{stats}{plan && planZoom && stats ? ` · ${zoomPercent}%` : ""}</p>}
         {!minimalReadouts && <p>
           {plan
-            ? `Plan · 1 m grid, 5 m majors${planZoom ? ` · ${zoomPercent}%` : ""}`
+            ? "Plan · 1 m grid, 5 m majors"
             : `Y up · grid spacing ${formatLength(1)} · scale figure ${formatLength(1.75)}`}
         </p>}
         {plan && bar > 0 && !unavailable && (

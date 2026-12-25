@@ -34,7 +34,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: bash scripts/ci/drop-microsoft-apt.sh && npx playwright install --with-deps firefox webkit
+      - run: bash scripts/ci/playwright-install.sh firefox webkit
       # No retries and no early stop, so every failing journey is listed.
       - run: npx playwright test -c playwright.portable.config.ts --project=firefox --project=webkit
       - run: node scripts/e2e-diagnostics.mjs test-results/results.json test-results/public-summary.json

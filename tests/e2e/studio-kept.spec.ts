@@ -184,7 +184,7 @@ test('Plan zoom: buttons, readout, keys and Fit, kept through 3D, Field, Back an
   await expect(readout(page)).toHaveText(zoom);
   await workspace(page, 'Advanced').click();
   // Advanced's own Plan opens there too, and says so.
-  await expect(page.getByText(`5 m majors · ${zoom}`)).toBeVisible();
+  await expect(page.getByText(`fps · plan · ${zoom}`)).toBeVisible();
   await workspace(page, 'Guided').click();await expect(readout(page)).toHaveText(zoom);
   // Fit shows the whole 20 m × 12 m scene: the bounds touch no edge.
   await page.getByRole('button', { name: 'Fit', exact: true }).click();await expect(readout(page)).not.toHaveText(zoom);

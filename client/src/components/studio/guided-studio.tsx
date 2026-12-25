@@ -569,7 +569,8 @@ export function GuidedStudio({
       {large && <div ref={setNoticeSlot} className="shrink-0 [&>div>*]:static [&>div>*]:rounded-none [&>div>*]:border-x-0 [&>div>*]:border-t-0" />}
       {/* Not over the plan at large text: it would hide where to tap. */}
       {large && placing && object && <p ref={placingLine} role="status" className="shrink-0 border-b px-3 py-1.5 text-xs">Placing {object.name} · tap the plan where it goes</p>}
-      <div className={cn("flex", scrolls ? "shrink-0" : "min-h-0 flex-1", docked && sideways ? "flex-row" : "flex-col")}>
+      {/* #156: a phone on its side has width to spare, not height: the list or an open sheet is beside the scene. */}
+      <div className={cn("flex", scrolls ? "shrink-0" : "min-h-0 flex-1", docked && sideways ? "flex-row" : "flex-col", mobile && !docked && !large && "[@media(max-height:499px)]:flex-row")}>
       <div ref={sceneBox} className={cn("relative min-w-0 flex-1", docked && "overflow-hidden", !docked || sideways ? "min-h-0" : lost ? "min-h-[7.5rem]" : "min-h-[30%]", large && (lost || placing) && "min-h-[45%]",
         // It keeps its size, so 3D goes on: only out of sight, touch and speech.
         folded ? "invisible absolute inset-0 -z-10" : scrolls ? "h-[min(260px,45dvh)] flex-none" : large && !docked && !lost && "min-h-[40%]")} id={`${ids}-scene`} data-testid="guided-scene">

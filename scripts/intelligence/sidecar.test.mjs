@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MARKERS } from '../ci/artifact-check.mjs';
 import { parseArgs, runSidecar, summary } from './sidecar.mjs';
 import { verifyArtifact } from './manifest.mjs';
 import { validateTestEvents } from './test-events.mjs';
@@ -113,6 +114,20 @@ test('the summary and the records carry no report text: messages and stacks stay
   assert.ok(!text.includes('CANARY'));
   assert.match(text, /Generation and upload do not affect this job or any required check/);
   assert.match(text, new RegExp(`Manifest digest: \`${r.digest}\``));
+});
+
+test('a test title that names an artifact-check marker is masked, so the check does not fail the job', () => {
+  for (const title of ['refuses SYNTHETIC-SECRET-MARKER twice: SYNTHETIC-SECRET-MARKER', 'hides PRIVATE-CANARY', 'hides TOKEN-CANARY-PRIVATE', 'reads -----BEGIN PRIVATE KEY----- alone']) {
+    const dir = tmp();
+    const report = json(fx('test-events/mixed.vitest.json'));
+    report.testResults.find((f) => f.assertionResults.length).assertionResults[0].title = title;
+    writeFileSync(join(dir, 'r.json'), JSON.stringify(report));
+    const out = join(dir, 'i');
+    assert.equal(vitest(out, [`client=${join(dir, 'r.json')}`]).status, 0, title);
+    const text = readFileSync(join(out, 'test-events-client.json'), 'utf8');
+    assert.match(text, /\[REDACTED:/, title);
+    for (const { id, re } of MARKERS) assert.ok(!re.test(text), `${id}: ${title}`);
+  }
 });
 
 test('CLI: prints the digest, appends the job summary and exits with the sidecar status', () => {

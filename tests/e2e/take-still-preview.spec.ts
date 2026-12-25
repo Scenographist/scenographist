@@ -37,7 +37,7 @@ test("previews a frozen still camera at desktop and phone widths", async ({ page
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/studio/${scene.id}`);
-  await page.getByRole("button", { name: /^Collapse dock/ }).press("Enter");
+  await expect(page.getByRole("button", { name: /^Expand dock/ })).toBeVisible();
   await page.getByRole("button", { name: /^Takes/ }).press("Enter");
   const dialog = page.getByRole("dialog", { name: "Takes" });
   await dialog.getByText("Render still", { exact: true }).press("Space");
