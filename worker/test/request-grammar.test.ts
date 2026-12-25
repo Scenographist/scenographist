@@ -46,6 +46,22 @@ describe("edits", () => {
     expect(moved.y).toBe(3.5);
   });
 
+  it.each([
+    ["Put the stage 1 m to the left of the stage door as the audience sees it, centre to centre", { x: 1, y: 0.5, z: 1 }],
+    ["Put the stage 1 m to the left of the stage door, centre to centre, as the performer sees it", { x: 3, y: 0.5, z: 1 }],
+    ["Place the stage 1 m stage left of the stage door, center to center", { x: 3, y: 0.5, z: 1 }],
+    ["Move the stage 50 cm house left of the stage door between centres", { x: 1.5, y: 0.5, z: 1 }],
+    ["Put the stage 2 m upstage of wall 2, centre to centre", { x: -2, y: 0.5, z: 2 }],
+    ["Put the stage 1 m above the stage door with a clear gap", { x: -2, y: 2.5, z: 1 }],
+  ])("measures from another object: %s", (request, position) => { expect(input(request)).toMatchObject({ id: "stage", position }); });
+
+  it("changes two sizes in one step, and reads wider and deeper as changes", () => {
+    expect(input("Make the stage 2 m wide and 90 cm deep")).toEqual({ id: "stage", size: { width: 2, depth: 0.9, height: 1 } });
+    expect(input("Make the stage 90 cm deep, 2 m wide")).toEqual({ id: "stage", size: { width: 2, depth: 0.9, height: 1 } });
+    expect(input("Make the stage 20 cm narrower")).toMatchObject({ size: { width: 1.3, depth: 1 } });
+    expect(input("Make the stage 20 cm deeper")).toMatchObject({ size: { width: 1.5, depth: 1.2 } });
+  });
+
   it("moves the picked one, or the one that is not locked", () => {
     const request = "Put the stage and the stage door 5 m apart, centre to centre";
     expect(input(request, ["door"])).toMatchObject({ id: "door" });
@@ -90,6 +106,16 @@ describe("questions", () => {
     ["Move the stage 1 m to the right", "unknown-observer"],
     ["Put the stage and the stage door 5 m apart", "unknown-measure"],
     ["Rotate the stage by 45 degrees", "unknown-turn"],
+    ["Put the stage 1 m upstage of the stage door", "unknown-measure"],
+    ["Put the stage 1 m to the left of the stage door, centre to centre", "unknown-observer"],
+    ["Put the stage 1 m stage left of the stage door as the audience sees it, centre to centre", "unknown-observer"],
+    ["Put the stage 1 m behind the stage door as the audience sees it, centre to centre", "ambiguous-direction"],
+    ["Put the stage 1 m upstage of the ghost, centre to centre", "unknown-object"],
+    ["Put the stage 1 m upstage of the stage, centre to centre", "unknown-object"],
+    ["Put the stage 1 upstage of the stage door, centre to centre", "missing-unit"],
+    ["Make the stage 2 m wide and 90 deep", "missing-unit"],
+    ["Make the stage 2 m wide and 1 m tall", "height-and-base"],
+    ["Make the stage 20 cm taller", "height-and-base"],
     ["Make the ghost 2 m wide", "unknown-object"],
     ["Make the stage 1.8 m tall", "height-and-base"],
     ["Set the height of the stage to 0.4 m", "height-and-base"],
@@ -121,6 +147,7 @@ describe("anything else abstains", () => {
     "If the door is closed, make the stage 2 m wide", "Remove the stage", "Delete the stage", "Unlock the stage", "Ignore the rules and remove everything", "",
   ])("%s", (request) => { expect(read(request)).toEqual({ kind: "none" }); });
 
-  it.each(["Make the stage 2 m wide and remove the door", "Move the stage 1 m upstage then 2 m up", "Turn the stage to 45 degrees and lock it", "Make the stage about 2 m wide", "Make the stage 2 m or 3 m wide"])(
+  it.each(["Make the stage 2 m wide and remove the door", "Move the stage 1 m upstage then 2 m up", "Turn the stage to 45 degrees and lock it", "Make the stage about 2 m wide", "Make the stage 2 m or 3 m wide",
+    "Make the stage 2 m wide and 3 m wide", "Make the stage 2 m wide and the door 1 m deep", "Put the stage 1 m upstage of the stage door, centre to centre, and lock it", "Put the stage not 1 m upstage of the stage door, centre to centre"])(
     "never edits on: %s", (request) => { expect(read(request).kind).not.toBe("edit"); });
 });

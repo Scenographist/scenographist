@@ -6,12 +6,13 @@
  * exactly. Lengths go through `readLength` and world directions follow
  * `spatial-meaning`, so a request means what the same manual edit means.
  */
-import { readLength } from "../../shared/spatial-meaning";
+import { offsetPosition, readLength, type Direction, type Observer } from "../../shared/spatial-meaning";
 
 /** Why the designer has to say more. Fixed codes, so no request text is stored. */
 export const QUESTIONS = [
   "missing-unit", "ambiguous-number", "unsupported-notation", "negative-number", "unknown-object",
   "unknown-observer", "unknown-measure", "unknown-turn", "unknown-material", "height-and-base", "protected", "no-line-between",
+  "ambiguous-direction", "tilted-object", "gap-needs-straight-axis",
 ] as const;
 export type RequestQuestion = (typeof QUESTIONS)[number];
 
@@ -57,6 +58,20 @@ const namesMaterial = (text: string, objects: ListedObject[]) => {
   const words = text.toLowerCase().split(/[ -]/);
   return objects.some((o) => o.material?.toLowerCase() === text.toLowerCase()) || (materialNouns.has(words.at(-1)!) && words.every((word) => materialWords.has(word)));
 };
+
+/** "of" is part of the words, so "1 m upstage" alone is still a plain move. */
+const besideOf: Record<string, [Direction, Observer | null]> = {
+  "left of": ["left", null], "right of": ["right", null], "stage left of": ["left", "performer"], "stage right of": ["right", "performer"],
+  "house left of": ["left", "audience"], "house right of": ["right", "audience"], "upstage of": ["upstage", null], "downstage of": ["downstage", null],
+  "in front of": ["front", null], behind: ["behind", null], above: ["above", null], below: ["below", null],
+};
+/** How the distance is measured and whose side is meant, in either order at the end of the sentence. */
+const tails: [RegExp, { measure?: "centres" | "clear-gap"; observer?: Observer }][] = [
+  [/,? (?:cent(?:re|er) to cent(?:re|er)|between cent(?:re|er)s)$/i, { measure: "centres" }],
+  [/,? (?:edge to edge|(?:as |with )?a? ?clear gap)$/i, { measure: "clear-gap" }],
+  [/,? (?:as the audience sees it|from the audience(?:'s|\u2019s) (?:side|view)|as seen (?:from|by) the audience)$/i, { observer: "audience" }],
+  [/,? (?:as the performers? sees? it|from the performer(?:'s|\u2019s) (?:side|view)|as seen by the performer)$/i, { observer: "performer" }],
+];
 
 /** Every way to cut "<object> <number…>" in two, so "wall 2 1.5 m" can still name "Wall 2". */
 function cuts(text: string): [string, string][] {
@@ -114,6 +129,24 @@ export function readRequest(request: string, objects: ListedObject[], selection:
     return apply(m[2], m[3], (o, metres) =>
       verb === "widen" || verb === "narrow" ? resize(o, "width", o.size.width + sign * metres) : move(o, { y: sign * metres }));
   }
+  if ((m = /^(?:make|set) (.+?) (wide|deep|high|tall)(?:,? and |, )(.+?) (wide|deep|high|tall)(?:(?:,? and |, )(.+?) (wide|deep|high|tall))?$/i.exec(text))) {
+    const sizes = [m[2], m[4], m[6]].filter(Boolean).map((word) => sizeOf[word.toLowerCase()]), more = [m[3], m[5]].filter(Boolean);
+    // Two widths are a slip or a choice, not a size.
+    if (new Set(sizes).size !== sizes.length) return { kind: "none" };
+    return measured(m[1], (o, first) => {
+      const size = { ...o.size, [sizes[0]]: nano(first) };
+      for (const [i, written] of more.entries()) {
+        const metres = length(written);
+        if (typeof metres !== "number") return metres;
+        size[sizes[i + 1]] = nano(metres);
+      }
+      return sizes.includes("height") ? { kind: "ask", about: "height-and-base" } : { kind: "edit", call: { tool: "resize", input: { id: o.id, size } } };
+    });
+  }
+  if ((m = /^make (.+) (wider|narrower|deeper|shallower|taller|higher)$/i.exec(text))) {
+    const [dimension, sign] = ({ wider: ["width", 1], narrower: ["width", -1], deeper: ["depth", 1], shallower: ["depth", -1], taller: ["height", 1], higher: ["height", 1] } as Record<string, [Size, number]>)[m[2].toLowerCase()];
+    return measured(m[1], (o, metres) => resize(o, dimension, o.size[dimension] + sign * metres));
+  }
   if ((m = /^(?:make|set) (.+) (wide|deep|high|tall)$/i.exec(text))) {
     const dimension = sizeOf[m[2].toLowerCase()];
     return measured(m[1], (o, metres) => resize(o, dimension, metres));
@@ -126,6 +159,32 @@ export function readRequest(request: string, objects: ListedObject[], selection:
     const world = worldOf[m[2].toLowerCase()];
     return measured(m[1], (o, metres) => !world ? { kind: "ask", about: "unknown-observer" }
       : move(o, { x: (world.x ?? 0) * metres, y: (world.y ?? 0) * metres, z: (world.z ?? 0) * metres }));
+  }
+  if ((m = /^(?:put|place|set|move|position) (.+)$/i.exec(text))) {
+    let rest = m[1], measure: "centres" | "clear-gap" | null = null, side: Observer | null = null, twice = false;
+    for (let tail; (tail = tails.find(([words]) => words.test(rest)));) {
+      rest = rest.replace(tail[0], "");
+      if (tail[1].measure) { twice ||= measure !== null; measure = tail[1].measure; }
+      if (tail[1].observer) { twice ||= side !== null; side = tail[1].observer; }
+    }
+    // Names may hold these words too, so take the cut where both sides name something.
+    const ways = [...rest.matchAll(/ (?:to (?:the )?|on the |the )?((?:stage |house )?(?:left|right) of|upstage of|downstage of|in front of|behind|above|below) /gi)]
+      .map((w) => ({ before: rest.slice(0, w.index), words: w[1].toLowerCase(), after: rest.slice(w.index! + w[0].length) }))
+      .filter((w) => cuts(w.before).length);
+    const way = ways.find((w) => named(w.after).length && cuts(w.before).some(([p]) => named(p).length || pointing.has(plain(p)))) ?? ways[0];
+    if (way) {
+      const anchors = named(way.after), [direction, observer] = besideOf[way.words];
+      return measured(way.before, (o, metres) => {
+        if (!anchors.length || (anchors.length === 1 && anchors[0] === o)) return { kind: "ask", about: "unknown-object" };
+        if (anchors.length > 1) return { kind: "which", phrase: way.after.slice(0, 200), ids: anchors.slice(0, 20).map((a) => a.id) };
+        // "Stage left as the audience sees it" says two different things.
+        if (twice || (observer && side && observer !== side)) return { kind: "ask", about: "unknown-observer" };
+        const placed = offsetPosition(o, anchors[0], metres, { direction, observer: observer ?? side, measure });
+        if ("about" in placed) return { kind: "ask", about: QUESTIONS.find((q) => q === placed.about) ?? "unknown-observer" };
+        if (!measure) return { kind: "ask", about: "unknown-measure" };
+        return { kind: "edit", call: { tool: "move", input: { id: o.id, position: placed.to } } };
+      });
+    }
   }
   if ((m = /^(?:put|place|set|move) (.+?) and (.+) apart(, cent(?:re|er) to cent(?:re|er)| between cent(?:re|er)s)?$/i.exec(text))) {
     const centres = !!m[3], first = named(m[1]), options = cuts(m[2]), option = [...options].reverse().find(([p]) => named(p).length) ?? options[0];
