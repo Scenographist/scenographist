@@ -253,7 +253,8 @@ export function GuidedStudio({
   };
   const panelShown = panelOpen && !!object;
   // A phone's sheets lie over the object list, under the scene or beside it, so the scene stays whole (#137, #543).
-  const [dock, setDock] = useState<HTMLElement | null>(null);
+  const [dock, setDock] = useState<HTMLElement | null>(null), [said, setSaid] = useState<HTMLElement | null>(null);
+  const revealList = useCallback(() => { setPanelOpen(false); setPlacing(false); if (mobile) { setToolsOpen(false); setPathStep(null); } }, [mobile]);
   useEffect(() => {
     if (!panelShown) return;
     const warn = (event: BeforeUnloadEvent) => { if (unapplied.current()) { event.preventDefault(); event.returnValue = ""; } };
@@ -436,7 +437,7 @@ export function GuidedStudio({
   useShortcut({ id: "studio-guided-nudge-right", label: "Guided: move the selection right 0.1 m", key: "", run: nudgeRight, enabled: canPlace });
   useShortcut({ id: "studio-guided-nudge-back", label: "Guided: move the selection back 0.1 m", key: "", run: nudgeBack, enabled: canPlace });
   useShortcut({ id: "studio-guided-nudge-forward", label: "Guided: move the selection forward 0.1 m", key: "", run: nudgeForward, enabled: canPlace });
-  const firstSteps = first?.steps && !first.steps.hidden && !walking && <FirstStepsStrip steps={first.steps} mobile={mobile} empty={!objects.length} canUndo={history.canUndo} onHide={() => {
+  const firstSteps = first?.steps && !first.steps.hidden && !walking && <FirstStepsStrip said={said} steps={first.steps} mobile={mobile} empty={!objects.length} canUndo={history.canUndo} onHide={() => {
     first.hide(true);
     announce("First scene steps hidden. Commands can show them again.");
     requestAnimationFrame(() => focusIsFree() && (toolsButton.current ?? nextButton.current)?.focus({ preventScroll: true }));
@@ -502,6 +503,9 @@ export function GuidedStudio({
       {!mobile && firstSteps}
       {!mobile && notice}
       <p className="sr-only" role="status" aria-live="polite" data-testid="guided-announcer" key={announcement.key}>{announcement.text}</p>
+      {/* Over a sheet too: beside one the scene can be too low for what it says, and it scrolls where the screen is. */}
+      {mobile && refusedBanner && <div className={cn("absolute inset-x-0 z-40 max-h-[calc(100%-3rem)] overflow-y-auto p-3 [&>[role=alert]]:static", docked ? "top-12" : "top-24")}>{refusedBanner}</div>}
+      <div ref={setSaid} />
       <div className={cn("flex min-h-0 flex-1", docked && sideways ? "flex-row" : "flex-col")}>
       <div className={cn("relative min-w-0 flex-1", docked && "overflow-hidden", !docked || sideways ? "min-h-0" : lost ? "min-h-[7.5rem]" : "min-h-[30%]")} data-testid="guided-scene">
         <div className="absolute inset-0">
@@ -546,7 +550,7 @@ export function GuidedStudio({
         {walking && <SceneWalk scene={scene} mobile={mobile} onStop={stopWalking} onStart={startedWalking} announce={announce} stopRef={stopButton} />}
         {!mobile && <GuidedObjectList ref={list} scene={scene} objects={objects} selected={selected} edited={edited} mobile={false}
           hidden={walking || (panelOpen && !!object)} noted={noted} visitSlot={visitSlot} visitCovered={walking || (panelOpen && !!object && !(pathShown && pathStep === "visit"))}
-          onSelect={selectFromList} onOpen={openFromList} announce={announce} />}
+          onSelect={selectFromList} onOpen={openFromList} onReveal={revealList} announce={announce} />}
         {!walking && <div role="toolbar" aria-label="Scene controls" className="absolute left-2 top-2 z-20 flex flex-wrap items-center gap-1">
           {!mobile && viewSwitch}
           {!mobile && <span className="inline-flex rounded-md border bg-background/90"><SceneHistoryControls history={history} /></span>}
@@ -559,7 +563,7 @@ export function GuidedStudio({
             </Button>
           )}
         </div>}
-        {refusedBanner && <div className="absolute left-0 right-0 top-12 z-30">{refusedBanner}</div>}
+        {!mobile && refusedBanner && <div className="absolute left-0 right-0 top-12 z-30">{refusedBanner}</div>}
         {/* On a phone it lies on the scene, and gives way to the sheet and to what the viewport itself has to say. */}
         {mobile && !panelOpen && !viewportNotice && notice}
         {placing && object && (
@@ -715,10 +719,11 @@ export function GuidedStudio({
           </span>
         </div>}
       </div>
-      {mobile && <div ref={setDock} data-testid="guided-sheet" className={cn(!docked && "hidden", "overflow-y-auto overscroll-contain bg-card", sideways ? "w-1/2 shrink-0 border-l" : cn("min-h-0 border-t", pathShown && !panelShown && !toolsOpen ? "max-h-[max(36dvh,15rem)]" : "max-h-[45dvh]"))} />}
+      {/* Always there: gone in the same turn, it would take what is typed in a sheet with it. */}
+      <div ref={setDock} data-testid="guided-sheet" className={cn(!docked && "hidden", "overflow-y-auto overscroll-contain bg-card", sideways ? "w-1/2 shrink-0 border-l" : cn("min-h-0 border-t", pathShown && !panelShown && !toolsOpen ? "max-h-[max(36dvh,15rem)]" : "max-h-[45dvh]"))} />
       {mobile && <GuidedObjectList ref={list} lead={firstSteps || undefined} leadLast={sideways || tiny} hidden={walking || docked} visitSlot={visitSlot} visitCovered={walking || panelShown || toolsOpen || (pathShown && pathStep !== "visit")} scene={scene} objects={objects} selected={selected} edited={edited} mobile
         roomy={lost && !sideways} noted={noted}
-        onSelect={selectFromList} onOpen={openFromList} announce={announce} />}
+        onSelect={selectFromList} onOpen={openFromList} onReveal={revealList} announce={announce} />}
       </div>
       {mobile && !walking && (
         <nav aria-label="Guided actions" className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_minmax(0,1.2fr)] gap-1 border-t p-1 [&_button]:min-h-11 [&_button]:w-full [&_button]:min-w-11 [&_button]:whitespace-normal [&_button]:px-2">

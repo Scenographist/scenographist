@@ -36,10 +36,20 @@ function useReducedMotion() {
   return reduced;
 }
 
+/** Moves an element with what is typed in it: a move alone blurs the field, which would save half a size. */
+function moveInto(place: HTMLElement, host: HTMLElement) {
+  if (host.parentElement === place) return;
+  const at = document.activeElement, held = at instanceof HTMLElement && host.contains(at) ? at : null;
+  const hush = (event: Event) => event.stopImmediatePropagation();
+  for (const type of ["blur", "focusout"]) host.addEventListener(type, hush, true);
+  place.appendChild(host);
+  if (held && document.activeElement !== held) held.focus({ preventScroll: true });
+  for (const type of ["blur", "focusout"]) host.removeEventListener(type, hush, true);
+}
 /** Draws into one element that moves between here and the slot, so what plays inside keeps its place. */
 export function InSlot({ slot, children }: { slot: HTMLElement | null; children: ReactNode }) {
   const here = useRef<HTMLDivElement>(null), [host] = useState(() => document.createElement("div"));
-  useLayoutEffect(() => { (slot ?? here.current)?.appendChild(host); }, [slot, host]);
+  useLayoutEffect(() => { const place = slot ?? here.current; if (place) moveInto(place, host); }, [slot, host]);
   useLayoutEffect(() => () => host.remove(), [host]);
   return <><div ref={here} />{createPortal(children, host)}</>;
 }
@@ -57,6 +67,8 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   /** Desktop: the inspector takes this place while it is open. */
   hidden?: boolean;
   announce: (text: string) => void;
+  /** Close what lies over the list. */
+  onReveal?: () => void;
   /** Phone: the 3D view is lost, so the list takes most of its room (#137). */
   roomy?: boolean;
   /** Objects with a Field draft note, marked "note" (#156). */
@@ -68,7 +80,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   lead?: ReactNode;
   /** On a short screen it comes after the rows, which would have no room under it. */
   leadLast?: boolean;
-}>(function GuidedObjectList({ scene, objects: inScene, selected, edited, mobile, onSelect, onOpen, announce, hidden = false, roomy = false, noted, visitSlot = null, visitCovered, lead, leadLast = false }, ref) {
+}>(function GuidedObjectList({ scene, objects: inScene, selected, edited, mobile, onSelect, onOpen, announce, onReveal, hidden = false, roomy = false, noted, visitSlot = null, visitCovered, lead, leadLast = false }, ref) {
   useDisplayUnits();
   const ids = useId();
   const [filter, setFilter] = useState("");
@@ -111,24 +123,27 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
     if (focused && document.activeElement === document.body) rows.current.get(focused)?.focus({ preventScroll: true });
   });
   useEffect(() => {
-    if (optionsOpen && focusMeasure.current) {
+    if (optionsOpen && !hidden && focusMeasure.current) {
       focusMeasure.current = false;
       measureSelect.current?.focus();
     }
-  }, [optionsOpen]);
+  }, [optionsOpen, hidden]);
 
   const focusRow = useCallback((id?: string) => {
     const target = id ?? single?.id ?? shown[0]?.id;
     const row = target ? rows.current.get(target) : undefined;
     if (!row) return false;
     row.focus({ preventScroll: false });
-    return true;
+    // Under a sheet the list is not drawn, and takes no focus.
+    return document.activeElement === row;
   }, [single?.id, shown]);
   const measure = useCallback(() => {
     focusMeasure.current = true;
     setOptionsOpen(true);
-    if (optionsOpen) measureSelect.current?.focus();
-  }, [optionsOpen]);
+    // What lies over the list makes way; the effect above goes on from there.
+    if (hidden) onReveal?.();
+    else if (optionsOpen) { focusMeasure.current = false; measureSelect.current?.focus(); }
+  }, [optionsOpen, hidden, onReveal]);
   useImperativeHandle(ref, () => ({ focusRow, measure }), [focusRow, measure]);
 
   const choose = (index: number) => {
@@ -283,7 +298,9 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
         </p>
       )}
       {captions.length > 0 && (
-        <InSlot slot={visitSlot}><VisitPlayer key={scene.id} ref={visit} scene={scene} captions={captions} selected={selected} onSelect={(id) => onSelect(id, false)}
+        <InSlot slot={visitSlot}><VisitPlayer key={scene.id} ref={visit} scene={scene} captions={captions} selected={selected}
+          // On a phone the size panel would lie over the visit and pause it: Adjust opens it.
+          onSelect={(id) => onSelect(id, false, mobile)}
           announce={announce} onEdges={setEdges} mobile={mobile} hidden={visitCovered ?? hidden} /></InSlot>
       )}
       {leadLast && lead}

@@ -1,5 +1,6 @@
 /** The first scene's next step, with the tool it uses, in Guided (#362). */
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { useMedia } from "@/hooks/use-media";
 import { useShortcut } from "@/lib/shortcuts";
@@ -42,7 +43,9 @@ export function useFirstSteps(account: string | null | undefined, sceneId: strin
 }
 export type FirstStepsState = ReturnType<typeof useFirstSteps>;
 
-export function FirstStepsStrip({ steps, mobile, empty, canUndo, onHide }: { steps: FirstSteps; mobile: boolean; empty: boolean; canUndo: boolean; onHide: () => void }) {
+export function FirstStepsStrip({ said: place = null, steps, mobile, empty, canUndo, onHide }: {
+  /** Where what is said lives: a phone's sheet takes the strip away with the list. */
+  said?: HTMLElement | null; steps: FirstSteps; mobile: boolean; empty: boolean; canUndo: boolean; onHide: () => void }) {
   const ids = useId(), [open, setOpen] = useState(false);
   // The Back button is the phone's; from 768 px the rail has Scenes.
   const wide = useMedia("(min-width: 768px)");
@@ -64,7 +67,7 @@ export function FirstStepsStrip({ steps, mobile, empty, canUndo, onHide }: { ste
   const touch = mobile ? "min-h-11" : "h-7";
   return (
     <section aria-label="First scene steps" data-testid="first-steps" className={cn("text-xs", mobile ? "rounded-md border p-1" : "border-b bg-card px-3 py-1")}>
-      <p className="sr-only" role="status" data-testid="first-steps-said">{spoken}</p>
+      {place && createPortal(<p className="sr-only" role="status" data-testid="first-steps-said">{spoken}</p>, place)}
       <div className="flex flex-wrap items-center gap-x-2">
         <p className="min-w-0 flex-[1_1_9rem]" data-testid="first-steps-next">
           <span className="text-muted-foreground">First scene · {count} · </span>

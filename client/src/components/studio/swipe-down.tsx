@@ -20,7 +20,10 @@ export function useSwipeDown(onClose: () => void) {
   return {
     onPointerDown: (event: PointerEvent<HTMLElement>) => {
       const sheet = event.currentTarget.closest<HTMLElement>("[data-swipe-sheet]");
-      if (!sheet || event.button || (event.target as Element).closest("button,input,textarea,select,a")) return;
+      if (!sheet || event.button) return;
+      // A touch beside a control can be given to it: go by where the finger is.
+      const control = (event.target as Element).closest("button,input,textarea,select,a"), r = control?.getBoundingClientRect();
+      if (r && event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top && event.clientY <= r.bottom) return;
       from.current = { id: event.pointerId, y: event.clientY, sheet };
       event.currentTarget.setPointerCapture(event.pointerId);
     },

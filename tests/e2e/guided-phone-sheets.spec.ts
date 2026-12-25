@@ -72,3 +72,56 @@ test('on a phone the size panel, Scene tools and the revision path leave the sce
     await expect(panel.getByLabel('Length', { exact: true })).toBeFocused();
   } finally { await context.close(); }
 });
+
+test('what is typed, said and focused survives a sheet: refusal, 3D restart, turning a tablet, renaming, and a playing visit', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const context = await browser.newContext({ storageState: { cookies: [], origins: [] }, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  try {
+    await fixtureOwner(context, 'guided-phone-sheets-kept');
+    const api = context.request;
+    const project = await (await api.post('/api/projects', { data: { title: exhibitionTitle, category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
+    const scene = await (await api.post(`/api/projects/${project.id}/scenes`, { data: { title: exhibitionTitle, bounds: exhibitionBounds } })).json() as Scene;
+    const read = async () => await (await api.get(`/api/scenes/${scene.id}`)).json() as Scene;
+    expect((await api.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: seedExhibition() } })).status()).toBe(200);
+    const page = await context.newPage();
+    await page.goto(`/studio/${scene.id}?workspace=guided`);
+    const panel = page.getByRole('complementary', { name: /size and position$/ }), length = panel.getByLabel('Length', { exact: true });
+
+    // Renaming leaves the grab handle clear, and a swipe on it keeps the name.
+    await page.getByRole('option', { name: 'Arrival graphic', exact: true }).tap();
+    await panel.getByRole('button', { name: 'Rename Arrival graphic' }).tap();
+    await panel.getByLabel('Name', { exact: true }).fill('Welcome graphic');
+    const at = (await panel.boundingBox())!;
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName, [at.x + at.width / 2, at.y + 9])).not.toBe('INPUT');
+    await swipe(page, panel, 150);
+    await expect(panel).toHaveCount(0);await expect.poll(async () => (await read()).objects.find(o => o.id === 'graphic')!.name).toBe('Welcome graphic');
+
+    // A tablet turned while a size is typed: still typing, nothing saved.
+    await page.setViewportSize({ width: 900, height: 1200 });
+    await page.getByRole('option', { name: 'Welcome graphic', exact: true }).tap();
+    const revision = (await read()).revision;
+    await length.fill('3.7');
+    for (const size of [{ width: 1200, height: 900 }, { width: 900, height: 1200 }]) { await page.setViewportSize(size); await expect(page.getByTestId('guided-sheet')).toBeVisible({ visible: size.width < 1024 }); await expect(length).toBeFocused(); await expect(length).toHaveValue('3.7'); }
+    expect((await read()).revision).toBe(revision);
+
+    // A refused size on a small phone: the whole message and its buttons are in reach over the sheet.
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.route('**/api/scenes/*/ops', route => route.fulfill({ status: 422, json: { error: 'Synthetic refusal: the wall is in the way' } }));
+    await page.keyboard.press('Enter');
+    const dismiss = page.getByRole('button', { name: 'Dismiss', exact: true });
+    await dismiss.scrollIntoViewIfNeeded();await expect(dismiss).toBeInViewport({ ratio: 1 });
+    expect(await dismiss.evaluate(el => { const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !!hit && el.contains(hit); })).toBe(true);
+    await dismiss.tap();await page.unroute('**/api/scenes/*/ops');
+
+    // 3D lost and restarted from the keyboard with the sheet open: the focus has a place.
+    await page.setViewportSize({ width: 390, height: 844 });await expect(panel).toBeVisible();
+    await page.getByTestId('guided-scene').locator('canvas').evaluate((c: HTMLCanvasElement) => (c.getContext('webgl2') ?? c.getContext('webgl'))!.getExtension('WEBGL_lose_context')!.loseContext());
+    await page.getByTestId('button-restart-viewport').focus();await page.keyboard.press('Enter');
+    await expect(page.getByTestId('viewport-context-lost')).toHaveCount(0);
+    expect(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+
+    // Measure to… from Commands: the sheet makes way for the list's own control.
+    await page.keyboard.press('ControlOrMeta+k');await page.getByPlaceholder('Find a command').fill('measure from the selection');await page.keyboard.press('Enter');
+    await expect(panel).toHaveCount(0);await expect(page.getByLabel('Measure to…')).toBeFocused();
+  } finally { await context.close(); }
+});

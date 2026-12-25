@@ -37,6 +37,8 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   // What the edit did is said by the workspace, and the step beside it.
   await expect(page.getByTestId('guided-announcer')).toContainText('applied');
   await expect(page.getByTestId('first-steps-said')).toContainText('3 of 6 done. Next: Undo it.');
+  // Also under a phone's sheet, which takes the strip away: a line that is not drawn is not read out.
+  expect(await page.getByTestId('first-steps-said').evaluate((e) => e.checkVisibility())).toBe(true);
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Undo scene edit' }).click();
   await expect(next).toContainText('First scene · 4 of 6 · Leave, and open it again');

@@ -5,6 +5,7 @@
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Pencil } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { operationSchema, type SceneObject, type SceneOp } from "@shared/scene";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -78,10 +79,10 @@ export function GuidedName({ object, mobile, disabled, editing, field, onEditing
   };
   if (!editing)
     return (
-      <div className="flex items-center gap-1">
+      <div className={cn("flex items-center gap-1", mobile && "min-h-11")}>
         <h2 className="min-w-0 truncate font-serif text-xl leading-tight">{object.name}</h2>
         <Button ref={button} size="sm" variant="ghost" type="button" title="Rename" aria-label={`Rename ${object.name}`}
-          className={mobile ? "-my-2 min-h-11 min-w-11 shrink-0 px-2" : "h-6 min-h-6 w-6 shrink-0 p-0"} onClick={() => onEditing(true)}>
+          className={mobile ? "min-h-11 min-w-11 shrink-0 px-2" : "h-6 min-h-6 w-6 shrink-0 p-0"} onClick={() => onEditing(true)}>
           <Pencil className="h-3.5 w-3.5" aria-hidden />
         </Button>
       </div>
@@ -90,7 +91,7 @@ export function GuidedName({ object, mobile, disabled, editing, field, onEditing
     <>
       <h2 className="sr-only">{object.name}</h2>
       <Input ref={field} aria-label="Name" value={draft} readOnly={disabled || undefined} aria-invalid={!!error} aria-describedby={error ? id : undefined}
-        className={mobile ? "-mt-2 h-11" : "mb-1 h-7"}
+        className={mobile ? "h-11" : "mb-1 h-7"}
         onChange={(event) => { setDraft(event.target.value); setError(""); }}
         onBlur={() => commit(false)}
         onKeyDown={(event) => {
