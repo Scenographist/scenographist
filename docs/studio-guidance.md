@@ -66,6 +66,15 @@ the room that is left, and the actions at the bottom stay. Close, Esc or a swipe
 down on a sheet's top closes it, and the list is there again. A size typed and not
 left is saved by a swipe, as by Close.
 
+## When it was saved (#5, #156, #543)
+
+Guided and Field say when the scene was last saved, and Guided on a computer and
+Advanced also say "from take 3": the take it was last kept as or brought back
+from, which is not what it is after an edit. The time is the server's own, from the
+scene's edit log, in the reader's clock, with the day when it was not today. A live
+edit brings its time; on opening, the last one is read once. A scene that was never
+edited says Saved, as before. Phones have the time, and the take in the full wording.
+
 ## The first scene's steps (#362)
 
 The first scene an account creates carries its steps on in Guided: one edit, undo,

@@ -18,6 +18,7 @@ import { lengthInput } from "@shared/units";
 import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { drawToOp } from "./blockout";
+import { savedDetail } from "./saved-time";
 import { GrabHandle, useSwipeDown } from "./swipe-down";
 import { SceneHistoryControls } from "./scene-history-controls";
 import { SceneWalk } from "./scene-walk";
@@ -64,7 +65,7 @@ const pathStorage = () => { try { return window.localStorage; } catch { return u
 export const walkedScenes = new Set<string>();
 const focusIsFree = () => !document.activeElement || document.activeElement === document.body;
 
-export function GuidedSaveState({ pending, connection, refused, unsaved, compact = false, inline = false }: { pending: boolean; connection: string; refused?: string; unsaved?: string | null; compact?: boolean; inline?: boolean }) {
+export function GuidedSaveState({ pending, connection, refused, unsaved, savedAt, take, compact = false, inline = false }: { pending: boolean; connection: string; refused?: string; unsaved?: string | null; savedAt?: string; take?: number; compact?: boolean; inline?: boolean }) {
   // Status is text plus a mark, never colour alone. Compact (Field's slim
   // header, #156) shows a short word; the full wording stays its title.
   // Inline (Guided's phone header, #5) is the same short word without a box,
@@ -79,7 +80,12 @@ export function GuidedSaveState({ pending, connection, refused, unsaved, compact
   if (refused) return <StatusLabel role="status" className={className} intent="error" data-testid="guided-save-state"><span aria-hidden>✕</span>{label("Last edit not saved · rolled back", inline ? "Not saved" : "Not saved · rolled back")}</StatusLabel>;
   if (connection !== "live")
     return <StatusLabel role="status" className={className} intent="warning" data-testid="guided-save-state"><span aria-hidden>↻</span>{connection === "connecting" ? "Connecting…" : label("Reconnecting · checking for saved changes", "Reconnecting…")}</StatusLabel>;
-  return <StatusLabel role="status" className={className} data-testid="guided-save-state"><span aria-hidden>✓</span>{label("All changes saved", "Saved")}</StatusLabel>;
+  return <StatusLabel role="status" className={className} data-testid="guided-save-state"><span aria-hidden>✓</span>{(() => {
+    // A phone's line has room for the time; the rest is in its title and read out.
+    const { clock, brief, take: from } = savedDetail(savedAt, take), full = `All changes saved${clock && ` ${clock}`}${from && ` · ${from}`}`;
+    const short = <>Saved{clock && <span className="max-[359px]:hidden"> {brief}</span>}</>;
+    return inline ? <><span aria-hidden title={full}>{short}</span><span className="sr-only">{full}</span></> : compact ? <span title={full}>{short}</span> : full;
+  })()}</StatusLabel>;
 }
 
 export function WorkspaceSwitch({ value, onChange, guidedRef, advancedRef, className }: {
@@ -102,7 +108,7 @@ export function WorkspaceSwitch({ value, onChange, guidedRef, advancedRef, class
 export function GuidedStudio({
   scene, selected, tool, mobile, onSelect, setSelected, onEdit, disabled, assetUrl, history,
   connection, refusedMessage, refusedBanner, view, onViewChange, goTo, onCamera, onWorkspace, onNext,
-  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, notice, first, measured = null, onMeasured,
+  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, notice, first, measured = null, onMeasured, savedAt, take,
 }: {
   scene: Scene;
   selected: string[];
@@ -135,6 +141,9 @@ export function GuidedStudio({
   fieldDrafts?: (objectId?: string) => ReactNode;
   /** #5: what was kept on return from Advanced. */
   notice?: ReactNode;
+  /** When the scene was last saved, and the take it came from. */
+  savedAt?: string;
+  take?: number;
   /** Measured in Field, and still drawn here (#156). */
   measured?: Measured | null;
   onMeasured?: (measured: Measured | null) => void;
@@ -478,7 +487,7 @@ export function GuidedStudio({
             <h1 className="truncate font-serif text-lg leading-6" title={scene.title}>{scene.title}</h1>
             <span className="sr-only">{details}</span>
             <div className="flex h-4 min-w-0 items-center gap-1.5 text-[11px] leading-4">
-              <GuidedSaveState inline pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} />
+              <GuidedSaveState inline savedAt={savedAt} take={take} pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} />
               <p role="status" data-testid="guided-selection-bar" className={cn("relative min-w-0 truncate", panelOpen && object && "hidden")}>
                 <span aria-hidden className="text-muted-foreground">· </span>
                 {object ? (<>
@@ -497,7 +506,7 @@ export function GuidedStudio({
           <h1 className="min-w-0 truncate font-serif text-xl leading-tight">{scene.title}</h1>
           <span className="text-[11px] text-muted-foreground">{details}{written.caption && <span data-testid="canvas-caption"> · {written.caption}</span>}</span>
           <div ref={setPathNav} className="contents" />
-          <span className="ml-auto"><GuidedSaveState pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} /></span>
+          <span className="ml-auto"><GuidedSaveState savedAt={savedAt} take={take} pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} /></span>
         </header>
       )}
       {!mobile && firstSteps}

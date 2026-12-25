@@ -74,6 +74,7 @@ import {
 } from "@/components/studio/studio-states";
 import { rejectedPrimitive } from "@/components/studio/blockout";
 import { focusInspector, useStudioShortcuts } from "@/components/studio/studio-shortcuts";
+import { savedClock, useSavedAt, useSourceTake } from "@/components/studio/saved-time";
 import { FieldStudio, type FieldPanel } from "@/components/studio/field-studio";
 import { useFieldMeasurement, useFieldNotes } from "@/components/studio/field-notes";
 import { measuredLength, type Measured } from "@/components/studio/measure-model";
@@ -101,6 +102,7 @@ export default function Studio() {
     id = params?.id;
   const query = useScene(id),
     client = useQueryClient();
+  const savedAt = useSavedAt(query.data, !query.pending && !query.unsaved), sourceTake = useSourceTake(query.data);
   const mobile = useIsMobile(1024),
     [mobilePanel, setMobilePanel] = useState("Viewport");
   const [selected, setSelected] = useState<string[]>([]),
@@ -837,7 +839,7 @@ export default function Studio() {
         onComment={id => { setCommentObjectId(id); setShareOpen(true); }}
         onTakes={() => setTakesOpen(true)} onShare={openShare} onExport={openExport}
         jobs={objectJobs} disabled={query.pending} assetUrl={resolveAsset}
-        history={query} connection={query.connection} refused={query.refused?.message}
+        history={query} connection={query.connection} refused={query.refused?.message} savedAt={savedAt} take={sourceTake}
         view={guidedView} onViewChange={changeGuidedView} measurement={fieldMeasurement} onMeasurement={setFieldMeasurement}
         notes={fieldNotes} onNote={setFieldNote} goTo={goTo} onCamera={(p) => (pose.current = p)}
         inspector={<Inspector scene={scene} object={selectedObject} selection={selection} mode={mode} onSelect={setSelected} onEdit={edit} disabled={query.pending} />}
@@ -846,7 +848,7 @@ export default function Studio() {
       {guided ? <GuidedStudio
         scene={scene} selected={selected} tool={tool} mobile={mobile}
         onSelect={choose} setSelected={setSelected} onEdit={edit} disabled={query.pending} assetUrl={resolveAsset}
-        history={query} connection={query.connection} refusedMessage={query.refused?.message}
+        history={query} connection={query.connection} refusedMessage={query.refused?.message} savedAt={savedAt} take={sourceTake}
         refusedBanner={query.refused ? <RefusedEditBanner scene={scene} refused={query.refused}
           onConsole={() => { applyWorkspace("advanced", null); openConsole(); }} onDismiss={query.dismissRefused} /> : undefined}
         view={guidedView} onViewChange={changeGuidedView} goTo={goTo} onCamera={(p) => (pose.current = p)}
@@ -908,6 +910,10 @@ export default function Studio() {
           <span role="status" className="ml-auto text-xs text-muted-foreground">
             {query.unsaved ? "Not saved yet" : query.connection === "connecting" ? "Connecting…" : "Reconnecting · checking for saved changes…"}
           </span>
+        )}
+        {/* Not a status: Advanced says what is not saved, and this stays quiet. */}
+        {scene && !query.pending && !query.unsaved && !query.refused && query.connection === "live" && savedAt && (
+          <span data-testid="studio-saved" className="ml-auto hidden text-xs text-muted-foreground lg:inline">Saved {savedClock(savedAt)}{sourceTake ? ` · from take ${sourceTake}` : ""}</span>
         )}
         {query.pending && !query.unsaved && (
           <span role="status" className="ml-auto text-xs">

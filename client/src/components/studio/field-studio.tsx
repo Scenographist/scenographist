@@ -36,7 +36,7 @@ const origin: Point = { x: 0, y: 0, z: 0 };
  * view, measurement, drafts, selection, camera and dock live on the Studio
  * page, so rotating, closing a sheet or going Back keeps them.
  */
-export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSelect, onEdit, onTool, onComment, onExit, onTakes, onShare, onExport, inspector, jobs, disabled, assetUrl, history, connection, refused,
+export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSelect, onEdit, onTool, onComment, onExit, onTakes, onShare, onExport, inspector, jobs, disabled, assetUrl, history, connection, refused, savedAt, take,
   view, onViewChange, measurement, onMeasurement, notes, onNote, goTo, onCamera }: {
   scene: Scene; selected: string[]; tool: ViewportTool; panel: FieldPanel;
   onPanelChange: (panel: FieldPanel) => void;
@@ -45,6 +45,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   onExit: () => void; onTakes: () => void; onShare: () => void; onExport: () => void;
   inspector: ReactNode; jobs: GenerationJob[]; disabled: boolean; assetUrl: (key: string) => string;
   history: History; connection: string; refused?: string;
+  savedAt?: string; take?: number;
   view: FieldView; onViewChange: (view: FieldView) => void;
   measurement: Measured | null; onMeasurement: (measured: Measured | null) => void;
   notes: FieldNotes; onNote: (objectId: string, text: string) => void;
@@ -166,7 +167,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
         <header className="flex h-11 shrink-0 items-center gap-2 border-b pr-2 text-xs">
           <Button ref={exit} variant="ghost" className="h-11 shrink-0 px-3 text-xs" aria-keyshortcuts="Shift+B" onClick={onExit}><span aria-hidden>‹ </span>Back<span className="sr-only"> to Studio</span></Button>
           <h1 className="min-w-0 flex-1 truncate" title={`${scene.title} · Field`}>{scene.title} · Field</h1>
-          <span className="min-w-0 truncate"><GuidedSaveState compact pending={disabled} connection={connection} refused={refused} unsaved={history.unsaved} /></span>
+          <span className="min-w-0 truncate"><GuidedSaveState compact savedAt={savedAt} take={take} pending={disabled} connection={connection} refused={refused} unsaved={history.unsaved} /></span>
           {/* Undo and its shortcuts work with every sheet closed; the header row
               is as tall as its touch targets, so the canvas keeps its height. */}
           <SceneHistoryControls icons history={history} />
