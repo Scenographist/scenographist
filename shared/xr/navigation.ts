@@ -140,16 +140,21 @@ export const landmarkInSpace = (rig: Rig, p: Vec3) => toLocal(rig, p);
 /** Floor distance from the viewer, for the "same distances as desktop" check. */
 export const floorDistance = horizontal;
 
+/** Where a ray meets the floor, or null when it points level or up. */
+export function floorHit(world: XrWorld, origin: Vec3, dir: Vec3): { x: number; z: number } | null {
+  if (dir.y >= -1e-9) return null;
+  const t = (world.floorY - origin.y) / dir.y;
+  return t > 0 ? { x: origin.x + dir.x * t, z: origin.z + dir.z * t } : null;
+}
+
 /**
  * The review stop a controller ray points at: where the ray meets the floor,
  * the nearest stop within `radius` metres. A ray that points level or up
  * selects nothing.
  */
 export function pickStop(world: XrWorld, origin: Vec3, dir: Vec3, radius = 0.75): XrStop | null {
-  if (dir.y >= -1e-9) return null;
-  const t = (world.floorY - origin.y) / dir.y;
-  if (t <= 0) return null;
-  const hit = { x: origin.x + dir.x * t, z: origin.z + dir.z * t };
+  const hit = floorHit(world, origin, dir);
+  if (!hit) return null;
   let best: XrStop | null = null, bestD = radius;
   for (const s of world.stops) { const d = Math.hypot(s.position.x - hit.x, s.position.z - hit.z); if (d <= bestD) { best = s; bestD = d; } }
   return best;
