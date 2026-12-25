@@ -17,6 +17,7 @@ import { rateLimit, exemptFromDefaultLimit } from "./middleware/rateLimit";
 import reviewRoutes from "./routes/review";
 import exportRoutes from "./routes/exports";
 import exportReadinessRoutes from "./routes/export-readiness";
+import exportReceiptRoutes from "./routes/export-receipts";
 import tokenRoutes from "./routes/tokens";
 import mcpRoutes from "./routes/mcp";
 import oauthRoutes from "./routes/oauth";
@@ -158,6 +159,7 @@ export function createApp(
   app.route("/", reviewRoutes);
   app.route("/", exportRoutes);
   app.route("/", exportReadinessRoutes);
+  app.route("/", exportReceiptRoutes);
   app.route("/", tokenRoutes);
   app.route("/", mcpRoutes);
   app.route("/", oauthRoutes);

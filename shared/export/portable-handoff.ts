@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { canonicalJson, sha256Hex } from "./take-publication";
+import { usdzMembers } from "./usdz";
 
 const FORMAT = "scenographist.portable-handoff/1";
 const MAX_FILES = 256, MAX_DEPTH = 12, MAX_EDGES = 1024, MAX_BYTES = 128 * 1024 * 1024, MAX_TEXT = 4 * 1024 * 1024;
@@ -109,6 +110,8 @@ function gltfDeps(path: string, bytes: Uint8Array): Dependency[] {
 function usdaDeps(path: string, bytes: Uint8Array): Dependency[] {
   const source = text(bytes);
   if (!source.startsWith("#usda 1.0")) bad(path, "unsupported USD encoding");
+  // Value clips name numbered files by a text template, not an asset path, so what it needs cannot be listed here.
+  if (/\bstring\s+["']?templateAssetPath["']?\s*=/.test(source)) bad(path, "value clip template cannot be checked here");
   const tokens = /#[^\r\n]*|"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|@([^@\r\n]+)@|[@'"]/g;
   const found: Dependency[] = [];
   let token: RegExpExecArray | null;
@@ -118,6 +121,38 @@ function usdaDeps(path: string, bytes: Uint8Array): Dependency[] {
     if (found.length > MAX_FILES) bad(path, "too many USD dependency references");
   }
   return found;
+}
+
+const usdzLeaves = new Set(["png", "jpg", "jpeg", "wav", "mp3"]);
+/** Every reference inside a USDZ must land on one of its own members, and every member must be used. */
+function usdzEdges(path: string, bytes: Uint8Array) {
+  let members = new Map<string, Uint8Array>();
+  try { members = usdzMembers(bytes); } catch (error) { bad(path, (error as Error).message); }
+  const names = Array.from(members.keys()), seen = new Set<string>(), active = new Set<string>(), edges: { from: string; to: string }[] = [];
+  const inside = (name: string) => `${path}[${name}]`;
+  for (const name of names) if (pathOf(name) !== name) bad(inside(name), "unsafe dependency path");
+  const visit = (name: string, depth: number) => {
+    if (depth > MAX_DEPTH || active.has(name)) bad(inside(name), "dependency depth or cycle");
+    if (seen.has(name)) return;
+    const data = members.get(name) ?? bad(inside(name), "missing required dependency"), kind = suffix(name);
+    if (kind === "usda") {
+      if (data.length > MAX_TEXT) bad(inside(name), "dependency parser byte budget exceeded");
+      active.add(name);
+      for (const ref of usdaDeps(inside(name), data)) {
+        const to = pathOf(ref.value, name);
+        if (edges.length >= MAX_EDGES) bad(path, "dependency edge budget exceeded");
+        edges.push({ from: inside(name), to: inside(to) });
+        visit(to, depth + 1);
+      }
+      active.delete(name);
+    } else if (!usdzLeaves.has(kind)) bad(inside(name), kind === "usdc" || kind === "usd" ? "binary USD layer cannot be checked here" : "unsupported dependency format");
+    textureBudget(inside(name), data, kind);
+    seen.add(name);
+  };
+  if (!["usda", "usdc", "usd"].includes(suffix(names[0]))) bad(path, "the first USDZ member is not a USD layer");
+  visit(names[0], 0);
+  for (const name of names) if (!seen.has(name)) bad(inside(name), "unreachable USDZ member");
+  return edges;
 }
 
 const editorial = z.object({
@@ -135,8 +170,7 @@ function editorialDeps(path: string, bytes: Uint8Array): Dependency[] {
   });
 }
 
-function textureBudget(path: string, bytes: Uint8Array) {
-  const kind = suffix(path);
+function textureBudget(path: string, bytes: Uint8Array, kind = suffix(path)) {
   if (!["png", "jpg", "jpeg", "ktx2"].includes(kind)) return;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const reject = () => bad(path, "invalid texture header or decoded size budget exceeded");
@@ -213,10 +247,15 @@ export async function verifyPortableHandoff(raw: unknown, expectedDigest: string
     active.add(path);
     const kind = suffix(path);
     if (["usda", "gltf", "json"].includes(kind) && bytes.length > MAX_TEXT) bad(path, "dependency parser byte budget exceeded");
+    if (kind === "usdz") {
+      const inner = usdzEdges(path, bytes);
+      if (edges.length + inner.length > MAX_EDGES) bad(path, "dependency edge budget exceeded");
+      edges.push(...inner);
+    }
     const references = kind === "usda" ? usdaDeps(path, bytes)
       : kind === "glb" || kind === "gltf" ? gltfDeps(path, bytes)
       : kind === "json" ? editorialDeps(path, bytes)
-      : leaves.has(kind) ? [] : bad(path, "unsupported dependency format");
+      : leaves.has(kind) || kind === "usdz" ? [] : bad(path, "unsupported dependency format");
     textureBudget(path, bytes);
     let tail = 0;
     for (const ref of references) {

@@ -37,6 +37,18 @@ function intersects(a:P2,b:P2,c:P2,d:P2) {
   return Math.max(Math.min(a[0],b[0]),Math.min(c[0],d[0]))<=Math.min(Math.max(a[0],b[0]),Math.max(c[0],d[0])) &&
     Math.max(Math.min(a[1],b[1]),Math.min(c[1],d[1]))<=Math.min(Math.max(a[1],b[1]),Math.max(c[1],d[1])) && o[0]*o[1]<=0 && o[2]*o[3]<=0;
 }
+
+/** Non-adjacent edges that cross or touch, numbered from zero in sketch order. */
+export function planarCrossingEdges(points: P2[], closed: boolean): [number, number] | null {
+  const edges = closed ? points.length : points.length - 1;
+  for (let i = 0; i < edges; i++) {
+    for (let j = i + 2; j < edges; j++) {
+      if (closed && i === 0 && j === edges - 1) continue;
+      if (intersects(points[i], points[(i + 1) % points.length], points[j], points[(j + 1) % points.length])) return [i, j];
+    }
+  }
+  return null;
+}
 function within(p:P2,closed:P2[]) {
   let inside = false;
   for(let i=0;i<closed.length-1;i++) {
@@ -53,11 +65,8 @@ function normalizeLoop(points:P2[],feature:string,tol:number):P2[] {
     if(same(a,b) || Math.hypot(b[0]-a[0],b[1]-a[1])<=tol) throw new Error(`${feature}: degenerate edge`);
     const prev=points[(i+n-1)%n];
     if((a[0]-prev[0])*(b[1]-a[1])===(a[1]-prev[1])*(b[0]-a[0]) && dot([a[0]-prev[0],a[1]-prev[1]],[b[0]-a[0],b[1]-a[1]])<0) throw new Error(`${feature}: self-overlapping profile edge`);
-    for(let j=i+1;j<n;j++) {
-      if(j===i+1 || (i===0 && j===n-1)) continue;
-      if(intersects(a,b,points[j],points[j+1])) throw new Error(`${feature}: self-intersecting profile`);
-    }
   }
+  if (planarCrossingEdges(points.slice(0, -1), true)) throw new Error(`${feature}: self-intersecting profile`);
   const clean=points.slice(0,-1).map(p=>[...p] as P2);
   for(let i=clean.length-1;i>=0&&clean.length>3;i--) {
     const a=clean[(i+clean.length-1)%clean.length],b=clean[i],c=clean[(i+1)%clean.length];

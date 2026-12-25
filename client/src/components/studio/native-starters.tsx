@@ -1,11 +1,13 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import * as THREE from 'three';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import type { RefusedEdit } from '@/hooks/use-scene';
+import { duplicate, groupWith, linkedCopies, ungroup, withChildren, type Dimensions, type Placement } from '@/lib/native-edits';
 import { composeNativeWorld, NATIVE_COMPOSITION_KEY, type NativeComposition } from '@shared/native/composition';
 import { compileNativeRecipe, nativeRecipeSchema, type NativeRecipe } from '@shared/native/recipe';
 import { blockoutSettings, paletteOf, type Scene, type SceneOp } from '@shared/scene';
+import { NativeSharedEdit, type SharedEdit } from './native-shared-edit';
 
 type Instance = NativeComposition['instances'][number];
 const starterKinds = ['panel', 'frame', 'platform'] as const;
@@ -66,10 +68,23 @@ export function NativeStarters({ scene, disabled, onEdit, refused }: {
   const [selected, setSelected] = useState('');
   const [open, setOpen] = useState(false);
   const contentId = useId();
-  const items = saved?.instances.filter(instance => instance.definitionId !== null) ?? [];
+  const picker = useRef<HTMLSelectElement>(null);
+  // The preview held the focus and is about to go.
+  const endPreview = () => { picker.current?.focus(); setShared(null); };
+  const [shared, setShared] = useState<SharedEdit | null>(null);
+  const items = saved?.instances ?? [];
   const instance = items.find(item => item.id === selected) ?? items.at(-1);
   const recipe = saved?.definitions.find(definition => definition.id === instance?.definitionId);
   const structuralLock = blockoutSettings(scene).structureLocked;
+  const off = disabled || structuralLock || !!instance?.locked;
+  const name = (id: string) => {
+    const index = items.findIndex(item => item.id === id), item = items[index];
+    if (!item) return id;
+    const label = item.definitionId === null
+      ? `Group of ${items.filter(child => child.parentId === id).length}`
+      : saved?.definitions.find(definition => definition.id === item.definitionId)?.name;
+    return `${label} · ${index + 1}`;
+  };
   const atCapacity = (saved?.definitions.length ?? 0) >= 64 || (saved?.instances.length ?? 0) >= 256;
   const refusedNativeEdit = refused?.ops.some(op => op.type === 'set scene setting' && op.key === NATIVE_COMPOSITION_KEY);
 
@@ -103,61 +118,76 @@ export function NativeStarters({ scene, disabled, onEdit, refused }: {
         {starterKinds.map(kind => <Button key={kind} size="sm" variant="outline" disabled={disabled || structuralLock || atCapacity}
           className="capitalize" onClick={() => add(kind)}>Add {kind}</Button>)}
       </div>
-      {saved && instance && recipe && <>
+      {saved && instance && <>
         <label className="grid gap-1 text-sm">Native instance
-          <select className="rounded border bg-background p-2" value={instance.id} onChange={event => setSelected(event.target.value)}>
-            {items.map((item, index) => <option key={item.id} value={item.id}>{saved.definitions.find(definition => definition.id === item.definitionId)?.name} · {index + 1}</option>)}
+          <select ref={picker} className="rounded border bg-background p-2" value={instance.id} onChange={event => { setSelected(event.target.value); setShared(null); }}>
+            {items.map(item => <option key={item.id} value={item.id}>{name(item.id)}</option>)}
           </select>
         </label>
-        <NativeDimensions key={`${instance.id}:${saved.revision}`} recipe={recipe} instance={instance}
-          disabled={disabled || structuralLock || instance.locked}
-          onApply={(definition, position, rotation) => write({
-            ...saved, revision: saved.revision + 1,
-            definitions: saved.definitions.map(item => item.id === recipe.id ? definition : item),
-            instances: saved.instances.map(item => item.id === instance.id ? { ...item, position, rotation } : item),
-          })} />
-        <NativePartEditor key={`parts:${instance.id}:${saved.revision}`} recipe={recipe} instance={instance}
-          materials={paletteOf(scene)?.materials ?? []} disabled={disabled || structuralLock || instance.locked}
+        <NativeDimensions key={`${instance.id}:${saved.revision}`} recipe={recipe} instance={instance} disabled={off} previewing={!!shared}
+          onApply={(dimensions, placement) => {
+            if (recipe && dimensions && linkedCopies(saved, instance).length > 1) {
+              setShared({ instanceId: instance.id, dimensions, placement });
+              return;
+            }
+            setShared(null);
+            write({
+              ...saved, revision: saved.revision + 1,
+              definitions: saved.definitions.map(item => dimensions && item.id === recipe?.id
+                ? { ...item, ...dimensions, revision: item.revision + 1 } as NativeRecipe : item),
+              instances: saved.instances.map(item => item.id === instance.id ? { ...item, ...placement } : item),
+            });
+          }} />
+        {shared && <NativeSharedEdit scene={scene} saved={saved} edit={shared} name={name} disabled={off}
+          onCancel={endPreview} onApply={composition => { write(composition); endPreview(); }} />}
+        <NativeCopies key={`copies:${instance.id}:${saved.revision}`} saved={saved} instance={instance} name={name} disabled={off}
+          onApply={(composition, id) => { setShared(null); write(composition); setSelected(id); }} />
+        {recipe && <NativePartEditor key={`parts:${instance.id}:${saved.revision}`} recipe={recipe} instance={instance}
+          materials={paletteOf(scene)?.materials ?? []} disabled={off}
           onApply={updated => write({ ...saved, revision: saved.revision + 1,
             instances: saved.instances.map(item => item.id === updated.id ? updated : item),
-          })} />
+          })} />}
       </>}
     </DialogContent>
   </Dialog>;
 }
 
-function NativeDimensions({ recipe, instance, disabled, onApply }: {
-  recipe: NativeRecipe;
+function NativeDimensions({ recipe, instance, disabled, previewing, onApply }: {
+  /** None for a group, which only has a place. */
+  recipe: NativeRecipe | undefined;
   instance: Instance;
   disabled: boolean;
-  onApply: (recipe: NativeRecipe, position: Instance['position'], rotation: Instance['rotation']) => void;
+  /** The preview below then holds the main action. */
+  previewing: boolean;
+  /** `dimensions` holds only the sizes that changed, or is null. */
+  onApply: (dimensions: Dimensions | null, placement: Placement) => void;
 }) {
   const [error, setError] = useState('');
-  const dimensions = recipe.kind === 'frame'
+  const dimensions = !recipe ? [] : recipe.kind === 'frame'
     ? [['width', 'Width'], ['height', 'Height'], ['depth', 'Depth'], ['openingWidth', 'Opening width'], ['openingHeight', 'Opening height']] as const
     : [['width', 'Width'], ['height', 'Height'], ['depth', 'Depth']] as const;
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    const values = Object.fromEntries(dimensions.map(([key]) => [key, Number(fields.get(key))]));
-    const changed = dimensions.some(([key]) => values[key] !== recipe[key as keyof typeof recipe]);
-    const proposed = nativeRecipeSchema.safeParse({
-      ...recipe, revision: recipe.revision + Number(changed), ...values,
-    });
-    if (!proposed.success) {
+    const changed = dimensions.map(([key]) => [key, Number(fields.get(key))] as const)
+      .filter(([key, value]) => value !== recipe![key as keyof NativeRecipe]);
+    const values: Dimensions = Object.fromEntries(changed);
+    const proposed = nativeRecipeSchema.safeParse({ ...recipe, ...values });
+    if (recipe && !proposed.success) {
       setError(proposed.error.issues[0].message);
       return;
     }
     setError('');
     const position = [Number(fields.get('x')), Number(fields.get('y')), Number(fields.get('z'))] as Instance['position'];
-    onApply(proposed.data, position, [instance.rotation[0], Number(fields.get('yaw')), instance.rotation[2]]);
+    onApply(changed.length ? values : null, { position, rotation: [instance.rotation[0], Number(fields.get('yaw')), instance.rotation[2]] });
   }
   return <form className="grid gap-3" onSubmit={submit}>
     <fieldset className="grid grid-cols-2 gap-2" disabled={disabled}>
-      <legend className="mb-2 text-sm">Geometry and placement</legend>
+      <legend className="mb-2 text-sm">{recipe ? 'Geometry and placement' : 'Group placement'}</legend>
+      {instance.parentId && <p className="col-span-2 text-xs text-muted-foreground">Position and yaw are relative to its group.</p>}
       {dimensions.map(([key, label]) => <label key={key} className="grid gap-1 text-xs">{label} (m)
         <input className="w-full rounded border bg-background p-2" name={key} type="number" step="any" min="0.001" max="100" required
-          defaultValue={key in recipe ? recipe[key as keyof typeof recipe] : undefined} />
+          defaultValue={recipe?.[key as keyof NativeRecipe]} />
       </label>)}
       {['x', 'y', 'z', 'yaw'].map((key, index) => <label key={key} className="grid gap-1 text-xs">
         {index < 3 ? `Position ${key.toUpperCase()} (m)` : 'Yaw (degrees)'}
@@ -166,10 +196,55 @@ function NativeDimensions({ recipe, instance, disabled, onApply }: {
       </label>)}
     </fieldset>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    <Button type="submit" size="sm" disabled={disabled}>Apply native edit</Button>
+    <Button type="submit" size="sm" variant={previewing ? 'outline' : 'default'} disabled={disabled}>Apply native edit</Button>
   </form>;
 }
 
+/** Linked copies and simple groups. Neither moves anything that is already placed. */
+function NativeCopies({ saved, instance, name, disabled, onApply }: {
+  saved: NativeComposition;
+  instance: Instance;
+  name: (id: string) => string;
+  disabled: boolean;
+  onApply: (composition: NativeComposition, selected: string) => void;
+}) {
+  const [target, setTarget] = useState('');
+  const inside = withChildren(saved, instance.id);
+  const room = 256 - saved.instances.length;
+  const own = new Set(inside.map(item => item.id));
+  const targets = saved.instances.filter(item => !own.has(item.id) && item.id !== instance.parentId);
+  const newId = () => crypto.randomUUID();
+  const width = Math.max(1, ...inside.map(item => saved.definitions.find(definition => definition.id === item.definitionId)?.width ?? 0));
+  function copy() {
+    const made = duplicate(saved, instance.id, width + 0.5, newId);
+    onApply(made.composition, made.id);
+  }
+  function group() {
+    const made = groupWith(saved, instance.id, target, newId);
+    onApply(made.composition, made.id);
+  }
+  return <div className="grid gap-2">
+    <Button size="sm" variant="outline" disabled={disabled || inside.length > room} onClick={copy}>
+      Duplicate {instance.definitionId === null ? 'group' : 'as linked copy'}
+    </Button>
+    {inside.length > room && <p className="text-xs text-muted-foreground">A scene can hold 256 native objects.</p>}
+    <details>
+      <summary className="cursor-pointer py-2 text-sm">Grouping</summary>
+      <div className="grid gap-2">
+        <label className="grid gap-1 text-xs">Group with
+          <select className="rounded border bg-background p-2" value={target} disabled={disabled || !targets.length} onChange={event => setTarget(event.target.value)}>
+            <option value="">{targets.length ? 'Choose an object or group' : 'Nothing else to group with'}</option>
+            {targets.map(item => <option key={item.id} value={item.id}>{name(item.id)}</option>)}
+          </select>
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" disabled={disabled || !target || room < 1} onClick={group}>Group</Button>
+          {instance.parentId && <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onApply(ungroup(saved, instance.id), instance.id)}>Take out of group</Button>}
+        </div>
+      </div>
+    </details>
+  </div>;
+}
 
 function NativePartEditor({ recipe, instance, materials, disabled, onApply }: {
   recipe: NativeRecipe;

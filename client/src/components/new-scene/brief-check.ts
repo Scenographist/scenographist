@@ -1,13 +1,11 @@
+import { MIN_BRIEF_WORDS, countWords } from "@shared/brief-policy";
+
 /**
  * A local precheck run before any priced breakdown call. Only length blocks:
  * the place, element and scale checks are keyword hints and cannot recognise
  * every venue or object, so they inform the checklist without refusing a brief.
  */
-export const MIN_BRIEF_WORDS = 12;
-
-export function countWords(text: string): number {
-  return (text.trim().match(/\S+/g) ?? []).length;
-}
+export { MIN_BRIEF_WORDS, countWords };
 
 export interface BriefCheck {
   key: "length" | "setting" | "element" | "scale";

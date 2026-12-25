@@ -13,7 +13,7 @@ The [engineering evidence graph](engineering-graph.md) adds an expanded profile,
 | `commit`, `tree`, `roots[].tree` | The full commit id, its root tree, and the tree id of each indexed root (`client`, `worker`, `native`, `gpu`, `shared`, `migrations`). A missing root is `null`. |
 | `inputs` | Blob ids of `package*.json`, `tsconfig*.json`, the vite and vitest configs, `wrangler.toml` and `.github/workflows/*`. |
 | `files` | Path, blob id, size, language (`ts`, `python`, `sql`, `other`) and whether the file is a test. |
-| `symbols` | Top-level declarations: TypeScript from the AST, Python from `ast`, and SQL `CREATE TABLE`, `CREATE INDEX` and `ALTER TABLE … ADD COLUMN`. |
+| `symbols` | Module-level declarations. TypeScript from the AST, including destructured names, namespaces and `export default` expressions. Python from `ast`, including names bound under `if`, `for`, `while`, `with`, `try` and `match`. SQL tables, indexes, triggers, views, renamed tables and added columns. [Symbol coverage](symbol-coverage.md) measures how complete this is. |
 | `imports` | Local import edges. `@/`, `@shared/` and `@assets/` are resolved, and Vite `?raw` queries are stripped. `indexed: false` marks a target inside the repository but outside the six roots. |
 | `packages` | Package names each file imports. |
 | `routes` | Hono registrations in `worker/` (`get`, `post`, `put`, `patch`, `delete`, `all`, `route`, `on`) with a literal path. |

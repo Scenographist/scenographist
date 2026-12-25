@@ -135,6 +135,8 @@ It also has a ramp, a camera and a hidden member.
 
 ## Records
 
+Checks of walls, planar CAD, exchange files, units and receipts across all readers, with Unity and Unreal test steps, are in [Geometry and file-exchange checks](geometry-qualification.md) (23 December 2026).
+
 ### 2026-12-09: Blender ([`receiving/2026-12-09-blender.json`](receiving/2026-12-09-blender.json))
 
 | Tool and version | File | Geometry (1 mm) | Came across | Did not come across |
