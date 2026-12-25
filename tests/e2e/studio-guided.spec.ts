@@ -268,6 +268,24 @@ test('the camera a person moved is kept through Plan and 3D and through Guided a
   }
 });
 
+test('a new height in Guided keeps the object on its base, in one undoable step', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const scene = await orbitalOpera(context, 'guided-height');
+  await page.goto(`/studio/${scene.id}`);
+  const before = await bench(context, scene.id), base = before.position.y - before.size.height / 2;
+  await page.getByRole('listbox', { name: 'Scene objects' }).getByRole('option', { name: 'Bench 2', exact: true }).click();
+  const height = page.getByLabel('Height', { exact: true });
+  await height.fill('3');
+  await height.press('Enter');
+  await expect.poll(async () => (await bench(context, scene.id)).size.height).toBe(3);
+  const after = await bench(context, scene.id);
+  expect(after.position.y - after.size.height / 2, 'the base stays where it was').toBeCloseTo(base, 9);
+  expect([after.position.x, after.position.z]).toEqual([before.position.x, before.position.z]);
+  await expect(page.getByTestId('guided-save-state')).toHaveText(/All changes saved/);
+  await page.getByRole('button', { name: /^Undo/ }).first().click();
+  await expect.poll(async () => { const o = await bench(context, scene.id); return [o.size, o.position]; }).toEqual([before.size, before.position]);
+});
+
 test('when the 3D view drops in Guided, the edit continues from the object list', async ({ page, context }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const scene = await orbitalOpera(context, 'guided-context-loss');
