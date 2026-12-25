@@ -120,6 +120,7 @@ export function FromImage({ scene }: { scene: Scene }) {
     let stop = false;
     const preview = state.preview;
     const poll = async () => {
+      if (stop) return;
       const res = await fetch(`/api/scenes/${scene.id}/image-layouts/${jobId}`, { credentials: "include" });
       if (stop) return;
       if (!res.ok) return setState({ step: "failed", preview, message: await errorText(res) });
@@ -127,9 +128,9 @@ export function FromImage({ scene }: { scene: Scene }) {
       if (body.status === "succeeded") {
         setChecked(new Set(body.objects.filter((o) => o.state !== "refused").map((o) => o.sourceId)));
         setState({ step: "done", preview, jobId, objects: body.objects });
-      } else if (body.status === "failed")
-        setState({ step: "failed", preview, message: body.error ?? "The layout job failed." });
-      else setTimeout(poll, 2000);
+      } else if (body.status === "queued" || body.status === "running") setTimeout(poll, 2000);
+      // Any other status is final. The queue page can stop this job too (#159).
+      else setState({ step: "failed", preview, message: body.error ?? (body.status === "failed" ? "The layout job failed." : `The layout job was ${body.status}.`) });
     };
     void poll();
     return () => {

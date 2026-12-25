@@ -28,9 +28,11 @@ export interface SplitEstimate {
 }
 export interface SplitJob {
   id: string;
-  status: "queued" | "running" | "succeeded" | "failed";
+  status: "queued" | "running" | "succeeded" | "failed" | "blocked" | "interrupted" | "cancelled";
   progress: number;
   error: string | null;
+  /** Why a blocked, interrupted or cancelled split stopped (#159). */
+  reason?: string | null;
 }
 
 async function errorText(res: Response) {
@@ -325,6 +327,11 @@ export function SplitParts({
             </Button>
           )}
         </div>
+      )}
+      {job && (job.status === "blocked" || job.status === "interrupted" || job.status === "cancelled") && (
+        <p role="status" data-testid="split-stopped">
+          Split {job.status}{job.reason ? `: ${job.reason}` : ""}
+        </p>
       )}
       {job?.status === "succeeded" && (
         <p data-testid="split-done">Parts updated from the last split.</p>

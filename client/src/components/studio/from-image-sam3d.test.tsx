@@ -55,3 +55,13 @@ it("cancels a running layout job", async () => {
   await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/Cancelled/));
   expect(calls).toContain("POST /api/scenes/scene/image-layouts/job-1/cancel");
 });
+
+it.each(["cancelled", "blocked", "interrupted"])("#159: a %s layout is final: polling stops and the reason shows", async (status) => {
+  const calls = mount(() => Response.json({ status, error: "Stopped by the owner", objects: [] }));
+  await screen.findByText("Estimate · 16 credits");
+  fireEvent.click(screen.getByText("Make blockout"));
+  expect((await screen.findByRole("alert")).textContent).toContain("Stopped by the owner");
+  expect(screen.queryByText("Cancel job")).toBeNull();
+  await new Promise((done) => setTimeout(done, 2200)); // one poll interval
+  expect(calls.filter((c) => c.startsWith("GET /api/scenes/scene/image-layouts/job-1"))).toHaveLength(1);
+});
