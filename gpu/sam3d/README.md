@@ -171,6 +171,8 @@ a valid transport/schema check exits 0 and still does not prove model readiness.
 
 ## 5. Hardware acceptance and pricing
 
+The six conditions of #479 and the checker for them are in [QUALIFICATION.md](QUALIFICATION.md).
+
 For a permitted image with several distinct objects, record:
 
 - Image/mask hashes and dimensions, source/checkpoint pins, container digest,
