@@ -166,30 +166,39 @@ function run(env, summaries) {
 }
 const green = { SHARDS: 'success', CHANGES: 'success', FULL: 'true', GITHUB_SHA: COMMIT, GITHUB_RUN_ID: '9001', GITHUB_RUN_ATTEMPT: '1' };
 
-test('CLI: a matching pair exits 0; mismatched digests, a duplicate and a missing case exit 1 with the cause', () => {
-  const ok = run(green, pair());
-  assert.equal(ok.status, 0, ok.out);
-  assert.match(ok.out, /studio-e2e: pass \(4 cases, each completed exactly once; shard attempts 1, 1\)/);
+// The command reads the slot count from ci.yml, so these sets have its three.
+const thirds = [[A, B], [C], [D]];
+const set = (over1 = {}, over2 = {}, over3 = {}) => [summary(1, thirds, over1), summary(2, thirds, over2), summary(3, thirds, over3)];
 
-  const digests = run(green, [summary(1, split), summary(2, [[A, C], [B, D]])]);
+test('CLI: a matching set exits 0; mismatched digests, a duplicate and a missing case exit 1 with the cause', () => {
+  const ok = run(green, set());
+  assert.equal(ok.status, 0, ok.out);
+  assert.match(ok.out, /studio-e2e: pass \(4 cases, each completed exactly once; shard attempts 1, 1, 1\)/);
+
+  const digests = run(green, [summary(1, thirds), summary(2, thirds), summary(3, [[A, C], [B], [D]])]);
   assert.equal(digests.status, 1);
   assert.match(digests.out, /::error::studio-e2e reconcile: digest-mismatch/);
 
-  const duplicate = run(green, pair({}, { completed: [B, C, D].sort() }));
+  const duplicate = run(green, set({}, { completed: [B, C].sort() }));
   assert.equal(duplicate.status, 1);
   assert.match(duplicate.out, /duplicated-case: ran more than once: b0b0-0002\|/);
 
-  const missing = run(green, pair({}, { completed: [D] }));
+  const missing = run(green, set({}, { completed: [] }));
   assert.equal(missing.status, 1);
   assert.match(missing.out, /missing-case: never ran: c0c0-0003\|/);
+
+  // Two green shards of three are not the suite.
+  const short = run(green, set().slice(0, 2));
+  assert.equal(short.status, 1);
+  assert.match(short.out, /missing-slot/);
 });
 
 test('CLI: no artifacts, an unreadable summary or a missing job identity exit 1', () => {
   assert.equal(run(green, []).status, 1);
-  assert.equal(run(green, [summary(1, split), '{not json']).status, 1);
-  assert.equal(run({ ...green, GITHUB_SHA: '' }, pair()).status, 1);
-  assert.equal(run({ ...green, GITHUB_RUN_ATTEMPT: undefined }, pair()).status, 1);
-  assert.equal(run({ ...green, GITHUB_SHA: OTHER_COMMIT }, pair()).status, 1);
+  assert.equal(run(green, [...set().slice(0, 2), '{not json']).status, 1);
+  assert.equal(run({ ...green, GITHUB_SHA: '' }, set()).status, 1);
+  assert.equal(run({ ...green, GITHUB_RUN_ATTEMPT: undefined }, set()).status, 1);
+  assert.equal(run({ ...green, GITHUB_SHA: OTHER_COMMIT }, set()).status, 1);
 });
 
 test('CLI: the documentation-only skip passes without records; failed or wrongly skipped shards fail', () => {
@@ -197,8 +206,8 @@ test('CLI: the documentation-only skip passes without records; failed or wrongly
   assert.equal(docs.status, 0, docs.out);
   assert.match(docs.out, /documentation-only/);
   assert.equal(run({ SHARDS: 'skipped', CHANGES: 'success', FULL: 'true' }).status, 1);
-  assert.equal(run({ SHARDS: 'failure', CHANGES: 'success', FULL: 'true' }, pair()).status, 1);
-  assert.equal(run({ SHARDS: 'cancelled', CHANGES: 'success', FULL: 'true' }, pair()).status, 1);
+  assert.equal(run({ SHARDS: 'failure', CHANGES: 'success', FULL: 'true' }, set()).status, 1);
+  assert.equal(run({ SHARDS: 'cancelled', CHANGES: 'success', FULL: 'true' }, set()).status, 1);
   assert.equal(run({}).status, 1);
 });
 
