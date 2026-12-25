@@ -67,6 +67,16 @@ calculated remaining volume.
 These are geometric checks, not independent structural review or a claim of
 interoperability with every professional CAD application.
 
+Generated planar parts (#378) cover nearly collinear corners, webs just over the tolerance,
+slanted openings, either winding, sketches up to 100 m from the origin and 17 kinds of input
+that must be refused. Forty of each run in `worker/test/planar-corpus.test.ts`. For more, with
+a second check that shares no code with the evaluator (needs `shapely`):
+
+```sh
+npx tsx scripts/native-cad/planar-corpus.ts /tmp/planar.json 400
+python scripts/native-cad/judge-planar-corpus.py /tmp/planar.json
+```
+
 ## Architecture comparison (primary sources checked 2026-12-08)
 
 > **Historical notice (22 December 2026, #440).** Zoo appears below as a candidate route

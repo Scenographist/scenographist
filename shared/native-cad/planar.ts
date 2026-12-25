@@ -74,7 +74,9 @@ function normalizeLoop(points:P2[],feature:string,tol:number):P2[] {
   }
   clean.push(clean[0]);
   const area=signedArea(clean);
-  if(Math.abs(area)<=tol*tol) throw new Error(`${feature}: empty profile`);
+  // No larger than a triangle one tolerance high on the longest edge: at 14 m, area alone let a line through.
+  const longest=Math.max(...clean.slice(1).map((p,i)=>Math.hypot(p[0]-clean[i][0],p[1]-clean[i][1])));
+  if(Math.abs(area)<=Math.max(tol*tol,tol*longest/2)) throw new Error(`${feature}: empty profile`);
   return area>0 ? clean : [...clean].reverse();
 }
 function signedArea(loop:P2[]) {
