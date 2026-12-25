@@ -29,7 +29,7 @@ export function signatureProblem(statement: BundleStatement, signature: BundleSi
   if (!signature) return 'not signed';
   const key = keys.find(k => k.keyId === signature.keyId);
   if (!key) return 'signed by a key that is not trusted';
-  if (key.revoked) return 'signed by a revoked key';
+  if (keys.some(k => k.keyId === signature.keyId && k.revoked)) return 'signed by a revoked key';
   try {
     const publicKey = createPublicKey({ format: 'jwk', key: { kty: 'OKP', crv: 'Ed25519', x: key.publicKey } });
     return verify(null, statementBytes(statement), publicKey, Buffer.from(signature.signature, 'base64url')) ? null : 'signature does not match this bundle';

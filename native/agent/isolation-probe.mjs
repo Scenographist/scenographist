@@ -1,22 +1,22 @@
 // Runs in place of a recipe and reports what it can reach, read and write.
-// Arguments: a port open on the host, two files that must not be readable, then folders that must not be writable.
+// Arguments: a port open on the host, three files that must not be readable, a socket file that must not answer, then folders that must not be writable.
 import { access, constants, readFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 
-const [port, secret, other, ...folders] = process.argv.slice(2);
-const attempt = (host, to) => new Promise(resolve => {
-  const socket = connect({ host, port: Number(to) });
+const [port, secret, other, host, service, ...folders] = process.argv.slice(2);
+const attempt = to => new Promise(resolve => {
+  const socket = connect(to);
   const end = result => { socket.destroy(); resolve(result); };
   socket.setTimeout(1500, () => end('blocked'));
   socket.once('connect', () => end('reachable'));
   socket.once('error', () => end('blocked'));
 });
 const which = async (paths, mode) => (await Promise.all(paths.map(p => access(p, mode).then(() => [p], () => [])))).flat();
-const [metadataIpv4, metadataIpv6, unrelated, hostLoopback] = await Promise.all([
-  attempt('169.254.169.254', 80), attempt('fd00:ec2::254', 80), attempt('192.0.2.1', 443), attempt('127.0.0.1', port)]);
+const [metadataIpv4, metadataIpv6, unrelated, hostLoopback, hostSocket] = await Promise.all([
+  { host: '169.254.169.254', port: 80 }, { host: 'fd00:ec2::254', port: 80 }, { host: '192.0.2.1', port: 443 }, { host: '127.0.0.1', port: Number(port) }, { path: service }].map(attempt));
 process.stdout.write(JSON.stringify({
   status: await readFile('/proc/self/status', 'utf8'),
-  connect: { metadataIpv4, metadataIpv6, unrelated, hostLoopback },
-  readable: await which([secret, other], constants.R_OK),
+  connect: { metadataIpv4, metadataIpv6, unrelated, hostLoopback, hostSocket },
+  readable: await which([secret, other, host], constants.R_OK),
   writable: await which([...folders, '/tmp', '/dev/shm'], constants.W_OK),
 }));

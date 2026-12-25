@@ -3,9 +3,6 @@
  * checks the tar with tar and sha256sum instead of the repo's own reader, starts
  * damaged installs through their real launcher, and asks the real Worker in
  * local emulation to enrol them. CPU only, loopback only; keys live in memory.
- *
- * Tests marked `todo` describe protection that is still missing. They run and
- * report, but do not fail the suite. Remove the mark with the fix.
  */
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
@@ -17,7 +14,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { bundleDigest } from '../agent/capabilities';
 import { startFleetService } from '../agent/testing/fleet-service';
-import { fakeProbes, tempConfig } from '../agent/testing/harness';
+import { fakeProbes, kernelIsolates, tempConfig } from '../agent/testing/harness';
 import { bundleProblems, type BundleManifest } from './bundle';
 import { assemble, lockedPackages, packageFiles } from './bundle-pack';
 import { signatureProblem, statementBytes, statementFor } from './bundle-review';
@@ -92,6 +89,7 @@ test('a damaged install does not start, and says which file is wrong', { timeout
   await refused('licenses', () => { rmSync(at('licenses'), { recursive: true }); symlinkSync(folder, at('licenses')); }, /Not starting: .*licenses is not part of the bundle/);
   await refused('native/package.json', () => writeFileSync(at('native/package.json'), '{"type":"module"}'), /Not starting: .*native\/package\.json is not part of the bundle/);
   await refused('native/node_modules', () => { mkdirSync(at('native/node_modules/zod'), { recursive: true }); writeFileSync(at('native/node_modules/zod/index.js'), ''); }, /Not starting: .*zod\/index\.js is not part of the bundle/);
+  await refused('bundle.json', () => rmSync(at('bundle.json')), /bundle\.json is missing/);
   await refused('bundle.json', () => writeFileSync(at('bundle.json'), '{'), /Not starting: Installed bundle/);
   await refused('bundle.json', () => writeFileSync(at('bundle.json'), JSON.stringify({ ...bundle.manifest, files: bundle.manifest.files.slice(1) })), /Not starting: .*is not part of the bundle/);
   assert.match(await start(), /Not enrolled/);
@@ -123,6 +121,7 @@ test('a signature covers every field of the statement, and a malformed one is re
   const cut = signature.signature.slice(0, -4);
   for (const bad of [{ signature: '' }, { signature: cut }, { signature: undefined as unknown as string }, { keyId: 'MEMORY-ONLY' }, { keyId: '' }]) assert.ok(signatureProblem(statement, { ...signature, ...bad }, [trusted]), JSON.stringify(bad));
   assert.match(signatureProblem(statement, signature, [{ ...trusted, publicKey: 'short' }])!, /cannot be checked/);
+  for (const keys of [[trusted, { ...trusted, revoked: true }], [{ ...trusted, revoked: true }, trusted]]) assert.match(signatureProblem(statement, signature, keys)!, /revoked/, 'a revoked entry wins in either order');
 });
 
 test('a manifest cannot use a path that a shell or tar reads in another way', () => {
@@ -131,19 +130,11 @@ test('a manifest cannot use a path that a shell or tar reads in another way', ()
   for (const name of ['a\nb', 'a b', 'a\0b', 'a\\..\\b', 'a/', 'a/..', '~/a/../b', 'é']) assert.ok(one(name).length, JSON.stringify(name));
 });
 
-/** Asked of the kernel, not of the agent's own probe: with that, broken isolation would look like a machine that has none. */
-const canIsolate = () => {
-  try {
-    execFileSync('unshare', ['--user', '--map-root-user', '--mount', '--net', '--ipc', '--pid', '--fork', 'sh', '-c',
-      'mount --make-rprivate / && mount -t proc proc /proc && mount -t tmpfs tmpfs /tmp && unshare --user --map-user=65534 --map-group=65534 true'], { stdio: 'ignore' });
-    return true;
-  } catch { return false; }
-};
 /** Runs a script as a recipe of the installed bundle and returns what it found, or null where this machine cannot isolate. */
 async function asRecipe(script: string, ...args: string[]): Promise<Record<string, unknown> | null> {
   const { recipeCommand, RECIPE_ENV } = await import(path.join(root, 'native/agent/isolation.ts')) as typeof import('../agent/isolation');
-  const places = await tempConfig({ recipeIsolation: 'required' }), work = path.join(places.scratchRoot, 'attempt'), file = path.join(dir, 'recipe.mjs');
-  if (!canIsolate()) return null;
+  const places = await tempConfig({ recipeIsolation: 'required' }), work = path.join(places.scratchRoot, 'attempt'), file = path.join(work, 'recipe.mjs');
+  if (!kernelIsolates()) return null;
   mkdirSync(path.dirname(places.identityFile), { recursive: true });
   mkdirSync(work, { recursive: true });
   writeFileSync(places.identityFile, 'credential');
@@ -162,7 +153,7 @@ test('a recipe of the installed bundle has no interface, no credential and canno
   assert.deepEqual(seen, { interfaces: [], credential: false, changes: false, adds: false, secrets: [], root: false });
 });
 
-test('a recipe cannot read private files of the agent\'s user or use a socket file', { todo: 'only the state folders are hidden; a recipe keeps the file rights of the user who runs the agent' }, async t => {
+test('a recipe cannot read private files of the agent\'s user or use a socket file', async t => {
   const socket = path.join(dir, 'service.sock'), server = createServer(s => s.destroy()), secret = path.join(dir, 'private.txt');
   writeFileSync(secret, 'private', { mode: 0o600 });
   await new Promise<void>(done => server.listen(socket, done));
@@ -173,7 +164,7 @@ test('a recipe cannot read private files of the agent\'s user or use a socket fi
   } finally { server.close(); }
 });
 
-test('the agent runs no code from outside the bundle', { todo: 'tsx reads its cache and tsconfig.json from outside the bundle, and Node reads NODE_OPTIONS' }, async () => {
+test('the agent runs no code from outside the bundle', async () => {
   const outside = path.join(dir, 'outside'), cache = path.join(dir, `tsx-${process.geteuid!()}`), ran: string[] = [];
   mkdirSync(outside);
   writeFileSync(path.join(outside, 'zod.mjs'), `export * from ${JSON.stringify(at('node_modules/zod/index.js'))}; console.log('OUTSIDE');`);

@@ -1,4 +1,5 @@
 /** Test harness: a temp install of config, mock control plane and enrolled agent. */
+import { execFileSync } from 'node:child_process';
 import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +9,15 @@ import { createLogger } from '../log';
 import type { Probes } from '../capabilities';
 import type { Assignment } from '../protocol';
 import { MockControlPlane } from './mock-control-plane';
+
+/** Whether this kernel allows what isolate.sh needs. Asked directly: judging by the agent's own probe would make broken isolation look like a machine that has none. */
+export const kernelIsolates = () => {
+  try {
+    execFileSync('unshare', ['--user', '--map-root-user', '--mount', '--net', '--ipc', '--pid', '--fork', 'sh', '-c',
+      'mount --make-rprivate / && mount -t proc proc /proc && mount -t tmpfs tmpfs /tmp && unshare --user --map-user=65534 --map-group=65534 true'], { stdio: 'ignore' });
+    return true;
+  } catch { return false; }
+};
 
 export const fakeProbes: Probes = {
   gpus: async () => ({ state: 'available', value: [{ model: 'Synthetic GPU', driver: '000.00', memoryBytes: 8 * 1024 ** 3 }] }),

@@ -15,7 +15,7 @@ import { validateConfig } from './config';
 import { probeIsolation } from './isolation';
 import { networkExpectations } from './posture';
 import { RECIPES, type RecipeEntry } from './recipes';
-import { copyJob, enrolledAgent, tempConfig } from './testing/harness';
+import { copyJob, enrolledAgent, kernelIsolates, tempConfig } from './testing/harness';
 import { MockControlPlane } from './testing/mock-control-plane';
 
 const intruder: RecipeEntry = { id: 'fixture.intruder', version: '1', entry: 'agent/fixtures/intruder-recipe.ts', runtime: 'node', device: 'cpu', inputs: ['source'], outputs: ['copy'] };
@@ -24,7 +24,7 @@ const leftBehind = () => { try { return execFileSync('pgrep', ['-f', 'intruder-l
 const server = createServer(s => s.destroy());
 before(() => new Promise<void>(resolve => { process.env.INTRUDER_TARGET = 'yes'; server.listen(0, '127.0.0.1', resolve); }));
 after(() => { server.close(); delete process.env.INTRUDER_TARGET; });
-const available = (await probeIsolation(await tempConfig({ recipeIsolation: 'required' }))).isolated;
+const available = kernelIsolates();
 
 interface Seen { readsIdentity: boolean; seesAttempts: number; writesOutside: boolean; writesAgent: boolean; readsParentEnvironment: boolean; reachesHost: boolean }
 async function intrude(isolated: boolean) {
@@ -61,8 +61,9 @@ test('without isolation the same recipe reads the credential and reaches the hos
 
 test('the probe reports a user without privileges, and still refuses a cloud node, which also needs the proxy', async () => {
   const { isolated, failures, posture } = await probeIsolation(await tempConfig({ recipeIsolation: 'required' }));
+  assert.equal(isolated, available, failures.join());
   assert.equal(posture.state, 'refused');
-  if (!available) { assert.equal(isolated, false); assert.ok(failures.length); return; }
+  if (!available) return;
   assert.deepEqual([posture.sources, posture.uid, posture.effectiveCapabilities], ['recipe-namespace', 65534, '0'.repeat(16)]);
   assert.deepEqual(posture.failures, Object.keys(networkExpectations).filter(name => name.endsWith('ThroughProxy')));
 });
@@ -70,7 +71,7 @@ test('the probe reports a user without privileges, and still refuses a cloud nod
 test('each missing protection is found: a recipe started without isolation fails the probe', async () => {
   const { isolated, failures } = await probeIsolation(await tempConfig());
   assert.equal(isolated, false);
-  for (const name of ['linux-capabilities', 'no-new-privileges', 'hostLoopback', 'readable:agent-files', 'readable:other-attempts', 'writable-outside-attempt'])
+  for (const name of ['linux-capabilities', 'no-new-privileges', 'hostLoopback', 'hostSocket', 'readable:host-files', 'readable:agent-files', 'readable:other-attempts', 'writable-outside-attempt'])
     if (name !== 'linux-capabilities' || process.getuid?.() === 0) assert.ok(failures.includes(name), `${name} in ${failures}`);
 });
 

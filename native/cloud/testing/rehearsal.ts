@@ -17,7 +17,7 @@ import { renderStill } from '../../render/still';
 import type { StillMetadata } from '../../render/still';
 import { fixtureTake } from '../../render/testing/fixture';
 import { estimateBound } from '../budget';
-import { commission, type CommissionRecord, type Order, type Site } from '../commission';
+import { commission, type CommissionRecord, type Order, type Site, type Still } from '../commission';
 import { syntheticOffer } from '../fixtures/offer';
 import { FakeClock, FakeProvider } from '../lifecycle';
 import { offerDigest, provisioningPlan, type Approvals } from '../offer';
@@ -43,6 +43,9 @@ export function syntheticOrder(change: (approvals: Approvals) => void = () => {}
     background: RENDER_DEFAULTS.background.map(displayByte) as [number, number, number],
   };
 }
+
+/** The same every time, so each is rendered once. */
+const references = new Map<string, Still>();
 
 /** The part that differs between providers, and nothing else. */
 export type Cloud = Pick<Site, 'providerName' | 'provider' | 'inventory'> & { loseAnswers(n: number): void };
@@ -105,8 +108,12 @@ export async function rehearse(name: keyof typeof CLOUDS, { fleet, order = synth
         publishedSha256: (result?.status === 'succeeded' && result.outputs.find(o => o.name === 'still')?.sha256) || '' };
     },
     reference: async profile => {
+      const known = references.get(profile);
+      if (known) return known;
       const { png, metadata } = renderStill(take.bundle, { takeDigest: take.digest, cameraId: 'cam-1', cameraRevision: 3, profile, seed: 7 }, 'take-a');
-      return { image: png, metadata, publishedSha256: metadata.output.sha256 };
+      const still = { image: png, metadata, publishedSha256: metadata.output.sha256 };
+      references.set(profile, still);
+      return still;
     },
     accounting: async () => {
       const attemptMs = (await Promise.all(done.map(fleet.attempts))).flat().reduce((n, a) => n + a.ms!, 0);

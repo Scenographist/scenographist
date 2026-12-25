@@ -63,7 +63,13 @@ async function sourceFiles(repo: string) {
 }
 
 const LAUNCHER = `#!/bin/sh
+# Only code from this bundle may run. Node and tsx would also take it from these settings and from a shared cache.
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+[ -f "$root/bundle.json" ] || { echo 'agent: bundle.json is missing' >&2; exit 1; }
+for name in $(env | sed -n 's/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p'); do
+  case $name in PATH|HOME|TMPDIR|LANG|PWD|SHLVL|_|SCENOGRAPHIST_*|HTTPS_PROXY|https_proxy|NO_PROXY|no_proxy|NODE_EXTRA_CA_CERTS|NODE_USE_ENV_PROXY) ;; *) unset "$name";; esac
+done
+export TSX_DISABLE_CACHE=1 TSX_TSCONFIG_PATH="$root/native/agent/tsx-config.json"
 exec "$root/bin/node" --import "$root/node_modules/tsx/dist/loader.mjs" "$root/native/agent/main.ts" "$@"
 `;
 /** A CycloneDX list of everything here that Scenographist did not write. */
