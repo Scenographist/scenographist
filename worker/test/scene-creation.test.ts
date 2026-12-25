@@ -2,7 +2,7 @@ import { env } from 'cloudflare:test';
 import { beforeEach, expect, it } from 'vitest';
 import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from './helpers';
 import { sceneSchema, type Scene } from '../../shared/scene';
-import { NO_BRIEF_TEXT, sampleContent } from '../../shared/scene-creation';
+import { NO_BRIEF_TEXT, sampleContent, SHOWN_ACCOUNT_HEADER } from '../../shared/scene-creation';
 let user: TestUser;
 beforeEach(async () => { await resetDatabase(); user = await registerUser('free-creation@example.test'); });
 const input = () => ({ requestId: crypto.randomUUID(), project: { kind: 'new', title: 'First production', category: 'stage-design' },
@@ -34,6 +34,18 @@ it('keeps existing project ownership and explicit discipline; rejects altered re
   expect((await create({...body,requestId:'bad'})).status).toBe(400);
   expect((await create({...body,bounds:{width:-1,depth:8,height:4}})).status).toBe(400);
   expect((await request('/api/scenes/create',json('POST',body))).status).toBe(401);
+});
+it('writes nothing when the page still shows another account than the browser is signed in to', async () => {
+  const other = await registerUser('shown-elsewhere@example.test');
+  const body = {...input(), brief: 'A private hall for one account only.'};
+  const from = (shown: string, path = '/api/scenes/create', data: unknown = body) => {
+    const init = json('POST', data);
+    return requestAs(user, path, {...init, headers: {...init.headers, [SHOWN_ACCOUNT_HEADER]: shown}});
+  };
+  expect((await from(other.id)).status).toBe(401);
+  expect((await from(other.id, '/api/projects', {title: 'Private hall', category: 'stage-design', chatType: 'concept'})).status).toBe(401);
+  expect(await count('scene_creations')).toBe(0); expect(await count('projects')).toBe(0); expect(await count('scenes')).toBe(0);
+  expect((await from(user.id)).status).toBe(201);
 });
 it('rolls back project, scene and take together and resumes the same receipt after an interrupted write', async () => {
   const body = input();

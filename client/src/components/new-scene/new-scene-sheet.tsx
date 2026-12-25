@@ -36,7 +36,7 @@ import { keptBriefSent, keptBriefUsed } from "@/lib/kept-brief";
 import { proposedSceneName } from "@/lib/scene-name";
 import { RecoveredCreationRow } from "./creation-notice";
 import type { CreationFailure } from "./creation-panel";
-import { FREE_SAMPLES, MAX_BRIEF_LENGTH, NO_BRIEF_TEXT, sceneCreationSchema, type SceneCreation } from "@shared/scene-creation";
+import { FREE_SAMPLES, MAX_BRIEF_LENGTH, NO_BRIEF_TEXT, SHOWN_ACCOUNT_HEADER, sceneCreationSchema, type SceneCreation } from "@shared/scene-creation";
 import { HARBOUR_LIGHT_SIZE } from "@shared/harbour-light";
 import {
   breakdownSummary,
@@ -103,8 +103,10 @@ const refusedForGood = (status?: number) =>
   status !== undefined && status >= 400 && status < 500 && !waits(status) && status !== 408 && status !== 425;
 /** The answer when the destination was deleted elsewhere, or is no longer the caller's. */
 const projectGone = (reason: string) => reason === "Project not found";
+const shownAccount = (id?: string): Record<string, string> => (id ? { [SHOWN_ACCOUNT_HEADER]: id } : {});
 /** Why a creation was refused, in plain words. */
 function refusal(status: number | undefined, message: string): string {
+  if (status === 401 && message.includes("another account")) return "This browser is now signed in to another account, so nothing was created there. Sign in to this account again, then retry. Your choices are kept.";
   if (status === 401) return "Your session has ended. Sign in again, then retry. Your choices are kept.";
   if (status === 429) return "Too many requests. Wait a minute, then retry. Your choices are kept.";
   if (status === 403) return "Scenographist does not allow this account to create the scene. Nothing was created. Your choices are kept.";
@@ -339,7 +341,7 @@ function BreakdownFlow({
       title: newProjectTitle.trim(),
       category: newProjectCategory,
       chatType: "concept",
-    })
+    }, shownAccount(user?.id))
       .then((r) => r.json())
       .then((p: Project) => p.id);
     try {
@@ -763,7 +765,7 @@ function BreakdownFlow({
       ended = beginAttempt(sent, !!pendingCreation);
       let res: Response;
       try {
-        res = await apiRequest("POST", "/api/scenes/create", request);
+        res = await apiRequest("POST", "/api/scenes/create", request, shownAccount(user?.id));
       } catch (e) {
         // A refusal the server answered for certain never committed: drop the
         // stored request and keep the choices in the form, instead of offering
@@ -834,7 +836,7 @@ function BreakdownFlow({
         // Turned away before the request was read. It can pass later as it is,
         // so this does not use up Retry once.
         const others = attemptsOf(sent);
-        setAttempted({ requestId: sent, failures, failure: { at: new Date(), lost: others.sending || others.lost, status }, error: refusal(status, reason) });
+        setAttempted({ requestId: sent, failures, failure: { at: new Date(), lost: others.sending || others.lost, status }, error: refusal(status, (e as Error).message) });
         return;
       }
       // No reply, or a 5xx (a gateway can answer after the Worker committed):
