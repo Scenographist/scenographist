@@ -43,7 +43,9 @@ export async function readWithdrawals(path: string, head: string): Promise<Withd
     if (head !== "none") throw new Error("The list of withdrawals is missing");
     return { version: 1, withdrawn: [] };
   }
-  const list = listSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+  const text = readFileSync(path, "utf8"), list = listSchema.parse(JSON.parse(text));
+  // A list with one name twice in the JSON would read as something else than it shows.
+  if (text.replace(/\s/g, "") !== JSON.stringify(list)) throw new Error("The list of withdrawals says one thing twice");
   if (head === "none") return list;
   for (let n = list.withdrawn.length; n > 0; n--) if (await hashRecord({ version: 1, withdrawn: list.withdrawn.slice(0, n) }) === head) return list;
   throw new Error("This is not the newest list of withdrawals");
@@ -70,16 +72,28 @@ export function leftovers(folder: string, list: Withdrawals): string[] {
   return list.withdrawn.flatMap(({ studio }) => [
     ...assignments.filter((row) => row.studio === studio && JSON.stringify(row) !== JSON.stringify(stripped(row))).map(() => `${studio}: measures`),
     ...(lstatSync(filesOf(folder, studio), { throwIfNoEntry: false }) ? [`${studio}: files`] : []),
-  ]);
+  ]).concat(strays(folder, assignments));
 }
-/** Copies beside the records that a killed restore left. They can hold anyone's work. */
-const unfinished = (folder: string) => readdirSync(dirname(resolve(folder))).filter((name) => name.endsWith(".partial")).map((name) => `unfinished restore: ${name}`);
+/** Files under no studio's exact name can be anyone's, also someone's who withdrew. */
+function strays(folder: string, assignments: Ledger["assignments"]) {
+  const files = join(folder, "files"), known = new Set(assignments.map((row) => row.studio));
+  return existsSync(files) ? readdirSync(files).filter((name) => !known.has(name)).sort().map((name) => `files/${name}: belongs to no studio`) : [];
+}
+/** Where a restore is working, noted beside the list of withdrawals, because it can be anywhere. */
+const noteOf = (list: string) => `${list}.restoring`;
+/** Copies that a killed restore left. They can hold anyone's work. */
+function unfinished(folder: string, list: string) {
+  const beside = readdirSync(dirname(resolve(folder))).filter((name) => name.endsWith(".partial")).map((name) => join(dirname(resolve(folder)), name));
+  const noted = existsSync(noteOf(list)) ? [readFileSync(noteOf(list), "utf8")].filter((path) => existsSync(path)) : [];
+  return Array.from(new Set([...beside, ...noted])).map((path) => `unfinished restore: ${path}`);
+}
 
-function clean(folder: string, list: Withdrawals, asOf: Date) {
+function clean(folder: string, list: Withdrawals, asOf: Date, listPath: string) {
   const path = join(folder, "ledger.json");
-  replace(path, applyWithdrawals(JSON.parse(readFileSync(path, "utf8")), list, asOf));
+  // The files go first: a mistake in another studio's row must not keep them.
   for (const { studio } of list.withdrawn) removeFiles(folder, studio);
-  const left = [...leftovers(folder, list), ...(list.withdrawn.length ? unfinished(folder) : [])];
+  replace(path, applyWithdrawals(JSON.parse(readFileSync(path, "utf8")), list, asOf));
+  const left = [...leftovers(folder, list), ...unfinished(folder, listPath)];
   if (left.length) throw new Error(`Not everything was removed: ${left.join(", ")}`);
 }
 
@@ -92,7 +106,7 @@ export async function withdraw(folder: string, path: string, head: string, studi
   if (next !== list) replace(path, next);
   const newest = await hashRecord(next);
   try {
-    clean(folder, next, at);
+    clean(folder, next, at, path);
   } catch (error) {
     throw new Error(`The withdrawal is listed (new head ${newest}) but not finished: ${error instanceof Error ? error.message : error}`);
   }
@@ -100,8 +114,8 @@ export async function withdraw(folder: string, path: string, head: string, studi
 }
 
 const backupSchema = z.object({ version: z.literal(1), takenAt: instant, deleteBy: instant }).strict();
-function endOf(backup: string): number | null {
-  try { return Date.parse(backupSchema.parse(readJson(join(backup, "backup.json"))).deleteBy); } catch { return null; }
+function datesOf(backup: string): { taken: number; end: number } | null {
+  try { const { takenAt, deleteBy } = backupSchema.parse(readJson(join(backup, "backup.json"))); return { taken: Date.parse(takenAt), end: Date.parse(deleteBy) }; } catch { return null; }
 }
 const readJson = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
 
@@ -121,13 +135,17 @@ export async function backup(folder: string, backups: string, path: string, head
   return target;
 }
 
-/** Deletes every backup past its end date. What has no end date is named and left alone. */
+/** Deletes every backup past its end date. The date goes last, so one that was cut short is found again. What has no end date is named and left alone. */
 export function expire(backups: string, now: Date) {
   const deleted: string[] = [], unknown: string[] = [];
   for (const name of readdirSync(backups).sort()) {
-    const path = join(backups, name), end = lstatSync(path).isDirectory() ? endOf(path) : null;
+    const path = join(backups, name), end = lstatSync(path).isDirectory() ? datesOf(path)?.end ?? null : null;
     if (end === null) unknown.push(name);
-    else if (end <= now.getTime()) { rmSync(path, { recursive: true }); deleted.push(name); }
+    else if (end <= now.getTime()) {
+      for (const part of readdirSync(path)) if (part !== "backup.json") rmSync(join(path, part), { recursive: true });
+      rmSync(path, { recursive: true });
+      deleted.push(name);
+    }
   }
   return { deleted, unknown };
 }
@@ -136,11 +154,16 @@ export function expire(backups: string, now: Date) {
 export async function restore(from: string, folder: string, path: string, head: string, asOf: Date) {
   const list = await readWithdrawals(path, head);
   if (existsSync(folder)) throw new Error("The folder to restore into already exists");
-  const end = endOf(from);
-  if (end === null) throw new Error("This backup has no end date");
-  if (end <= asOf.getTime()) throw new Error("This backup should have been deleted");
-  const partial = `${folder}.partial`;
+  const dates = datesOf(from);
+  if (dates === null) throw new Error("This backup has no end date");
+  if (asOf.getTime() < dates.taken) throw new Error("This backup is from the future: check the clock");
+  if (dates.end <= asOf.getTime()) throw new Error("This backup should have been deleted");
+  const partial = `${resolve(folder)}.partial`, note = noteOf(path);
+  const other = existsSync(note) ? readFileSync(note, "utf8") : partial;
+  if (other !== partial && existsSync(other)) throw new Error(`Another restore was not finished. Delete ${other} first`);
   rmSync(partial, { recursive: true, force: true }); // left by a restore that was killed
+  writeFileSync(note, partial, { mode: 0o600 });
+  flush(note);
   mkdirSync(partial, { mode: 0o700 });
   try {
     const gone = new Set(list.withdrawn.map((w) => w.studio));
@@ -149,8 +172,10 @@ export async function restore(from: string, folder: string, path: string, head: 
     const left = leftovers(partial, list);
     if (left.length) throw new Error(`The backup would bring back: ${left.join(", ")}`);
     renameSync(partial, folder);
+    rmSync(note);
   } catch (error) {
     rmSync(partial, { recursive: true, force: true });
+    rmSync(note, { force: true });
     throw error;
   }
 }
@@ -161,7 +186,7 @@ export async function main(argv: string[]): Promise<number> {
     if (argv[0] === "withdraw") console.log(await withdraw(at("folder"), at("withdrawals"), at("head"), at("studio"), new Date()));
     else if (argv[0] === "restore") await restore(at("backup"), at("folder"), at("withdrawals"), at("head"), new Date());
     else if (argv[0] === "check") {
-      const left = [...leftovers(at("folder"), await readWithdrawals(at("withdrawals"), at("head"))), ...unfinished(at("folder"))];
+      const left = [...leftovers(at("folder"), await readWithdrawals(at("withdrawals"), at("head"))), ...unfinished(at("folder"), at("withdrawals"))];
       for (const line of left) console.log(line);
       return left.length ? 1 : 0;
     } else if (argv[0] === "backup") console.log(await backup(at("folder"), at("backups"), at("withdrawals"), at("head"), new Date(at("delete-by")), new Date()));

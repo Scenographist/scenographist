@@ -11,8 +11,8 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomInt } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { gradeBlindJourney } from "../../shared/acceptance/journey-evidence";
@@ -28,13 +28,18 @@ const familiesSchema = z.array(z.object({
   fault: z.string().min(1), valid: z.string().min(1), reference: z.string().min(1),
 }).strict()).length(12);
 
-/** One fixed command per type. `{input}` and `{reference}` are replaced; there is no shell. */
+/**
+ * One fixed command per type. `{input}` and `{reference}` are replaced; there is no shell. The program is named by its
+ * full path, and every path is listed: a name looked up in PATH, or a path inside an option, could be swapped unseen.
+ */
 export const checksSchema = z.record(fieldId, z.object({
   argv: z.array(z.string().min(1)).min(1).max(40), detect: z.array(z.number().int().min(0).max(255)).min(1), accept: z.array(z.number().int().min(0).max(255)).min(1),
   /** The SHA-256 of every file that the command names: the program and its scripts. */
   files: z.record(z.string().min(1), digest),
   timeoutSeconds: z.number().int().min(1).max(3600),
 }).strict().refine((c) => !c.detect.some((code) => c.accept.includes(code)), "An exit code cannot mean both")
+  .refine((c) => isAbsolute(c.argv[0]) && Object.hasOwn(c.files, c.argv[0]), "A check starts with the full path of a listed program")
+  .refine((c) => c.argv.every((a) => Object.hasOwn(c.files, a) || !/[\\/]/.test(a.replace(/\{(input|reference)\}/g, ""))), "Every path in a check is an argument of its own, and is listed")
   .refine((c) => c.argv.filter((a) => a.includes("{input}")).length === 1 && c.argv.some((a) => a.includes("{reference}")), "A check needs {input} once, and {reference}"));
 
 const packageSchema = z.object({
@@ -46,6 +51,8 @@ const recordSchema = z.object({
 }).strict().refine((r) => r.reviewer !== r.runner, "The reviewer and the runner must be different people");
 const submissionSchema = z.object({
   version: z.literal(1), runner: fieldId, package: digest, checks: digest, build: buildSchema, startedAt: instant,
+  /** The published result has the hash of the submission. Without random bits, the 24 answers could be guessed from it. */
+  nonce: z.string().regex(/^[0-9a-f]{32}$/),
   results: z.array(z.object({ id: fieldId, input: digest, result: answer, brokenRuns: z.number().int().min(0).max(10) }).strict()).length(24),
 }).strict();
 const keySchema = z.object({ version: z.literal(1), reviewer: fieldId, cases: z.array(z.object({ id: fieldId, input: digest, family: fieldId, expected: answer }).strict()).length(24) }).strict();
@@ -62,7 +69,8 @@ function readCase(path: string): Buffer {
 
 /** Whoever works on the product has the repository. A key or a case in it is no longer hidden, even if it is not committed. */
 function outsideRepositories(path: string) {
-  for (let at = resolve(path); ; at = dirname(at)) {
+  const real = existsSync(path) ? realpathSync(path) : join(realpathSync(dirname(resolve(path))), basename(path));
+  for (let at = real; ; at = dirname(at)) {
     if (existsSync(join(at, ".git"))) throw new Error(`${basename(path)} would be inside a repository`);
     if (at === dirname(at)) return;
   }
@@ -77,6 +85,9 @@ export async function seal(familiesInput: unknown, from: string, reviewer: strin
   const families = familiesSchema.parse(familiesInput);
   outsideRepositories(secret);
   outsideRepositories(open);
+  outsideRepositories(from);
+  // Before either is made, so that the same command works once the cause is gone.
+  for (const folder of [secret, open]) if (existsSync(folder)) throw new Error(`${basename(folder)} already exists`);
   if (new Set(families.map((f) => f.name)).size !== 12) throw new Error("The 12 families need different names");
   const rows = families.flatMap((f) => {
     // 128 random bits: a plain name would let the runner try keys against the commitment.
@@ -88,6 +99,7 @@ export async function seal(familiesInput: unknown, from: string, reviewer: strin
     }));
   });
   if (new Set(rows.map((r) => sha256(r.bytes))).size !== 24) throw new Error("Two inputs are the same file");
+  if (rows.some((r) => r.bytes.equals(r.reference))) throw new Error("An input is the same file as its reference, which shows that it is valid");
   for (let i = rows.length - 1; i > 0; i--) { const j = randomInt(i + 1); [rows[i], rows[j]] = [rows[j], rows[i]]; }
   const key = keySchema.parse({ version: 1, reviewer, cases: rows.map((r) => ({ id: r.id, input: sha256(r.bytes), family: r.family, expected: r.expected })) });
   const plan = packageSchema.parse({ version: 1, cases: rows.map((r) => ({ id: r.id, type: r.type, extension: r.extension, input: sha256(r.bytes), reference: sha256(r.reference) })) });
@@ -144,7 +156,8 @@ export async function run(input: { record: unknown; checks: unknown; build: unkn
       attempt++;
       const fill = (text: string) => text.replaceAll("{input}", pathOf(c, "input")).replaceAll("{reference}", pathOf(c, "reference"));
       const [command, ...args] = check.argv.map(fill);
-      const done = spawnSync(command, args, { stdio: "ignore", timeout: check.timeoutSeconds * 1000, killSignal: "SIGKILL" });
+      // Nothing is inherited: a setting such as NODE_OPTIONS could change what a listed program does.
+      const done = spawnSync(command, args, { env: { PATH: "/usr/bin:/bin", LANG: "C" }, stdio: "ignore", timeout: check.timeoutSeconds * 1000, killSignal: "SIGKILL" });
       result = done.status === null || done.error ? null : check.detect.includes(done.status) ? "detect" : check.accept.includes(done.status) ? "accept" : null;
       input.log({ id: c.id, attempt, exit: done.status, signal: done.signal, result });
       if (!intact(c)) throw new Error("A check changed its case file");
@@ -154,12 +167,13 @@ export async function run(input: { record: unknown; checks: unknown; build: unkn
   }
   sameFiles(checks);
   if (unanswered.length) throw new Error(`The suite was not run: no answer for ${unanswered.join(", ")}`);
-  return submissionSchema.parse({ version: 1, runner: record.runner, package: record.package, checks: record.checks, build, startedAt: input.at, results });
+  return submissionSchema.parse({ version: 1, runner: record.runner, package: record.package, checks: record.checks, build, startedAt: input.at, nonce: randomBytes(16).toString("hex"), results });
 }
 
 /**
  * Reviewer. `published` has counts and no case ids. `wrong` stays with the reviewer: whoever has the submission and
- * the ids that were wrong has the whole key. After a pass the submission alone is the key.
+ * the ids that were wrong has the whole key. The counts and the submission together also give many answers, and after a
+ * pass all of them. So a suite is used up once it has been graded, whatever the result.
  */
 export async function grade(recordInput: unknown, submissionInput: unknown, keyInput: unknown) {
   const record = recordSchema.parse(recordInput), submission = submissionSchema.parse(submissionInput), key = keySchema.parse(keyInput);
@@ -167,7 +181,7 @@ export async function grade(recordInput: unknown, submissionInput: unknown, keyI
     await hashRecord(submission.build) !== await hashRecord(record.build)) throw new Error("The submission is not for the owner's record");
   if (Date.parse(submission.startedAt) < Date.parse(record.committedAt)) throw new Error("The run started before the commitment");
   if (key.reviewer !== record.reviewer) throw new Error("Independent answer key is missing or changed");
-  if (key.cases.some((c) => c.family.length < 22)) throw new Error("A family id is short enough to guess");
+  if (key.cases.some((c) => !/^[0-9a-f]{32}$/.test(c.family))) throw new Error("A family id is not 32 random hex digits, so it could be guessed");
   const rows = await gradeBlindJourney(record.runner, submission.results.map(({ brokenRuns: _, ...row }) => row), key, record.commitment);
   const expected = new Map(key.cases.map((c) => [c.id, c.expected]));
   const wrong = rows.filter((row) => !row.pass).map((row) => row.id);
@@ -202,8 +216,8 @@ export async function main(argv: string[]): Promise<number> {
     if (step === "run") {
       const out = at("out"), log = at("log");
       // Opened first, and never replaced: a second run needs a new log, so the first one stays visible.
-      writeFileSync(log, "", { flag: "wx" });
-      writeNew(out, await run({ record: readJson(at("record")), checks: readJson(at("checks")), build: readJson(at("build")), folder: at("folder"), at: now, log: (row) => writeFileSync(log, `${JSON.stringify(row)}\n`, { flag: "a" }) }));
+      writeFileSync(log, "", { flag: "wx", mode: 0o600 });
+      writeNew(out, await run({ record: readJson(at("record")), checks: readJson(at("checks")), build: readJson(at("build")), folder: at("folder"), at: now, log: (row) => writeFileSync(log, `${JSON.stringify(row)}\n`, { flag: "a" }) }), 0o600);
       return 0;
     }
     const { published: result, wrong } = await grade(readJson(at("record")), readJson(at("submission")), readJson(at("key")));

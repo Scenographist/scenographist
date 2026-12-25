@@ -2,7 +2,7 @@
 // refuse; they never count as the hidden suite.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -12,7 +12,8 @@ const AT = "2026-12-26T10:00:00.000Z", LATER = "2026-12-26T11:00:00.000Z";
 const build = { frontend: "a".repeat(40), api: "b".repeat(40), configuration: "c".repeat(64), browser: null, receiver: null };
 /** Compares the first word: exit 3 when it differs, 0 when it is the same. */
 const COMPARE = `const [a,b]=process.argv.slice(1).map((p)=>require("fs").readFileSync(p,"utf8").split(" ")[0]);process.exit(a===b?0:3)`;
-const files = { [process.execPath]: createHash("sha256").update(readFileSync(process.execPath)).digest("hex") };
+const sha256 = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
+const files = { [process.execPath]: sha256(process.execPath) };
 const check = (script = COMPARE, over = {}) => ({ argv: [process.execPath, "-e", script, "{input}", "{reference}"], files, detect: [3], accept: [0], timeoutSeconds: 20, ...over });
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 
@@ -44,6 +45,12 @@ test("sealed, committed, run and graded: a right product passes, and the result 
   assert.equal(f.log.length, 24);
   const shown = [JSON.stringify(result), JSON.stringify(f.record), JSON.stringify(submission), readFileSync(join(f.folder, "package.json"), "utf8"), readdirSync(f.folder).join()].join();
   assert.doesNotMatch(shown, /secret name|wrong\d|expected|family/);
+  // The hash of the submission is published. The same answers give another one each time.
+  assert.match(submission.nonce, /^[0-9a-f]{32}$/);
+  const { published: again } = await grade(f.record, await f.go(), f.key);
+  assert.notEqual(again.submission, result.submission);
+  // In the order they were written, every other case would be a fault.
+  assert.notEqual(f.key.cases.map((c: { expected: string }) => c.expected).join(), Array(12).fill("detect,accept").join());
   for (const row of f.key.cases) assert.ok(!shown.includes(row.family), "a family id stays with the key");
   assert.equal(statSync(f.secret).mode & 0o077, 0);
   assert.equal(statSync(join(f.secret, "key.json")).mode & 0o077, 0);
@@ -64,12 +71,14 @@ test("a product that misses faults, or refuses valid work, fails with the counts
 test("a run that breaks is logged and tried again; without an answer nothing is submitted", async (t) => {
   const f = await fixture(t);
   const marker = join(f.dir, "once");
-  const once = { scene: check(`const fs=require("fs");if(!fs.existsSync(${JSON.stringify(marker)})){fs.writeFileSync(${JSON.stringify(marker)},"");process.exit(9)}${COMPARE}`), archive: check() };
+  const script = join(f.dir, "once.cjs");
+  writeFileSync(script, `const fs=require("fs");if(!fs.existsSync(${JSON.stringify(marker)})){fs.writeFileSync(${JSON.stringify(marker)},"");process.exit(9)}${COMPARE.replace("slice(1)", "slice(2)")}`);
+  const once = { scene: { ...check(), argv: [process.execPath, script, "{input}", "{reference}"], files: { ...files, [script]: sha256(script) } }, archive: check() };
   const record = await commit({ ...f.record, plan: f.plan, checks: once, at: AT });
   const { published: result } = await grade(record, await f.go({ record, checks: once }), f.key);
   assert.deepEqual([result.passed, result.brokenRuns], [true, 1]);
   assert.deepEqual(f.log.filter((row) => row.result === null).map((row) => row.attempt), [1]);
-  for (const bad of [check("process.exit(9)"), check("setTimeout(()=>{},9e3)", { timeoutSeconds: 1 }), { ...check(), argv: ["/nonexistent/check", "{input}", "{reference}"], files: {} }]) {
+  for (const bad of [check("process.exit(9)"), check("setTimeout(()=>{},9e3)", { timeoutSeconds: 1 }), { ...check(), argv: [script, "{input}", "{reference}"], files: { [script]: sha256(script) } }]) {
     // Only the smaller half is slow, one try each.
     const checks = { scene: check(), archive: bad };
     const broken = await commit({ ...f.record, plan: { ...f.plan }, checks, at: AT });
@@ -86,7 +95,12 @@ test("nothing can change after the commitment", async (t) => {
   await assert.rejects(grade(f.record, submission, flipped), /missing or changed/);
   await assert.rejects(grade(f.record, { ...submission, runner: "someone" }, f.key), /not for the owner's record/);
   await assert.rejects(grade(f.record, { ...submission, startedAt: "2026-12-26T09:00:00.000Z" }, f.key), /before the commitment/);
-  await assert.rejects(grade(f.record, submission, { ...f.key, cases: f.key.cases.map((c: object) => ({ ...c, family: "units" })) }), /short enough to guess/);
+  await assert.rejects(grade(f.record, submission, { ...f.key, cases: f.key.cases.map((c: object) => ({ ...c, family: "units" })) }), /could be guessed/);
+  await assert.rejects(grade({ ...f.record, reviewer: "other" }, submission, f.key), /missing or changed/);
+  const other = json(join(f.folder, "package.json"));
+  writeFileSync(join(f.folder, "package.json"), JSON.stringify({ ...other, cases: other.cases.toReversed() }));
+  await assert.rejects(f.go(), /not the package/);
+  writeFileSync(join(f.folder, "package.json"), JSON.stringify(other));
   await assert.rejects(grade(f.record, { ...submission, results: submission.results.slice(1) }, f.key));
   writeFileSync(join(f.folder, readdirSync(f.folder).find((name) => name.includes(".input"))!), "changed");
   await assert.rejects(f.go(), /not the one in the package/);
@@ -98,7 +112,33 @@ test("a check may not touch its case, and an exit code has one meaning", async (
   const record = await commit({ ...f.record, plan: f.plan, checks, build, at: AT });
   await assert.rejects(f.go({ record, checks }), /changed its case file/);
   assert.throws(() => checksSchema.parse({ a: check(COMPARE, { accept: [3] }) }));
-  assert.throws(() => checksSchema.parse({ a: check(COMPARE, { argv: ["x", "{input}"] }) }));
+  const argv = (...parts: string[]) => () => checksSchema.parse({ a: check(COMPARE, { argv: parts }) });
+  assert.doesNotThrow(argv(process.execPath, "{input}", "{reference}"));
+  assert.throws(argv(process.execPath, "{input}"));
+  assert.throws(argv("node", "{input}", "{reference}"), /full path/);
+  assert.throws(() => checksSchema.parse({ a: check(COMPARE, { argv: ["node", "{input}", "{reference}"], files: { node: "0".repeat(64) } }) }), /full path/, "listed, but looked up in PATH");
+  assert.throws(argv(process.execPath, "--require=/tmp/x.cjs", "{input}", "{reference}"), /is listed/);
+});
+
+test("a check script that changes before or during the run stops it, and no setting reaches it", async (t) => {
+  const f = await fixture(t);
+  const script = join(f.dir, "check.cjs");
+  const using = async (text: string) => {
+    writeFileSync(script, text);
+    const own = { ...check(), argv: [process.execPath, script, "{input}", "{reference}"], files: { ...files, [script]: sha256(script) } };
+    const checks = { scene: own, archive: check() };
+    return { checks, record: await commit({ ...f.record, plan: f.plan, checks, at: AT }) };
+  };
+  const first = await using("process.exit(0)");
+  writeFileSync(script, "process.exit(3)");
+  await assert.rejects(f.go(first), /not the file that the check names/);
+  assert.equal(f.log.length, 0, "nothing was run");
+  await assert.rejects(f.go(await using(`require("fs").appendFileSync(__filename, " ")`)), /not the file that the check names/);
+  process.env.NODE_OPTIONS = "--no-warnings";
+  t.after(() => { delete process.env.NODE_OPTIONS; });
+  f.log.length = 0;
+  await f.go(await using("process.exit(process.env.NODE_OPTIONS ? 3 : 0)"));
+  assert.equal(f.log.filter((row) => row.result === "accept").length, 18, "12 of one type and 6 of the other");
 });
 
 test("one person cannot do both parts, and a missing check stops the suite", async (t) => {
@@ -115,6 +155,19 @@ test("preparing refuses repeated files and says when pairs show", async (t) => {
   await assert.rejects(again(f.families.map((x) => ({ ...x, valid: "v0.txt" }))), /same file/);
   await assert.rejects(again(f.families.map((x) => ({ ...x, name: "one" }))), /different names/);
   await assert.rejects(again(f.families.slice(1)));
+  await assert.rejects(again(f.families.map((x, i) => (i ? x : { ...x, valid: x.reference }))), /same file as its reference/);
+  writeFileSync(join(f.dir, "v0.dat"), "other");
+  await assert.rejects(again(f.families.map((x, i) => (i ? x : { ...x, valid: "v0.dat" }))), /same file extension/);
+  mkdirSync(join(f.dir, "r2"));
+  await assert.rejects(again(f.families), /r2 already exists/);
+  assert.equal(existsSync(join(f.dir, "p2")), false, "so the same command can be used again");
+  rmSync(join(f.dir, "r2"), { recursive: true });
+  // A repository reached through a link is still a repository.
+  mkdirSync(join(f.dir, "repo/.git"), { recursive: true });
+  mkdirSync(join(f.dir, "repo/sub"));
+  symlinkSync(join(f.dir, "repo/sub"), join(f.dir, "link"));
+  await assert.rejects(seal(f.families, f.dir, "reviewer", join(f.dir, "link/p"), join(f.dir, "r2")), /inside a repository/);
+  await again(f.families);
 });
 
 test("the commands work from files and never replace a first result", async (t) => {
@@ -127,6 +180,7 @@ test("the commands work from files and never replace a first result", async (t) 
   assert.equal(await main(["commit", "--reviewer", "reviewer", "--runner", "runner", "--commitment", f.sealed.commitment, "--package", join(f.folder, "package.json"), "--checks", checks, "--build", put("build.json", build), "--out", out("record.json")]), 0);
   const args = (log: string) => ["run", "--record", out("record.json"), "--checks", checks, "--build", out("build.json"), "--folder", f.folder, "--log", out(log), "--out", out("submission.json")];
   assert.equal(await main(args("log1")), 0);
+  for (const name of ["log1", "submission.json"]) assert.equal(statSync(out(name)).mode & 0o077, 0, "both hold the answers");
   assert.equal(await main(args("log1")), 2);
   assert.match(errors.at(-1)!, /EEXIST/);
   assert.equal(await main(["grade", "--record", out("record.json"), "--submission", out("submission.json"), "--key", join(f.secret, "key.json"), "--out", out("result.json"), "--wrong", out("wrong.json")]), 0);

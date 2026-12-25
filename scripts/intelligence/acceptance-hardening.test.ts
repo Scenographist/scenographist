@@ -1,6 +1,6 @@
 // Independent checks of the hidden suite (#576) and the pilot records (#579), with made-up data only.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -68,11 +68,66 @@ test("what a killed restore leaves is reported, and does not block the next one"
   const backup = await pilot.backup(f.live, f.backups, f.list, "none", new Date("2027-01-26T00:00:00Z"), NOW);
   const back = join(f.dir, "back");
   cpSync(f.live, `${back}.partial`, { recursive: true });
-  await assert.rejects(pilot.withdraw(f.live, f.list, "none", "s3", NOW), /unfinished restore: back\.partial/, "s3 is still in it");
+  await assert.rejects(pilot.withdraw(f.live, f.list, "none", "s3", NOW), /unfinished restore: .*back\.partial/, "s3 is still in it");
   await pilot.restore(backup, back, f.list, "none", NOW);
   assert.equal(existsSync(`${back}.partial`), false);
   assert.equal(existsSync(join(back, "files/s3")), false);
   await pilot.withdraw(f.live, f.list, "none", "s3", NOW);
+});
+
+/** Runs a command that kills itself once `when` holds, checked before every file system call it makes. */
+function killed(args: string[], when: string) {
+  const script = `const fs=process.getBuiltinModule("fs");for(const k of ["rmSync","cpSync","renameSync","writeFileSync"]){const real=fs[k];fs[k]=(...a)=>{if(${when})process.kill(process.pid,"SIGKILL");return real(...a)}}process.getBuiltinModule("module").syncBuiltinESMExports();`;
+  const done = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(script)}`, "--import", "tsx", fileURLToPath(new URL("./pilot-records.ts", import.meta.url)), ...args], { encoding: "utf8" });
+  assert.equal(done.signal, "SIGKILL", done.stderr);
+}
+
+test("a backup whose deletion was killed is still deleted the next time", async (t) => {
+  const f = studios(t);
+  const old = new Date("2026-01-01T00:00:00Z");
+  await pilot.backup(f.live, f.backups, f.list, "none", new Date("2026-01-02T00:00:00Z"), old).catch(() => {});
+  const [name] = readdirSync(f.backups), path = join(f.backups, name);
+  for (const part of ["files", "ledger.json"]) {
+    killed(["expire", "--backups", f.backups], `k==="rmSync"&&!fs.existsSync(${JSON.stringify(join(path, part))})`);
+    assert.equal(existsSync(join(path, "backup.json")), true, "the date is the last thing to go");
+  }
+  assert.deepEqual(pilot.expire(f.backups, NOW), { deleted: [name], unknown: [] });
+});
+
+test("an unfinished restore is found wherever it is", async (t) => {
+  const f = studios(t);
+  const backup = await pilot.backup(f.live, f.backups, f.list, "none", new Date("2100-01-26T00:00:00Z"), new Date("2026-12-20T00:00:00Z"));
+  const far = join(f.dir, "far/away");
+  mkdirSync(join(f.dir, "far"));
+  killed(["restore", "--backup", backup, "--folder", far, "--withdrawals", f.list, "--head", "none"], `k==="renameSync"&&String(a[0]).endsWith(".partial")`);
+  assert.equal(existsSync(`${far}.partial/files/s3`), true);
+  await assert.rejects(pilot.withdraw(f.live, f.list, "none", "s3", NOW), /unfinished restore: .*far\/away\.partial/);
+  await assert.rejects(pilot.restore(backup, join(f.dir, "near"), f.list, "none", NOW), /Another restore was not finished/);
+  await pilot.restore(backup, far, f.list, "none", NOW);
+  const head = await pilot.withdraw(f.live, f.list, "none", "s3", NOW);
+  t.mock.method(console, "log", () => {});
+  const check = ["check", "--folder", f.live, "--withdrawals", f.list, "--head", head];
+  assert.equal(await pilot.main(check), 0);
+  mkdirSync(join(f.dir, "x.partial"));
+  assert.equal(await pilot.main(check), 1);
+});
+
+test("stray files, a list that says one thing twice, a clock set back and a bad row are not passed over", async (t) => {
+  const f = studios(t);
+  const taken = await pilot.backup(f.live, f.backups, f.list, "none", new Date("2027-01-26T00:00:00Z"), NOW);
+  await assert.rejects(pilot.restore(taken, join(f.dir, "x"), f.list, "none", new Date("2026-12-25T00:00:00Z")), /check the clock/);
+  writeFileSync(join(f.live, "files/s3.zip"), "work of s3");
+  await assert.rejects(pilot.withdraw(f.live, f.list, "none", "s3", NOW), /files\/s3\.zip: belongs to no studio/);
+  rmSync(join(f.live, "files/s3.zip"));
+  const text = readFileSync(f.list, "utf8").trim();
+  writeFileSync(f.list, `${text.slice(0, -1)}, "withdrawn": []}`);
+  await assert.rejects(pilot.readWithdrawals(f.list, "none"), /says one thing twice/);
+  writeFileSync(f.list, text);
+  const ledger = JSON.parse(readFileSync(join(f.live, "ledger.json"), "utf8"));
+  ledger.assignments[7].assignedAt = "2030-01-01T00:00:00Z";
+  writeFileSync(join(f.live, "ledger.json"), JSON.stringify(ledger));
+  await assert.rejects(pilot.withdraw(f.live, f.list, "none", "s4", NOW), /not finished/);
+  assert.equal(existsSync(join(f.live, "files/s4")), false, "someone else's mistake does not keep the files");
 });
 
 test("a backup has an end date, is not used after it, and is deleted by one command", async (t) => {
@@ -120,13 +175,15 @@ async function sealed(t: TestContext) {
   return { dir, families, script, checks, plan, record, commitment, folder, go, key: JSON.parse(readFileSync(join(secret, "key.json"), "utf8")) };
 }
 
-test("the published result does not give the answers to someone who has the submission", async (t) => {
+test("the published result names no case", async (t) => {
   const f = await sealed(t);
   const submission = await f.go();
   const { published, wrong } = await suite.grade(f.record, submission, f.key);
   assert.deepEqual([published.right, published.missedFaults, wrong.length], [20, 4, 4]);
   const shown = JSON.stringify(published);
   for (const { id } of f.key.cases) assert.ok(!shown.includes(id), "with the wrong ids, each submitted answer would show the right one");
+  // The counts still say much to someone who has the submission: no valid input was refused, so every "detect" is right.
+  assert.equal(published.refusedEquivalents, 0);
 });
 
 test("the build and the files of a check are fixed by the owner's record", async (t) => {
@@ -140,8 +197,7 @@ test("the build and the files of a check are fixed by the owner's record", async
   writeFileSync(f.script, good);
   const { [f.script]: _, ...files } = f.checks.scene.files;
   const checks = { scene: { ...f.checks.scene, files } };
-  const record = await suite.commit({ ...f.record, plan: f.plan, checks, build, at: NOW.toISOString() });
-  await assert.rejects(f.go({ record, checks }), /check\.cjs is not listed/);
+  await assert.rejects(suite.commit({ ...f.record, plan: f.plan, checks, build, at: NOW.toISOString() }), /is listed/);
 });
 
 test("the cases and the key are never written into a repository", async (t) => {
