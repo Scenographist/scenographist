@@ -552,6 +552,25 @@ arm64 Chromium snapshots and samples the 500-object scene. To exercise the
 snapshot negative controls, set `SCENOGRAPHIST_VISUAL_SHIFT=1` and select
 `--project=visual-macos-arm64`. A one-CSS-pixel shift must fail each snapshot.
 
+**To record both runs as evidence** (#477), on a Mac with Apple silicon, in a
+clean checkout of the commit to verify, after `npm ci` and
+`npx playwright install chromium`:
+
+```bash
+node scripts/ci/visual-qualification.mjs --out ../visual-receipt.json
+```
+
+Add `--budget` on the reference Mac below. The receipt names the commit, the
+machine, the baselines' hashes and every result. It says `verified` only when all
+views match and each one then fails by its pixels. A page that did not open is
+not a failed control. On any other machine, or with local changes, the command
+refuses and writes nothing.
+
+The owner can also start `.github/workflows/visual-macos.yml` by hand. GitHub's
+runner is a virtual Mac, so the receipt has `virtual: true`. Its text or graphics
+may differ from the Mac that made the baselines; if so, the result is
+`not-verified`, and the baselines are not to be replaced to make it pass.
+
 Set `SCENOGRAPHIST_ADVISORY_BUDGET=1` and select `--project=scene-measurement`
 to enforce the fixture budget on the reference workstation used to size it
 (Mac15,7 with 18 GiB RAM, macOS 26.5.2 arm64, headless Chromium 159.0.8154.6).
