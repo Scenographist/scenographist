@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Eye, EyeOff, Lock, Unlock } from "lucide-react";
 import { nothingFocused } from "@/lib/return-focus";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import type { GenerationJob } from "@shared/dress";
+import { MODEL_FAILED, useFailedModels } from "./model-failures";
 import { objectDressState, type DressState } from "./dress";
 import type { StudioMode } from "./mode-panels";
 import { PartList, partParams } from "./part-view";
@@ -62,6 +63,7 @@ export function Outliner({
   const [filter, setFilter] = useState("");
   const filterInput = useRef<HTMLInputElement>(null);
   const tree = useRef<HTMLElement>(null);
+  const modelFailed = useFailedModels(), markId = useId();
   // A focused row can leave the DOM because another session moved it under a
   // new parent (React remounts it) or removed its object. Focus would then
   // fall to the page body. When that happens, and only then, put it back on
@@ -226,6 +228,7 @@ export function Outliner({
                   <button
                     data-object-row={o.id}
                     aria-label={stateLabel ? `${name} · ${stateLabel}` : name}
+                    aria-describedby={modelFailed(o) ? `${markId}-${o.id}` : undefined}
                     aria-pressed={selected.includes(o.id)}
                     className="text-left flex-1 min-w-0 flex items-center gap-2 p-1"
                     onClick={(e) => onSelect(o.id, e.shiftKey)}
@@ -265,6 +268,10 @@ export function Outliner({
                     {o.locked ? <Lock size={13} /> : <Unlock size={13} />}
                   </button>
                 </div>
+                {/* Its own line: the row is too narrow for it. */}
+                {modelFailed(o) && (
+                  <p id={`${markId}-${o.id}`} className="text-[10px] text-amber-700 dark:text-amber-400" style={{ paddingLeft: depth * 16 + 40 }}>{MODEL_FAILED}</p>
+                )}
                 {hasChildren && expanded && <div role="group">{rows(o.id, depth + 1)}</div>}
               </div>
             );

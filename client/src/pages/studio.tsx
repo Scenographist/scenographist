@@ -75,9 +75,10 @@ import {
   SceneLoadFailed,
 } from "@/components/studio/studio-states";
 import { rejectedPrimitive } from "@/components/studio/blockout";
-import { useStudioShortcuts } from "@/components/studio/studio-shortcuts";
+import { focusInspector, useStudioShortcuts } from "@/components/studio/studio-shortcuts";
 import { FieldStudio, type FieldPanel } from "@/components/studio/field-studio";
 import { useFieldNotes } from "@/components/studio/field-notes";
+import { useFieldSelection } from "@/components/studio/field-selection";
 import { partParams } from "@/components/studio/part-view";
 import { closeSheetEntry } from "@/lib/sheet-history";
 import { PendingWalk, useStudioGuidanceCommand } from "@/components/studio/studio-guide";
@@ -341,6 +342,7 @@ export default function Studio() {
     pose.current = null;
     measuredJobs.current.clear();
   }, [id]);
+  useFieldSelection(account?.id, scene, fieldMode, selected, setSelected);
   useEffect(() => {
     if (scene)
       void client.invalidateQueries({
@@ -376,7 +378,8 @@ export default function Studio() {
             else {
               setMobilePanel(name);
               // Outliner and Inspector are Advanced panels (#5).
-              if (guided && name !== "Viewport") applyWorkspace("advanced");
+              if (guided && name !== "Viewport") applyWorkspace("advanced", name === "Inspector" ? focusInspector : undefined);
+              else if (name === "Inspector") requestAnimationFrame(focusInspector);
             }
           },
         }),
