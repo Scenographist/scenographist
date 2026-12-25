@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Check } from 'lucide-react';
 import type { SavedExperiencePlan } from '@shared/lens/experience/saved';
 import { routeVenueViolations } from '@shared/lens/experience/saved';
 import { Button } from '@/components/ui/button';
+import { nothingFocused } from '@/lib/return-focus';
 import { useShortcut } from '@/lib/shortcuts';
 import type { Scene } from '@shared/scene';
 import type { JourneyBeat } from '@shared/lens/experience/journey-views';
@@ -25,7 +26,7 @@ export function JourneyRail({ plan, scene, onBeat, selection, onStop, onZone, on
     if (!target) focusedStop.current = null;
     // React may move this same DOM row on reorder/undo. Native Chromium loses
     // focus when a focused node moves; do not steal it from another control.
-    else if (document.activeElement === document.body) target.focus();
+    else if (nothingFocused()) target.focus();
   }, [order]);
   const move = (delta: number) => { if (selection.stopId && !blocked && index + delta >= 0 && index + delta < (route?.stopIds.length ?? 0)) { focusedStop.current = selection.stopId; onMove(selection.stopId, delta); } };
   const focusStop = (at: number) => {

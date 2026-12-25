@@ -1,0 +1,206 @@
+// Verified memory that survives a restart (SCENO-INT-32 #612, SCENO-INT-37 #617).
+//
+// VerifiedMemory lives in one process. MemoryFile runs each of its operations as
+// lock, load, decide, save: nothing is returned until it is on disk. A checkpoint
+// kept outside the directory names the state the file must hold, so an older copy
+// put back by mistake, by a backup tool or by someone else is refused rather than
+// read. Without that, a restore would undo an operator's rollback and let a used
+// evaluation count twice.
+//
+// Local files only. Contract: docs/intelligence/memory-store.md.
+import { closeSync, constants, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, sep } from 'node:path';
+import { decodeUtf8, parseJson } from './bounded-input.mjs';
+import { canonicalJson, recordDigest } from './schemas.mjs';
+import { VerifiedMemory } from './verified-memory.mjs';
+
+export const STATE_SCHEMA = 'sceno.intelligence.verified-memory-state/v1';
+export const CHECKPOINT_SCHEMA = 'sceno.intelligence.verified-memory-checkpoint/v1';
+const MAX_BYTES = 48 * 1024 * 1024;
+const HEX64 = /^[0-9a-f]{64}$/;
+
+export class MemoryFileError extends Error {
+  constructor(code) {
+    super(code);
+    this.code = code;
+  }
+}
+const requireThat = (ok, code) => { if (!ok) throw new MemoryFileError(code); };
+
+/** The parsed file, or null when there is none. A link, a damaged file or an oversized one is refused. */
+function readJson(path, code) {
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw new MemoryFileError(code);
+  }
+  try {
+    const stat = fstatSync(fd);
+    requireThat(stat.isFile() && stat.size <= MAX_BYTES, code);
+    return parseJson(decodeUtf8(readFileSync(fd)));
+  } catch (error) {
+    throw error instanceof MemoryFileError ? error : new MemoryFileError(code);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Replace a file in one step. The caller holds the lock, so a leftover `.next` is from a crash. */
+function replace(path, bytes) {
+  const next = `${path}.next`;
+  rmSync(next, { force: true });
+  const fd = openSync(next, 'wx', 0o600);
+  try {
+    writeFileSync(fd, bytes);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(next, path);
+  const dir = openSync(dirname(path), 'r');
+  try {
+    fsyncSync(dir);
+  } finally {
+    closeSync(dir);
+  }
+}
+
+/** A state document whose digest matches. The digest finds damage; the checkpoint finds replacement. */
+function checkedState(doc) {
+  requireThat(doc?.schema === STATE_SCHEMA && Object.keys(doc).length === 3 && doc.digest === recordDigest(doc.state), 'invalid-state');
+  return doc;
+}
+const encode = (state) => {
+  const bytes = Buffer.from(canonicalJson({ schema: STATE_SCHEMA, digest: recordDigest(state), state }));
+  requireThat(bytes.length <= MAX_BYTES, 'state-full');
+  return bytes;
+};
+
+export class MemoryFile {
+  #root;
+  #file;
+  #checkpoint;
+  #trusted;
+
+  /**
+   * `root` is a private directory of the owner's process, `checkpoint` a file
+   * outside it, and `trusted` everything VerifiedMemory's constructor takes.
+   */
+  constructor(root, { checkpoint, ...trusted }) {
+    this.#root = realpathSync(root);
+    this.#file = join(this.#root, 'memory.json');
+    this.#checkpoint = join(realpathSync(dirname(checkpoint)), checkpoint.split(/[\\/]/).at(-1));
+    // Kept together, one restore would put both back and nothing would be noticed.
+    requireThat(!this.#checkpoint.startsWith(this.#root + sep), 'checkpoint-inside-store');
+    this.#trusted = trusted;
+  }
+
+  #locked(work) {
+    const lock = join(this.#root, 'memory.lock');
+    try {
+      mkdirSync(lock, { mode: 0o700 });
+    } catch (error) {
+      throw error.code === 'EEXIST' ? new MemoryFileError('store-busy') : error;
+    }
+    try {
+      return work();
+    } finally {
+      rmdirSync(lock);
+    }
+  }
+
+  #expected() {
+    const mark = readJson(this.#checkpoint, 'invalid-checkpoint');
+    if (mark === null) return null;
+    requireThat(mark.schema === CHECKPOINT_SCHEMA && Object.keys(mark).length === 3 && [mark.digest, mark.next].every((d) => d === null || (typeof d === 'string' && HEX64.test(d))), 'invalid-checkpoint');
+    return mark;
+  }
+  #mark(digest, next) { replace(this.#checkpoint, canonicalJson({ schema: CHECKPOINT_SCHEMA, digest, next })); }
+
+  /** The saved state, only if it is the one the checkpoint names. */
+  #load() {
+    const mark = this.#expected();
+    requireThat(mark, 'no-checkpoint');
+    const doc = readJson(this.#file, 'invalid-state');
+    // A crash between create()'s two steps leaves a checkpoint and no file: nothing was ever stored.
+    requireThat(doc, 'no-state');
+    checkedState(doc);
+    if (mark.next === null) requireThat(doc.digest === mark.digest, 'store-restored');
+    else {
+      // The process stopped during a save. The file is whole and holds one side or the other.
+      requireThat(doc.digest === mark.digest || doc.digest === mark.next, 'store-restored');
+      this.#mark(doc.digest, null);
+    }
+    return doc;
+  }
+
+  #save(state, before) {
+    const bytes = encode(state);
+    const digest = recordDigest(state);
+    this.#mark(before, digest);
+    replace(this.#file, bytes);
+    this.#mark(digest, null);
+  }
+
+  /** Once, for a new memory. Afterwards a missing file or checkpoint is an error, never an empty start. */
+  create() {
+    this.#locked(() => {
+      const mark = this.#expected();
+      requireThat(readJson(this.#file, 'invalid-state') === null && (mark === null || mark.digest === null), 'state-exists');
+      this.#save(new VerifiedMemory(this.#trusted).snapshot(), null);
+    });
+  }
+
+  #run(operation) {
+    return this.#locked(() => {
+      const { state, digest } = this.#load();
+      const memory = new VerifiedMemory({ ...this.#trusted, saved: state });
+      const result = operation(memory);
+      // Reading can change the state too: a withdrawn admission revokes its claim.
+      const after = memory.snapshot();
+      if (recordDigest(after) !== digest) this.#save(after, digest);
+      return result;
+    });
+  }
+
+  admit(...args) { return this.#run((memory) => memory.admit(...args)); }
+  promote(...args) { return this.#run((memory) => memory.promote(...args)); }
+  assess(...args) { return this.#run((memory) => memory.assess(...args)); }
+  compare(...args) { return this.#run((memory) => memory.compare(...args)); }
+  active() { return this.#run((memory) => memory.active()); }
+  approved() { return this.#run((memory) => memory.approved()); }
+  /** Supervising operator only, as VerifiedMemory.rollback. */
+  rollback(...args) { return this.#run((memory) => memory.rollback(...args)); }
+
+  /** The current state as bytes. Take one after each change: only the latest can be restored. */
+  backup() {
+    return this.#locked(() => Buffer.from(canonicalJson(this.#load())));
+  }
+
+  /**
+   * Put a lost or damaged file back. Owner only. Accepts just the state the
+   * checkpoint names, because an older one has forgotten something: a revocation
+   * comes back from the admission authority, but a rollback or a used receipt does not.
+   */
+  restore(bytes) {
+    return this.#locked(() => {
+      const mark = this.#expected();
+      requireThat(mark, 'no-checkpoint');
+      let doc;
+      try {
+        doc = parseJson(decodeUtf8(bytes));
+      } catch {
+        throw new MemoryFileError('invalid-state');
+      }
+      checkedState(doc);
+      // During an interrupted save the file may already have been replaced, so only its newer side is safe.
+      requireThat(doc.digest === (mark.next ?? mark.digest), 'older-backup');
+      const memory = new VerifiedMemory({ ...this.#trusted, saved: doc.state });
+      replace(this.#file, encode(doc.state));
+      this.#mark(doc.digest, null);
+      return { digest: doc.digest, active: memory.snapshot().store.active };
+    });
+  }
+}

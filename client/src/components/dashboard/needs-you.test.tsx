@@ -117,6 +117,18 @@ it("a scene with no link reads No review link and offers only Share a take", () 
   expect(within(el).getByRole("link", { name: "Lobby" }).getAttribute("href")).toBe("/studio/s1");
 });
 
+it("names the latest take once, whatever it is called", () => {
+  const text = (latestTake: string | null) => {
+    cleanup();
+    render(<SceneCard scene={{ ...card(undefined), latestTake }} />);
+    return screen.getByTestId("scene-card-s1").textContent;
+  };
+  expect(text("Take 1")).toContain("1 object · Take 1");
+  expect(text("Take 1")).not.toMatch(/take Take/);
+  expect(text("Night look")).toContain("1 object · take Night look");
+  expect(text(null)).toContain("1 object · take —");
+});
+
 it("a live undecided link reads In review with pin counts and Open review", () => {
   render(<SceneCard scene={card(status({ state: "in_review", openPins: 3, outOfDatePins: 1 }))} />);
   const el = screen.getByTestId("scene-card-s1");

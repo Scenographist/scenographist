@@ -21,16 +21,12 @@ const PY_TEST = /(?:^|\/)test_[^/]+\.py$|_test\.py$/;
  * Tests that exist and that no CI command runs. Named here so the gap is
  * explicit: scripts/ci/test-discovery.test.mjs fails when a file outside this
  * list is not run, and when a file in it is run or gone.
- * The native suites run locally with `node --import tsx --test native/render/*.test.ts native/agent/*.test.ts`.
- * native/cloud is not in the gap: its offline fixture suite runs in validate.
+ * shot-delivery needs ffmpeg and ffprobe; like still.test.ts it runs locally with `node --import tsx --test native/render/*.test.ts`.
+ * still.test.ts decodes one preview with Python's Pillow, which validate does not install.
+ * Every other native suite runs offline in validate.
  */
 export const NOT_RUN_BY_CI = [
-  'native/agent/agent.test.ts',
-  'native/agent/posture.test.ts',
-  'native/render/shot-agent.test.ts',
   'native/render/shot-delivery.test.ts',
-  'native/render/shot.test.ts',
-  'native/render/still-agent.test.ts',
   'native/render/still.test.ts',
 ];
 

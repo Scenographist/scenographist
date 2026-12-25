@@ -39,6 +39,9 @@ function ReviewStatus({ review }: { review: SceneReviewStatus }) {
   );
 }
 
+/** Takes are named "Take 1" by default, so the word is added only to other names. */
+export const takeLabel = (name: string) => (/^take\b/i.test(name) ? name : `take ${name}`);
+
 export function SceneCard({ scene }: { scene: DashboardScene }) {
   const decision = scene.latestReview && scene.latestReview !== "none" ? scene.latestReview : null;
   const review = scene.review;
@@ -51,7 +54,7 @@ export function SceneCard({ scene }: { scene: DashboardScene }) {
     <>
       <p className="text-xs font-mono text-muted-foreground">
         <span className="capitalize">{scene.discipline}</span> · {formatLength(scene.footprint.width)} × {formatLength(scene.footprint.depth)} ·{" "}
-        {scene.objectCount} {scene.objectCount === 1 ? "object" : "objects"} · take {scene.latestTake ?? "—"}
+        {scene.objectCount} {scene.objectCount === 1 ? "object" : "objects"} · {takeLabel(scene.latestTake ?? "—")}
       </p>
       <StageBar stage={scene.stage} />
       <p className="text-xs font-mono text-muted-foreground" data-testid="handoff-formats">
