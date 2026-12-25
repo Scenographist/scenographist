@@ -609,12 +609,14 @@ export function validateCollectionRecord(kind, record) {
     const names = record.artifacts.map((a) => a.name).filter((n) => n !== null);
     if (new Set(names).size !== names.length) problems.push('/artifacts names one artifact twice');
     record.artifacts.forEach((a, i) => {
+      if (nameHoldsSecret(a.name)) problems.push(`/artifacts/${i}/name is not one to store`);
       outcome(a, `/artifacts/${i}`);
       if (a.name === null ? a.outcome !== 'refused' || a.id !== undefined : a.id !== idOf(a.name)) problems.push(`/artifacts/${i}/id does not match`);
     });
     return problems;
   }
   outcome(record, '/');
+  if (nameHoldsSecret(record.artifact.name)) problems.push('/artifact/name is not one to store');
   if (record.id !== idOf(record.artifact.name)) problems.push('/id does not match');
   if (record.outcome === 'verified' && !record.manifestDigest) problems.push('/manifestDigest is missing');
   if (record.outcome === 'missing' ? record.members.length || record.manifestDigest : record.artifact.expired !== false || !record.artifact.zipSha256 || record.artifact.id === undefined) problems.push('/artifact does not fit the outcome');

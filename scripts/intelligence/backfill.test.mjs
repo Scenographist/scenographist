@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { SCHEMA, checkStore, CHECKPOINT_FILE, RECHECK_FILE, RECHECK_SCHEMA, readRecheck, backfill, backoff, readRunPage, readCheckpoint, writeCheckpoint, validateCheckpoint, emptyCheckpoint } from './backfill.mjs';
 import { LIMITS as BOUNDS } from './bounded-input.mjs';
-import { makeTransport, eventId, collectRun, runRecordOf, storable, writeCollection } from './collector.mjs';
+import { makeTransport, eventId, collectRun, runRecordOf, storable, validateCollectionRecord, writeCollection } from './collector.mjs';
 
 test('a checkpoint that does not fit on the disk is an error, and the last good one stays', { skip: process.platform === 'win32' }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'backfill-full-'));
@@ -1378,6 +1378,22 @@ test('the store check reports what the records do not list and what they should 
     const { id: _a, ...oldRecord } = record;
     write({ ...run, artifacts: run.artifacts.map(({ id: _b, ...a }) => a) }, oldRecord);
     assert.deepEqual(checkStore(out, REPO).problems, []);
+  }));
+
+test('the store check reports a secret in an artifact name, whatever the outcome', () =>
+  withStore(async (out) => {
+    await backfill({ transport: fakeApi([makeRun(342)]).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    const attempt = join(out, '342', '1'), name = ['ghp', 'A'.repeat(36)].join('_'); // synthetic
+    const run = JSON.parse(readFileSync(join(attempt, '_run.json'), 'utf8')), record = JSON.parse(readFileSync(join(attempt, 'report', 'record.json'), 'utf8'));
+    const id = eventId(REPO, '342', 1, name);
+    const refused = { id, name, outcome: 'refused', problems: ['invalid-manifest'] };
+    writeFileSync(join(attempt, '_run.json'), JSON.stringify({ ...run, artifacts: [...run.artifacts, refused] }));
+    assert.deepEqual(checkStore(out, REPO).problems, [{ key: '342/1', code: 'store-outdated' }], 'refused');
+    renameSync(join(attempt, 'report'), join(attempt, name));
+    writeFileSync(join(attempt, '_run.json'), JSON.stringify({ ...run, artifacts: run.artifacts.map((a) => ({ ...a, id, name })) }));
+    writeFileSync(join(attempt, name, 'record.json'), JSON.stringify({ ...record, id, artifact: { ...record.artifact, name } }));
+    assert.deepEqual(checkStore(out, REPO).problems, [{ key: '342/1', code: 'store-outdated' }], 'stored');
+    assert.ok(validateCollectionRecord('artifact', { ...record, id, artifact: { ...record.artifact, name } }).includes('/artifact/name is not one to store'));
   }));
 
 test('a value that redaction makes too long to read back is not stored', () => {
