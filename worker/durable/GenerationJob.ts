@@ -16,7 +16,10 @@ import type { Env } from "../env";
 import type { GenerationMessage } from "../queue";
 import { SubmissionUnknown } from "../lib/providerHttp";
 import {
+  ACCEPTED_NOT_CLEARED,
+  ACCEPTED_NOT_CONFIGURED,
   PROCESSING_INTERRUPTED,
+  PROCESSING_TIMED_OUT,
   PROVIDER_OUTCOME_UNKNOWN,
   requiresReconciliation,
   SUBMISSION_INTERRUPTED,
@@ -280,6 +283,7 @@ export class GenerationJob implements DurableObject {
       await this.fail(
         job,
         error instanceof Error ? error.message : "The source is unavailable",
+        { reconciliation: true },
       );
       return;
     }
@@ -294,7 +298,8 @@ export class GenerationJob implements DurableObject {
     } catch {
       await this.fail(
         job,
-        "Provider clearance or recorded price is unavailable",
+        ACCEPTED_NOT_CLEARED,
+        { reconciliation: true },
       );
       return;
     }
@@ -306,7 +311,7 @@ export class GenerationJob implements DurableObject {
     if (!adapter || !key) {
       await this.fail(job, executionRefused(this.env, job.provider)
         ? HOSTED_OFF_RUNNING
-        : "Generation is not configured for this provider");
+        : ACCEPTED_NOT_CONFIGURED, { reconciliation: true });
       return;
     }
 
@@ -539,7 +544,7 @@ export class GenerationJob implements DurableObject {
     const attempts = job.attempts + 1;
 
     if (attempts >= MAX_ATTEMPTS) {
-      await this.fail(job, "Generation timed out");
+      await this.fail(job, PROCESSING_TIMED_OUT, { reconciliation: true });
       return;
     }
 
@@ -761,7 +766,6 @@ export class GenerationJob implements DurableObject {
     await this.endJob();
     if (!failed.meta.changes) return;
     await this.notify(job, "failed", job.progress ?? 0, message);
-    if (reconciliation) return;
     const adapter = findAdapter(job.kind, job.provider);
     await adapter
       ?.failed?.(this.env, job, message)

@@ -12,7 +12,7 @@ import { id, now } from "../lib/ids";
 import { ApiError, notFound } from "../lib/errors";
 import { requiresReconciliation } from "../lib/job-reconciliation";
 import { assertProvider, isProviderId, type ProviderId } from "./providers";
-import { requireAdapter } from "./adapters";
+import { findAdapter, requireAdapter } from "./adapters";
 import { priceFor } from "./pricing";
 
 export interface JobInput {
@@ -229,6 +229,14 @@ export async function cancelJob(
   await env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(jobId))
     .fetch("https://do/cancel", { method: "POST" })
     .catch((e) => console.error(`Cancel of ${jobId} not delivered:`, e));
+  // A world shows its run's state in the scene; without this it stays "Generating".
+  if (row.provider)
+    await findAdapter(row.kind, row.provider)
+      ?.failed?.(env, {
+        jobId, userId, kind: row.kind, provider: row.provider, sceneId: row.scene_id, objectId: row.object_id,
+        taskId: row.provider_job_id ?? "", stage: "cancelled", quality: null, attempts: 0,
+      }, reason)
+      .catch((e) => console.error(`Scene update after cancel of ${jobId} failed:`, e));
   return getJob(env, userId, jobId);
 }
 
