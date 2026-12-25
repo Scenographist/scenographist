@@ -101,6 +101,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/admin/grants": "admin",
   "POST /api/admin/grants": "admin",
   "POST /api/admin/grants/:userId/revoke": "admin",
+  "POST /api/admin/users/:userId/end-access": "admin",
   "GET /api/admin/fleet": "admin",
 
   "POST /api/logout": "session",
@@ -289,7 +290,7 @@ const placeholder = (path: string) => path.replace(/:[A-Za-z]+/g, "placeholder")
 
 /**
  * The matrix sends more requests per user than the limiters allow in a minute.
- * The limiter fails open without its binding (middleware/rateLimit.ts), and it
+ * Outside production the limiter runs without its binding (middleware/rateLimit.ts). It
  * is tested elsewhere, so these requests run without one.
  */
 const unlimited = Object.create(env, {

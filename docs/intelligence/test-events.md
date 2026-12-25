@@ -84,6 +84,12 @@ looks like a skip. Here those tests are `setup-blocked`. A real `it.skip` in
 such a file is also reported `setup-blocked`, which over-reports rather than
 hides a failure.
 
+**Limit:** when `beforeAll` throws inside a `describe` group, Vitest 4.1.12
+marks the file `failed` but gives no error for it. If no other test of the file
+fails, the file is a `setup-failure` as above. If one does, the file is `failed`
+and the group's tests are reported as `skipped`, like a real skip: the file is
+never reported as passed, but the setup failure itself is not visible.
+
 Durations are integer milliseconds for `passed` and `assertion-failure` and
 `null` otherwise. A missing duration is `null`, never 0.
 

@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import { FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { useDialogReturnFocus } from "@/hooks/use-dialog-return-focus";
 import { sceneHasBriefKey } from "@/hooks/use-scene";
 import { SCENE_BRIEF_COMMAND, useShortcut } from "@/lib/shortcuts";
 import type { SceneBrief as SceneBriefText } from "@shared/scene-creation";
@@ -14,7 +13,6 @@ import type { SceneBrief as SceneBriefText } from "@shared/scene-creation";
  * narrower top bars have no room for it, so there More lists the command registered here. */
 export function SceneBrief({ sceneId }: { sceneId: string }) {
   const [open, setOpen] = useState(false);
-  const returnFocus = useDialogReturnFocus();
   const { data: shown = false } = useQuery<boolean>({ queryKey: sceneHasBriefKey(sceneId), enabled: false });
   const query = useQuery<SceneBriefText>({ queryKey: [`/api/scenes/${sceneId}/brief`], enabled: shown && open, networkMode: "always" });
   const brief = query.data?.brief;
@@ -29,7 +27,7 @@ export function SceneBrief({ sceneId }: { sceneId: string }) {
       <FileText className="h-4 w-4" aria-hidden />Brief
     </Button>
     <Sheet open={open} onOpenChange={setOpen}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-lg" {...returnFocus}>
+      <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
         <SheetHeader>
           <SheetTitle>Scene brief</SheetTitle>
           <SheetDescription>The text this scene was started from. Only you can read it here; takes, review links and exports do not include it.</SheetDescription>
