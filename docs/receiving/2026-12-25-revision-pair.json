@@ -1,0 +1,188 @@
+{
+  "version": 1,
+  "fixture": "museum-full-second-revision/1 with a sign turned 20, 30 and 40 degrees",
+  "baseline": "#1049 (27c29223) with package details",
+  "scope": "synthetic-local-unreleased",
+  "checker": "scripts/receiving/geometry/pair_check.py --self-test",
+  "tolerances": {
+    "lengthM": 1e-05,
+    "volumeM3": 1e-06,
+    "time": "exact"
+  },
+  "readers": {
+    "usd": [
+      0,
+      26,
+      11
+    ],
+    "ifcopenshell": "0.9.0.post1",
+    "ezdxf": "1.4.5"
+  },
+  "revisions": {
+    "A": {
+      "expected": {
+        "speaker": 5,
+        "aperture": 2.0,
+        "m3": 0.3,
+        "seconds": 1,
+        "frame": 24,
+        "sample": 48000
+      },
+      "source": {
+        "sceneId": "scene-97e29924-ea8b-4468-8f59-cb14d2bdcdf4",
+        "title": "Three-room exhibition",
+        "sceneRevision": 2,
+        "take": {
+          "id": "take-199cb008",
+          "number": 2,
+          "name": "A"
+        },
+        "snapshotSha256": "fbe2a3db6f02459c59c8efe115eafa5c0695aa765d3e3943dc6116b9fd106107"
+      },
+      "archives": {
+        "engine": "cb685ab122ff7be7757fca1a735c2f6ef360a6729bb38f8e19f9355c1cb8f5c5",
+        "previs": "761278fe0fc923c3336b6498bd54ea1213abe2d6958f307469573901efae11a8",
+        "stage": "6b7ecaccb742a7a92a802729367a276816d1bde78c319fe7baf038bb9eb5679f",
+        "bim": "28556e509b271b7748191bb11966a6ea56b5831bf656df0ae56d04920f5ec3c7"
+      }
+    },
+    "B": {
+      "expected": {
+        "speaker": 4,
+        "aperture": 2.2,
+        "m3": 0.27,
+        "seconds": 2,
+        "frame": 48,
+        "sample": 96000
+      },
+      "source": {
+        "sceneId": "scene-97e29924-ea8b-4468-8f59-cb14d2bdcdf4",
+        "title": "Three-room exhibition",
+        "sceneRevision": 7,
+        "take": {
+          "id": "take-f01df647",
+          "number": 3,
+          "name": "B"
+        },
+        "snapshotSha256": "641f74c76352f0d9106924a55612569256764f34635a3bb10ed90ecc3e9bbf8b"
+      },
+      "archives": {
+        "engine": "667a48b37ab0449fa1018b56c44da3b52a1a6dc7e0e85051802fcc4f4417b956",
+        "previs": "e7f6b43673481dd1aacf3324a4ed0c13367e5cb2dad76a92f7affd9a8aca460d",
+        "stage": "23e904d2f640f370c3e66c588a87ef061a45edc14bb5dbaae6cc70c0354e6876",
+        "bim": "8e78939d5dd8a001f005c2a44e39085ef60be583e474442c4c914a4318abd05e"
+      }
+    }
+  },
+  "refused": [
+    {
+      "fault": "GLB in millimetres",
+      "by": "GLB graphic position is [-7000.0, 1200.0, -3000.0]"
+    },
+    {
+      "fault": "GLB mirrored front to back",
+      "by": "GLB graphic position is [-7.0, 1.2, 3.0]"
+    },
+    {
+      "fault": "GLB material renamed",
+      "by": "GLB graphic material is oak"
+    },
+    {
+      "fault": "GLB aperture of the other revision",
+      "by": "GLB frame volume is 0.3 not 0.27"
+    },
+    {
+      "fault": "USD says metres",
+      "by": "USD graphic position is [-700.0, 120.0, -300.0]"
+    },
+    {
+      "fault": "USD says Z up",
+      "by": "USD graphic position is [-7.0, -3.0, -1.2]"
+    },
+    {
+      "fault": "GLB turned the other way",
+      "by": "GLB turned-sign size is [1.180099, 1.095107, 0.801108]"
+    },
+    {
+      "fault": "USD turns in another axis order",
+      "by": "USD turned-sign size is [1.180099, 1.277603, 0.58788]"
+    },
+    {
+      "fault": "USD moves before it turns",
+      "by": "USD turned-sign position is [5.543911, 6.546036, 0.643785]"
+    },
+    {
+      "fault": "USD layer not found",
+      "by": "USD layer missing"
+    },
+    {
+      "fault": "USD solid missing",
+      "by": "USD has no stand"
+    },
+    {
+      "fault": "DXF in millimetres",
+      "by": "DXF stage/layout.dxf has 0 bodies like graphic"
+    },
+    {
+      "fault": "DXF mirrored",
+      "by": "DXF stage/layout.dxf has 0 bodies like graphic"
+    },
+    {
+      "fault": "DXF solid missing",
+      "by": "DXF bim/scene.dxf has 0 bodies like stand"
+    },
+    {
+      "fault": "IFC in millimetres",
+      "by": "IFC graphic position is [-0.007, 0.0012, -0.003]"
+    },
+    {
+      "fault": "IFC opening not cut",
+      "by": "IFC frame volume is 0.6 not 0.27"
+    },
+    {
+      "fault": "IFC material renamed",
+      "by": "IFC graphic material is oak"
+    },
+    {
+      "fault": "MVR mirrored",
+      "by": "MVR fixture position is [0.0, 3.0, -3.0] not [0, 3, 3]"
+    },
+    {
+      "fault": "MVR fixture file missing",
+      "by": "MVR fixture file missing: Scenographist@Generic_Profile_30deg.gdtf"
+    },
+    {
+      "fault": "cue time of the other revision",
+      "by": "cue time is 1"
+    },
+    {
+      "fault": "cue one frame late",
+      "by": "cue frame is 49"
+    },
+    {
+      "fault": "sound at the old position",
+      "by": "sound position is [5.0, 0.75, -3.0] not [4, 0.75, -3]"
+    },
+    {
+      "fault": "recording digest changed",
+      "by": "recording digest differs"
+    },
+    {
+      "fault": "details state wrong units",
+      "by": "package details state another frame for previs/scene.usda"
+    },
+    {
+      "fault": "one pack from another revision",
+      "by": "the four packages have different sources"
+    },
+    {
+      "fault": "a file is not listed",
+      "by": "package details list other files"
+    }
+  ],
+  "notOpenedIn": [
+    "Unity",
+    "Unreal Engine",
+    "desktop BIM, CAD, previs or lighting applications"
+  ]
+}

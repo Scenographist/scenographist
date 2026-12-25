@@ -43,6 +43,28 @@ python scripts/receiving/geometry/revision_check.py engine-A.zip previs-A.zip st
 python scripts/receiving/geometry/revision_check.py engine-B.zip previs-B.zip stage-B.zip bim-B.zip --aperture 2.2
 ```
 
+To check both revisions at once, put the eight archives in one directory:
+
+```sh
+python scripts/receiving/geometry/pair_check.py DIRECTORY --self-test
+```
+
+`pair_check.py` holds the expected scene as numbers written by hand. It opens each file with a separate reader, turns it back into scene metres with the units and up axis that file declares, and compares.
+
+| | A | B |
+| --- | ---: | ---: |
+| Aperture width | 2.00 m | 2.20 m |
+| Frame volume, (3 × 2 − width × 1.5) × 0.1 | 0.300 m³ | 0.270 m³ |
+| Cue | 1 s, frame 24, sample 48,000 | 2 s, frame 48, sample 96,000 |
+| Speaker and sound source | x = 5 m | x = 4 m |
+
+- **Compared:** the corners of every solid in GLB, OpenUSD, both DXF files and IFC; material IDs in GLB, OpenUSD, IFC and `materials.json`; the light, its aim and the camera in OpenUSD; the fixture and its focus in MVR; `timing/` in all four packages; and `package-info.json` against what the readers found.
+- **Tolerances:** 0.01 mm on lengths, because GLB stores 32-bit numbers (0.0005 mm at 7 m); 1 cm³ on volumes; none on time.
+- **Turn order:** only the sign can show a mistake here. It is turned 20°, 30° and 40° about X, Y and Z. Before it was added, moving and turning in the wrong order passed: the light lands on the same point either way.
+- **`--self-test`** breaks revision B in 26 ways, one at a time, and needs the matching check to refuse each one.
+
+On 25 December both revisions passed and all 26 faults were refused ([receipt](receiving/2026-12-25-revision-pair.json)). DXF carries no names or materials, so its solids are matched by shape and place alone. STEP is not in these packages; [native-step.md](native-step.md) covers it.
+
 ## Acceptance holds
 
 - Game receives the revised width in the display aperture node. With writer profile 3 the frame is drawn with the aperture cut out. Its collision stays a closed box, because a window is not a way through. Gameplay traversal and Unity or Unreal acceptance remain open under the engine work and #148.

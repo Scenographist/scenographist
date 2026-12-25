@@ -448,3 +448,22 @@ Every pack carries these when the scene has cues or sound sources.
 - The sample is blank when a cue falls between two samples. Ticks are always exact.
 - The position is blank when a source follows an object that is not in the package.
 - Nothing here plays a cue in the receiving application.
+
+## Package details (`package-info.json`)
+
+Every pack made from now on carries this file. It answers, without the app, what the package came from and how to read it.
+
+| Field | Contents |
+| --- | --- |
+| `source` | Scene, scene revision, take, and the SHA-256 of the frozen snapshot |
+| `writer` | Application release and the profile version of each writer |
+| `package` | The kind of pack and the options that were asked for |
+| `files` | Each file's fidelity and units. For geometry files also metres per unit, up axis, handedness, how scene axes map to it, where object IDs are, and what the format leaves out |
+| `objects` | Each object's ID, parent, status, material, where its shape came from and its stored meshes |
+| `limitations`, `notIncluded` | The warnings shown before export, and what stays out |
+
+- The file is written from the frozen snapshot, so later edits to the scene do not change it.
+- Packages made earlier keep their files and gain nothing. The `packageInfoProfile` stamp decides.
+- An engine package requested through the API without a target does not get this file, so its bytes stay as they were.
+- `release` is `null` on a build that does not know its release.
+- It holds no digest of the other files. [Package receipts](package-receipts.md) do.

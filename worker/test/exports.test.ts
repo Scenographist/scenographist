@@ -137,7 +137,7 @@ describe("export plan", () => {
     const res = await requestAs(user, `/api/scenes/${scene.id}/exports/plan`, json("POST", { kind: "bim" }));
     expect(res.status).toBe(200);
     const plan = (await res.json()) as { files: { path: string; fidelity: string; estimatedBytes: number }[]; warnings: string[]; targets: { status: string }[] };
-    expect(plan.files.map((f) => f.path)).toEqual(["bim/scene.dxf", "bim/scene.ifc", "bim/schedule-map.json", "bim/schedule.csv"]);
+    expect(plan.files.map((f) => f.path)).toEqual(["bim/scene.dxf", "bim/scene.ifc", "bim/schedule-map.json", "bim/schedule.csv", "package-info.json"]);
     // A generated object is drawn in every BIM file, so none is exact.
     expect(plan.files.every((f) => f.fidelity === "visual_only")).toBe(true);
     expect(plan.files.every((f) => f.estimatedBytes > 0)).toBe(true);
@@ -284,7 +284,7 @@ describe("export jobs", () => {
     const s = (await (await status(id)).json()) as { status: string; error: string; files: { path: string; status: string; error: string | null }[] };
     expect(s.status).toBe("failed");
     expect(await env.DB.prepare("SELECT stage FROM scenes WHERE id = ?").bind(scene.id).first("stage")).not.toBe("handed_off");
-    expect(s.error).toMatch(/1 of 5 files could not be written/);
+    expect(s.error).toMatch(/1 of 6 files could not be written/);
     expect(s.files.find((f) => f.path === "models/chair.glb")).toMatchObject({ status: "failed" });
     expect(s.files.find((f) => f.path === "models/chair.glb")!.error).toMatch(/stored mesh for Object chair is missing/);
     const job = await env.DB.prepare("SELECT status, error FROM generation_jobs WHERE id = 'job-x'").first();
@@ -715,12 +715,20 @@ describe("per-pack options", () => {
       sent = [];
       const plain = await createPackage(kind);
       const plainOptions = await env.DB.prepare("SELECT options FROM export_packages WHERE id = ?").bind(plain).first("options");
-      expect(plainOptions).toBe(kind === "engine" ? "{}" : '{"openingWriterProfile":1}');
+      expect(plainOptions).toBe(kind === "engine" ? "{}" : '{"openingWriterProfile":1,"packageInfoProfile":1}');
       const explicit = await createPackage(kind, { blockout: "boxes", visualOnly: "proxies", collision: true });
       await handleQueueBatch(batch(sent.map((m) => m.body)), env);
       const a = await read(plain), b = await read(explicit);
       expect(Object.keys(a).length).toBeGreaterThan(0);
-      expect(a).toEqual(b);
+      // The package details name the options that were asked for; every other file is the same.
+      const { "package-info.json": plainInfo, ...plainFiles } = a, { "package-info.json": explicitInfo, ...explicitFiles } = b;
+      expect(plainFiles).toEqual(explicitFiles);
+      if (kind === "stage") {
+        const [p, e] = [plainInfo, explicitInfo].map((x) => JSON.parse(new TextDecoder().decode(x)));
+        expect(p.package.settings).toEqual({});
+        expect({ ...e, package: p.package }).toEqual(p);
+        expect(e.package.settings).toEqual({ blockout: "boxes", visualOnly: "proxies", collision: true });
+      } else expect(plainInfo ?? explicitInfo).toBeUndefined();
       // And the same bytes the writers produce without any options at all.
       const ctx: ExportContext = { env, userId: user.id, sceneId: scene.id, scene };
       for (const path of ["engine/scene.glb", "stage/layout.dxf"].filter((p) => p in a)) {

@@ -19,6 +19,7 @@ import { inspectRig, MvrValidationError } from "../../shared/export/mvr";
 import { inspectSiteOpenings } from "../services/export/ifc-site";
 import { inspectIfc, IfcValidationError } from "../services/export/ifc-geometry";
 import { loadExtras, planPackage } from "../services/export/manifest";
+import { splitOptions } from "../services/export/package-info";
 import { packageTargets } from "../services/export/target-status";
 import { markHandedOff } from "../services/export/handler";
 import { PACK_KINDS, type PackKind, type TakeSource } from "../services/export/registry";
@@ -83,7 +84,9 @@ async function plan(env: Env, userId: string, sceneId: string, body: z.infer<typ
   const profiled = body.kind === "engine" && body.options.target ? { ...body.options, engineWriterProfile: 3 }
     : body.kind === "engine" ? body.options
     : { ...body.options, openingWriterProfile: 1, ...(body.kind === "bim" ? { ifcWriterProfile: 2 } : {}) };
-  const options = hasTiming(exported) && (body.kind !== "engine" || body.options.target) ? { ...profiled, timingWriterProfile: 1 } : profiled;
+  // An engine request without a target keeps the files it always had.
+  const options = body.kind === "engine" && !body.options.target ? profiled
+    : { ...profiled, ...(hasTiming(exported) ? { timingWriterProfile: 1 } : {}), packageInfoProfile: 1 };
   const extras = await loadExtras({ env, userId, sceneId, options, scene: exported, take }, body.kind);
   const result = planPackage(exported, body.kind, extras, body.options);
   const extra = optionWarnings(body.kind, body.options, scene, exported);
@@ -97,8 +100,7 @@ const packageStatus = (pkg: { status: string; cancelled_at?: string | null }) =>
   pkg.cancelled_at ? "cancelled" : pkg.status;
 
 export function requestedOptions(stored: string) {
-  const { engineWriterProfile: _engine, ifcWriterProfile: _ifc, openingWriterProfile: _opening, timingWriterProfile: _timing, ...rest } = JSON.parse(stored);
-  return rest;
+  return splitOptions(JSON.parse(stored)).settings;
 }
 
 /**

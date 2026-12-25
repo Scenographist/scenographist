@@ -8,6 +8,7 @@ import {experienceOf} from '../../../shared/lens/experience/saved';
 import { SOURCE_MATERIAL_WARNING } from "../../../shared/materials";
 import type { Scene } from "../../../shared/scene";
 import "./contributors";
+import "./package-info";
 import { contributorsFor, type ExportContext, type PackKind, type PlannedFile } from "./registry";
 import { builtInWriters, EXPORT_TARGETS, type ExportTarget } from "./targets";
 import { drawnObjects } from "./geometry";

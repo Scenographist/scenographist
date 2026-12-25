@@ -16,6 +16,7 @@ const WRITER_UNITS: Record<string, string> = {
   schedule: "metres",
   "build-sheet-cut-lists": "millimetres",
   "scene-materials": "no lengths",
+  "package-info": "no lengths; states each file's own",
   "experience-plan": "metres, X/Z plan (Y up)",
   "experience-power-av": "metres and watts",
   models: "as generated (not rescaled)",
