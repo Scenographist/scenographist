@@ -55,6 +55,11 @@ made it: signing belongs to #584 and #586.
 
 Hand-stated anchors check the reference itself, not only its agreement with the product. Examples: 14,700 flicks is one sample at 48 kHz, 16,000 flicks is one sample at 44.1 kHz, and 29,429,400 flicks is one frame at 23.976 fps.
 
+Each case's `inputs` hold everything its expected value depends on: tick base, ramp,
+envelope points, distance model, listener, and the render and signal settings. The
+receipt can therefore be recomputed without this source. One such recalculation in
+Python, sharing no code with either side, gave all 279 values.
+
 ## Adversarial fixtures
 
 Wrong implementations that must fail a named case:

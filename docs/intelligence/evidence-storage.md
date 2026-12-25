@@ -84,6 +84,16 @@ re-applying 0002 brought back a rights view that ignores the ledger, so an
 approval restored from an export read as current after it had been revoked.
 Run each script as one transaction, or stop at the first error.
 
+**Revocations accepted while 0004 is rolled back.** Migration 0004 does not
+copy existing records into the ledger, so these stay missing from it after a
+re-apply. The live database still treats the admission as revoked and refuses
+evidence reads for its whole repository. A restore takes newer revocations
+only from the ledger, so `restoreLocalBackup` refuses to run
+(`revocation ledger is incomplete`). It refuses for the same reason once 0002
+has been rolled back and any admission had been recorded: that rollback
+deletes the records, so nothing can show that none of them was a revocation.
+There is no tool yet to add the missing rows.
+
 ```bash
 node --import tsx --test intelligence-worker/test/rollback.test.ts
 ```

@@ -148,6 +148,11 @@ for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: '
     await expect(dialog.getByTestId('export-units')).toBeVisible();
     await expect(dialog.getByTestId('export-file-tree')).toBeVisible();
     await expect(dialog.getByTestId('export-file-tree')).toContainText('stage/layout.dxfmetres, Z up');
+    // #842: every target says what this package does with it.
+    const targets = dialog.getByRole('list', { name: 'Targets', exact: true });
+    await expect(targets).toContainText('IncludedLayout (DXF, 3D faces) · stage/layout.dxf');
+    await expect(targets).toContainText('Not neededMVR with GDTF fixtures — This scene has no lighting fixtures.');
+    await expect(dialog.getByTestId('export-contents')).toContainText('Complete Stage pack');
     await expect(dialog.getByTestId('export-file-tree').getByText('visual only', { exact: true }).first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await testInfo.attach(`export-sheet-check-files-${viewport.name}`, { body: await page.screenshot(), contentType: 'image/png' });
@@ -169,6 +174,7 @@ for (const viewport of [{ name: 'desktop', width: 1440, height: 900 }, { name: '
     await expect(exclusion).toContainText('Consequence: every file of the Stage pack ships without this object');
     await expect(dialog.getByTestId('export-blocking')).toContainText('1 excluded object needs confirming');
     const exportButton = dialog.getByRole('button', { name: 'Export', exact: true });
+    await expect(dialog.getByTestId('export-contents')).toContainText('Not a complete Stage pack');
     await expect(exportButton).toBeDisabled();
     await expect(dialog.getByTestId('export-held')).toHaveText('Export is held at 1 blocking.');
     await testInfo.attach(`export-sheet-exclusion-${viewport.name}`, { body: await page.screenshot(), contentType: 'image/png' });
