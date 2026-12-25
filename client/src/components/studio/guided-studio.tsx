@@ -21,6 +21,7 @@ import { SceneHistoryControls } from "./scene-history-controls";
 import { nothingFocused } from "@/lib/return-focus";
 import { Viewport, type CameraPose, type ViewportTool } from "./viewport";
 import { deferredControls, editable, guidedNextAction, nudge, type GuidedNextAction, type StudioWorkspace } from "./guided-model";
+import { resizeOps } from "./resize-ops";
 import { GuidedName } from "./guided-name";
 import { GuidedObjectList, type ObjectListHandle } from "./guided-object-list";
 
@@ -502,7 +503,7 @@ export function GuidedStudio({
                     className={mobile ? "min-h-11" : undefined} readOnly={disabled || undefined}
                     onCommit={(value) => {
                       const was = object.size[axis];
-                      onEdit([{ type: "resize", id: object.id, size: { ...object.size, [axis]: value } }]);
+                      onEdit(resizeOps(object, axis, value));
                       if (value !== was) {
                         sayWhenSaved(object.id, (o) => o.size[axis] === value, () => {
                           setApplied({ id: object.id, name, was, value, revision: scene.revision });
