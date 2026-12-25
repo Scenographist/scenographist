@@ -5,7 +5,7 @@
  * Nothing here owns scene, selection, camera, tool, take or history state:
  * the Studio page passes them in, so a switch keeps all of them.
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type MutableRefObject, type RefObject } from "react";
 import { blockoutSettings, type Scene, type SceneObject, type SceneOp } from "@shared/scene";
 import { Button } from "@/components/ui/button";
 import { LengthInput } from "@/components/ui/length-input";
@@ -17,6 +17,7 @@ import { formatLength, useDisplayUnits } from "@/lib/units";
 import { lengthInput } from "@shared/units";
 import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
+import { useLargeText } from "@/hooks/use-large-text";
 import { drawToOp } from "./blockout";
 import { savedDetail, useToday } from "./saved-time";
 import { GrabHandle, useSwipeDown } from "./swipe-down";
@@ -195,12 +196,16 @@ export function GuidedStudio({
   // A phone held sideways: the scene is about 140 px high, with width to spare.
   const narrow = useMedia("(max-width: 639px)"), short = useMedia("(max-height: 500px)"), phone = mobile && (narrow || short);
   const tiny = useMedia("(max-height: 640px)");
-  const sideways = useMedia("(min-width: 560px) and (max-height: 500px)") && mobile;
+  // At large text the words need a phone's screen: the scene waits behind Show plan, 3D (#137).
+  const large = useLargeText() && mobile, [sceneShown, setSceneShown] = useState(false);
+  // On a low screen that is not enough: there Guided scrolls as a page does.
+  const scrolls = large && tiny;
+  const sideways = useMedia("(min-width: 560px) and (max-height: 500px)") && mobile && !large;
   const [toolsOpen, setToolsOpen] = useState(false);
   const [placing, setPlacing] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const adjustButton = useRef<HTMLButtonElement>(null),
-    toolsButton = useRef<HTMLButtonElement>(null),
+    toolsButton = useRef<HTMLButtonElement | null>(null),
     nextButton = useRef<HTMLButtonElement>(null),
     stopButton = useRef<HTMLButtonElement>(null),
     toolsPanel = useRef<HTMLDivElement>(null),
@@ -474,12 +479,18 @@ export function GuidedStudio({
       ))}
     </div>
   );
+  // A walk, a placement and what the 3D view has to say need it open.
+  const needed = walking || placing || lost || viewportNotice, folded = large && !sceneShown && !needed;
   const docked = mobile && !walking && (panelShown || toolsOpen || pathShown);
+  // Where Guided scrolls as a page, a sheet opened from far down the list starts at its title.
+  useEffect(() => {
+    if (scrolls && docked && !dock?.contains(document.activeElement)) dock?.scrollIntoView?.({ block: "start" });
+  }, [scrolls, docked, dock, panelShown, toolsOpen, pathStep]);
   const swipePanel = useSwipeDown(closePanel), swipeTools = useSwipeDown(closeTools);
   return (
     <section
       aria-label="Guided Studio"
-      className="relative flex min-h-0 flex-1 flex-col"
+      className={cn("relative flex min-h-0 flex-1 flex-col", scrolls && "overflow-y-auto")}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || !stepBack()) return;
         event.stopPropagation();
@@ -492,14 +503,14 @@ export function GuidedStudio({
           so no state or name takes height from the model. The details stay
           for AT. */}
       {mobile ? (
-        <header className="flex min-w-0 items-center gap-2 border-b px-3">
-          <div className="min-w-0 flex-1">
-            <h1 className="truncate font-serif text-lg leading-6" title={scene.title}>{scene.title}</h1>
+        <header className={cn("flex min-w-0 items-center gap-2 border-b px-3", large && "shrink-0 flex-wrap gap-y-1 py-1.5")}>
+          <div className={cn("min-w-0 flex-1", large && "basis-full")}>
+            <h1 className={cn("font-serif text-lg leading-6", large ? "line-clamp-2 break-words" : "truncate")} title={scene.title}>{scene.title}</h1>
             <span className="sr-only">{details}</span>
-            <div className="flex h-4 min-w-0 items-center gap-1.5 text-[11px] leading-4">
+            <div className={cn("flex min-w-0 items-center gap-x-1.5 text-[11px] leading-4", large ? "flex-wrap" : "h-4")}>
               <GuidedSaveState inline savedAt={savedAt} take={take} pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} />
               <p role="status" data-testid="guided-selection-bar" className={cn("relative min-w-0 truncate", panelOpen && object && "hidden")}>
-                <span aria-hidden className="text-muted-foreground">· </span>
+                {!large && <span aria-hidden className="text-muted-foreground">· </span>}
                 {object ? (<>
                   <span className="text-muted-foreground">Selected</span>{" "}
                   <span className="text-primary">{object.name}</span>
@@ -509,7 +520,12 @@ export function GuidedStudio({
               </p>
             </div>
           </div>
-          {viewSwitch}
+          {large && !needed && (
+            <Button size="sm" type="button" variant="outline" className="min-h-11" aria-expanded={!folded} aria-controls={`${ids}-scene`}
+              onClick={() => setSceneShown(folded)}>{folded ? "Show plan, 3D" : "Hide"}{!folded && <span className="sr-only"> plan, 3D</span>}</Button>
+          )}
+          {!folded && viewSwitch}
+          {large && <div ref={setPathNav} className="contents" />}
         </header>
       ) : (
         <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1.5">
@@ -525,8 +541,11 @@ export function GuidedStudio({
       {/* Over a sheet too: beside one the scene can be too low for what it says, and it scrolls where the screen is. */}
       {mobile && refusedBanner && <div className={cn("absolute inset-x-0 z-40 max-h-[calc(100%-3rem)] overflow-y-auto p-3 [&>[role=alert]]:static", docked ? "top-12" : "top-24")}>{refusedBanner}</div>}
       <div ref={setSaid} />
-      <div className={cn("flex min-h-0 flex-1", docked && sideways ? "flex-row" : "flex-col")}>
-      <div className={cn("relative min-w-0 flex-1", docked && "overflow-hidden", !docked || sideways ? "min-h-0" : lost ? "min-h-[7.5rem]" : "min-h-[30%]")} data-testid="guided-scene">
+      {folded && !panelOpen && notice && <div className="shrink-0 [&>*]:static [&>*]:rounded-none [&>*]:border-x-0 [&>*]:border-t-0">{notice}</div>}
+      <div className={cn("flex", scrolls ? "shrink-0" : "min-h-0 flex-1", docked && sideways ? "flex-row" : "flex-col")}>
+      <div className={cn("relative min-w-0 flex-1", docked && "overflow-hidden", !docked || sideways ? "min-h-0" : lost ? "min-h-[7.5rem]" : "min-h-[30%]",
+        // It keeps its size, so 3D goes on: only out of sight, touch and speech.
+        folded ? "invisible absolute inset-0 -z-10" : scrolls ? "h-[260px] flex-none" : large && !docked && !lost && "min-h-[40%]")} id={`${ids}-scene`} data-testid="guided-scene">
         <div className="absolute inset-0">
           <Viewport
             key={view}
@@ -573,8 +592,9 @@ export function GuidedStudio({
         {!walking && <div role="toolbar" aria-label="Scene controls" className="absolute left-2 top-2 z-20 flex flex-wrap items-center gap-1">
           {!mobile && viewSwitch}
           {!mobile && <span className="inline-flex rounded-md border bg-background/90"><SceneHistoryControls history={history} /></span>}
-          <WorkspaceSwitch value="guided" onChange={onWorkspace} guidedRef={guidedRef} className={mobile ? "[&>button]:min-h-11" : undefined} />
-          {mobile && <div ref={setPathNav} className="contents" />}
+          {/* At large text Scene tools has the way to Advanced, and stands in for this one's focus. */}
+          {!large && <WorkspaceSwitch value="guided" onChange={onWorkspace} guidedRef={guidedRef} className={mobile ? "[&>button]:min-h-11" : undefined} />}
+          {mobile && !large && <div ref={setPathNav} className="contents" />}
           {!mobile && (
             <Button ref={toolsButton} size="sm" type="button" variant="outline" className="bg-background/90" aria-expanded={toolsOpen}
               aria-controls={`${ids}-tools`} aria-keyshortcuts="Shift+K" onClick={toggleTools}>
@@ -584,7 +604,7 @@ export function GuidedStudio({
         </div>}
         {!mobile && refusedBanner && <div className="absolute left-0 right-0 top-12 z-30">{refusedBanner}</div>}
         {/* On a phone it lies on the scene, and gives way to the sheet and to what the viewport itself has to say. */}
-        {mobile && !panelOpen && !viewportNotice && notice}
+        {mobile && !folded && !panelOpen && !viewportNotice && notice}
         {placing && object && (
           <p role="status" className="absolute left-1/2 top-14 z-20 -translate-x-1/2 rounded-md border bg-background/95 px-3 py-1.5 text-xs">
             Placing {object.name} · click the plan where it goes · Esc cancels
@@ -610,7 +630,7 @@ export function GuidedStudio({
                 <Button size="sm" variant="ghost" type="button" onClick={tools.onTakes}>Takes <kbd className="ml-auto text-[10px]">T</kbd></Button>
                 <Button size="sm" variant="ghost" type="button" onClick={tools.onField}>Field mode <kbd className="ml-auto text-[10px]">⇧B</kbd></Button>
                 <Button size="sm" variant="ghost" type="button" onClick={tools.onNewScene}>New scene <kbd className="ml-auto text-[10px]">N</kbd></Button>
-                <Button size="sm" variant="ghost" type="button" className="col-span-2" onClick={tools.onDraw}>Draw primitives · Advanced Blockout</Button>
+                <Button size="sm" variant="ghost" type="button" className="col-span-2 h-auto whitespace-normal py-1 text-left" onClick={tools.onDraw}>Draw primitives · Advanced Blockout</Button>
               </div>
               <p id={`${ids}-walk`} className="text-muted-foreground">{lost ? "Walk needs the 3D view. Restart it first." : "Walk looks at the scene from inside at eye height, here in Guided. It changes nothing; Esc stops."}</p>
               <p id={`${ids}-rehearse`} className="text-muted-foreground">Rehearse opens the score dock in Advanced. Opening it saves nothing and starts no job.</p>
@@ -646,7 +666,7 @@ export function GuidedStudio({
                     onEdit([op]);
                     sayWhenSaved(op.id, (o) => o.name === op.name, () => announce(`Renamed to ${op.name}.`));
                   }} />
-                <p className="flex items-center gap-1.5 text-muted-foreground">
+                <p className={cn("flex items-center gap-x-1.5 text-muted-foreground", large && "flex-wrap")}>
                   <StatusDot status={object.status} decorative />
                   <span className="capitalize">{object.status}</span> · at {formatLength(object.position.x)}, {formatLength(object.position.z)}
                 </p>
@@ -739,16 +759,19 @@ export function GuidedStudio({
         </div>}
       </div>
       {/* Always there: gone in the same turn, it would take what is typed in a sheet with it. */}
-      <div ref={setDock} data-testid="guided-sheet" className={cn(!docked && "hidden", "overflow-y-auto overscroll-contain bg-card", sideways ? "w-1/2 shrink-0 border-l" : cn("min-h-0 border-t", pathShown && !panelShown && !toolsOpen ? "max-h-[max(36dvh,15rem)]" : "max-h-[45dvh]"))} />
+      <div ref={setDock} data-testid="guided-sheet" className={cn(!docked && "hidden", "overflow-y-auto overscroll-contain bg-card", sideways ? "w-1/2 shrink-0 border-l" : scrolls ? "border-t" : folded ? "min-h-0 flex-1" : cn("min-h-0 border-t", pathShown && !panelShown && !toolsOpen ? "max-h-[max(36dvh,15rem)]" : "max-h-[45dvh]"))} />
       {mobile && <GuidedObjectList ref={list} lead={firstSteps || undefined} leadLast={sideways || tiny} hidden={walking || docked} visitSlot={visitSlot} visitCovered={walking || panelShown || toolsOpen || (pathShown && pathStep !== "visit")} scene={scene} objects={objects} selected={selected} edited={edited} mobile
-        roomy={lost && !sideways} noted={noted}
+        roomy={lost && !sideways} large={large} fills={scrolls ? "page" : folded} noted={noted}
         onSelect={selectFromList} onOpen={openFromList} onReveal={revealList} announce={announce} />}
       </div>
       {mobile && !walking && (
-        <nav aria-label="Guided actions" className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_minmax(0,1.2fr)] gap-1 border-t p-1 [&_button]:min-h-11 [&_button]:w-full [&_button]:min-w-11 [&_button]:whitespace-normal [&_button]:px-2">
+        <nav aria-label="Guided actions" className={cn("shrink-0 gap-1 border-t p-1", scrolls && !short && "sticky bottom-0 z-30 bg-background", large ? "grid grid-cols-6 [&>*:nth-child(1)]:col-span-2 [&>*:nth-child(2)]:col-span-4 [&>*:nth-child(n+3)]:col-span-3 [&_button]:leading-tight" : "grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_minmax(0,1.2fr)]", "[&_button]:min-h-11 [&_button]:w-full [&_button]:min-w-11 [&_button]:whitespace-normal [&_button]:px-2")}>
           <Button ref={adjustButton} size="sm" variant="outline" type="button" disabled={!object} onClick={openPanel}>Adjust</Button>
           <span className="flex [&>span]:flex [&>span]:w-full"><SceneHistoryControls history={history} /></span>
-          <Button ref={toolsButton} size="sm" variant="outline" type="button" aria-expanded={toolsOpen} aria-controls={`${ids}-tools`} onClick={toggleTools}>Scene tools</Button>
+          <Button ref={(element) => {
+            toolsButton.current = element;
+            if (large && guidedRef) (guidedRef as MutableRefObject<HTMLButtonElement | null>).current = element;
+          }} size="sm" variant="outline" type="button" aria-expanded={toolsOpen} aria-controls={`${ids}-tools`} onClick={toggleTools}>Scene tools</Button>
           <Button size="sm" type="button" title={next.reason} ref={nextButton} onClick={runNext}>{next.label}</Button>
         </nav>
       )}

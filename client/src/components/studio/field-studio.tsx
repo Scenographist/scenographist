@@ -159,15 +159,15 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   // #156 board: with every sheet closed mint marks the current tool; the one
   // mint action belongs to the open sheet (Measure, Save draft).
   const current = "bg-primary/10 text-primary";
-  const thumb = "h-12 min-w-0 px-1 py-1 flex-col gap-0 whitespace-normal text-xs leading-tight";
+  const thumb = "h-[48px] large-text:h-auto large-text:min-h-[48px] min-w-0 px-1 py-1 flex-col gap-0 whitespace-normal text-xs leading-tight";
   return (
     <section aria-label="Viewport-first Studio" data-testid="studio-field-mode" className={cn("relative flex min-h-0 flex-1 flex-col bg-background [@media(max-height:500px)_and_(orientation:landscape)]:flex-row", panel && "overflow-y-auto")}>
       <p className="sr-only" aria-live="polite">{panel && primary && primary.id !== openedOn.current ? `${name} · selected` : ""}</p>
       <div className={cn("flex min-w-0 flex-1 flex-col [@media(max-height:500px)_and_(orientation:landscape)]:min-h-0", panel ? "min-h-[calc(2.75rem+100px)]" : "min-h-0 [@media(max-height:500px)_and_(orientation:landscape)]:min-w-[50%]")}>
-        <header className="flex h-11 shrink-0 items-center gap-2 border-b pr-2 text-xs">
+        <header className="flex h-11 shrink-0 items-center gap-2 border-b pr-2 text-xs large-text:max-md:h-auto large-text:max-md:flex-wrap large-text:max-md:gap-y-0">
           <Button ref={exit} variant="ghost" className="h-11 shrink-0 px-3 text-xs" aria-keyshortcuts="Shift+B" onClick={onExit}><span aria-hidden>‹ </span>Back<span className="sr-only"> to Studio</span></Button>
-          <h1 className="min-w-0 flex-1 truncate" title={`${scene.title} · Field`}>{scene.title} · Field</h1>
-          <span className="min-w-0 truncate"><GuidedSaveState compact savedAt={savedAt} take={take} pending={disabled} connection={connection} refused={refused} unsaved={history.unsaved} /></span>
+          <h1 className="min-w-0 flex-1 truncate large-text:max-md:order-last large-text:max-md:basis-full large-text:max-md:px-3 large-text:max-md:pb-1" title={`${scene.title} · Field`}>{scene.title} · Field</h1>
+          <span className="min-w-0 truncate large-text:max-md:mr-auto"><GuidedSaveState compact savedAt={savedAt} take={take} pending={disabled} connection={connection} refused={refused} unsaved={history.unsaved} /></span>
           {/* Undo and its shortcuts work with every sheet closed; the header row
               is as tall as its touch targets, so the canvas keeps its height. */}
           <SceneHistoryControls icons history={history} />
@@ -287,7 +287,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
           {primary && <ProvenanceTag value={primary.provenance} />}
           {primary && <Button ref={triggers.inspect} type="button" variant="outline" className="h-11 shrink-0 px-2 text-xs" aria-keyshortcuts="Shift+I" aria-expanded={panel === "dimensions" || undefined} onClick={() => { leaveField(); if (panel === "dimensions" || panel === "inspect") shut(); else openDimensions(); }}>Dimensions</Button>}
         </section>
-        <nav aria-label="Field actions" className="grid grid-cols-4 gap-1 px-2 pt-1 pb-[max(.25rem,env(safe-area-inset-bottom))] [@media(max-height:500px)_and_(orientation:landscape)]:mt-auto [@media(max-height:500px)_and_(orientation:landscape)]:grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))]">
+        <nav aria-label="Field actions" className="grid grid-cols-4 large-text:max-md:grid-cols-2 gap-1 px-2 pt-1 pb-[max(.25rem,env(safe-area-inset-bottom))] [@media(max-height:500px)_and_(orientation:landscape)]:mt-auto [@media(max-height:500px)_and_(orientation:landscape)]:grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))]">
           <Button ref={triggers.select} className={cn(thumb, tool !== "measure" && current)} variant="outline" aria-pressed={tool !== "measure"} aria-keyshortcuts="Q" aria-expanded={panel === "select" || undefined} onClick={() => toggle("select")}>Select <kbd className="text-[10px]">Q</kbd></Button>
           <Button ref={triggers.measure} className={cn(thumb, tool === "measure" && current)} variant="outline" aria-pressed={tool === "measure"} aria-keyshortcuts="M" aria-expanded={panel === "measure" || undefined} onClick={() => toggle("measure")}>Measure <kbd className="text-[10px]">M</kbd></Button>
           <Button ref={triggers.note} className={thumb} variant="outline" aria-keyshortcuts="N" disabled={!primary?.visible} aria-expanded={panel === "note" || undefined} onClick={() => toggle("note")}>Note <kbd className="text-[10px]">N</kbd></Button>

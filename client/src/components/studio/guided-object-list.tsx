@@ -71,6 +71,10 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   onReveal?: () => void;
   /** Phone: the 3D view is lost, so the list takes most of its room (#137). */
   roomy?: boolean;
+  /** Large text on a phone: finding by name waits in Options. */
+  large?: boolean;
+  /** The list has the screen, or all the height it needs on a page that scrolls. */
+  fills?: boolean | "page";
   /** Objects with a Field draft note, marked "note" (#156). */
   noted?: ReadonlySet<string>;
   /** The guided path plays the visit in its own panel (#543). */
@@ -80,7 +84,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   lead?: ReactNode;
   /** On a short screen it comes after the rows, which would have no room under it. */
   leadLast?: boolean;
-}>(function GuidedObjectList({ scene, objects: inScene, selected, edited, mobile, onSelect, onOpen, announce, onReveal, hidden = false, roomy = false, noted, visitSlot = null, visitCovered, lead, leadLast = false }, ref) {
+}>(function GuidedObjectList({ scene, objects: inScene, selected, edited, mobile, onSelect, onOpen, announce, onReveal, hidden = false, roomy = false, large = false, fills = false, noted, visitSlot = null, visitCovered, lead, leadLast = false }, ref) {
   useDisplayUnits();
   const ids = useId();
   const [filter, setFilter] = useState("");
@@ -192,7 +196,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
                 role="option" aria-selected={on} aria-label={object.name} aria-describedby={`${ids}-${object.id}${modelFailed(object) ? ` ${ids}-${object.id}-model` : ""}`}
                 data-object-list-row={object.id} tabIndex={index === activeIndex ? 0 : -1}
                 className={cn("flex cursor-pointer flex-wrap content-center items-center gap-x-2 border-l-2 px-2 outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                  mobile ? "min-h-12" : "min-h-7", on ? "border-primary bg-primary/10" : "border-transparent hover:bg-accent")}
+                  mobile ? "min-h-[48px]" : "min-h-7", on ? "border-primary bg-primary/10" : "border-transparent hover:bg-accent")}
                 onClick={(event) => {
                   const extend = event.shiftKey || event.metaKey || event.ctrlKey;
                   onSelect(object.id, extend, extend);
@@ -217,7 +221,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   };
   return (
     <section aria-labelledby={`${ids}-heading`} data-testid="guided-object-list"
-      style={roomy ? { flex: "1.8 1 0%", maxHeight: "none" } : undefined}
+      style={fills ? { flex: fills === "page" ? "none" : "1 1 0%", maxHeight: "none" } : roomy ? { flex: "1.8 1 0%", maxHeight: "none" } : undefined}
       // Desktop: a compact panel over the scene's left edge, so the scene keeps
       // most of the screen (#5); phone: a short strip under the canvas.
       className={cn("flex min-h-0 flex-col text-xs", hidden && "hidden",
@@ -225,13 +229,14 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
       <div className="flex items-center gap-2">
         <h2 id={`${ids}-heading`} className="font-serif text-lg leading-none">Objects</h2>
         <span className="text-muted-foreground">{objects.length}{mobile ? "" : ` · ${order}`}</span>
-        {mobile && find}
+        {mobile && !large && find}
         <Button ref={optionsButton} size="sm" variant="outline" type="button" className={cn("ml-auto", touch)}
           aria-expanded={optionsOpen} aria-controls={`${ids}-options`} onClick={() => setOptionsOpen((open) => !open)}>
           Options
         </Button>
       </div>
       {!leadLast && lead}
+      {large && (optionsOpen || filter) && <div className="flex">{find}</div>}
       {optionsOpen && (
         <div id={`${ids}-options`} role="region" aria-label="Object options" className="space-y-2 rounded-md border p-2"
           onKeyDown={(event) => {

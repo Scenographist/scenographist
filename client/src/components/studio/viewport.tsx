@@ -1208,7 +1208,7 @@ export function Viewport({
       }
     }
     // Placed again only when the view, the names or the selected object moved.
-    let placed = "", placedNames: CanvasName[] | undefined;
+    let placed = "", textSize = "", placedNames: CanvasName[] | undefined;
     const widths = new Map<string, { w: number; h: number }>(), live3 = new THREE.Box3();
     const sideLabels = () => Array.from(dimensions.current?.querySelectorAll<HTMLElement>("[data-dimension]") ?? []);
     // What an earlier selection, or names now switched off, had hidden.
@@ -1220,6 +1220,9 @@ export function Viewport({
         return;
       }
       const width = renderer!.domElement.clientWidth, height = renderer!.domElement.clientHeight, box = selectionHelper?.box;
+      // The reader enlarged the text: measured widths are of the old size.
+      const size = getComputedStyle(layer).fontSize;
+      if (size !== textSize) { textSize = size; widths.clear(); placed = ""; }
       const look = [...camera.matrixWorldInverse.elements, ...camera.projectionMatrix.elements, width, height, ...(box && !box.isEmpty() ? [...box.min.toArray(), ...box.max.toArray()] : [])].map((n) => n.toPrecision(8)).join();
       if (look === placed && list === placedNames) return;
       const elements = new Map(Array.from(layer.children, (el) => [(el as HTMLElement).dataset.name, el as HTMLElement]));
@@ -1510,7 +1513,8 @@ export function Viewport({
           </div>
         )}
         {box && minimalReadouts !== "scale" && (
-          <p>
+          // At large text it would cover a phone's scene; the size panel says the same.
+          <p className="large-text:max-md:hidden">
             Selection · W {formatLength(box.max.x - box.min.x)} · D{" "}
             {formatLength(box.max.z - box.min.z)} · H{" "}
             {formatLength(box.max.y - box.min.y)}

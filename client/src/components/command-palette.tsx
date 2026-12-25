@@ -20,11 +20,20 @@ export const GLOBAL_SHORTCUTS = [
   { label: "This list", key: "?" },
   { label: "Close · cancel", key: "esc" },
 ] as const;
+/** Opens the palette from elsewhere, and says what gets the focus back: More has it where the bar has no room for its button. */
+let show: ((from: HTMLElement | null) => void) | undefined;
+export const openCommands = (from: HTMLElement | null) => show?.(from);
+
 export function CommandPalette() {
   const commands = useShortcuts(),
     [open, setOpen] = useState(false),
     [help, setHelp] = useState(false), [tasks, setTasks] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    show = (from) => { opener.current = from; setOpen(true); };
+    return () => { show = undefined; };
+  }, []);
   useLayoutEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.repeat) return;
@@ -52,13 +61,18 @@ export function CommandPalette() {
   }, [open, help, tasks]);
   return (
     <>
-      <Button ref={trigger} type="button" variant="outline" size="sm" className="h-11 min-w-11 md:h-8 md:min-w-0" aria-label="Open commands ⌘K" aria-haspopup="dialog" aria-expanded={open || help} aria-keyshortcuts="Control+K Meta+K" onClick={() => setOpen(true)}>
+      <Button ref={trigger} type="button" variant="outline" size="sm" className="h-11 min-w-11 md:h-8 md:min-w-0 large-text:max-lg:hidden" aria-label="Open commands ⌘K" aria-haspopup="dialog" aria-expanded={open || help} aria-keyshortcuts="Control+K Meta+K" onClick={() => openCommands(trigger.current)}>
         <CommandIcon aria-hidden />
         <span className="hidden sm:inline">Commands</span>{" "}<kbd aria-hidden="true" className="hidden sm:inline ml-2 text-xs">⌘K</kbd>
       </Button>
       <CommandDialog
         open={open || help}
         title={help ? "Keyboard shortcuts" : "Commands"}
+        // Closed without a command that took the focus somewhere: back to what was pressed.
+        onCloseAutoFocus={() => {
+          if (!tasks && (!document.activeElement || document.activeElement === document.body)) opener.current?.focus();
+          opener.current = null;
+        }}
         onOpenChange={(v) => {
           setOpen(v);
           setHelp(false);

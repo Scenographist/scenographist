@@ -66,6 +66,15 @@ the room that is left, and the actions at the bottom stay. Close, Esc or a swipe
 down on a sheet's top closes it, and the list is there again. A size typed and not
 left is saved by a swipe, as by Close.
 
+## Large text on a phone (#137)
+
+From 1.5 times the usual text size the words need the screen. The top bar keeps
+Back, the workspace and More, which then has Commands. In Guided the scene waits
+behind "Show plan, 3D" and the object list or an open sheet has its room; a walk, a
+placement, or a notice from the 3D view opens it by itself. The scene goes on
+behind it, so showing it again is immediate and the camera is where it was. Find by
+name is in Options, and Scene tools has the way to Advanced.
+
 ## When it was saved (#5, #156, #543)
 
 Guided and Field say when the scene was last saved, and Guided on a computer and
