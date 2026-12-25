@@ -19,6 +19,7 @@ def made_up():
         r["rights"][model] = {"licence_accepted_by_owner": True, "accepted_at": at, "purpose_recorded_in_register": True, "checkpoint_revision": PINS[model]["checkpoint_revision"], "manifest_sha256": digest}
     r["approval"] = {"rental_approved_by_owner": True, "input": "synthetic", "spending_limit_recorded": True, "gpu": "NVIDIA Example 48GB", "driver": "000.00"}
     r["image"] = {"digest": f"sha256:{digest}", "lock_mode": "verify"}
+    r["output"] = {"sha256": digest, "checked_on_another_machine": True, "check_state": "well-formed"}
     r["gpu"] = {"name": "NVIDIA Example 48GB", "driver": "000.00", "torch_cuda_available": True}
     answers = {"peak_vram_mib": 30000, "vram_mib": 49152, "running_job_stopped_seconds": 4.5, "stop_limit_seconds": 30, "reported_reason": "no CUDA device", "completions_sent": 3}
     for name, (_, facts) in CONDITIONS.items():
@@ -37,7 +38,7 @@ class Qualification(unittest.TestCase):
 
     def test_an_empty_record_fails_every_part(self):
         found = "\n".join(problems(template()))
-        for part in ["evidence:", "rights.sam3:", "rights.sam3d:", "approval:", "image:", "gpu:", "input:", *[f"{c}:" for c in CONDITIONS]]:
+        for part in ["evidence:", "rights.sam3:", "rights.sam3d:", "approval:", "image:", "gpu:", "input:", "output:", *[f"{c}:" for c in CONDITIONS]]:
             self.assertIn(part, found)
 
     def test_each_fact_must_be_answered_and_right(self):

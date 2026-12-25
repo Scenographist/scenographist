@@ -51,6 +51,7 @@ def template():
         "image": {"digest": None, "lock_mode": None},
         "gpu": {"name": None, "driver": None, "torch_cuda_available": None},
         "input_sha256": None,
+        "output": {"sha256": None, "checked_on_another_machine": None, "check_state": None},
         "conditions": {name: {"how": how, "observed_at": None, "log_sha256": None, "facts": {key: None for key in facts}} for name, (how, facts) in CONDITIONS.items()},
     }
 
@@ -105,6 +106,7 @@ def problems(record):
     need(IMAGE.fullmatch(str(part("image", "digest"))), "image: no digest")
     need(part("image", "lock_mode") == "verify", "image: not built from the approved locks")
     need(SHA.fullmatch(str(part("input_sha256"))), "input: no digest")
+    need(SHA.fullmatch(str(part("output", "sha256"))) and part("output", "checked_on_another_machine") is True and part("output", "check_state") == "well-formed", "output: not checked with verify_output.py away from the GPU machine")
     name, driver = part("gpu", "name"), str(part("gpu", "driver"))
     need(isinstance(name, str) and name.strip() and not NOT_A_GPU.search(name), "gpu: not a named NVIDIA GPU")
     need(name == part("approval", "gpu") and re.fullmatch(r"\d{3}\.\d+(?:\.\d+)?", driver) and driver == part("approval", "driver"), "gpu: not the approved GPU and driver")
