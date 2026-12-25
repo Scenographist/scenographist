@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {evaluatePlanarCad} from '../../../shared/native-cad/planar';
+import {evaluatePlanarCad,planarCrossingEdges} from '../../../shared/native-cad/planar';
 import {constructCadPart,proposeCadPart} from '../../../shared/cad-part';
 const rectangle=(x:number,y:number,w:number,h:number) => [[x,y],[x+w,y],[x+w,y+h],[x,y+h],[x,y]];
 const fixture={version:2,units:'m',id:'panel',revision:0,tolerance:1e-7,
@@ -22,6 +22,14 @@ function assertClosed(out:ReturnType<typeof evaluatePlanarCad>) {
   return out.vertices.length-edges.size+out.triangles.length;
 }
 describe('native straight-edge planar boundary v2',()=>{
+  it('identifies the crossing edge when an otherwise open sketch closes', () => {
+    const vertices: [number, number][] = [[0, 0], [2, 0], [0, 2], [2, 2]];
+    expect(planarCrossingEdges(vertices, false)).toBeNull();
+    expect(planarCrossingEdges(vertices, true)).toEqual([1, 3]);
+    expect(() => evaluatePlanarCad({
+      ...fixture, profile: { ...fixture.profile, outer: [...vertices, vertices[0]], holes: [] }, pockets: [],
+    })).toThrow('outline: self-intersecting profile');
+  });
   it('unifies the notched/opened/pocketed panel at .178 m³ with a closed oriented connected shell',()=>{
     const out=evaluatePlanarCad(fixture);
     expect(out.volumeM3).toBeCloseTo(.178,12);expect(meshVolume(out)).toBeCloseTo(.178,12);

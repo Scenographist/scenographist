@@ -10,9 +10,17 @@ The default sheet shows the target and collision status. **Check files** opens t
 
 Godot 4.7.2 imported the visual GLB from the Chromium download as three render meshes with zero physics bodies or shapes. The same receiver imported the unmodified collision-enabled walkthrough as 12 bodies and shapes with zero render meshes. Disabling either suffix setting independently produced 12 meshes with zero bodies or shapes from the same collision GLB. The capsule climbed the ramp, stopped at the solid wall and passed the 1 m gap in the collision-enabled run. [Receiver readback and digests](receiving/2026-12-22-godot-collision-disclosure.json)
 
-| Profile v1 | Import procedure | Receiver qualification |
+### Doors in walls (writer profile 2)
+
+A new Engine export cuts a door out of the wall it belongs to, in both files. In `engine/collision.glb` the wall becomes one box beside each side of the door and one above it, all with the wall's object ID. In `engine/scene.glb` the wall is drawn with the hole, and the door is a node with a name, place and size but no mesh. The manifest lists every collision node of a cut wall in `collision.nodes`, and `opensWall` on the door. Games walk mode, routes and sight lines use the same rule.
+
+A door is an opening of type door. It opens a wall when the wall is its parent, it lies flat in that wall, and some of the wall is left around it. The export plan names any other door that stands in a wall, because the player will be stopped there. A window keeps the wall solid. Packages already queued or frozen with profile 1 keep their original bytes.
+
+Godot 4.7.2 imported the walkthrough with default settings. The capsule walked through the 1 m door from both sides and stopped at a jamb it overlapped by 0.1 m. With profile 1 the same walks stopped at the wall. [Receipt with digests](receiving/2026-12-23-godot-doorways.json)
+
+| Profile v2 | Import procedure | Receiver qualification |
 | --- | --- | --- |
-| Godot 4 | Place `engine/scene.glb` and `engine/collision.glb` at the same origin in the receiving scene. Keep **Nodes › Use Name Suffixes** and **Use Node Type Suffixes** enabled for collision. Disabling either setting imports the collision file as meshes without physics bodies. | Godot 4.7.2 passed the synthetic contract, capsule walkthrough and two-instance LOD readback. Hosted opening cuts and automatic LOD attachment remain open. |
+| Godot 4 | Place `engine/scene.glb` and `engine/collision.glb` at the same origin in the receiving scene. Keep **Nodes › Use Name Suffixes** and **Use Node Type Suffixes** enabled for collision. Disabling either setting imports the collision file as meshes without physics bodies. | Godot 4.7.2 passed the synthetic contract, capsule walkthrough and two-instance LOD readback. Doors hosted in walls passed on 23 December 2026. Automatic LOD attachment remains open. |
 | Unity 6 | Use a project with glTFast. Read the separate collision and bind MeshColliders through stable manifest IDs. Check metre scale and Y-up handedness conversion in that installed importer. | Structural GLB checks passed. No Unity receiver ran. |
 | Unreal Engine 5 | Use Interchange glTF Import. Read the separate collision and UCX-labelled nodes through the manifest. Check centimetres, Z-up and the converted pivots in the installed importer. | Structural GLB checks passed. No Unreal receiver ran. |
 
@@ -31,7 +39,7 @@ GODOT=/path/to/pinned/godot bash scripts/receiving/run_godot.sh /tmp/godot-hando
 node scripts/receiving/check_engine_glb.mjs /tmp/godot-handoff/packages/walk
 ```
 
-Supported inputs are GLB or glTF with resolvable package-relative buffers and supported texture resources, text USDA layers inside the approved tree and explicitly declared editorial resources. Opaque USD, USDZ dependency traversal, non-package URLs, unsupported extensions and missing resources are held. The verifier checks declared 2D image dimensions before a receiver decodes them. It retains authored package bytes and never runs a script or an embedded resource. It does not generate server-side manifests, resolve rights grants or rewrite references in received files.
+Supported inputs are GLB or glTF with resolvable package-relative buffers and supported texture resources, text USDA layers inside the approved tree and explicitly declared editorial resources. A USDZ package is read in place: its text layers, textures and sounds must resolve to its own members, every member must be used, and members must be stored, aligned and match their checksums. A USDZ holding a binary USD layer, which generation providers may return, is held because its references cannot be read here. So is a layer with a value clip template, which names numbered files by a text pattern. Opaque USD, non-package URLs, unsupported extensions and missing resources are held. The verifier checks declared 2D image dimensions before a receiver decodes them. It retains authored package bytes and never runs a script or an embedded resource. It does not generate server-side manifests, resolve rights grants or rewrite references in received files.
 
 ## Evidence
 

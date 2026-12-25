@@ -320,7 +320,7 @@ function SprintView({ tasks, activeSprint, searching }: { tasks: Task[]; activeS
         ) : (
           <div className="space-y-2">
             {sprintTasks.map((task) => (
-              <Card key={task.id} className="hover-elevate cursor-pointer" data-testid={`card-sprint-task-${task.id}`}>
+              <Card key={task.id} data-testid={`card-sprint-task-${task.id}`}>
                 <CardContent className="p-4 flex items-center gap-4">
                   <div className="shrink-0">
                     {statusIcons[task.status]}

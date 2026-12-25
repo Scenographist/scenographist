@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "about": "Security controls named in #580, the code that enforces each and the tests that prove it. scripts/ci/security-controls.test.mjs checks that every file and test title exists. A response role is not a person: docs/incident-response.md says who still has to be named.",
+  "responseRoles": {
+    "identity": "Accounts, sessions, connector tokens and super admin grants",
+    "media": "Uploaded files, storage and delivery",
+    "platform": "Worker, queues, database, rate limits and telemetry",
+    "release": "Builds, dependencies, deployment and rollback"
+  },
+  "controls": [
+    {
+      "id": "ingress-limits", "responseRole": "platform",
+      "enforcedBy": ["worker/middleware/rateLimit.ts", "worker/lib/projectFileBody.ts", "worker/routes/hostFiles.ts"],
+      "tests": [
+        { "file": "worker/test/rateLimit.test.ts", "title": "throttles repeated login attempts from one address" },
+        { "file": "worker/test/rateLimit.test.ts", "title": "does not let a spoofed X-Forwarded-For buy a fresh bucket" },
+        { "file": "worker/test/project-files.test.ts", "title": "cancels an unsized stream as soon as the byte cap is exceeded" },
+        { "file": "worker/test/sam3d.test.ts", "title": "rejects malformed lengths, wrong content types and unsafe names" }
+      ],
+      "gaps": ["The rate limiter lets requests through when its binding is missing, so a deployment must be checked for the binding."]
+    },
+    {
+      "id": "authenticated-state-changes", "responseRole": "identity",
+      "enforcedBy": ["worker/middleware/auth.ts", "worker/middleware/admin.ts"],
+      "tests": [
+        { "file": "worker/test/access-matrix.test.ts", "title": "classifies each route, and only routes that exist" },
+        { "file": "worker/test/access-matrix.test.ts", "title": "is refused with 401 on every private route" },
+        { "file": "worker/test/access-matrix.test.ts", "title": "is refused on every route naming the owner's record, sees nothing and changes nothing" },
+        { "file": "worker/test/admin.test.ts", "title": "refuses a grant or revocation from an actor revoked after the gate let the request in" }
+      ],
+      "gaps": []
+    },
+    {
+      "id": "origin-restrictions", "responseRole": "identity",
+      "enforcedBy": ["worker/middleware/admin.ts", "worker/routes/oauth.ts"],
+      "tests": [
+        { "file": "worker/test/admin.test.ts", "title": "refuses state-changing requests from another origin, without an origin, or without JSON" },
+        { "file": "worker/test/mcp-oauth.test.ts", "title": "refuses a consent post from another origin and a project the user does not own" }
+      ],
+      "gaps": ["Only admin routes and the connector consent page check the Origin header. Other signed-in changes rely on the session cookie's SameSite setting."]
+    },
+    {
+      "id": "per-tenant-quotas", "responseRole": "platform",
+      "enforcedBy": ["worker/middleware/rateLimit.ts", "worker/services/workspace-credits.ts"],
+      "tests": [
+        { "file": "worker/test/workspace-credits.test.ts", "title": "denies unfunded accounts and a workspace one whole credit short" },
+        { "file": "worker/test/workspace-credits.test.ts", "title": "admits exactly one request when two different jobs compete for the full balance" }
+      ],
+      "gaps": ["Accounts have request rates and paid-work credits. No limit on stored bytes or file count per account exists."]
+    },
+    {
+      "id": "file-quarantine", "responseRole": "media",
+      "enforcedBy": ["worker/services/project-quarantine.ts", "worker/services/project-media-policy.ts"],
+      "tests": [
+        { "file": "worker/test/project-media-policy.test.ts", "title": "stores intake privately and verifies only the matching project version" },
+        { "file": "worker/test/project-media-policy.test.ts", "title": "only admits exact synthetic bytes checked by the active verifier" }
+      ],
+      "gaps": ["No upload route uses the quarantine yet and no malware scanner is approved (#363)."]
+    },
+    {
+      "id": "private-delivery", "responseRole": "media",
+      "enforcedBy": ["worker/routes/assets.ts", "worker/lib/scene-media-access.ts"],
+      "tests": [
+        { "file": "worker/test/access-matrix.test.ts", "title": "applies the owner check to range, conditional and download reads" },
+        { "file": "worker/test/access-matrix.test.ts", "title": "stops a cached read when the session ends" },
+        { "file": "worker/test/project-files.test.ts", "title": "keeps private project data and package storage out of the generic media reader" }
+      ],
+      "gaps": []
+    },
+    {
+      "id": "deployment-provenance", "responseRole": "release",
+      "enforcedBy": ["scripts/deployment/receipt.ts", "scripts/deployment/preflight.ts"],
+      "tests": [
+        { "file": "scripts/deployment/receipt.test.ts", "title": "an identity receipt binds the commit, build and migration history read from Git objects" },
+        { "file": "scripts/deployment/receipt.test.ts", "title": "rollback across an added D1 migration is blocked and names it" },
+        { "file": "scripts/deployment/preflight.test.ts", "title": "ambient account and environment cannot retarget an approved operation" }
+      ],
+      "gaps": ["Receipts have been produced from local builds only, never from a live deployment."]
+    },
+    {
+      "id": "dependency-review", "responseRole": "release",
+      "enforcedBy": ["scripts/ci/dependency-policy.mjs", "scripts/ci/action-pins.mjs", ".github/workflows/dependency-review.yml"],
+      "tests": [
+        { "file": "scripts/ci/dependency-policy.test.mjs", "title": "candidate compares actual bytes, permits removal and rejects expansion or rewritten hashes" },
+        { "file": "scripts/ci/action-pins.test.mjs", "title": "the repository workflows: every reference pinned, every checkout without credentials" }
+      ],
+      "gaps": ["GitHub's dependency review runs outside ci-gate, so ci-gate can pass while it fails."]
+    },
+    {
+      "id": "sensitive-log-exclusions", "responseRole": "platform",
+      "enforcedBy": ["worker/middleware/telemetry.ts", "worker/services/admin/audit.ts", "scripts/ci/artifact-check.mjs"],
+      "tests": [
+        { "file": "worker/test/telemetry.test.ts", "title": "stores no identifiers: by schema and by the values written" },
+        { "file": "worker/test/admin.test.ts", "title": "refuses reasons carrying storage keys, tokens or signed URLs, and redacts them on readback" },
+        { "file": "worker/test/mcp-oauth.test.ts", "title": "writes audit rows with outcomes only, never a token, code or verifier" },
+        { "file": "scripts/ci/artifact-check.test.mjs", "title": "fail: an artifact holding the synthetic secret marker is not safe to upload" }
+      ],
+      "gaps": ["Messages the Worker prints to Cloudflare's own logs are not checked by a test."]
+    }
+  ]
+}

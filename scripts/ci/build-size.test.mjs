@@ -596,21 +596,21 @@ function stepProblems(text) {
   const minutes = Number(keys['timeout-minutes']);
   if (!(minutes <= 3)) problems.push('step bound above 3 minutes');
   else if (minutes * 60_000 - BUDGET_MS < 60_000) problems.push('step bound less than a minute above the script budget');
-  if (jobTimeout !== 15) problems.push('validate is not bounded at 15 minutes');
+  if (jobTimeout !== 25) problems.push('validate is not bounded at 25 minutes');
   return problems;
 }
 
 test('ci.yml: the step names the base commit and the event, and leaves the job its time', () => {
   const text = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
   assert.deepEqual(stepProblems(text), []);
-  // docs/ci.md: validate's slowest sampled run was 7.37 min of 15. The step may
+  // docs/ci.md: validate's slowest finished run was 14.6 min of 25. The step may
   // add 3, the script stops building after 2.
   assert.equal(BUDGET_MS, 120_000);
   assert.equal(budgetMs({}), 120_000);
   for (const bad of ['', 'soon', '-1', 'Infinity', 'NaN']) assert.equal(budgetMs({ BUILD_SIZE_BUDGET_MS: bad }), 120_000, bad);
   assert.equal(budgetMs({ BUILD_SIZE_BUDGET_MS: '0' }), 0);
   assert.equal(budgetMs({ BUILD_SIZE_BUDGET_MS: '45000' }), 45000);
-  assert.ok(7.37 + Number(buildSizeStep(text).keys['timeout-minutes']) <= 15 - 4);
+  assert.ok(14.6 + Number(buildSizeStep(text).keys['timeout-minutes']) <= 25 - 4);
 
   // Mutations of the workflow text, each rejected for its own reason.
   const envBlock = /        env:\n          EVENT_NAME: .*\n          BASE_SHA: .*\n/;

@@ -76,7 +76,7 @@ node --test scripts/intelligence/team.test.mjs scripts/intelligence/team-store.t
 - The process owner configures the roster, trusted review source and authenticated approval-digest source. The adapter hashes the exact outgoing bytes and enforces the broker decision.
 - Decomposition groups by path ownership only. It does not infer semantic dependencies; the planner adds `dependsOn`.
 - Path disjointness is checked on exact paths. Generated files or shared lockfiles that several subtasks would touch need a single owner subtask.
-- No agent runtime exists. SCENO-INT-34 and SCENO-INT-36 (#614, #616) cover local execution.
+- This module runs no agent. [agent-session.md](agent-session.md) runs one claimed subtask, with fixture models only.
 
 ## Failure handling and rollback
 - Every refusal returns a code and detail; nothing is granted by default.
