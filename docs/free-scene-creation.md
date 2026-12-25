@@ -51,8 +51,11 @@ receipt's text, or the brief of the breakdown the scene was confirmed from, or
 null. Studio shows it behind Brief in the top bar, and below 900 px behind Scene
 brief in More. It asks for the text only when the person opens it: `GET
 /api/scenes/:id` says there is one with the header `X-Scene-Has-Brief: 1`, never
-in the scene itself. Deleting the scene removes the
-text from the receipt; the receipt itself stays, so a replay is still refused.
+in the scene itself. The receipt gets the text in the batch that completes the
+creation, so one that never completes keeps none of it. A deleted scene hides its
+brief at once and gives it back if the scene is restored; the final deletion,
+after 30 days, removes scene and text together. The receipt itself stays, so a
+replay is still refused, as a deleted scene and not as a changed request.
 
 The sheet proposes a scene name the destination does not already hold (#353).
 It waits for the scene list to do so unless a name is typed, and says when the

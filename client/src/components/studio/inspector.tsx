@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { resizeOps } from "./resize-ops";
+import { resizeOps } from "@shared/resize";
 import { combinedBox, paletteOf, type Scene, type SceneObject, type SceneOp, type SceneLog } from "@shared/scene";
 import { CadRecipeEditor } from "./cad-recipe-editor";
 import { FabricationFitCheck } from "./fabrication-fit-check";
@@ -205,7 +205,7 @@ export function Inspector({
                   onBlur={e => { const v=e.target.valueAsNumber; if(Number.isFinite(v) && v!==value) onEdit([{type:'rotate',id:object.id,rotation:{...object.rotation,[axis]:v}}]); }}
                 /> : <LengthInput key={`${object.id}-${transform}-${axis}`} aria-label={`${transform} ${axis}`} value={value}
                   min={transform === 'size' ? Number.MIN_VALUE : undefined}
-                  onCommit={v => onEdit([transform === 'position' ? {type:'move',id:object.id,position:{...object.position,[axis]:v}} : {type:'resize',id:object.id,size:{...object.size,[axis]:v}}])} />}
+                  onCommit={v => onEdit(transform === 'position' ? [{type:'move',id:object.id,position:{...object.position,[axis]:v}}] : resizeOps(object, axis as keyof typeof object.size, v))} />}
                 <span className="text-muted-foreground">
                   {transform === "rotation"
                     ? `${value.toFixed(1)}°`

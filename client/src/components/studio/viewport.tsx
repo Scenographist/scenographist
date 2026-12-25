@@ -4,6 +4,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import type { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone as cloneModel } from "three/addons/utils/SkeletonUtils.js";
+import { growthDirection } from "@shared/resize";
 import { partOwner, objectParts, partVisible } from "@shared/part-tree";
 import { retainPart, hideAssignedParts } from "./part-mesh";
 import { createModelCache, disposeObject } from "./model-cache";
@@ -716,7 +717,7 @@ export function Viewport({
       // schema cannot represent. Multiple objects scale uniformly as a group.
       if (tool === "scale" && chosen.length === 1)
         group.rotation.copy(roots.get(chosen[0].id)!.rotation);
-      const restingY = group.position.y;
+      const resting = group.position.clone(), up = growthDirection(chosen[0]);
       world.add(group);
       world.updateMatrixWorld(true);
       for (const object of chosen) group.attach(roots.get(object.id)!);
@@ -733,8 +734,8 @@ export function Viewport({
           group.scale.setScalar(Math.max(0.001, scale));
         } else {
           group.scale.clampScalar(0.001, Infinity);
-          // A new height keeps the base where it is, as in the panels (#5).
-          group.position.y = restingY + ((group.scale.y - 1) * chosen[0].size.height) / 2;
+          // A new height keeps the lower end where it is, as in the panels (#5).
+          group.position.copy(resting).addScaledVector(up as THREE.Vector3, ((group.scale.y - 1) * chosen[0].size.height) / 2);
         }
       });
       // Lens snapping (the games kit grid, #17) on top of free movement.

@@ -3,6 +3,7 @@ import { lengthQuestion, spatialMetres, spatialQuantity } from "./spatial-intent
 import { directions, observers, resolveMeaning, type Question } from "./spatial-meaning";
 import { applyOps, validateScene, SceneValidationError, type Scene, type SceneOp } from "./scene";
 import { assessAuthoringRules } from "./authoring-constraints";
+import { centreAtHeight } from "./resize";
 
 const target = z.string().min(1).max(100);
 const quantity = spatialQuantity;
@@ -76,7 +77,7 @@ export function workspacePlan(scene: Scene, action: WorkspaceAction) {
     op = { type: "resize", id: target.id, size: { ...target.size, [action.axis]: after } };
     inverse = { type: "resize", id: target.id, size: target.size };
     if (action.axis === "height") base = {
-      move: { type: "move", id: target.id, position: { ...target.position, y: target.position.y - before / 2 + after / 2 } },
+      move: { type: "move", id: target.id, position: centreAtHeight(target, after) },
       undo: { type: "move", id: target.id, position: target.position },
     };
   } else {

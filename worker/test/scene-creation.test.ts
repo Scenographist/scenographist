@@ -2,7 +2,7 @@ import { env } from 'cloudflare:test';
 import { beforeEach, expect, it } from 'vitest';
 import { expireDeleted, json, registerUser, request, requestAs, resetDatabase, type TestUser } from './helpers';
 import { sceneSchema, type Scene } from '../../shared/scene';
-import { NO_BRIEF_TEXT, sampleContent } from '../../shared/scene-creation';
+import { NO_BRIEF_TEXT, sampleContent, sceneCreationSchema } from '../../shared/scene-creation';
 let user: TestUser;
 beforeEach(async () => { await resetDatabase(); user = await registerUser('free-creation@example.test'); });
 const input = () => ({ requestId: crypto.randomUUID(), project: { kind: 'new', title: 'First production', category: 'stage-design' },
@@ -178,16 +178,47 @@ it('reads the brief of a scene confirmed from a breakdown, but not the filler of
   expect(await (await readBrief(await confirmed('One plinth for a synthetic sculpture.'))).json()).toEqual({ brief: 'One plinth for a synthetic sculpture.' });
   expect(await (await readBrief(await confirmed(NO_BRIEF_TEXT))).json()).toEqual({ brief: null });
 });
-it('deletes the kept brief with its scene, and a replay still never brings the scene back', async () => {
+it('hides the kept brief with its deleted scene, deletes it for good with it, and a replay still never brings the scene back', async () => {
   const body = { ...input(), brief: BRIEF };
   const scene = await (await create(body)).json() as Scene;
   expect((await requestAs(user, `/api/scenes/${scene.id}`, { method: 'DELETE' })).status).toBe(204);
   expect((await readBrief(scene.id)).status).toBe(404);
+  expect(await (await lookUp(body.requestId)).json()).toEqual({ state: 'deleted' });
+  // While the scene can be restored, so can its brief (#353).
+  expect((await requestAs(user, `/api/deleted/scenes/${scene.id}/restore`, { method: 'POST' })).status).toBe(204);
+  expect(await (await readBrief(scene.id)).json()).toEqual({ brief: BRIEF });
+  expect((await requestAs(user, `/api/scenes/${scene.id}`, { method: 'DELETE' })).status).toBe(204);
+  await expireDeleted();
   const receipt = await env.DB.prepare('SELECT request FROM scene_creations WHERE request_id=?').bind(body.requestId).first<{ request: string }>();
   expect(receipt!.request).not.toContain('Last words');
-  expect((await create(body)).status).toBe(409);
+  // The brief is gone from the receipt, which is not a changed request.
+  const replay = await create(body);
+  expect(replay.status).toBe(409);
+  expect(await replay.text()).toContain('its scene was deleted');
+  const altered = await create({ ...body, title: 'Another title' });
+  expect([altered.status, await altered.text()]).toEqual([409, expect.stringContaining('Creation request changed')]);
   expect(await (await lookUp(body.requestId)).json()).toEqual({ state: 'deleted' });
   expect(await count('scenes')).toBe(0);
+});
+it('keeps no brief of a creation that never completed, and keeps the one of the retry that did', async () => {
+  const body = { ...input(), brief: BRIEF };
+  const stored = async () => (await env.DB.prepare('SELECT request FROM scene_creations').first<{ request: string }>())!.request;
+  await env.DB.prepare("CREATE TRIGGER fail_first_scene BEFORE INSERT ON scenes BEGIN SELECT RAISE(ABORT, 'simulated scene write interruption'); END").run();
+  try { expect((await create(body)).status).toBe(500); }
+  finally { await env.DB.prepare('DROP TRIGGER fail_first_scene').run(); }
+  expect(await stored()).not.toMatch(/brief|Last words/);
+  const scene = await (await create(body)).json() as Scene;
+  expect(await (await readBrief(scene.id)).json()).toEqual({ brief: BRIEF });
+  expect(await stored()).toBe(JSON.stringify(sceneCreationSchema.parse(body)));
+});
+it('lets one brief win when the first two requests of one id carry different ones', async () => {
+  const body = { ...input(), brief: 'One brief' }, other = { ...body, brief: 'Another brief' };
+  const replies = await Promise.all([create(body), create(other)]);
+  expect(replies.map(r => r.status).sort()).toEqual([201, 409]);
+  const won = replies[0].status === 201 ? body : other;
+  const scene = await (await create(won)).json() as Scene;
+  expect(await (await readBrief(scene.id)).json()).toEqual({ brief: won.brief });
+  expect(await count('scenes')).toBe(1);
 });
 it('keeps the earlier sample as it was, with room for every room to grow', async () => {
   const scene = await (await create({ ...input(), sample: 'three-room', bounds: { width: 24, depth: 18, height: 12 } })).json() as Scene;
@@ -228,12 +259,13 @@ it('opens the scene when only the brief lookup fails', async () => {
 });
 it('keeps the scene when its brief cannot be removed, so that deleting again removes both', async () => {
   const scene = await (await create({ ...input(), brief: BRIEF })).json() as Scene;
+  expect((await requestAs(user, `/api/scenes/${scene.id}`, { method: 'DELETE' })).status).toBe(204);
   await env.DB.prepare("CREATE TRIGGER fail_brief_removal BEFORE UPDATE ON scene_creations BEGIN SELECT RAISE(ABORT, 'simulated interruption'); END").run();
   try {
-    expect((await requestAs(user, `/api/scenes/${scene.id}`, { method: 'DELETE' })).status).toBe(500);
+    await expect(expireDeleted()).rejects.toThrow('1 final deletions failed');
     expect(await count('scenes')).toBe(1);
   } finally { await env.DB.prepare('DROP TRIGGER fail_brief_removal').run(); }
-  expect((await requestAs(user, `/api/scenes/${scene.id}`, { method: 'DELETE' })).status).toBeLessThan(300);
+  await expireDeleted();
   expect(await count('scenes')).toBe(0);
   expect((await env.DB.prepare('SELECT request FROM scene_creations').first<{ request: string }>())!.request).not.toContain('Last words');
 });

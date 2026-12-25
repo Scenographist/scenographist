@@ -25,10 +25,12 @@ function noAlternative(help: Exclude<WorkspaceHelp, { state: "alternatives" }>):
     case "conflict": return `Inside the scene boundary, no value here can meet: ${help.requirements.join("; ")}.`;
     case "no-room": return "This object does not fit inside the scene boundary at any value here.";
     case "keep-current": return `The current ${formatLength(help.current, undefined, 3)} is the closest value that passes.`;
-    case "other-checks": return `The closest values that meet your requirements fail another check: ${help.messages.join("; ")}.`;
+    case "in-the-way": return `Inside the scene boundary, every value here is blocked. In the way: ${help.objects.join(", ")}.${help.requirements.length ? ` Not met: ${help.requirements.join("; ")}.` : ""}`;
+    case "other-checks": return `The closest values that meet your requirements fail another check: ${help.messages.join("; ")}. Values further away were not tried.`;
     case "locked": return "It is locked. Unlock it before changing it.";
     case "unknown": return `Some requirements can't be measured${help.requirements.length ? `: ${help.requirements.join("; ")}` : ""}. Fix them first.`;
     case "inconclusive": return "No checked alternative was found. One may still exist.";
+    case "not-searched": return "Other values were not tried for this kind of change. A different one may still pass.";
   }
 }
 

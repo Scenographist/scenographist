@@ -1,5 +1,6 @@
 // Furniture, fixtures and equipment schedule and finishes board (#18).
 // handoff-packages (#20) calls scheduleRows for the schedule CSV.
+import { centreAtHeight } from "../../resize";
 import { materialName, paletteOf, SceneValidationError, type Scene, type SceneObject, type SceneOp, type SceneViolation } from "../../scene";
 import { isFurniture } from "./plan";
 
@@ -169,7 +170,6 @@ export function catalogueReplaceOps(objects: SceneObject[], rows: ScheduleRow[],
     r.objectIds.flatMap((id): SceneOp[] => {
       const target = byId.get(id);
       if (!target || target.locked) return [];
-      const bottom = target.position.y - target.size.height / 2;
       const note = `Catalogue: ${item.id}`;
       const notes = target.notes?.split('\n').includes(note) ? target.notes : [target.notes, note].filter(Boolean).join('\n');
       if(notes.length>2000) throw new SceneValidationError([{code:'invalid-operation',message:'Catalogue reference would exceed the note limit; shorten notes before replacement',objectIds:[id]}]);
@@ -177,7 +177,7 @@ export function catalogueReplaceOps(objects: SceneObject[], rows: ScheduleRow[],
         ...(target.asset ? [{type:'set asset' as const,id,asset:null}] : []),
         { type: "rename", id, name: item.name },
         { type: "resize", id, size: { width: item.width, depth: item.depth, height: item.height } },
-        { type: "move", id, position: { ...target.position, y: bottom + item.height / 2 } },
+        { type: "move", id, position: centreAtHeight(target, item.height) },
         { type: "set material", id, material: options.overrideFinish ? options.material ?? item.finish : target.material ?? options.material ?? item.finish },
         { type: "set notes", id, notes },
       ];

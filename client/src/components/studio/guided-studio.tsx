@@ -33,7 +33,7 @@ import { hasNativeGeometry } from "./native-starters";
 import { nothingFocused } from "@/lib/return-focus";
 import { Viewport, type CameraPose, type ViewportTool } from "./viewport";
 import { deferredControls, editable, guidedNextAction, nudge, type GuidedNextAction, type StudioWorkspace } from "./guided-model";
-import { resizeOps } from "./resize-ops";
+import { resizeOps } from "@shared/resize";
 import { GuidedName } from "./guided-name";
 import { GuidedObjectList, InSlot, type ObjectListHandle } from "./guided-object-list";
 

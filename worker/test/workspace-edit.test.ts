@@ -239,7 +239,7 @@ describe("owner-scoped workspace draft", () => {
     expect((await getScene(owner, scene.id)).objects).toEqual(scene.objects);
   });
 
-  it("applies, records and undoes a move in a named direction, and names no alternative when one is blocked", async () => {
+  it("applies, records and undoes a move in a named direction, and says that a blocked one was not searched", async () => {
     const action = (text: string): WorkspaceAction =>
       ({ kind: "offset", target: "a", anchor: "b", direction: "left", observer: "audience", measure: "clear-gap", quantity: quantity(text, "fr") });
     const proposal = await preview(action("2,5 m"));
@@ -251,7 +251,7 @@ describe("owner-scoped workspace draft", () => {
     const now = await getScene(owner, scene.id);
     expect(now.objects).toEqual(scene.objects);
     const blocked = await send("preview", { action: action("1 m"), baseRevision: now.revision });
-    expect(await blocked.json()).toMatchObject({ state: "blocked", help: null, violations: [{ message: expect.stringContaining("Keep check points apart") }] });
+    expect(await blocked.json()).toMatchObject({ state: "blocked", help: { state: "not-searched" }, violations: [{ message: expect.stringContaining("Keep check points apart") }] });
   });
 
   it("records a value as computed only when the server offered it for this revision", async () => {

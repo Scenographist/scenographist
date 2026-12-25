@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
-import { resizeOps } from "./resize-ops";
+import { resizeOps } from "@shared/resize";
 
-const at = (y: number, height: number) => ({ id: "a", position: { x: 1, y, z: -2 }, size: { width: 2, depth: 1, height } });
+const at = (y: number, height: number) => ({ id: "a", position: { x: 1, y, z: -2 }, rotation: { x: 0, y: 0, z: 0 }, size: { width: 2, depth: 1, height } });
 
 it.each([[0.5, 1, 3, 1.5], [0.5, 1, 0.4, 0.2], [2.5, 1, 2, 3]])("keeps the base when the height changes (centre %f, %f m to %f m)", (y, height, next, centre) => {
   const [resize, move, ...rest] = resizeOps(at(y, height), "height", next);

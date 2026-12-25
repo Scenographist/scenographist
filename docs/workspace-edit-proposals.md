@@ -48,18 +48,25 @@ works out the world direction, so the sides are the ones in
   "behind" is from the audience or performer.
 - Only the chosen direction changes. The preview shows the centre distance in
   that direction before and after. A negative number means the other side.
-- A blocked move lists its reasons and offers no alternatives, because it can
-  change two axes at once.
+- A blocked move lists its reasons and says that other values were not tried,
+  because it can change two axes at once.
 
 Undo on an older build still works, because it uses the saved inverse move. That
 build refuses a new preview of this kind, and refuses to apply one still open.
 
 ## Changing a height
 
-A new height keeps the base in place, as the inspector does. A position is the
-centre of the box, so the edit resizes and moves the object in one step, and Undo
+A new height keeps the lower end in place: on the floor, on a riser, at a sill or
+in the air. A position is the centre of the box, so the edit resizes and moves the object in one step, and Undo
 restores both. An older build can't undo an edit like this if it was applied by
 this one, because it expects a single operation. The scene history still can.
+
+Every way to change a height uses the same rule (`shared/resize.ts`): Guided,
+Field, both Height boxes of the Advanced inspector, the resize handle in 3D, the
+door and window catalogue and this proposal. An object lying on its side gets
+longer along the floor. The offline request reader asks instead of proposing a
+height, because it can carry only one operation. The scene API's own `resize`
+still changes the size alone.
 
 ## When an edit is blocked
 
@@ -73,7 +80,9 @@ no requirement is relaxed.
 | Conflict | Proved to the micrometre: no value inside the scene boundary meets the named requirements |
 | No room | The object fits nowhere inside the boundary along this dimension |
 | Keep current | The current value is the closest one that passes |
-| Other checks | The requirements can be met, but the closest values fail another check, such as an overlap. Values further away are not searched |
+| In the way | Proved: every value inside the boundary meets one of the named objects or fails a named requirement |
+| Other checks | The requirements can be met, but the closest values fail another check, such as a stair's steps. Values further away were not tried |
+| Not searched | A move in a direction, or the height of a leaning object under a distance requirement. Another value may pass |
 | Locked, unknown, not decided | Kept separate, and never shown as "impossible" |
 
 A small plan (`conflict-plan.tsx`) shows the clash: the object now, as asked and
@@ -82,6 +91,11 @@ short. Under it are the requirements still met at the value asked for.
 Each state has its own line style and number, so none relies on colour. Turned
 objects are drawn as the straight box around them. A change in height has no
 plan, because it would not show.
+
+An object in the way is passed, not reported as the end. Overlap is tested between
+straight boxes, so one object blocks one unbroken range of values, and the search
+goes on from its edge. `worker/test/workspace-repairs.test.ts` compares the
+answers with trying every 5 cm in random crowded scenes.
 
 `constraint-diagnosis.ts` finds each value. The planner and full scene guard then
 check it again, and refuse it if they disagree. Choosing one makes an ordinary

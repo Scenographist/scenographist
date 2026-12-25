@@ -10,6 +10,7 @@ export const journeyBeatSchema = z.object({
   stopId: reference,
   intent: authored,
   viewpoint: authored,
+  /** Versions before #1017 refuse a scene that has one: see VISIT_CAMERAS_WRITABLE. */
   cameraId: z.string().min(1).max(100).optional(),
   reveal: z.enum(["conceal", "reveal", "hold"]),
   durationTicks: z.number().int().min(0).max(MAX_TICK).nullable(),
@@ -17,6 +18,15 @@ export const journeyBeatSchema = z.object({
   skipToStopId: reference.nullable(),
   stepFreeAlternative: authored.nullable(),
 }).strict();
+
+/**
+ * Whether Studio offers to link a camera to a visit. Every version from here on
+ * reads the link, but an earlier Worker refuses any edit of a scene that has one
+ * and an earlier client can't open its plan. Turn this on only once this version
+ * is the oldest that production could be rolled back to
+ * (docs/experience-journey-interpretations.md).
+ */
+export const VISIT_CAMERAS_WRITABLE = false;
 
 export type JourneyBeat = z.infer<typeof journeyBeatSchema>;
 export type JourneyRoute = SavedExperiencePlan["routes"][number];

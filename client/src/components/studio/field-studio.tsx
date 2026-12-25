@@ -18,7 +18,7 @@ import { partParams } from "./part-view";
 import { useCanvasNames } from "./canvas-names";
 import { Viewport, type CameraPose, type ViewportTool } from "./viewport";
 import { GuidedSaveState } from "./guided-studio";
-import { resizeOps } from "./resize-ops";
+import { resizeOps } from "@shared/resize";
 import { SceneHistoryControls } from "./scene-history-controls";
 import { objectsByRoom, roomLine } from "./object-list-model";
 import { attachToNote, COMMENT_LIMIT, type FieldNotes } from "./field-notes";

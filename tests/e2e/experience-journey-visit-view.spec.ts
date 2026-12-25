@@ -30,6 +30,7 @@ for (const width of [1440, 390]) {
     const endpoint = `/api/scenes/${initial.id}`;
     const { plan, score } = creativeBeats(initial);
     plan.routes[0].beats![0].cameraId = 'camera-arrival';
+    plan.routes[0].beats!.find(beat => beat.stopId === 'stop-a2')!.cameraId = 'camera-return';
     const setup = await api.post(`${endpoint}/ops`, { data: { baseRevision: initial.revision, ops: [
       { type: 'add', object: camera('camera-arrival', 'Arrival camera', -6) },
       { type: 'add', object: camera('camera-return', 'Return camera', 6) },
@@ -58,7 +59,8 @@ for (const width of [1440, 390]) {
     await visit.press('Enter');
     await creativeBeat.press('Enter');
     await rail.getByText('Edit selected beat', { exact: true }).press('Enter');
-    await rail.getByLabel('3D camera').selectOption('camera-return');
+    // Not offered until every version in use reads a link; an ordinary save keeps the one there is.
+    await expect(rail.getByLabel('3D camera')).toHaveCount(0);
     await rail.getByRole('button', { name: 'Save beat' }).press('Enter');
     await expect(rail.getByTestId('journey-save-status')).toHaveText('Planning edit saved');
     const authored = await read();

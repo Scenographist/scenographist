@@ -1,18 +1,20 @@
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { journeyBeatSchema, journeyViews, readJourneyView, type JourneyBeat, type JourneyCue, type JourneyRoute, type JourneyView } from "@shared/lens/experience/journey-views";
+import { journeyBeatSchema, journeyViews, readJourneyView, VISIT_CAMERAS_WRITABLE, type JourneyBeat, type JourneyCue, type JourneyRoute, type JourneyView } from "@shared/lens/experience/journey-views";
 import { cueTick, formatTimecode } from "@shared/playback/authoring";
 import { scoreOf } from "@shared/playback/score";
 import type { Scene } from "@shared/scene";
 
-export function JourneyBeatEditor({ scene, route, stopId, blocked, save, onCue }: {
+export function JourneyBeatEditor({ scene, route, stopId, blocked, save, onCue, cameraLinks = VISIT_CAMERAS_WRITABLE }: {
   scene: Scene;
   route: JourneyRoute;
   stopId: string;
   blocked: boolean;
   save: (beat: JourneyBeat) => Promise<void>;
   onCue?: (cue: JourneyCue) => void;
+  /** Offers the camera picker. A link already saved is shown, used and kept either way. */
+  cameraLinks?: boolean;
 }) {
   const stored = route.beats?.find(beat => beat.stopId === stopId);
   const [view, setView] = useState<JourneyView>("game");
@@ -64,7 +66,7 @@ export function JourneyBeatEditor({ scene, route, stopId, blocked, save, onCue }
           const fields = new FormData(event.currentTarget);
           const value = (name: string) => String(fields.get(name) ?? "").trim() || null;
           const duration = value("duration");
-          const cameraId = String(fields.get("camera") ?? "") || undefined;
+          const cameraId = cameraLinks ? String(fields.get("camera") ?? "") || undefined : stored?.cameraId;
           const parsed = journeyBeatSchema.safeParse({
             stopId, intent: value("intent"), viewpoint: value("viewpoint"), cameraId, reveal: value("reveal"),
             durationTicks: duration === null ? null : Number(duration), cueId: value("cue"),
@@ -81,7 +83,7 @@ export function JourneyBeatEditor({ scene, route, stopId, blocked, save, onCue }
         }}>
           <label className="block">Audience action<Input name="intent" required maxLength={200} defaultValue={stored?.intent} /></label>
           <label className="block">Point of view<Input name="viewpoint" required maxLength={200} defaultValue={stored?.viewpoint} /></label>
-          {(cameras.length > 0 || stored?.cameraId) && <label className="block">3D camera
+          {cameraLinks && (cameras.length > 0 || stored?.cameraId) && <label className="block">3D camera
             <select className={selectStyle} name="camera" defaultValue={stored?.cameraId ?? ""}>
               <option value="">None</option>
               {stored?.cameraId && !camera && <option value={stored.cameraId}>Unavailable · {stored.cameraId}</option>}
