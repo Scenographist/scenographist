@@ -227,7 +227,7 @@ export function validateTask(task) {
   if (!task || typeof task !== 'object') return [problem('not-object', 'task')];
   unknownKeys(task, ['schema', 'id', 'baseSha', 'taskClass', 'paths', 'domains', 'actions'], 'task', out);
   if (task.schema !== TASK_SCHEMA) out.push(problem('schema', `expected ${TASK_SCHEMA}`));
-  if (!ID.test(task.id ?? '')) out.push(problem('id', 'task.id'));
+  if (typeof task.id !== 'string' || !ID.test(task.id)) out.push(problem('id', 'task.id'));
   if (!SHA.test(task.baseSha ?? '')) out.push(problem('base-sha', 'task.baseSha must be a 40-hex commit'));
   if (!TASK_CLASSES.includes(task.taskClass)) out.push(problem('task-class', `task.taskClass must be one of ${TASK_CLASSES.join(', ')}`));
   if (!Array.isArray(task.paths) || task.paths.length === 0) out.push(problem('paths', 'task.paths'));
@@ -305,7 +305,7 @@ export function route(task, rolesDoc, evaluations, policy = DEFAULT_POLICY) {
 
   const forbidden = task.actions.filter((a) => FORBIDDEN_ACTIONS.includes(a));
   if (forbidden.length) return abstain(forbidden.map((a) => ({ code: 'forbidden-action', detail: `${a} is never delegated to a specialist` })));
-  const unknown = task.actions.filter((a) => !TOOLS[a]);
+  const unknown = task.actions.filter((a) => !Object.hasOwn(TOOLS, a));
   if (unknown.length) return abstain(unknown.map((a) => ({ code: 'unknown-action', detail: a })));
 
   const roles = rolesDoc.roles;
@@ -375,6 +375,8 @@ export function validateReview(review) {
   const out = [];
   if (!review || typeof review !== 'object') return [problem('not-object', 'review')];
   unknownKeys(review, ['schema', 'taskId', 'reviewerRole', 'reviewerIdentity', 'authorIdentity', 'baseSha', 'patchDigest', 'verdict', 'findings'], 'review', out);
+  // Compared with each other below: a missing name, a list or another spelling must not pass for a second person.
+  for (const key of ['reviewerRole', 'reviewerIdentity', 'authorIdentity']) if (typeof review[key] !== 'string' || !ID.test(review[key])) out.push(problem('identity', `review.${key}`));
   if (review.schema !== REVIEW_SCHEMA) out.push(problem('schema', `expected ${REVIEW_SCHEMA}`));
   if (!SHA.test(review.baseSha ?? '')) out.push(problem('base-sha', 'review.baseSha'));
   if (!HEX64.test(review.patchDigest ?? '')) out.push(problem('patch-digest', 'review.patchDigest'));
