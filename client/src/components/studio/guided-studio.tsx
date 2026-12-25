@@ -17,6 +17,7 @@ import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { drawToOp } from "./blockout";
 import { SceneHistoryControls } from "./scene-history-controls";
+import { nothingFocused } from "@/lib/return-focus";
 import { Viewport, type CameraPose, type ViewportTool } from "./viewport";
 import { deferredControls, editable, guidedNextAction, nudge, type GuidedNextAction, type StudioWorkspace } from "./guided-model";
 import { GuidedObjectList, type ObjectListHandle } from "./guided-object-list";
@@ -43,10 +44,6 @@ const directions = [
   { id: "forward", label: "Move forward", key: "ArrowDown", glyph: "↓" },
 ] as const;
 type Direction = (typeof directions)[number]["id"];
-
-/** Focus fell to the page (its control closed): return it, but never take it
- * from a control the person has moved to in the meantime. */
-const focusIsFree = () => !document.activeElement || document.activeElement === document.body;
 
 export function GuidedSaveState({ pending, connection, refused, unsaved, compact = false, inline = false }: { pending: boolean; connection: string; refused?: string; unsaved?: string | null; compact?: boolean; inline?: boolean }) {
   // Status is text plus a mark, never colour alone. Compact (Field's slim
@@ -193,7 +190,7 @@ export function GuidedStudio({
     opener.current = "adjust";
     if (object) announce(`Inspector closed. ${object.name}, selected.`);
     requestAnimationFrame(() => {
-      if (!focusIsFree()) return;
+      if (!nothingFocused()) return;
       if (fromList && object && list.current?.focusRow(object.id)) return;
       (adjustButton.current ?? toolsButton.current)?.focus({ preventScroll: true });
     });
@@ -215,8 +212,7 @@ export function GuidedStudio({
     if (!layered) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      const active = document.activeElement;
-      if (active && active !== document.body) return;
+      if (!nothingFocused()) return;
       if (liveStepBack.current()) event.preventDefault();
     };
     window.addEventListener("keydown", onKey);
@@ -224,7 +220,7 @@ export function GuidedStudio({
   }, [layered]);
   const closeTools = () => {
     setToolsOpen(false);
-    requestAnimationFrame(() => focusIsFree() && toolsButton.current?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => nothingFocused() && toolsButton.current?.focus({ preventScroll: true }));
   };
   const move = (direction: Direction, large = false) => {
     if (!object || fixed || disabled) return;
