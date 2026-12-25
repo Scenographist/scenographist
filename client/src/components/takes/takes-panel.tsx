@@ -20,6 +20,7 @@ import {
   type TakeDifference,
 } from "@shared/takes";
 import { apiRequest } from "@/lib/queryClient";
+import { serverReason as reasonText } from "@/lib/request-reason";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 import {
@@ -37,6 +38,7 @@ import { Input } from "@/components/ui/input";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Viewport, type ViewportExtras } from "@/components/studio/viewport";
+import { ComponentChanges, useComponentDelta } from "./component-changes";
 import { PublishTake } from "./publish-take";
 import { FrozenCells } from "./frozen-cells";
 import { SightlineReviewPanel } from "./sightline-review";
@@ -313,6 +315,7 @@ export function Compare({
   scene,
   takes,
   onPair,
+  onShowObject,
 }: {
   a: Take;
   b: Take;
@@ -320,6 +323,8 @@ export function Compare({
   /** With takes and onPair, Compare shows A and B pickers to change the pair in place. */
   takes?: Take[];
   onPair?: (a: string, b: string) => void;
+  /** Selects a piece in the working scene. */
+  onShowObject?: (objectId: string) => void;
 }) {
   const [mode, setMode] = useState<"wipe" | "overlay">("wipe"),
     [split, setSplit] = useState(50);
@@ -328,6 +333,9 @@ export function Compare({
   const diff = useQuery<{ differences: TakeDifference[] }>({
     queryKey: [`/api/takes/${a.id}/diff/${b.id}`],
   });
+  const components = useComponentDelta(left.data?.snapshot, right.data?.snapshot, a.id, b.id);
+  const sideA = useMemo(() => left.data?.snapshot && { id: a.id, number: a.number, snapshot: left.data.snapshot }, [left.data, a.id, a.number]),
+    sideB = useMemo(() => right.data?.snapshot && { id: b.id, number: b.number, snapshot: right.data.snapshot }, [right.data, b.id, b.number]);
   const camera = takesSettings(scene).camera;
   const box = useRef<HTMLDivElement>(null);
   const extras = useMemo(() => tintExtras(diff.data?.differences ?? []), [diff.data]);
@@ -421,7 +429,11 @@ export function Compare({
         <tbody>
           {differences?.length === 0 && (
             <tr>
-              <td className="text-muted-foreground">No differences.</td>
+              <td className="text-muted-foreground">
+                {components && components.counts.preserved < components.lines.length
+                  ? "Nothing here moved or changed size by 5 cm or more, or was swapped, added or removed. What changed on the pieces is under Components."
+                  : "No differences."}
+              </td>
             </tr>
           )}
           {differences?.map((d, i) => (
@@ -436,6 +448,7 @@ export function Compare({
           ))}
         </tbody>
       </table>
+      <ComponentChanges a={sideA!} b={sideB!} delta={components} scene={scene} onShow={onShowObject} />
       <SightlineReviewPanel a={left.data} b={right.data} />
     </section>
   );
@@ -469,28 +482,22 @@ const noun: Record<ActionKind, string> = {
   rename: "Rename",
 };
 
-/** "422: {"error":"…"}" from apiRequest → the server's reason. */
-export function serverReason(e: Error) {
-  const text = e.message.replace(/^\d{3}:\s*/, "");
-  try {
-    const body = JSON.parse(text) as { error?: unknown };
-    if (typeof body.error === "string" && body.error) return body.error;
-  } catch {
-    // Not JSON: keep the plain text.
-  }
-  return text || "request failed";
-}
+/** The server's reason from an apiRequest error, never raw transport text. */
+export const serverReason = (e: Error) => reasonText(e.message);
 
 export function TakesPanel({
   scene,
   open,
   onOpenChange,
   initialTakeId,
+  onShowObject,
 }: {
   scene: Scene;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialTakeId?: string | null;
+  /** Selects a piece in the working scene; the panel has closed by then. */
+  onShowObject?: (objectId: string) => void;
 }) {
   const client = useQueryClient();
   const key = [`/api/scenes/${scene.id}/takes`];
@@ -980,6 +987,7 @@ export function TakesPanel({
                 b={pair[1]}
                 scene={scene}
                 takes={takes}
+                onShowObject={onShowObject}
                 onPair={(a, b) => {
                   setComparing([a, b]);
                   setPicked([a, b]);

@@ -9,6 +9,7 @@ import { formatArea } from "@shared/units";
 import type { Vec2 } from "@shared/lens/geometry";
 import { materialName, type SceneOp } from "@shared/scene";
 import { apiRequest } from "@/lib/queryClient";
+import { serverReason } from "@/lib/request-reason";
 import { useMaterialHistory } from "@/components/studio/material-history";
 import { LengthInput } from "@/components/ui/length-input";
 import { Button } from "@/components/ui/button";
@@ -440,7 +441,7 @@ export function ArchSchedulePanel({ scene, selected, onSelect, onEdit, disabled 
     const request=++ticket.current, sceneId=scene.id;
     setWorking(kind);setError('');
     try {await action(); if(kind==='apply'&&ticket.current===request)setApplyFailed(false);}
-    catch(e) {if(ticket.current===request&&owner.current===sceneId){setError(e instanceof Error?e.message:'Replacement failed');if(kind==='apply')setApplyFailed(true);}}
+    catch(e) {if(ticket.current===request&&owner.current===sceneId){setError(e instanceof Error?serverReason(e.message):'Replacement failed');if(kind==='apply')setApplyFailed(true);}}
     finally {if(ticket.current===request&&owner.current===sceneId)setWorking('');}
   };
   const pick=(i:number)=>rows[i]?.objectIds.forEach((id, k) => onSelect(id, k > 0));
