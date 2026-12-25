@@ -4,6 +4,13 @@ on:
     paths:
       - client/src/pages/draw.tsx
       - client/src/components/new-scene/new-scene-sheet.tsx
+      # Speaking and sketching a brief in New scene (#155): the speech hook, the
+      # photo address, the commands that open them, and the sheet and dialog the board sits in.
+      - client/src/hooks/use-dictation.ts
+      - client/src/lib/photo-source.ts
+      - client/src/components/app-shell-nav.tsx
+      - client/src/components/ui/sheet.tsx
+      - client/src/components/ui/dialog.tsx
       # Shared controls and providers the Draw page renders; a change here can
       # move a target, swallow a tap or shift layout at 320/390 px.
       - client/src/components/ui/button.tsx
@@ -51,6 +58,13 @@ on:
     paths:
       - client/src/pages/draw.tsx
       - client/src/components/new-scene/new-scene-sheet.tsx
+      # Speaking and sketching a brief in New scene (#155): the speech hook, the
+      # photo address, the commands that open them, and the sheet and dialog the board sits in.
+      - client/src/hooks/use-dictation.ts
+      - client/src/lib/photo-source.ts
+      - client/src/components/app-shell-nav.tsx
+      - client/src/components/ui/sheet.tsx
+      - client/src/components/ui/dialog.tsx
       # Shared controls and providers the Draw page renders; a change here can
       # move a target, swallow a tap or shift layout at 320/390 px.
       - client/src/components/ui/button.tsx

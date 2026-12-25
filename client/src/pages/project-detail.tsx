@@ -1175,14 +1175,14 @@ export default function ProjectDetail() {
                         <FileUp className="h-4 w-4" />
                         <span>Upload a file</span>
                       </DropdownMenuItem>
-                      <DropdownMenuItem asChild className="gap-3 cursor-pointer">
-                        <Link href="/draw" data-testid="menu-draw-sketch">
-                          <PenTool className="h-4 w-4" />
-                          <span>
-                            Draw a sketch
-                            <span className="block text-xs text-muted-foreground">Opens Draw. The sketch starts its own project.</span>
-                          </span>
-                        </Link>
+                      {/* Sketching is part of New scene (#155): it opens here, for this project. */}
+                      <DropdownMenuItem className="gap-3 cursor-pointer min-h-11 sm:min-h-0" data-testid="menu-draw-sketch"
+                        onSelect={() => openNewScene({ projectId: project.id, brief: "", sketch: true })}>
+                        <PenTool className="h-4 w-4" />
+                        <span>
+                          Sketch a reference
+                          <span className="block text-xs text-muted-foreground">Opens New scene for this project, with the sketch board.</span>
+                        </span>
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem className="gap-3 cursor-pointer min-h-11 sm:min-h-0" onSelect={() => setConnectOpen(true)}>

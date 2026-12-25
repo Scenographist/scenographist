@@ -41,6 +41,7 @@ import {
 } from "@/components/draw/draw-control-names";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
+import { photoSource } from "@/lib/photo-source";
 import type { Project } from "@shared/schema";
 import type { ProjectFile } from "@shared/files";
 import { uploadProjectFile } from "@/lib/project-file-upload";
@@ -72,12 +73,6 @@ const colors = [
 // rotation must not reset the bitmap, crop actions or progressively round points.
 const drawingSize = { width: 800, height: 600 };
 
-/** Opened from Files as /draw?project=&file= (D9, #158): markup over a photo. */
-export function photoSource(search: string): { projectId: string; fileId: string } | null {
-  const params = new URLSearchParams(search);
-  const projectId = params.get("project")?.trim(), fileId = params.get("file")?.trim();
-  return projectId && fileId ? { projectId, fileId } : null;
-}
 
 /** Where a photo sits in the 800 × 600 document: whole, centred, never cropped. */
 export function letterbox(width: number, height: number, into = drawingSize) {
@@ -137,9 +132,12 @@ export interface SketchUse { onUse: (file: File) => Promise<void> | void; onCanc
 export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
   const [source] = useState(() => (sketch ? null : photoSource(window.location.search)));
   const [using, setUsing] = useState(false);
+  // A ref as well: two activations in one task must not add the sketch twice.
+  const usingNow = useRef(false);
   const useSketch = async () => {
     const canvas = canvasRef.current;
-    if (!canvas || !sketch || using) return;
+    if (!canvas || !sketch || usingNow.current) return;
+    usingNow.current = true;
     setUsing(true);
     try {
       // Flattened on white: the strokes are drawn on a clear layer.
@@ -149,7 +147,9 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
       ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, flat.width, flat.height); ctx.drawImage(canvas, 0, 0);
       const blob = await new Promise<Blob | null>((resolve) => flat.toBlob(resolve, "image/png"));
       if (blob) await sketch.onUse(new File([blob], `sketch-${Date.now()}.png`, { type: "image/png" }));
+      else toast({ title: "The sketch was not added", description: "This browser could not turn the drawing into an image. Try again.", variant: "destructive" });
     } finally {
+      usingNow.current = false;
       setUsing(false);
     }
   };
@@ -366,6 +366,28 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
     setActions([...actions, lastRedo]);
   };
 
+  // Ctrl or Cmd+Z belongs to the drawing while the board has the keyboard. Left
+  // to the page, it reaches whatever is behind the board: in Studio that undid a
+  // scene edit nobody could see. The window hears it first, so the page's own
+  // shortcuts find the key already handled.
+  const boardRef = useRef<HTMLDivElement>(null);
+  const history = useRef({ undo, redo });
+  history.current = { undo, redo };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== "z") return;
+      const board = boardRef.current, target = e.target as Element | null;
+      // Not when another dialog is in front of the board, and not in a field with text of its own.
+      if (!board || !target || !(board.contains(target) || target.contains(board))) return;
+      if (target.closest?.("input,textarea,[contenteditable]:not([contenteditable=false])")) return;
+      e.preventDefault();
+      if (e.shiftKey) history.current.redo();
+      else history.current.undo();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
   const clearCanvas = () => {
     cancelDrawing();
     setActions([]);
@@ -450,7 +472,7 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
   ];
 
   return (
-    <div className="flex flex-col h-full min-h-0 min-w-0 overflow-hidden">
+    <div ref={boardRef} className="flex flex-col h-full min-h-0 min-w-0 overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <h1 className="text-lg font-semibold">{source ? "Mark up photo" : "Sketch a reference"}</h1>

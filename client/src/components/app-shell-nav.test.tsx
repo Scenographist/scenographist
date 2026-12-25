@@ -43,7 +43,7 @@ describe("rail", () => {
   it("keeps only Scenes and the returning user's last workspace", async () => {
     window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ id: "studio", href: "/studio/scene-7" }));
     serve(user);
-    open("/draw");
+    open("/files");
     const rail = await screen.findByRole("navigation", { name: "Primary" });
     const links = within(rail).getAllByRole("link").filter((a) => a.getAttribute("data-testid") !== "link-logo");
     expect(links.map((a) => a.textContent?.replace(/S$/, ""))).toEqual(["Scenes", "Studio"]);
@@ -81,7 +81,7 @@ describe("workspace chooser", () => {
 
   it("G then F opens First project from anywhere outside a field", async () => {
     serve(user);
-    open("/draw");
+    open("/files");
     await screen.findByRole("button", { name: /Switch workspace/ });
     act(() => {
       fireEvent.keyDown(window, { key: "g" });
@@ -158,6 +158,25 @@ describe("More", () => {
 });
 
 describe("New scene", () => {
+  it("has Speak and Sketch commands that run from Commands, and are off while another dialog is open", async () => {
+    serve(user);
+    open("/files");
+    const commands = await screen.findByRole("button", { name: /^Open commands/ });
+    const off = (palette: HTMLElement) => ["Speak a brief (New scene)", "Sketch a reference (New scene)"]
+      .map((label) => within(palette).getByText(label).closest("[cmdk-item]")?.getAttribute("aria-disabled"));
+    fireEvent.click(commands);
+    // The command list is a dialog itself and does not count, or its own rows could never be run.
+    expect(off(await screen.findByRole("dialog", { name: "Commands" }))).toEqual(["false", "false"]);
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Commands" })).toBeNull());
+    // Over another dialog, New scene among them, they would start New scene again and empty its brief.
+    const other = document.body.appendChild(document.createElement("div"));
+    other.setAttribute("role", "dialog");
+    fireEvent.click(commands);
+    expect(off(await screen.findByRole("dialog", { name: "Commands" }))).toEqual(["true", "true"]);
+    other.remove();
+  });
+
   it("in More closes the panel, opens the creation sheet over Scenes and returns focus to More on Esc", async () => {
     serve(user);
     open("/files");
@@ -181,7 +200,7 @@ describe("New scene", () => {
 
   it("in the top bar is one link with a name that does not depend on its text", async () => {
     serve(user);
-    open("/draw");
+    open("/files");
     const header = await screen.findByTestId("button-new-scene-header");
     expect(header.tagName).toBe("A");
     expect(header.getAttribute("href")).toBe("/projects/new");

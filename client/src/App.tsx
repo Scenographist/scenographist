@@ -29,7 +29,7 @@ import AppsPage from "@/pages/apps";
 import FilesPage from "@/pages/files";
 import SettingsPage from "@/pages/settings";
 import TasksPage from "@/pages/tasks";
-import DrawPage, { photoSource } from "@/pages/draw";
+import { photoSource } from "@/lib/photo-source";
 import LoginPage from "@/pages/login";
 import LandingPage from "@/pages/landing";
 import { PlanCheckoutRunner } from "@/components/billing/plan-checkout-runner";
@@ -39,6 +39,8 @@ import { isSuperAdmin } from "@/components/admin/api";
 
 const Studio = lazyRoute(() => import("@/pages/studio"));
 const ProjectEstimates = lazy(() => import("@/pages/project-estimates"));
+// The board loads when it is asked for: from a photo in Files, or from Sketch in New scene.
+const DrawPage = lazy(() => import("@/pages/draw"));
 // Development-only component gallery (#4); tree-shaken from production builds.
 const GalleryPage = import.meta.env.DEV ? lazy(() => import("@/pages/gallery")) : null;
 // Development-only #156 field-mode prototype; not shipped until #158 is signed off.
@@ -136,7 +138,9 @@ function Router() {
         <Route path="/tasks" component={TasksPage} />
         {/* Speaking and sketching a brief are part of New scene now; old links open it there. */}
         <Route path="/voice"><NewSceneRoute input={{ brief: "", speak: true }} /></Route>
-        <Route path="/draw">{photoSource(window.location.search) ? <DrawPage /> : <NewSceneRoute input={{ brief: "", sketch: true }} />}</Route>
+        <Route path="/draw">{photoSource(window.location.search)
+          ? <Suspense fallback={<p role="status" className="p-6 text-sm">Opening the board…</p>}><DrawPage /></Suspense>
+          : <NewSceneRoute input={{ brief: "", sketch: true }} />}</Route>
         <Route path="/admin/*?">
           <Suspense
             fallback={
