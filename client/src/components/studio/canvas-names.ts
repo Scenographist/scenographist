@@ -11,6 +11,8 @@ import { segmentZones } from "@shared/lens/experience/planar";
 import { experienceOf, type SavedExperiencePlan } from "@shared/lens/experience/saved";
 import { useShortcut } from "@/lib/shortcuts";
 import { useDisplayUnits } from "@/lib/units";
+import { measuredEnds, measuredLength, type Measured } from "./measure-model";
+import { roomName, stopNumber } from "./object-list-model";
 import { viewportBridge } from "./viewport-bridge";
 
 /** A long name still leaves room for its measurements. */
@@ -20,7 +22,7 @@ export const nameAndSize = (text: string, size: string) => `\u2068${shortName(te
 
 export interface CanvasName {
   id: string;
-  kind: "selected" | "object" | "room" | "stop" | "route";
+  kind: "selected" | "object" | "room" | "stop" | "route" | "measure";
   text: string;
   /** The object it names: a selected one is followed while it is dragged. */
   objectId?: string;
@@ -107,13 +109,11 @@ export function canvasNames(scene: Pick<Scene, "objects" | "settings">, selected
   const area = (o: SceneObject) => o.size.width * o.size.depth + o.size.height * Math.max(o.size.width, o.size.depth);
   const rest = named.filter((o) => !selected.includes(o.id)).sort((a, b) => area(b) - area(a));
   const saved = plan ? planOf(scene) : null, many = (saved?.routes.length ?? 0) > 1, letter = (r: number) => (r < 26 ? String.fromCharCode(65 + r) : `${r + 1}-`);
-  // Rooms that carry their own number keep it, and the others are not given one beside it.
-  const numbered = saved?.zones.some((zone) => /^room\s*\d/i.test(zone.name));
   let stops = 0;
   return [
     ...chosen.slice(0, MAX_NAMES).map((o) => objectName(o, true)),
-    ...(saved?.routes ?? []).flatMap((route, r) => (stops >= MAX_PLAN ? [] : stopPoints(saved!, route).slice(0, MAX_PLAN - stops)).map((p, i): CanvasName => ({ id: `stop-${route.stopIds[i]}`, kind: "stop", text: `${many ? letter(r) : ""}${(stops++, i + 1)}`, at: { x: p.x, y: 0, z: p.z } }))),
-    ...(saved?.zones ?? []).slice(0, MAX_PLAN).map((zone, i): CanvasName => ({ id: `room-${zone.id}`, kind: "room", text: numbered || /^room\b/i.test(zone.name) ? zone.name : `Room ${i + 1} · ${zone.name}`,
+    ...(saved?.routes ?? []).flatMap((route, r) => (stops >= MAX_PLAN ? [] : stopPoints(saved!, route).slice(0, MAX_PLAN - stops)).map((p, i): CanvasName => ({ id: `stop-${route.stopIds[i]}`, kind: "stop", text: (stops++, stopNumber(saved!, r, i)), at: { x: p.x, y: 0, z: p.z } }))),
+    ...(saved?.zones ?? []).slice(0, MAX_PLAN).map((zone, i): CanvasName => ({ id: `room-${zone.id}`, kind: "room", text: roomName(saved!, i),
       at: { ...corner(zone.outline, 1), y: 0 }, below: { ...corner(zone.outline, -1), y: 0 }, far: { x: Math.max(...zone.outline.map((p) => p.x)), y: 0, z: Math.max(...zone.outline.map((p) => p.z)) } })),
     // A phone keeps 55% of its screen clear for the scene (#5): there the list below has the other names.
     ...(few ? [] : rest).slice(0, Math.max(0, MAX_NAMES - chosen.length)).map((o) => objectName(o, false)),
@@ -152,10 +152,21 @@ function planLines(plan: SavedExperiencePlan) {
   };
 }
 
+/** The measured line with a tick at each end, seen through what is in front of it. */
+function measuredLine(m: Measured) {
+  return (three: typeof import("three")) => {
+    const ends = measuredEnds(m).map((p) => new three.Vector3(p.x, p.y + 0.02, p.z)), geometry = new three.BufferGeometry().setFromPoints(ends), group = new three.Group();
+    const line = new three.Line(geometry, new three.LineBasicMaterial({ color: ROUTE, depthTest: false })), dots = new three.Points(geometry.clone(), new three.PointsMaterial({ color: ROUTE, size: 7, sizeAttenuation: false, depthTest: false }));
+    line.renderOrder = dots.renderOrder = 12;
+    group.add(line, dots);
+    return group;
+  };
+}
+
 export const NAMES_KEY = "scenographist.canvas-names";
 const stored = () => { try { return window.localStorage.getItem(NAMES_KEY) !== "off"; } catch { return true; } };
 /** The names, the plan's lines and its caption for one Studio view, with the command that hides them. */
-export function useCanvasNames(scene: Scene, selected: string[], view: "plan" | "perspective", { active = true, few = false } = {}) {
+export function useCanvasNames(scene: Scene, selected: string[], view: "plan" | "perspective", { active = true, few = false, measured = null }: { active?: boolean; few?: boolean; measured?: Measured | null } = {}) {
   // The viewport writes lengths itself: it is told to draw again when the units change.
   const units = useDisplayUnits(), [shown, setShown] = useState(stored);
   const toggle = useCallback(() => setShown((was) => {
@@ -170,7 +181,18 @@ export function useCanvasNames(scene: Scene, selected: string[], view: "plan" | 
     viewportBridge.setOverlay("canvas-plan", planLines(saved));
     return () => viewportBridge.setOverlay("canvas-plan", null);
   }, [saved]);
-  const names = useMemo(() => (on ? canvasNames(scene, selected, plan, few) : undefined), [scene.objects, scene.settings, selected.join(), plan, few, on, units]);
+  // A measurement stays drawn with its length, also with the names hidden (#156).
+  const line = active ? measured : null;
+  useEffect(() => {
+    if (!line) return;
+    viewportBridge.setOverlay("field-measured", measuredLine(line));
+    return () => viewportBridge.setOverlay("field-measured", null);
+  }, [line]);
+  const names = useMemo(() => {
+    const [a, b] = line ? measuredEnds(line) : [];
+    const label: CanvasName[] = line && a && b ? [{ id: "measured", kind: "measure", text: measuredLength(line.metres), at: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 } }] : [];
+    return on || label.length ? [...label, ...(on ? canvasNames(scene, selected, plan, few) : [])] : undefined;
+  }, [line, scene.objects, scene.settings, selected.join(), plan, few, on, units]);
   const caption = useMemo(() => (saved ? planCaption(scene) : ""), [saved]);
   return { names, caption };
 }
