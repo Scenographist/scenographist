@@ -90,6 +90,26 @@ describe("offline external return", () => {
     expect(await states(current)).toEqual(["keep_local", "unchanged"]);
   });
 
+  it("reads the same turn spelled with other angles as no change, and a real turn as an edit", async () => {
+    const { original, publication, returned } = await externalReturnFixture();
+    const at = async (sent: number[], back: number[], now = sent) => {
+      const v = ([x, y, z]: number[]) => ({ x, y, z });
+      const scene = { ...original, objects: [{ ...original.objects[0], rotation: v(sent) }] };
+      const manifest = { ...publication.manifest, objects: publication.manifest.objects.filter(o => o.id === "obj_chair").map(o => ({ ...o, rotation_deg: v(sent) })) };
+      const sealed = await sealPublication(manifest);
+      const live = { ...scene, objects: [{ ...scene.objects[0], rotation: v(now) }] };
+      const view = await compareExternalReturn(sealed.manifest, sealed.digest, live, { ...returned, sentDigest: sealed.digest, objects: [row("obj_chair", { rotation_deg: v(back) })] });
+      return view.findings.filter(f => f.field).map(f => f.state)[0];
+    };
+    // The first four pairs came back from Blender 5.3.1.
+    for (const [sent, back] of [[[0, 270, 0], [0, -90, 0]], [[0, 360, 0], [0, 0, 0]], [[10, 90, 30], [-20, 90, 0]], [[-170, 100, 45], [10, 80, -135]], [[0, 180, 0], [180, 0, 180]]]) {
+      expect(await at(sent, back), `${sent} as ${back}`).toBe("unchanged");
+      // Someone here turned it since: that stays this side's change, not a conflict.
+      expect(await at(sent, back, [0, 12, 0])).toBe("keep_local");
+    }
+    for (const [sent, back] of [[[0, 270, 0], [0, 90, 0]], [[10, 90, 30], [20, 90, 0]], [[0, 0, 0], [0, 0.001, 0]], [[0, 0, 0], [0, 180, 0]]]) expect(await at(sent, back), `${sent} to ${back}`).toBe("ready");
+  });
+
   it("keeps a real 0.01 mm move, and writes only the axis that moved", async () => {
     const { original, publication, returned } = await externalReturnFixture();
     const chair = original.objects[0];
