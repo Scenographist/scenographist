@@ -304,13 +304,15 @@ Retries stay at zero and no rate limit changed.
    `design-coverage` and `experience-geometry` from GitHub Actions after
    rehearsing the rule. The [21 December qualification](ci-qualification-2026-12-21.md#main-branch-rules--457)
    records the exact setup, preview checks and rollback.
-2. **Main push supersession.** The concurrency group `ci-${{ github.ref }}`
-   with `cancel-in-progress: true` cancelled 10 of the latest 12 main pushes
-   (2026-12-10). Every merge still reached a tested tip.
-   - Per-commit main coverage needs a per-SHA group for pushes, for example
-     `ci-${{ github.event_name == 'push' && github.sha || github.ref }}`.
-   - Cost: about 41–45 job-minutes per extra main push.
-   - Not changed here.
+2. **Main push supersession.** A newer push used to cancel the run of the one
+   before it on `main` too. On 25 December 2026, 94 of its latest 100 runs were
+   cancelled; 4 passed and 1 failed. Only pull requests cancel a running run now.
+   - On `main` the running one finishes. GitHub keeps only the newest waiting
+     run, so commits merged in between still have no run of their own.
+   - One run at a time, as before. A new tip can wait for the run ahead of it.
+   - A run for every commit needs a group per commit, for example
+     `ci-${{ github.event_name == 'push' && github.sha || github.ref }}`, at
+     about 41–45 job-minutes per extra push. That is still the owner's choice.
 3. **Full-SHA enforcement.** After the pins below land, the owner can turn on
    "Require actions to be pinned to a full-length commit SHA" in Settings →
    Actions → General, and confirm in Settings → Code security that Dependabot
