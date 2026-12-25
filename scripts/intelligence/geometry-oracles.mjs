@@ -24,8 +24,9 @@
 //   exact Y-up metres to Z-up exchange axis change with orientation
 //   conjugation (shared/export/mvr-transform.ts).
 // - Mesh topology. Edge and vertex manifoldness, boundary edges, orientation
-//   consistency, degenerate faces (exactly collinear corners), connected
-//   components, Euler characteristic and genus of indexed triangle meshes.
+//   consistency, degenerate faces (exactly collinear corners), repeated
+//   faces, connected components, Euler characteristic and genus of indexed
+//   triangle meshes.
 // - Volume. The float divergence-theorem volume of a mesh with an error
 //   bound, the exact volume, and analytical volumes and areas of boxes,
 //   cylinders, spheres and inscribed regular prisms with their own bounds.
@@ -40,7 +41,7 @@
 // Refusals throw GeometryOracleError with a stable code: NON_FINITE,
 // MALFORMED_MESH, MALFORMED_INPUT.
 
-export const ORACLE = Object.freeze({ name: 'geometry-oracles', version: '1.1.0' });
+export const ORACLE = Object.freeze({ name: 'geometry-oracles', version: '2.0.0' });
 
 /** Unit roundoff of IEEE 754 binary64 with round to nearest. */
 export const UNIT_ROUNDOFF = 2 ** -53;
@@ -552,10 +553,17 @@ const edgeKey = (a, b) => (a < b ? `${a},${b}` : `${b},${a}`);
  * - nonManifoldVertices: used vertices whose link (the opposite edges of
  *   their triangles) is not one cycle or one path.
  * - degenerateFaces: triangles with a repeated index or exactly collinear corners.
+ * - duplicateFaces: triangles that name the same three indices as an earlier
+ *   one, in any order. A triangle and its reversed copy pass every edge and
+ *   vertex test but enclose nothing.
  * - components: groups of triangles connected through shared edges.
  * - eulerCharacteristic: V − E + F over used vertices.
- * - genus: (2·components − χ) / 2 for a closed, oriented, manifold mesh; else null.
- * - watertight: closed, edge- and vertex-manifold, oriented and free of degenerate faces.
+ * - genus: (2·components − χ) / 2 for a watertight mesh; else null.
+ * - watertight: closed, edge- and vertex-manifold, oriented, and free of
+ *   degenerate and repeated faces.
+ *
+ * Everything is decided by index. Faces that coincide on separate vertices, and
+ * faces that cross, are not found.
  */
 export function meshTopology(mesh) {
   const { vertices, triangles } = checkMesh(mesh);
@@ -563,7 +571,12 @@ export function meshTopology(mesh) {
   const directed = new Map(); // "a>b" -> count
   const degenerateFaces = [];
   const used = new Set();
+  const seenFaces = new Set(); // sorted index triples
+  let duplicateFaces = 0;
   triangles.forEach((t, f) => {
+    const faceKey = [...t].sort((a, b) => a - b).join(',');
+    if (seenFaces.has(faceKey)) duplicateFaces++;
+    else seenFaces.add(faceKey);
     const [i, j, k] = t;
     t.forEach((x) => used.add(x));
     if (i === j || j === k || k === i || exactlyCollinear3(vertices[i], vertices[j], vertices[k])) degenerateFaces.push(f);
@@ -646,7 +659,7 @@ export function meshTopology(mesh) {
   const closed = boundaryEdges === 0;
   const manifold = nonManifoldEdges === 0 && nonManifoldVertices === 0;
   const oriented = inconsistentEdges === 0;
-  const genusDefined = closed && manifold && oriented && F > 0 && (2 * components - eulerCharacteristic) % 2 === 0;
+  const watertight = closed && manifold && oriented && degenerateFaces.length === 0 && duplicateFaces === 0 && F > 0;
   return {
     vertices: V,
     unusedVertices: vertices.length - V,
@@ -657,13 +670,14 @@ export function meshTopology(mesh) {
     inconsistentEdges,
     nonManifoldVertices,
     degenerateFaces: degenerateFaces.length,
+    duplicateFaces,
     components,
     eulerCharacteristic,
     closed,
     manifold,
     oriented,
-    genus: genusDefined ? (2 * components - eulerCharacteristic) / 2 : null,
-    watertight: closed && manifold && oriented && degenerateFaces.length === 0 && F > 0,
+    genus: watertight ? (2 * components - eulerCharacteristic) / 2 : null,
+    watertight,
   };
 }
 
