@@ -13,6 +13,7 @@ import { parseJson } from './bounded-input.mjs';
 import { CalculationError, calculate } from './calculators.mjs';
 import { ALWAYS_DENY, createBroker, globRe, SCHEMA as EXEC_SCHEMA } from './controlled-exec.mjs';
 import { endpointProblem, validateRegistry } from './local-runtime.mjs';
+import { redactString } from './redact.mjs';
 import { buildIndex, SearchError, searchFiles } from './repo-search.mjs';
 import { canonicalJson, recordDigest } from './schemas.mjs';
 import { digest, FORBIDDEN_ACTIONS, globMatcher, TOOLS, validateRoles, validateTask } from './specialists.mjs';
@@ -38,7 +39,7 @@ const text = (value, max = 2_000) => typeof value === 'string' && value.trim().l
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
 
 /** What the agent is told. Tool results are quoted data, whatever they say. */
-const INSTRUCTIONS = [
+export const INSTRUCTIONS = [
   'Answer with exactly one JSON object and nothing else.',
   'Use a tool: {"action":"tool","tool":<name>,"args":{...}}.',
   'Finish: {"action":"finish","summary":<text>,"claims":[{"text":<text>,"evidence":[<call id>...],"confidence":"high"|"low"}]}.',
@@ -191,7 +192,9 @@ function toolbox({ root, repo, task, role, commands, publicFiles, trustedFixture
       const passed = ran.result.exitCode === 0;
       if (passed) tested = true;
       const { exitCode, stdout, stderr } = ran.result;
-      return { result: { passed, exitCode, stdout: String(stdout).slice(-4_000), stderr: String(stderr).slice(-4_000) } };
+      // Redacted before it is cut: half a token has no shape to recognise.
+      const shown = (output) => redactString(String(output)).text.slice(-4_000);
+      return { result: { passed, exitCode, stdout: shown(stdout), stderr: shown(stderr) } };
     },
     propose_patch(args) {
       if (!hasOnly(args, ['path', 'content'])) return { deny: 'propose_patch takes path and content' };

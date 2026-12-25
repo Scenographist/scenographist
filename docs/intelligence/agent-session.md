@@ -37,7 +37,7 @@ Each turn the model gets one prompt and answers with one JSON object:
 | `read_repo` | Files in the worktree through the audited broker. Secrets, `.git` and CI files are refused. |
 | `search_repo` | Literal text in the pinned base commit, so an agent can't plant its own evidence. A question in plain words gives the [best-matching files](repo-search.md). With a repository graph, also where a symbol is defined and who imports it. With an [API map](api-map.md), where a route is registered and which files name it. |
 | `read_receipt` | Records of the installed approved generation, and nothing else (authority rule R-12). Staged research can't be read. |
-| `run_tests` | Commands on the role's list that the supervisor also supplied, in the strict sandbox. Without a sandbox it refuses. |
+| `run_tests` | Commands on the role's list that the supervisor also supplied, in the strict sandbox. Without a sandbox it refuses. The agent sees the last 4,000 characters of the output, after [known secret shapes and e-mail addresses](bounded-input.md) are removed. File text isn't changed, because a patch would write the marks into the source. |
 | `propose_patch` | Files the task names, inside the role's own bounds and file count |
 | `calculate` | Calculations on the role's own list |
 
