@@ -217,3 +217,13 @@ it("shows, finds, steps through and announces the list by room", () => {
     expect(screen.queryAllByRole("option")).toEqual([]);
   }
 });
+
+it("selects an object named in a phone's caption quietly, so the visit plays on", () => {
+  const picks: unknown[] = [];
+  render(<GuidedObjectList scene={scene(benches, { [PLAYBACK_SETTINGS_KEY]: score() })} objects={benches} selected={[]} edited={new Set()} mobile
+    onSelect={(...pick) => picks.push(pick)} onOpen={() => {}} announce={() => {}} />);
+  const captions = screen.getByRole("group", { name: "Cue captions" });
+  for (let i = 0; i < 3 && !Array.from(captions.querySelectorAll("button")).some((b) => b.textContent === "Bench 2"); i++) fireEvent.click(screen.getByRole("button", { name: "Next cue caption" }));
+  fireEvent.click(Array.from(captions.querySelectorAll("button")).find((b) => b.textContent === "Bench 2")!);
+  expect(picks).toEqual([["Bench 2", false, true]]);
+});

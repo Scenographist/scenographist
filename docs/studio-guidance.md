@@ -58,6 +58,47 @@ is in the room it was saved with. Find takes a room's name too. The room is in t
 size panel, in what is announced, and in Field's selection line. Names and stop
 numbers are the ones on the plan. A scene without rooms keeps its scene order.
 
+## Sheets on a phone (#5, #137, #543)
+
+The size panel, Scene tools and the revision path are sheets over the object list,
+under the scene, or beside it on a phone on its side. The scene is drawn whole in
+the room that is left, and the actions at the bottom stay. Close, Esc or a swipe
+down on a sheet's top closes it, and the list is there again. A size typed and not
+left is saved by a swipe, as by Close.
+
+## The selection when a scene opens again (#149, #543)
+
+Guided, Field and Advanced open a scene with what was selected in it last: in this
+tab after a reload, and otherwise from this device, for the last 20 scenes of the
+account. Only object IDs are stored, in the browser; objects that are gone are left
+out. A scene that opens in Guided has it selected in the list with its panel shut,
+because nobody just chose it; choosing it opens the panel.
+
+## Large text on a phone (#137)
+
+From 1.5 times the usual text size the words need the screen. The top bar keeps
+Back, the workspace and More, which then has Commands. On a phone, Guided keeps the
+scene behind "Show plan, 3D", so the object list or an open sheet has the room; a
+tablet has room for both. A walk, a placement, or a notice from the 3D view opens it
+by itself, and the walk's buttons and what to tap are said beside the scene, not over
+it. The scene goes on behind it, so showing it again is immediate and the camera is
+where it was. On a low screen Guided scrolls as a page. Find by name is in Options,
+and Scene tools has the way to Advanced.
+
+## When it was saved (#5, #156, #543)
+
+Guided and Field say when the scene was last saved, and Guided on a computer and
+Advanced also say "from take 3": the take it was last kept as or brought back
+from, which is not what it is after an edit. Advanced and Field say it once
+the page has read the takes, and do not ask for them. The time is the server's own, from the
+scene's edit log, in the reader's clock, with the day when it was not today. A live
+edit brings its time; on opening, the last one is read once. A scene that was never
+edited says Saved, as before. Phones have the time, and the take in the full wording;
+Guided leaves the time out under 380 px and Field under 480 px, where the scene's
+name and the selection need the width. None of it shows while a change is being
+saved, waits for a choice or waits for the connection, and a screen reader is told
+only that everything is saved, not each new time.
+
 ## The first scene's steps (#362)
 
 The first scene an account creates carries its steps on in Guided: one edit, undo,

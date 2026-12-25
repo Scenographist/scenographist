@@ -822,8 +822,14 @@ export default function Dashboard() {
   useEffect(() => {
     if (focused.current || !scenes.isSuccess) return;
     focused.current = true;
-    if (document.activeElement && document.activeElement !== document.body) return;
-    (primaryButton.current ?? primaryLink.current)?.focus({ preventScroll: true });
+    const start = () => {
+      const at = document.activeElement;
+      // Commands, which can have opened this page, holds the focus until it has closed.
+      if (at?.closest('[role="dialog"][data-state="closed"]')) return void requestAnimationFrame(start);
+      if (at && at !== document.body) return;
+      (primaryButton.current ?? primaryLink.current)?.focus({ preventScroll: true });
+    };
+    start();
   }, [scenes.isSuccess, firstRun]);
   const filtersOnRef = useRef(filtersOn);
   filtersOnRef.current = filtersOn;

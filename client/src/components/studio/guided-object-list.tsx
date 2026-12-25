@@ -36,10 +36,21 @@ function useReducedMotion() {
   return reduced;
 }
 
+/** Moves an element with what is typed in it: a move alone blurs the field, which would save half a size. */
+function moveInto(place: HTMLElement, host: HTMLElement) {
+  if (host.parentElement === place) return;
+  const at = document.activeElement, held = at instanceof HTMLElement && host.contains(at) ? at : null;
+  const hush = (event: Event) => event.stopImmediatePropagation();
+  for (const type of ["blur", "focusout"]) host.addEventListener(type, hush, true);
+  place.appendChild(host);
+  if (held && document.activeElement !== held) held.focus({ preventScroll: true });
+  for (const type of ["blur", "focusout"]) host.removeEventListener(type, hush, true);
+}
 /** Draws into one element that moves between here and the slot, so what plays inside keeps its place. */
-function InSlot({ slot, children }: { slot: HTMLElement | null; children: ReactNode }) {
+export function InSlot({ slot, children }: { slot: HTMLElement | null; children: ReactNode }) {
   const here = useRef<HTMLDivElement>(null), [host] = useState(() => document.createElement("div"));
-  useLayoutEffect(() => { (slot ?? here.current)?.appendChild(host); }, [slot, host]);
+  useLayoutEffect(() => { const place = slot ?? here.current; if (place) moveInto(place, host); }, [slot, host]);
+  useLayoutEffect(() => () => host.remove(), [host]);
   return <><div ref={here} />{createPortal(children, host)}</>;
 }
 
@@ -56,8 +67,14 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   /** Desktop: the inspector takes this place while it is open. */
   hidden?: boolean;
   announce: (text: string) => void;
+  /** Close what lies over the list. */
+  onReveal?: () => void;
   /** Phone: the 3D view is lost, so the list takes most of its room (#137). */
   roomy?: boolean;
+  /** Large text on a phone: finding by name waits in Options. */
+  large?: boolean;
+  /** The list has the screen, or all the height it needs on a page that scrolls. */
+  fills?: boolean | "page";
   /** Objects with a Field draft note, marked "note" (#156). */
   noted?: ReadonlySet<string>;
   /** The guided path plays the visit in its own panel (#543). */
@@ -67,11 +84,11 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   lead?: ReactNode;
   /** On a short screen it comes after the rows, which would have no room under it. */
   leadLast?: boolean;
-}>(function GuidedObjectList({ scene, objects: inScene, selected, edited, mobile, onSelect, onOpen, announce, hidden = false, roomy = false, noted, visitSlot = null, visitCovered, lead, leadLast = false }, ref) {
+}>(function GuidedObjectList({ scene, objects: inScene, selected, edited, mobile, onSelect, onOpen, announce, onReveal, hidden = false, roomy = false, large = false, fills = false, noted, visitSlot = null, visitCovered, lead, leadLast = false }, ref) {
   useDisplayUnits();
   const ids = useId();
   const [filter, setFilter] = useState("");
-  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false), [finding, setFinding] = useState(false);
   const [measureTo, setMeasureTo] = useState("");
   const visit = useRef<VisitHandle>(null);
   const [edges, setEdges] = useState({ previous: false, next: false });
@@ -110,24 +127,27 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
     if (focused && document.activeElement === document.body) rows.current.get(focused)?.focus({ preventScroll: true });
   });
   useEffect(() => {
-    if (optionsOpen && focusMeasure.current) {
+    if (optionsOpen && !hidden && focusMeasure.current) {
       focusMeasure.current = false;
       measureSelect.current?.focus();
     }
-  }, [optionsOpen]);
+  }, [optionsOpen, hidden]);
 
   const focusRow = useCallback((id?: string) => {
     const target = id ?? single?.id ?? shown[0]?.id;
     const row = target ? rows.current.get(target) : undefined;
     if (!row) return false;
     row.focus({ preventScroll: false });
-    return true;
+    // Under a sheet the list is not drawn, and takes no focus.
+    return document.activeElement === row;
   }, [single?.id, shown]);
   const measure = useCallback(() => {
     focusMeasure.current = true;
     setOptionsOpen(true);
-    if (optionsOpen) measureSelect.current?.focus();
-  }, [optionsOpen]);
+    // What lies over the list makes way; the effect above goes on from there.
+    if (hidden) onReveal?.();
+    else if (optionsOpen) { focusMeasure.current = false; measureSelect.current?.focus(); }
+  }, [optionsOpen, hidden, onReveal]);
   useImperativeHandle(ref, () => ({ focusRow, measure }), [focusRow, measure]);
 
   const choose = (index: number) => {
@@ -164,7 +184,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
 
   const find = (
     <input type="search" aria-label={rooms ? "Find objects by name or room" : "Find objects by name"} placeholder={!rooms ? "Find by name" : mobile ? "Name or room" : "Find by name or room"} value={filter}
-      onChange={(event) => setFilter(event.target.value)}
+      onChange={(event) => setFilter(event.target.value)} onFocus={() => setFinding(true)} onBlur={() => setFinding(false)}
       className={cn("min-w-0 rounded-[3px] border bg-background px-2 py-1", mobile ? "min-h-11 flex-1" : "w-full")} />
   );
   const row = (object: SceneObject) => {
@@ -176,7 +196,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
                 role="option" aria-selected={on} aria-label={object.name} aria-describedby={`${ids}-${object.id}${modelFailed(object) ? ` ${ids}-${object.id}-model` : ""}`}
                 data-object-list-row={object.id} tabIndex={index === activeIndex ? 0 : -1}
                 className={cn("flex cursor-pointer flex-wrap content-center items-center gap-x-2 border-l-2 px-2 outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                  mobile ? "min-h-12" : "min-h-7", on ? "border-primary bg-primary/10" : "border-transparent hover:bg-accent")}
+                  mobile ? "min-h-[48px]" : "min-h-7", on ? "border-primary bg-primary/10" : "border-transparent hover:bg-accent")}
                 onClick={(event) => {
                   const extend = event.shiftKey || event.metaKey || event.ctrlKey;
                   onSelect(object.id, extend, extend);
@@ -186,7 +206,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
                 <StatusDot status={object.status} decorative />
                 {/* The name keeps its own width: what does not fit beside it wraps below. */}
                 <span className={cn("min-w-0 max-w-[calc(100%-1rem)] flex-auto truncate", on && "text-primary")} title={object.name}>{object.name}</span>
-                <span id={`${ids}-${object.id}`} className="ml-auto shrink-0 text-right text-muted-foreground">
+                <span id={`${ids}-${object.id}`} className={cn("ml-auto shrink-0 text-right text-muted-foreground", large && "flex max-w-full flex-wrap justify-end")}>
                   {/* Status in words too: the dot alone is colour. */}
                   <span className="mr-1">{object.status}</span>
                   {changed && <span className="mr-1 text-foreground">edited</span>}
@@ -201,7 +221,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   };
   return (
     <section aria-labelledby={`${ids}-heading`} data-testid="guided-object-list"
-      style={roomy ? { flex: "1.8 1 0%", maxHeight: "none" } : undefined}
+      style={fills ? { flex: fills === "page" ? "none" : "1 1 0%", maxHeight: "none" } : roomy ? { flex: "1.8 1 0%", maxHeight: "none" } : undefined}
       // Desktop: a compact panel over the scene's left edge, so the scene keeps
       // most of the screen (#5); phone: a short strip under the canvas.
       className={cn("flex min-h-0 flex-col text-xs", hidden && "hidden",
@@ -209,13 +229,14 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
       <div className="flex items-center gap-2">
         <h2 id={`${ids}-heading`} className="font-serif text-lg leading-none">Objects</h2>
         <span className="text-muted-foreground">{objects.length}{mobile ? "" : ` · ${order}`}</span>
-        {mobile && find}
+        {mobile && !large && find}
         <Button ref={optionsButton} size="sm" variant="outline" type="button" className={cn("ml-auto", touch)}
           aria-expanded={optionsOpen} aria-controls={`${ids}-options`} onClick={() => setOptionsOpen((open) => !open)}>
           Options
         </Button>
       </div>
       {!leadLast && lead}
+      {large && (optionsOpen || filter || finding) && <div className="flex">{find}</div>}
       {optionsOpen && (
         <div id={`${ids}-options`} role="region" aria-label="Object options" className="space-y-2 rounded-md border p-2"
           onKeyDown={(event) => {
@@ -282,7 +303,9 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
         </p>
       )}
       {captions.length > 0 && (
-        <InSlot slot={visitSlot}><VisitPlayer key={scene.id} ref={visit} scene={scene} captions={captions} selected={selected} onSelect={(id) => onSelect(id, false)}
+        <InSlot slot={visitSlot}><VisitPlayer key={scene.id} ref={visit} scene={scene} captions={captions} selected={selected}
+          // On a phone the size panel would lie over the visit and pause it: Adjust opens it.
+          onSelect={(id) => onSelect(id, false, mobile)}
           announce={announce} onEdges={setEdges} mobile={mobile} hidden={visitCovered ?? hidden} /></InSlot>
       )}
       {leadLast && lead}
