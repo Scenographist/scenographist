@@ -221,7 +221,7 @@ function specs(): Spec[] {
 
 function present(env: Env, name: string): boolean {
   const value = (env as unknown as Record<string, unknown>)[name];
-  return typeof value === "string" ? value.length > 0 : value != null;
+  return typeof value === "string" ? value.trim().length > 0 : value != null;
 }
 
 /** Providers whose last FAILING_RUN finished runs inside the window all failed, with the first of them. */

@@ -133,3 +133,36 @@ it("exposes only the signed-in workspace balance and distinguishes an unfunded w
   expect(await (await requestAs(other, "/api/billing/credits")).json()).toEqual({ status: "unfunded", unit: "microcredits", available: null, reserved: null, spent: null });
   expect((await app.fetch(new Request("http://localhost/api/billing/credits"), env)).status).toBe(401);
 });
+
+/**
+ * #132, and why closed #757 need not be recovered. Pages offer a paid plan only
+ * while its price is loaded (#870). That is as strict as also asking whether
+ * checkout is ready, because the price list needs the same settings: there is
+ * no setup in which a price loads and checkout is reported as not ready.
+ */
+it.each([
+  ["both", "sk_test_synthetic", "whsec_synthetic", true],
+  ["no webhook secret", "sk_test_synthetic", undefined, false],
+  ["a blank webhook secret", "sk_test_synthetic", " ", false],
+  ["no API key", undefined, "whsec_synthetic", false],
+  ["a blank API key", " ", "whsec_synthetic", false],
+  ["neither", undefined, undefined, false],
+])("prices, readiness and checkout agree with %s", async (_name, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, ready) => {
+  const provider = vi.fn(async (url: string) => Response.json(url.includes("/v1/prices")
+    ? { data: prices } : { id: "cs_test_synthetic", url: "https://checkout.stripe.com/c/pay/synthetic" }));
+  vi.stubGlobal("fetch", provider);
+  await resetDatabase();
+  const user = await registerUser("readiness@example.test");
+  const settings = { ...env, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET };
+  const call = (path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set("Cookie", user.cookie);
+    return app.fetch(new Request(TEST_ORIGIN + path, { ...init, headers }), settings);
+  };
+  const { capabilities } = (await (await call("/api/capabilities")).json()) as { capabilities: { id: string; state: string }[] };
+  const listed = await call("/api/stripe/products");
+  const checkout = await call("/api/stripe/checkout", json("POST", { priceId: "price_studio_fixture" }));
+  expect([capabilities.find((c) => c.id === "billing.checkout")?.state === "available", listed.status === 200, checkout.status === 200])
+    .toEqual([ready, ready, ready]);
+  if (!ready) expect(provider).not.toHaveBeenCalled();
+});
