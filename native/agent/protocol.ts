@@ -73,7 +73,9 @@ export interface Assignment {
   device?: FleetDeviceClass;
   inputs: ArtifactRef[];
   outputs: OutputSlot[];
-  limits: { wallClockMs: number; scratchBytes: number; inputBytes: number };
+  limits: { wallClockMs: number; scratchBytes: number; inputBytes: number;
+    /** Refuse this work on a node where the kernel does not enforce the limits. */
+    enforced?: true };
   /** Recipe parameters; validated by the recipe, never executed. */
   params: Record<string, unknown>;
   binding?: ReceiptBinding;

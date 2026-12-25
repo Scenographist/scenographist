@@ -44,6 +44,8 @@ Expected: `# fail 0`. It includes these injected failures, each against the real
 | Changed bundle | The node does not start. |
 | Invalid capabilities | An unapproved install cannot enrol. A simulated GPU gets no GPU job. |
 
+The overrun tests in `limits.test.ts` need root, or `sudo` without a password. Elsewhere they are reported as skipped, which is not a pass.
+
 If the kernel refuses user namespaces, the isolation tests show the agent refusing to start. That passes the test, but such a machine cannot be a node.
 
 ## 2. Deploy the control plane to a non-production environment
@@ -69,7 +71,7 @@ Needs D10b, D12 and D24 for the bundle, and D2b for a rented machine.
 
    Expected: `"state": "approvable"`, no findings, exit code 0. Today every bundle ends in `quarantined`, because no release key is trusted. Never add a key to `TRUSTED_KEYS` to get past this without D12.
 2. Approve the `bundleSha256` the review printed (`release.approve`). Withdrawing it later is final. The service does not check that a review passed, so paste the value from that output only.
-3. On the node, [`bootstrap.sh`](../native/cloud/bootstrap.sh) unpacks the bundle; `bin/agent` in that folder starts the agent. Check the configuration, which must contain `"recipeIsolation": "required"`:
+3. On the node, [`bootstrap.sh`](../native/cloud/bootstrap.sh) unpacks the bundle; `bin/agent` in that folder starts the agent. Check the configuration, which must contain `"recipeIsolation": "required"` and a [`recipeCgroup`](fleet-boot-posture.md#limits-on-a-recipe):
 
    ```bash
    bin/agent --config /etc/scenographist/agent.json --check
@@ -81,7 +83,7 @@ Needs D10b, D12 and D24 for the bundle, and D2b for a rented machine.
    bin/agent --config /etc/scenographist/agent.json --probe
    ```
 
-   Expected: `"isolation":{"isolated":true,"failures":[]}`, the approved `runtimeDigest`, and the GPU model and driver by name. Exit code 1 means recipes cannot be isolated. Stop.
+   Expected: `"isolation":{"isolated":true,"failures":[]}`, the approved `runtimeDigest`, `"limits":{"enforced":true,"failures":[]}`, and the GPU model and driver by name. Exit code 1 means recipes cannot be isolated or a limit did not hold. Stop.
 4. Issue one enrolment code for this pool. It works once.
 5. Start the agent with the code in its environment, never as an argument:
 

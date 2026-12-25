@@ -5,7 +5,7 @@
  *
  * This is process isolation on a trusted kernel. It is not a VM boundary and
  * does not cover the agent itself, whose own traffic still needs the
- * hostname-restricted proxy. usage.ts limits memory, processes and processor time.
+ * hostname-restricted proxy. limits.ts sets the limits the kernel enforces, and usage.ts samples use.
  */
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -21,8 +21,8 @@ const here = import.meta.dirname;
 const NAMESPACES = ['--user', '--map-root-user', '--mount', '--net', '--ipc', '--pid', '--fork', '--kill-child'];
 type Places = Pick<AgentConfig, 'scratchRoot' | 'stateFile' | 'identityFile' | 'recipeIsolation'>;
 
-/** The program and arguments that run `command` in `dir`, isolated when the config asks for it. */
-export function recipeCommand(config: Places, dir: string, command: [string, ...string[]]): { file: string; args: string[] } {
+/** The program and arguments that run `command` in `dir`, isolated when the config asks for it. `disk` holds its files in memory, up to that size. */
+export function recipeCommand(config: Places, dir: string, command: [string, ...string[]], disk?: { bytes: number; outputs: { name: string; maxBytes: number }[] }): { file: string; args: string[] } {
   if (config.recipeIsolation !== 'required') return { file: command[0], args: command.slice(1) };
   const root = path.join(here, '../..'), outside = [path.dirname(process.execPath)];
   // In a checkout, node_modules can be a link to another folder.
@@ -30,7 +30,7 @@ export function recipeCommand(config: Places, dir: string, command: [string, ...
   const readable = [root, ...outside.filter(folder => path.relative(root, folder).startsWith('..'))];
   const hidden = [...new Set([path.dirname(config.stateFile), path.dirname(config.identityFile)])];
   // If the agent is killed outright, the kernel ends the recipe and everything it started.
-  return { file: 'setpriv', args: ['--pdeathsig', 'KILL', '--', 'unshare', ...NAMESPACES, path.join(here, 'isolate.sh'), dir, config.scratchRoot, ...readable, '--', ...hidden, '--', ...command] };
+  return { file: 'setpriv', args: ['--pdeathsig', 'KILL', '--', 'unshare', ...NAMESPACES, path.join(here, 'isolate.sh'), dir, config.scratchRoot, disk ? String(disk.bytes) : '-', disk?.outputs.map(o => `${o.name}:${o.maxBytes}`).join(' ') ?? '', ...readable, '--', ...hidden, '--', ...command] };
 }
 /** tsx would otherwise take settings from any tsconfig.json above the working folder, and code from a cache that others can write. */
 export const TSX_CONFIG = path.join(here, 'tsx-config.json');

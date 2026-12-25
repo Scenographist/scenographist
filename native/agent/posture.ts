@@ -52,8 +52,11 @@ export function evaluateBootPosture(
 /** The hostname-restricted proxy is not installed by the application, so a
  * cloud node is refused even when `measure` shows that recipes are isolated.
  * Missing evidence must block startup before any credential is read. */
-export async function inspectCloudBoot(measure?: () => Promise<{ posture: BootPosture }>): Promise<BootPosture> {
-  if (measure) return (await measure()).posture;
+export async function inspectCloudBoot(measure?: () => Promise<{ posture: BootPosture }>, probeLimits?: () => Promise<string[]>): Promise<BootPosture> {
+  if (measure) {
+    const { posture } = await measure(), limits = probeLimits ? await probeLimits() : ["not configured"];
+    return limits.length ? { ...posture, state: "refused", failures: [...posture.failures, "enforced-limits"] } : posture;
+  }
   const status = process.platform === "linux" ? await readFile("/proc/self/status", "utf8").catch(() => null) : null;
   return evaluateBootPosture(status, {}, "unavailable");
 }

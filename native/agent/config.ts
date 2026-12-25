@@ -38,7 +38,7 @@ export interface AgentConfig {
   identityFile: string;
   /** Upper bounds the agent accepts from any assignment. */
   limits: { wallClockMs: number; scratchBytes: number; inputBytes: number;
-    /** Limits on one running recipe. Absent: three quarters of memory shared between slots, 64 processes, and all processors for its wall clock. */
+    /** Limits on one running recipe. Absent: three quarters of memory shared between slots, 64 processes, 512 processes and threads, and all processors for its wall clock. */
     recipe?: Partial<RecipeLimits> };
   backoff: { initialMs: number; maxMs: number };
   host?: CloudHostProfile;
@@ -48,6 +48,12 @@ export interface AgentConfig {
    * Needs Linux user namespaces. Absent: recipes run as an ordinary child process.
    */
   recipeIsolation?: 'required';
+  /**
+   * A control group that this agent alone may manage, such as the one systemd delegates
+   * to its service. The kernel then enforces recipe limits, and the agent does not
+   * start unless a probe shows that they hold. Needs `recipeIsolation`.
+   */
+  recipeCgroup?: string;
 }
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -71,10 +77,12 @@ export function validateConfig(raw: unknown): { ok: true; config: AgentConfig } 
   if (typeof c.scratchRoot === 'string' && ['/', '/tmp', '/home', '/root'].includes(c.scratchRoot.replace(/\/+$/, '') || '/')) errors.push('scratchRoot must be a dedicated directory');
   const l = c.limits;
   if (!l || !POSITIVE(l.wallClockMs) || !POSITIVE(l.scratchBytes) || !POSITIVE(l.inputBytes)) errors.push('limits.wallClockMs, limits.scratchBytes and limits.inputBytes must be positive integers');
-  for (const [key, value] of Object.entries(l?.recipe ?? {})) if (!['memoryBytes', 'processes', 'cpuMs'].includes(key) || !POSITIVE(value)) errors.push(`limits.recipe.${key} must be memoryBytes, processes or cpuMs, as a positive integer`);
+  for (const [key, value] of Object.entries(l?.recipe ?? {})) if (!['memoryBytes', 'processes', 'tasks', 'cpuMs'].includes(key) || !POSITIVE(value)) errors.push(`limits.recipe.${key} must be memoryBytes, processes, tasks or cpuMs, as a positive integer`);
   const b = c.backoff;
   if (!b || !POSITIVE(b.initialMs) || !POSITIVE(b.maxMs) || b.maxMs < b.initialMs) errors.push('backoff.initialMs and backoff.maxMs must be positive with max ≥ initial');
   if (c.recipeIsolation !== undefined && c.recipeIsolation !== 'required') errors.push('recipeIsolation must be "required" or absent');
+  if (c.recipeCgroup !== undefined && (typeof c.recipeCgroup !== 'string' || !/^\/sys\/fs\/cgroup(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9_.@-]+)+$/.test(c.recipeCgroup))) errors.push('recipeCgroup must be a folder below /sys/fs/cgroup');
+  if (c.recipeCgroup !== undefined && c.recipeIsolation !== 'required') errors.push('recipeCgroup needs recipeIsolation "required"');
   if (c.host !== undefined) errors.push(...hostProblems(c.host, c.mode));
   return errors.length ? { ok: false, errors } : { ok: true, config: { ...(c as AgentConfig), serviceUrl: url!.origin } };
 }

@@ -17,7 +17,8 @@ import { recipeCommand, RECIPE_ENV } from './isolation';
 import type { Logger } from './log';
 import { ProtocolError, type Assignment, type ControlPlane, type FinalResult, type NodeIdentity, type ProgressEvent } from './protocol';
 import { AGENT_ROOT, RECIPES, resolveRecipe, type RecipeEntry } from './recipes';
-import { overLimit, recipeLimits, treeUsage } from './usage';
+import { limitedGroup, needsEnforcedLimits, OUTPUT_TOO_LARGE, SCRATCH_FULL, type LimitedGroup } from './limits';
+import { overLimit, recipeLimits, treeUsage, type RecipeLimits } from './usage';
 
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
 const NAME = /^[a-z][a-z0-9-]{0,40}$/;
@@ -26,8 +27,10 @@ export class ExecutionError extends Error {
   constructor(public readonly kind: 'refused' | 'input' | 'timeout' | 'scratch' | 'memory' | 'processes' | 'cpu' | 'output' | 'recipe' | 'cancelled' | 'lease', message: string) { super(message); }
 }
 
+const memoryReached = (l: RecipeLimits) => new ExecutionError('memory', `Memory use reached the ${l.memoryBytes}-byte limit`);
+
 /** Everything that can be decided without touching disk or network. */
-export function preflight(a: Assignment, config: Pick<AgentConfig, 'limits'>, registry: readonly RecipeEntry[] = RECIPES): RecipeEntry {
+export function preflight(a: Assignment, config: Pick<AgentConfig, 'limits'> & Partial<Pick<AgentConfig, 'slots' | 'recipeCgroup'>>, registry: readonly RecipeEntry[] = RECIPES): RecipeEntry {
   let recipe: RecipeEntry;
   try { recipe = resolveRecipe(a.recipe.id, a.recipe.version, registry); } catch (e) { throw new ExecutionError('refused', (e as Error).message); }
   if (a.device && a.device !== recipe.device) throw new ExecutionError('refused', `${recipe.id} runs on ${recipe.device}, not ${a.device}`);
@@ -37,6 +40,9 @@ export function preflight(a: Assignment, config: Pick<AgentConfig, 'limits'>, re
     if (!Number.isInteger(l[key]) || l[key] <= 0) throw new ExecutionError('refused', `limits.${key} must be a positive integer`);
     if (l[key] > max[key]) throw new ExecutionError('refused', `limits.${key} ${l[key]} exceeds this node's ${max[key]}`);
   }
+  if (!config.recipeCgroup && needsEnforcedLimits(recipe, l.enforced)) throw new ExecutionError('refused', 'This work needs limits the kernel enforces, and this node has none');
+  // Those limits keep the attempt's files in memory, so both must fit.
+  if (config.recipeCgroup && l.scratchBytes > recipeLimits(max.recipe, config.slots ?? 1, l.wallClockMs).memoryBytes) throw new ExecutionError('refused', `limits.scratchBytes ${l.scratchBytes} exceeds the memory one recipe may use`);
   const names = a.inputs.map(i => i.name).sort().join(','), wanted = [...recipe.inputs].sort().join(',');
   if (names !== wanted) throw new ExecutionError('refused', `Inputs must be exactly [${wanted}], got [${names}]`);
   for (const i of a.inputs) {
@@ -139,7 +145,7 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
       publishable = false; stop(new ExecutionError('lease', `Lease lost: ${(e as Error).message}`));
     }
   }, o.renewEveryMs ?? Math.max(250, Math.floor(lease / 3)));
-  let result: FinalResult;
+  let result: FinalResult, group: LimitedGroup | null = null;
   try {
     await rm(dir, { recursive: true, force: true });
     await mkdir(path.join(dir, 'in'), { recursive: true, mode: 0o700 });
@@ -150,31 +156,50 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
     await progress('inputs-verified');
     await writeFile(path.join(dir, 'job.json'), JSON.stringify({ recipe: a.recipe, params: a.params, inputs: a.inputs.map(i => ({ name: i.name, path: `in/${i.name}` })), outputs: a.outputs.map(x => ({ name: x.name, path: `out/${x.name}` })) }), { mode: 0o600 });
     await progress('running');
+    const limits = recipeLimits(o.config.limits.recipe, o.config.slots, a.limits.wallClockMs);
+    if (o.config.recipeCgroup) group = await limitedGroup(o.config.recipeCgroup, limits);
+    const inputBytes = a.inputs.reduce((n, i) => n + i.bytes, 0);
     await new Promise<void>((resolve, reject) => {
       // Fixed entry point from the registry; the assignment cannot change the program, interpreter or environment.
-      const { file, args } = recipeCommand(o.config, dir, [process.execPath, '--import', import.meta.resolve('tsx'), path.join(AGENT_ROOT, recipe.entry), dir]);
+      const isolated = recipeCommand(o.config, dir, [process.execPath, '--import', import.meta.resolve('tsx'), path.join(AGENT_ROOT, recipe.entry), dir],
+        group ? { bytes: Math.floor((a.limits.scratchBytes - inputBytes) / 4096) * 4096, outputs: a.outputs } : undefined);
+      const { file, args } = group ? group.wrap(isolated) : isolated;
       child = spawn(file, args, {
         cwd: dir, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: RECIPE_ENV(dir),
       });
       const timer = setTimeout(() => stop(new ExecutionError('timeout', `Recipe exceeded ${a.limits.wallClockMs} ms`)), a.limits.wallClockMs);
-      const limits = recipeLimits(o.config.limits.recipe, o.config.slots, a.limits.wallClockMs);
       let sampling = false;
       const budget = setInterval(async () => {
         if (sampling || !child?.pid) return;
         sampling = true;
-        const [used, usage] = await Promise.all([directoryBytes(dir), treeUsage(child.pid)]), over = usage && overLimit(usage, limits);
+        const [used, usage, counted, held] = await Promise.all([directoryBytes(dir), treeUsage(child.pid), group?.cpuMs(), group?.stopped()]);
+        // The kernel's own count misses no process that has already ended. It also holds the memory limit, which a sample only estimates.
+        if (usage && counted !== undefined) usage.cpuMs = Math.round(counted);
+        const over = usage && overLimit(usage, group ? { ...limits, memoryBytes: Infinity } : limits);
         sampling = false;
         if (usage) record.peak = { memoryBytes: Math.max(usage.memoryBytes, record.peak?.memoryBytes ?? 0), processes: Math.max(usage.processes, record.peak?.processes ?? 0), cpuMs: Math.max(usage.cpuMs, record.peak?.cpuMs ?? 0) };
         if (used > a.limits.scratchBytes) stop(new ExecutionError('scratch', `Scratch use ${used} bytes exceeds ${a.limits.scratchBytes}`));
+        // Version 1 ends one process at the memory limit and leaves the rest running.
+        else if (held?.memory) stop(memoryReached(limits));
         else if (over) stop(new ExecutionError(over.kind, over.message));
       }, o.pollMs ?? 50);
       let stderr = '';
       child.stderr!.on('data', d => { stderr = (stderr + d).slice(-2000); });
-      child.stdout!.on('data', d => { for (const line of String(d).split('\n')) if (line.startsWith('checkpoint ')) o.log('info', 'recipe checkpoint', { jobId: a.jobId, attemptId: a.attemptId, at: line.slice(11, 60) }); });
+      // A recipe decides how much it prints, so only the first lines reach the agent's log.
+      let printed = 0;
+      child.stdout!.on('data', d => { if (printed < 200) for (const line of String(d).split('\n')) if (line.startsWith('checkpoint ') && printed++ < 200) o.log('info', 'recipe checkpoint', { jobId: a.jobId, attemptId: a.attemptId, at: line.slice(11, 60) }); });
       child.on('error', e => { clearTimeout(timer); clearInterval(budget); reject(new ExecutionError('recipe', e.message)); });
-      child.on('exit', code => {
+      child.on('exit', async code => {
         clearTimeout(timer); clearInterval(budget);
+        if (stopReason) return reject(stopReason);
+        const held = await group?.stopped().catch(() => null), spent = await group?.cpuMs().catch(() => 0) ?? 0;
         if (stopReason) reject(stopReason);
+        // Even a recipe that then ended well has lost a process, so its result is not trusted.
+        else if (held?.memory) reject(memoryReached(limits));
+        else if (group && code === SCRATCH_FULL) reject(new ExecutionError('scratch', `Scratch use reached the ${a.limits.scratchBytes}-byte limit`));
+        else if (group && code === OUTPUT_TOO_LARGE) reject(new ExecutionError('output', 'An output is over its byte limit'));
+        else if (group && code !== 0 && spent >= limits.cpuMs) reject(new ExecutionError('cpu', `Processor time reached the ${limits.cpuMs} ms limit`));
+        else if (code !== 0 && held?.tasks) reject(new ExecutionError('processes', `The recipe reached its limit of ${limits.tasks} processes and threads`));
         else if (code !== 0) reject(new ExecutionError('recipe', `Recipe exited with ${code}: ${stderr.trim().slice(-300)}`));
         else resolve();
       });
@@ -206,6 +231,7 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
     clearInterval(renewer);
     o.signal.removeEventListener('abort', onCancel);
     if (child && (child as ChildProcess).exitCode === null && (child as ChildProcess).pid) try { process.kill(-(child as ChildProcess).pid!, 'SIGKILL'); } catch { /* gone */ }
+    await group?.remove().catch(e => o.log('error', 'control group left behind', { jobId: a.jobId, error: (e as Error).message }));
     await rm(dir, { recursive: true, force: true });
   }
   if (!publishable) return null;

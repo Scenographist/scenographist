@@ -10,7 +10,35 @@ With `"recipeIsolation": "required"` in its configuration, the agent runs each r
 
 Before enrolling, the agent runs a probe in the same way. It must fail to reach a port that is open on the host, both metadata addresses, an outside address and a socket file, and fail to read a private file on the host and one placed beside the identity. If the probe fails or cannot run, the agent does not start.
 
-This is stricter than the proxy rule in #448 for recipes, because the agent moves their files for them. It does not replace the proxy: the agent's own traffic still needs it, so a cloud node stays refused with the three proxy checks unmeasured. A GPU recipe will also need the driver's device files and libraries added to that file system by name. None is shown today. It sets no memory or process limit, is not a VM boundary, and was tested on a Linux container, not on a rented machine.
+This is stricter than the proxy rule in #448 for recipes, because the agent moves their files for them. It does not replace the proxy: the agent's own traffic still needs it, so a cloud node stays refused with the three proxy checks unmeasured. A GPU recipe will also need the driver's device files and libraries added to that file system by name. None is shown today. It is not a VM boundary, and was tested on a Linux container, not on a rented machine.
+
+## Limits on a recipe
+
+Two mechanisms exist, and only the second is enforced by the operating system.
+
+- **Sampled.** Always on. The agent looks at the recipe every 50 ms and stops it when it is over. A recipe can pass a limit between two looks, so this is not a hard limit.
+- **Enforced.** On when the configuration names a `recipeCgroup`, a control group that this agent alone may manage. Then:
+
+| Limit | What holds it | Hard limit? |
+| --- | --- | --- |
+| Memory | Control group, no swap. The attempt's files are kept in memory and count too. | Yes |
+| Processes and threads | Control group (`tasks`, 512 by default) | Yes |
+| Disk | The only writable place is a file system of the size left after the inputs, with at most 16,384 files. | Yes |
+| Output size | Outputs are checked and copied after everything the recipe started has ended. | Yes |
+| Network | The recipe has none. | Yes |
+| Processor time of one process | `RLIMIT_CPU` | Yes |
+| Processor time of all processes together | The kernel counts it exactly, but the agent reads the count and stops the recipe. | **No** |
+| Run time | The agent's timer; its end also ends the recipe. | **No** |
+
+Before enrolling, the agent overruns the memory, file, process, disk and output limits for real. If one does not hold, it does not start. An unmeasured setting is never trusted.
+
+**Without a `recipeCgroup` the agent refuses work that needs enforced limits:** every GPU recipe, a recipe marked `enforcedLimits`, and a job sent with `limits.enforced`. It does not offer such recipes to the service either. A rented machine does not start at all.
+
+Because files count as memory, a job's `scratchBytes` must fit in the memory one recipe may use. A job that needs more disk than that is refused; it would need a real disk volume with a quota, which does not exist yet.
+
+Under systemd, give the service `Delegate=memory pids` and `DelegateSubgroup=agent` (version 254 or later), and set `recipeCgroup` to the service's own group, for example `/sys/fs/cgroup/system.slice/scenographist-agent.service`. This unit has not been run on a real node.
+
+Tested on a Linux container with control groups version 1. `native/agent/limits.test.ts` also covers version 2 on a machine that has it. GPU memory has no such limit here. Nothing ran on a rented machine or a GPU.
 
 | Baseline item | Gate | Evidence required |
 | --- | --- | --- |

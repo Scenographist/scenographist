@@ -18,6 +18,8 @@ export interface RecipeEntry {
   runtime: 'node';
   /** What the entry point computes on. A CPU reference stays 'cpu' on a machine that has a GPU. */
   device: FleetDeviceClass;
+  /** Runs only where the kernel enforces its limits (limits.ts). Always so for a GPU recipe and on a rented machine. */
+  enforcedLimits?: true;
   /** Inputs the recipe requires, by contract name. */
   inputs: string[];
   /** Outputs the recipe may write, by contract name. */

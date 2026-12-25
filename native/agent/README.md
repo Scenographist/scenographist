@@ -48,7 +48,9 @@ starts again from its inputs.
   scratch is allocated. Scratch is private (0700) per job and attempt. Passing a
   time, scratch, memory, process or processor limit kills the recipe's process
   group. The last four are sampled, so a recipe can pass one briefly. Set them
-  under `limits.recipe`; `usage.ts` holds the defaults.
+  under `limits.recipe`; `usage.ts` holds the defaults. With a
+  `recipeCgroup` the kernel enforces them, apart from total processor time; see
+  [Limits on a recipe](../../docs/fleet-boot-posture.md#limits-on-a-recipe).
 - **Inputs and outputs.** Inputs are length- and sha256-checked before the
   recipe starts. Only contract-named outputs, regular files inside the attempt's
   `out/`, are uploaded.
