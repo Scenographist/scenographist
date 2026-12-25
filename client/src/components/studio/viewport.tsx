@@ -259,10 +259,10 @@ export function Viewport({
     // scene or view starts from the default pose (#137).
     cameraKey = useRef("");
   const plan = view === "plan";
-  // Field's first measure pick (#156). It outlives a rebuild of this view, but
+  // The first measure pick (#156). It outlives a rebuild of this view, but
   // not the geometry it was taken on: that would give a wrong distance.
   const measureStart = useRef<{ key: string; point: MeasuredEnd }>(), measureMark = useRef<THREE.Points>();
-  const measured = !!onDistanceMeasured && tool === "measure";
+  const measured = tool === "measure";
   const measureKey = useMemo(() => (measured ? JSON.stringify([scene.id, view, geometryOf(scene)]) : ""), [measured, scene.id, view, scene.objects]);
   useEffect(() => { measureStart.current = undefined; if (measureMark.current) measureMark.current.visible = false; }, [measured, measureRound]);
   const showsFailures = useModelFailureNotice(assetErrors, isolatedPreview || !onShowObject);
@@ -811,15 +811,13 @@ export function Viewport({
     }
     const ray = new THREE.Raycaster(),
       pointer = new THREE.Vector2();
-    let down: { x: number; y: number } | undefined,
-      // Advanced's own Measure. Field's first pick is in measureStart.
-      first: MeasuredEnd | undefined;
+    let down: { x: number; y: number } | undefined;
     if (measureStart.current?.key !== measureKey) measureStart.current = undefined;
     const begun = measureStart.current?.point;
-    // Where the first pick landed, so a snap can be seen before the second.
+    // Where Field's first pick landed, so a snap can be seen before the second.
     const firstMark = new THREE.Points(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3()]), new THREE.PointsMaterial({ color: 0xe9c97c, size: 9, sizeAttenuation: false, depthTest: false }));
     firstMark.renderOrder = 12;
-    firstMark.visible = !!begun;
+    firstMark.visible = !!begun && !!latest.current.onDistanceMeasured;
     if (begun) firstMark.position.set(begun.x, begun.y, begun.z);
     measureMark.current = firstMark;
     world.add(firstMark);
@@ -953,22 +951,20 @@ export function Viewport({
             : (2 * camera.position.distanceTo(point) * Math.tan((camera.fov * Math.PI) / 360)) / rect.height;
           end = snapPick(scene, end, on?.userData.objectId, pixel * (e.pointerType === "touch" ? 24 : 12), plan);
         }
+        const from = measureStart.current?.point;
+        measureStart.current = from ? undefined : { key: measureKey, point: end };
         if (report) {
-          const from = measureStart.current?.point;
-          measureStart.current = from ? undefined : { key: measureKey, point: end };
           firstMark.visible = !from;
           firstMark.position.set(end.x, end.y, end.z);
           report(from ? measureEnds(from, end, plan) : null);
-        } else if (!first) {
-          first = end;
+        } else if (!from) {
           setMeasurement(null);
         } else {
-          setMeasurement(distance(first, end));
+          setMeasurement(distance(from, end));
           world.add(new THREE.Line(
-            new THREE.BufferGeometry().setFromPoints([first, end].map((p) => new THREE.Vector3(p.x, p.y, p.z))),
+            new THREE.BufferGeometry().setFromPoints([from, end].map((p) => new THREE.Vector3(p.x, p.y, p.z))),
             new THREE.LineBasicMaterial({ color: 0xe9c97c }),
           ));
-          first = undefined;
         }
         return;
       }
