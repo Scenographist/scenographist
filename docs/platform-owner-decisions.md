@@ -7,6 +7,9 @@ direction stay in the register of [#439](https://github.com/Scenographist/scenog
 
 A recommendation is an engineering opinion, not an approval.
 
+Compared with the code and the documents on 25 December 2026: no open row is settled by
+an existing written decision. "Built" below means built and tested locally, and switched off.
+
 ## Decide first
 
 These block the most other work.
@@ -14,7 +17,7 @@ These block the most other work.
 | # | Decision | Blocks | Recommendation | Decided |
 | --- | --- | --- | --- | --- |
 | P1 | Provide an isolated staging environment, and name who may write to it | Every staging check in [platform-staging-qualification.md](platform-staging-qualification.md) | Yes. Without it none of the issues below can close | |
-| P2 | Release the withdrawal record (Durable Object migration `v3`, #911). **After it is deployed, no earlier version can be rolled back to** | Restoring a project safely (#548) | Yes, as a release of its own, with recording off | |
+| P2 | Release the withdrawal record (Durable Object migration `v3`, #911). **After it is deployed, no earlier version can be rolled back to** | Restoring a project safely (#548) | Yes, as a release of its own, with recording off. The code is in `main` ([#911](https://github.com/Scenographist/scenographist/pull/911)), so **the next release contains it unless it is held back** | |
 | P3 | Release to production. The last documented production build is from 8 December | Production acceptance of #129, #141, #354 | After P1 | |
 | P4 | Name a person and a backup for each response role: `identity`, `media`, `platform`, `release` | #580 | At least two admins, so losing one locks nobody out | |
 
@@ -22,9 +25,9 @@ These block the most other work.
 
 | # | Decision | Blocks | Recommendation | Decided |
 | --- | --- | --- | --- | --- |
-| P5 | How long withdrawal records are kept, and how far back a restore may reach | Turning recording on (#548, #939) | 90 days, as built. A restore can never reach further back than the records | |
-| P6 | Who approves reopening after a restore, and who is second | #548 | Two people, neither of them the one who ran the restore | |
-| P7 | A maintenance Worker that answers while the app is closed for a restore | #548 | Yes; without it, closing the app means errors | |
+| P5 | How long withdrawal records are kept, and how far back a restore may reach | Turning recording on (#548, [#939](https://github.com/Scenographist/scenographist/pull/939)) | 90 days, as built. A restore can never reach further back than the records | |
+| P6 | Who approves reopening after a restore, and who is second | #548 | Three different people: one prepares, one verifies, one approves. Built that way ([#1035](https://github.com/Scenographist/scenographist/pull/1035)) | |
+| P7 | A maintenance Worker that answers while the app is closed for a restore | #548 | Yes. Built, off, with no address ([#1035](https://github.com/Scenographist/scenographist/pull/1035)). It only reads the records; it is not a page for visitors | |
 | P8 | May someone be suspended, by whom, and how is it appealed? | Account suspension; not built (#580) | Decide before building | |
 | P9 | What account deletion removes, and how long records and backups outlive it | Account deletion; not built (#580) | Decide before building | |
 | P10 | Which other admin actions are allowed: retry a job, pause a queue, revoke one token or review link | #130 | Revoking first; it cannot spend money | |
@@ -49,9 +52,11 @@ session and connector token of that account.
 | P16 | Is image generation offered at all, and at what price? The direction in #439 allows no hosted model, and today's image model is hosted | #838, #361 | Keep it off until a first-party model exists | |
 | P17 | The most one account, and all accounts together, may spend, and over how many days | Any paid generation (#547, #979) | Required before P16 can take effect | |
 | P18 | How balances are funded, and whether new accounts get an allowance | #360 | | |
-| P19 | Who may settle credits left reserved by an unknown outcome, and is a second person needed? | #547 | One admin with written evidence, never for their own account | |
-| P20 | Prices for Studio objects and worlds. They use hosted services too, so P16's question applies | #360 | Keep them off | |
-| P21 | Plan prices and what each plan includes, then Stripe **test-mode** prices and webhook | #132, #361 | Test mode first; live is a separate decision | |
+| P19 | Who may settle credits left reserved by an unknown outcome, and is a second person needed? | #547 | One admin with written evidence, never for their own account, as built ([#1042](https://github.com/Scenographist/scenographist/pull/1042)). A second person above an amount you set | |
+| P20 | Prices for Studio objects and worlds. They use hosted services too, so P16's question applies | #360 | Keep them off. Reserving and settling is built ([#1061](https://github.com/Scenographist/scenographist/pull/1061)) | |
+| P21 | Plan prices and what each plan includes, then Stripe **test-mode** prices and webhook | #132, #361 | Test mode first. Live is a separate decision: a live key does nothing until `STRIPE_LIVE` is `"on"` ([#1043](https://github.com/Scenographist/scenographist/pull/1043)) | |
+| P28 | Is a provider's own failure free to the person, although the provider may charge us? | #360, #547 | Yes, and count it towards the spend limit, as images do | |
+| P29 | Who compares credits with the provider's and Stripe's records after a restore? A restore does not repair them | #548, #360 | One named person who did not run the restore | |
 | P22 | A measured staging run, and the dated tariff to cost it with | #577 | After P1 | |
 
 ## Connections and email
