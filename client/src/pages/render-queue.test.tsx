@@ -375,6 +375,25 @@ it("moves a focus ring with the arrow keys, collapses and expands scenes, and op
   expect(within(await screen.findByRole("dialog")).getByText(/Job run-0000/)).toBeTruthy();
 });
 
+it("keeps its arrow keys and Enter after a dialog closed with nothing focused before (#543)", async () => {
+  serve({ "/api/jobs/tree": tree([group("s1", "Lobby", [job({ id: "run-00001", status: "running" })])]) });
+  withClient(<main><RenderQueue /></main>);
+  const scene = await screen.findByRole("button", { name: "Toggle Lobby" });
+  const main = screen.getByRole("main");
+  for (const [open, close] of [["?", "Escape"], ["k", "Escape"], ["k", "k"]]) {
+    for (const key of [open, close]) press(key, { ctrlKey: key === "k" });
+    await waitFor(() => expect(document.activeElement).toBe(main));
+    press("ArrowDown");
+    expect(document.activeElement).toBe(scene);
+    act(() => scene.blur());
+  }
+  for (const key of ["?", "Escape"]) press(key);
+  await waitFor(() => expect(document.activeElement).toBe(main));
+  const expanded = scene.getAttribute("aria-expanded");
+  press("Enter");
+  expect(scene.getAttribute("aria-expanded")).toBe(expanded === "true" ? "false" : "true");
+});
+
 it("R retries the selected failed job through the same cost confirmation", async () => {
   serve({ "/api/jobs/tree": tree([group("s1", "Lobby", [job({ id: "fail-0001", objectName: "Sofa", status: "failed", retryCost: 2 })])]) });
   withClient(<RenderQueue />);

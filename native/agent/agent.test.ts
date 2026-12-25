@@ -38,14 +38,14 @@ function severable(inner: ControlPlane) {
 }
 
 describe('1–10 Linux agent and capabilities', () => {
-  it('3: the entry point reports its version and the unpublished F1/F2 sources', async () => {
+  it('3: the entry point reports its version and that F1/F2 exist in the test environment only', async () => {
     const out: string[] = [];
     const { main } = await import('./main');
     assert.equal(await main(['--version'], {}, l => out.push(l)), 0);
     const v = JSON.parse(out[0]);
     assert.equal(v.version, AGENT_VERSION);
-    assert.match(v.protocol.f1.status, /unpublished: local mock/);
-    assert.match(v.protocol.f2.status, /unpublished: local mock/);
+    assert.match(v.protocol.f1.status, /test environment only/);
+    assert.match(v.protocol.f2.status, /test environment only/);
   });
   it('4: validates workstation and dedicated-host configurations', async () => {
     const base = await tempConfig();
@@ -158,14 +158,14 @@ describe('11–20 Outbound lifecycle', () => {
     const seen: { url: string; auth: string | null }[] = [];
     const fetcher = async (url: string, init: RequestInit) => {
       seen.push({ url, auth: new Headers(init.headers).get('authorization') });
-      if (url.endsWith('/api/fleet/mock/claim')) return new Response(null, { status: 302, headers: { location: '/api/fleet/mock/claim-v2' } });
+      if (url.endsWith('/api/fleet/v1/claim')) return new Response(null, { status: 302, headers: { location: '/api/fleet/v1/claim-v2' } });
       if (url.endsWith('/claim-v2')) return new Response(null, { status: 307, headers: { location: 'https://elsewhere.example/steal' } });
       return new Response(null, { status: 204 });
     };
     const control = new HttpControlPlane('https://control.example.test', fetcher);
     const identity = { nodeId: 'n', environment: 'staging', pool: 'owned-gpu', credential: 'secret-credential', credentialExpiresAt: '' };
     await assert.rejects(control.claim(identity, await probeCapabilities({ mode: 'workstation', slots: 1 }, fakeProbes)), (e: ProtocolError) => e.code === 'boundary' && /elsewhere\.example/.test(e.message));
-    assert.deepEqual(seen.map(s => s.url), ['https://control.example.test/api/fleet/mock/claim', 'https://control.example.test/api/fleet/mock/claim-v2']);
+    assert.deepEqual(seen.map(s => s.url), ['https://control.example.test/api/fleet/v1/heartbeat', 'https://control.example.test/api/fleet/v1/claim', 'https://control.example.test/api/fleet/v1/claim-v2']);
     assert.ok(seen.every(s => s.auth === 'Bearer secret-credential'));
     assert.throws(() => control.inside('https://control.example.test.evil.example/x'), /outside the configured service boundary/);
     assert.throws(() => control.inside('//elsewhere.example/x'), /outside/);

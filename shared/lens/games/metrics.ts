@@ -131,9 +131,9 @@ export function isWalkable(o: SceneObject, m: GamesSettings) {
 }
 /** Clear or blocked between two picked points, against the collision set. */
 export function lineOfSight(a: Vec3, b: Vec3, objects: SceneObject[]) {
-  const blockers = colliders(objects)
+  const blockers = Array.from(new Set(colliders(objects)
     .filter((c) => segmentHitsObject(a, b, c, 1e-4) !== null)
-    .map((c) => c.objectId);
+    .map((c) => c.objectId)));
   return { clear: blockers.length === 0, blockers };
 }
 export type CoverClass = "none" | "low" | "high";
@@ -311,6 +311,8 @@ export function routeSegments(points: { x: number; z: number }[], objects: Scene
     const lift = m.stepHeight + 0.01;
     const blockers = solid
       .filter((c) => segmentHitsObject({ x: a.x, y: a.y + lift, z: a.z }, { x: b.x, y: b.y + lift, z: b.z }, c, 1e-4) !== null)
+      // A cut wall is several boxes; it blocks once.
+      .filter((c, k, hit) => hit.findIndex((x) => x.objectId === c.objectId) === k)
       .map((c) => ({
         id: c.objectId,
         name: names.get(c.objectId) ?? c.objectId,
@@ -362,7 +364,7 @@ export function observerVisibility(
       });
       if (blocked) continue;
       const target = { x, y: g + m.eyeHeight, z };
-      const hits = solid.filter((c) => segmentHitsObject(eye, target, c, 1e-4) !== null).map((c) => c.objectId);
+      const hits = Array.from(new Set(solid.filter((c) => segmentHitsObject(eye, target, c, 1e-4) !== null).map((c) => c.objectId)));
       for (const id of hits) hidden.set(id, (hidden.get(id) ?? 0) + 1);
       cells.push({ x, z, visible: hits.length === 0 });
     }
