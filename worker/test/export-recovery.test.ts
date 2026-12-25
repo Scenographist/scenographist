@@ -178,7 +178,8 @@ function faultDatabase(matches: (sql: string) => boolean, failing: () => boolean
 
 const SIZES = [0, 1, 99, 100, 101];
 
-describe("dispatch (#469)", () => {
+// These write packages of about 100 files (1.5 s alone); a loaded CI runner has taken over the 5 s default.
+describe("dispatch (#469)", { timeout: 20_000 }, () => {
   it.each(SIZES)("a %i-file package with no fault: dispatch intent is stored with the rows and completed", async (n) => {
     const { res, body } = await create(n);
     expect(res.status).toBe(202);

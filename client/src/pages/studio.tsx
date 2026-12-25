@@ -256,7 +256,7 @@ export default function Studio() {
     if (!id) return;
     setHeaderActions({
       rightElement: (
-        <Button variant="outline" size="sm" onClick={() => setTakesOpen(true)}>
+        <Button variant="outline" size="sm" className="touch:min-h-11" onClick={() => setTakesOpen(true)}>
           Takes <kbd className="ml-2">T</kbd>
         </Button>
       ),
@@ -1091,6 +1091,7 @@ export default function Studio() {
           if (!next) setRailTake(null);
         }}
         initialTakeId={railTake ?? linkedTake}
+        onShowObject={(objectId) => { setTakesOpen(false); setRailTake(null); setFieldPanel(null); setIsolated(null); setExplode(0); setSelected([objectId]); setMobilePanel("Viewport"); }}
       />
       <ShareSheet
         open={shareOpen}

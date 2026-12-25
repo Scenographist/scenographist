@@ -27,6 +27,7 @@ import {
   workspacePreviewInput, workspaceApproval, workspacePlan, WORKSPACE_ADAPTER, WORKSPACE_VALIDATOR,
   type WorkspaceAction,
 } from "../../shared/workspace-edit";
+import { workspaceHelp } from "../../shared/workspace-repairs";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { CAD_KIND, cadApplySchema, type CadApplyReceipt } from "../../shared/native-cad/saved";
 import { prepareCadApply } from "../services/cad-design";
@@ -76,6 +77,8 @@ interface WorkspaceReceipt {
 }
 
 const WORKSPACE_PREVIEWS = "workspace-edit-previews/v1";
+/** Digests of the alternatives this coordinator computed and offered, newest last. */
+const WORKSPACE_OFFERS = "workspace-edit-offers/v1";
 const APPROVAL_TTL = 5 * 60_000;
 const PREVIEW_RETENTION = 24 * 60 * 60_000;
 
@@ -299,10 +302,22 @@ export class SceneGraph implements DurableObject {
     const records = (await this.state.storage.get<WorkspaceReceipt[]>(WORKSPACE_PREVIEWS) ?? [])
       .filter(record => record.expires + PREVIEW_RETENTION > Date.now());
     if (path === "preview") {
-      const { action, baseRevision } = workspacePreviewInput.parse(raw);
+      const input = workspacePreviewInput.parse(raw), { baseRevision } = input;
       if (baseRevision !== scene.revision) throw new ApiError(409, "Scene changed. Recheck the draft against the current revision.");
+      const offers = await this.state.storage.get<string[]>(WORKSPACE_OFFERS) ?? [];
+      const offerDigest = (offered: WorkspaceAction) => sha256Hex(canonicalJson({ revision: scene.revision, action: offered }));
+      // Only a value computed here, for this revision, is recorded as computed.
+      const action = input.action.quantity.evidence === "checked-alternative" && !offers.includes(await offerDigest(input.action))
+        ? { ...input.action, quantity: { ...input.action.quantity, evidence: "designer-supplied" as const } } : input.action;
       const plan = workspacePlan(scene, action);
-      if (plan.state !== "ready") return Response.json({ ...plan, revision: scene.revision, quotedCredits: 0 });
+      if (plan.state !== "ready") {
+        const help = workspaceHelp(scene, action);
+        if (help?.state === "alternatives") {
+          const made = await Promise.all(help.alternatives.map(a => offerDigest(a.action)));
+          await this.state.storage.put(WORKSPACE_OFFERS, [...offers.filter(d => !made.includes(d)), ...made].slice(-32));
+        }
+        return Response.json({ ...plan, revision: scene.revision, quotedCredits: 0, help });
+      }
       const id = crypto.randomUUID();
       const expires = Date.now() + APPROVAL_TTL;
       const snapshot = await sha256Hex(canonicalJson(scene));
