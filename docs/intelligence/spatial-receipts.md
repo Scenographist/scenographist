@@ -163,8 +163,8 @@ construction, and 11 altered outputs. They and the review of #923 found faults
 in the earlier rule, which used the `polygon-clipping` library: an item flush
 with its zone edge could be reported outside it, reported inside it when 1 mm
 over, or stop the whole analysis with an error. `polygonWithin` no longer uses
-the library. Stand areas and overlaps still do, so an unusual stand outline can
-still stop the analysis.
+the library, and neither do stand areas and overlaps: see
+`docs/experience-geometry.md`.
 
 This is plan geometry of synthetic fixtures. It is not a clearance, access,
 loading or safety assessment.
@@ -174,14 +174,50 @@ node scripts/intelligence/equipment-receipts.mjs test-results/experience-geometr
 node --import tsx --test scripts/intelligence/equipment-receipts.test.ts
 ```
 
+## Material schedule and A/V inspector
+
+`scripts/intelligence/schedule-receipts.mjs` writes both. Every text comparison
+is a count of 1 when equal, with zero tolerance.
+
+**`spatial.material-schedule`**, one per fixture, six in all. It checks every
+cell of `material-assignments.csv`, every text cell of the three equipment
+schedules, and the number and order of rows. Expected values come from the
+authored JSON scene. For `authored-material-assembly`, which is authored in
+TypeScript, the four rows are written out by hand: a part takes its own finish,
+then its parent part's, then the root's; an authored child inherits nothing.
+
+**`spatial.av-inspector`**, one per case (`known`, `missing`, `generated`,
+`rolled`, `changed`). For each of the 11 answers it checks the value, label,
+unit, the inputs it is made from, and whether it is `measured`, `assumed` or
+`blocked`. It also checks the state, source and value of the seven inputs, and
+the unresolved questions. The numbers are worked out by hand from the authored
+positions as right triangles, within 1e-9 m or 1e-9 degrees.
+
+The tests alter real output one value or row at a time, and every change must
+stop the receipt from passing. A missing file, fixture or case is refused with
+exit 2, and no earlier receipt is left behind.
+
+These are synthetic fixtures. The receipts say nothing about real equipment, a
+venue, sight lines for an audience, or the finish or fire rating of a material.
+
+```bash
+node --import tsx script/evaluate-av-inspector.ts > test-results/experience-geometry/av-inspector.json
+node scripts/intelligence/schedule-receipts.mjs material-schedule test-results/experience-geometry --out test-results/experience-geometry --tested-sha "$(git rev-parse HEAD)"
+node scripts/intelligence/schedule-receipts.mjs av-inspector test-results/experience-geometry --out test-results/experience-geometry --tested-sha "$(git rev-parse HEAD)"
+node --import tsx --test scripts/intelligence/schedule-receipts.test.ts
+```
+
 ## Not covered yet
 
-- Material schedules, and the text columns of the equipment schedules.
-  `check-experience-geometry.py` still joins every row and fails the job on a
-  mismatch, but there is no per-row receipt yet.
 - Fit of tilted items (the product uses a wider approximation, so the receipt
-  marks them unmeasured), of the material-assembly fixture, and in height.
-- The A/V inspector (`check-av-inspector.py`).
+  marks them unmeasured), and fit in height.
+- Fit and sizes in the material-assembly fixture. `check-experience-geometry.py`
+  still compares its sizes.
+- In the A/V report: which scene objects were bound, input labels, and the text
+  of references, notices and questions. `check-av-inspector.py` checks the
+  labels and that a reference is present.
+- A/V setups that are off axis. The five authored cases all face the screen
+  squarely.
 
 ## Rollback
 

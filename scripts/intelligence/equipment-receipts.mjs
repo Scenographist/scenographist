@@ -35,14 +35,14 @@ export const EQUIPMENT_FIXTURES = Object.freeze([
 ]);
 const SHA40 = /^[0-9a-f]{40}$/;
 const ITEM_ID = /^[a-z][a-z0-9-]{0,47}$/;
-const COLUMNS = ['ID', 'Object ID', 'Item', 'Zone', 'Width (m)', 'Depth (m)', 'Height (m)', 'Material', 'Rated W (indicative)', 'Power source', 'Provenance', 'Notes'];
-const AV_KINDS = ['projection', 'led-screen', 'audio', 'av'];
+export const COLUMNS = ['ID', 'Object ID', 'Item', 'Zone', 'Width (m)', 'Depth (m)', 'Height (m)', 'Material', 'Rated W (indicative)', 'Power source', 'Provenance', 'Notes'];
+export const AV_KINDS = ['projection', 'led-screen', 'audio', 'av'];
 const FILES = {
   analysis: 'geometry-analysis.json', installation: 'installation-components.csv', av: 'av-equipment.csv', graphics: 'graphics.csv',
 };
 
-const refuse = (code, message) => { throw new SpatialReceiptError(code, message); };
-const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+export const refuse = (code, message) => { throw new SpatialReceiptError(code, message); };
+export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 /** Cosine and sine of a yaw in degrees; exact for quarter turns. */
 function turn(degrees) {
@@ -83,17 +83,17 @@ export function fitsInside(box, polygon) {
   return { fits, overhangM, centreInside };
 }
 
-function readBytes(path, label) {
+export function readBytes(path, label) {
   try { return readFileSync(path); } catch { return refuse('MISSING_INPUT', `${label} not found`); }
 }
-function parseJson(bytes, label) {
+export function parseJson(bytes, label) {
   try { return JSON.parse(bytes.toString('utf8')); } catch { return refuse('MALFORMED_REPORT', `${label} is not JSON`); }
 }
-function schedule(bytes, label) {
+export function schedule(bytes, label, columns = COLUMNS) {
   const [header, ...rows] = parseCsv(bytes.toString('utf8'));
-  if (header?.length !== COLUMNS.length || COLUMNS.some((c, i) => header[i] !== c)) refuse('MALFORMED_REPORT', `${label} columns`);
-  if (rows.some((r) => r.length !== COLUMNS.length)) refuse('MALFORMED_REPORT', `${label} row width`);
-  return rows.map((cells) => Object.fromEntries(COLUMNS.map((c, i) => [c, cells[i]])));
+  if (header?.length !== columns.length || columns.some((c, i) => header[i] !== c)) refuse('MALFORMED_REPORT', `${label} columns`);
+  if (rows.some((r) => r.length !== columns.length)) refuse('MALFORMED_REPORT', `${label} row width`);
+  return rows.map((cells) => Object.fromEntries(columns.map((c, i) => [c, cells[i]])));
 }
 const cellNumber = (cell) => (typeof cell === 'string' && cell.trim() !== '' && Number.isFinite(Number(cell)) ? Number(cell) : null);
 const flag = (value) => (typeof value === 'boolean' ? Number(value) : null);
