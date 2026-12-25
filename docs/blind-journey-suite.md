@@ -1,6 +1,6 @@
 # Running the hidden acceptance suite (#576)
 
-Twelve faults and twelve valid equivalents, prepared by someone who did not write the product, checked by someone who has not seen the answers. The grader exists (`gradeBlindJourney` in `shared/acceptance/journey-evidence.ts`). The suite does not. Until a reviewer runs these steps, the hidden-suite criterion in #576 stays open. The 24 cases in the repository's test are public, so they never count.
+Twelve faults and twelve valid equivalents, prepared by someone who did not write the product, checked by someone who has not seen the answers. The grader exists (`gradeBlindJourney` in `shared/acceptance/journey-evidence.ts`). The suite does not. `scripts/intelligence/blind-suite.ts` does the bookkeeping of each step, described under [Commands](#commands). Until a reviewer runs these steps, the hidden-suite criterion in #576 stays open. The 24 cases in the repository's test are public, so they never count.
 
 ## Who does what
 
@@ -60,6 +60,23 @@ Run `gradeBlindJourney(runner, submission, key, commitment)`, taking the commitm
 - A case whose content was shown to anyone who works on the product is used up. Fix the fault from a new public example, then have the reviewer replace **that pair**, with new ids and a new commitment, before the next run.
 - The result holds for that build only. It expires when the build, the configuration or a receiver changes.
 - Record it in the evidence register as `docs/second-revision-acceptance.md` describes, with fixture, revision, build, expected and observed.
+
+## Commands
+
+`node --import tsx scripts/intelligence/blind-suite.ts <step>`, one step per person. No step overwrites a file.
+
+| Step | Who | What it does |
+| --- | --- | --- |
+| `seal` | Reviewer | Takes 12 families with a fault, a valid input and a reference. Writes the key and names to a private folder, and the 24 inputs under random ids to a folder for the runner. Prints the commitment. |
+| `commit` | Owner | Records the commitment, the runner's package and the fixed checks, with the date. Refuses a type without a check, and one person in both roles. |
+| `run` | Runner | Runs the fixed command once per input. The exit code decides. A run that breaks is logged and tried once more. If any case has no answer, nothing is submitted. |
+| `grade` | Reviewer | Refuses a changed key, package or check, and family ids that are short enough to guess. Its result has only counts, case ids and the build. |
+
+A check in `checks.json` has a command with `{input}` and `{reference}`, and the exit codes that mean `detect` and `accept`. A check whose answer is not an exit code needs a small wrapper, which the owner fixes before the commitment.
+
+`seal` prints `visiblePairs`. A family whose type and reference no other family shares gives its pair away, and a runner who knows the pair knows that one of the two is a fault. Aim for 0.
+
+The commands can't tell whether two ids are two people, or whether the runner saw the key. The dates come from the computers used.
 
 ## Still open in #576
 

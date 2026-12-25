@@ -114,7 +114,8 @@ A studio that leaves the last box empty is recorded as `none` with no second pro
 
 - Consent forms and the name list stay outside the repository, the ledger and any model's context.
 - On a withdrawal, delete the files and measures and set both tasks to `withdrawn` with no effort, grade or cost, `purchase` to `none`, and both projects to null. The code refuses a withdrawn studio that keeps any of the last three. Then confirm the deletion to the participant.
-- Before the first session, rehearse a withdrawal and a restore with made-up data, and check that a restored backup does not bring back a withdrawn participant.
+- `scripts/intelligence/pilot-records.ts` does both steps on a folder with `ledger.json` and `files/<studio>/`: `withdraw` removes a studio, `restore` copies a backup without anyone who has withdrawn, and `check` lists what is left. Keep the list of withdrawals outside the backups. The owner keeps the digest that `withdraw` prints, so that an older list is refused. It doesn't change the backups themselves: delete them by the promised date.
+- Before the first session, rehearse a withdrawal and a restore on the real storage with made-up data, and check that a restored backup does not bring back a withdrawn participant. The tests do this in a temporary folder only.
 
 ## Owner decisions
 
