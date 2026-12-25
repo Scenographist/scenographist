@@ -41,6 +41,16 @@ it('matches the exact mixed-evidence fixture, deterministically', () => {
   expect(powerAvScheduleCsv(shuffled, SOURCE, powerAvSetup())).toBe(out);
 });
 
+it('asks which setup applies when two saved setups name the same projector', () => {
+  const first = powerAvSetup(), second = powerAvSetup();
+  second.input.lensThrowRatio = { state: 'measured', value: { min: .8, max: 1 }, source: 'manufacturer', reference: 'Synthetic alternative' };
+  const row = byDevice(powerAvScheduleCsv(powerAvScene(), SOURCE, [first, second])).get('eq-projector')!;
+  expect(row).toMatchObject({
+    'Throw/range min (m)': '', 'Throw/range max (m)': '', 'Throw/range evidence': 'missing', 'Within throw range': '',
+  });
+  expect(row['Unresolved questions']).toContain('Choose which saved AV set-up applies to Main projector');
+});
+
 it('writes one row per relevant saved device with explicit units and evidence', () => {
   const rows = table(golden);
   // The unlit wall graphic has no power and no AV role; every other device has one row, in saved order.

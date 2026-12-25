@@ -1,0 +1,69 @@
+{
+  "contract": "scenographist.q1-opening-corners/v1",
+  "fixture": "q1-three-room/1",
+  "units": "metres",
+  "frame": "SOURCE_FRAME: +Y up, right-handed",
+  "order": [
+    "bottom left",
+    "bottom right",
+    "top right",
+    "top left"
+  ],
+  "note": "Derived from the compiled takes, never typed in. worker/test/native-q1-opening.test.ts regenerates and compares every value. Left and right are the opening's own -X and +X sides, on its middle plane.",
+  "takes": {
+    "A": {
+      "takeDigest": "87ed767797404ad96ad7e6b097d00729024bf035c90b6e83be5886bb7ceadd5d",
+      "compiledDigest": "e4fb171f6f86d9a3307b72bc3bc51264b84b7548ec14d16dc0cf6462c84cbcf0",
+      "instanceId": "opening",
+      "corners": [
+        [
+          -3.2,
+          0.25,
+          0
+        ],
+        [
+          -3.2,
+          0.25,
+          -2
+        ],
+        [
+          -3.2,
+          1.75,
+          -2
+        ],
+        [
+          -3.2,
+          1.75,
+          0
+        ]
+      ]
+    },
+    "B": {
+      "takeDigest": "394c11d1a03b4673936577fea63224b352ec50c4374f90f78a679f23fbf7a3c9",
+      "compiledDigest": "3ad52e5999e97b51a77c05b4e3831802d2c5cb4e5ff15c6a3d7e9e5b8b9848be",
+      "instanceId": "opening",
+      "corners": [
+        [
+          -3.2,
+          0.25,
+          0.6000000000000001
+        ],
+        [
+          -3.2,
+          0.25,
+          -1.6
+        ],
+        [
+          -3.2,
+          1.75,
+          -1.6
+        ],
+        [
+          -3.2,
+          1.75,
+          0.6000000000000001
+        ]
+      ]
+    }
+  }
+}

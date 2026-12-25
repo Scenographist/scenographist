@@ -1,0 +1,7 @@
+{
+  "timeToSelectableMs": 3623,
+  "deliveredMeshBytesBeforeGraphicsRestart": 10568,
+  "meshRequestsBeforeGraphicsRestart": 3,
+  "graphicsLoss": "injected DOM event",
+  "physicalDevice": false
+}

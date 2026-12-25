@@ -91,7 +91,7 @@ export const CONNECTORS: Connector[] = [
     data: "A selected Revit or Rhino model version, read only, with units, coordinates and source ids",
     categories: ["cad"],
     availability: "planned",
-    issue: 143,
+    note: "This app cannot connect to Speckle or import a model from it.",
   },
   {
     id: "mcp",
@@ -133,10 +133,11 @@ export const CONNECTORS: Connector[] = [
     group: "handoff",
     direction: "out",
     mode: "versioned",
-    data: "A frozen take shared for review or installation",
+    data: "A frozen take, stored as a package and downloaded as a file",
     categories: ["images", "cad"],
-    availability: "planned",
-    issue: 145,
+    availability: "available",
+    href: "/studio",
+    note: "In Studio, open Takes and choose Publish. Publishing does not send the package to anyone.",
   },
 ];
 
