@@ -1,0 +1,141 @@
+/** #363: with scanning on, no upload can be read before a scanner passes it. The scanner is a stub. */
+import { env } from "cloudflare:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import app from "../index";
+import type { Env } from "../env";
+import { projectFileSink } from "../services/drive-import";
+import { TEST_ORIGIN, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+
+const PDF = new TextEncoder().encode("%PDF-1.4 synthetic"), TYPE = "application/pdf", ID = "synthetic-scanner-1";
+const clean = { contentValid: true, clean: true, verifier: ID, detectedMediaType: TYPE };
+let user: TestUser, files: string, projectId: string, on: Env;
+let scan: ReturnType<typeof vi.fn<(req: Request) => Promise<Response>>>;
+
+const withSettings = (extra: Partial<Record<keyof Env, unknown>>): Env =>
+  Object.create(env, Object.fromEntries(Object.entries(extra).map(([k, value]) => [k, { value, enumerable: true }])));
+const scanning = (extra: Partial<Record<keyof Env, unknown>> = {}) => withSettings({ FILE_SCANNING: "required", FILE_SCANNER_ID: ID,
+  FILE_SCANNER: { fetch: (url: string, init: RequestInit) => scan(new Request(url, init)) }, ...extra });
+const answer = (body: unknown, status = 200) => async () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+const call = (path: string, method: string, body?: Uint8Array, as = on, type = TYPE) =>
+  app.fetch(new Request(TEST_ORIGIN + path, { method, body, headers: { Cookie: user.cookie, "Content-Type": type, "X-Filename": "private-name.pdf",
+    ...(body ? { "Content-Length": String(body.byteLength) } : {}) } }), as);
+const upload = (as = on) => call(files, "POST", PDF, as);
+const listed = async () => (await (await call(files, "GET")).json()) as { url: string }[];
+const readable = async () => (await env.BUCKET.list({ prefix: "users/" })).objects.length;
+
+beforeEach(async () => {
+  await resetDatabase();
+  for (const o of (await env.BUCKET.list()).objects) await env.BUCKET.delete(o.key);
+  user = await registerUser("scan@example.com");
+  projectId = ((await (await requestAs(user, "/api/projects", json("POST", { title: "A", category: "stage-design", chatType: "concept" }))).json()) as { id: string }).id;
+  files = `/api/projects/${projectId}/files`;
+  scan = vi.fn(answer(clean));
+  on = scanning();
+});
+
+it("adds a clean file, once, and tells the scanner nothing but the bytes", async () => {
+  let seen = "";
+  scan.mockImplementation(async (req) => {
+    // While the scanner works, the file is neither listed nor stored where it can be read.
+    expect([await listed(), await readable()]).toEqual([[], 0]);
+    seen = JSON.stringify([req.url, [...req.headers], await req.text()]);
+    return Response.json(clean);
+  });
+  expect((await upload()).status).toBe(201);
+  for (const secret of ["private-name", projectId, user.id]) expect(seen).not.toContain(secret);
+  expect(seen).toContain("%PDF-1.4 synthetic");
+  const [file] = await listed();
+  expect(new Uint8Array(await (await call(file.url, "GET")).arrayBuffer())).toEqual(PDF);
+  // The private copy is gone once the file is in the project.
+  expect((await env.BUCKET.list({ prefix: "quarantine/" })).objects).toEqual([]);
+  expect((await upload()).status).toBe(200);
+  expect(scan).toHaveBeenCalledOnce();
+});
+
+describe("holds the file", () => {
+  it.each([
+    ["it is not clean", { ...clean, clean: false }],
+    ["its content is not valid", { ...clean, contentValid: false }],
+    ["it is another type than declared", { ...clean, detectedMediaType: "text/html" }],
+  ])("for good when %s", async (_name, body) => {
+    scan.mockImplementation(answer(body));
+    for (let i = 0; i < 2; i++) expect((await upload()).status).toBe(422);
+    expect(scan).toHaveBeenCalledOnce();
+    expect([await listed(), await readable()]).toEqual([[], 0]);
+  });
+
+  it.each([
+    ["the scanner fails", answer(clean, 500)],
+    ["the scanner cannot be reached", async () => { throw new Error("synthetic outage"); }],
+    ["the answer is not JSON", answer("clean")],
+    ["the answer is empty", answer("null")],
+    ["yes is not a plain yes", answer({ ...clean, clean: "yes" })],
+    ["the type is not reported", answer({ ...clean, detectedMediaType: undefined })],
+    ["another scanner answers", answer({ ...clean, verifier: "other" })],
+    ["the answer is far too long", answer({ ...clean, note: "x".repeat(5000) })],
+  ])("but lets it be sent again when %s", async (_name, broken) => {
+    scan.mockImplementation(broken);
+    expect((await upload()).status).toBe(503);
+    expect([await listed(), await readable()]).toEqual([[], 0]);
+    scan.mockImplementation(answer(clean));
+    expect((await upload()).status).toBe(201);
+  });
+
+  it.each([
+    ["no scanner is bound", { FILE_SCANNER: undefined }],
+    ["the scanner has no name", { FILE_SCANNER_ID: undefined }],
+    ["the setting is mistyped", { FILE_SCANNING: "requierd", FILE_SCANNER: undefined }],
+  ])("when %s", async (_name, missing) => {
+    expect((await upload(scanning(missing))).status).toBe(503);
+    expect(await env.BUCKET.list().then((l) => l.objects.length)).toBe(0);
+  });
+});
+
+it("stops after three failed checks until the scanner changes", async () => {
+  scan.mockImplementation(answer(clean, 500));
+  const reasons = [];
+  for (let i = 0; i < 4; i++) reasons.push(((await (await upload()).json()) as { details?: { reason: string } }).details?.reason);
+  expect(reasons).toEqual([undefined, undefined, "scan_attempts_used", "scan_attempts_used"]);
+  expect(scan).toHaveBeenCalledTimes(3);
+  scan.mockImplementation(answer({ ...clean, verifier: "synthetic-scanner-2" }));
+  expect((await upload(scanning({ FILE_SCANNER_ID: "synthetic-scanner-2" }))).status).toBe(201);
+});
+
+it("finishes an upload whose copy failed after a clean answer, without scanning again", async () => {
+  const real = env.BUCKET;
+  const BUCKET = new Proxy(real, { get: (target, key) => key === "put"
+    ? (name: string, ...rest: unknown[]) => name.startsWith("users/") ? Promise.reject(new Error("synthetic storage failure")) : (target.put as Function).call(target, name, ...rest)
+    : typeof target[key as keyof R2Bucket] === "function" ? (target[key as keyof R2Bucket] as Function).bind(target) : undefined });
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  expect((await upload(scanning({ BUCKET }))).status).toBe(500);
+  logged.mockRestore();
+  expect(await listed()).toEqual([]);
+  expect((await upload()).status).toBe(201);
+  expect(scan).toHaveBeenCalledOnce();
+});
+
+it("does not reuse one project's or one type's answer for another", async () => {
+  expect((await upload()).status).toBe(201);
+  const other = ((await (await requestAs(user, "/api/projects", json("POST", { title: "B", category: "stage-design", chatType: "concept" }))).json()) as { id: string }).id;
+  expect((await call(`/api/projects/${other}/files`, "POST", PDF)).status).toBe(201);
+  expect(scan).toHaveBeenCalledTimes(2);
+  scan.mockImplementation(answer({ ...clean, detectedMediaType: "application/octet-stream" }));
+  const third = ((await (await requestAs(user, "/api/projects", json("POST", { title: "C", category: "stage-design", chatType: "concept" }))).json()) as { id: string }).id;
+  expect((await call(`/api/projects/${third}/files`, "POST", PDF)).status).toBe(422);
+  expect((await call(`/api/projects/${third}/files`, "POST", PDF, on, "application/octet-stream")).status).toBe(201);
+});
+
+it("covers the Drive import, and closes the routes that have no quarantine", async () => {
+  scan.mockImplementation(answer({ ...clean, clean: false }));
+  await expect(projectFileSink(on, user.id).put({ ownerId: user.id, projectId, bytes: PDF, contentType: TYPE, name: "a.pdf" } as never)).rejects.toMatchObject({ status: 422 });
+  expect((await call("/api/assets", "POST", PDF)).status).toBe(503);
+  expect((await call("/api/worlds/scans/upload?filename=a.ply", "PUT", PDF)).status).toBe(503);
+  expect(await readable()).toBe(0);
+});
+
+it.each([undefined, "", "off"])("changes nothing when the setting is %j", async (value) => {
+  const off = scanning({ FILE_SCANNING: value });
+  expect((await upload(off)).status).toBe(201);
+  expect((await call("/api/assets", "POST", PDF, off)).status).toBe(201);
+  expect(scan).not.toHaveBeenCalled();
+});

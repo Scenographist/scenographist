@@ -40,6 +40,11 @@ export async function stageProjectMedia(env: Pick<Env, "BUCKET">, scope: MediaIn
   return prepared.version;
 }
 
+/** Remove the private copy. Only for a caller that keeps the verified bytes elsewhere. */
+export async function deleteStagedProjectMedia(env: Pick<Env, "BUCKET">, version: MediaVersion) {
+  await env.BUCKET.delete(await stageKey(version));
+}
+
 /** These bytes are still private. The release caller must check current policy and authority. */
 export async function readStagedProjectMedia(env: Pick<Env, "BUCKET">, version: MediaVersion, maxBytes: number) {
   const object = await env.BUCKET.get(await stageKey(version));

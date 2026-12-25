@@ -88,6 +88,12 @@ export interface Env {
    */
   EXECUTION_POLICY?: string;
 
+  /** Hold uploads until a scanner passes them (#363). Unset or "off" means no scan. See services/file-scan.ts. */
+  FILE_SCANNING?: string;
+  /** The private scanner Worker, and the exact name it must answer with. None is approved yet. */
+  FILE_SCANNER?: Fetcher;
+  FILE_SCANNER_ID?: string;
+
   /** Kill switch (#127): "off" stops request telemetry writes without a deploy. */
   TELEMETRY?: string;
 
