@@ -107,6 +107,54 @@ test('assertNoSecrets fails closed with the kind and JSON path, never the secret
   assert.doesNotThrow(() => assertNoSecrets({ a: MARK('github-token'), password: MARK('sensitive-field') }));
 });
 
+test('cookie headers and signed URLs lose the credential and nothing outside it', () => {
+  const [a, b] = [filler('c1', 20), filler('c2', 20)];
+  const slackApp = ['xa', 'pp-1-', filler('xapp', 30)].join('');
+  for (const [text, want] of [
+    [`Cookie: session=${a}; id="${b}"\nnext line`, 'Cookie: [REDACTED:cookie-header]\nnext line'],
+    [`set-cookie: sid=${a}; Path=/; HttpOnly`, 'set-cookie: [REDACTED:cookie-header]'],
+    [`{"cookie": "sid=${a}", "x": "a=b"}`, '{"cookie": "[REDACTED:cookie-header]", "x": "a=b"}'],
+    [`Cookie: [REDACTED:x] session=${a}`, 'Cookie: [REDACTED:cookie-header]'],
+    [`https://h.test/z?sp=r&sig=${a}%3D&se=1 ok`, 'https://h.test/z?sp=r&sig=[REDACTED:url-signature]&se=1 ok'],
+    [`https://h.test/z?X-Amz-Signature=${a}`, 'https://h.test/z?X-Amz-Signature=[REDACTED:url-signature]'],
+    [`https://h.test/z?a=1\\u0026sig=${a}`, 'https://h.test/z?a=1\\u0026sig=[REDACTED:url-signature]'],
+    [`next=https%3A%2F%2Fh.test%3Fsig%3D${a} ok`, 'next=https%3A%2F%2Fh.test%3Fsig%3D[REDACTED:url-signature] ok'],
+    [`https://h.test/z?signature=${a}&X-Goog-Signature=${b}`, 'https://h.test/z?signature=[REDACTED:url-signature]&X-Goog-Signature=[REDACTED:url-signature]'],
+    [`HTTP_COOKIE=sid=${a}; t=${b}`, 'HTTP_COOKIE=[REDACTED:cookie-header]'],
+    [`Cookie: "sid=it's${a}" kept`, 'Cookie: "[REDACTED:cookie-header]" kept'],
+    [`{\\"cookie\\": \\"sid=${a}\\", \\"x\\": 1}`, '{\\"cookie\\": \\"[REDACTED:cookie-header]\\", \\"x\\": 1}'],
+    [`{"cookie":"theme=\\"dark\\"; sid=${a}","x":1}`, '{"cookie":"[REDACTED:cookie-header]","x":1}'],
+    [`-H 'Cookie: sid=${a}'`, '-H \'Cookie: [REDACTED:cookie-header]'],
+    [`{'cookie': 'sid=${a}', 'x': 1}`, "{'cookie': '[REDACTED:cookie-header]', 'x': 1}"],
+    [`{\\'cookie\\': \\'sid=${a}\\', \\'x\\': 1}`, "{\\'cookie\\': \\'[REDACTED:cookie-header]\\', \\'x\\': 1}"],
+    [`Cookie: user@example.test sid=${a}`, 'Cookie: [REDACTED:cookie-header]'],
+    ['https://h.test/z?sig=a@b.co%3D&x=1', 'https://h.test/z?sig=[REDACTED:url-signature]&x=1'],
+    [`q=a%26sig=${a} ok`, 'q=a%26sig=[REDACTED:url-signature] ok'],
+    ['xsig=1234567890', 'xsig=1234567890'],
+    [`Cookie: plain; sid=${a}`, 'Cookie: [REDACTED:cookie-header]'],
+    // Longer than any cap: nothing of it stays, and nothing is left to find.
+    [`Cookie: ${'k=v; '.repeat(3000)}\nok`, 'Cookie: [REDACTED:cookie-header]\nok'],
+    [`Cookie: sid=${'q'.repeat(9000)}`, 'Cookie: [REDACTED:cookie-header]'],
+    [`https://h.test/z?sig=${'q'.repeat(9000)}&a=1`, 'https://h.test/z?sig=[REDACTED:url-signature]&a=1'],
+    [`password=${'q'.repeat(9000)} ok`, 'password=[REDACTED:assignment] ok'],
+    [`Authorization: Basic ${'q'.repeat(9000)}`, 'Authorization: Basic [REDACTED:authorization-header]'],
+    [`Bearer 1${'q'.repeat(9000)}`, 'Bearer [REDACTED:bearer-token]'],
+    [['cf', 'at_', a, b].join(''), '[REDACTED:cloudflare-token]'],
+    [['cf', 'k_', a, b].join(''), '[REDACTED:cloudflare-token]'],
+    [slackApp, '[REDACTED:slack-token]'],
+    // Not credentials.
+    ['cookie: consent banner', 'cookie: consent banner'],
+    ['cookie: banner is hidden when consent=true', 'cookie: banner is hidden when consent=true'],
+    ['Cookie:\nPATH=/usr/bin', 'Cookie:\nPATH=/usr/bin'],
+    ['cfat_configuration_settings_default_value', 'cfat_configuration_settings_default_value'],
+    ['a signature = b, design=1', 'a signature = b, design=1'],
+  ]) {
+    const { text: out } = redactString(text);
+    assert.equal(out, want);
+    assert.deepEqual(redactString(out), { text: out, redactions: {} }, 'a second pass finds nothing');
+  }
+});
+
 test('every pattern has a positive case in the fixture or here, and each kind is named once', () => {
   const kinds = PATTERNS.map((p) => p.kind);
   assert.equal(new Set(kinds).size, kinds.length);
@@ -115,6 +163,11 @@ test('every pattern has a positive case in the fixture or here, and each kind is
     'slack-token': ['xo', 'xb-', filler('sl', 24)].join(''),
     'stripe-key': ['sk', '_live_', filler('st', 24)].join(''),
     'google-api-key': ['AI', 'za', filler('g', 35)].join(''),
+    'webhook-secret': ['wh', 'sec_', filler('wh', 32)].join(''),
+    'gitlab-token': ['gl', 'pat-', filler('gl', 20)].join(''),
+    'cloudflare-token': ['cf', 'ut_', filler('cf', 40)].join(''),
+    'cookie-header': `Cookie: session=${filler('ck', 24)}; theme=dark`,
+    'url-signature': `https://x.blob.core.windows.net/a.zip?se=2026&sig=${filler('sig', 40)}&sp=r`,
     'npm-token': ['np', 'm_', filler('n', 36)].join(''),
     'bearer-token': `Bearer ${SECRETS.BEARER}`,
     assignment: `DB_PASSWORD=${filler('db', 12)}`,
@@ -183,6 +236,12 @@ test('worst-case strings at the 256 KiB string limit are scanned in linear time'
     'eyJ' + 'a'.repeat(n - 10) + '.',
     'https://' + 'u:'.repeat((n - 8) / 2),
     'x'.repeat(n),
+    'cookie:'.repeat(Math.floor(n / 7)),
+    `cookie:${' a'.repeat((n - 8) / 2)}`,
+    'cookie: [REDACTED:'.repeat(Math.floor(n / 18)),
+    'cookie:a;'.repeat(Math.floor(n / 9)),
+    '?sig='.repeat(Math.floor(n / 5)),
+    '&signature=aaaaaaa'.repeat(Math.floor(n / 18)),
   ];
   for (const s of inputs) {
     const started = performance.now();
