@@ -112,6 +112,19 @@ describe('the #496 mutations fail the measurement they break', () => {
     assert.deepEqual(failing(receiptFor(root, MUSEUM)), ['route.route-0.distance', 'route.route-0.distance-schedule']);
   });
 
+  test('an authored speed gives a travel time of distance over speed, in the layout and in the schedule', () => {
+    const run = (layoutTravel, scheduleTravel) => {
+      const root = copy(), source = join(root, 'source', 'museum.json'), csv = join(root, MUSEUM, 'visitor-routes.csv');
+      editJson(source, (s) => { s.plan.routes[0].assumedSpeedMps = 1.5; });
+      editJson(join(root, 'route-report.json'), (r) => r.routes.filter((e) => e.fixture === MUSEUM).forEach((e) => (e.sourceSha256 = sha256(readFileSync(source)))));
+      editLayout(root, MUSEUM, (l) => Object.assign(l.routes[0], { assumedSpeedMps: 1.5, assumedTravelSeconds: layoutTravel }));
+      writeFileSync(csv, readFileSync(csv, 'utf8').replace('"1","2","",""', `"1","2","1.5","${scheduleTravel}"`));
+      return failing(receiptFor(root, MUSEUM));
+    };
+    assert.deepEqual(run(12, 12), []);
+    for (const [layout, schedule] of [[12, 27], [27, 12], [null, 12], [12, '']]) assert.deepEqual(run(layout, schedule), ['route.route-0.assumed-travel']);
+  });
+
   test('a wrong clearance or target, or an extra row, in the schedule only', () => {
     const edit = (from, to) => {
       const root = copy();
@@ -123,7 +136,10 @@ describe('the #496 mutations fail the measurement they break', () => {
     };
     assert.deepEqual(edit('"18","0.5","1","2"', '"18","9","1","2"'), ['route.route-0.clearance-schedule']);
     assert.deepEqual(edit('"18","0.5","1","2"', '"18","0.5","1","1"'), ['route.route-0.target-width-schedule']);
-    assert.deepEqual(edit('"route-0"', '"route-0","copy","18","0.5","9","2","",""\r\n"route-0"'), ['route.route-0.corridor-width-schedule', 'routes.count-schedule']);
+    assert.deepEqual(edit('Authored route 0', 'Main exit'), ['route.route-0.name']);
+    assert.deepEqual(edit('"1","2","",""', '"1","2","1.4",""'), ['route.route-0.assumed-speed']);
+    assert.deepEqual(edit('"1","2","",""', '"1","2","","12.9"'), ['route.route-0.assumed-travel']);
+    assert.deepEqual(edit('"route-0"', '"route-0","copy","18","0.5","9","2","",""\r\n"route-0"'), ['route.route-0.corridor-width-schedule', 'route.route-0.name', 'routes.count-schedule']);
     const root = copy();
     editJson(join(root, MUSEUM, 'geometry-analysis.json'), (a) => a.journeys.routes.push({ ...a.journeys.routes[0], id: 'route-9' }));
     assert.deepEqual(failing(receiptFor(root, MUSEUM)), ['routes.count-analysis']);
