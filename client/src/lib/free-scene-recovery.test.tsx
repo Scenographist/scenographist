@@ -31,7 +31,7 @@ it('switches recovery scope immediately and rejects an old acknowledgement witho
  auth.user={id:'a'};const {result,rerender}=renderHook(()=>useFreeSceneRecovery());
  const old=result.current;expect(old.pendingCreation).toEqual(a);
  auth.user={id:'b'};rerender();expect(result.current.pendingCreation).toEqual(b);expect(old.isCreationOwner()).toBe(false);
- act(()=>old.setPendingCreation(null));expect(result.current.pendingCreation).toEqual(b);
+ act(()=>old.clearCreation(a.requestId));expect(result.current.pendingCreation).toEqual(b);
  expect(result.current.isCreationOwner()).toBe(true);
  auth.user=undefined;rerender();expect(result.current.pendingCreation).toBeNull();
 });

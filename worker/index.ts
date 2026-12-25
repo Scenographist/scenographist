@@ -31,6 +31,7 @@ import fleetRoutes from "./routes/fleet";
 import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
+import { sweepRevocations } from "./services/withdrawals";
 import projectRoutes from "./routes/projects";
 import projectEstimateRoutes from "./routes/project-estimates";
 import messageRoutes from "./routes/messages";
@@ -203,6 +204,7 @@ const app = createApp(undefined, jobServices);
 
 export { SceneGraph } from "./durable/SceneGraph";
 export { GenerationJob } from "./durable/GenerationJob";
+export { WithdrawalLog } from "./durable/WithdrawalLog";
 
 export default {
   fetch: app.fetch,
@@ -210,6 +212,7 @@ export default {
     ctx.waitUntil(pruneTelemetry(env,controller.scheduledTime).catch(()=>{console.warn("Telemetry retention failed");}));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
     ctx.waitUntil(recoverExports(env).catch(()=>{console.warn("Export recovery sweep failed");}));
+    ctx.waitUntil(sweepRevocations(env,controller.scheduledTime).catch(()=>{console.warn("Withdrawal sweep failed");}));
   },
   /** Queue consumer: 3D generation, and one file per message for exports (#20). */
   queue: (batch: MessageBatch<QueueBody>, env: Env) => handleQueueBatch(batch, env),

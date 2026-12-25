@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { resizeOps } from "./resize-ops";
 import { combinedBox, paletteOf, type Scene, type SceneObject, type SceneOp, type SceneLog } from "@shared/scene";
 import { CadRecipeEditor } from "./cad-recipe-editor";
 import { FabricationFitCheck } from "./fabrication-fit-check";
@@ -518,20 +519,7 @@ export function BlockoutFields({
       </span>
     </label>
   );
-  const resize = (axis: "width" | "depth" | "height") => (v: number): SceneOp[] => {
-    const size = { ...object.size, [axis]: v };
-    // Height grows upward from the current elevation.
-    return axis === "height"
-      ? [
-          { type: "resize", id: object.id, size },
-          {
-            type: "move",
-            id: object.id,
-            position: { ...object.position, y: elevation + v / 2 },
-          },
-        ]
-      : [{ type: "resize", id: object.id, size }];
-  };
+  const resize = (axis: "width" | "depth" | "height") => (v: number) => resizeOps(object, axis, v);
   return (
     <fieldset className="space-y-2 border-t pt-3" aria-label="Blockout">
       <legend className="text-xs">Blockout · {object.kind}</legend>
