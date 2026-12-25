@@ -32,6 +32,7 @@ gate table, the job names and the existing tests are unchanged.
 | #606 SCENO-INT-26 | Client and Worker source coverage: functions and statement lines executed by the client or Worker Vitest suite, or a page in Chromium, over every source file at the commit; execution only, no coverage provider | `scripts/intelligence/source-coverage.ts` | closed check in the module | [source-coverage.md](source-coverage.md) |
 | #620 SCENO-INT-40 | Cross-format geometry conformance: one scene through the GLB, USD, DXF, IFC and MVR exporters, read back and compared | `scripts/intelligence/format-conformance.ts` | `schemas/intelligence/domain-receipt.v1.schema.json` | [format-conformance.md](format-conformance.md) |
 | #614 SCENO-INT-34 | Whether one approved real model may run in one local runtime, and a rule-graded measurement of its tool calls, output, calculation, grounding, abstention, security, speed and memory; no model is approved | `scripts/intelligence/model-admission.mjs`, `scripts/intelligence/runtime-qualification.mjs` | closed check in the module | [model-admission.md](model-admission.md) |
+| #614 real-runtime check | The steps to check the launcher with a real runtime, and a command that lists what the machine still lacks; nobody has run them with a real one | `scripts/intelligence/runtime-preflight.mjs`, `scripts/intelligence/runtime-launch.mjs` | closed check in the module | [runtime-verification.md](runtime-verification.md) |
 
 Shared modules, used by later issues:
 
