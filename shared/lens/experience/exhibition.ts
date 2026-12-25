@@ -151,7 +151,8 @@ export function analyzeExhibition(
             sharedBoundaryM += distance(hit.points[0], hit.points[1]);
         }
       const relationship: ZoneRelationship =
-        areaM2 > PLAN_EPSILON_M * PLAN_EPSILON_M
+        // Along a shared edge, coordinate rounding leaves a sliver up to the tolerance wide.
+        areaM2 > PLAN_EPSILON_M * (PLAN_EPSILON_M + sharedBoundaryM)
           ? "overlap"
           : sharedBoundaryM > PLAN_EPSILON_M
             ? "edge-touch"

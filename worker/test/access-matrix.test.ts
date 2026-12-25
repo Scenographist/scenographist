@@ -28,8 +28,8 @@ type Access =
   | "public"
   /** No session; the handler checks its own credential (signature, code, node key). */
   | "own-credential"
-  /** Review-link token, MCP bearer token or signed file URL; never the session cookie. */
-  | "link-token" | "bearer" | "signed-url"
+  /** Review-link token, MCP bearer token, signed file URL or fleet node credential; never the session cookie. */
+  | "link-token" | "bearer" | "signed-url" | "node-key"
   /** A super admin's session. */
   | "admin"
   /** Any session; answers from the caller's own records and names no stored record in its path. */
@@ -74,6 +74,10 @@ const ACCESS: Record<string, Access> = {
   "POST /api/fleet/v1/claim": "own-credential",
   "POST /api/fleet/v1/renew": "own-credential",
   "POST /api/fleet/v1/complete": "own-credential",
+  "GET /api/fleet/v1/attempts/:jobId/:attemptId": "node-key",
+  "GET /api/fleet/v1/attempts/:jobId/:attemptId/inputs/:name": "node-key",
+  "PUT /api/fleet/v1/attempts/:jobId/:attemptId/outputs/:name": "node-key",
+  "POST /api/fleet/v1/attempts/:jobId/:attemptId/result": "node-key",
 
   "GET /api/review/:token": "link-token",
   "POST /api/review/:token/unlock": "link-token",
@@ -97,6 +101,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/admin/grants": "admin",
   "POST /api/admin/grants": "admin",
   "POST /api/admin/grants/:userId/revoke": "admin",
+  "POST /api/admin/users/:userId/end-access": "admin",
   "GET /api/admin/fleet": "admin",
 
   "POST /api/logout": "session",
@@ -283,7 +288,7 @@ const placeholder = (path: string) => path.replace(/:[A-Za-z]+/g, "placeholder")
 
 /**
  * The matrix sends more requests per user than the limiters allow in a minute.
- * The limiter fails open without its binding (middleware/rateLimit.ts), and it
+ * Outside production the limiter runs without its binding (middleware/rateLimit.ts). It
  * is tested elsewhere, so these requests run without one.
  */
 const unlimited = Object.create(env, {
@@ -667,7 +672,7 @@ describe("no session", () => {
   });
 
   it("does not accept the owner's session where a token is required", async () => {
-    for (const route of routesOf("link-token", "bearer", "signed-url")) {
+    for (const route of routesOf("link-token", "bearer", "signed-url", "node-key")) {
       const { method, path } = split(route);
       const res = await send(placeholder(path), body(method), alice);
       expect([400, 401, 403, 404, 405], `${route}: ${res.status}`).toContain(res.status);

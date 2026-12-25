@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { admitRepair, buildGeneration, canonical } from './memory.mjs';
-import { compareGenerations, discoverGaps, progress, routeResearch, validateCurriculum } from './curriculum.mjs';
+import { compareGenerations, discoverGaps, progress, routeResearch, suspended, validateCurriculum } from './curriculum.mjs';
 
 const load = (path) => JSON.parse(readFileSync(new URL(`./fixtures/${path}`, import.meta.url), 'utf8'));
 const curriculum = load('curriculum/curriculum.json');
@@ -132,10 +132,44 @@ test('progress: one level at a time, prerequisites judged on the held state', ()
 test('progress: a held level that regresses is demoted; a newly mastered level is gained', () => {
   const g3 = gaps('g3');
   assert.equal(row(g3, 'routes', 1).status, 'gap');
-  assert.equal(row(g3, 'openings', 2).status, 'mastered', 'task-door-03 is contaminated for g3 and does not count');
-  const r = progress({ 'audio-timing': 0, openings: 1, routes: 1 }, g3, curriculum);
+  // task-door-03 is contaminated for g3 and does not count. Three of four is over the threshold, but its lower bound is 0.30.
+  const second = row(g3, 'openings', 2);
+  assert.deepEqual([second.passed, second.tasks, second.lowerBound, second.status], [3, 4, 0.300636, 'unconfirmed']);
+  assert.equal(progress({ openings: 1 }, g3, curriculum).state.openings, 1, 'a level is not gained on luck');
+  assert.equal(progress({ openings: 2 }, g3, curriculum).state.openings, 2, 'and not lost for being unconfirmed');
+  const relaxed = { ...curriculum, mastery: { ...curriculum.mastery, minLowerBound: 0.3 } };
+  const r = progress({ 'audio-timing': 0, openings: 1, routes: 1 }, gaps('g3', { curriculum: relaxed }), relaxed);
   assert.deepEqual(r.state, { 'audio-timing': 0, openings: 2, routes: 0 });
   assert.deepEqual(r.changes.map((c) => [c.capability, c.reason]), [['openings', 'mastered'], ['routes', 'regressed']]);
+});
+
+test('routing: `needed` is the least that could settle a level', () => {
+  const one = (tasks, passed, mastery) => {
+    const c = { ...curriculum, mastery };
+    const status = tasks < mastery.minTasks ? 'unmeasured' : 'unconfirmed';
+    return routeResearch({ rows: [{ capability: 'openings', level: 1, tasks, passed, passRate: passed / tasks, status, failing: [], blockedBy: [] }] }, c)[0];
+  };
+  const bars = { threshold: 0.75, minTasks: 3, minLowerBound: 0.4 };
+  assert.deepEqual([one(4, 3, bars).kind, one(4, 3, bars).needed], ['fresh-tasks', 2], '5 of 6 has a lower bound of 0.44; 4 of 5 has 0.38');
+  assert.equal(one(1, 0, bars).needed, 5, 'a failure already seen counts: 4 of 5 is still under the bound');
+  assert.equal(one(1, 1, { ...bars, minLowerBound: 0.1 }).needed, 2, 'never fewer than minTasks in all');
+  assert.equal(one(1, 0, { threshold: 1, minTasks: 3, minLowerBound: 0.4 }).needed, null, 'one failure is final when every task must pass');
+});
+
+test('progress: losing a prerequisite suspends what depends on it, all the way down, and regaining it restores it', () => {
+  const cap = (id, requires = []) => ({ id, levels: 2, requires: requires.map((capability) => ({ capability, level: 1 })) });
+  const c = { ...curriculum, capabilities: [cap('a'), cap('b', ['a']), cap('c', ['b']), cap('d')] };
+  assert.deepEqual(validateCurriculum(c), []);
+  const report = (statuses) => ({ rows: c.capabilities.flatMap(({ id }) => [1, 2].map((level) => ({ capability: id, level, status: statuses[`${id}${level}`] ?? 'unmeasured', blockedBy: [] }))) });
+  const held = { a: 1, b: 1, c: 1, d: 1 };
+  const lost = progress(held, report({ a1: 'gap', b1: 'mastered', c1: 'mastered' }), c);
+  assert.deepEqual(lost.state, { a: 0, b: 1, c: 1, d: 1 }, 'the levels of b and c are kept');
+  assert.deepEqual(lost.suspended, [{ capability: 'b', held: 1, needs: ['a@1'] }, { capability: 'c', held: 1, needs: ['b@1'] }]);
+  const waiting = progress(lost.state, report({ b2: 'mastered', c2: 'mastered', d2: 'mastered' }), c);
+  assert.deepEqual(waiting.state, { a: 0, b: 1, c: 1, d: 2 }, 'nothing suspended moves up, and unrelated work does');
+  const regained = progress(lost.state, report({ a1: 'mastered' }), c);
+  assert.deepEqual([regained.state.a, regained.suspended], [1, []]);
+  assert.deepEqual(suspended({}, c), [], 'a level that was never held is not suspended');
 });
 
 test('progress: never skips a level even when a higher one is mastered', () => {

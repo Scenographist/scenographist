@@ -64,3 +64,44 @@ export type FleetRegistrySnapshot = z.infer<typeof fleetRegistrySnapshotSchema>;
 
 export const fleetLeaseKey = z.object({ jobId: fleetId, attemptId: fleetId }).strict();
 export const fleetFixtureCompletion = fleetLeaseKey.extend({ resultSha256: fleetDigest }).strict();
+
+const contractName = z.string().regex(/^[a-z][a-z0-9-]{0,40}$/);
+const positive = z.number().int().positive();
+export const FLEET_MAX_ARTIFACT_BYTES = 32 * 1024 * 1024;
+/**
+ * What one job may read, run and write. Stored by its digest, which the lease
+ * names, so a node can check that it received the assignment it was leased.
+ * A scene package is the only input kind: datasets and model weights need a
+ * rights record at lease and at read (#454), and no store for those exists.
+ */
+export const fleetAssignmentSchema = z.object({
+  schema: z.literal("scenographist.fleet-assignment/v1"),
+  recipe: z.object({ id: z.string().regex(/^[a-z][a-z0-9.-]{0,60}$/), version: z.string().regex(/^[0-9]{1,6}$/) }).strict(),
+  params: z.record(z.string(), z.unknown()),
+  inputs: z.array(z.object({
+    name: contractName, kind: z.literal("scene-package"), bytes: positive.max(FLEET_MAX_ARTIFACT_BYTES), sha256: fleetDigest,
+  }).strict()).min(1).max(8),
+  outputs: z.array(z.object({
+    name: contractName, maxBytes: positive.max(FLEET_MAX_ARTIFACT_BYTES), mediaType: z.enum(["image/png", "application/json"]),
+  }).strict()).min(1).max(8),
+  limits: z.object({ wallClockMs: positive, scratchBytes: positive, inputBytes: positive }).strict(),
+}).strict().superRefine((value, context) => {
+  for (const key of ["inputs", "outputs"] as const)
+    if (new Set(value[key].map(item => item.name)).size !== value[key].length)
+      context.addIssue({ code: "custom", message: `Two ${key} share a name` });
+});
+export type FleetAssignment = z.infer<typeof fleetAssignmentSchema>;
+
+export const fleetResultSchema = z.object({
+  status: z.enum(["succeeded", "failed", "cancelled"]),
+  outputs: z.array(z.object({ name: contractName, bytes: positive, sha256: fleetDigest }).strict()).max(8),
+}).strict();
+export type FleetResult = z.infer<typeof fleetResultSchema>;
+
+export async function sha256Hex(data: Uint8Array | string): Promise<string> {
+  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : Uint8Array.from(data);
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("");
+}
+/** One recipe version in one installed runtime. The node and the control plane compute the same value. */
+export const fleetRecipeDigest = (recipe: { id: string; version: string }, runtimeSha256: string) =>
+  sha256Hex(JSON.stringify([recipe.id, recipe.version, runtimeSha256]));

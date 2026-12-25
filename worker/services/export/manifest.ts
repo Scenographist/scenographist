@@ -14,6 +14,7 @@ import { drawnObjects } from "./geometry";
 import { ifcWarnings } from "./ifc-geometry";
 import { inspectSiteOpenings } from "./ifc-site";
 import { mvrWarnings } from "../../../shared/export/mvr";
+import { timedOmissions } from "../../../shared/export/timed-omissions";
 import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schema";
 import { packOptions } from "./options";
 import { envelopeWarning } from "../../../shared/lens/stage/envelope";
@@ -126,6 +127,7 @@ export function planPackage(
     warnings.push(
       `${boxed.length} generated ${boxed.length === 1 ? "object is" : "objects are"} written as nominal bounding boxes marked visual only; no generated mesh is written`,
     );
+  warnings.push(...timedOmissions(scene));
   if (!drawnObjects(scene).length) warnings.push("The scene has no visible objects");
   return {
     kind,
