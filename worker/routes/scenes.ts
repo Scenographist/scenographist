@@ -21,7 +21,7 @@ import { sceneRequest, writeScene } from "../services/scene";
 import { ApiError } from "../lib/errors";
 import { createTake, readScene } from "../services/takes";
 import { sceneCreationSchema } from "../../shared/scene-creation";
-import { createFreeScene } from "../services/scene-creation";
+import { createFreeScene, creationOutcome } from "../services/scene-creation";
 import { NATIVE_COMPOSITION_KEY, nativeCompositionSchema, nativeRegenerationDiff } from "../../shared/native/composition";
 
 const nativePreviewSchema = z.object({
@@ -90,6 +90,11 @@ const scenes = new Hono<AppEnv>();
 scenes.post("/api/scenes/create", async c => {
   const input = await parseBody(await c.req.json().catch(() => null), sceneCreationSchema);
   return c.json(await createFreeScene(c.env, c.get("userId"), input), 201);
+});
+// #543: a page that lost the reply asks whether its request committed.
+scenes.get("/api/scene-creations/:id", async c => {
+  c.header("Cache-Control", "private, no-store");
+  return c.json(await creationOutcome(c.env, c.get("userId"), c.req.param("id")));
 });
 scenes.get("/api/projects/:id/scenes", async (c) => {
   await ownedProject(c.env.DB, c.req.param("id"), c.get("userId"));
