@@ -36,19 +36,49 @@ The first failed step skips to teardown. Teardown and reconciliation run after a
 
 ## Rehearse it
 
-No approval, account or money is needed. Run both, on Linux with Node 22:
+No approval, account or money is needed. One command does the whole day, on Linux with Node 22:
 
 ```bash
-node --import tsx native/cloud/testing/rehearsal.ts first
+node --import tsx native/cloud/commissioning.ts rehearse first
 ```
+
+Then the same with the second made-up provider:
 
 ```bash
-node --import tsx native/cloud/testing/rehearsal.ts second
+node --import tsx native/cloud/commissioning.ts rehearse second
 ```
 
-Expected, in about 10 seconds each: exit code 0, `"outcome": "rehearsed"`, `"leftovers": []`, and six entries under `notMeasured`. Those six are what only a real node can show: the live posture, the GPU and driver, both renders on the GPU, memory and timings, and the bill.
+Expected, in about 10 seconds each: exit code 0 and `"outcome": "rehearsed"`, with three parts:
 
-The provider, prices and boot readings are made up. The Worker, agent, renderer, receipts and accounting are the real code in local emulation, on a CPU. **A rehearsal closes no commissioning requirement.** `native/cloud/commission.test.ts` runs it in CI with one thing broken at a time.
+| Part | Must show |
+| --- | --- |
+| `run` | Every step passed, no leftovers, and six entries under `notMeasured`: the live posture, the GPU and driver, both renders on the GPU, memory and timings, and the bill |
+| `spending` | `"state": "agrees"`. The bill is worked out from what the provider says existed, and checked against our own record. |
+| `abandonedMachine` | A second machine whose controller died was found by its tag alone and removed |
+
+The provider, prices and boot readings are made up. The Worker, agent, renderer, receipts and accounting are the real code in local emulation, on a CPU. **A rehearsal closes no commissioning requirement.** `commission.test.ts` and `reconcile.test.ts` in `native/cloud/` run it in CI with one thing broken at a time.
+
+## Run and tear down for real
+
+`commissioning.ts run` and `commissioning.ts teardown <tag>` refuse today: they create, change and delete nothing, list the decisions still missing, and end with exit code 3. They start to work when an adapter for the approved provider is added.
+
+**If a machine is running and the command cannot remove it, delete it in the provider console at once:** machines, disks, addresses and snapshots with the run's tag.
+
+## Check the bill
+
+This works today and calls nobody. It takes our record of the rental and the provider's bill, both as private files, in the shapes of `RentalRecord` and `BillLine` in `native/cloud/reconcile.ts`.
+
+```bash
+node --import tsx native/cloud/commissioning.ts bill our-record.json their-bill.json
+```
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | The final bill agrees: every line is for something we made, within the time it existed, at most at the approved rates and total |
+| 1 | It differs. The findings say where: an unknown resource, a line sent twice, time after the teardown, too high a charge, another currency, or a kind of charge nobody approved |
+| 3 | It waits for the final bill or for a missing line |
+
+A bill lower than our bound agrees. Do not raise the total to make a bill agree.
 
 ## What a real run still needs
 
