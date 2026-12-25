@@ -111,6 +111,64 @@ describe("offline spatial intent", () => {
   });
 });
 
+describe("moves in a named direction (#554)", () => {
+  const box = (id: string, x: number, z: number, turn = 0) => ({ ...primitive("box", id, {
+    position: { x, y: 1, z }, size: { width: 1, height: 1, depth: 2 }, rotation: { x: 0, y: turn, z: 0 } }), provenance: "exact" as const });
+  const scene = (turn = 0): Scene => ({
+    id: "fixture", projectId: "fixture", title: "Venue", discipline: "stage", bounds: { width: 24, height: 12, depth: 18 },
+    revision: 2, settings: {}, objects: [box("bench", 0, 0), box("plinth", 4, 1, turn)],
+  });
+  type Offset = Extract<WorkspaceAction, { kind: "offset" }>;
+  const move = (over: Partial<Offset>): Offset =>
+    ({ kind: "offset", target: "bench", anchor: null, direction: "upstage", observer: null, measure: null, quantity: quantity("1 m"), ...over });
+  const lands = (action: Offset, turn = 0) => {
+    const plan = workspacePlan(scene(turn), action);
+    return plan.state === "ready" && plan.op.type === "move" ? [plan.op.position.x, plan.op.position.y, plan.op.position.z].map(v => Math.round(v * 1e6) / 1e6) : plan;
+  };
+
+  it.each<[string, Partial<Offset>, number[], number?]>([
+    ["upstage is away from the audience", { direction: "upstage" }, [0, 1, -1]],
+    ["downstage is toward the audience", { direction: "downstage" }, [0, 1, 1]],
+    ["up", { direction: "above" }, [0, 2, 0]],
+    ["the audience's left", { direction: "left", observer: "audience" }, [-1, 1, 0]],
+    ["the performer's left", { direction: "left", observer: "performer" }, [1, 1, 0]],
+    ["in front of the plinth, on its own side", { direction: "front", observer: "object", anchor: "plinth", measure: "centres" }, [0, 1, 2]],
+    ["in front of the plinth once it is turned a quarter", { direction: "front", observer: "object", anchor: "plinth", measure: "centres", quantity: quantity("3 m") }, [7, 1, 0], 90],
+    ["a clear gap counts from the faces", { direction: "left", observer: "audience", anchor: "plinth", measure: "clear-gap" }, [2, 1, 0]],
+    ["Arabic digits", { direction: "downstage", quantity: quantity("١٫٥ م", "ar") }, [0, 1, 1.5]],
+  ])("%s", (_, over, expected, turn) => expect(lands(move(over), turn)).toEqual(expected));
+
+  it("shows both numbers as distances in the chosen direction", () => {
+    expect(workspacePlan(scene(), move({ direction: "left", observer: "audience", anchor: "plinth", measure: "centres", quantity: quantity("3 m") })))
+      .toMatchObject({ state: "ready", before: 4, after: 3 });
+    // A diagonal move changes two axes and is still one distance.
+    const diagonal = workspacePlan(scene(45), move({ direction: "front", observer: "object", anchor: "plinth", measure: "centres", quantity: quantity("4 m") }));
+    expect(diagonal).toMatchObject({ state: "ready", after: expect.closeTo(4, 6) });
+  });
+
+  it.each<[string, Partial<Offset>, RegExp, number?]>([
+    ["no observer", { direction: "left" }, /whose left/],
+    ["in front, as the audience sees it", { direction: "front", observer: "audience" }, /upstage or downstage/],
+    ["no way of measuring", { anchor: "plinth" }, /centres or the clear gap/],
+    ["a negative distance", { quantity: quantity("-1 m") }, /opposite direction/],
+    ["zero", { quantity: quantity("0 m") }, /greater than zero/],
+    ["itself as the anchor", { anchor: "bench", measure: "centres" }, /different object/],
+    ["a missing anchor", { anchor: "gone", measure: "centres" }, /in this scene to measure from/],
+    ["a clear gap from a turned object", { direction: "front", observer: "object", anchor: "plinth", measure: "clear-gap" }, /between centres/, 30],
+    ["no unit", { quantity: quantity("1") }, /Add a unit/],
+  ])("asks instead of guessing: %s", (_, over, reason, turn) => {
+    const plan = workspacePlan(scene(turn), move(over));
+    expect(plan).toMatchObject({ state: "clarify", reason: expect.stringMatching(reason) });
+  });
+
+  it("is stopped by a lock and by the scene boundary", () => {
+    const locked = scene();
+    locked.objects[0].locked = true;
+    expect(workspacePlan(locked, move({}))).toMatchObject({ state: "blocked", violations: [{ code: "object-locked" }] });
+    expect(workspacePlan(scene(), move({ quantity: quantity("30 m") })).state).toBe("blocked");
+  });
+});
+
 describe("owner-scoped workspace draft", () => {
   let owner: TestUser, scene: Scene;
   beforeEach(async () => {
@@ -158,6 +216,42 @@ describe("owner-scoped workspace draft", () => {
     expect(log[0].workspaceEvidence?.action.quantity).toEqual({ text: "1 m", locale: "en", evidence: "checked-alternative" });
     expect((await send("undo", proposal)).status).toBe(200);
     expect((await getScene(owner, scene.id)).objects).toEqual(scene.objects);
+  });
+
+  it.each([["3 m", 2], ["40 cm", 0.7]])("keeps the base in place when the height becomes %s, as one step that undoes", async (text, centre) => {
+    const proposal = await preview({ kind: "resize", target: "a", axis: "height", mode: "absolute", quantity: quantity(text) });
+    expect((await send("apply", proposal)).status).toBe(200);
+    const now = await getScene(owner, scene.id), a = now.objects.find(o => o.id === "a")!;
+    expect([now.revision, a.size.height, a.size.width]).toEqual([scene.revision + 1, spatialMetres(quantity(text)), 1]);
+    expect(a.position).toEqual({ x: 0, y: expect.closeTo(centre, 9), z: 0 });
+    expect((await send("undo", proposal)).status).toBe(200);
+    expect((await getScene(owner, scene.id)).objects).toEqual(scene.objects);
+  });
+
+  it("undoes an edit whose receipt was saved with a single operation", async () => {
+    const proposal = await preview(position("a", "1 m"));
+    await runInDurableObject(env.SCENE_GRAPH.get(env.SCENE_GRAPH.idFromName(scene.id)), async (_instance, state) => {
+      const records = await state.storage.get<{ inverse: unknown[]; patch: unknown[] }[]>("workspace-edit-previews/v1");
+      await state.storage.put("workspace-edit-previews/v1", records!.map(r => ({ ...r, inverse: r.inverse[0], patch: r.patch[0] })));
+    });
+    expect((await send("apply", proposal)).status).toBe(200);
+    expect((await send("undo", proposal)).status).toBe(200);
+    expect((await getScene(owner, scene.id)).objects).toEqual(scene.objects);
+  });
+
+  it("applies, records and undoes a move in a named direction, and names no alternative when one is blocked", async () => {
+    const action = (text: string): WorkspaceAction =>
+      ({ kind: "offset", target: "a", anchor: "b", direction: "left", observer: "audience", measure: "clear-gap", quantity: quantity(text, "fr") });
+    const proposal = await preview(action("2,5 m"));
+    expect((await send("apply", proposal)).status).toBe(200);
+    expect((await getScene(owner, scene.id)).objects.find(o => o.id === "a")?.position).toEqual({ x: 0.5, y: 1, z: 0 });
+    const log = await (await requestAs(owner, `/api/scenes/${scene.id}/ops?since=${scene.revision}`)).json<SceneLog[]>();
+    expect(log[0].workspaceEvidence?.action).toEqual(action("2,5 m"));
+    expect((await send("undo", proposal)).status).toBe(200);
+    const now = await getScene(owner, scene.id);
+    expect(now.objects).toEqual(scene.objects);
+    const blocked = await send("preview", { action: action("1 m"), baseRevision: now.revision });
+    expect(await blocked.json()).toMatchObject({ state: "blocked", help: null, violations: [{ message: expect.stringContaining("Keep check points apart") }] });
   });
 
   it("records a value as computed only when the server offered it for this revision", async () => {

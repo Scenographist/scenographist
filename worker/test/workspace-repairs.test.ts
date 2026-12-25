@@ -88,6 +88,22 @@ describe("alternatives to a blocked edit", () => {
   it("says so when the current value is already the closest", () => {
     expect(workspaceHelp(scene([box("a", 0, 0, 1)], [wide("a", 1)]), width("80 cm"))).toEqual({ state: "keep-current", current: 1 });
   });
+  it("measures a height from the base, which stays where it is", () => {
+    const height = (text: string, mode: "delta" | "absolute" = "absolute"): WorkspaceAction => ({ kind: "resize", axis: "height", mode, target: "a", quantity: quantity(text) });
+    const on = (floor: number, tall = 1, rules: unknown[] = [], others: Scene["objects"] = []) =>
+      scene([{ ...box("a", 0), position: { x: 0, y: floor + tall / 2, z: 0 }, size: { width: 1, height: tall, depth: 1 } }, ...others], rules);
+    // The venue is 12 m high.
+    expect(workspaceHelp(on(0), height("2 m"))).toBeNull();
+    expect(offered(on(0), height("13 m"))).toEqual([12]);
+    expect(offered(on(3), height("20 m", "delta"))).toEqual([9]);
+    expect(workspaceHelp(on(3, 9), height("10 m"))).toEqual({ state: "keep-current", current: 9 });
+    expect(workspaceHelp(on(-0.5), height("2 m"))).toEqual({ state: "no-room" });
+    // b hangs at 5 m and must stay 3 m from the centre of a, so a may be up to 4 m tall, or 16 m, which does not fit.
+    const under = on(0, 1, [apart("clear", "a", "b", 3)], [{ ...box("b", 0), position: { x: 0, y: 5, z: 0 }, size: { width: 1, height: 0.2, depth: 1 } }]);
+    expect(offered(under, height("4.3 m"))).toEqual([4]);
+    for (let cm = 5; cm <= 1200; cm += 5) if (cm !== 100)
+      expect(workspacePlan(under, height(`${cm} cm`)).state, `${cm} cm`).toBe(cm <= 400 ? "ready" : "blocked");
+  });
   it("does not offer a value another scene check refuses", () => {
     // 7 m is free of b but overlaps c; 1 m overlaps d.
     const crowded = scene([box("a", -9), box("b", 4), box("c", 7.2), box("d", 0.8)], [apart("clear", "a", "b", 3)]);
