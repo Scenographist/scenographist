@@ -28,7 +28,10 @@ node scripts/intelligence/spatial-receipts.mjs test-results/experience-geometry 
 node --test scripts/intelligence/spatial-receipts.test.mjs
 ```
 
-`--source` defaults to `tests/fixtures/experience`. `--report` records the main
+`--source` defaults to `tests/fixtures/experience`. `--expect` lists the
+fixtures that must be present and defaults to the five that have visitor
+routes (`ROUTE_FIXTURES`); add a new one there. Route receipts of an earlier
+run are removed from `--out` first, so none outlives a refusal. `--report` records the main
 run only: the checker's self-test mutants are never written to it.
 
 ## Measurements
@@ -42,14 +45,17 @@ and `visitor-routes.csv`).
 |---|---|---|---|---|
 | `routes.in-order` | count | number of authored routes | routes whose id is at the authored index in all three outputs | 0 |
 | `routes.count` | count | number of authored routes | routes in the layout | 0 |
+| `routes.count-analysis`, `routes.count-schedule` | count | number of authored routes | routes in the analysis, rows in the schedule | 0 |
 | `route.<id>.waypoints-in-place` | count | authored points | layout points and analysis waypoints equal to the authored point at the same index (builder's own comparison) | 0 |
 | `route.<id>.waypoint-count` | count | authored points | the longer of the layout and analysis lists | 0 |
 | `route.<id>.distance` | length, m | polyline length (checker) | layout `lengthM` | 1e-9 |
 | `route.<id>.distance-schedule` | length, m | the same | `Distance (m)` in the schedule | 1e-9 |
 | `route.<id>.clearance` | length, m | smallest plan distance from the centreline to a scene obstacle (checker) | layout `clearanceM` | 1e-9 |
+| `route.<id>.clearance-schedule` | length, m | the same | `Centreline clearance (m)` in the schedule | 1e-9 |
 | `route.<id>.corridor-width` | length, m | twice the clearance (checker) | layout `centredCorridorWidthM` | 1e-9 |
 | `route.<id>.corridor-width-schedule` | length, m | the same | `Centred corridor width (m)` in the schedule | 1e-9 |
 | `route.<id>.target-width` | length, m | authored `targetWidthM` | layout `targetWidthM` | 0 |
+| `route.<id>.target-width-schedule` | length, m | the same | `Target width (m)` in the schedule | 0 |
 | `route.<id>.below-target` | count | 1 when the recomputed width is below the authored target (builder's comparison) | layout `underTarget` | 0 |
 
 1e-9 m is the checker's own tolerance (`TOLERANCE_M`). The builder refuses a
@@ -61,10 +67,11 @@ the TypeScript writer. `receiver` is `null`.
 
 ## Outcomes and refusals
 
-- **Failed:** a measurement fails. The receipt is written and the command
-  exits 1.
-- **Incomplete:** a route has no checker value, or is missing from an output.
-  Its measurements are `unmeasured`. Exit 1.
+- **Failed:** a measurement fails, including a route missing from an output.
+  The receipt is written and the command exits 1.
+- **Incomplete:** a route has no checker value, or a value is absent or `null`
+  (a scene without obstacles has no clearance). Those measurements are
+  `unmeasured`. Exit 1.
 - **Refused:** exit 2, nothing written.
 
 | Code | When |
@@ -72,9 +79,9 @@ the TypeScript writer. `receiver` is `null`.
 | `REPORT_DIGEST_MISMATCH` | The route report read another source or layout than the files on disk |
 | `REPORT_UNBOUND` | A report entry has no `sourceSha256` or `layoutSha256` |
 | `UNEXPECTED_FIXTURE`, `DUPLICATE_FIXTURE` | A reported route that is not authored, or one reported twice |
-| `UNSAFE_PATH` | A fixture, source or route name outside its pattern (no `/`, no `..`) |
-| `MALFORMED_REPORT`, `NON_FINITE` | Not JSON (including `NaN`), another report schema or tolerance, a schedule without the route columns, an unterminated CSV quote, or a non-finite value |
-| `MISSING_INPUT` | A file is absent, the report lists no routes, or it has no route from a built fixture that has visitor routes |
+| `UNSAFE_PATH` | A fixture, source or route name outside its pattern (no `/`, no `..`), or a fixture directory that is a symbolic link |
+| `MALFORMED_REPORT`, `NON_FINITE` | Not JSON (including `NaN`), another report schema or tolerance, a schedule without the route columns, an unterminated CSV quote, outputs not in metres, or a non-finite value |
+| `MISSING_INPUT` | A file is absent, the report lists no routes, or it has no route from an expected fixture or from a built one that has visitor routes |
 
 ## Fixtures
 
@@ -96,8 +103,11 @@ can catch the change:
 
 A route the checker did not report makes the receipt incomplete. If the report
 leaves out every route of a built fixture, the whole run is refused,
-because that fixture would otherwise get no receipt. Every refusal is
-exercised.
+because that fixture would otherwise get no receipt.
+
+**Trust.** The receipt trusts the route report. Someone who edits the outputs
+and the report consistently gets a pass; the workflow makes the report and the
+receipts in one job.
 
 ## Opening schedule
 
@@ -124,12 +134,90 @@ node --test scripts/intelligence/opening-receipts.test.mjs
 The independent fixture covers axis-aligned walls. Existing #494 tests
 separately cover translated and rotated placements.
 
+## Equipment fit
+
+`scripts/intelligence/equipment-receipts.mjs` writes one record per authored
+fixture, check `spatial.equipment-fit`. For each equipment item it checks:
+
+| Measurement | Expected | Tolerance |
+|---|---|---|
+| `in-venue`, `in-zone` | 1 when the item's plan box lies inside the venue or its assigned zone, worked out by `fitsInside` | 0 |
+| `object`, `placed-as-authored` | the authored object, zone and position | 0 |
+| `<schedule>.width`, `.depth`, `.height` | authored size in metres, in the installation, AV and graphics schedules | 0 |
+| `<schedule>.count`, `.in-order` | the authored items of that kind, in order | 0 |
+
+An item that does not fit is not a failure: the receipt passes when the product
+says so. In all five fixtures the screen overhangs its zone, and in
+`authored-exhibition` the arrival graphic also overhangs the venue.
+
+The product walks the item's outline and asks whether every part of it lies in
+the zone. `fitsInside` shares no code with it: a box fits when its centre is
+inside the zone and no part of the zone boundary reaches into the box. Both
+catch a notch or spike that misses every corner. Edges may touch, and an
+overhang up to 1e-9 m counts as touching. Between 0.9e-9 and 1.1e-9 m the
+receipt's answer is `unmeasured`.
+
+The tests hold 20 hand-worked cases, 1,500 seeded placements compared with the
+product, 2,000 placements in turned zones whose overhang is known by
+construction, and 11 altered outputs. They and the review of #923 found faults
+in the earlier rule, which used the `polygon-clipping` library: an item flush
+with its zone edge could be reported outside it, reported inside it when 1 mm
+over, or stop the whole analysis with an error. `polygonWithin` no longer uses
+the library, and neither do stand areas and overlaps: see
+`docs/experience-geometry.md`.
+
+This is plan geometry of synthetic fixtures. It is not a clearance, access,
+loading or safety assessment.
+
+```bash
+node scripts/intelligence/equipment-receipts.mjs test-results/experience-geometry --out test-results/experience-geometry --tested-sha "$(git rev-parse HEAD)"
+node --import tsx --test scripts/intelligence/equipment-receipts.test.ts
+```
+
+## Material schedule and A/V inspector
+
+`scripts/intelligence/schedule-receipts.mjs` writes both. Every text comparison
+is a count of 1 when equal, with zero tolerance.
+
+**`spatial.material-schedule`**, one per fixture, six in all. It checks every
+cell of `material-assignments.csv`, every text cell of the three equipment
+schedules, and the number and order of rows. Expected values come from the
+authored JSON scene. For `authored-material-assembly`, which is authored in
+TypeScript, the four rows are written out by hand: a part takes its own finish,
+then its parent part's, then the root's; an authored child inherits nothing.
+
+**`spatial.av-inspector`**, one per case (`known`, `missing`, `generated`,
+`rolled`, `changed`). For each of the 11 answers it checks the value, label,
+unit, the inputs it is made from, and whether it is `measured`, `assumed` or
+`blocked`. It also checks the state, source and value of the seven inputs, and
+the unresolved questions. The numbers are worked out by hand from the authored
+positions as right triangles, within 1e-9 m or 1e-9 degrees.
+
+The tests alter real output one value or row at a time, and every change must
+stop the receipt from passing. A missing file, fixture or case is refused with
+exit 2, and no earlier receipt is left behind.
+
+These are synthetic fixtures. The receipts say nothing about real equipment, a
+venue, sight lines for an audience, or the finish or fire rating of a material.
+
+```bash
+node --import tsx script/evaluate-av-inspector.ts > test-results/experience-geometry/av-inspector.json
+node scripts/intelligence/schedule-receipts.mjs material-schedule test-results/experience-geometry --out test-results/experience-geometry --tested-sha "$(git rev-parse HEAD)"
+node scripts/intelligence/schedule-receipts.mjs av-inspector test-results/experience-geometry --out test-results/experience-geometry --tested-sha "$(git rev-parse HEAD)"
+node --import tsx --test scripts/intelligence/schedule-receipts.test.ts
+```
+
 ## Not covered yet
 
-- Equipment, installation and material schedules. `check-experience-geometry.py`
-  still joins every row and fails the job on a mismatch, but there is no
-  per-row receipt yet.
-- The A/V inspector (`check-av-inspector.py`).
+- Fit of tilted items (the product uses a wider approximation, so the receipt
+  marks them unmeasured), and fit in height.
+- Fit and sizes in the material-assembly fixture. `check-experience-geometry.py`
+  still compares its sizes.
+- In the A/V report: which scene objects were bound, input labels, and the text
+  of references, notices and questions. `check-av-inspector.py` checks the
+  labels and that a reference is present.
+- A/V setups that are off axis. The five authored cases all face the screen
+  squarely.
 
 ## Rollback
 

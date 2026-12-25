@@ -2,6 +2,14 @@
 
 In Studio, open Parametric CAD in the scene Inspector to enter an explicitly dimensioned part. Preview before applying it. Select a CAD part to edit its recipe or restore an earlier revision. Restoring a later recipe redoes the geometry change.
 
+## Sketch a planar profile
+
+Choose **Planar profile** in **Parametric CAD** to start from the notched panel, or select a saved v2 part to open its sketch. Edit the outer vertices with U and V coordinates in millimetres. The drawing follows the selected row and marks crossing edges with a dashed line. The numbered edge message is available without the drawing. **Add vertex** and **Remove vertex** open the loop, and **Close profile** adds the final edge back to the first vertex.
+
+Use **Extrusion and pockets** to edit the thickness and existing pocket depths. The workplane and inner outlines carry forward from the recipe. Preview evaluates the draft, and Apply saves an accepted preview. If a preview fails, the saved solid remains available and the draft stays editable. **Reset sketch draft** returns to the saved dimensions, and **Recipe history** can restore a prior solid.
+
+On a keyboard, Tab through vertex coordinates and use Enter on the profile actions and the extrusion disclosure. Touch users can use the same controls. In Chromium, a crossing outline and a 110 mm pocket on a 100 mm panel both preserved the saved 0.178 m³ solid. A 25 mm pocket saved at 0.181 m³ with the same workplane, profile and feature IDs. Restoring the earlier revision recovered the original recipe. [Desktop crossing edges](evidence/planar-cad-sketch/desktop.png) · [Phone pocket refusal](evidence/planar-cad-sketch/phone.png)
+
 ## Compare an opening on the canvas
 
 Select the frame in perspective or from the Outliner, then choose **Edit opening**. This action is available for a saved rectangular V1 body with one named, enclosed, through-depth rectangular cut. Enter a width in the scene's units or add a unit suffix such as `2200 mm`. The focus order is the width field, **Preview opening**, **Apply opening** once enabled, then **Cancel**. Cancel and a successful save return focus to **Edit opening**.
@@ -23,3 +31,11 @@ The scene stores the recipe, evaluated cubic metres, stable feature identities a
 `GET /api/scenes/:id/cad-parts/:objectId/history` returns the latest 30 applied receipts. To restore a recipe, send its `restoreOperationId` and object ID with a fresh operation ID and current scene revision. The restore appends a receipt, preserving the original record.
 
 Select the take and choose Download STEP package in Studio. `GET /api/takes/:id/native-cad/step` returns the frozen V2 or V3 assembly, its recipe and a manifest tracing the take, revision, occurrences, source feature IDs and digests. The STEP file declares millimetres. The manifest preserves the source scene frame in metres. Repeated instances share part definitions. The legacy V1 stateless STEP route remains available separately. The handoff is unreviewed and requires downstream validation for its intended use.
+
+## Edit a round through-hole
+
+Open **Parametric CAD** in the Studio inspector and choose **Round through-hole**. The diameter and centre fields use millimetres. U and V are coordinates on the plate's saved support plane. **Plate and display mesh** reveals the plate dimensions, maximum chord error and circle-segment budget. The preview stays in the inspector and reports the analytic diameter and minimum edge clearance separately from the display segments, triangle count and chord error.
+
+Tab from **CAD input** through diameter, centre U, centre V and the disclosure, then to **Preview CAD** and **Apply CAD**. The fields and buttons also accept touch. Preview evaluates the draft and **Apply CAD** writes the accepted recipe. A tangent or out-of-bounds bore leaves the saved solid visible and disables **Apply CAD**. **Cancel hole draft** clears the rejected dimensions and returns focus to **Preview CAD**. Reopening the object shows the saved analytic dimensions and chord-error budget.
+
+The offset plate fixture reports a 200 mm diameter and 100 mm minimum edge clearance at both tolerances. A 1 mm chord-error budget produces 23 circle segments and 200 triangles. A 0.1 mm budget produces 71 segments and 584 triangles. [Desktop preview](evidence/analytic-hole-editor/desktop.png) · [Phone tangent refusal](evidence/analytic-hole-editor/phone.png)

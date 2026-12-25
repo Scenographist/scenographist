@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   AudioLines,
   Check,
+  CircleHelp,
   ChevronDown,
   FolderOpen,
   LayoutGrid,
@@ -15,7 +16,6 @@ import {
   PenLine,
   PenTool,
   Settings,
-  Sparkles,
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
@@ -428,13 +428,13 @@ export function MoreMenu() {
               </MoreLink>
             </li>
             <li>
-              <a href="https://docs.scenographist.com" target="_blank" rel="noopener noreferrer" className={`${rowClass} text-foreground`} data-testid="menu-knowledge" onClick={close}>
+              <MoreLink href="/help" testId="menu-help" onPick={close} current={location === "/help"}>
                 <span className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-muted-foreground" aria-hidden />
-                  Knowledge base
+                  <CircleHelp className="h-4 w-4 text-muted-foreground" aria-hidden />
+                  Help
                 </span>
-                <span className="text-[11px] text-muted-foreground">Opens a new tab</span>
-              </a>
+                <span className="text-[11px] text-muted-foreground">Tools and guides</span>
+              </MoreLink>
             </li>
             <li>
               <button

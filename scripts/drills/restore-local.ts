@@ -197,7 +197,8 @@ export interface InventoryInput {
  * (referencedKeys); plus (#473) written export files, take publications
  * (publication.json and each listed file) and take thumbnails, all from D1; and
  * project uploads, from the bucket listing, kept only when the project in the
- * key exists and belongs to the user in the key.
+ * key exists and belongs to the user in the key. A package's saved limitations
+ * (#559) also come from the listing, kept when a written file of it has a row.
  *
  * A publication whose stored manifest cannot be read is an error, not an empty
  * file list: its files would otherwise drop out of the backup unnoticed.
@@ -219,10 +220,16 @@ export function restoreInventory(input: InventoryInput): Map<string, { owners: s
       add(key, owner, kind === "job" ? { store: "generation-outputs", unit, revision: null } : { store: "scene-assets", unit, revision: sceneRevision.get(unit) ?? null });
     }
   }
+  const present = new Set(input.objectKeys);
   const owned = (key: unknown): key is string => typeof key === "string" && key.startsWith("users/");
   for (const f of input.exportFiles) {
     if (f.status !== "succeeded" || !owned(f.r2Key)) continue;
-    add(f.r2Key, `export ${redact(f.packageId)} file ${redact(f.path)}`, { store: "export-files", unit: redact(f.packageId), revision: f.revision });
+    const unit: StoreUnit = { store: "export-files", unit: redact(f.packageId), revision: f.revision };
+    add(f.r2Key, `export ${redact(f.packageId)} file ${redact(f.path)}`, unit);
+    // A package made from a take also keeps its limitations beside its files (#559). No row names that
+    // object and older packages have none, so it is listed only when the bucket holds it.
+    const limitations = f.r2Key.endsWith(`/${f.path}`) ? `${f.r2Key.slice(0, -f.path.length)}limitations.json` : null;
+    if (limitations && present.has(limitations)) add(limitations, `export ${redact(f.packageId)} limitations`, unit);
   }
   for (const p of input.publications) {
     if (!owned(p.r2Prefix)) continue;

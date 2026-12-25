@@ -21,6 +21,7 @@ import {
   type SceneLog,
   type SceneOrigin,
 } from "../../shared/scene";
+import { assertMountsCarried } from "../../shared/lens/stage/mounting";
 import { ApiError } from "../lib/errors";
 import {
   workspacePreviewInput, workspaceApproval, workspacePlan, WORKSPACE_ADAPTER, WORKSPACE_VALIDATOR,
@@ -196,13 +197,17 @@ export class SceneGraph implements DurableObject {
       return new Response(null, { status: 204 });
     }
     if (request.method === "DELETE") {
+      // A scene last edited before this record existed gets its number here.
+      this.noteIssued(scene.revision);
       await this.env.DB.prepare("DELETE FROM scenes WHERE id=? AND user_id=?")
         .bind(identity.sceneId, identity.userId)
         .run();
       for (const ws of this.state.getWebSockets())
         ws.close(1000, "Scene deleted");
       await this.state.storage.deleteAlarm();
-      await this.state.storage.deleteAll();
+      // Everything but the highest revision, which a restore still needs (#548).
+      const { kv } = this.state.storage;
+      for (const key of [...kv.list()].map(([key]) => key)) kv.delete(key);
       return new Response(null, { status: 204 });
     }
     if (url.pathname === "/snapshot") return Response.json(scene);
@@ -277,6 +282,10 @@ export class SceneGraph implements DurableObject {
         JSON.parse(body),
         (request.headers.get("X-Scene-Origin") as SceneOrigin) ?? "drawn",
         request.headers.get("X-Scene-Source") ?? "client",
+        undefined,
+        undefined,
+        undefined,
+        request.headers.get("X-Scene-Command") ?? undefined,
       );
     }
     return new Response(null, { status: 404 });
@@ -346,6 +355,19 @@ export class SceneGraph implements DurableObject {
     const response = await this.commit(identity, scene, { baseRevision: scene.revision, ops: [op] }, "drawn", source, undefined, evidence);
     return Response.json({ scene: await response.json(), revision: scene.revision + 1, replayed: false });
   }
+  /**
+   * The highest revision this scene may ever have used (#548), kept where a D1
+   * restore cannot lower it. Saved before the commit: the runtime sends nothing to
+   * D1 until it is stored, and a failure stops the edit. If the commit then fails,
+   * the number is one too high, which is safe. See docs/project-restore-rehearsal.md.
+   */
+  private noteIssued(revision: number) {
+    const { sql } = this.state.storage;
+    // A table, not key-value storage, so that a database export is readable.
+    sql.exec("CREATE TABLE IF NOT EXISTS issued_revision (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL)");
+    sql.exec(`INSERT INTO issued_revision VALUES (1, ?)
+      ON CONFLICT(id) DO UPDATE SET revision = excluded.revision WHERE excluded.revision > revision`, revision);
+  }
   private async commit(
     identity: Identity,
     scene: Scene,
@@ -355,6 +377,7 @@ export class SceneGraph implements DurableObject {
     metadata?: Partial<Pick<Scene,"title"|"discipline"|"bounds"|"settings">>,
     workspaceEvidence?: SceneLog["workspaceEvidence"],
     cad?: { receipt: CadApplyReceipt; requestDigest: string },
+    commandId?: string,
   ): Promise<Response> {
     // A bounded snapshot can change every mutable field of all 500 objects.
     // Keep ordinary client batches capped separately; replacements are also
@@ -380,6 +403,8 @@ export class SceneGraph implements DurableObject {
       // Validating new references against the live palette rejects legitimate
       // take restores; no intermediate state is persisted or broadcast.
       next = applyOps(metadata?.settings ? { ...scene, settings: metadata.settings } : scene, batch.ops);
+      // A take or a replacement brings back a whole document as it was saved.
+      if (!metadata) assertMountsCarried(scene, next, batch.ops);
     } catch (e) {
       if (e instanceof SceneValidationError) throw e;
       throw new ApiError(
@@ -396,7 +421,7 @@ export class SceneGraph implements DurableObject {
         target.provenance = origin === "drawn" ? "exact" : "visual only";
       if (origin !== "drawn" && ["add","move","resize","rotate","set params","set asset"].includes(op.type)) target.provenance = "visual only";
       if (target.asset) {
-        if (!isOwnerSceneMedia(identity.userId, target.asset))
+        if (!isOwnerSceneMedia(identity.userId, target.asset, scene.projectId))
           throw new ApiError(400, "Asset must belong to the scene owner");
         // An uploaded/external mesh has no verified dimensional provenance.
         // A measured envelope does not certify the mesh placed inside it.
@@ -408,7 +433,7 @@ export class SceneGraph implements DurableObject {
         const params = target.params as Record<string, unknown>;
         for (const field of ["splatKey", "colliderKey", "meshKey"]) {
           const key = params[field];
-          if (typeof key === "string" && !isOwnerSceneMedia(identity.userId, key))
+          if (typeof key === "string" && !isOwnerSceneMedia(identity.userId, key, scene.projectId))
             throw new ApiError(400, "World files must belong to the scene owner");
         }
         // The provider's ground offset is the generation pipeline's to write
@@ -460,7 +485,7 @@ export class SceneGraph implements DurableObject {
     if (metadata) Object.assign(next,metadata);
     // Lens settings may hold R2 keys (shot thumbnails, LOD files).
     for (const key of sceneAssetKeys(next))
-      if (!isOwnerSceneMedia(identity.userId, key))
+      if (!isOwnerSceneMedia(identity.userId, key, scene.projectId))
         throw new ApiError(400, "Asset must belong to the scene owner");
     next.revision = scene.revision + 1;
     const violations = validateScene(next);
@@ -478,6 +503,7 @@ export class SceneGraph implements DurableObject {
         ops: batch.ops,
         time,
         ...(metadata ? {snapshotRequired:true} : {}),
+        ...(commandId ? { commandId } : {}),
         ...(workspaceEvidence ? { workspaceEvidence } : {}),
         provenance,
       };
@@ -499,6 +525,7 @@ export class SceneGraph implements DurableObject {
         break;
       }
     }
+    this.noteIssued(next.revision);
     // D1 is the recovery source. Snapshot, accepted batch and both retention
     // limits share one transaction. Only then acknowledge or broadcast.
     const result = await this.env.DB.batch([

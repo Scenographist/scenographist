@@ -18,6 +18,9 @@ export type Availability =
   /** Our side is built, but no receiving application has been verified. */
   | "unverified";
 
+/** What an integration carries, as the Apps page filters it (#843). */
+export type AppCategory = "images" | "video" | "cad";
+
 export interface Connector {
   id: string;
   name: string;
@@ -25,6 +28,8 @@ export interface Connector {
   direction: Direction;
   mode: ExchangeMode;
   data: string;
+  /** Empty when it carries none of these, such as documents. */
+  categories: AppCategory[];
   availability: Availability;
   /** Where it lives in the app, when it is available. */
   href?: string;
@@ -62,6 +67,7 @@ export const CONNECTORS: Connector[] = [
     direction: "in",
     mode: "files",
     data: "Venue photos and plan images, laid out as a scene draft",
+    categories: ["images"],
     availability: "available",
     href: "/studio",
   },
@@ -72,6 +78,7 @@ export const CONNECTORS: Connector[] = [
     direction: "in",
     mode: "versioned",
     data: "Selected venue briefs and AV schedules, with version and import time",
+    categories: [],
     availability: "planned",
     issue: 146,
   },
@@ -82,8 +89,9 @@ export const CONNECTORS: Connector[] = [
     direction: "in",
     mode: "versioned",
     data: "A selected Revit or Rhino model version, read only, with units, coordinates and source ids",
+    categories: ["cad"],
     availability: "planned",
-    issue: 143,
+    note: "This app cannot connect to Speckle or import a model from it.",
   },
   {
     id: "mcp",
@@ -92,6 +100,7 @@ export const CONNECTORS: Connector[] = [
     direction: "two-way",
     mode: "live",
     data: "Scenes, objects and the change log; edits go through the same checks as the app",
+    categories: ["cad"],
     availability: "available",
     href: "/settings",
     note: "Verified with Claude Code (initialize, tool list, revocation). Each token is listed below.",
@@ -103,6 +112,7 @@ export const CONNECTORS: Connector[] = [
     direction: "two-way",
     mode: "live",
     data: "The same MCP tools, through a bridge you install in the tool",
+    categories: ["cad"],
     availability: "unverified",
     note: "No bridge inside these applications has been verified yet; a token for them works only through an MCP client you configure.",
   },
@@ -113,6 +123,7 @@ export const CONNECTORS: Connector[] = [
     direction: "out",
     mode: "files",
     data: "Previs, stage, engine (UE5, Unity 6, Godot 4) and BIM packages",
+    categories: ["cad"],
     availability: "available",
     href: "/studio",
   },
@@ -122,8 +133,21 @@ export const CONNECTORS: Connector[] = [
     group: "handoff",
     direction: "out",
     mode: "versioned",
-    data: "A frozen take shared for review or installation",
-    availability: "planned",
-    issue: 145,
+    data: "A frozen take, stored as a package and downloaded as a file",
+    categories: ["images", "cad"],
+    availability: "available",
+    href: "/studio",
+    note: "In Studio, open Takes and choose Publish. Publishing does not send the package to anyone.",
   },
 ];
+
+/** Every word of the query appears in the name, data, availability, direction or group; case does not matter. */
+export function searchConnectors(connectors: readonly Connector[], query: string, category: AppCategory | "all"): Connector[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return connectors.filter((c) => {
+    if (category !== "all" && !c.categories.includes(category)) return false;
+    const text = [c.name, c.data, AVAILABILITY_LABELS[c.availability], DIRECTION_LABELS[c.direction], MODE_LABELS[c.mode], GROUPS.find((g) => g.id === c.group)?.title]
+      .join(" ").toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+}

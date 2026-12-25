@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeEach, expect, it } from "vitest";
 import { generateToken, hashToken } from "../auth/session";
 import { authenticateFleetNode, enrollFleetNode, heartbeatFleetNode } from "../services/fleet/registry";
-import { admitFixtureJob, cancelFixtureJob, claimFixtureLease, completeFixtureLease, renewFixtureLease } from "../services/fleet/leases";
+import { admitFixtureJob, cancelFixtureJob, claimFixtureLease, completeFixtureLease, fixtureQueueSummary, renewFixtureLease } from "../services/fleet/leases";
 import { json, registerUser, request, requestAs } from "./helpers";
 
 const at = Date.now();
@@ -114,11 +114,40 @@ it("applies the fixture-wide ceiling across tenants and keeps unsupported work w
     await admitFixtureJob(env, `fixture-${n}`, job(`queued-${n}-1`, 2), at);
   }
   await expect(admitFixtureJob(env, "fixture-10", job("global-overflow"), at)).rejects.toMatchObject({ status: 429 });
-  const { fixtureQueueSummary } = await import("../services/fleet/leases");
   expect(await fixtureQueueSummary(env, at + 250)).toEqual({
     scope: "local-fixture", queued: 20, oldestWaitMs: 250, multipleSlotsRequired: 20,
+    waitingReasons: { poolPaused: 0, noReadyNode: 0, noCompatibleGpu: 0, compatibleNodesBusy: 0 },
+    ready: 0,
   });
   expect(await claimFixtureLease(env, await rig(16 * GiB), at + 250)).toBeNull();
+});
+
+it("classifies queued work using the same pool, GPU and lease checks as claim", async () => {
+  await admitFixtureJob(env, "tenant-a", job("first"), at);
+  await admitFixtureJob(env, "tenant-a", job("waiting"), at + 1);
+  const summary = (now = at + 1) => fixtureQueueSummary(env, now);
+  expect((await summary()).waitingReasons.noReadyNode).toBe(2);
+
+  const small = await rig(8 * GiB);
+  const wrongBuild = await rig(16 * GiB, "e".repeat(64));
+  expect((await summary()).waitingReasons.noCompatibleGpu).toBe(2);
+  expect(await claimFixtureLease(env, small, at + 1)).toBeNull();
+  expect(await claimFixtureLease(env, wrongBuild, at + 1)).toBeNull();
+
+  const large = await rig(16 * GiB);
+  expect((await summary()).ready).toBe(2);
+  expect((await claimFixtureLease(env, large, at + 1))?.jobId).toBe("first");
+  expect((await summary()).waitingReasons.compatibleNodesBusy).toBe(1);
+  expect((await summary(at + 30_001)).ready).toBe(1);
+  expect(await env.DB.prepare("SELECT status FROM fleet_fixture_jobs WHERE id='first'").first("status")).toBe("leased");
+
+  await env.DB.prepare("UPDATE fleet_pools SET dispatch_enabled=0").run();
+  expect((await summary(at + 30_001)).waitingReasons.poolPaused).toBe(1);
+  expect(await claimFixtureLease(env, large, at + 30_001)).toBeNull();
+  expect((await summary(at + 30_001)).waitingReasons.poolPaused).toBe(2);
+  await env.DB.prepare("UPDATE fleet_pools SET dispatch_enabled=1").run();
+  expect((await summary(at + 45_000)).waitingReasons.noReadyNode).toBe(2);
+  expect(await claimFixtureLease(env, large, at + 45_000)).toBeNull();
 });
 
 it("reassigns a revoked node's active job and refuses its already authenticated identity", async () => {
@@ -130,4 +159,21 @@ it("reassigns a revoked node's active job and refuses its already authenticated 
   expect(await claimFixtureLease(env, revoked, at + 1)).toBeNull();
   await expect(completeFixtureLease(env, revoked, first.jobId, first.attemptId, digest, at + 1)).rejects.toMatchObject({ status: 409 });
   expect(await claimFixtureLease(env, replacement, at + 1)).toMatchObject({jobId: first.jobId, attemptNumber: 2});
+});
+
+it("claims, renews and completes over HTTP only with the lease holder's credential", async () => {
+  const holder = await rig(16 * GiB), other = await rig(16 * GiB);
+  await admitFixtureJob(env, "tenant-a", job("render"), at);
+  expect((await nodePost("claim", "not-a-credential", {})).status).toBe(401);
+  const claimed = await nodePost("claim", holder.secret, {});
+  expect([claimed.status, claimed.headers.get("Cache-Control")]).toEqual([200, "no-store"]);
+  const { jobId, attemptId } = (await claimed.json()) as { jobId: string; attemptId: string };
+  expect(jobId).toBe("render");
+  expect((await nodePost("claim", other.secret, {})).status).toBe(204);
+  for (const [name, body] of [["renew", { jobId, attemptId }], ["complete", { jobId, attemptId, resultSha256: digest }]] as const) {
+    expect((await nodePost(name, other.secret, body)).status).toBe(409);
+    expect((await nodePost(name, holder.secret, { ...body, extra: 1 })).status).toBe(400);
+    expect((await nodePost(name, holder.secret, body)).status).toBe(200);
+  }
+  expect((await nodePost("claim", other.secret, {})).status).toBe(204);
 });

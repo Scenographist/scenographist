@@ -83,7 +83,7 @@ beforeEach(async () => {
   const up = await requestAs(user, "/api/assets", {
     method: "POST",
     headers: { "Content-Type": "image/png" },
-    body: new Uint8Array([137, 80, 78, 71, 1, 2, 3]),
+    body: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]),
   });
   imageKey = ((await up.json()) as { key: string }).key;
 });
@@ -177,6 +177,16 @@ describe("proposal and apply", () => {
     const jobId = await started();
     expect((await call(other, `/api/scenes/${scene.id}/image-layouts/${jobId}`)).status).toBe(404);
   });
+  it("reaches a job only through its own scene, also for its owner", async () => {
+    const jobId = await started();
+    const { projectId } = scene as Scene & { projectId: string };
+    const second = (await (await requestAs(user, `/api/projects/${projectId}/scenes`, json("POST", { title: "Second" }))).json()) as Scene;
+    const at = `/api/scenes/${second.id}/image-layouts/${jobId}`;
+    expect((await call(user, at)).status).toBe(404);
+    expect((await call(user, `${at}/apply`, json("POST", { baseRevision: second.revision, objectIds: ["sofa"] }))).status).toBe(404);
+    const snap = (await (await requestAs(user, `/api/scenes/${second.id}`)).json()) as Scene;
+    expect(snap).toMatchObject({ revision: second.revision, objects: [] });
+  });
   it("fails a job whose result does not match the schema", async () => {
     const jobId = await started({ objects: [{ id: "x" }] });
     const body = (await (await call(user, `/api/scenes/${scene.id}/image-layouts/${jobId}`)).json()) as { status: string; error: string };
@@ -185,6 +195,21 @@ describe("proposal and apply", () => {
     const row = await env.DB.prepare("SELECT status, error FROM generation_jobs WHERE id=?").bind(jobId).first<{ status: string; error: string }>();
     expect(row).toMatchObject({ status: "failed" });
     expect(row!.error).toMatch(/schema/);
+  });
+  it.each(["assetKey", "splatKey"])("does not propose or apply a result whose %s is outside the job's folder", async (field) => {
+    const theirs = `users/${other.id}/layouts/their-job/sofa.glb`;
+    for (const key of [() => theirs, () => imageKey, (jobId: string) => `users/${user.id}/layouts/${jobId}/../../${other.id}/sofa.glb`]) {
+      const jobId = await started();
+      const [sofa, ...rest] = layoutFixture.objects;
+      await finish(jobId, { ...layoutFixture, objects: [{ ...sofa, [field]: key(jobId) }, ...rest] });
+      const apply = await call(user, `/api/scenes/${scene.id}/image-layouts/${jobId}/apply`,
+        json("POST", { baseRevision: scene.revision, objectIds: ["sofa"] }));
+      expect(apply.status).toBe(409);
+      const shown = await (await call(user, `/api/scenes/${scene.id}/image-layouts/${jobId}`)).json();
+      expect(shown).toMatchObject({ status: "failed", error: expect.stringMatching(/outside the job's folder/), objects: [] });
+    }
+    const snap = (await (await requestAs(user, `/api/scenes/${scene.id}`)).json()) as Scene;
+    expect(snap).toMatchObject({ revision: scene.revision, objects: [] });
   });
   it("refuses an out-of-bounds object on apply and writes nothing", async () => {
     const jobId = await started();
