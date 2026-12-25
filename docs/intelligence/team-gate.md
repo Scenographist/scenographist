@@ -1,6 +1,6 @@
 # Team gate
 
-SCENO-INT-31 (#611) and SCENO-INT-EPIC-10 (#630). [specialists.md](specialists.md) decides what one specialist may do, and [team.md](team.md) splits and hands over work. `scripts/intelligence/team-gate.mjs` adds the rules for the team as a whole. It runs no agent and performs no action. **No real team has run under it, and nothing calls it yet.**
+SCENO-INT-31 (#611) and SCENO-INT-EPIC-10 (#630). [specialists.md](specialists.md) decides what one specialist may do, and [team.md](team.md) splits and hands over work. `scripts/intelligence/team-gate.mjs` adds the rules for the team as a whole. It runs no agent and performs no action. **No real team has run under it.**
 
 ## Limits
 
@@ -15,7 +15,7 @@ All six are for the owner to set, and an unset one is refused. The specification
 
 `openTeam` checks the plan and the number of subtasks, and says in `required` what the parts will need together. A subtask that routing declined is listed in `forPerson`, with the reasons.
 
-`mayStart` asks whether one more session fits. A session that is running, or whose usage was lost in a crash, holds its **full** limits. **Ask and record in one step, under one lock:** two callers who ask about the same list both hear yes. An agent works in one place at a time, and a subtask has one session at a time. A session record has no wall time in its `usage`: the caller measures it and adds it.
+`mayStart` asks whether one more session fits. A session that is running, or whose usage was lost in a crash, holds its **full** limits. **Ask and record in one step:** two callers who ask about the same list both hear yes. `TeamStore.startSession` does both under its lock and keeps the list on disk; `endSession` writes down what was used. An agent works in one place at a time, and a subtask has one session at a time. A session record has no wall time in its `usage`: the caller measures it and adds it.
 
 ## Recommendations that disagree
 
@@ -63,7 +63,7 @@ Splitting a cross-file task gives parts that need no whole-tree check of their o
 - `turns` and `turnTokens` have no team total. Each session has its own ceiling for them.
 - Different names count as different people or agents. The module can't check that they are.
 - Positions are compared as identifiers, so the caller must word the choices.
-- `supervisor.mjs` ([#1011](https://github.com/Scenographist/scenographist/pull/1011)) should call `mayStart` before it starts a session. That link is not made here, because that code isn't on `main` yet.
+- [`supervisor.mjs`](supervisor.md) calls `openTeam` and `mayStart` before every session. **Nothing calls `settleAdvice`, `acceptResult` or `acceptTeam` yet**: accepting work belongs to whoever receives the patch, and no such step is built.
 
 ## Checks and removal
 
@@ -71,4 +71,4 @@ Splitting a cross-file task gives parts that need no whole-tree check of their o
 node --test scripts/intelligence/team-gate.test.mjs
 ```
 
-To remove it, revert the commit. Nothing imports the module.
+To remove it, revert the commit. `supervisor.mjs` and `team-store.mjs` import the module.

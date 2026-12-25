@@ -141,3 +141,29 @@ test('separate supervisor processes racing for one subtask: exactly one gets it'
   assert.equal(claims.filter((c) => c.granted).length, 1);
   assert.deepEqual(claims.filter((c) => !c.granted).map((c) => c.reason), Array(5).fill('held'));
 });
+
+const teamLimits = { maxAgents: 2, maxSubtasks: 2, maxPromptBytes: 1_000, outputTokens: 100, toolCalls: 10, wallMs: 1_000 };
+const next = (n, over = {}) => ({ subtaskId: `doorway-${n}`, agentId: [GEO, AUDIO][n - 1], limits: { outputTokens: 60, toolCalls: 4, wallMs: 400, promptBytes: 500, ...over } });
+
+test('the budget of a run is asked for and written down in one step, and a restart keeps it', (t) => {
+  const { restart } = setup(t);
+  const { key } = restart().register(registration);
+  const start = (n, nowMs = T0, over) => restart().startSession(key, { limits: teamLimits, next: next(n, over), nowMs, ttlMs: 100 });
+  const why = (result) => result.problems.map((p) => p.code);
+  assert.deepEqual(start(1), { ok: true, problems: [], session: 0 });
+  assert.deepEqual(why(start(2)), ['team-budget'], 'the first one holds its whole budget while it runs');
+  assert.deepEqual(why(start(1, T0, { outputTokens: 1 })), ['agent-busy', 'subtask-busy']);
+  const used = { outputTokens: 30, toolCalls: 1, wallMs: 50 };
+  for (const [session, usage] of [[1, used], [0, { ...used, wallMs: -1 }], [0, {}], ['0x', used]]) assert.equal(restart().endSession(key, session, usage).ok, false);
+  assert.equal(restart().endSession(key, 0, used).ok, true);
+  assert.equal(restart().endSession(key, 0, { ...used, outputTokens: 0 }).ok, false, 'a session is settled once');
+  // Claims in between keep the book.
+  assert.equal(restart().claim(key, 'doorway-1', GEO, T0, 100).granted, true);
+  assert.equal(start(2).session, 1);
+  // Lost in a crash: its place is free after its time, its budget is not.
+  assert.deepEqual(why(start(2, T0 + 99, { outputTokens: 1 })), ['agent-busy', 'subtask-busy']);
+  assert.deepEqual(why(start(2, T0 + 100, { outputTokens: 11 })), ['team-budget']);
+  assert.equal(start(2, T0 + 100, { outputTokens: 10 }).ok, true);
+  assert.deepEqual(why(restart().startSession('elsewhere#1', { limits: teamLimits, next: next(1), nowMs: T0, ttlMs: 1 })), ['unknown-run']);
+  assert.deepEqual(why(restart().startSession(key, { limits: teamLimits, next: next(1), nowMs: NaN, ttlMs: 1 })), ['clock']);
+});

@@ -7,6 +7,7 @@
 //   - every store has a checkpoint in one private directory that no store, repository or worktree contains;
 //   - a task's base commit is on an approved branch, so text from an unmerged branch is never evidence;
 //   - an agent reads learned repairs only through LearningLoop, so a change on the memory side withdraws them at once;
+//   - a session starts only within the owner's limits for the whole team;
 //   - a repair is learned only if the failure it fixes was shown to repeat.
 //
 // It holds no key, starts no model, opens no connection and accepts no work: a finished patch goes to independent
@@ -15,11 +16,13 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { runSubtask } from './agent-run.mjs';
+import { DEFAULTS } from './agent-session.mjs';
 import { CheckpointAuthority } from './checkpoint-client.mjs';
 import { FileCheckpoint, GenerationStore } from './generation-sync.mjs';
 import { repairSupport } from './intermittence.mjs';
 import { LearningLoop } from './learning-loop.mjs';
 import { MemoryFile } from './memory-store.mjs';
+import { openTeam } from './team-gate.mjs';
 import { TeamStore } from './team-store.mjs';
 
 export class SupervisorError extends Error {
@@ -72,6 +75,7 @@ export class Supervisor {
    *   memory       what MemoryFile takes, without `checkpoint`
    *   generations  what GenerationStore takes, without `checkpoint`
    *   killSwitch   () => true while engaged
+   *   teamLimits   the owner's limits for a whole team (team-gate.mjs). Without them no session starts
    *   authority    a CheckpointAuthority, which keeps the marks under another account. Without it they are files in
    *                `checkpoints`, and a restore of that directory together with a store is not noticed.
    */
@@ -140,9 +144,30 @@ export class Supervisor {
     const refused = (reason) => ({ status: 'not-started', reason, record: null, transcript: [] });
     if (!onApprovedBranch(this.#o.repo, plan?.baseSha, this.#o.approvedBranches)) return refused('commit-not-approved');
     const knowledge = this.knowledge(purpose, plan.baseSha);
-    return runSubtask({
-      team: this.team, key, plan, roles, evaluations, policy, subtaskId, agentId, now, ttlMs, repo: this.#o.repo,
-      session: { ...session, knowledge, killSwitch: this.#o.killSwitch },
-    });
+    const teamLimits = this.#o.teamLimits;
+    const opened = openTeam({ plan, roles, evaluations, policy, limits: teamLimits });
+    if (!opened.ok) return refused(`team: ${opened.problems.map(({ code }) => code).join(', ')}`);
+    const asked = { ...DEFAULTS, ...session?.limits };
+    const limits = { ...asked, wallMs: Math.min(asked.wallMs, ttlMs) }; // as runSubtask() cuts it
+    const startedAt = now();
+    const place = this.team.startSession(key, { limits: teamLimits, next: { subtaskId, agentId, limits }, nowMs: startedAt, ttlMs });
+    if (!place.ok) return refused(`team: ${place.problems.map(({ code }) => code).join(', ')}`);
+    let usage = null; // whatever goes wrong below, the session is charged in full
+    try {
+      const out = await runSubtask({
+        team: this.team, key, plan, roles, evaluations, policy, subtaskId, agentId, now, ttlMs, repo: this.#o.repo,
+        session: { ...session, limits, knowledge, killSwitch: this.#o.killSwitch },
+      });
+      usage = out.status === 'not-started' ? { outputTokens: 0, toolCalls: 0, wallMs: 0 }
+        : out.record ? { outputTokens: out.record.usage.outputTokens, toolCalls: out.record.usage.toolCalls, wallMs: Math.max(0, now() - startedAt) } : null;
+      return out;
+    } finally {
+      try {
+        this.team.endSession(key, place.session, usage);
+      } catch (error) {
+        // Another supervisor holds the lock. The finished work matters more: this session is charged in full when its time is up.
+        if (error.code !== 'store-busy') throw error;
+      }
+    }
   }
 }

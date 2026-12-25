@@ -98,6 +98,7 @@ function fixture(t, extra = () => ({})) {
     team: { roster: { [AGENT]: 'audio' }, reviewOf: () => null, isApproved: () => true },
     memory: { authority: live, qualificationOf: (d) => qualifications.get(d), evaluationOf: (d) => results.get(d), repository, baselineSha: before, tasks, curriculum },
     generations: { repository, maxApprovalAgeMs: 7_200_000, clock: () => clock, readAuthority: ledger, controls: () => ({ publicKeys: keys(status), killSwitchEngaged: killed }) },
+    teamLimits: { maxAgents: 2, maxSubtasks: 2, maxPromptBytes: 262_144, outputTokens: 100_000, toolCalls: 200, wallMs: 1_000_000 },
     ...extra(base), ...over,
   });
   open().create();
@@ -156,7 +157,7 @@ function fixture(t, extra = () => ({})) {
   const { key: held, planDigest } = open().team.register({ scope, plan, roles, evaluations, humans: ['owner'] });
   const start = async (answers, over = {}) => {
     const { adapter, prompts } = await server(t, answers);
-    const out = await open().run({ key: held, plan, roles, evaluations, subtaskId: 'portal-1', agentId: AGENT, now: () => now++, ttlMs: 60_000, purpose: 'repair-guidance', ...over,
+    const out = await open(over.supervisor).run({ key: held, plan, roles, evaluations, subtaskId: 'portal-1', agentId: AGENT, now: () => now++, ttlMs: 60_000, purpose: 'repair-guidance', ...over,
       session: { registry, model, adapter, trustedFixtureCommands: true, commands: { [TEST_COMMAND]: { argv: [process.execPath, '-e', ''], timeoutMs: 20_000 } }, ...over.session } });
     t.after(() => out.worktree?.remove());
     return { ...out, prompts };
@@ -377,4 +378,34 @@ test('it does not start with shared, overlapping or missing directories, or with
   rejects(() => f.open(), 'private-directory: checkpoints');
   chmodSync(f.dirs.checkpoints, 0o700);
   for (const purpose of ['training', 'evaluation']) rejects(() => f.open().knowledge(purpose, f.after), 'purpose-denied');
+});
+
+test("a session starts only within the owner's limits for the whole team, also after a restart", async (t) => {
+  const f = fixture(t);
+  f.teach();
+  const limits = { maxAgents: 1, maxSubtasks: 1, maxPromptBytes: 262_144, outputTokens: 16_384, toolCalls: 200, wallMs: 1_000_000 };
+  const go = (teamLimits, session = {}) => f.start([{ action: 'abstain', reason: 'Not sure.' }], { supervisor: { teamLimits }, session });
+  const refused = async (teamLimits, why, session) => assert.deepEqual([(await go(teamLimits, session)).reason], [`team: ${why}`]);
+  await refused(undefined, 'limits');
+  await refused({ ...limits, maxAgents: null }, 'limit-unset');
+  await refused({ ...limits, maxPromptBytes: 1_000 }, 'context-budget');
+  const [part] = f.plan.subtasks;
+  const two = { ...f.plan, subtasks: [part, { ...part, id: 'portal-2', paths: ['shared/world.ts'], branch: `${part.branch}-2` }] };
+  assert.equal((await f.start([], { plan: two, supervisor: { teamLimits: limits } })).reason, 'team: too-many-subtasks');
+  await refused({ ...limits, outputTokens: 16_383 }, 'team-budget');
+  assert.equal((await go(limits)).status, 'returned');
+  // That turn used 3 tokens, which a new supervisor still knows.
+  await refused(limits, 'team-budget');
+  assert.equal((await go(limits, { limits: { outputTokens: 16_381 } })).status, 'returned', 'exactly what is left');
+});
+
+test('a session that breaks off is charged in full, and one that never began costs nothing', async (t) => {
+  const f = fixture(t);
+  f.teach();
+  const teamLimits = { maxAgents: 1, maxSubtasks: 1, maxPromptBytes: 262_144, outputTokens: 20_000, toolCalls: 200, wallMs: 1_000_000 };
+  const go = (over = {}) => f.start([{ action: 'abstain', reason: 'Not sure.' }], { supervisor: { teamLimits }, ...over });
+  assert.equal((await go({ agentId: 'agent-nobody' })).status, 'not-started');
+  assert.equal((await go({ agentId: 'agent-nobody' })).status, 'not-started', 'no budget and no place were taken');
+  await assert.rejects(go({ session: { seed: -1 } }), /seed/);
+  assert.equal((await go()).reason, 'team: team-budget');
 });

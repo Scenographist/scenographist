@@ -13,12 +13,14 @@ import { decodeUtf8, parseJson } from './bounded-input.mjs';
 import { FileCheckpoint } from './generation-sync.mjs';
 import { canonicalJson } from './schemas.mjs';
 import { digest } from './specialists.mjs';
+import { BUDGET, mayStart } from './team-gate.mjs';
 import { TeamCoordinator } from './team.mjs';
 
 export const STATE_SCHEMA = 'sceno.intelligence.team-state/v1';
 export const CHECKPOINT_SCHEMA = 'sceno.intelligence.team-checkpoint/v1';
 const MAX_BYTES = 8 * 1024 * 1024;
 const HEX64 = /^[0-9a-f]{64}$/;
+const part = (limits) => Object.fromEntries(BUDGET.map((name) => [name, limits[name]]));
 
 export class TeamStoreError extends Error {
   constructor(code) {
@@ -153,9 +155,48 @@ export class TeamStore {
       const saved = this.#load();
       const team = new TeamCoordinator({ ...this.#trusted, saved });
       const result = operation(team);
-      const state = team.snapshot();
+      const state = { ...team.snapshot(), ...(saved.sessions ? { sessions: saved.sessions } : {}) };
       if (digest(state) !== digest(saved)) this.#save(state, digest(saved));
       return result;
+    });
+  }
+
+  /** Work on the sessions of one run, under the lock and saved before anything is returned. */
+  #book(key, work) {
+    return this.#locked(() => {
+      const saved = this.#load();
+      const runId = saved.active.find(([name]) => name === key)?.[1].scope.runId;
+      if (!runId) return { ok: false, problems: [{ code: 'unknown-run', detail: String(key) }] };
+      const state = structuredClone(saved);
+      const result = work(((state.sessions ??= {})[runId] ??= []));
+      if (result.ok) this.#save(state, digest(saved));
+      return result;
+    });
+  }
+
+  /**
+   * mayStart(), and the session is written down in the same step, so two callers can't be given the same budget.
+   * `next` is { subtaskId, agentId, limits }. A session still open at `nowMs + ttlMs` was lost: its place is free
+   * again, and its whole budget stays spent.
+   */
+  startSession(key, { limits, next, nowMs, ttlMs }) {
+    return this.#book(key, (sessions) => {
+      if (![nowMs, ttlMs].every((ms) => Number.isSafeInteger(ms) && ms >= 0) || !Number.isSafeInteger(nowMs + ttlMs)) return { ok: false, problems: [{ code: 'clock', detail: 'nowMs, ttlMs' }] };
+      for (const s of sessions) if (s.usage === null && s.until <= nowMs) s.usage = part(s.limits);
+      const { ok, problems } = mayStart({ limits, sessions, next });
+      if (!ok) return { ok, problems };
+      sessions.push({ subtaskId: next.subtaskId, agentId: next.agentId, limits: { ...part(next.limits), promptBytes: next.limits.promptBytes }, usage: null, until: nowMs + ttlMs });
+      return { ok, problems, session: sessions.length - 1 };
+    });
+  }
+
+  /** What a session used, once. Without `usage` it is charged in full. */
+  endSession(key, session, usage = null) {
+    return this.#book(key, (sessions) => {
+      const s = sessions[session];
+      if (!s || s.usage !== null || (usage !== null && !BUDGET.every((name) => Number.isSafeInteger(usage[name]) && usage[name] >= 0))) return { ok: false, problems: [{ code: 'invalid-session', detail: String(session) }] };
+      s.usage = part(usage ?? s.limits);
+      return { ok: true, problems: [] };
     });
   }
 
