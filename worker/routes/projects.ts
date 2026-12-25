@@ -11,7 +11,6 @@ import { toProject, toProjectChat, toProjectVersion, type ProjectRow, type Proje
 import { liveProject, liveScene, seesDeleted } from "../db/deleted";
 import { badRequest, notFound, ApiError } from "../lib/errors";
 import { projectId, chatId, versionId, now } from "../lib/ids";
-import { requireShownAccount } from "../lib/shown-account";
 
 const projects = new Hono<AppEnv>();
 
@@ -136,7 +135,6 @@ projects.get("/api/projects/:id", async (c) => {
 const TIER_RANK: Record<string, number> = { concept: 0, studio: 1, production: 2 };
 
 projects.post("/api/projects", async (c) => {
-  requireShownAccount(c);
   const body = await parseBody(await c.req.json().catch(() => null), createProjectSchema);
   const userId = c.get("userId");
   const user = c.get("user");

@@ -45,6 +45,15 @@ it('writes nothing when the page still shows another account than the browser is
   expect((await from(other.id)).status).toBe(401);
   expect((await from(other.id, '/api/projects', {title: 'Private hall', category: 'stage-design', chatType: 'concept'})).status).toBe(401);
   expect(await count('scene_creations')).toBe(0); expect(await count('projects')).toBe(0); expect(await count('scenes')).toBe(0);
+  // The same flow's other writes, into a project this session does own.
+  const own = await (await create(input())).json() as Scene;
+  const brief = {projectId: own.projectId, brief: body.brief, discipline: 'stage'};
+  for (const path of ['/api/breakdowns', '/api/breakdowns/manual', '/api/breakdowns/deterministic'])
+    expect((await from(other.id, path, brief)).status, path).toBe(401);
+  expect(await count('breakdowns')).toBe(0);
+  const image = await requestAs(user, '/api/assets', {method: 'POST', headers: {'Content-Type': 'image/png', [SHOWN_ACCOUNT_HEADER]: other.id}, body: new Uint8Array([0x89, 0x50, 0x4e, 0x47])});
+  expect(image.status).toBe(401);
+  expect((await env.BUCKET.list({prefix: `users/${user.id}/`})).objects).toEqual([]);
   expect((await from(user.id)).status).toBe(201);
 });
 it('rolls back project, scene and take together and resumes the same receipt after an interrupted write', async () => {

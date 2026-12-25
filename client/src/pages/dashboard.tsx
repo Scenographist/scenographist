@@ -34,6 +34,7 @@ import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { nothingFocused, onceFocusReturned } from "@/lib/return-focus";
 import { useShortcut } from "@/lib/shortcuts";
 import { relativeTime } from "@/lib/relative-time";
+import { shownAccount } from "@/lib/shown-account";
 import { keepBrief, onKeptBriefChanged, onKeptBriefElsewhere, readKeptBrief } from "@/lib/kept-brief";
 import { briefDestination, destinationKnown, destinationReason, type BriefDestination } from "@/lib/brief-destination";
 import { cn } from "@/lib/utils";
@@ -182,7 +183,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
       for (const f of files.slice(0, room)) {
         const res = await fetch("/api/assets", {
           method: "POST",
-          headers: { "Content-Type": f.type || "application/octet-stream", "X-Filename": f.name },
+          headers: { "Content-Type": f.type || "application/octet-stream", "X-Filename": f.name, ...shownAccount(user?.id) },
           body: f,
           credentials: "include",
         });
