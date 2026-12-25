@@ -16,7 +16,7 @@ describe("workspaces (#149)", () => {
     expect(currentWorkspace("/studio", "review=1")).toBe("studio");
     expect(currentWorkspace("/admin/audit")).toBe("operations");
     expect(currentWorkspace("/apps")).toBe("connect");
-    for (const route of ["/dashboard", "/projects", "/draw", "/voice", "/queue", "/settings", "/tasks", "/files"]) expect(currentWorkspace(route)).toBeNull();
+    for (const route of ["/dashboard", "/projects", "/draw", "/queue", "/settings", "/tasks", "/files"]) expect(currentWorkspace(route)).toBeNull();
   });
 
   it("keeps the scene when switching, and gives Review no destination without one", () => {

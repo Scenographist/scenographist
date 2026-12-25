@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useId,
@@ -16,6 +18,8 @@ import {
   SheetTitle,
   SheetDescription,
 } from "@/components/ui/sheet";
+import { AudioLines, PenTool, Square } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { LengthInput } from "@/components/ui/length-input";
@@ -48,6 +52,7 @@ import { boundsSchema, disciplineSchema, type Discipline, type Scene } from "@sh
 import type { DashboardScene, Project } from "@shared/schema";
 import { beginFirstSteps } from "@/components/studio/first-steps-model";
 import { useAuth } from "@/hooks/use-auth";
+import { useDictation } from "@/hooks/use-dictation";
 import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { deterministicBreakdown, THREE_ROOM_BRIEF } from "@shared/deterministic-breakdown";
 import { createFreeBreakdown, FreeDraftError, freeBreakdownRequestSchema, type FreeBreakdownRequest } from "@/lib/free-breakdown";
@@ -115,6 +120,11 @@ function refusal(status: number | undefined, message: string): string {
   if (status === 409) return "This did not match the request already sent. Nothing was created. Your choices are kept; create again.";
   return `${serverReason(message).replace(/[.\s]+$/, "")}. Nothing was created. Your choices are kept.`;
 }
+const SketchBoard = lazy(() => import("@/pages/draw"));
+/** What is said goes after what is written: on the same line, unless the text ends one. */
+export const spokenAfter = (written: string, said: string) =>
+  !said ? written : !written || /\s$/.test(written) ? written + said : `${written} ${said}`;
+
 export interface NewSceneInput {
   projectId?: string;
   /**
@@ -130,6 +140,9 @@ export interface NewSceneInput {
   startBreakdown?: boolean;
   /** #362: the start the Scenes page chose (Try a sample or Start blank). */
   start?: CreationStart;
+  /** Open on the brief with Speak ready, or with the sketch board up. */
+  speak?: boolean;
+  sketch?: boolean;
   /** #543: the refused request to continue. */
   refusedRequestId?: string;
 }
@@ -176,6 +189,14 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
     >
       <SheetContent
         className="w-full sm:max-w-5xl overflow-y-auto"
+        // Opened to speak (#155): start on Speak. Here, not in an effect, so the
+        // sheet has already noted where focus returns to when it closes.
+        onOpenAutoFocus={(event) => {
+          const speak = input?.value.speak ? (event.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-testid="button-brief-speak"]') : null;
+          if (!speak) return;
+          event.preventDefault();
+          speak.focus();
+        }}
       >
         <SheetHeader>
           <SheetTitle>New scene</SheetTitle>
@@ -270,6 +291,10 @@ function BreakdownFlow({
       initial.projectId ?? NEW_PROJECT,
     ),
     destinationTouched = useRef(!!initial.projectId || !!initial.newProject),
+    // Opened on Speak or Sketch without a project: the default destination applies on the brief too.
+    untargeted = useRef((!!initial.speak || !!initial.sketch) && !initial.projectId && !initial.newProject),
+    // The project that default chose, which must not pull its saved brief run over an empty brief.
+    defaulted = useRef<string | null>(null),
     // The destination came back with a refused request, so its saved brief run
     // must not take the place of the choices beside the refusal (#543).
     // The stored request this sheet speaks for. An earlier refusal is one only
@@ -358,10 +383,15 @@ function BreakdownFlow({
   // #353: with several projects the most recent one is the selected
   // destination until the user changes it; a zero-project account gets a new
   // project proposed together with the scene.
+  // Speak and Sketch open on the brief with no destination of their own (they
+  // were pages, not a project's actions), so they get the same default.
   useEffect(() => {
-    if (mode !== "create" || destinationTouched.current) return;
+    if (destinationTouched.current || (mode !== "create" && !untargeted.current)) return;
     const list = projectsQuery.data;
-    if (list?.length && (projectId === NEW_PROJECT || !list.some(p => p.id === projectId))) setProjectId(list[0].id);
+    if (list?.length && (projectId === NEW_PROJECT || !list.some(p => p.id === projectId))) {
+      if (mode !== "create") defaulted.current = list[0].id;
+      setProjectId(list[0].id);
+    }
   }, [mode, projectsQuery.data, projectId]);
   // A confirmed-empty account always creates the project with the scene.
   const destinationId = mode === "create" && projectsQuery.data?.length === 0 ? NEW_PROJECT : projectId;
@@ -589,6 +619,7 @@ function BreakdownFlow({
     // The creation view's own default destination never pulls the user into a
     // brief run; an entry's project or the user's choice does.
     if (modeRef.current === "create" && (!destinationTouched.current || destinationRestored.current)) return;
+    if (defaulted.current === projectId) return;
     const id = sessionStorage.getItem(storageKey);
     if (!id) return;
     let active = true;
@@ -852,10 +883,29 @@ function BreakdownFlow({
       if (mounted.current) setBusy(false);
     }
   };
+  // Speaking adds to what is written; a refusal leaves the field to type in.
+  const spokenOnto = useRef("");
+  const briefField = useRef<HTMLTextAreaElement>(null);
+  const dictation = useDictation(
+    (said) => { setBrief(spokenAfter(spokenOnto.current, said)); setPrecheck(null); },
+    () => briefField.current?.focus(),
+  );
+  const speak = () => { if (!dictation.recording) spokenOnto.current = brief; dictation.toggle(); };
+  const speechStatus = dictation.problem ?? (dictation.recording ? "Listening… your words are added to the brief. Typing or Stop ends it."
+    : dictation.stopped ? "Stopped. Your words are in the brief to edit." : "");
+  // A change made by hand ends the recording first, so what is heard next cannot take its place.
+  const writeBrief = (text: string) => { dictation.stop(); setBrief(text); setPrecheck(null); };
+  const [sketching, setSketching] = useState(!!initial.sketch);
+  // The first reply of a creation this sheet just sent is still due: the brief stays on screen meanwhile.
+  const firstReplyDue = busy && !attempt && holds(pendingCreation?.requestId);
+  // A recording ends whenever its Stop button is not on screen: another step or
+  // view, a creation that lost its reply, or the sketch board over the brief.
+  const speakShown = mode === "brief" && step === 0 && !sketching && !(pendingCreation && !firstReplyDue);
+  useEffect(() => { if (!speakShown) dictation.stop(); }, [speakShown]);
   const upload = async (files: File[]) => {
     if (files.length + references.length > 6) {
       setError("Choose up to six reference images");
-      return;
+      return false;
     }
     setUploading(true);
     setError("");
@@ -883,8 +933,10 @@ function BreakdownFlow({
         // retrying that file does not discard or upload its siblings again.
         setReferences((values) => [...values, receipt.key]);
       }
+      return true;
     } catch (e) {
       setError(e instanceof Error ? serverReason(e.message) : "Upload failed");
+      return false;
     } finally {
       setUploading(false);
     }
@@ -962,7 +1014,6 @@ function BreakdownFlow({
   };
   // While the form's own first request is on its way the form stays, busy: it
   // is not unconfirmed until the reply is known to be missing.
-  const firstReplyDue = busy && !attempt && holds(pendingCreation?.requestId);
   if (pendingCreation && !firstReplyDue) return (
     <InterruptedCreation request={pendingCreation} projects={projectsQuery.data} failure={attempt?.failure ?? null} failures={attempt?.failures ?? 0}
       check={creationCheck} busy={busy} error={busy ? "" : attempt?.error ?? ""} onRetry={() => void empty()} onStartOver={() => void startOver()} />
@@ -1046,7 +1097,7 @@ function BreakdownFlow({
           <div className="flex flex-wrap gap-2">
             <Button disabled={busy} onClick={() => void startFree("manual")}>Write rows manually</Button>
             <Button variant="outline" disabled={busy || !brief.trim()} onClick={() => void startFree("deterministic")}>Parse explicit dimensions</Button>
-            <Button variant="outline" disabled={busy} onClick={() => {setBrief(THREE_ROOM_BRIEF);setStep(0);setPrecheck(null);}}>Use three-room recipe</Button>
+            <Button variant="outline" disabled={busy} onClick={() => {writeBrief(THREE_ROOM_BRIEF);setStep(0);}}>Use three-room recipe</Button>
           </div>
           <p>Recipe: Name | set/prop/light/people | quantity | width x depth x height (each with units) | material. Prefix a room name with “room:”. Missing scale stays unresolved; edit manually instead. These actions do not analyze or attach images. Keep project reference files in Files; existing saved brief drafts are unchanged.</p>
         </>}
@@ -1059,7 +1110,11 @@ function BreakdownFlow({
             <select
               className="block w-full border bg-background p-2"
               value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
+              onChange={(e) => {
+                // A choice made here stands, also "Create a new project" over the default.
+                if (untargeted.current) { destinationTouched.current = true; defaulted.current = null; }
+                setProjectId(e.target.value);
+              }}
             >
               <option value="">{projectsMoved ? "Choose again" : "Choose a project"}</option>
               <option value={NEW_PROJECT}>{initial.newProject ? `New project: ${newProjectTitle}` : "Create a new project"}</option>
@@ -1098,24 +1153,38 @@ function BreakdownFlow({
           )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label htmlFor={`${briefHelpId}-brief`}>Design brief or script page</label>
-            <span className="flex gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => { setBrief(SAMPLE_BRIEF); setPrecheck(null); }}>
+            <span className="flex flex-wrap justify-end gap-2" data-testid="brief-tools">
+              {/* Speaking and sketching were pages of their own (Voice, Draw). The name is the
+                  next action, Speak or Stop, so the button carries no pressed state beside it. */}
+              <Button type="button" variant={dictation.recording ? "secondary" : "outline"} size="sm" className="min-h-11 gap-1.5 sm:min-h-8"
+                aria-describedby={`${briefHelpId}-speech`} data-testid="button-brief-speak" onClick={speak}>
+                {dictation.recording ? <Square className="h-3.5 w-3.5" aria-hidden /> : <AudioLines className="h-3.5 w-3.5" aria-hidden />}
+                {dictation.recording ? "Stop" : "Speak"}
+              </Button>
+              <Button type="button" variant="outline" size="sm" className="min-h-11 gap-1.5 sm:min-h-8" disabled={uploading || references.length >= 6}
+                aria-haspopup="dialog" data-testid="button-brief-sketch" onClick={() => { setError(""); setSketching(true); }}>
+                <PenTool className="h-3.5 w-3.5" aria-hidden />Sketch
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => writeBrief(SAMPLE_BRIEF)}>
                 Use sample
               </Button>
-              <Button type="button" variant="outline" size="sm" disabled={!brief} onClick={() => { setBrief(""); setPrecheck(null); }}>
+              <Button type="button" variant="outline" size="sm" disabled={!brief} onClick={() => writeBrief("")}>
                 Clear
               </Button>
             </span>
           </div>
           <Textarea
             id={`${briefHelpId}-brief`}
+            ref={briefField}
             className="min-h-40"
             value={brief}
-            onChange={(e) => { setBrief(e.target.value); setPrecheck(null); }}
+            onChange={(e) => writeBrief(e.target.value)}
             aria-describedby={briefHelpId}
             aria-invalid={precheck ? true : undefined}
             placeholder="INT. ORBITAL OPERA HOUSE, NIGHT. A circular stage under a floating ring truss…"
           />
+          {/* Always in the page, so the first message is announced too; out of sight while it says nothing. */}
+          <p id={`${briefHelpId}-speech`} role="status" className={speechStatus ? "text-muted-foreground" : "sr-only"} data-testid="brief-speech">{speechStatus}</p>
           <p id={briefHelpId} className="flex flex-wrap justify-between gap-2 text-muted-foreground" data-testid="brief-readiness">
             <span>
               {countWords(brief)} word{countWords(brief) === 1 ? "" : "s"} · {brief.length} characters ·{" "}
@@ -1220,6 +1289,19 @@ function BreakdownFlow({
           </Button>
         </>
       )}
+      {/* The board fills the window, as its own page did; the brief waits underneath. */}
+      <Dialog open={sketching} onOpenChange={(next) => !next && setSketching(false)}>
+        <DialogContent className="flex h-dvh max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 p-0 left-0 top-0 sm:rounded-none [&>button]:hidden" data-testid="brief-sketch">
+          <DialogTitle className="sr-only">Sketch a reference</DialogTitle>
+          <DialogDescription className="sr-only">Draw a plan or an idea. Add to brief puts it with the reference images; nothing is generated here.</DialogDescription>
+          {error && <p role="alert" className="border-b border-destructive px-4 py-2 text-xs text-destructive">{error}</p>}
+          <div className="min-h-0 flex-1">
+            <Suspense fallback={<p role="status" className="p-4 text-sm">Opening the board…</p>}>
+              <SketchBoard sketch={{ onCancel: () => setSketching(false), onUse: async (file) => { if (await upload([file])) setSketching(false); } }} />
+            </Suspense>
+          </div>
+        </DialogContent>
+      </Dialog>
       {step === 1 && (
         <>
           {busy || breakdown?.status === "working" ? (

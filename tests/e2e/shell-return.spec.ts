@@ -159,7 +159,7 @@ test('a remembered scene that was deleted is forgotten once Studio finds that ou
   await expect(page.locator('canvas')).toHaveCount(1);
   // Studio learns it from its own read; the answer is the one a deleted scene gets.
   await page.route(`**/api/scenes/${scene.id}`, (route) => route.fulfill({ status: 404, json: { error: 'Scene not found' } }));
-  await page.goto('/voice');
+  await page.goto('/tasks');
   await expect(page.getByTestId('link-active-workspace')).toHaveAttribute('href', `/studio/${scene.id}`);
   await page.getByTestId('link-active-workspace').click();
   await expect(page.getByRole('heading', { name: 'Scene not found' })).toBeVisible();
@@ -197,7 +197,7 @@ test('phone: the workspace name is whole, Connect keeps the scene, Projects has 
   await expect(page).toHaveURL(new RegExp(`/studio/${scene.id}$`));
   await expect(page.getByText(/^Selection · W 3\.0 m/)).toBeVisible();
 
-  await page.goto('/voice');
+  await page.goto('/tasks');
   await find(page, 'Go to Projects');
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/\/projects$/);
@@ -266,8 +266,8 @@ test('New scene offers the project last worked in, and More says what runs and t
 
   const asked: string[] = [];
   page.on('request', (r) => asked.push(new URL(r.url()).pathname));
-  await page.goto('/voice');
-  await expect(chooser(page)).toHaveText('Voice');
+  await page.goto('/tasks');
+  await expect(chooser(page)).toHaveText('Tasks');
   expect(asked).not.toContain('/api/billing/credits');
   expect(asked).not.toContain('/api/generate/jobs');
   await page.getByTestId('button-more').click();

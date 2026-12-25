@@ -43,7 +43,7 @@ The free response reports zero quoted credits and identifies `manual` or
 `explicit-lines/v1`. Historical hosted estimates are not execution permission.
 No hosted baseline, model quality, latency or licence approval is claimed.
 
-Help and Commands expose versioned `workspace-tools/v1` purpose, inputs, outputs,
+Help and Commands expose versioned `workspace-tools/v2` purpose, inputs, outputs,
 availability and cost guidance, plus the free sample (Harbour light, `docs/free-scene-creation.md`) and this
 explicit three-room recipe. Opening Help, the sample or the recipe sends no
 authoring/generation request. The recipe explicitly names a new project and does not choose #514's dashboard loading default.

@@ -52,7 +52,7 @@ function useFieldRail(field: boolean) {
 
 /**
  * The rail (#149) keeps only Scenes and the active workspace: the open one, or
- * the returning user's last one. Apps, Draw, Voice, Jobs and Account are in
+ * the returning user's last one. Apps, Jobs, Files and Account are in
  * More; other workspaces are in the breadcrumb chooser and Commands.
  */
 export function AppSidebar() {
@@ -111,7 +111,7 @@ export function AppSidebar() {
       </SidebarContent>
 
       <SidebarFooter className="p-3">
-        <p className="text-[11px] leading-relaxed text-muted-foreground">Apps, Draw, Voice, Jobs and Account are in More</p>
+        <p className="text-[11px] leading-relaxed text-muted-foreground">Apps, Jobs, Files and Account are in More</p>
       </SidebarFooter>
     </Sidebar>
   );

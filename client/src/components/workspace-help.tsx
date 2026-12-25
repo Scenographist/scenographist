@@ -8,11 +8,11 @@ import { SAMPLE } from '@/components/new-scene/creation-panel';
 import { FREE_SAMPLES } from '@shared/scene-creation';
 import { THREE_ROOM_BRIEF } from '@shared/deterministic-breakdown';
 
-export const WORKSPACE_HELP_VERSION='workspace-tools/v1';
+export const WORKSPACE_HELP_VERSION='workspace-tools/v2';
 export const WORKSPACE_TOOLS=[
   ['Studio','An existing or new scene','Place and edit dimensioned proxy objects; save takes and review links','Manual placement, editing, saving and viewing use 0 credits. Available actions depend on the selected discipline.'],
-  ['Draw','A blank canvas or a project photograph','Keyboard/pointer markup; download or save a flattened image','Drawing is free. Generate is separate, requires an available recipe and an approved server quote.'],
-  ['Voice','Typed scene brief; microphone optional','Editable text sent into the same New scene flow','Typing works after microphone denial. Manual breakdown is free; hosted assistance is unavailable.'],
+  ['New scene: Speak and Sketch','A brief you type or speak, and a sketch you draw on the board','Editable text in the brief, and the sketch as one of its reference images','Speaking and sketching are free and create nothing by themselves. Typing works when the microphone is refused. No model reads a reference image at present.'],
+  ['Mark up a photo','A project photograph, opened from Files','Keyboard/pointer markup; download or save a flattened image','Drawing is free. Generate is separate, requires an available recipe and an approved server quote.'],
   ['Files','An explicitly selected project and your uploads','Project-owned file list and downloads','No model analysis. Storage is measured per project; account-wide limits are not claimed.'],
   ['Tasks','A title and optional owned project','Saved task on Kanban','Free. Sprint creation is unavailable; Scrum explains its prerequisite and returns to Kanban.'],
   ['Apps / Connect','An available connector and its authorized scope','Connection setup and permitted exchanges','Availability depends on configuration and authorization. Opening Apps starts no job; exported files remain one-way unless a live connector explicitly supports an exchange.'],

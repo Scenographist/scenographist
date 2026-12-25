@@ -71,7 +71,6 @@ const ROUTE_LABELS: Record<string, string> = {
   queue: "Jobs",
   files: "Files",
   tasks: "Tasks",
-  voice: "Voice",
   draw: "Draw",
   settings: "Settings",
 };

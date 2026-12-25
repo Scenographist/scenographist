@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
 
 // #149: the focused shell. The rail keeps Scenes and the active workspace;
-// Apps, Draw, Voice, Jobs and Account are in More; workspaces switch from the
+// Apps, Jobs, Files and Account are in More; workspaces switch from the
 // breadcrumb chooser, G-sequences and Commands. Synthetic account and scene.
 test.use({ screenshot: 'off', trace: 'off' });
 
@@ -15,7 +15,7 @@ const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.
 const chooser = (page: Page) => page.getByRole('button', { name: /Switch workspace$/ });
 // On phones More also holds New scene, and its name says so.
 const more = (page: Page) =>
-  page.getByRole('button', { name: `More: ${page.viewportSize()!.width < 768 ? 'new scene, ' : ''}apps, draw, voice, jobs, account`, exact: true });
+  page.getByRole('button', { name: `More: ${page.viewportSize()!.width < 768 ? 'new scene, ' : ''}apps, jobs, files, account`, exact: true });
 // Popovers fade and zoom in for 150 ms. Scan or measure only once that has
 // finished: mid-fade the text is part-transparent, so axe blends it into the
 // background and reports contrast the settled panel does not have.
@@ -45,7 +45,7 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
   await expect(rail.getByTestId('link-active-workspace')).toHaveAttribute('aria-current', 'page');
   await expect(rail.getByTestId('link-active-workspace')).toContainText('Studio');
   for (const moved of ['link-apps', 'link-draw', 'link-voice', 'link-render-queue', 'button-user-menu', 'link-new-scene']) await expect(page.getByTestId(moved)).toHaveCount(0);
-  await expect(rail).toContainText('Apps, Draw, Voice, Jobs and Account are in More');
+  await expect(rail).toContainText('Apps, Jobs, Files and Account are in More');
 
   // Compact breadcrumb: Scenes / workspace chooser; the clock left the top bar.
   const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
@@ -90,7 +90,7 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
   // The top bar shows New scene here, so More does not repeat it.
   await expect(page.getByRole('banner').getByRole('link', { name: 'New scene', exact: true })).toBeVisible();
   await expect(menu.getByRole('link', { name: /^New scene/ })).toHaveCount(0);
-  for (const [name, href] of [['Apps', '/apps'], ['Draw', '/draw'], ['Voice', '/voice'], ['Jobs', '/queue'], ['Files', '/files'], ['Tasks', '/tasks']])
+  for (const [name, href] of [['Apps', '/apps'], ['Jobs', '/queue'], ['Files', '/files'], ['Tasks', '/tasks']])
     await expect(menu.getByRole('link', { name: new RegExp(`^${name}`) })).toHaveAttribute('href', href);
   const account = page.getByRole('region', { name: 'Account' });
   await expect(account).toContainText('@example.test');
@@ -110,9 +110,9 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
   await page.keyboard.press('Escape');
   await expect(more(page)).toBeFocused();
   await more(page).click();
-  await menu.getByRole('link', { name: /^Draw/ }).click();
-  await expect(page).toHaveURL(/\/draw$/);
-  await expect(chooser(page)).toHaveText('Draw');
+  await menu.getByRole('link', { name: /^Apps/ }).click();
+  await expect(page).toHaveURL(/\/apps$/);
+  await expect(chooser(page)).toHaveText('Apps');
 
   // The returning user's last workspace stays in the rail on a More page.
   await expect(rail.getByTestId('link-active-workspace')).toHaveAttribute('href', `/studio/${s.id}?review=1`);
@@ -120,9 +120,10 @@ test('desktop: rail, workspace chooser, More, keyboard sequences and recovery at
 
   // Commands reaches the same places.
   await page.keyboard.press('ControlOrMeta+k');
-  await page.getByPlaceholder('Find a command').fill('Open Voice');
+  await page.getByPlaceholder('Find a command').fill('Open Files');
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/\/voice$/);
+  // Files adds the project it opened on to its address.
+  await expect(page).toHaveURL(/\/files(\?.*)?$/);
   // Until the palette has gone its input still has focus and takes Ctrl+K.
   await expect(page.getByRole('dialog', { name: 'Commands' })).toHaveCount(0);
   await page.keyboard.press('ControlOrMeta+k');
@@ -268,7 +269,7 @@ for (const [width, height] of [[390, 844], [320, 844]] as const) {
 
     // Every other page offers the same row. Settings is a modal dialog over
     // the shell, so its top bar, More included, is behind it until it closes.
-    for (const path of ['/dashboard', '/projects', `/studio/${s.id}`, '/apps', '/draw', '/voice', '/queue', '/files', '/tasks']) {
+    for (const path of ['/dashboard', '/projects', `/studio/${s.id}`, '/apps', '/queue', '/files', '/tasks']) {
       await page.goto(path);
       await more(page).tap();
       await expect(row, path).toBeVisible();

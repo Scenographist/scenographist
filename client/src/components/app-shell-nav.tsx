@@ -3,7 +3,6 @@ import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useSearch } from "wouter";
 import {
   ArrowLeft,
-  AudioLines,
   Command,
   Check,
   CircleHelp,
@@ -17,13 +16,13 @@ import {
   LogOut,
   MoreHorizontal,
   PenLine,
-  PenTool,
   Settings,
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { accountDisplayName, accountInitials } from "@/lib/account-identity";
 import { Button } from "@/components/ui/button";
+import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { AppClock } from "@/components/app-chrome";
 import { openCommands } from "@/components/command-palette";
 import { useLargeText } from "@/hooks/use-large-text";
@@ -323,11 +322,12 @@ export function displayNameFor(user: { firstName?: string | null; lastName?: str
   return accountDisplayName(user);
 }
 
+/** No dialog or sheet is open over the page. The command list is one itself and does not count, so its own rows stay available. */
+const noDialogOpen = () => !Array.from(document.querySelectorAll('[role="dialog"]')).some((dialog) => !dialog.querySelector("[cmdk-root]"));
+
 /** Destinations that left the rail for More (#149), in the order More lists them. */
 export const MORE_ITEMS = [
   { id: "apps", label: "Apps", note: "Integrations", href: "/apps", testId: "link-apps", icon: LayoutGrid },
-  { id: "draw", label: "Draw", note: "Over a plan or photo", href: "/draw", testId: "link-draw", icon: PenTool },
-  { id: "voice", label: "Voice", note: "Typed or spoken brief", href: "/voice", testId: "link-voice", icon: AudioLines },
   { id: "jobs", label: "Jobs", note: "Render queue", href: "/queue", testId: "link-render-queue", icon: ListTree },
   { id: "files", label: "Files", note: "Project uploads", href: "/files", testId: "link-files", icon: FolderOpen },
   { id: "tasks", label: "Tasks", note: "Kanban", href: "/tasks", testId: "menu-tasks", icon: ListTodo },
@@ -378,7 +378,7 @@ function CreditsNote() {
 const LIVE_NOTES: Partial<Record<(typeof MORE_ITEMS)[number]["id"], () => JSX.Element>> = { apps: AppsNote, jobs: JobsNote };
 
 /**
- * More (#149): the one disclosure for Apps, Draw, Voice, Jobs, Files, Tasks
+ * More (#149): the one disclosure for Apps, Jobs, Files, Tasks
  * and the account (settings, local clock, sign out). On phones it also starts
  * with New scene, because a page's own actions take its place in the top bar.
  * Below 900 px it also has the open scene's brief, when there is one.
@@ -391,7 +391,7 @@ export function MoreMenu() {
   const large = useLargeText();
   const [location, navigate] = useLocation();
   const { user } = useAuth();
-  useShortcut({ id: "shell-more", label: "Open More: apps, draw, voice, jobs, account", key: "", run: useCallback(() => setOpen(true), []), group: "Shell" });
+  useShortcut({ id: "shell-more", label: "Open More: apps, jobs, files, account", key: "", run: useCallback(() => setOpen(true), []), group: "Shell" });
   // Every destination in More is also a palette command. New scene already has
   // one: Workspace: First project (G F) opens the same /projects/new flow.
   useEffect(() => {
@@ -405,6 +405,11 @@ export function MoreMenu() {
           group: "Shell",
         }),
       ),
+      // Speaking and sketching a brief are part of New scene (they were Voice and Draw).
+      // Named so that typing "new scene" still finds plain New scene first. Off while a
+      // dialog is open: over New scene itself they would start it again and empty its brief.
+      registerShortcut({ id: "shell-new-scene-speak", label: "Speak a brief (New scene)", key: "", run: () => openNewScene({ brief: "", speak: true }), enabled: noDialogOpen, group: "Shell" }),
+      registerShortcut({ id: "shell-new-scene-sketch", label: "Sketch a reference (New scene)", key: "", run: () => openNewScene({ brief: "", sketch: true }), enabled: noDialogOpen, group: "Shell" }),
       registerShortcut({ id: "shell-open-settings", label: "Open Settings", key: "", run: () => navigate("/settings"), group: "Shell" }),
     ];
     return () => offs.forEach((off) => off());
@@ -434,7 +439,7 @@ export function MoreMenu() {
           <MoreHorizontal className="h-4 w-4" aria-hidden />
           {/* The name lists what the panel holds at this width. */}
           <span className="sr-only">
-            More: {large && <span className="lg:hidden">commands, </span>}<span className="md:hidden">new scene, </span>{sceneBrief && <span className="min-[900px]:hidden">scene brief, </span>}apps, draw, voice, jobs, account
+            More: {large && <span className="lg:hidden">commands, </span>}<span className="md:hidden">new scene, </span>{sceneBrief && <span className="min-[900px]:hidden">scene brief, </span>}apps, jobs, files, account
           </span>
         </Button>
       </PopoverTrigger>
