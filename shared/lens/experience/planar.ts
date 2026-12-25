@@ -1,8 +1,4 @@
 /** Bounded XZ primitives used by the optional planning analyses, in metres. */
-import polygonClipping, {
-  type MultiPolygon,
-  type Polygon,
-} from "polygon-clipping";
 import type { Vec2 } from "../geometry";
 import { boundsSchema, sceneObjectSchema, type Scene } from "../../scene";
 import {
@@ -10,12 +6,13 @@ import {
   distance,
   onSegment,
   pointSegmentDistance,
-  polygonArea,
   validPolygon,
 } from "./geometry";
 
 export const PLAN_EPSILON_M = 1e-9;
 export const MAX_PLAN_WORK = 2_000_000;
+/** Strip and edge visits in one area sum; outlines that cross each other very many times are refused. */
+const MAX_AREA_WORK = 10_000_000;
 export type PlanPolygon = readonly Vec2[];
 export function checkPoint(p: Vec2) {
   if (
@@ -102,9 +99,14 @@ export function segmentContact(
     return { kind: "touch", a: [ta, ta], b: [tb, tb], points: [{ ...p }] };
   }
   const den = cross(r, s);
+  // Also parallel when the shorter segment turns away by no more than the tolerance: the edges of two boxes turned
+  // together differ by coordinate rounding, and would otherwise meet in one point instead of along their length.
   const parallel =
     Math.abs(den) <=
-    8 * Number.EPSILON * (Math.abs(r.x * s.z) + Math.abs(r.z * s.x));
+    Math.max(
+      PLAN_EPSILON_M * Math.max(lr, ls),
+      8 * Number.EPSILON * (Math.abs(r.x * s.z) + Math.abs(r.z * s.x)),
+    );
   if (!parallel) {
     const ta = cross(q, s) / den,
       tb = cross(q, r) / den;
@@ -189,37 +191,81 @@ export function segmentZones(a: Vec2, b: Vec2, polygon: PlanPolygon) {
   }
   return intervals;
 }
-const asPolygon = (p: PlanPolygon): Polygon => [p.map((v) => [v.x, v.z])];
-/** Subtract interior rings (Boolean results can have holes, even though inputs cannot). */
-export function multiArea(polygons: MultiPolygon) {
-  return polygons.reduce(
-    (sum, rings) =>
-      sum +
-      rings.reduce(
-        (n, ring, i) =>
-          n +
-          (i === 0 ? 1 : -1) * polygonArea(ring.map(([x, z]) => ({ x, z }))),
-        0,
-      ),
-    0,
+type Interval = [number, number];
+type Edge = { minX: number; maxX: number; a: Vec2; b: Vec2; owner: number };
+/** Sorted, disjoint union. */
+function merged(intervals: Interval[]) {
+  const out: Interval[] = [];
+  for (const [lo, hi] of intervals.sort((p, q) => p[0] - q[0])) {
+    const last = out[out.length - 1];
+    if (last && lo <= last[1]) last[1] = Math.max(last[1], hi);
+    else out.push([lo, hi]);
+  }
+  return out;
+}
+/**
+ * Area inside `region` and inside at least one of `polygons`, all simple.
+ * The plan is cut at every vertex and edge crossing. Between two cuts no edges cross, so the covered length changes
+ * linearly and its middle value times the strip's width is the exact area. Nothing is stitched into output rings, so
+ * flush, turned edges can only shift the result by coordinate rounding; the Boolean library threw or lost whole pieces.
+ */
+function coveredArea(region: PlanPolygon, polygons: readonly PlanPolygon[]) {
+  const edges: Edge[] = [region, ...polygons].flatMap((polygon, owner) =>
+    polygonEdges(polygon)
+      .filter(([a, b]) => a.x !== b.x)
+      .map(([a, b]) => ({ minX: Math.min(a.x, b.x), maxX: Math.max(a.x, b.x), a, b, owner })),
   );
+  edges.sort((p, q) => p.minX - q.minX);
+  const cuts = edges.flatMap((e) => [e.minX, e.maxX]);
+  for (let i = 0; i < edges.length; i++)
+    for (let j = i + 1; j < edges.length && edges[j].minX < edges[i].maxX; j++) {
+      if (edges[i].owner === edges[j].owner) continue;
+      const { a, b } = edges[i],
+        { a: c, b: d } = edges[j],
+        r = sub(b, a),
+        s = sub(d, c),
+        t = cross(sub(c, a), s) / cross(r, s),
+        x = a.x + r.x * t;
+      // Not finite for parallel edges, which need no cut.
+      if (x > edges[j].minX && x < Math.min(edges[i].maxX, edges[j].maxX)) cuts.push(x);
+    }
+  cuts.sort((p, q) => p - q);
+  let area = 0,
+    next = 0,
+    work = 0,
+    active: Edge[] = [];
+  for (let i = 1; i < cuts.length; i++) {
+    const lo = cuts[i - 1],
+      hi = cuts[i];
+    if (hi <= lo) continue;
+    const x = lo + (hi - lo) / 2;
+    while (next < edges.length && edges[next].minX <= lo) active.push(edges[next++]);
+    active = active.filter((e) => e.maxX >= hi);
+    work += active.length;
+    if (work > MAX_AREA_WORK) throw new Error("Planning analysis exceeds its work budget");
+    const crossings = new Map<number, number[]>();
+    for (const { a, b, owner } of active) {
+      const z = a.z + (b.z - a.z) * ((x - a.x) / (b.x - a.x)),
+        list = crossings.get(owner);
+      if (list) list.push(z);
+      else crossings.set(owner, [z]);
+    }
+    const inside: Interval[] = [],
+      covered: Interval[] = [];
+    crossings.forEach((zs, owner) => {
+      zs.sort((p, q) => p - q);
+      for (let k = 1; k < zs.length; k += 2) (owner === 0 ? inside : covered).push([zs[k - 1], zs[k]]);
+    });
+    let length = 0;
+    const union = merged(covered);
+    for (const [p, q] of inside)
+      for (const [r, s] of union) length += Math.max(0, Math.min(q, s) - Math.max(p, r));
+    area += length * (hi - lo);
+  }
+  return area;
 }
-export function intersectionArea(a: PlanPolygon, b: PlanPolygon) {
-  return multiArea(polygonClipping.intersection(asPolygon(a), asPolygon(b)));
-}
-export function unionInside(
-  venue: PlanPolygon,
-  polygons: readonly PlanPolygon[],
-) {
-  if (!polygons.length) return 0;
-  const [first, ...rest] = polygons.map(asPolygon);
-  return multiArea(
-    polygonClipping.intersection(
-      asPolygon(venue),
-      polygonClipping.union(first, ...rest),
-    ),
-  );
-}
+export const intersectionArea = (a: PlanPolygon, b: PlanPolygon) => coveredArea(a, [b]);
+export const unionInside = (venue: PlanPolygon, polygons: readonly PlanPolygon[]) => coveredArea(venue, polygons);
 /**
  * Boundary-inclusive full polygon containment; vertices alone fail for concave venues.
  * Both polygons are simple, so `inner` lies within `outer` when its whole outline does. Each edge is cut where the
