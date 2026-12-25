@@ -25,8 +25,10 @@ async function find(page: Page, text: string) {
   await page.getByRole('button', { name: /^Open commands/ }).click();
   await page.getByPlaceholder('Find a command').fill(text);
 }
-/** The Guided panel is named after the one selected object. */
-const panel = (page: Page, name: string) => page.getByRole('complementary', { name: `${name} size and position` });
+/** The one selected object by name: its row in the list, or the panel named after it where that stands in for the list. */
+const row = (page: Page, name: string | RegExp) => page.getByRole('option', { name, selected: true });
+const selection = (page: Page, name: string) =>
+  page.getByRole('complementary', { name: `${name} size and position` }).or(row(page, new RegExp(`^${name}`))).first();
 const settled = (page: Page) =>
   page.locator('[data-radix-popper-content-wrapper]').evaluateAll((els) => Promise.all(els.flatMap((el) => el.getAnimations({ subtree: true }).map((a) => a.finished))));
 
@@ -63,7 +65,7 @@ test('Connect and back by S, chooser, rail and Back keeps the scene, selection a
   await find(page, 'projection');
   await palette(page).getByRole('option', { name: /^Projection screen/ }).click();
   await expect(palette(page)).toHaveCount(0);
-  await expect(panel(page, 'Projection screen')).toBeVisible();
+  await expect(selection(page, 'Projection screen')).toBeVisible();
   const area = (await canvas.boundingBox())!;
   const clip = { x: area.x + area.width / 2 - 200, y: area.y + area.height / 2 - 150, width: 400, height: 300 };
   await page.waitForTimeout(800);
@@ -104,7 +106,7 @@ test('Connect and back by S, chooser, rail and Back keeps the scene, selection a
     }
     await go();
     await expect(page, name).toHaveURL(new RegExp(`/studio/${scene.id}$`));
-    await expect(panel(page, 'Projection screen'), name).toBeVisible();
+    await expect(selection(page, 'Projection screen'), name).toBeVisible();
     await expect.poll(async () => pixelChange(page, left, await page.screenshot({ clip })), { message: `${name} keeps the camera` }).toBeLessThan(0.01);
   }
 
@@ -122,7 +124,7 @@ test('an object deleted while the person was on Connect is not selected on the w
   await page.goto(`/studio/${scene.id}`);
   await find(page, 'projection');
   await palette(page).getByRole('option', { name: /^Projection screen/ }).click();
-  await expect(panel(page, 'Projection screen')).toBeVisible();
+  await expect(selection(page, 'Projection screen')).toBeVisible();
   await page.locator('body').press('g');
   await page.locator('body').press('c');
   await expect(page).toHaveURL(/\/apps$/);
@@ -132,6 +134,7 @@ test('an object deleted while the person was on Connect is not selected on the w
   // The list is what Guided shows with nothing selected.
   await expect(page.getByRole('listbox', { name: 'Scene objects' }).getByRole('option')).toHaveCount(1);
   await expect(page.getByRole('complementary', { name: / size and position$/ })).toHaveCount(0);
+  await expect(row(page, /./)).toHaveCount(0);
 });
 
 test('a scene that was not found is not remembered: Connect goes back to the one that was open', async ({ page, context }) => {
@@ -181,7 +184,7 @@ test('phone: the workspace name is whole, Connect keeps the scene, Projects has 
   await find(page, 'harbour bench');
   await palette(page).getByRole('option', { name: /^Harbour bench/ }).click();
   await expect(palette(page)).toHaveCount(0);
-  await expect(page.locator('[data-dimension="width"]')).toBeVisible();
+  await expect(page.getByText(/^Selection · W 3\.0 m/)).toBeVisible();
 
   await chooser(page).click();
   await page.getByTestId('link-workspace-connect').click();
@@ -192,7 +195,7 @@ test('phone: the workspace name is whole, Connect keeps the scene, Projects has 
   await settled(page);
   await page.getByTestId('link-workspace-studio').click();
   await expect(page).toHaveURL(new RegExp(`/studio/${scene.id}$`));
-  await expect(page.locator('[data-dimension="width"]')).toBeVisible();
+  await expect(page.getByText(/^Selection · W 3\.0 m/)).toBeVisible();
 
   await page.goto('/voice');
   await find(page, 'Go to Projects');
@@ -222,7 +225,7 @@ test('a scene with many objects adds eight rows at most to Commands, and scenes 
   await expect(palette(page)).toContainText('8 of 60, type more of the name');
   await page.getByPlaceholder('Find a command').fill('flat 47');
   await page.keyboard.press('Enter');
-  await expect(panel(page, 'Flat 47')).toBeVisible();
+  await expect(selection(page, 'Flat 47')).toBeVisible();
   await expect(palette(page)).toHaveCount(0);
 
   await find(page, 'mirror pav');
@@ -286,7 +289,7 @@ test('Enter in Commands runs the name that was typed or pasted, and this scene\'
   await find(page, 'Riser');
   await expect(row('Riser')).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Enter');
-  await expect(panel(page, 'Riser')).toBeVisible();
+  await expect(selection(page, 'Riser')).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/studio/${scene.id}$`));
 
   // Typed, with the other scenes listed too: the object of this scene is first.
@@ -297,7 +300,7 @@ test('Enter in Commands runs the name that was typed or pasted, and this scene\'
     await expect(palette(page).getByRole('option', { disabled: false }).first()).toHaveAccessibleName(new RegExp(`^${name}`));
     await expect(row(name).first()).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Enter');
-    await expect(panel(page, name)).toBeVisible();
+    await expect(selection(page, name)).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`/studio/${scene.id}$`));
   }
 
