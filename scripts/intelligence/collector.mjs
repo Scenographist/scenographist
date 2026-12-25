@@ -12,7 +12,7 @@
 //      bomb or duplicate gets through;
 //   5. bound to the run by its manifest.json (#586), against a manifest digest
 //      and job the caller holds, never against anything in the zip;
-//   6. reduced to a record, and its JSON, JSONL and text members are redacted
+//   6. reduced to a record, and its JSON and JSONL members are redacted
 //      (#587) before anything is persisted.
 //
 // The run's provenance decides trust: a run from a fork or from an event that
@@ -388,13 +388,13 @@ function bindManifest(entries, run, artifact, expected, problems) {
 
 /** A string that runs over several lines is log text, whatever file it is in. */
 const holdsRawText = (v) =>
-  typeof v === 'string' ? /[\r\n]/.test(v) : v !== null && typeof v === 'object' && Object.entries(v).some(([k, x]) => holdsRawText(k) || holdsRawText(x));
+  typeof v === 'string' ? /\n/.test(v) : v !== null && typeof v === 'object' && Object.entries(v).some(([k, x]) => holdsRawText(k) || holdsRawText(x));
 
 /**
  * Redacted bytes to persist for one member, or null when the type is not kept.
- * Pattern redaction cannot promise that free text holds no secret, so logs are
- * recorded by hash and never written: .txt and .log files, and any JSON with a
- * string over several lines.
+ * Pattern redaction cannot promise that free text holds no secret, so .txt and .log
+ * files, and any JSON with a string over several lines, are recorded by hash
+ * and never written. A log in another form is not recognised (collector.md).
  */
 export function storable(path, data) {
   const lower = path.toLowerCase();
