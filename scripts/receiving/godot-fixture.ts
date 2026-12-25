@@ -7,8 +7,8 @@
  * and two targets:
  *   - contract: the frozen contract scene (`scene-snapshot.json`), five colliders;
  *   - walk: an original walkthrough level (floor, ramp to a landing, a solid wall,
- *     a wall with a 1 m gap, a door hosted in a single wall, and two IDs that
- *     sanitize to the same node name).
+ *     a wall with a 1 m gap, a door hosted in a single wall, a turned wall with two
+ *     doors and a window, and two IDs that sanitize to the same node name).
  *   - lod: a fixed revision with two transformed instances, assigned material
  *     and a shared, separately delivered LOD1.
  * Targets: godot4 (the receiver under test) and ue5 (Unreal naming must not
@@ -38,9 +38,8 @@ const box = (id: string, over: Partial<SceneObject>): SceneObject => ({
  * The walkthrough level, metres, Y up; positions are box centres. A 0.3 m by
  * 1.8 m capsule should: climb the ramp (0.6 m over 3 m along +Z, 11.3°) onto
  * the landing; stop at the solid wall at x = 2.9; walk through the 1 m gap in
- * the wall at x = −3 (head height 2.1 m); stop at the single wall at z = −4
- * that hosts a door opening, because openings do not cut colliders, from either
- * side; stop at the gap's jamb when its path overlaps the jamb by 0.1 m, and pass
+ * the wall at x = −3 (head height 2.1 m); walk through the 1 m door hosted in the
+ * single wall at z = −4 from either side, and stop at that door's jamb; stop at the gap's jamb when its path overlaps the jamb by 0.1 m, and pass
  * when it clears the jamb by 0.05 m; and, dropped from 1 m, settle on the floor.
  */
 export const walkScene: Scene = {
@@ -56,6 +55,12 @@ export const walkScene: Scene = {
     box("gap-head", { name: "Gap header", size: { width: 0.2, depth: 1, height: 0.9 }, position: { x: -3, y: 2.55, z: 0 } }),
     box("door-wall", { name: "Door wall", size: { width: 4, depth: 0.2, height: 3 }, position: { x: 0, y: 1.5, z: -4 } }),
     box("door", { name: "Door", kind: "opening", parentId: "door-wall", params: { type: "door" }, size: { width: 1, depth: 0.2, height: 2.1 }, position: { x: 0, y: 1.05, z: -4 } }),
+    // A wall running along Z and turned 25°, off the walk paths: one door down to
+    // the floor, one raised 0.2 m, and a window, which must stay solid.
+    box("turned-wall", { name: "Turned wall", size: { width: 0.25, depth: 5, height: 2.8 }, position: { x: -5, y: 1.4, z: -4 }, rotation: { x: 0, y: 25, z: 0 }, material: "Receiver plaster" }),
+    ...([["turned-door-a", "door", -1.5, 1.05, 2.1], ["turned-door-b", "door", 0.5, 1.2, 2], ["turned-window", "window", 1.8, 1.6, 0.8]] as const).map(([id, type, s, y, height]) =>
+      box(id, { name: id, kind: "opening", parentId: "turned-wall", params: { type }, size: { width: 0.25, depth: 0.9, height }, rotation: { x: 0, y: 25, z: 0 },
+        position: { x: -5 + s * Math.sin(25 * Math.PI / 180), y, z: -4 + s * Math.cos(25 * Math.PI / 180) } })),
     // Edge cases, all off the walk paths except where a walk names them:
     // the post again, turned 45° (a second instance of the same glTF mesh under
     // another rotation); a beam with three different sizes, turned 20° (non-uniform
@@ -110,7 +115,7 @@ for (const [name, scene] of Object.entries(cases)) {
         get: async (key: string) => key === lodKey ? { arrayBuffer: async () => lodBytes.buffer } : null,
       },
     };
-    const ctx = { userId: "u", sceneId: scene.id, scene, options: { target, engineWriterProfile: 1 }, env } as unknown as ExportContext;
+    const ctx = { userId: "u", sceneId: scene.id, scene, options: { target, engineWriterProfile: 2 }, env } as unknown as ExportContext;
     for (const id of ["glb-engine", "engine-collision", "engine-manifest", "engine-lods"]) {
       const writer = contributor(id);
       if (!writer) throw new Error(`Missing production contributor ${id}`);

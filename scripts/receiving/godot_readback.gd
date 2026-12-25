@@ -28,15 +28,23 @@ func _read(path: String) -> Dictionary:
 		var row := {"path": str(scene.get_path_to(n)), "class": n.get_class(), "name": str(n.name)}
 		if n.has_meta("extras"):
 			row["extras"] = n.get_meta("extras")
+		if n is Node3D:
+			var origin := _to_scene(n, scene).origin
+			row["position"] = [origin.x, origin.y, origin.z]
 		if n is MeshInstance3D and n.mesh != null:
 			row["visible"] = _shown(n, scene)
 			var pose := _to_scene(n, scene)
-			row["position"] = [pose.origin.x, pose.origin.y, pose.origin.z]
 			row["basisX"] = [pose.basis.x.x, pose.basis.x.y, pose.basis.x.z]
 			row["lods"] = n.mesh.surface_get_lod_count(0) if n.mesh is ArrayMesh and n.mesh.get_surface_count() > 0 and n.mesh.has_method("surface_get_lod_count") else -1
 			if not meshes.has(n.mesh):
 				meshes.append(n.mesh)
 			row["mesh"] = meshes.find(n.mesh)
+			# Six times the signed volume of the faces as drawn, in scene metres; a box gives 6·w·h·d.
+			var faces: PackedVector3Array = n.mesh.get_faces()
+			var six := 0.0
+			for k in range(0, faces.size(), 3):
+				six += (pose * faces[k]).dot((pose * faces[k + 1]).cross(pose * faces[k + 2]))
+			row["volume"] = six / 6.0
 			var mat: Material = n.mesh.surface_get_material(0) if n.mesh.get_surface_count() > 0 else null
 			if mat != null:
 				row["material"] = mat.resource_name

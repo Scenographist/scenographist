@@ -370,11 +370,17 @@ it("shows a live word count, fills a sample, clears it and starts only a ready b
   expect(help.textContent).toContain("0 words · 0 characters · at least 12 words");
   fireEvent.change(field, { target: { value: "One two three four five" } });
   expect(help.textContent).toContain("5 words · 23 characters · 7 more words needed");
-  await waitFor(() => expect(screen.getByRole("button", { name: "Start breakdown" })).toHaveProperty("disabled", false));
-  fireEvent.click(screen.getByRole("button", { name: "Start breakdown" }));
-  expect((await screen.findByTestId("brief-precheck")).textContent).toContain("5 words");
-  expect(field.getAttribute("aria-invalid")).toBe("true");
+  // Under the minimum the button is off, with the count as its description.
+  await screen.findByTestId("breakdown-price");
+  const start = screen.getByRole("button", { name: "Start breakdown" });
+  expect(start).toHaveProperty("disabled", true);
+  expect(start.getAttribute("aria-describedby")).toBe(help.id);
+  fireEvent.click(start);
   expect(posts).toEqual([]);
+  fireEvent.change(field, { target: { value: Array(11).fill("word").join(" ") } });
+  expect(start).toHaveProperty("disabled", true);
+  fireEvent.change(field, { target: { value: Array(12).fill("word").join(" ") } });
+  expect(start).toHaveProperty("disabled", false);
   fireEvent.click(screen.getByRole("button", { name: "Use sample" }));
   expect((field as HTMLTextAreaElement).value).toContain("INT. ORBITAL OPERA HOUSE");
   expect(help.textContent).toContain("ready to break down");
@@ -384,6 +390,42 @@ it("shows a live word count, fills a sample, clears it and starts only a ready b
   fireEvent.click(screen.getByRole("button", { name: "Use sample" }));
   fireEvent.click(screen.getByRole("button", { name: "Start breakdown" }));
   await waitFor(() => expect(posts).toEqual(["/api/breakdowns"]));
+});
+
+it("refuses a size that is not a length in bounds for both routes, while it is typed, and sends the typed one", async () => {
+  const posts: { url: string; body: any }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") { posts.push({ url, body: JSON.parse(String(init.body)) }); return Response.json({ ...failed, status: "working", error: null }); }
+    if (url.includes("/price")) return Response.json(price);
+    return Response.json([]);
+  }));
+  renderSheet();
+  act(() => openNewScene({ projectId: "sizes", brief: failed.brief }));
+  await screen.findByTestId("breakdown-price");
+  const start = screen.getByRole("button", { name: "Start breakdown" }), empty = screen.getByRole("button", { name: "Create empty scene" });
+  fireEvent.change(screen.getByLabelText("Design brief or script page"), { target: { value: Array(12).fill("word").join(" ") } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Fixed dimensions" }));
+  expect(start).toHaveProperty("disabled", false);
+  const width = screen.getByRole("textbox", { name: "Scene width" });
+  // No blur in between: typing or pasting alone decides.
+  for (const bad of ["-2", "0", "abc", "", "0.05", "10001"]) {
+    fireEvent.change(width, { target: { value: bad } });
+    expect(start, bad).toHaveProperty("disabled", true);
+    expect(empty, bad).toHaveProperty("disabled", true);
+    fireEvent.click(start); fireEvent.click(empty);
+  }
+  fireEvent.blur(width);
+  expect(width.getAttribute("aria-invalid")).toBe("true");
+  expect(start).toHaveProperty("disabled", true);
+  expect(posts).toEqual([]);
+  // Turning fixed sizes off frees both; turning them on again starts from the last valid size.
+  fireEvent.click(screen.getByRole("checkbox", { name: "Fixed dimensions" }));
+  expect(empty).toHaveProperty("disabled", false);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Fixed dimensions" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Scene width" }), { target: { value: "750 cm" } });
+  fireEvent.click(start);
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0]).toMatchObject({ url: "/api/breakdowns", body: { fixedDimensions: { width: 7.5, depth: 18, height: 12 } } });
 });
 
 it("lists the items of a server 'Brief is missing' error and keeps Edit brief and retry", async () => {

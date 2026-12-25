@@ -109,7 +109,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
         <div className="space-y-1">
           <Label htmlFor="token-kind">Client</Label>
           <Select value={kind} onValueChange={(v) => setKind(v as ApiToken["clientKind"])}>
-            <SelectTrigger id="token-kind" className="w-44" data-testid="select-token-kind">
+            <SelectTrigger id="token-kind" className="h-11 w-44 sm:h-9" data-testid="select-token-kind">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -124,7 +124,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
         <div className="space-y-1">
           <Label htmlFor="token-access">Access</Label>
           <Select value={access} onValueChange={(v) => setAccess(v as "read" | "write")}>
-            <SelectTrigger id="token-access" className="w-40" data-testid="select-token-access">
+            <SelectTrigger id="token-access" className="h-11 w-40 sm:h-9" data-testid="select-token-access">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -137,7 +137,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
           <div className="space-y-1">
             <Label htmlFor="token-project">Scenes</Label>
             <Select value={projectId} onValueChange={setProjectId}>
-              <SelectTrigger id="token-project" className="w-48" data-testid="select-token-project">
+              <SelectTrigger id="token-project" className="h-11 w-48 sm:h-9" data-testid="select-token-project">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -155,6 +155,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
           <Label htmlFor="token-label">Label</Label>
           <Input
             id="token-label"
+            className="h-11 sm:h-9"
             value={label}
             maxLength={100}
             placeholder={CLIENT_LABELS[kind]}
@@ -163,6 +164,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
           />
         </div>
         <Button
+          className="min-h-11 sm:min-h-9"
           onClick={() => create.mutate()}
           disabled={create.isPending}
           data-testid="button-create-token"
@@ -194,10 +196,11 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
             Copy this token now. It is shown once and only its hash is stored.
           </p>
           <div className="flex gap-2">
-            <Input readOnly value={secret} className="font-mono text-xs" data-testid="text-token-secret" />
+            <Input readOnly value={secret} className="h-11 font-mono text-xs sm:h-9" data-testid="text-token-secret" />
             <Button
               variant="outline"
               size="icon"
+              className="h-11 w-11 shrink-0 sm:h-9 sm:w-9"
               aria-label="Copy token"
               onClick={() => void navigator.clipboard?.writeText(secret)}
             >
@@ -207,7 +210,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
           <p className="text-xs text-muted-foreground font-mono break-all">
             Header: Authorization: Bearer {secret.slice(0, 8)}…
           </p>
-          <Button variant="ghost" size="sm" onClick={() => setSecret(null)}>
+          <Button variant="ghost" size="sm" className="min-h-11 sm:min-h-8" onClick={() => setSecret(null)}>
             Done
           </Button>
         </div>
@@ -238,6 +241,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
               <Button
                 variant="outline"
                 size="sm"
+                className="min-h-11 sm:min-h-8"
                 onClick={() => revoke.mutate(t.id)}
                 disabled={revoke.isPending}
                 data-testid={`button-revoke-${t.id}`}

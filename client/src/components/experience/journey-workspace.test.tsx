@@ -8,6 +8,10 @@ import { experienceOf, experienceOp, newExperience } from '@shared/lens/experien
 import { savedPreset } from '../../../../tests/fixtures/experience/saved-preset';
 import { avScene } from '../../../../tests/fixtures/experience/av';
 import { BlockoutWorkspace } from '../studio/blockout';
+import { CommandPalette } from '../command-palette';
+// cmdk measures its list; jsdom has neither API.
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= () => {};
 vi.mock('../studio/viewport', () => ({ Viewport: ({ onPlanSelect, onSelect }: any) => <div><button onClick={() => onPlanSelect?.({x:-6,z:-2})}>Pick Entry ground</button><button onClick={() => onPlanSelect?.({x:6,z:-2})}>Pick Exit ground</button><button onClick={() => onSelect?.('screen', false)}>Pick screen object</button></div> }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 function mount(empty = false) {
@@ -94,16 +98,22 @@ it('guides an opted-in empty plan without inventing visits or AV associations', 
   expect(h.calls).toEqual([]);
 });
 
-it.each([false,true])('restores native DOM-move focus loss while respecting another control (focus elsewhere: %s)', async elsewhere => {
+it.each([false,true,'page content'])('restores native DOM-move focus loss while respecting another control (focus elsewhere: %s)', async elsewhere => {
   const h=mount();let complete!:(response:Response)=>void;let ops:SceneOp[]=[];
   vi.stubGlobal('fetch',vi.fn(async (_url,init)=>{ops=JSON.parse(init.body).ops;return new Promise<Response>(r=>{complete=r;});}));
   const selected=stop('stop-arrival');selected.focus();fireEvent.keyDown(selected,{key:'ArrowDown',altKey:true});
   const other=screen.getByRole('button',{name:'Inspect selected zone AV'});
   // Chromium drops activeElement when React moves a focused DOM node.
   // JSDOM does not; explicitly reproduce that observed native precondition.
-  if(elsewhere)other.focus();else selected.blur();
+  if(elsewhere===true)other.focus();else selected.blur();
+  if(elsewhere==='page content'){
+    // #543: a dialog opened and closed meanwhile rests focus on <main>, which is still no control.
+    const main=render(<main><CommandPalette/></main>).getByRole('main');
+    fireEvent.keyDown(window,{key:'?'});fireEvent.keyDown(document.activeElement!,{key:'Escape'});
+    await waitFor(()=>expect(document.activeElement).toBe(main));
+  }
   const next={...applyOps(h.read(),ops),revision:h.read().revision+1};
   await act(async()=>complete(Response.json(next)));
   await waitFor(()=>expect(Array.from(document.querySelectorAll('[data-journey-stop]')).map(n=>n.getAttribute('data-journey-stop'))).toEqual(['stop-immersive','stop-arrival','stop-return']));
-  await waitFor(()=>expect(document.activeElement).toBe(elsewhere?other:selected));
+  await waitFor(()=>expect(document.activeElement).toBe(elsewhere===true?other:selected));
 });

@@ -38,7 +38,7 @@ export function AccountIdentity({ user, isLoading }: { user: User | null | undef
         ) : (
           <div className="space-y-2" data-testid="settings-account-unavailable">
             <p className="text-sm text-muted-foreground">Your account details could not be loaded.</p>
-            <Button type="button" size="sm" variant="outline" onClick={() => void client.refetchQueries({ queryKey: ["/api/auth/user"] })}>
+            <Button type="button" size="sm" variant="outline" className="min-h-11 sm:min-h-8" onClick={() => void client.refetchQueries({ queryKey: ["/api/auth/user"] })}>
               Try again
             </Button>
           </div>

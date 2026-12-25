@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import {
@@ -39,6 +39,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { FilterBar } from "@/components/ui/filter-bar";
+import { FileName } from "@/components/files/file-name";
+import { FILE_SORTS, sortFiles, type FileSort } from "@/lib/file-sort";
+import { useShortcut } from "@/lib/shortcuts";
 import { formatDistanceToNow } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
 import type { Project } from "@shared/schema";
@@ -60,6 +63,8 @@ const FILTERS: { value: FilterType; label: string; kind?: FileKind }[] = [
   { value: "cad", label: "3D & CAD", kind: "cad" },
 ];
 
+/** The type in words, as the filter names it, so an icon is never the only sign. */
+const kindNames: Record<FileKind, string> = { image: "Image", document: "Document", cad: "3D & CAD" };
 const kindIcons: Record<FileKind, React.ComponentType<{ className?: string }>> = {
   image: FileImage,
   document: FileText,
@@ -95,11 +100,23 @@ export function markupHref(file: Pick<ProjectFile, "projectId" | "id">): string 
   return `/draw?${new URLSearchParams({ project: file.projectId, file: file.id })}`;
 }
 
+const modified = (file: ProjectFile) => {
+  const at = new Date(file.createdAt);
+  return Number.isNaN(at.getTime()) ? "Date unknown" : formatDistanceToNow(at, { addSuffix: true });
+};
+
+/** Each order is also a palette command (⌘K), like every other choice on this page. */
+function SortCommand({ sort, run }: { sort: (typeof FILE_SORTS)[number]; run: (value: FileSort) => void }) {
+  useShortcut({ id: `files-sort-${sort.value}`, key: "", label: `Sort files: ${sort.hint}`, group: "Files", run: useCallback(() => run(sort.value), [run, sort.value]) });
+  return null;
+}
+
 export default function FilesPage() {
   const resultsId = useId();
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [filterType, setFilterType] = useState<FilterType>("all");
+  const [sort, setSort] = useState<FileSort>("modified");
   const [chosen, setChosen] = useState<string | null>(initialProject);
   const [uploads, setUploads] = useState<PendingUpload[]>([]);
   // Names (never bytes) of uploads a previous page load did not confirm (D8).
@@ -199,8 +216,8 @@ export default function FilesPage() {
   }, [searched]);
   const filterKind = FILTERS.find((f) => f.value === filterType)?.kind;
   const filteredFiles = useMemo(
-    () => (filterKind ? searched.filter((file) => kindOf(file.contentType) === filterKind) : searched),
-    [searched, filterKind],
+    () => sortFiles(filterKind ? searched.filter((file) => kindOf(file.contentType) === filterKind) : searched, sort),
+    [searched, filterKind, sort],
   );
   const filterLabel = FILTERS.find((f) => f.value === filterType)?.label ?? "All";
   const narrowed = filterType !== "all" || searchQuery.trim() !== "";
@@ -287,7 +304,7 @@ export default function FilesPage() {
         <Button
           variant="ghost"
           size="icon"
-          className="h-9 w-9 rounded-full shrink-0"
+          className="h-11 w-11 sm:h-9 sm:w-9 rounded-full shrink-0"
           aria-label={`Actions for ${file.name}`}
           data-testid={`button-file-actions-${file.id}`}
         >
@@ -295,20 +312,20 @@ export default function FilesPage() {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem asChild className="gap-2">
+        <DropdownMenuItem asChild className="gap-2 min-h-11 sm:min-h-0">
           <a href={file.url} target="_blank" rel="noopener noreferrer">
             <Eye className="h-4 w-4" />
             Open
           </a>
         </DropdownMenuItem>
-        <DropdownMenuItem asChild className="gap-2">
+        <DropdownMenuItem asChild className="gap-2 min-h-11 sm:min-h-0">
           <a href={`${file.url}?download=1`} download={file.name}>
             <Download className="h-4 w-4" />
             Download
           </a>
         </DropdownMenuItem>
         {kindOf(file.contentType) === "image" && (
-          <DropdownMenuItem asChild className="gap-2">
+          <DropdownMenuItem asChild className="gap-2 min-h-11 sm:min-h-0">
             <Link href={markupHref(file)} data-testid={`link-markup-${file.id}`}>
               <PenLine className="h-4 w-4" />
               Mark up
@@ -317,7 +334,7 @@ export default function FilesPage() {
         )}
         <DropdownMenuSeparator />
         <DropdownMenuItem
-          className="gap-2 text-destructive"
+          className="gap-2 min-h-11 sm:min-h-0 text-destructive"
           onSelect={() => void remove(file)}
           data-testid={`button-delete-file-${file.id}`}
         >
@@ -341,7 +358,7 @@ export default function FilesPage() {
           <div className="flex flex-wrap gap-2">
             <Button
               variant="outline"
-              className="gap-2 rounded-full h-10"
+              className="gap-2 rounded-full h-11 sm:h-10"
               disabled={!projectId}
               onClick={() => cameraInput.current?.click()}
               data-testid="button-take-photo"
@@ -350,7 +367,7 @@ export default function FilesPage() {
               Take photo
             </Button>
             <Button
-              className="gap-2 rounded-full h-10"
+              className="gap-2 rounded-full h-11 sm:h-10"
               disabled={!projectId}
               onClick={() => fileInput.current?.click()}
               data-testid="button-upload"
@@ -394,7 +411,7 @@ export default function FilesPage() {
             <FolderOpen className="h-8 w-8 text-muted-foreground mx-auto" />
             <p className="font-medium">Files belong to a project</p>
             <p className="text-sm text-muted-foreground">Create a project, then add its photographs and plans here.</p>
-            <Button asChild variant="outline" className="rounded-full">
+            <Button asChild variant="outline" className="min-h-11 sm:min-h-9 rounded-full">
               <Link href="/projects">Go to projects</Link>
             </Button>
           </div>
@@ -404,7 +421,7 @@ export default function FilesPage() {
               <label className="flex flex-col gap-1 text-xs text-muted-foreground sm:max-w-xs">
                 Project
                 <Select value={projectId ?? undefined} onValueChange={setChosen}>
-                  <SelectTrigger className="h-10" data-testid="select-files-project" aria-label="Project">
+                  <SelectTrigger className="h-11 sm:h-10" data-testid="select-files-project" aria-label="Project">
                     <SelectValue placeholder={projectsQuery.isLoading ? "Loading projects…" : "Choose a project"} />
                   </SelectTrigger>
                   <SelectContent>
@@ -424,7 +441,7 @@ export default function FilesPage() {
                   <Input
                     placeholder="Search files"
                     aria-label="Search files"
-                    className="pl-9 rounded-full h-10"
+                    className="pl-9 rounded-full h-11 sm:h-10"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     data-testid="input-search-files"
@@ -447,11 +464,28 @@ export default function FilesPage() {
                     shortcutGroup="Files"
                     testId="files-filters"
                     trailing={
+                    <>
+                    {FILE_SORTS.map((option) => <SortCommand key={option.value} sort={option} run={setSort} />)}
+                    <Select value={sort} onValueChange={(value) => setSort(value as FileSort)}>
+                      <SelectTrigger
+                        className="h-11 sm:h-10 w-auto max-w-full gap-1 px-2 sm:gap-2 sm:px-3 font-mono text-xs"
+                        aria-label={`Sort: ${FILE_SORTS.find((option) => option.value === sort)!.label}`}
+                        aria-controls={resultsId}
+                        data-testid="select-files-sort"
+                      >
+                        <span>Sort: {FILE_SORTS.find((option) => option.value === sort)!.label}</span>
+                      </SelectTrigger>
+                      <SelectContent align="end">
+                        {FILE_SORTS.map((option) => (
+                          <SelectItem key={option.value} value={option.value} className="min-h-11 sm:min-h-0">{option.hint}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                     <div className="flex items-center border rounded-full p-0.5 shrink-0" role="group" aria-label="View">
                       <Button
                         variant={viewMode === "grid" ? "secondary" : "ghost"}
                         size="icon"
-                        className="h-9 w-9 rounded-full"
+                        className="h-11 w-11 sm:h-9 sm:w-9 rounded-full"
                         aria-label="Grid view"
                         aria-pressed={viewMode === "grid"}
                         onClick={() => setViewMode("grid")}
@@ -462,7 +496,7 @@ export default function FilesPage() {
                       <Button
                         variant={viewMode === "list" ? "secondary" : "ghost"}
                         size="icon"
-                        className="h-9 w-9 rounded-full"
+                        className="h-11 w-11 sm:h-9 sm:w-9 rounded-full"
                         aria-label="List view"
                         aria-pressed={viewMode === "list"}
                         onClick={() => setViewMode("list")}
@@ -471,6 +505,7 @@ export default function FilesPage() {
                         <List className="h-4 w-4" />
                       </Button>
                     </div>
+                    </>
                     }
                   />
                 </div>
@@ -486,7 +521,7 @@ export default function FilesPage() {
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-9 w-9 shrink-0"
+                  className="h-11 w-11 sm:h-9 sm:w-9 shrink-0"
                   aria-label="Dismiss unconfirmed uploads"
                   onClick={() => setLost(list => list.filter(item => item.projectId !== projectId))}
                   data-testid="button-dismiss-unconfirmed"
@@ -503,7 +538,7 @@ export default function FilesPage() {
                     <span>
                       {count} unconfirmed {count === 1 ? "upload" : "uploads"} in {other.title}
                     </span>
-                    <Button variant="ghost" size="sm" className="h-9 underline" onClick={() => setChosen(other.id)}>
+                    <Button variant="ghost" size="sm" className="h-11 sm:h-9 underline" onClick={() => setChosen(other.id)}>
                       Open {other.title}
                     </Button>
                   </li>
@@ -533,19 +568,19 @@ export default function FilesPage() {
                       )}
                     </div>
                     {u.status === "uploading" ? (
-                      <Button variant="outline" size="sm" className="h-9" onClick={() => cancel(u.key)} data-testid="button-cancel-upload">
+                      <Button variant="outline" size="sm" className="h-11 sm:h-9" onClick={() => cancel(u.key)} data-testid="button-cancel-upload">
                         Cancel
                       </Button>
                     ) : (
                       <>
-                        <Button variant="outline" size="sm" className="h-9 gap-1" onClick={() => retry(u)} data-testid="button-retry-upload">
+                        <Button variant="outline" size="sm" className="h-11 sm:h-9 gap-1" onClick={() => retry(u)} data-testid="button-retry-upload">
                           <RotateCw className="h-3.5 w-3.5" />
                           Retry
                         </Button>
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-9 w-9"
+                          className="h-11 w-11 sm:h-9 sm:w-9"
                           aria-label={`Dismiss ${u.file.name}`}
                           onClick={() => dismiss(u.key)}
                         >
@@ -570,7 +605,7 @@ export default function FilesPage() {
                 <p data-testid="files-freshness">
                   Last successful reading <time dateTime={new Date(filesQuery.dataUpdatedAt).toISOString()}>{new Date(filesQuery.dataUpdatedAt).toLocaleString()}</time>
                 </p>
-                <Button type="button" variant="outline" size="sm" aria-disabled={filesQuery.isFetching} onClick={() => { if (!filesQuery.isFetching) void filesQuery.refetch(); }}>
+                <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-8" aria-disabled={filesQuery.isFetching} onClick={() => { if (!filesQuery.isFetching) void filesQuery.refetch(); }}>
                   Refresh files
                 </Button>
               </div>
@@ -603,14 +638,14 @@ export default function FilesPage() {
             ) : projectsQuery.isError && !projectsQuery.data ? (
               <div className="py-12 text-center space-y-3" role="alert">
                 <p className="font-medium">Your projects could not be loaded</p>
-                <Button variant="outline" className="rounded-full" onClick={() => projectsQuery.refetch()}>
+                <Button variant="outline" className="min-h-11 sm:min-h-9 rounded-full" onClick={() => projectsQuery.refetch()}>
                   Try again
                 </Button>
               </div>
             ) : filesQuery.isError && !filesQuery.data ? (
               <div className="py-12 text-center space-y-3" role="alert">
                 <p className="font-medium">Files could not be loaded</p>
-                <Button variant="outline" className="rounded-full" onClick={() => filesQuery.refetch()}>
+                <Button variant="outline" className="min-h-11 sm:min-h-9 rounded-full" onClick={() => filesQuery.refetch()}>
                   Try again
                 </Button>
               </div>
@@ -642,9 +677,9 @@ export default function FilesPage() {
                             <Icon className="h-6 w-6" />
                           </div>
                         )}
-                        <div className="w-full space-y-1">
-                          <p className="text-sm font-medium truncate" title={file.name}>{file.name}</p>
-                          <p className="text-xs text-muted-foreground">{formatBytes(file.size)}</p>
+                        <div className="w-full min-w-0 space-y-1">
+                          <FileName name={file.name} className="text-center" />
+                          <p className="text-xs text-muted-foreground">{kindNames[kindOf(file.contentType)]} · <span>{formatBytes(file.size)}</span></p>
                         </div>
                       </div>
                     </div>
@@ -652,25 +687,55 @@ export default function FilesPage() {
                 })}
               </div>
             ) : (
-              <div className="border rounded-2xl divide-y">
-                {filteredFiles.map((file) => {
-                  const Icon = kindIcons[kindOf(file.contentType)];
-                  return (
-                    <div key={file.id} className="flex items-center gap-3 p-3" data-testid={`file-row-${file.id}`}>
-                      <div className="w-10 h-10 rounded-xl bg-muted flex items-center justify-center shrink-0 text-muted-foreground">
-                        <Icon className="h-5 w-5" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium truncate">{file.name}</p>
-                        <p className="text-xs text-muted-foreground">
-                          {formatBytes(file.size)} · {formatDistanceToNow(new Date(file.createdAt), { addSuffix: true })}
-                        </p>
-                      </div>
-                      {actions(file)}
-                    </div>
-                  );
-                })}
-              </div>
+              // One table: below 1024 px the type, size and date sit under the name,
+              // because the columns would leave a tablet no room for the name.
+              <table className="w-full table-fixed border rounded-2xl border-separate border-spacing-0 text-left text-xs">
+                <colgroup>
+                  <col />
+                  <col className="hidden w-24 lg:table-column" />
+                  <col className="hidden w-24 lg:table-column" />
+                  <col className="hidden w-40 lg:table-column" />
+                  <col className="w-16" />
+                </colgroup>
+                <thead className="sr-only lg:not-sr-only lg:table-header-group">
+                  <tr className="text-muted-foreground [&>th]:p-3 [&>th]:font-normal">
+                    <th scope="col">Name</th>
+                    <th scope="col" className="hidden lg:table-cell">Type</th>
+                    <th scope="col" className="hidden lg:table-cell">Size</th>
+                    <th scope="col" className="hidden lg:table-cell">Modified</th>
+                    <th scope="col"><span className="sr-only">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredFiles.map((file) => {
+                    const kind = kindOf(file.contentType);
+                    const Icon = kindIcons[kind];
+                    return (
+                      <tr key={file.id} className="[&>td]:border-t max-lg:[&:first-child>td]:border-t-0 [&>td]:p-3 [&>td]:align-middle [&>td]:text-muted-foreground" data-testid={`file-row-${file.id}`}>
+                        <td>
+                          <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-muted flex items-center justify-center shrink-0">
+                              <Icon className="h-5 w-5" />
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <FileName name={file.name} />
+                              <p className="lg:hidden" data-testid={`file-meta-${file.id}`}>
+                                {kindNames[kind]} · {formatBytes(file.size)} · {modified(file)}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="hidden lg:table-cell">{kindNames[kind]}</td>
+                        <td className="hidden lg:table-cell">{formatBytes(file.size)}</td>
+                        <td className="hidden lg:table-cell">
+                          <time dateTime={file.createdAt} title={file.createdAt}>{modified(file)}</time>
+                        </td>
+                        <td className="!pl-0 text-right">{actions(file)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             )}
             </div>
           </>

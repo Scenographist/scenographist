@@ -4,14 +4,16 @@
 //                       prerequisites, no unknown prerequisite, no cycle.
 //   discoverGaps        measures each capability level on fresh tasks for an
 //                       approved generation. Too few fresh tasks means
-//                       "unmeasured", never "gap". A gap whose prerequisite is
+//                       "unmeasured", never "gap". A pass rate that so few tasks
+//                       could give by luck is "unconfirmed". A gap whose prerequisite is
 //                       not mastered is blocked by it.
 //   routeResearch       turns each finding into one targeted request: research
 //                       from approved sources for an open gap, new fresh tasks
 //                       for an unmeasured level, or wait for a prerequisite.
 //   progress            moves a learner state one level at a time: up only
 //                       when the next level is mastered and its prerequisites
-//                       are held; down when the held level regresses.
+//                       are held; down when the held level regresses. Lists the
+//                       capabilities suspended because a prerequisite was lost.
 //   compareGenerations  compares two approved knowledge generations on the
 //                       same fresh tasks, refusing an unapproved generation or
 //                       a task set either side has seen.
@@ -21,10 +23,11 @@
 // Requests are plans for people and approved agents to act on. Deterministic:
 // no clock, no randomness, no I/O; inputs are never mutated.
 import { freshTasks } from './memory.mjs';
+import { wilsonLower } from './specialists.mjs';
 
 export const SCHEMAS = {
-  curriculum: 'sceno.intelligence.curriculum/v0',
-  gaps: 'sceno.intelligence.gap-report/v0',
+  curriculum: 'sceno.intelligence.curriculum/v1',
+  gaps: 'sceno.intelligence.gap-report/v1',
   request: 'sceno.intelligence.research-request/v0',
   comparison: 'sceno.intelligence.generation-comparison/v0',
 };
@@ -32,6 +35,7 @@ export const SCHEMAS = {
 const ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const MAX_LEVEL = 5;
+const MAX_NEEDED = 10_000;
 const problem = (code, message) => ({ code, message });
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const round6 = (x) => Math.round(x * 1e6) / 1e6;
@@ -43,14 +47,16 @@ function closed(obj, keys, where, out) {
   return true;
 }
 
-/** Reasons a curriculum is not a closed, acyclic curriculum/v0. Empty when valid. */
+/** Reasons a curriculum is not a closed, acyclic curriculum/v1. Empty when valid. */
 export function validateCurriculum(c) {
   const out = [];
   if (!closed(c, ['schema', 'capabilities', 'mastery', 'approvedSources'], 'curriculum', out)) return out;
   if (c.schema !== SCHEMAS.curriculum) out.push(problem('schema', `curriculum.schema must be ${SCHEMAS.curriculum}`));
-  if (closed(c.mastery, ['threshold', 'minTasks'], 'curriculum.mastery', out)) {
+  if (closed(c.mastery, ['threshold', 'minTasks', 'minLowerBound'], 'curriculum.mastery', out)) {
     if (!(c.mastery.threshold > 0 && c.mastery.threshold <= 1)) out.push(problem('threshold', 'mastery.threshold must be in (0, 1]'));
     if (!(Number.isInteger(c.mastery.minTasks) && c.mastery.minTasks >= 1)) out.push(problem('min-tasks', 'mastery.minTasks must be a positive integer'));
+    // Never 0: a curriculum says how sure it must be, and a missing bar is not no bar.
+    if (!(c.mastery.minLowerBound > 0 && c.mastery.minLowerBound < c.mastery.threshold)) out.push(problem('lower-bound', 'mastery.minLowerBound must be above 0 and below the threshold'));
   }
   if (!Array.isArray(c.approvedSources) || !c.approvedSources.every((s) => ID.test(s)))
     out.push(problem('sources', 'approvedSources must be plain ids'));
@@ -86,8 +92,9 @@ const capabilityOf = (curriculum, id) => curriculum.capabilities.find((c) => c.i
 
 /**
  * Measures every capability level on fresh tasks for one approved generation.
- * Each row: { capability, level, tasks, passed, passRate, status, failing,
- * blockedBy }. status is mastered, gap or unmeasured.
+ * Each row: { capability, level, tasks, passed, passRate, lowerBound, status,
+ * failing, blockedBy }. status is mastered, unconfirmed, gap or unmeasured.
+ * lowerBound is the Wilson 95% lower bound of the pass rate, as routing uses.
  */
 export function discoverGaps({ curriculum, generation, approved, entries, tasks, results }) {
   const problems = validateCurriculum(curriculum);
@@ -112,14 +119,15 @@ export function discoverGaps({ curriculum, generation, approved, entries, tasks,
     else cell.failing.push(t.id);
     cells.set(key, cell);
   }
-  const { threshold, minTasks } = curriculum.mastery;
+  const { threshold, minTasks, minLowerBound } = curriculum.mastery;
   const rows = [];
   for (const cap of [...curriculum.capabilities].sort((a, b) => a.id.localeCompare(b.id)))
     for (let level = 1; level <= cap.levels; level++) {
       const cell = cells.get(`${cap.id}@${level}`) ?? { tasks: 0, passed: 0, failing: [] };
       const passRate = cell.tasks ? round6(cell.passed / cell.tasks) : null;
-      const status = cell.tasks < minTasks ? 'unmeasured' : passRate >= threshold ? 'mastered' : 'gap';
-      rows.push({ capability: cap.id, level, tasks: cell.tasks, passed: cell.passed, passRate, status, failing: cell.failing.sort(), blockedBy: [] });
+      const lowerBound = wilsonLower(cell.passed, cell.tasks);
+      const status = cell.tasks < minTasks ? 'unmeasured' : cell.passed / cell.tasks < threshold ? 'gap' : lowerBound < minLowerBound ? 'unconfirmed' : 'mastered';
+      rows.push({ capability: cap.id, level, tasks: cell.tasks, passed: cell.passed, passRate, lowerBound: cell.tasks ? round6(lowerBound) : null, status, failing: cell.failing.sort(), blockedBy: [] });
     }
   const statusOf = (id, level) => rows.find((r) => r.capability === id && r.level === level)?.status;
   for (const row of rows) {
@@ -138,12 +146,14 @@ export function discoverGaps({ curriculum, generation, approved, entries, tasks,
  * One request per finding that needs action, foundations first:
  *   research    an open gap (no blocker): find why fresh tasks fail, from
  *               approved sources only, citing the failing tasks.
- *   fresh-tasks an unmeasured, unblocked level: author enough fresh tasks.
- *   wait        a gap or unmeasured level blocked by a prerequisite.
+ *   fresh-tasks an unmeasured or unconfirmed, unblocked level: author fresh
+ *               tasks. `needed` is the least that could settle it, if every
+ *               one of them passes, or null when no number would.
+ *   wait        any level not mastered and blocked by a prerequisite.
  * Mastered levels produce nothing.
  */
 export function routeResearch(report, curriculum) {
-  const { minTasks, threshold } = curriculum.mastery;
+  const { threshold } = curriculum.mastery;
   const requests = [];
   for (const row of report.rows) {
     if (row.status === 'mastered') continue;
@@ -159,7 +169,7 @@ export function routeResearch(report, curriculum) {
         evidence: row.failing,
         allowedSources: [...curriculum.approvedSources].sort(),
       });
-    else requests.push({ schema: SCHEMAS.request, kind: 'fresh-tasks', ...target, needed: minTasks - row.tasks });
+    else requests.push({ schema: SCHEMAS.request, kind: 'fresh-tasks', ...target, needed: tasksNeeded(row, curriculum.mastery) });
   }
   const order = { research: 0, 'fresh-tasks': 1, wait: 2 };
   return requests.sort(
@@ -167,15 +177,41 @@ export function routeResearch(report, curriculum) {
   );
 }
 
+/** The fewest further tasks after which a level could be mastered, if all of them pass. Null when no reasonable number would do: with a threshold of 1, one failure is final. */
+function tasksNeeded({ tasks, passed }, { threshold, minTasks, minLowerBound }) {
+  for (let more = Math.max(1, minTasks - tasks); more <= MAX_NEEDED; more++)
+    if ((passed + more) / (tasks + more) >= threshold && wilsonLower(passed + more, tasks + more) >= minLowerBound) return more;
+  return null;
+}
+
+/**
+ * Capabilities whose held level does not count now, because a prerequisite is
+ * no longer held or is itself suspended: { capability, held, needs }. The level
+ * is kept, since its own tasks still pass, and counts again once the
+ * prerequisite is regained.
+ */
+export function suspended(state, curriculum) {
+  const memo = new Map();
+  const needsOf = (id) => {
+    if (!memo.has(id)) memo.set(id, capabilityOf(curriculum, id).requires.filter((r) => (state[r.capability] ?? 0) < r.level || needsOf(r.capability).length));
+    return memo.get(id);
+  };
+  return curriculum.capabilities.filter((cap) => (state[cap.id] ?? 0) > 0 && needsOf(cap.id).length)
+    .map((cap) => ({ capability: cap.id, held: state[cap.id], needs: needsOf(cap.id).map((r) => `${r.capability}@${r.level}`) }))
+    .sort((a, b) => a.capability.localeCompare(b.capability));
+}
+
 /**
  * Next learner state from a gap report. `state` maps capability to the level
  * held (0 = none). One level per call: up when the next level is mastered and
- * unblocked; down one when the held level is now a gap. Unmeasured changes
- * nothing.
+ * unblocked; down one when the held level is now a gap. Unmeasured and
+ * unconfirmed change nothing. `suspended` lists what the new state may not
+ * rely on.
  */
 export function progress(state, report, curriculum) {
   const next = {};
   const changes = [];
+  const without = new Set(suspended(state, curriculum).map(({ capability }) => capability));
   for (const cap of [...curriculum.capabilities].sort((a, b) => a.id.localeCompare(b.id))) {
     const held = state[cap.id] ?? 0;
     const row = (level) => report.rows.find((r) => r.capability === cap.id && r.level === level);
@@ -185,7 +221,7 @@ export function progress(state, report, curriculum) {
       changes.push({ capability: cap.id, from: held, to: level, reason: 'regressed' });
     } else if (held < cap.levels) {
       const up = row(held + 1);
-      const prereqsHeld = cap.requires.every((r) => (state[r.capability] ?? 0) >= r.level);
+      const prereqsHeld = cap.requires.every((r) => (state[r.capability] ?? 0) >= r.level && !without.has(r.capability));
       if (up?.status === 'mastered' && !up.blockedBy.length && prereqsHeld) {
         level = held + 1;
         changes.push({ capability: cap.id, from: held, to: level, reason: 'mastered' });
@@ -193,7 +229,7 @@ export function progress(state, report, curriculum) {
     }
     next[cap.id] = level;
   }
-  return { state: next, changes };
+  return { state: next, changes, suspended: suspended(next, curriculum) };
 }
 
 /**

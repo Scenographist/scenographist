@@ -1,10 +1,13 @@
+import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { StatusDot } from "@/components/ui/status-dot";
 import { CostLine } from "@/components/ui/cost-line";
 import { CommandPalette } from "@/components/command-palette";
-import { registerShortcut, shortcutGroup, groupShortcuts } from "@/lib/shortcuts";
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { registerShortcut, shortcutGroup, groupShortcuts, useShortcut } from "@/lib/shortcuts";
 import { StageBar } from "@/components/ui/stage-bar";
 import { OutlinerRow, OutlinerEmpty } from "@/components/ui/outliner-row";
 import { ToolButton } from "@/components/ui/tool-button";
@@ -590,5 +593,88 @@ describe("component sheet states", () => {
       const section = screen.getByTestId(`gallery-${row}`);
       for (const s of GALLERY_STATES) expect(section.querySelector(`[data-state="${s}"]`)).toBeTruthy();
     }
+  });
+});
+
+describe("focus return (#543)", () => {
+  function Page({ gone = false }: { gone?: boolean }) {
+    const [sheet, setSheet] = useState(false);
+    useShortcut({ id: "test-sheet", label: "Open test sheet", key: "", run: () => setSheet(true) });
+    useShortcut({ id: "test-field", label: "Go to field", key: "", run: () => document.getElementById("field")!.focus() });
+    return <main>
+      {!gone && <button>Opener</button>}
+      <input id="field" aria-label="Field" />
+      <CommandPalette />
+      <Sheet open={sheet} onOpenChange={setSheet}><SheetContent><SheetTitle>Test sheet</SheetTitle><SheetDescription>Synthetic</SheetDescription></SheetContent></Sheet>
+      <Dialog><DialogTrigger>Trigger</DialogTrigger><DialogContent><DialogTitle>Triggered</DialogTitle><DialogDescription>Synthetic</DialogDescription></DialogContent></Dialog>
+    </main>;
+  }
+  const opener = () => screen.getByRole("button", { name: "Opener" });
+  const field = () => screen.getByRole("textbox", { name: "Field" });
+  const key = (init: KeyboardEventInit) => fireEvent.keyDown(document.activeElement ?? window, init);
+  const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+  const choose = (name: string) => fireEvent.click(screen.getByText(name));
+
+  it("closes on a second Ctrl+K from its own search field and returns to the opener", async () => {
+    render(<Page />);
+    for (const open of [{ key: "k", ctrlKey: true }, { key: "?" }]) for (const close of [{ key: "k", ctrlKey: true }, { key: "k", metaKey: true }, { key: "Escape" }]) {
+      opener().focus();
+      key(open);
+      expect(document.activeElement).toBe(screen.getByRole("combobox"));
+      key(close);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await waitFor(() => expect(document.activeElement).toBe(opener()));
+    }
+  });
+
+  it("returns from a dialog the palette opened to the control before the palette", async () => {
+    render(<Page />);
+    opener().focus();
+    key({ key: "k", ctrlKey: true });
+    choose("Open test sheet");
+    await settle();
+    const sheet = screen.getByRole("dialog", { name: "Test sheet" });
+    expect(sheet.contains(document.activeElement)).toBe(true);
+    key({ key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(opener()));
+  });
+
+  it("leaves focus where a command put it", async () => {
+    render(<Page />);
+    opener().focus();
+    key({ key: "k", ctrlKey: true });
+    choose("Go to field");
+    await settle();
+    expect(document.activeElement).toBe(field());
+  });
+
+  it("rests on the page content when nothing was focused, or the opener is gone or disabled", async () => {
+    const view = render(<Page />);
+    const main = screen.getByRole("main");
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    key({ key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(main));
+    field().focus();
+    expect(main.hasAttribute("tabindex")).toBe(false);
+    opener().focus();
+    key({ key: "?" });
+    (screen.getByText("Opener") as HTMLButtonElement).disabled = true;
+    key({ key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(main));
+    (screen.getByText("Opener") as HTMLButtonElement).disabled = false;
+    opener().focus();
+    key({ key: "?" });
+    view.rerender(<Page gone />);
+    key({ key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(main));
+  });
+
+  it("still returns to a dialog's own trigger when the click did not focus it", async () => {
+    render(<Page />);
+    const trigger = screen.getByRole("button", { name: "Trigger" });
+    fireEvent.click(trigger); // like Safari, this does not focus the button
+    expect(screen.getByRole("dialog", { name: "Triggered" })).toBeTruthy();
+    key({ key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 });

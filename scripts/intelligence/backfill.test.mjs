@@ -14,6 +14,25 @@ import { SCHEMA, CHECKPOINT_FILE, RECHECK_FILE, RECHECK_SCHEMA, readRecheck, bac
 import { LIMITS as BOUNDS } from './bounded-input.mjs';
 import { makeTransport, eventId, collectRun, writeCollection } from './collector.mjs';
 
+test('a checkpoint that does not fit on the disk is an error, and the last good one stays', { skip: process.platform === 'win32' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'backfill-full-'));
+  try {
+    const code = `process.on('SIGXFSZ', () => {});
+      const { writeCheckpoint, emptyCheckpoint } = await import(process.env.MODULE);
+      const c = emptyCheckpoint('a/b');
+      const entry = { state: 'collected', tries: 1, artifacts: 1 };
+      c.attempts['1/1'] = entry;
+      writeCheckpoint(process.env.AT, c);
+      for (let i = 2; i < 4000; i++) c.attempts[i + '/1'] = entry;
+      try { writeCheckpoint(process.env.AT, c); console.log('no error'); } catch (e) { console.log(e.code); }`;
+    const r = spawnSync('sh', ['-c', 'ulimit -f 128; exec "$NODE" --input-type=module -'], { encoding: 'utf8', input: code, env: { NODE: process.execPath, MODULE: new URL('./backfill.mjs', import.meta.url).href, AT: dir } });
+    assert.equal(r.stdout, 'EFBIG\n', r.stderr);
+    assert.deepEqual(Object.keys(readCheckpoint(dir, 'a/b').attempts), ['1/1']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 const CLI = fileURLToPath(new URL('./backfill.mjs', import.meta.url));
 const REPO = 'Scenographist/scenographist';
 const SHA = 'c'.repeat(40);
@@ -660,6 +679,18 @@ test('a download that fails permanently is stored at once as a missing receipt',
     assert.deepEqual([r.outcome, r.problems], ['missing', ['download-failed']]);
   }));
 
+test('a credential that ran out stores nothing, and the next run collects the evidence', () =>
+  withStore(async (out) => {
+    for (const [id, status] of [[831, 401], [832, 403], [833, 408]]) {
+      const run = makeRun(id);
+      const go = (failures) => backfill({ transport: fakeApi([run], { failures }).transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+      const s = await go([{ match: /blob\//, statuses: Array(4).fill(status) }]);
+      assert.deepEqual(s.failed, [{ key: `${id}/1`, code: 'download-transient' }], String(status));
+      assert.equal(existsSync(join(out, String(id), '1')), false);
+      assert.deepEqual((await go([])).collected, [`${id}/1`]);
+    }
+  }));
+
 test('a rate-limited download waits as long as storage asks', () =>
   withStore(async (out) => {
     const { waits, sleep } = recorder();
@@ -1213,6 +1244,52 @@ test('options are checked before any call', async () => {
   }
   assert.deepEqual(api.calls, []);
 });
+
+test('the CLI does not report success while attempts are given up', () =>
+  withStore(async (out) => {
+    const c = emptyCheckpoint(REPO);
+    const go = () => {
+      const code = 'globalThis.fetch = async () => new Response(JSON.stringify({ total_count: 1, workflow_runs: [{ id: 951, run_attempt: 1, status: "completed" }] }));';
+      return spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(code)}`, CLI, REPO, '--out', out], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+    };
+    c.attempts['951/1'] = { state: 'failed', tries: 5, code: 'download-transient' };
+    writeCheckpoint(out, c);
+    const r = go();
+    assert.equal(JSON.parse(r.stdout).gaveUp, 1, r.stderr);
+    assert.equal(r.status, 1);
+    c.attempts['951/1'] = { state: 'collected', tries: 5, artifacts: 0 };
+    writeCheckpoint(out, c);
+    assert.equal(go().status, 0);
+  }));
+test('a collection that breaks the record schema fails under its own code and stores nothing', () =>
+  withStore(async (out) => {
+    // An event name no schema version knows how to write down.
+    const run = makeRun(953);
+    const api = fakeApi([run]);
+    const getJson = api.transport.getJson;
+    api.transport = { ...api.transport, getJson: async (path) => {
+      const body = await getJson(path);
+      return /\/attempts\/\d+$/.test(path) ? { ...body, event: 'Not An Event' } : body;
+    } };
+    const s = await backfill({ transport: api.transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    assert.deepEqual([s.collected, s.failed.map((f) => f.code)], [[], ['invalid-record']]);
+    assert.equal(readCheckpoint(out, REPO).attempts['953/1'].code, 'invalid-record');
+  }));
+
+test('the CLI does not report success when a run has more attempts than are collected', () =>
+  withStore(async (out) => {
+    const c = emptyCheckpoint(REPO);
+    for (let n = 1; n <= 20; n++) c.attempts[`952/${n}`] = { state: 'collected', tries: 1, artifacts: 0 };
+    writeCheckpoint(out, c);
+    const go = (attempts) => {
+      const code = `globalThis.fetch = async () => new Response(JSON.stringify({ total_count: 1, workflow_runs: [{ id: 952, run_attempt: ${attempts}, status: "completed" }] }));`;
+      return spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(code)}`, CLI, REPO, '--out', out], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+    };
+    const r = go(21);
+    assert.deepEqual([JSON.parse(r.stdout).tooManyAttempts, r.status], [['952'], 1], r.stderr);
+    assert.equal(go(20).status, 0);
+  }));
+
 
 test('the CLI refuses bad arguments without any network call', () => {
   for (const args of [[], [REPO], [REPO, '--out'], [REPO, '--out', '/tmp/x', '--pages', 'many'], [REPO, '--bogus', 'x']]) {

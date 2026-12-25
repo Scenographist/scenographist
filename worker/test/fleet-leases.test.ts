@@ -162,3 +162,20 @@ it("reassigns a revoked node's active job and refuses its already authenticated 
   await expect(completeFixtureLease(env, revoked, first.jobId, first.attemptId, digest, at + 1)).rejects.toMatchObject({ status: 409 });
   expect(await claimFixtureLease(env, replacement, at + 1)).toMatchObject({jobId: first.jobId, attemptNumber: 2});
 });
+
+it("claims, renews and completes over HTTP only with the lease holder's credential", async () => {
+  const holder = await rig(16 * GiB), other = await rig(16 * GiB);
+  await admitFixtureJob(env, "tenant-a", job("render"), at);
+  expect((await nodePost("claim", "not-a-credential", {})).status).toBe(401);
+  const claimed = await nodePost("claim", holder.secret, {});
+  expect([claimed.status, claimed.headers.get("Cache-Control")]).toEqual([200, "no-store"]);
+  const { jobId, attemptId } = (await claimed.json()) as { jobId: string; attemptId: string };
+  expect(jobId).toBe("render");
+  expect((await nodePost("claim", other.secret, {})).status).toBe(204);
+  for (const [name, body] of [["renew", { jobId, attemptId }], ["complete", { jobId, attemptId, resultSha256: digest }]] as const) {
+    expect((await nodePost(name, other.secret, body)).status).toBe(409);
+    expect((await nodePost(name, holder.secret, { ...body, extra: 1 })).status).toBe(400);
+    expect((await nodePost(name, holder.secret, body)).status).toBe(200);
+  }
+  expect((await nodePost("claim", other.secret, {})).status).toBe(204);
+});

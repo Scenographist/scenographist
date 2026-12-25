@@ -2,9 +2,20 @@
 // (#15 Infrastructure): pure JavaScript, no DOM or Node file APIs, proven in
 // the Workers pool by worker/test/lens-exports.test.ts. #16, #24 and #20
 // reuse this module and add no other PDF library.
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import type { PDFFont, PDFPage } from "pdf-lib";
 import { METRES_PER_FOOT, type DisplayUnits } from "../units";
 import type { SceneObject } from "../scene";
+
+/**
+ * The writer, loaded when a PDF is made. Studio imports this file for its shapes
+ * and marks, and a static import would add the writer to every first load (#157).
+ */
+let rgb: typeof import("pdf-lib").rgb;
+async function pdfWriter() {
+  const lib = await import("pdf-lib");
+  rgb = lib.rgb;
+  return lib;
+}
 
 export const MM = 72 / 25.4; // PDF points per millimetre
 export type Mark = "exact" | "visual only";
@@ -122,6 +133,7 @@ function scaleBar(page: PDFPage, font: PDFFont, scale: number, at: Point, units:
 export async function drawingPdf(d: Drawing): Promise<Uint8Array> {
   // Wall-clock metadata changes compressed bytes between package planning and writing.
   // The visible title block already records the drawing date.
+  const { PDFDocument, StandardFonts } = await pdfWriter();
   const doc = await PDFDocument.create({ updateMetadata: false });
   doc.setTitle(d.title);
   doc.setSubject(markText(d.mark));
@@ -161,6 +173,7 @@ export interface Table {
 export async function tablePdf(t: Table): Promise<Uint8Array> {
   // Wall-clock metadata changes compressed bytes between package planning and writing.
   // The visible title block already records the drawing date.
+  const { PDFDocument, StandardFonts } = await pdfWriter();
   const doc = await PDFDocument.create({ updateMetadata: false });
   doc.setTitle(t.title);
   doc.setSubject(markText(t.mark));

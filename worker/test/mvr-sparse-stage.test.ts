@@ -57,3 +57,20 @@ it("prepares only the selected focus property and refuses a return after the mou
   fixture.rotation.y += 5;
   await expect(prepareMvrFocusReturn(scene, current, returned, digest, current.revision)).rejects.toThrow("mounting or definition changed");
 });
+
+it("the patch shown on screen and the rig writer agree on which patches can be written (#848)", () => {
+  const { scene } = sparseStageScenes().find(c => c.id === "concert")!;
+  const fixtures = scene.objects.filter(o => o.kind === "fixture");
+  const sparse = fixtures.find(o => o.params.authoredDmx)!;
+  const others = fixtures.filter(o => o !== sparse);
+  let written = 0, refused = 0;
+  for (const base of [1, 480, 495, 500, 503, 504, 512]) for (const at of [1, 480, 488, 489, 495, 496, 503, 509, 510, 511, 512]) {
+    Object.assign(sparse.params, { universe: 1, address: base });
+    others.forEach((o, i) => Object.assign(o.params, i ? { universe: 20 + i, address: 1 } : { universe: 1, address: at }));
+    let ok = true;
+    try { inspectRig(scene); } catch { ok = false; }
+    expect(patchProblems(scene.objects).length === 0, `sparse at ${base}, other at ${at}`).toBe(ok);
+    ok ? written++ : refused++;
+  }
+  expect(Math.min(written, refused)).toBeGreaterThan(5);
+});
