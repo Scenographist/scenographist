@@ -49,6 +49,7 @@ export type ViewportExtras = (context: {
   roots: Map<string, THREE.Object3D>;
   camera: THREE.Camera;
   renderer: THREE.WebGLRenderer;
+  orbit: OrbitControls;
 }) => void | (() => void);
 type Vec3 = { x: number; y: number; z: number };
 export interface CameraPose {
@@ -128,6 +129,8 @@ interface Props {
   ) => void;
   /** Point-to-point measurement in canonical scene metres. */
   onDistanceMeasured?: (metres: number | null) => void;
+  /** The canvas has no picture: its own alert (no WebGL, or a lost context) shows instead. */
+  onUnavailable?: (unavailable: boolean) => void;
   /** Where editing continues while the 3D view is lost (#137, #5 Guided). */
   contextLostHint?: string;
   /** #137: where focus goes after Restart 3D view (Guided: the selected row in
@@ -160,6 +163,7 @@ export function Viewport({
   onReady,
   onMeasured,
   onDistanceMeasured,
+  onUnavailable,
   onPick,
   goTo,
   onCamera,
@@ -214,6 +218,8 @@ export function Viewport({
     // scene or view starts from the default pose (#137).
     cameraKey = useRef("");
   const plan = view === "plan";
+  const unavailable = !!error || contextLost;
+  useEffect(() => onUnavailable?.(unavailable), [unavailable, onUnavailable]);
   // Keep the WebGL context and parsed models across selection, tool and
   // document updates. Only changing scene/view tears down this viewport.
   const sceneContent = JSON.stringify([scene.bounds, scene.settings, scene.objects]);
@@ -372,15 +378,17 @@ export function Viewport({
     const roots = new Map<string, THREE.Object3D>(),
       pickables: THREE.Object3D[] = [];
     live.current = { camera, orbit };
+    const orbitPose = () => ({
+      position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+      target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z },
+    });
+    const unregisterOrbit = plan || isolatedPreview ? undefined : viewportBridge.registerOrbit(orbitPose);
     let lastPose = 0;
     orbit.addEventListener("change", () => {
       const now = performance.now();
       if (!latest.current.onCamera || now - lastPose < 250) return;
       lastPose = now;
-      latest.current.onCamera({
-        position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
-        target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z },
-      });
+      latest.current.onCamera(orbitPose());
     });
     const isolatedParent = isolatedId
       ? scene.objects.find((o) => o.id === isolatedId)
@@ -946,7 +954,7 @@ export function Viewport({
       } else (camera as THREE.PerspectiveCamera).aspect = width / height;
       camera.updateProjectionMatrix();
     };
-    const cleanupExtras = extras?.({ world, roots, camera, renderer });
+    const cleanupExtras = extras?.({ world, roots, camera, renderer, orbit });
     const observer = new ResizeObserver(resize);
     observer.observe(container);
     resize();
@@ -973,6 +981,7 @@ export function Viewport({
       overlayDisposers.clear();
     };
     const syncBridge = () => {
+      if (isolatedPreview) return;
       const b = viewportBridge.get();
       if (b.overlayVersion === seenVersion) return;
       seenVersion = b.overlayVersion;
@@ -1114,8 +1123,9 @@ export function Viewport({
       worldDisposers.forEach((d) => d());
       ownedPartMaterials.forEach((material) => material.dispose());
       if (!isolatedPreview) viewportBridge.registerCapture(null);
+      unregisterOrbit?.();
       // A lens view override is temporary; keep the orbit the user left.
-      if (!viewportBridge.get().view) {
+      if (isolatedPreview || !viewportBridge.get().view) {
         cameraState.current = {
           position: camera.position.clone(),
           target: orbit.target.clone(),
@@ -1123,10 +1133,7 @@ export function Viewport({
         } as typeof cameraState.current;
         // The throttled reports can miss the last orbit step; a layout switch
         // (Guided and Advanced, #5) restores the camera from this final pose.
-        latest.current.onCamera?.({
-          position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
-          target: { x: orbit.target.x, y: orbit.target.y, z: orbit.target.z },
-        });
+        latest.current.onCamera?.(orbitPose());
       }
       if (typeof cleanupExtras === "function") cleanupExtras();
       cancelAnimationFrame(frame);

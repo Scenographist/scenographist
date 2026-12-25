@@ -325,8 +325,9 @@ export function GuidedStudio({
         </header>
       )}
       <p className="sr-only" role="status" aria-live="polite" data-testid="guided-announcer" key={announcement.key}>{announcement.text}</p>
-      <div className="flex min-h-0 flex-1 flex-col">
-      <div className="relative min-h-0 flex-1" data-testid="guided-scene">
+      {/* #156: a phone on its side has width to spare, not height. */}
+      <div className={cn("flex min-h-0 flex-1 flex-col", mobile && "[@media(max-height:499px)]:flex-row")}>
+      <div className="relative min-h-0 min-w-0 flex-1" data-testid="guided-scene">
         <div className="absolute inset-0">
           <Viewport
             key={view}

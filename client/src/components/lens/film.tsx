@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import type { SceneObject } from "@shared/scene";
+import type { Scene, SceneObject } from "@shared/scene";
 import { aspectRatios, aspectValue, filmSettings, type CameraParams, type LedWallParams, type Shot } from "@shared/lens/film/schema";
 import {
   cameraOptics,
@@ -18,6 +18,7 @@ import {
   primeLenses,
   sensorFormats,
 } from "@shared/lens/film/optics";
+import { orbit, pathPose, pathReport, type Dolly, type OrbitResult, type PathReport } from "@shared/lens/film/path-preview";
 import { filmPlanPdf, shotListPdf } from "@shared/export/plans";
 import { camerasUsda } from "@shared/export/usd";
 import { Button } from "@/components/ui/button";
@@ -26,6 +27,7 @@ import { useToast } from "@/hooks/use-toast";
 import { registerShortcut } from "@/lib/shortcuts";
 import type { InspectorSectionProps, PanelProps } from "@/components/studio/mode-panels";
 import { viewportBridge } from "@/components/studio/viewport-bridge";
+import { PathPreview, type OrbitDraft } from "./film-path";
 import {
   Footprints,
   NumberField,
@@ -78,11 +80,21 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
   const [busy, setBusy] = useState("");
   const [failed, setFailed] = useState<{ label: string; message: string; retry: () => void } | null>(null);
   const sensors = useSensors(useSensor(PointerSensor), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
+  // An orbit being tried (#578). Only the inputs are kept, so a scene change is reflected and nothing is written until Save.
+  const [draft, setDraft] = useState<OrbitDraft | null>(null);
+  // Studio's Undo covers objects, not shots, so a saved orbit can be put back here while the shot still holds it.
+  const [savedOrbit, setSavedOrbit] = useState<{ shot: string; before: Dolly | null; after: string } | null>(null);
+  const draftShot = draft ? shots.find((s) => s.id === draft.shot) : undefined;
+  const draftStart = draftShot && (draftShot.dolly?.start ?? cameras.find((c) => c.id === draftShot.cameraId));
+  const pivot = draft ? scene.objects.find((o) => o.id === draft.pivot) : undefined;
+  const tried: OrbitResult | null = draft && draftStart && pivot
+    ? orbit({ position: draftStart.position, rotation: draftStart.rotation }, pivot.position, draft.sweep) : null;
+  const pathOf = (s: Shot): Dolly | null => (draft?.shot === s.id && tried?.ok ? tried.dolly : s.dolly);
   const dollyShot = dolly ? shots.find((s) => s.id === dolly.shot) : null;
   const dollyCam = dollyShot ? cameras.find((c) => c.id === dollyShot.cameraId) : null;
   useView(
-    dollyShot?.dolly && dollyCam
-      ? cameraView(dollyPose(dollyShot.dolly.start, dollyShot.dolly.end, dolly!.s), dollyCam.params as CameraParams, `Shot ${dollyShot.number} dolly ${Math.round(dolly!.s * 100)}%`)
+    dollyShot && pathOf(dollyShot) && dollyCam
+      ? cameraView(pathPose(pathOf(dollyShot)!, dolly!.s), dollyCam.params as CameraParams, `Shot ${dollyShot.number} dolly ${Math.round(dolly!.s * 100)}%`)
       : looking && active
         ? cameraView(active, active.params as CameraParams, `${active.name} · ${(active.params as CameraParams).focalLength} mm · ${(active.params as CameraParams).aspect}`)
         : null,
@@ -324,9 +336,9 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
           );
         })}
         {shots
-          .filter((s) => s.dolly)
+          .filter((s) => pathOf(s))
           .map((s) => {
-            const d = s.dolly!;
+            const d = pathOf(s)!;
             return (
               <g key={`dolly-${s.id}`} data-testid={`dolly-path-${s.number}`}>
                 <polyline points={pts(d.path.length ? d.path : [d.start.position, d.end.position])} fill="none" stroke="#fbbf24" strokeWidth={0.06} strokeDasharray="0.25 0.12" />
@@ -387,7 +399,26 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
                   key={s.id}
                   shot={s}
                   camera={cameras.find((c) => c.id === s.cameraId)}
-                  objects={scene.objects}
+                  scene={scene}
+                  path={pathOf(s)}
+                  draft={draft?.shot === s.id ? draft : null}
+                  orbit={draft?.shot === s.id ? tried : null}
+                  report={draft?.shot === s.id && tried?.ok ? pathReport(scene, s.id, tried.dolly) : null}
+                  onDraft={(next) => {
+                    setDraft(next);
+                    setDolly(next ? { shot: s.id, s: 0 } : null);
+                  }}
+                  onUndoOrbit={savedOrbit?.shot === s.id && JSON.stringify(s.dolly) === savedOrbit.after ? () => {
+                    patchShot(s.id, { dolly: savedOrbit.before });
+                    setSavedOrbit(null);
+                    setDolly(null);
+                  } : null}
+                  onSaveDraft={() => {
+                    if (!tried?.ok) return;
+                    setSavedOrbit({ shot: s.id, before: s.dolly, after: JSON.stringify(tried.dolly) });
+                    patchShot(s.id, { dolly: tried.dolly });
+                    setDraft(null);
+                  }}
                   current={active}
                   disabled={disabled || !!busy}
                   dolly={dolly?.shot === s.id ? dolly.s : null}
@@ -416,7 +447,14 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
 function ShotRow({
   shot,
   camera,
-  objects,
+  scene,
+  path,
+  draft,
+  orbit,
+  report,
+  onDraft,
+  onSaveDraft,
+  onUndoOrbit,
   current,
   disabled,
   dolly,
@@ -435,7 +473,14 @@ function ShotRow({
   last: boolean;
   shot: Shot;
   camera?: SceneObject;
-  objects: SceneObject[];
+  scene: Scene;
+  path: Dolly | null;
+  draft: OrbitDraft | null;
+  orbit: OrbitResult | null;
+  report: PathReport | null;
+  onDraft: (draft: OrbitDraft | null) => void;
+  onSaveDraft: () => void;
+  onUndoOrbit: (() => void) | null;
   current: SceneObject | null;
   disabled: boolean;
   dolly: number | null;
@@ -489,8 +534,9 @@ function ShotRow({
           <Button size="sm" variant="ghost" onClick={() => onMove(1)} disabled={disabled || last} aria-label={`Move shot ${shot.number} later`} title="Alt+↓">↓</Button>
           <Button size="sm" variant="ghost" onClick={onRemove} disabled={disabled}>Remove</Button>
         </div>
-        <ContinuityFields shot={shot} camera={camera} objects={objects} disabled={disabled} onPatch={onPatch} />
-        {shot.dolly && (
+        <ContinuityFields shot={shot} camera={camera} objects={scene.objects} disabled={disabled} onPatch={onPatch} />
+        {camera && <PathPreview scene={scene} shotId={shot.id} number={shot.number} draft={draft} orbit={orbit} report={report} disabled={disabled} onDraft={onDraft} onSave={onSaveDraft} onUndo={onUndoOrbit} />}
+        {path && (
           <div className="flex flex-wrap items-center gap-1 text-[11px]">
             <Button size="sm" variant={dolly === 0 ? "default" : "ghost"} onClick={() => onDolly(0)}>Preview start</Button>
             <Button size="sm" variant={dolly === 1 ? "default" : "ghost"} onClick={() => onDolly(1)}>Preview end</Button>

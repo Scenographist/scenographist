@@ -4,11 +4,12 @@
  * over a list of differences. Opened from the top bar, with t, or from the
  * command palette.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as THREE from "three";
 import type { Scene } from "@shared/scene";
-import { CAD_KIND, savedCadParamsSchema } from "@shared/native-cad/saved";
+import { CAD_KIND } from "@shared/native-cad/saved";
+import { FROZEN_STEP_MAX_DEFINITIONS, FROZEN_STEP_MAX_OCCURRENCES, stepPartEligibility } from "@shared/native-cad/step-handoff";
 import {
   describeDifference,
   diffScenes,
@@ -38,6 +39,7 @@ import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Viewport, type ViewportExtras } from "@/components/studio/viewport";
 import { PublishTake } from "./publish-take";
+import { FrozenCells } from "./frozen-cells";
 import { SightlineReviewPanel } from "./sightline-review";
 import { StillRequest } from "./still-request";
 
@@ -83,11 +85,21 @@ function useTake(id: string | null) {
   return useQuery<Take>({ queryKey: [`/api/takes/${id}`], enabled: !!id, staleTime: Infinity });
 }
 
-function NativeStepDownload({ takeId }: { takeId: string }) {
+function NativeTakeTools({ takeId }: { takeId: string }) {
   const take = useTake(takeId);
+  if (!take.data) return null;
+  return <><NativeStepDownload take={take.data} /><FrozenCells take={take.data} /></>;
+}
+
+function NativeStepDownload({ take }: { take: Take }) {
+  const source = useTake(take.id);
+  const heading = useId();
+  const refusal = useId();
+  const sources = useRef<HTMLDetailsElement>(null);
+  const sourceId = (objectId: string) => `${heading}-source-${objectId}`;
   const download = useMutation({
     mutationFn: async () => {
-      const response = await apiRequest("GET", `/api/takes/${takeId}/native-cad/step`);
+      const response = await apiRequest("GET", `/api/takes/${take.id}/native-cad/step`);
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
       link.href = url;
@@ -96,20 +108,53 @@ function NativeStepDownload({ takeId }: { takeId: string }) {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     },
   });
-  const parts = take.data?.snapshot?.objects.filter(object => object.visible && object.kind === CAD_KIND);
+  const parts = source.data?.snapshot?.objects.filter(object => object.visible && object.kind === CAD_KIND);
   if (!parts?.length) return null;
-  const supported = parts.every(object => {
-    const parsed = savedCadParamsSchema.safeParse(object.params);
-    return parsed.success && parsed.data.recipe.version !== 1;
-  });
-  if (!supported) return <p className="text-muted-foreground">Frozen STEP requires planar or analytic CAD recipes.</p>;
+  const occurrences = parts.map(part => ({ part, eligibility: stepPartEligibility(part.params) }));
+  const definitions = new Set<string>();
+  for (const { eligibility } of occurrences)
+    if (eligibility.eligible) definitions.add(eligibility.params.recipeSha256);
+  const unsupported = occurrences.filter(({ eligibility }) => !eligibility.eligible);
+  const blocked = unsupported.length > 0 || parts.length > FROZEN_STEP_MAX_OCCURRENCES || definitions.size > FROZEN_STEP_MAX_DEFINITIONS;
   return (
-    <div>
-      <Button size="sm" variant="ghost" disabled={download.isPending} onClick={() => download.mutate()}>
+    <section aria-labelledby={heading} className="mt-2 space-y-2 rounded border bg-card p-3 text-xs">
+      <h3 id={heading} className="font-serif text-lg">STEP handoff</h3>
+      <p>Take {take.number} · Revision {take.sceneRevision}</p>
+      <p>{parts.length} CAD {parts.length === 1 ? "occurrence" : "occurrences"} · {definitions.size} eligible {definitions.size === 1 ? "definition" : "definitions"}</p>
+      <p className="text-muted-foreground">STEP assembly geometry in millimetres, Z up. The editable recipe and traceability manifest are separate files in the ZIP.</p>
+      <p className="text-muted-foreground">Independent readback · Unreviewed for this take</p>
+      {blocked && <div id={refusal} className="space-y-1">
+        <p>Assembly download unavailable.</p>
+        {unsupported.length > 0 && <ul className="list-disc pl-4">
+          {unsupported.map(({ part, eligibility }) => !eligibility.eligible && <li key={part.id}>
+            {part.name} <code className="break-all">({part.id})</code> · {eligibility.reason}
+            {eligibility.featureIds && <Button type="button" variant="ghost" size="sm" className="min-h-11 px-2 sm:min-h-8"
+              onClick={() => {
+                if (sources.current) sources.current.open = true;
+                document.getElementById(sourceId(part.id))?.focus();
+              }}>View source<span className="sr-only"> for {part.name}</span></Button>}
+          </li>)}
+        </ul>}
+        {parts.length > FROZEN_STEP_MAX_OCCURRENCES && <p>The take exceeds the {FROZEN_STEP_MAX_OCCURRENCES}-occurrence budget.</p>}
+        {definitions.size > FROZEN_STEP_MAX_DEFINITIONS && <p>The take exceeds the {FROZEN_STEP_MAX_DEFINITIONS}-definition budget.</p>}
+      </div>}
+      <Button type="button" size="sm" className="min-h-11 sm:min-h-9" disabled={blocked || download.isPending}
+        aria-describedby={blocked ? refusal : undefined} onClick={() => download.mutate()}>
         {download.isPending ? "Preparing STEP…" : "Download STEP package"}
       </Button>
       {download.error && <p role="alert">{serverReason(download.error)}</p>}
-    </div>
+      <details ref={sources} className="border-t pt-2">
+        <summary className="cursor-pointer" onKeyDown={event => { if (event.key === "Enter") event.stopPropagation(); }}>Source features</summary>
+        <ul className="space-y-2 pt-2">
+          {occurrences.map(({ part, eligibility }) => <li key={part.id} id={sourceId(part.id)} tabIndex={-1} className="focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring">
+            <p>{part.name} <code className="break-all">({part.id})</code></p>
+            {eligibility.eligible || eligibility.featureIds
+              ? <p className="break-words text-muted-foreground">{(eligibility.eligible ? eligibility.params.featureIds : eligibility.featureIds)?.join(", ")}</p>
+              : <p className="text-muted-foreground">Source features unavailable</p>}
+          </li>)}
+        </ul>
+      </details>
+    </section>
   );
 }
 
@@ -873,7 +918,7 @@ export function TakesPanel({
                           Publish…
                         </Button>
                       </div>
-                      {open && focused?.id === take.id && <NativeStepDownload key={take.id} takeId={take.id} />}
+                      {open && focused?.id === take.id && <NativeTakeTools key={take.id} takeId={take.id} />}
                       {(restoreWhy || approveWhy) && (
                         <p className="text-muted-foreground">
                           {restoreWhy && <span id={`restore-why-${take.id}`}>Restore is off · {restoreWhy}. </span>}

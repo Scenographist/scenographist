@@ -27,6 +27,16 @@
 CREATE TABLE evidence_revocations (roll_back_0004_first);
 DROP TABLE evidence_revocations;
 
+-- Roll back 0003 next, for the same reason. 0003 put a trigger on
+-- batch_lifecycle (batch_lifecycle_replay_approved): a dead-lettered batch is
+-- queued again only with an owner approval. Dropping batch_lifecycle drops it,
+-- and re-applying 0002 does not bring it back while 0003 counts as applied.
+-- While 0003 is applied this fails with "table dlq_replays already exists",
+-- and nothing has been changed.
+
+CREATE TABLE dlq_replays (roll_back_0003_first);
+DROP TABLE dlq_replays;
+
 DROP TRIGGER ingestion_batches_no_replace;
 DROP TRIGGER ingestion_batches_no_update;
 DROP TRIGGER ingestion_batches_no_delete;

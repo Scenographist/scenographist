@@ -35,4 +35,15 @@ function Badge({ className, variant, ...props }: BadgeProps) {
   );
 }
 
-export { Badge, badgeVariants }
+/** A badge that is a choice: a real button with its state, for keyboard and AT. */
+function ToggleBadge({ className, pressed, tone = "default", ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  pressed: boolean
+  tone?: "default" | "destructive"
+}) {
+  return (
+    <button type="button" aria-pressed={pressed}
+      className={cn(badgeVariants({ variant: pressed ? tone : "outline" }), "min-h-6", className)} {...props} />
+  );
+}
+
+export { Badge, ToggleBadge, badgeVariants }

@@ -31,7 +31,7 @@ reads `ci.yml` to confirm three things:
 A job added to `ci.yml` without updating the table fails that test.
 
 The existing check names are unchanged. A skipped routed job still reports its
-own check, as "skipped". `studio-e2e` still passes only when both shards pass,
+own check, as "skipped". `studio-e2e` still passes only when every shard passes,
 or when both were skipped on the prose route.
 
 ## Browser shards: one count, verified reports, reconciled results
@@ -42,7 +42,7 @@ or when both were skipped on the prose route.
   hold one weight per slot.
   - `scripts/ci/shards.test.mjs` (in `workflow-lint`, every pull request)
     checks the current `ci.yml` and fails altered copies: a matrix slot
-    removed, the denominator changed to 3, a literal discovery count, a wrong
+    removed, the denominator changed to 2, a literal discovery count, a wrong
     weight count, a matrix `include`, `exclude` or second dimension, and
     `PWTEST_SHARD_WEIGHTS` set anywhere but the job's `env`.
   - The matrix and the weights are still two literals that this check holds
@@ -65,10 +65,10 @@ or when both were skipped on the prose route.
 
   The draw-input, Experience Studio and review-walkthrough workflows call the
   same script without a plan, so the first six causes apply there too.
-- **The two shards are reconciled** (#483). Each shard's
+- **The shards are reconciled** (#483). Each shard's
   `public-summary.json` carries a record: commit, run, attempt, slot, the
   digest of the complete assignment, and the ids it planned and completed
-  (Playwright id hashes; no titles). `studio-e2e` downloads both and runs
+  (Playwright id hashes; no titles). `studio-e2e` downloads them all and runs
   `scripts/ci/e2e-reconcile.mjs`, which passes only when:
   - there is one record per matrix slot;
   - every record is for this commit and run, and verified by its own shard;
@@ -78,7 +78,7 @@ or when both were skipped on the prose route.
 
   A partial re-run passes with the earlier shard's verified record from the
   same run. A record that is unverified, from a later attempt or from another
-  run fails; re-run both shards. The documentation-only skip is unchanged.
+  run fails; re-run every shard. The documentation-only skip is unchanged.
   Observed locally on 13 December 2026 (not in GitHub Actions): the full
   suite listed 312 cases, planned 126 and 186, and ran as two shards in 15.0
   and 19.4 minutes: 117 and 181 passed, 9 and 5 skipped, all approved. Both
@@ -86,7 +86,7 @@ or when both were skipped on the prose route.
   record marked as a later attempt.
   Not yet observed in GitHub Actions: a run of these jobs, and whether
   `download-artifact` returns the earlier attempt's artifact on a partial
-  re-run. If it does not, the step fails with `missing-slot` and both shards
+  re-run. If it does not, the step fails with `missing-slot` and every shard
   must be re-run.
 
 ## Routing: which pull requests skip the heavy jobs
@@ -287,9 +287,14 @@ Retries stay at zero and no rate limit changed.
   are checked by count and status; a non-200 fails as
   `review load contract: …` with its position. Measured on a 4-core host on
   2026-12-13: seed 123 to 288 ms, request 852 to 1790 ms, assertion 0 to 1 ms,
-  alone and inside the full Worker suite (eleven runs). The slowest run used
-  about 2.1 s of the default 5 s limit, so the case keeps the default; if CI's printed phases
-  show a healthy runner near it, set a limit from those numbers.
+  alone and inside the full Worker suite (eleven runs). Both 60-mesh cases
+  have a 15 s limit, set from CI on 24 December 2026: in 36 finished `validate`
+  jobs the refused-read case took 1.3 to 3.6 s, and on two slower runs it passed
+  the default 5 s and failed (5.5 s and 6.4 s) with nothing wrong. The same goes
+  for the access matrix's owner pass, two requests for every owner route: 1.4 to
+  4.0 s in 31 jobs, and 5.3 s in the same slow run. These cases check
+  statuses, not speed. If CI's printed phases come near 15 s, look for a slower
+  product path first.
   Vitest hides console output of passing tests when it detects an AI agent
   environment; CI and a plain terminal show the line.
 
@@ -417,8 +422,13 @@ packages already downloaded. `apt` still checks every package against Ubuntu's
 signed index. The run shows a warning when this happens. A download that fails
 twice fails the job.
 
-Browser jobs install their packages through `playwright install --with-deps` and
-do not use this script.
+Browser jobs use `scripts/ci/playwright-install.sh`. Playwright chooses its own
+packages (22 MB for Chromium) and downloads and installs them in one command,
+which must not be stopped halfway. The script therefore has it download only,
+for at most 180 seconds, drops the Azure line if that runs out, and then runs the
+usual `playwright install --with-deps`. In 160 CI runs of 22 to 24 December 2026
+the old step took 18 seconds at the median, but over 5 minutes in 7 of 556 cases.
+The slowest was cancelled after 20 minutes, and its job with it.
 
 ## Not yet shown on GitHub Actions
 
@@ -459,6 +469,66 @@ The prose route is shown on a draft pull request stacked on this branch, whose
 only change is a docs Markdown file.
 
 
+## Where CI time goes (#468)
+
+`node scripts/ci/job-timing.mjs collect Scenographist/scenographist 30 > sample.json`
+reads green first-attempt pull request runs through `gh`, and
+`node scripts/ci/job-timing.mjs report sample.json` prints the figures. It is
+read-only. Sample: 30 distinct heads created on 22 December 2026 between 15:36
+and 21:18 UTC, each with a green `ci-gate` and both browser shards run.
+Percentiles are nearest-rank, median / p95.
+
+| Quantity | Time |
+| --- | ---: |
+| Run created to `ci-gate` finished | 116 / 153 min |
+| The same jobs if a runner were always free | 29 / 31 min |
+| Wait for a runner, shard 1 | 29 / 69 min |
+| Wait for a runner, shard 2 | 39 / 69 min |
+| Wait for a runner, `changes` (the first job) | 20 / 45 min |
+| Browser step, shard 1 | 20 / 22 min |
+| Browser step, shard 2 | 27 / 29 min |
+| Gap between the two shard starts | 3 / 31 min |
+| Summed job time per run | 91 / 100 min |
+
+A shard finished last in 29 of 30 runs. Even so, most of the time is
+waiting: the work takes about half an hour and the median run takes about two.
+Waits varied with load, not with the change. Heads created between 15:00 and
+18:00 UTC mostly waited more than 20 minutes for their first job; those created
+after 18:00 waited under two.
+
+**Decision, 25 December 2026: three shards, still 35 minutes each.** Owner
+approved. The reason is the limit, not the time a pull request waits. By then
+both shards took 31 to 34 minutes, evenly split, and several runs were cancelled
+at 35 with no failed test. Replayed from measured times, 34:34:32 puts the
+slowest shard at 21 minutes of tests, with 478 cases and with 538. The cost is
+one more runner for each full run and its three minutes of set-up; on a busy day
+that job waits in the same queue. Not yet measured: the effect on gate time.
+
+The figures above and the reasoning below are from the two-shard runs.
+
+**Earlier decision: keep two shards and the 35-minute limit.** With the browser work
+split evenly and no extra wait, a third shard would save at most 10 / 12 min.
+It also adds a job to the same queue, so on a busy day it could make the gate
+slower. Starting shards earlier does not help while the first job waits too.
+Test a third shard only when waits are short, against the rule in #468: median
+and p95 gate time both improve, with no new skips. What would help now is fewer
+runs competing for runners, or a higher runner limit, which is an owner and
+cost decision.
+
+Limits: one busy afternoon, no failed, cancelled or re-run heads, and no hosted
+trial of a shared build or a third shard. The job API does not say why a job
+waited.
+
+Run IDs:
+
+```text
+51172438330 51155180502 51155151341 51151054637 51151049122 51151036004
+51150988071 51143794928 51138358188 51124409803 51121122239 51120612065
+51118452770 51115214835 51111075995 51108437750 51108434219 51108429030
+51108423999 51105395632 51104305277 51104245193 51104238813 51104235018
+51103083517 51099941413 51099392704 51098647285 51098266407 51097798042
+```
+
 ## Local browser compatibility and visual checks (#476, #477)
 
 `npx playwright install chromium firefox webkit` installs the three engines
@@ -467,8 +537,15 @@ to exercise four shared cases per engine against the disposable local Worker.
 The portable project allowlist covers Brief draft recovery, the first saved
 Experience zone, live review expiry, and keyboard comment reopen. Playwright's
 WebKit is a desktop test engine. Physical Safari and device input are tracked
-in #147. Scheduled and PR smoke runs remain dependent on the runner budget
-under #468.
+in #147.
+
+`.github/workflows/portable-browsers.yml` runs the same four cases in Firefox
+and WebKit every night at 03:17 UTC, and on pull requests that change the
+workflow, the portable config or one of the four specs. It is advisory: it is
+not a required check and not part of `ci-gate`. A red run lists every failing
+journey, and each failure needs an issue. It is limited to those pull requests
+because runner waiting time already dominates CI (#468). To remove it, delete
+the workflow and `scripts/ci/portable-browsers.test.mjs`.
 
 `npx playwright test -c playwright.advisory.config.ts` runs the four macOS
 arm64 Chromium snapshots and samples the 500-object scene. To exercise the

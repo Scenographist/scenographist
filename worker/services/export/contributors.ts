@@ -7,7 +7,7 @@ import { effectiveMaterialKey } from "../../../shared/scene";
 import {experienceOf} from '../../../shared/lens/experience/saved';
 import { analyzeExperience } from '../../../shared/lens/experience/analysis';
 import { powerAvScheduleCsv, relevantDevices } from '../../../shared/lens/experience/power-av';
-import { avOf, resolveAvInput } from '../../../shared/lens/experience/av-scene';
+import { AV_COMPARISON_KEY, AV_KEY, avOf, resolveAvInput } from '../../../shared/lens/experience/av-scene';
 import { graphicsScheduleCsv, sourceText, standDrawingPdf, standObjects, visitorRouteCsv, type PackSource } from '../../../shared/lens/experience/packs';
 import { openingScheduleCsv } from '../../../shared/lens/arch/openings';
 import { fixtureIntent, materialIntent, textureTransfers } from "../../../shared/export/appearance-intent";
@@ -16,6 +16,7 @@ import type { Scene, SceneObject } from "../../../shared/scene";
 import { registerFileContributor, type PlannedFile, type ExportContext, type PackKind, type Fidelity } from "./registry";
 import { drawnObjects, fidelityOf } from "./geometry";
 import { writeLayoutGlb } from "./glb";
+import { doorCuts } from "../../../shared/lens/games/doorways";
 import { ENGINE_TARGETS, engineProfile, visualNames, type EngineTarget } from "./engine-profile";
 import { fileStem } from "./paths";
 import {
@@ -35,7 +36,7 @@ import { writeIfc, writeIfcScheduleMap } from "./ifc";
 import { cutsOpenings, ifcBodies, type IfcOptions } from "./ifc-site";
 import { ifcFidelity } from './ifc-geometry';
 import { writeDxf } from "./dxf";
-import { collisionFidelity, colliderNames, exportColliders, writeCollisionGlb } from "./collision";
+import { collisionFidelity, cutsDoors, exportColliders, nodeNames, writeCollisionGlb } from "./collision";
 import { provenanceMark } from "../../../shared/export/drawing";
 import { archPlanPdf, filmPlanPdf, shotListPdf, stagePlanPdf, stageSectionPdf } from "../../../shared/export/plans";
 import { mvrPatchCsv, rigMvr, type MvrHierarchy } from "../../../shared/export/mvr";
@@ -311,7 +312,10 @@ pure("schedule", ["bim"], [
 
 // ---- Engine ----
 pure("glb-engine", ["engine"], [{
-  path: "engine/scene.glb", write: (scene, extra) => writeLayoutGlb(scene, (extra as { profile?: number } | null)?.profile === 1),
+  path: "engine/scene.glb", write: (scene, extra) => {
+    const profile = (extra as { profile?: number } | null)?.profile;
+    return writeLayoutGlb(scene, profile !== undefined, cutsDoors(profile));
+  },
 }], async (ctx) => ({ profile: writerProfile(ctx) }));
 pure("engine-collision", ["engine"], [
   {
@@ -336,7 +340,7 @@ function engineTarget(ctx: ExportContext): EngineTarget {
 }
 function writerProfile(ctx: ExportContext) {
   const profile = ctx.options?.engineWriterProfile;
-  if (profile !== undefined && profile !== 1) throw new Error("Unsupported frozen engine writer profile");
+  if (profile !== undefined && profile !== 1 && profile !== 2) throw new Error("Unsupported frozen engine writer profile");
   return profile;
 }
 const ENGINE_NOTES: Record<EngineTarget, string> = {
@@ -361,9 +365,12 @@ pure(
         const objects = drawnObjects(scene);
         const lods = gamesSettings(scene);
         // collision: false (#160) leaves engine/collision.glb out of the package.
-        const solid = new Map(collision === false ? [] : exportColliders(scene).map((c) => [c.objectId, c]));
-        const nodes = colliderNames([...solid.values()], target, profile === 1);
-        const renderNames = profile === 1 ? visualNames(scene) : null;
+        const list = collision === false ? [] : exportColliders(scene, cutsDoors(profile));
+        const solid = new Map(list.map((c) => [c.objectId, c]));
+        const nodes = new Map<string, string[]>();
+        nodeNames(list, target, profile !== undefined).forEach((name, i) => nodes.set(list[i].objectId, [...(nodes.get(list[i].objectId) ?? []), name]));
+        const doors = cutsDoors(profile) ? doorCuts(scene.objects).doors : null;
+        const renderNames = profile !== undefined ? visualNames(scene) : null;
         return JSON.stringify(
           {
             generator: "Scenographist handoff export",
@@ -371,7 +378,7 @@ pure(
             engine: target,
             note: renderNames && !solid.size ? "Import engine/scene.glb for visual review. This package contains no collision resource. A playable import requires collision evidence." : ENGINE_NOTES[target],
             ...(renderNames ? {
-              profile: engineProfile(target, solid.size > 0),
+              profile: engineProfile(target, solid.size > 0, profile),
               appearance: { textureTransfers, displayTransform: null, ocioConfigDigest: null,
                 fixtures: fixtureIntent(scene, objects) },
             } : {}),
@@ -398,8 +405,9 @@ pure(
                 mesh: o.asset ? `models/${fileStem(o.id)}.glb` : null,
                 fbx: variants?.[o.id]?.includes("fbx") ? `models/${fileStem(o.id)}.fbx` : null,
                 lods: verifiedLodKeys(lods,o).map((_, i) => lodPath(o.id, i + 1)),
+                ...(doors?.has(o.id) ? { opensWall: doors.get(o.id) } : {}),
                 collision: c
-                  ? { node: nodes.get(c.objectId)!, shape: c.shape, fidelity: c.visualOnly ? "visual_only" : "exact" }
+                  ? { node: nodes.get(c.objectId)![0], ...(nodes.get(c.objectId)!.length > 1 ? { nodes: nodes.get(c.objectId) } : {}), shape: c.shape, fidelity: c.visualOnly ? "visual_only" : "exact" }
                   : null,
               };
             }),
@@ -594,20 +602,20 @@ registerFileContributor({
 });
 /**
  * Power/AV schedule (#140). One row per relevant saved device. Throw/range uses
- * the saved AV set-up (#135, av-scene.ts), resolved against the snapshot's
+ * the matching saved AV set-up (#135, av-scene.ts), resolved against the snapshot's
  * current geometry so stale, unbound or generated inputs never read measured.
  */
-const savedAvSetup = (scene: Scene) => {
-  const saved = avOf(scene);
-  return saved ? { ...saved, input: resolveAvInput(saved, scene) } : null;
-};
+const savedAvSetups = (scene: Scene) => ([AV_KEY, AV_COMPARISON_KEY] as const).flatMap(key => {
+  const saved = avOf(scene, key);
+  return saved ? [{ ...saved, input: resolveAvInput(saved, scene) }] : [];
+});
 const POWER_AV_PATH = 'experience/power-av-schedule.csv';
 registerFileContributor({
   id: 'experience-power-av',
   packs: ['previs', 'stage', 'engine', 'bim'],
   async load(ctx) {
     if (!ctx.scene || !experienceOf(ctx.scene)) return {};
-    return { bytes: size(powerAvScheduleCsv(ctx.scene, await packSource(ctx), savedAvSetup(ctx.scene))) };
+    return { bytes: size(powerAvScheduleCsv(ctx.scene, await packSource(ctx), savedAvSetups(ctx.scene))) };
   },
   plan(scene, extra) {
     const plan = experienceOf(scene);
@@ -617,6 +625,6 @@ registerFileContributor({
   },
   async write(path, scene, _extra, ctx) {
     if (path !== POWER_AV_PATH) throw new Error(`experience-power-av does not write ${path}`);
-    return powerAvScheduleCsv(scene, await packSource({ ...ctx, scene }), savedAvSetup(scene));
+    return powerAvScheduleCsv(scene, await packSource({ ...ctx, scene }), savedAvSetups(scene));
   },
 });

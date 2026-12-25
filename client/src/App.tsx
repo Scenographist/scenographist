@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from "react";
 import { useLocation } from "wouter";
 import { registerShortcut } from "@/lib/shortcuts";
+import { hideResetToken, readResetToken } from "@/lib/reset-token";
 import { sceneIdOf, workspaceHref } from "@/lib/workspaces";
 import { WorkspaceStatus } from "@/components/app-chrome";
 import { AppBreadcrumb, BackToScenes, MoreMenu, ShellCommands } from "@/components/app-shell-nav";
@@ -38,10 +39,12 @@ import { useAuth } from "@/hooks/use-auth";
 import { isSuperAdmin } from "@/components/admin/api";
 
 const Studio = lazyRoute(() => import("@/pages/studio"));
+const ProjectEstimates = lazy(() => import("@/pages/project-estimates"));
 // Development-only component gallery (#4); tree-shaken from production builds.
 const GalleryPage = import.meta.env.DEV ? lazy(() => import("@/pages/gallery")) : null;
 // Development-only #156 field-mode prototype; not shipped until #158 is signed off.
 const FieldModePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/field-mode-prototype")) : null;
+const HelpPage = lazyRoute(() => import("@/pages/help"));
 const GuidesPage = lazy(() => import("@/pages/guides"));
 const QueuePausePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/queue-pause-prototype")) : null;
 const ReviewPage = lazyRoute(() => import("@/pages/review"));
@@ -97,6 +100,9 @@ function Router() {
         <Route path="/projects" component={Projects} />
         <Route path="/projects/new" component={NewSceneRoute} />
         <Route path="/queue" component={RenderQueue} />
+        <Route path="/projects/:id/estimates">
+          <Suspense fallback={<p role="status" className="p-8">Opening project estimates…</p>}><ProjectEstimates /></Suspense>
+        </Route>
         <Route path="/projects/:id" component={ProjectDetail} />
         <Route path="/studio/:id">
           <Suspense
@@ -123,6 +129,9 @@ function Router() {
         <Route path="/apps" component={AppsPage} />
         <Route path="/files" component={FilesPage} />
         <Route path="/settings" component={SettingsPage} />
+        <Route path="/help">
+          <Suspense fallback={<p role="status" className="p-6 text-sm">Opening help…</p>}><HelpPage /></Suspense>
+        </Route>
         <Route path="/tasks" component={TasksPage} />
         <Route path="/voice" component={VoicePage} />
         <Route path="/draw" component={DrawPage} />
@@ -247,8 +256,21 @@ function AuthenticatedApp() {
 }
 
 function AppContent() {
-  const { user, isLoading, isAuthenticated } = useAuth();
+  const { user, isLoading, isAuthenticated, failed, checking, recheck } = useAuth();
   const [headerActions, setHeaderActions] = useState<HeaderActions>({});
+  // #844: an emailed recovery link, which may be opened in a signed-in browser
+  // or pasted into a tab that already shows /login.
+  const [resetToken, setResetToken] = useState(readResetToken);
+  useEffect(() => {
+    const read = () => {
+      const token = readResetToken();
+      if (token) setResetToken(token);
+      hideResetToken();
+    };
+    read();
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+  }, []);
   const [location] = useLocation();
 
   // Public guides and review links are matched before the session and sidebar.
@@ -298,6 +320,36 @@ function AppContent() {
     );
   }
 
+  // A failed check says nothing about who is signed in, so a deep link offers
+  // a retry in place instead of a sign-in form (#355). The public pages stay.
+  if (failed && location !== "/" && location !== "/login") {
+    return (
+      <main className="min-h-screen flex items-center justify-center p-6">
+        <div role="alert" className="max-w-md space-y-4" data-testid="account-check-failed">
+          <h1 className="font-serif text-2xl">Your account could not be checked</h1>
+          <p className="text-sm text-muted-foreground">You may still be signed in. Saved work is not affected.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button className="h-11" aria-disabled={checking} onClick={() => { if (!checking) recheck(); }}>{checking ? "Checking…" : "Try again"}</Button>
+            <Button className="h-11" variant="outline" asChild><a href="/login">Sign in</a></Button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  // "/" is also a signed-in person's dashboard, so the landing page says it too.
+  if (failed && location === "/") {
+    return (
+      <>
+        <div role="alert" className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-b bg-card px-4 py-2 text-sm text-card-foreground" data-testid="account-check-notice">
+          <p>Your account could not be checked. You may still be signed in.</p>
+          <Button className="h-11" variant="outline" aria-disabled={checking} onClick={() => { if (!checking) recheck(); }}>{checking ? "Checking…" : "Try again"}</Button>
+        </div>
+        <LandingPage />
+      </>
+    );
+  }
+
   if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center">
@@ -306,12 +358,14 @@ function AppContent() {
     );
   }
 
-  if (!isAuthenticated) {
+  if (resetToken || !isAuthenticated) {
     // Signed-out visitors see the public landing at "/" (Landing v3). "/login"
     // and every other path keep the existing sign-in form, so deep links still
     // land on login as before.
-    if (location === "/") return <LandingPage />;
-    return <LoginPage />;
+    if (location === "/" && !resetToken) return <LandingPage />;
+    // Help without an account is the public guides, not a sign-in form.
+    if (/^\/help\/?$/.test(location) && !resetToken) return <Redirect to="/guides" replace />;
+    return <LoginPage resetToken={resetToken} onResetEnd={() => setResetToken(null)} />;
   }
 
   return (

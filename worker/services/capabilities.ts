@@ -9,6 +9,8 @@
  * preview, refusals and retries behave exactly as before.
  *
  * States, evaluated in this order:
+ * - disabled (runtime_not_permitted): the first-party execution policy (#372)
+ *   refuses the provider here. Checked first, since it overrides the rest.
  * - disabled: switched off on purpose (terms not cleared or blocked, not
  *   offered yet, or no approved price). Each of these is a refusal a route
  *   already enforces, so "disabled" never describes something that would run.
@@ -29,6 +31,7 @@ import type { Env } from "../env";
 import { adaptersForKind, adapterProblem, type ProviderAdapter } from "./adapters";
 import { providerEntry, isProviderId, type ProviderId } from "./providers";
 import { priceTable } from "./pricing";
+import { executionRefused } from "./executionPolicy";
 import "./adapters";
 import { assistanceModelDecision, type AssistanceRole } from "./assistanceModels";
 import { BREAKDOWN_MODEL, BREAKDOWN_VISION_MODEL } from "./breakdown";
@@ -188,6 +191,14 @@ function specs(): Spec[] {
     },
     { id: "sign-in.google", area: "sign-in", label: "Google sign-in", provider: "google", requires: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"] },
     { id: "sign-in.x", area: "sign-in", label: "X sign-in", provider: "x", requires: ["X_CLIENT_ID", "X_CLIENT_SECRET"] },
+    {
+      id: "sign-in.recovery",
+      area: "sign-in",
+      label: "Password recovery by email",
+      provider: null,
+      requires: ["AUTH_EMAIL", "AUTH_EMAIL_FROM", "PUBLIC_ORIGIN"],
+      bindings: ["AUTH_EMAIL"],
+    },
   );
   return list;
 }
@@ -224,7 +235,9 @@ export function evaluateCapabilities(
     const missing = s.requires.filter((n) => !present(env, n));
     let state: CapabilityState, reason: CapabilityReason, since: string | null = null;
     let decision: ReturnType<typeof assistanceModelDecision>;
-    if (s.off) [state, reason, since] = ["disabled", s.off.reason, s.off.since];
+    const refused = !!s.provider && isProviderId(s.provider) && executionRefused(env, s.provider);
+    if (refused) [state, reason] = ["disabled", "runtime_not_permitted"];
+    else if (s.off) [state, reason, since] = ["disabled", s.off.reason, s.off.since];
     else if (missing.length)
       [state, reason] = ["unconfigured", missing.some((n) => s.bindings?.includes(n)) ? "binding_missing" : "setting_missing"];
     else if (s.model && !(decision = assistanceModelDecision(s.model.id, s.model.role)).ok)
@@ -233,7 +246,7 @@ export function evaluateCapabilities(
       [state, reason, since] = ["unavailable", "provider_failing", failing.get(s.provider)!];
     else [state, reason] = ["available", "ok"];
     const { off: _off, bindings: _b, model: _m, ...rest } = s;
-    return { ...rest, state, reason, since, missing, message: MESSAGE[reason](s.label) };
+    return { ...rest, state, reason, since, missing, message: refused && s.area === "generation" ? `${s.label} does not run here.` : MESSAGE[reason](s.label) };
   });
   return {
     contract: CAPABILITY_CONTRACT,

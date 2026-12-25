@@ -46,6 +46,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/capabilities": "public",
   "POST /api/auth/login": "public",
   "POST /api/auth/register": "public",
+  "POST /api/auth/password/forgot": "public",
   "GET /api/auth/user": "public",
   "GET /api/auth/google": "public",
   "GET /api/auth/google/callback": "public",
@@ -58,6 +59,8 @@ const ACCESS: Record<string, Access> = {
   "OPTIONS /api/oauth/revoke": "public",
   "OPTIONS /api/oauth/register": "public",
 
+  // The emailed link's one-use token.
+  "POST /api/auth/password/reset": "own-credential",
   "POST /api/stripe/webhook": "own-credential",
   "GET /api/oauth/authorize": "own-credential",
   "POST /api/oauth/authorize": "own-credential",
@@ -140,6 +143,10 @@ const ACCESS: Record<string, Access> = {
   "POST /api/projects/:id/files": "owner",
   "GET /api/projects/:id/files/:fileId": "owner",
   "DELETE /api/projects/:id/files/:fileId": "owner",
+  "GET /api/projects/:id/estimates": "owner",
+  "POST /api/projects/:id/estimates": "owner",
+  "GET /api/projects/:id/estimates/:estimateId": "owner",
+  "GET /api/projects/:id/estimates/:estimateId/handoff/:format": "owner",
   "GET /api/projects/:id/brief-draft": "owner",
   "PUT /api/projects/:id/brief-draft": "owner",
   "DELETE /api/projects/:id/brief-draft": "owner",
@@ -246,6 +253,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/takes/:id/components/:other": "owner",
   "POST /api/takes/:id/native-world/v1": "owner",
   "GET /api/takes/:id/native-world/v1": "owner",
+  "GET /api/takes/:id/native-world/v1/score": "owner",
   "GET /api/takes/:id/native-world/v1/compiled": "owner",
   "GET /api/takes/:id/native-world/v1/cells": "owner",
   "GET /api/takes/:id/native-world/v1/files/:digest": "owner",
@@ -315,7 +323,7 @@ async function ok<T = { id: string }>(res: Response, label: string): Promise<T> 
   if (res.status >= 300) throw new Error(`${label}: ${res.status} ${await res.text()}`);
   return (await res.json()) as T;
 }
-const upload = (user: TestUser, project: string, bytes: Uint8Array, type = "image/png", name = `${MARK}.png`) =>
+const upload = (user: TestUser, project: string, bytes: Uint8Array, type = bytes === PNG ? "image/png" : "application/octet-stream", name = `${MARK}.png`) =>
   send(`/api/projects/${project}/files`, { method: "POST", headers: { "Content-Type": type, "X-Filename": name }, body: bytes }, user);
 async function runQueue() {
   const messages = queued.splice(0).map((body, i) => ({
@@ -348,6 +356,14 @@ const widen = {
   kind: "resize", target: "deck", axis: "width", mode: "absolute",
   quantity: { text: "2.5 m", locale: "en", evidence: "designer-supplied" },
 };
+const estimate = (label: string) => ({
+  version: 1, label, currency: "CAD", asOf: "2026-01-01", previousId: null, exchangeRates: [],
+  lines: [{
+    id: "line", label: MARK, clientLabel: MARK, quantity: "1", unit: "each",
+    quote: { basis: "supplier-quote", currency: "CAD", unitCost: "10.35", validUntil: "2026-01-10", source: MARK },
+    leadDays: { minimum: 3, maximum: 5, basis: "supplier" }, internalNote: MARK,
+  }],
+});
 const footprint = (fileId: string) => ({
   source: { fileId, width: 1280, height: 720 },
   camera: {
@@ -382,6 +398,7 @@ async function ownerFixture(user: TestUser) {
 
   const link = await ok<{ link: { id: string }; token: string }>(
     await send(`/api/scenes/${scene.id}/review-links`, json("POST", { access: "comment", takeId: take }), user), "review link");
+  const estimateId = (await ok(await send(`/api/projects/${project}/estimates`, json("POST", estimate(MARK)), user), "estimate")).id;
   const chat = (await ok(await send(`/api/projects/${project}/chats`, json("POST", { title: MARK }), user), "chat")).id;
   await ok(await send(`/api/projects/${project}/versions`, json("POST", { description: MARK }), user), "version");
   const task = (await ok(await send("/api/tasks", json("POST", { title: MARK, projectId: project }), user), "task")).id;
@@ -439,7 +456,7 @@ async function ownerFixture(user: TestUser) {
     await send(`/api/scenes/${scene.id}/workspace-edit/preview`, json("POST", { baseRevision: revision, action: widen }), user), "edit preview");
   return {
     edit: { id: edit1.id, digest: edit1.digest, quotedCredits: 0 }, publicationFile: publication.files[0].url, dimension: sheet.dimensions[0].key,
-    project, scene: scene.id, take, take2, cadObject, chat, task, sprint: "sprint-a", token: token.id, secret: token.token,
+    project, estimate: estimateId, scene: scene.id, take, take2, cadObject, chat, task, sprint: "sprint-a", token: token.id, secret: token.token,
     file: file.id, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
     command: command.command?.id ?? command.id!, pkg, link: link.link.id, linkToken: link.token,
     nativeFile: native.manifest.definitions[0].recipe.sha256, revision,
@@ -475,7 +492,8 @@ function ownerPath(route: string, f: Ids): string {
   return path
     .replace(/:(id|sceneId|chatId)\b/, id)
     .replace(":fileId", f.file).replace(":objectId", "deck").replace(":worldId", "deck")
-    .replace(":jobId", "job-layout").replace(":other", f.take2).replace(":digest", f.nativeFile);
+    .replace(":jobId", "job-layout").replace(":other", f.take2).replace(":digest", f.nativeFile)
+    .replace(":estimateId", f.estimate).replace(":format", "csv");
 }
 
 /** A body the route accepts, so a refusal is not a validation error. */
@@ -485,6 +503,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "POST /api/projects/:id/chats": { title: "changed" },
     "POST /api/projects/:id/versions": { description: "changed" },
     "POST /api/projects/:id/scenes": { title: "changed" },
+    "POST /api/projects/:id/estimates": estimate("changed"),
     "PUT /api/projects/:id/brief-draft": { baseVersion: 1, mutationId: "draft-two", brief: "changed", discipline: null, references: [] },
     "POST /api/projects/:id/brief-draft/assertions": {
       baseVersion: 1, mutationId: crypto.randomUUID(),
@@ -938,5 +957,6 @@ describe("the owner, with the same requests", () => {
       if (got === refusals.get(route) || /^(401|403|500)/.test(got)) wrong.push(`${route}: ${got}`);
     }
     expect(wrong).toEqual([]);
-  });
+    // Two requests for every owner route. CI took 1.4 to 4.0 s, and once over 5 s: docs/ci.md ("Worker test phases").
+  }, 15_000);
 });

@@ -3,16 +3,17 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { read } from './emulation.ts';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
-import { admissionId, recordDigest } from '../../scripts/intelligence/schemas.mjs';
+import { recordDigest } from '../../scripts/intelligence/schemas.mjs';
 import worker, { runQueue } from '../src/index.ts';
-import { pendingOutbox } from '../src/metadata.ts';
+import { pendingOutbox, recordBatch, recordRow } from '../src/metadata.ts';
 import { evidenceKey, readVerifiedRecord, reportRetention, RETENTION_CRON, writeEvidence } from '../src/objects.ts';
 import { quarantineKey } from '../src/stores.ts';
 import { sha256Hex } from '../src/verify.ts';
 import { captureLocalBackup, readLocalBackup, restoreLocalBackup, writeLocalBackup } from '../local/recovery.ts';
 import { emulatedD1, emulatedR2 } from './emulation.ts';
-import { golden, rig, TEST_EVENTS, OTHER_EVENTS } from './rig.ts';
+import { rig, signedDecision, TEST_EVENTS, OTHER_EVENTS } from './rig.ts';
 
 const SHA = 'b'.repeat(40);
 const AT = '2026-12-19T00:00:00.000Z';
@@ -39,9 +40,7 @@ async function seedEvidence(r: ReturnType<typeof rig>) {
 }
 
 async function decideEvidence(r: ReturnType<typeof rig>, state: 'approved' | 'revoked') {
-  const admission = JSON.parse(golden(`admission/golden-${state}.json`));
-  admission.subject = { kind: ref.kind, digest: ref.digest };
-  admission.id = admissionId(admission);
+  const admission = signedDecision(r, `admission/golden-${state}.json`, { edit: (doc) => { doc.subject = { kind: ref.kind, digest: ref.digest }; } });
   const response = await r.post({ key: 'reviewer-k1', kind: 'admission', body: JSON.stringify(admission) + '\n' });
   assert.equal(response.status, 202);
   return admission.id;
@@ -234,4 +233,34 @@ test('a persisted backup verifies metadata, content addresses and pending quaran
   assert.throws(() => readLocalBackup(dir, '0'.repeat(64)), /trusted digest/);
   writeFileSync(join(dir, 'verified', `${processed.batchId}.jsonl`), 'corrupted payload');
   assert.throws(() => readLocalBackup(dir, bundle.manifestDigest), /digest mismatch/);
+});
+
+for (const [name, deeper] of [
+  ['so the ledger misses it', []],
+  ['even if 0002 was then rolled back and its record deleted', ['0003_queue_dlq', '0002_metadata_outbox']],
+] as const) test(`a restore is refused when a revocation was accepted while 0004 was rolled back, ${name}`, async () => {
+  const r = rig();
+  const { sqlite } = r.env.INTEL_DB;
+  await decideEvidence(r, 'approved');
+  const bundle = await captureLocalBackup({
+    database: sqlite, quarantine: r.env.INTEL_QUARANTINE, verified: r.env.INTEL_OBJECTS, testedSha: SHA, createdAt: AT,
+  });
+  const input = { backup: bundle, trustedManifestDigest: bundle.manifestDigest, currentRevocations: sqlite, restoredAt: RESTORED_AT };
+  restoreLocalBackup(input).close();
+
+  const undone = ['0005_signed_replays', '0004_evidence_revocations'];
+  const rollBack = (file: string) => sqlite.exec(read(`intelligence-worker/rollback/${file}.down.sql`));
+  undone.forEach(rollBack);
+  // What the Worker from before 0004 writes for a revocation: the record, and no ledger row.
+  const revoked = JSON.parse(read('scripts/intelligence/fixtures/int-03/admission/golden-revoked.json'));
+  const batchId = 'c'.repeat(64);
+  assert.equal(await recordBatch(r.env.INTEL_DB, {
+    batchId, kind: 'admission', state: 'validated', recordCount: 1, problems: '[]', keyId: 'reviewer-k1', identity: 'reviewer',
+    nonce: 'nonce-before-0004-fixture', receivedAt: AT, quarantineKey: quarantineKey('admission', batchId), revokedSubjects: [],
+  }, [recordRow('admission', revoked, 1, recordDigest(revoked))], { requireReleased: true }), true);
+  deeper.forEach(rollBack);
+  for (const file of [...undone, ...deeper].reverse()) sqlite.exec(read(`intelligence-worker/migrations/${file}.sql`));
+
+  assert.equal((sqlite.prepare('SELECT count(*) AS n FROM evidence_revocations').get() as { n: number }).n, 0);
+  assert.throws(() => restoreLocalBackup(input), /revocation ledger is incomplete/);
 });
