@@ -91,6 +91,17 @@ it("draws the day again after midnight, also in a tab that slept", () => {
   expect(result.current).toBe(new Date(2026, 11, 28).toDateString());
 });
 
+it("asks for no take where it is only said when known, and says it once the page has the list", async () => {
+  const { client, wrapper } = setup();
+  const asked = vi.fn(() => Promise.resolve(Response.json({ takes: [] })));
+  vi.stubGlobal("fetch", asked);
+  const { result } = renderHook(() => useSourceTake(scene(1, "t3"), false), { wrapper });
+  expect(result.current).toBeUndefined();
+  act(() => { client.setQueryData(["/api/scenes/s/takes"], { takes: [{ id: "t3", number: 3 }] }); });
+  await waitFor(() => expect(result.current).toBe(3));
+  expect(asked).not.toHaveBeenCalled();
+});
+
 it("writes the clock, with the day when it was not today", () => {
   const now = new Date(2026, 11, 25, 9, 0), at = new Date(2026, 11, 25, 8, 5);
   const clock = at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });

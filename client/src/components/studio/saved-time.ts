@@ -47,14 +47,15 @@ export function useSavedAt(scene: Pick<Scene, "id" | "revision"> | undefined, se
   return known ? data?.time : undefined;
 }
 
-/** The number of the take the scene was last kept as, or brought back from. */
-export function useSourceTake(scene: Pick<Scene, "id" | "settings" | "bounds"> | undefined) {
+/** The number of the take the scene was last kept as, or brought back from. With `ask` false, only when the page has read it already. */
+export function useSourceTake(scene: Pick<Scene, "id" | "settings" | "bounds"> | undefined, ask = true) {
   const client = useQueryClient(), id = scene ? takesSettings(scene).currentTakeId : null;
+  const { data: list } = useQuery<{ takes: Take[] }>({ queryKey: [`/api/scenes/${scene?.id}/takes`], enabled: false });
   // Its own small answer, read once for each take: the takes list is read again on
   // every job event. Asking for that list makes a first take when there is none, so
   // it is asked only when the scene names one.
   const { data } = useQuery<number | null>({
-    queryKey: ["scene-source-take", scene?.id, id], enabled: !!id, staleTime: Infinity, retry: false,
+    queryKey: ["scene-source-take", scene?.id, id], enabled: !!id && ask, staleTime: Infinity, retry: false,
     queryFn: async ({ signal }) => {
       const read = (await alreadyRead<{ takes: Take[] }>(client, `/api/scenes/${scene!.id}/takes`))?.takes.find((t) => t.id === id);
       if (read) return read.number;
@@ -63,7 +64,7 @@ export function useSourceTake(scene: Pick<Scene, "id" | "settings" | "bounds"> |
       return ((await res.json()) as { takes: Take[] }).takes.find((t) => t.id === id)?.number ?? null;
     },
   });
-  return data ?? undefined;
+  return (id && list?.takes?.find((t) => t.id === id)?.number) || (data ?? undefined);
 }
 
 /** Today, drawn again when the day changes, also in a tab that slept through midnight. */
