@@ -7,8 +7,11 @@ direction stay in the register of [#439](https://github.com/Scenographist/scenog
 
 A recommendation is an engineering opinion, not an approval.
 
-Compared with the code and the documents on 25 December 2026: no open row is settled by
-an existing written decision. "Built" below means built and tested locally, and switched off.
+Compared with the code and the issues on 25 December 2026. P16 and P20 are settled for now
+by D1, no hosted models, which the owner approved on 22 December
+([record](https://github.com/Scenographist/scenographist/issues/440#issuecomment-7957853652)).
+The D1 row in #439 is still blank and is for the owner to fill in. No other row has a
+written decision. "Built" below means built and tested locally, and switched off.
 
 ## Decide first
 
@@ -49,11 +52,11 @@ session and connector token of that account.
 
 | # | Decision | Blocks | Recommendation | Decided |
 | --- | --- | --- | --- | --- |
-| P16 | Is image generation offered at all, and at what price? The direction in #439 allows no hosted model, and today's image model is hosted | #838, #361 | Keep it off until a first-party model exists | |
+| P16 | Is image generation offered at all, and at what price? Today's image model is hosted | #838, #361 | Keep it off until a first-party model exists | No, not with a hosted model (D1) |
 | P17 | The most one account, and all accounts together, may spend, and over how many days | Any paid generation (#547, #979) | Required before P16 can take effect | |
 | P18 | How balances are funded, and whether new accounts get an allowance | #360 | | |
 | P19 | Who may settle credits left reserved by an unknown outcome, and is a second person needed? | #547 | One admin with written evidence, never for their own account, as built ([#1042](https://github.com/Scenographist/scenographist/pull/1042)). A second person above an amount you set | |
-| P20 | Prices for Studio objects and worlds. They use hosted services too, so P16's question applies | #360 | Keep them off. Reserving and settling is built ([#1061](https://github.com/Scenographist/scenographist/pull/1061)) | |
+| P20 | Prices for Studio objects and worlds. They use hosted services too, so P16's question applies | #360 | Keep them off. Reserving and settling is built ([#1061](https://github.com/Scenographist/scenographist/pull/1061)) | No, not with hosted services (D1) |
 | P21 | Plan prices and what each plan includes, then Stripe **test-mode** prices and webhook | #132, #361 | Test mode first. Live is a separate decision: a live key does nothing until `STRIPE_LIVE` is `"on"` ([#1043](https://github.com/Scenographist/scenographist/pull/1043)) | |
 | P28 | Is a provider's own failure free to the person, although the provider may charge us? | #360, #547 | Yes, and count it towards the spend limit, as images do | |
 | P29 | Who compares credits with the provider's and Stripe's records after a restore? A restore does not repair them | #548, #360 | One named person who did not run the restore | |
