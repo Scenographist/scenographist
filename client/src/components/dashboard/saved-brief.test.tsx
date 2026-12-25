@@ -141,3 +141,13 @@ it("keeps what is typed while a save is pending, and still counts it as unsaved"
   expect(screen.getByText(WHICH)).toBeTruthy();
   expect(content().brief).toBe("First and second");
 });
+
+it("asks when only the saved dimensions differ from what is typed here", async () => {
+  server({ ...saved, references: [], fields: {} });
+  open();
+  act(() => edit({ brief: saved.brief }));
+  await press("Resume saved draft");
+  expect(screen.getByText(WHICH)).toBeTruthy();
+  await press("Use saved version");
+  expect(screen.getByText("Saved draft reloaded.")).toBeTruthy();
+});
