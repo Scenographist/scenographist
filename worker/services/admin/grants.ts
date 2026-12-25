@@ -124,7 +124,7 @@ export async function listGrants(env: Env) {
   return results.map(toGrant);
 }
 
-interface Actor {
+export interface Actor {
   userId: string;
   /** The Google subject the actor's session was authenticated as. */
   googleSub: string;
@@ -138,12 +138,12 @@ interface Actor {
  * actor revoked between that check and the write cannot grant or revoke. The
  * database triggers in 0013_admin.sql enforce the same rule for any writer.
  */
-const ACTOR_AUTHORIZED = `EXISTS (
+export const ACTOR_AUTHORIZED = `EXISTS (
   SELECT 1 FROM admin_grants ag JOIN users au ON au.id = ag.user_id
    WHERE ag.user_id = ? AND ag.google_sub = ? AND ag.revoked_at IS NULL
      AND au.google_id = ag.google_sub)`;
 
-async function actorAuthorized(env: Env, actor: Actor): Promise<boolean> {
+export async function actorAuthorized(env: Env, actor: Actor): Promise<boolean> {
   const row = await env.DB.prepare(`SELECT ${ACTOR_AUTHORIZED} AS ok`)
     .bind(actor.userId, actor.googleSub)
     .first<{ ok: number }>();
@@ -151,7 +151,7 @@ async function actorAuthorized(env: Env, actor: Actor): Promise<boolean> {
 }
 
 /** The actor lost authority mid-request: refuse it as the gate would have. */
-const actorRevoked = () => forbidden("Super admin access required");
+export const actorRevoked = () => forbidden("Super admin access required");
 
 /**
  * Grant admin to an existing user. The target must already have a linked

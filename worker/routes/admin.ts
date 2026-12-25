@@ -13,6 +13,7 @@ import { decodeCursor, listAudit } from "../services/admin/audit";
 import { endUserAccess, grantAdmin, listGrants, revokeAdmin } from "../services/admin/grants";
 import { buildOverview, findIncident } from "../services/admin/overview";
 import { findPrivateShape, privateShapeMessage } from "../../shared/admin";
+import { HELD_OUTCOMES, listHeldCredits, settleHeldCredits, type HeldOutcome } from "../services/admin/credits";
 import { recoverySection } from "../services/recovery/consistency";
 
 const admin = new Hono<AppEnv>();
@@ -45,6 +46,14 @@ const reason = z
     if (shape) ctx.addIssue({ code: "custom", message: privateShapeMessage(shape) });
   });
 const grantSchema = z.object({ userId: z.string().min(1).max(100), reason }).strict();
+const settleSchema = z
+  .object({
+    userId: z.string().min(1).max(100),
+    jobId: z.string().min(1).max(256),
+    outcome: z.enum(Object.keys(HELD_OUTCOMES) as [HeldOutcome, ...HeldOutcome[]]),
+    evidence: reason,
+  })
+  .strict();
 const revokeSchema = z.object({ reason }).strict();
 
 admin.get("/api/admin/overview", async (c) => c.json(await buildOverview(c.env)));
@@ -112,6 +121,15 @@ admin.post("/api/admin/users/:userId/end-access", async (c) => {
   const parsed = revokeSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
   return c.json({ ended: await endUserAccess(c.env, actorOf(c), c.req.param("userId"), parsed.data.reason) });
+});
+
+/** Credits an unfinished request left reserved (#547): see services/admin/credits.ts. */
+admin.get("/api/admin/credits/held", async (c) => c.json(await listHeldCredits(c.env)));
+
+admin.post("/api/admin/credits/settle", async (c) => {
+  const parsed = settleSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
+  return c.json({ settled: await settleHeldCredits(c.env, actorOf(c), parsed.data) });
 });
 
 export default admin;
