@@ -150,7 +150,7 @@ describe("responses", () => {
       expect(detailText).not.toContain(MARK);
       const pub = JSON.stringify(publicInventory(detail));
       expect(pub).not.toContain(MARK);
-      for (const word of ["STRIPE", "MESHY", "API_KEY", "SECRET", "CLIENT_ID", "PUBLIC_ORIGIN", "SAM3D", "\"requires\"", "\"missing\""])
+      for (const word of ["STRIPE", "MESHY", "API_KEY", "SECRET", "CLIENT_ID", "PUBLIC_ORIGIN", "AUTH_EMAIL", "SAM3D", "\"requires\"", "\"missing\""])
         expect(pub, `${name}: ${word}`).not.toContain(word);
     }
   });
@@ -304,6 +304,7 @@ describe("admin overview: environment readiness section", () => {
       MESHY_API_KEY: `${MARK}-m`, TRIPO_API_KEY: `${MARK}-t`, WORLDLABS_API_KEY: `${MARK}-w`,
       SAM3D_ENDPOINT: `https://${MARK}.example.test`, SAM3D_API_KEY: `${MARK}-s`,
       PUBLIC_ORIGIN: "https://studio.example.test", SESSION_SECRET: `${MARK}-session`,
+      AUTH_EMAIL: {}, AUTH_EMAIL_FROM: `${MARK}@example.test`,
     };
     const full = await capSection("production", all);
     const unconfigured = full.data!.capabilities.filter((c) => c.state === "unconfigured").map((c) => `${c.id}:${c.missing}`);

@@ -205,6 +205,14 @@ function specs(): Spec[] {
     },
     { id: "sign-in.google", area: "sign-in", label: "Google sign-in", provider: "google", requires: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"] },
     { id: "sign-in.x", area: "sign-in", label: "X sign-in", provider: "x", requires: ["X_CLIENT_ID", "X_CLIENT_SECRET"] },
+    {
+      id: "sign-in.recovery",
+      area: "sign-in",
+      label: "Password recovery by email",
+      provider: null,
+      requires: ["AUTH_EMAIL", "AUTH_EMAIL_FROM", "PUBLIC_ORIGIN"],
+      bindings: ["AUTH_EMAIL"],
+    },
   );
   return list;
 }

@@ -131,6 +131,15 @@
           "reason": "setting_missing",
           "message": "X sign-in is not set up here yet.",
           "since": null
+        },
+        {
+          "id": "sign-in.recovery",
+          "area": "sign-in",
+          "label": "Password recovery by email",
+          "state": "unconfigured",
+          "reason": "binding_missing",
+          "message": "Password recovery by email is not set up here yet.",
+          "since": null
         }
       ]
     },
@@ -264,6 +273,15 @@
           "reason": "setting_missing",
           "message": "X sign-in is not set up here yet.",
           "since": null
+        },
+        {
+          "id": "sign-in.recovery",
+          "area": "sign-in",
+          "label": "Password recovery by email",
+          "state": "unconfigured",
+          "reason": "binding_missing",
+          "message": "Password recovery by email is not set up here yet.",
+          "since": null
         }
       ]
     },
@@ -396,6 +414,15 @@
           "state": "available",
           "reason": "ok",
           "message": "X sign-in is available.",
+          "since": null
+        },
+        {
+          "id": "sign-in.recovery",
+          "area": "sign-in",
+          "label": "Password recovery by email",
+          "state": "unconfigured",
+          "reason": "binding_missing",
+          "message": "Password recovery by email is not set up here yet.",
           "since": null
         }
       ]

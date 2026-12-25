@@ -37,7 +37,7 @@ States are evaluated in this order; the first that applies wins.
 Nothing is configured twice. Each state comes from a check that already exists:
 
 - `disabled`: the assistance model list (`assistanceModels.ts`), the provider register (`providers.ts`), the price table (`pricing.ts`; images from a message, 3D from a prompt, image to layout and split into parts need an approved row, and none of them has one yet) and the video routes, which are not offered yet.
-- `unconfigured`: the adapter registry's required settings (`adapters.ts`), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, the Google and X sign-in settings, and the `AI` binding.
+- `unconfigured`: the adapter registry's required settings (`adapters.ts`), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, the Google and X sign-in settings, the password recovery sender ([password-recovery.md](password-recovery.md)), and the `AI` binding.
 - `unavailable`: `generation_jobs` rows. Only provider, status and finish time are read.
 
 Generation capabilities are listed per registered adapter (`generation.<kind>.<provider>`), so a new adapter appears without a change here. `generation.image` is listed by hand because images use the `AI` binding, not an adapter.
@@ -76,7 +76,7 @@ add `details: { capability, reason }` with the same ids and reason codes, e.g.
 `{"error":"Billing is not configured","details":{"capability":"billing.checkout","reason":"setting_missing"}}`.
 A route reports the check it actually hit; `capability` is null where the route
 cannot name one provider (image layout with no host at all). Covered: Stripe
-prices, products, checkout, portal and webhook; Google and X sign-in; video,
+prices, products, checkout, portal and webhook; Google and X sign-in; password recovery; video,
 animate and video iteration; prompt generation; every job refused by the
 provider register or a missing adapter setting; image layout; split into parts;
 brief breakdown create and retry without the AI binding (`analysis.breakdown`,
