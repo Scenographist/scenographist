@@ -1,3 +1,5 @@
+export const REPLACEMENTS: Record<string, string>;
+
 export interface MutationSite {
   offset: number;
   line: number;

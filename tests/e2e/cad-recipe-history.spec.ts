@@ -95,7 +95,7 @@ test("downloads the STEP archive of a frozen drilled pair from Takes", async ({ 
   const take = await frozen.json();
   async function openTakes() {
     await page.goto(`/studio/${scene.id}`);
-    await page.getByRole("button", { name: /^Collapse dock/ }).press("Enter");
+    await expect(page.getByRole("button", { name: /^Expand dock/ })).toBeVisible();
     await page.getByRole("button", { name: /^Takes/ }).press("Enter");
   }
   await openTakes();

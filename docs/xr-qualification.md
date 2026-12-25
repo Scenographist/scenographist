@@ -26,7 +26,7 @@ This is software evidence only. Comfort, scale, text legibility, controller mapp
 
 ## Outstanding qualification
 
-AR is still not offered in a review. Its panel needs two surveyed site references with declared accuracy and a live floor reading, and no take or review link supplies either. Physical headset and phone runs, field survey, physical drift and world-camera registration remain open in #384 and #385.
+AR is still not offered in a review. Its panel needs two surveyed site references with declared accuracy and a live floor reading, and no take or review link supplies either. Physical headset and phone runs, field survey, physical drift and world-camera registration remain open in #384 and #385. Use the [headset and AR operator packet](devices/xr-operator-packet.md) for the headset run, and for AR once its view is mounted.
 
 ## Save an AR calibration observation
 
