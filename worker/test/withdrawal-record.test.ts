@@ -210,6 +210,17 @@ it("drops old entries from the front only, never past an unconfirmed one", async
   expect([history.entries.map(e => e.sequence), history.prunedThrough, history.through]).toEqual([[3, 4, 5, 6], 2, 6]);
 });
 
+it("a sweep that finds more than it can record fails, and does not claim to cover them", async () => {
+  const start = Date.now(), covered = () => log(COVERAGE_OBJECT).covered();
+  await sweepRevocations(env, start);
+  const before = await covered();
+  await env.DB.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1001)
+    INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, revoked_at) SELECT 'bulk-' || i, ?, 'hash-' || i, 'bulk', 'other', ? FROM n`)
+    .bind(user.id, new Date(start).toISOString()).run();
+  await expect(sweepRevocations(env, start + HOUR)).rejects.toThrow("Too many");
+  expect(await covered()).toEqual(before);
+});
+
 it("coverage starts when recording does, survives a short outage, and ends when recording stops", async () => {
   const start = Date.parse("2027-01-01T00:17:00Z"), iso = (ms: number) => new Date(ms).toISOString();
   const cover = (ms: number) => sweepRevocations(env, ms).then(() =>
