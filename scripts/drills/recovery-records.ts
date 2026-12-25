@@ -23,6 +23,17 @@ export interface RestorePoint {
 }
 /** A person's answer for an entry that was asked for but never confirmed, by sequence. */
 export type Decisions = Record<number, "withdrawn" | "kept">;
+/**
+ * A person's answer for a scene whose coordinator lost its number: the highest
+ * revision it can have reached, from somewhere else. By scene id.
+ */
+export type HighestRevisions = Record<string, number>;
+export interface RestoredScene {
+  id: string;
+  revision: number;
+  /** Time of its newest entry in `scene_operations` in the backup, null when it has none. */
+  editedAt: string | null;
+}
 
 function toWithdrawal(entry: WithdrawalEntry, projectId: string, userId: string): Withdrawal {
   const { sequence, kind, id } = entry, returned = entry.change === "returned";
@@ -37,7 +48,7 @@ function toWithdrawal(entry: WithdrawalEntry, projectId: string, userId: string)
 
 export function fromRecords(
   backup: RecoveryManifest, point: RestorePoint, records: RestoreRecords,
-  restoredScenes: { id: string; revision: number }[], decisions: Decisions = {},
+  restoredScenes: RestoredScene[], decisions: Decisions = {}, highest: HighestRevisions = {},
 ) {
   const missing: string[] = [];
   const { history, coverage } = records;
@@ -71,14 +82,27 @@ export function fromRecords(
 
   const sceneRevisions: Record<string, number> = {};
   if (!(kept <= taken)) missing.push("a backup taken after the highest revision was kept");
-  for (const { id, revision } of restoredScenes) {
-    const issued = records.issuedRevisions[id];
-    if (issued === undefined) missing.push(`an answer from the coordinator of scene ${id}`);
-    // The number is saved before each edit, so a lower one means the coordinator lost data.
-    else if (issued !== null && issued < revision)
-      missing.push(`the highest revision of scene ${id}: its coordinator says ${issued}, below the backup's ${revision}`);
-    // No number: no edit since the release, so the backup has the highest.
-    else sceneRevisions[id] = issued ?? revision;
+  const edited = new Set(records.editedScenes), registered = new Set(records.registeredScenes);
+  for (const { id, revision, editedAt } of restoredScenes) {
+    const issued = records.issuedRevisions[id], live = records.liveRevisions?.[id] ?? null;
+    if (issued === undefined) { missing.push(`an answer from the coordinator of scene ${id}`); continue; }
+    // First the account's record: if it lost its list, it may have lost deletions too, and no answer
+    // about one scene can repair that.
+    if (!edited.has(id)) {
+      const known = registered.has(id) ? "its coordinator" : coverage && editedAt && editedAt > coverage.since ? "the backup" : null;
+      if (known) { missing.push(`a complete withdrawal record: ${known} shows scene ${id} was edited while recording was on, and the record does not`); continue; }
+    }
+    // Then the coordinator. The number is saved before each edit, so it can never be below a stored revision.
+    const floor = Math.max(revision, live ?? 0);
+    const lost = issued === null
+      ? edited.has(id) ? "it was edited while recording was on, and its coordinator has no number"
+        : floor > revision ? `the replaced database has ${live}, and its coordinator has no number` : null
+      : issued < revision ? `its coordinator says ${issued}, below the backup's ${revision}`
+        : issued < floor ? `its coordinator says ${issued}, below the replaced database's ${live}` : null;
+    // No number and no sign of an edit since recording began: the backup has the highest.
+    if (!lost) sceneRevisions[id] = issued ?? revision;
+    else if (Number.isSafeInteger(highest[id]) && highest[id] >= Math.max(floor, issued ?? 0)) sceneRevisions[id] = highest[id];
+    else missing.push(`the highest revision of scene ${id}: ${lost}`);
   }
   if (missing.length) return { state: "held" as const, missing };
   return {

@@ -259,3 +259,15 @@ Local records at commit `d22dd9f`, disposable local state and synthetic data, th
 | [Failed migration](evidence/recovery-drills/2026-12-13-b92-restore-failmigration.json), at commit `8e17067` | `restore-local.ts --fail-migration --record …` | `complete`, 0 | The synthetic migration failed on both targets (wrangler exit 1), was not recorded and left no table. The half-prepared empty target was refused (`target_not_empty`); the restored target kept 39 tables, 24 applied migrations and the scene revision, then reopened. From this commit the take also has a thumbnail, so `archived-takes` holds 3 objects. |
 
 The `--lose` and `--skip-r2` cases were run through `scripts/drills/restore-local.cases.ts` (7 cases passed locally) and are not kept as records.
+
+## Restore drill repeated with the withdrawal record in the build (#548, 25 December 2026)
+
+Local records at commit `0acab40b`, disposable local state and synthetic data, run one after another. **Not a staging restore**; the seconds are those of a local emulation. Withdrawal recording was off, as it is by default.
+
+| Run | Status, exit | Restored and verified in | Result |
+| --- | --- | --- | --- |
+| [Clean source](evidence/recovery-drills/2026-12-25-s02-restore-complete.json) | `complete`, 0 | 33.9 s, of which D1 1.8 s | Every store restored; the known scene reopened at its revision with matching bytes; a second run was refused. |
+| [Damaged source](evidence/recovery-drills/2026-12-25-s02-restore-withfaults.json) | `incomplete`, 1, as intended | 42.3 s | The four planted faults were each reported, one per store. |
+| [Interrupted after the database](evidence/recovery-drills/2026-12-25-s02-restore-interruptafterd1.json) | `complete`, 0 | 46.5 s, including the interruption | The half-restored target was refused and a new one completed. |
+
+This drill does not read the withdrawal record. The rules about deleted content, revoked access and revision numbers are in [the project rehearsal](project-restore-rehearsal.md).

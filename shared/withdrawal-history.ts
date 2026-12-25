@@ -34,4 +34,10 @@ export interface RestoreRecords {
   coverage: Coverage | null;
   /** By scene id. Null when the coordinator has no number. */
   issuedRevisions: Record<string, number | null>;
+  /** Scenes the account's record knows were edited while it was on. Written before a scene's first number. */
+  editedScenes: string[];
+  /** Asked scenes whose coordinator remembers writing itself into that list. */
+  registeredScenes: string[];
+  /** Revision in the database that is being replaced, by scene id. Null when it could not be read. */
+  liveRevisions: Record<string, number> | null;
 }

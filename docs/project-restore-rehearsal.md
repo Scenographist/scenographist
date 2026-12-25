@@ -71,6 +71,12 @@ storage, as after an in-place restore, and their old alarms were run.
 
 Removing any one rule from the plan made the rehearsal fail (11 of 11 tried).
 
+**Repeated on 25 December 2026** on `7ad4fe66` with the changes of `0acab40b`: 10 of 10
+tests pass and both cases reopen at 13. D1 restored / R2 restored / verified: 9 / 13 / 113
+and 11 / 16 / 112 ms. The new tests cover a restore interrupted after the database step or
+after the file step (it stays closed, and starting again from the backup reopens at 13),
+an admin grant that works again, and a record put back together with the backup.
+
 The rehearsal now reads the real record and coordinators instead of a history written by
 hand. It also deletes a chat and a task, and deletes a file and uploads it again.
 
@@ -86,15 +92,12 @@ hand. It also deletes a chat and a task, and deletes a file and uploads it again
 
 ## Known gaps
 
-- **A coordinator that lost everything looks like a scene never edited** since the release:
-  both have no number, and the backup's revision is used. A number below the backup's
-  holds the restore. That also happens to a scene edited while the Worker was rolled back,
-  until its next edit.
-- **No tool runs this against a real environment yet.** `readRestoreRecords` has to run
-  in a Worker bound to the live objects, and no route calls it. A separate maintenance
-  Worker with `script_name` bindings could. That needs an owner's approval.
-- **One project at a time.** After restoring a whole database, every account and project
-  in it needs its own plan before anything opens.
+- **A lost record cannot be repaired.** If an account's withdrawal record lost its data, that
+  account stays held, also for later backups. A person has to rebuild what was deleted.
+- **A coordinator put back in time to a number at or above the backup's** is noticed only while
+  the database being replaced can still be read.
+- **No tool runs this against a real environment yet.** The reader and the runner exist and are
+  switched off: [restore-maintenance.md](restore-maintenance.md).
 - **The brief draft's highest version, and jobs proven never sent,** are still supplied by
   hand. The draft is in R2, so read it before restoring R2.
 - **D1 Time Travel restores the whole database in place**, not one project, and does
@@ -125,9 +128,7 @@ Each scene's coordinator keeps the highest revision the scene may have used, in 
 - It is saved **before** the edit reaches D1. If it cannot be saved, the edit fails and
   nothing changes. If the edit then fails, the number is one too high, which is safe.
 - It never goes down, and it stays after the scene is deleted. Only that number stays.
-- **A scene with no number has not been edited or deleted since this was released.** Its
-  revision in any backup taken after the release is right. For an older backup, hold the
-  restore.
+- For a backup older than this release, hold the restore.
 - A restore must ask the live coordinator. A
   [database export](https://developers.cloudflare.com/durable-objects/observability/export-database/)
   can miss the latest writes.
@@ -135,6 +136,31 @@ Each scene's coordinator keeps the highest revision the scene may have used, in 
 - Rolling the Worker back is safe for scenes, but edits and deletions made meanwhile are
   not noted, and a deletion removes the number. After rolling forward, count the release
   date from then.
+
+## No number: never edited, or lost?
+
+Both look the same from the coordinator. So the account's withdrawal record keeps a second
+fact: which scenes were edited while recording was on (`edited_scenes`, ids and one time).
+
+- **Order:** the record first, then the coordinator remembers it did so, then the number, then
+  the edit. An interruption leaves too much evidence, never too little.
+- It is asked once per scene. If the record cannot be reached, that first edit gets a 503 and
+  is not saved. Later edits do not depend on it.
+- A scene edited before recording was on is added at its next edit. Until then its backup has
+  its highest revision, because the backup must be newer than `coverage.since`.
+
+| Coordinator | Record has the scene | Other evidence | Result |
+| --- | --- | --- | --- |
+| Number at or above every other | either | none against it | Use the number |
+| No number | no | no edit since recording began | Never edited: use the backup's |
+| No number | yes | | **Held.** Lost, or its first edit was interrupted |
+| Number below the backup or the replaced database | either | | **Held.** Lost data or put back in time |
+| Remembers registering | no | | **Held.** The record lost data |
+| Any | no | the backup has an edit made since recording began | **Held.** The record lost data |
+
+A person can answer the first two held cases with the highest revision from another source,
+such as `scene_operations` in the replaced database. It cannot be below any number already
+known. The last two have no such answer: a record that lost this list may have lost deletions.
 
 ## Tabletop script
 

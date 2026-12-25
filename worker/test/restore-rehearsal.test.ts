@@ -21,6 +21,8 @@ import { sha256Hex } from "../../shared/export/take-publication";
 import { prepareIsolatedRestore, type RecoveryManifest } from "../../scripts/drills/recovery-fence";
 import { fromRecords } from "../../scripts/drills/recovery-records";
 import { readRestoreRecords } from "../services/restore-records";
+import { runRestore, type ProjectBackup, type RestoreRun, type RestoreStores } from "../../scripts/drills/restore-run";
+import { readRestoredScope, readRestoredState } from "../services/restored-state";
 import { sweepRevocations } from "../services/withdrawals";
 import {
   planReopen, reopenProblems, RESTORED_JOB_REASON, type CurrentCounters, type RestoredState,
@@ -196,7 +198,7 @@ async function read(w: World, backup: Backup) {
   const { scenes } = await observe(w);
   return fromRecords(backup.manifest,
     { userId: owner.id, takenAt: backup.takenAt, closedAt: w.closedAt!, revisionsKeptSince: backup.takenAt },
-    await readRestoreRecords(env, owner.id, scenes.map(s => s.id)), scenes);
+    await readRestoreRecords(env, owner.id, scenes.map(s => s.id)), (await readRestoredState(env, owner.id, w.project)).scenes);
 }
 async function authorize(w: World, backup: Backup) {
   const records = await read(w, backup);
@@ -494,4 +496,91 @@ it("reads a deleted scene's highest revision from its coordinator", async () => 
   const { w } = await timeline();
   const { issuedRevisions } = await readRestoreRecords(env, owner.id, [w.scene, w.doomedScene, "never-existed"]);
   expect(issuedRevisions).toEqual({ [w.scene]: 12, [w.doomedScene]: expect.any(Number), "never-existed": null });
+});
+
+/* ---- the whole database, through the runner ---- */
+
+const operators = { generation: 3, preparedBy: "initiator", verifiedBy: "validator", approvedBy: "resumer", evidenceFreshUntil: Number.MAX_SAFE_INTEGER };
+const stores = (change: Partial<RestoreStores> = {}): RestoreStores => ({
+  scope: () => readRestoredScope(env),
+  observe: (userId, projectId) => readRestoredState(env, userId, projectId),
+  records: (userId, sceneIds) => readRestoreRecords(env, userId, sceneIds),
+  apply: async statements => { await env.DB.batch(statements.map(s => env.DB.prepare(s.sql).bind(...s.params))); },
+  removeMedia: async keys => { for (const key of keys) await env.BUCKET.delete(key); },
+  writeDraft: async (userId, projectId, draft) => {
+    const key = `users/${userId}/projects/${projectId}/brief-draft.json`, old = await env.BUCKET.get(key);
+    const text = old && !draft.discarded ? await old.json<object>() : { brief: "", discipline: null, references: [], fields: {}, discarded: true };
+    await env.BUCKET.put(key, JSON.stringify({ ...text, version: draft.version, base: undefined, mutationId: "" }));
+  },
+  ...change,
+});
+/** Two accounts in one database: the usual project, and a neighbour with one scene edited only after the backup. */
+async function twoAccounts() {
+  const w = await seed();
+  const neighbour = await registerUser("neighbour@example.test");
+  // Created and not edited, so the backup has it at 0.
+  const scene = await ok<{ id: string; projectId: string }>(await requestAs(neighbour, "/api/scenes/create", json("POST", {
+    requestId: crypto.randomUUID(), project: { kind: "new", title: "Neighbour", category: "stage-design" }, title: "Untouched", discipline: "stage",
+  })));
+  const at = new Date().toISOString(), taken = await copy();
+  const backupOf = async (userId: string, projectId: string, sceneId: string, draft: ProjectBackup["draft"], neverDispatched: string[] = []): Promise<ProjectBackup> => {
+    const state = await readRestoredState(env, userId, projectId), digest = await graphDigest(sceneId);
+    return { userId, draft, neverDispatched, mediaDigests: state.media, observedSceneDigest: digest, manifest: {
+      projectId, revision: state.scenes.find(s => s.id === sceneId)!.revision, sceneDigest: digest, historyThrough: 0, media: Object.keys(state.media), grants: state.grants } };
+  };
+  const projects = [
+    await backupOf(owner.id, w.project, w.scene, { briefDraftVersion: 2, briefDraftDiscarded: false }, [w.unsentJob]),
+    await backupOf(neighbour.id, scene.projectId, scene.id, { briefDraftVersion: 0, briefDraftDiscarded: false }),
+  ];
+  await liveOn(w);
+  expect((await editAt(neighbour, scene.id, 0, add("after-backup"))).status).toBe(200);
+  const closedAt = new Date().toISOString();
+  await sweepRevocations(env, Date.now());
+  await restore(taken);
+  const run: RestoreRun = { target: "local", takenAt: at, closedAt, revisionsKeptSince: at, authority: operators, now: Date.now(), projects };
+  return { w, neighbour, scene, taken, run };
+}
+const everything = async () => JSON.stringify(await copy(), (_, v) => v instanceof ArrayBuffer ? [...new Uint8Array(v)] : v);
+
+it("runner: reopens every project of a restored database, or changes nothing", async () => {
+  const { w, neighbour, scene, taken, run } = await twoAccounts();
+  const before = await everything();
+  const held = async (change: Partial<RestoreRun>, s = stores()) => {
+    const out = await runRestore({ ...run, ...change }, s);
+    expect(await everything()).toBe(before);
+    return out.state === "held" ? out.missing : [out.state];
+  };
+  expect(await held({ target: "production" })).toEqual([expect.stringContaining("the owner's approval")]);
+  expect(await held({ projects: run.projects.slice(0, 1) })).toEqual([`a backup of project ${scene.projectId}, which is in the restored copy`]);
+  expect(await held({ projects: [...run.projects, run.projects[0]] })).toEqual(["one backup for each project, not two"]);
+  expect(await held({ authority: { ...operators, approvedBy: "initiator" } })).toHaveLength(2);
+  expect(await held({}, stores({ records: async () => { throw new Error("no answer"); } }))).toEqual(["a complete reading: no answer"]);
+
+  // One neighbour's lost coordinator keeps everyone closed. The backup has the scene at 0, as if never edited.
+  const coordinator = env.SCENE_GRAPH.get(env.SCENE_GRAPH.idFromName(scene.id));
+  await runInDurableObject(coordinator, (_, state) => state.storage.deleteAll());
+  expect(await held({})).toEqual([`${scene.projectId}: the highest revision of scene ${scene.id}: it was edited while recording was on, and its coordinator has no number`]);
+
+  // A person finds the number elsewhere.
+  const [mine, theirs] = run.projects, answered = { ...run, projects: [mine, { ...theirs, highest: { [scene.id]: 1 } }] };
+  const stopped = await runRestore(answered, stores({ removeMedia: async () => { throw new Error("lost connection"); } }));
+  expect(stopped).toEqual({ state: "stopped", problems: ["the run was interrupted: lost connection"] });
+  // Continuing on the changed copy is refused. Starting again from the backup works.
+  expect((await runRestore(answered, stores())).state).toBe("held");
+  await restore(taken);
+  const done = await runRestore(answered, stores());
+  expect(done).toMatchObject({ state: "ready-to-open", generation: 4, sceneRevisions: { [w.scene]: 13, [scene.id]: 2 } });
+  expect(done.state === "ready-to-open" && done.unresolvedJobs.sort()).toEqual([w.sentJob, w.runningJob].sort());
+  expect((await requestAs(neighbour, `/api/scenes/${scene.id}`)).status).toBe(401);
+  const user = await signIn();
+  expect((await requestAs(user, `/api/projects/${w.project}/files/${w.deletedFile}`)).status).toBe(404);
+  expect((await editAt(user, w.scene, 12, add("stale"))).status).toBe(409);
+});
+
+it("runner: holds for work and access that belongs to no restored project", async () => {
+  const { run } = await twoAccounts();
+  const visitor = await registerUser("no-project@example.test");
+  const { id } = await ok<{ id: string }>(await requestAs(visitor, "/api/tokens", json("POST", { label: "tool", clientKind: "blender" })));
+  const out = await runRestore(run, stores());
+  expect(out.state === "held" && out.missing).toEqual([`a decision by hand on API token ${id}, which belongs to no restored project`]);
 });
