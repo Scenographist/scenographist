@@ -213,3 +213,25 @@ it('says one broken rule once, however many objects it is broken against', async
   expect(answer.error).toBe('Sibling objects in the same group overlap');
   expect(answer.details).toHaveLength(2);
 });
+it('opens the scene when only the brief lookup fails', async () => {
+  const scene = await (await create({ ...input(), brief: BRIEF })).json() as Scene;
+  await env.DB.prepare('ALTER TABLE scene_creations RENAME TO scene_creations_away').run();
+  try {
+    const opened = await requestAs(user, `/api/scenes/${scene.id}`);
+    expect([opened.status, opened.headers.has('x-scene-has-brief')]).toEqual([200, false]);
+    expect(((await opened.json()) as Scene).id).toBe(scene.id);
+  } finally {
+    await env.DB.prepare('ALTER TABLE scene_creations_away RENAME TO scene_creations').run();
+  }
+});
+it('keeps the scene when its brief cannot be removed, so that deleting again removes both', async () => {
+  const scene = await (await create({ ...input(), brief: BRIEF })).json() as Scene;
+  await env.DB.prepare("CREATE TRIGGER fail_brief_removal BEFORE UPDATE ON scene_creations BEGIN SELECT RAISE(ABORT, 'simulated interruption'); END").run();
+  try {
+    expect((await requestAs(user, `/api/scenes/${scene.id}`, { method: 'DELETE' })).status).toBe(500);
+    expect(await count('scenes')).toBe(1);
+  } finally { await env.DB.prepare('DROP TRIGGER fail_brief_removal').run(); }
+  expect((await requestAs(user, `/api/scenes/${scene.id}`, { method: 'DELETE' })).status).toBeLessThan(300);
+  expect(await count('scenes')).toBe(0);
+  expect((await env.DB.prepare('SELECT request FROM scene_creations').first<{ request: string }>())!.request).not.toContain('Last words');
+});

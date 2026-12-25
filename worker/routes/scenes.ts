@@ -128,7 +128,12 @@ scenes.post("/api/projects/:id/scenes", async (c) => {
 scenes.get("/api/scenes/:id", async (c) => {
   const user = c.get("userId"), id = c.req.param("id");
   const [response, { brief }] = await Promise.all([
-    sceneRequest(c.env, user, id, "/snapshot"), sceneBrief(c.env, user, id),
+    sceneRequest(c.env, user, id, "/snapshot"),
+    // Only a hint: the scene opens even if this read fails.
+    sceneBrief(c.env, user, id).catch((e) => {
+      if (!(e instanceof ApiError)) console.error("Scene brief lookup failed", e);
+      return { brief: null };
+    }),
   ]);
   // Only that there is one; the text is read when the person opens it (#362).
   if (brief) response.headers.set(SCENE_HAS_BRIEF_HEADER, "1");

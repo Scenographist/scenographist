@@ -199,14 +199,14 @@ export class SceneGraph implements DurableObject {
     if (request.method === "DELETE") {
       // A scene last edited before this record existed gets its number here.
       this.noteIssued(scene.revision);
-      await this.env.DB.prepare("DELETE FROM scenes WHERE id=? AND user_id=?")
-        .bind(identity.sceneId, identity.userId)
-        .run();
       // The creation receipt outlives its scene so a replay cannot revive it;
-      // the brief it kept (#362) goes with the scene.
-      await this.env.DB.prepare("UPDATE scene_creations SET request=json_remove(request,'$.brief') WHERE user_id=? AND scene_id=? AND json_type(request,'$.brief') IS NOT NULL")
-        .bind(identity.userId, identity.sceneId)
-        .run();
+      // the brief it kept (#362) goes with the scene, or neither goes: a retry
+      // after the scene is gone could no longer reach the brief.
+      await this.env.DB.batch([
+        this.env.DB.prepare("DELETE FROM scenes WHERE id=? AND user_id=?").bind(identity.sceneId, identity.userId),
+        this.env.DB.prepare("UPDATE scene_creations SET request=json_remove(request,'$.brief') WHERE user_id=? AND scene_id=? AND json_type(request,'$.brief') IS NOT NULL")
+          .bind(identity.userId, identity.sceneId),
+      ]);
       for (const ws of this.state.getWebSockets())
         ws.close(1000, "Scene deleted");
       await this.state.storage.deleteAlarm();
