@@ -28,34 +28,58 @@ const isMark = (s) => IS_MARK.test(s);
 /** A value under a credential-named key that still needs replacing: anything but null, '' or a whole mark. */
 const hidesSecret = (x) => x !== null && x !== '' && !(typeof x === 'string' && isMark(x));
 
+// A cookie header's pairs: to the closing quote when the value is quoted, and
+// to the end of the line when it is not (a cookie value may hold quotes). The
+// value must start with a "name=" or a "name;", so prose after "cookie:" stays;
+// one that starts with a mark, or an e-mail address that becomes one, is read
+// on, so a mark cannot hide a pair.
+const COOKIES = (() => {
+  const pairs = (char) => `(?=(?:\\[REDACTED:|${char('\\s=;')}{0,512};|${char('\\s=;@')}{1,64}@)${char('=')}{0,512}=|${char('\\s=;')}{1,512}=)`;
+  const body = (stop) => pairs((not) => `(?:(?!${stop})[^\\r\\n${not}])`) + `(?:(?!${stop})[^\\r\\n])+`;
+  const quoted = [['\\\\"', '\\\\"'], ["\\\\'", "\\\\'"], ['(?<!\\\\)"', '(?<!\\\\)"'], ["(?<!\\\\)'", "(?<!\\\\)'"]].map(([open, close]) => `(?<=${open})${body(close)}`);
+  const bare = `(?![\\s\\\\"'])(?<!["'])${body('[\\r\\n]')}`;
+  return new RegExp(`((?:\\bcookie(?:\\\\?["'])?[ \\t]{0,8}:|HTTP_COOKIE[ \\t]{0,8}[:=])[ \\t]{0,64}(?:\\\\?["'])?)(?:${[...quoted, bare].join('|')})`, 'gi');
+})();
+
 /**
  * Ordered: specific shapes first, then header and URL credentials, then
  * generic "name = value" assignments, then e-mail addresses. Every quantifier
- * is bounded or anchored to a fixed prefix, so a 256 KiB string is scanned in
+ * is bounded or anchored to a fixed prefix (a value is taken to its end: a cap
+ * would leave the rest of a long one in clear), so a 256 KiB string is scanned in
  * linear time (redact.test.mjs measures it).
  */
 export const PATTERNS = Object.freeze([
   { kind: 'private-key', re: /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----(?:[\s\S]{0,16384}?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|[\s\S]{0,16384})/g },
   { kind: 'github-token', re: /(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})/g },
   { kind: 'aws-access-key', re: /(?<![A-Za-z0-9])(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA)[A-Z0-9]{16}(?![A-Za-z0-9])/g },
-  { kind: 'slack-token', re: /(?<![A-Za-z0-9])xox[abposr]-[A-Za-z0-9-]{10,255}/g },
+  { kind: 'slack-token', re: /(?<![A-Za-z0-9])(?:xox[abposr]|xapp)-[A-Za-z0-9-]{10,255}/g },
   { kind: 'api-key', re: /(?<![A-Za-z0-9])sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,255}\b/g },
   { kind: 'stripe-key', re: /(?<![A-Za-z0-9])(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,255}/g },
+  { kind: 'webhook-secret', re: /(?<![A-Za-z0-9])whsec_[A-Za-z0-9+/=_-]{16,255}/g },
+  { kind: 'gitlab-token', re: /(?<![A-Za-z0-9])glpat-[A-Za-z0-9_.-]{16,255}/g },
+  { kind: 'cloudflare-token', re: /(?<![A-Za-z0-9])cf(?:ut|at|k)_(?=[A-Za-z_-]{0,255}[0-9])[A-Za-z0-9_-]{20,255}/g },
   { kind: 'google-api-key', re: /(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}/g },
   { kind: 'npm-token', re: /(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}/g },
   { kind: 'jwt', re: /(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,4096}\.eyJ[A-Za-z0-9_-]{8,8192}\.[A-Za-z0-9_-]{8,4096}/g },
   {
+    kind: 'cookie-header',
+    re: COOKIES,
+    keep: 1,
+  },
+  // The signature of a signed storage URL is the credential.
+  { kind: 'url-signature', re: new RegExp(`((?:[?&;]|\\\\u0026|%3F|%26)(?:sig|signature|x-(?:amz|goog)-signature)(?:=|%3D))${NOT_MARK}[^\\s"'&]{4,}`, 'gi'), keep: 1 },
+  {
     kind: 'authorization-header',
-    re: new RegExp(`\\b((?:proxy-)?authorization["']?\\s{0,8}[:=]\\s{0,8}["']?(?:bearer|basic|token|digest)\\s{1,8})${NOT_MARK}[^\\s"',;]{1,4096}`, 'gi'),
+    re: new RegExp(`\\b((?:proxy-)?authorization["']?\\s{0,8}[:=]\\s{0,8}["']?(?:bearer|basic|token|digest)\\s{1,8})${NOT_MARK}[^\\s"',;]+`, 'gi'),
     keep: 1,
   },
   // A bare "Bearer <token>". A token has a digit; prose after the word does not.
-  { kind: 'bearer-token', re: new RegExp(`\\b(bearer\\s{1,8})${NOT_MARK}(?=[A-Za-z._~+/=-]{0,255}[0-9])[A-Za-z0-9._~+/=-]{20,4096}`, 'gi'), keep: 1 },
+  { kind: 'bearer-token', re: new RegExp(`\\b(bearer\\s{1,8})${NOT_MARK}(?=[A-Za-z._~+/=-]{0,255}[0-9])[A-Za-z0-9._~+/=-]{20,}`, 'gi'), keep: 1 },
   { kind: 'url-credentials', re: new RegExp(`\\b([a-z][a-z0-9+.-]{0,31}://)${NOT_MARK}[^\\s/:@]{1,256}:[^\\s/@]{1,256}@`, 'gi'), keep: 1, suffix: '@' },
   {
     kind: 'assignment',
     re: new RegExp(
-      `\\b([A-Za-z0-9_.-]{0,64}(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credential)s?["']?\\s{0,8}[:=]\\s{0,8}["']?)${NOT_MARK}([^\\s"',;&]{4,4096})`,
+      `\\b([A-Za-z0-9_.-]{0,64}(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credential)s?["']?\\s{0,8}[:=]\\s{0,8}["']?)${NOT_MARK}([^\\s"',;&]{4,})`,
       'gi',
     ),
     keep: 1,

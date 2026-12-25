@@ -1261,6 +1261,35 @@ test('the CLI does not report success while attempts are given up', () =>
     writeCheckpoint(out, c);
     assert.equal(go().status, 0);
   }));
+test('a collection that breaks the record schema fails under its own code and stores nothing', () =>
+  withStore(async (out) => {
+    // An event name no schema version knows how to write down.
+    const run = makeRun(953);
+    const api = fakeApi([run]);
+    const getJson = api.transport.getJson;
+    api.transport = { ...api.transport, getJson: async (path) => {
+      const body = await getJson(path);
+      return /\/attempts\/\d+$/.test(path) ? { ...body, event: 'Not An Event' } : body;
+    } };
+    const s = await backfill({ transport: api.transport, repository: REPO, outDir: out, sleep: recorder().sleep });
+    assert.deepEqual([s.collected, s.failed.map((f) => f.code)], [[], ['invalid-record']]);
+    assert.equal(readCheckpoint(out, REPO).attempts['953/1'].code, 'invalid-record');
+  }));
+
+test('the CLI does not report success when a run has more attempts than are collected', () =>
+  withStore(async (out) => {
+    const c = emptyCheckpoint(REPO);
+    for (let n = 1; n <= 20; n++) c.attempts[`952/${n}`] = { state: 'collected', tries: 1, artifacts: 0 };
+    writeCheckpoint(out, c);
+    const go = (attempts) => {
+      const code = `globalThis.fetch = async () => new Response(JSON.stringify({ total_count: 1, workflow_runs: [{ id: 952, run_attempt: ${attempts}, status: "completed" }] }));`;
+      return spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(code)}`, CLI, REPO, '--out', out], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+    };
+    const r = go(21);
+    assert.deepEqual([JSON.parse(r.stdout).tooManyAttempts, r.status], [['952'], 1], r.stderr);
+    assert.equal(go(20).status, 0);
+  }));
+
 
 test('the CLI refuses bad arguments without any network call', () => {
   for (const args of [[], [REPO], [REPO, '--out'], [REPO, '--out', '/tmp/x', '--pages', 'many'], [REPO, '--bogus', 'x']]) {

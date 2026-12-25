@@ -24,9 +24,9 @@ The fields:
 - `collected`: attempts newly collected and written.
 - `recovered`: attempts found already on disk with no checkpoint entry (after a crash), checked and then marked done. Nothing is downloaded for them.
 - `skipped`: attempts the checkpoint already had as done.
-- `failed`: each attempt that failed this time, with its code. It is tried again by the next invocation, whether or not its run is still in the pages read.
+- `failed`: each attempt that failed this time, with its code (`invalid-record`: what was collected breaks the record schema, so nothing was stored; `store-error`: it could not be written). It is tried again by the next invocation, whether or not its run is still in the pages read.
 - `gaveUp`: failed attempts left alone because they have failed 5 times. They stay in the checkpoint with their last code for the owner to look at. The command exits 1 while there are any, as it does for `failed` and `stopped`.
-- `tooManyAttempts`: runs with more than 20 attempts. Only the first 20 are collected.
+- `tooManyAttempts`: runs with more than 20 attempts. Only the first 20 are collected, so the command exits 1 while it sees such a run.
 - `pending`: runs seen but not yet completed (queued, waiting for an approval, in progress). They are checked again by ID on every invocation, and never hold the walk back.
 - `complete`: `true` once the walk has reached the oldest run. Until then, each invocation takes up to `--pages` pages, newest runs first, then older history.
 - `stopped`: `null`, or why the invocation stopped early: `rate-limited` (GitHub asked for a wait over a minute, or kept refusing), `checkpoint-full` or `pending-full` (500 runs pending). Run again later; everything done so far is kept.
@@ -34,7 +34,7 @@ The fields:
 | Exit | Meaning |
 |---|---|
 | 0 | nothing failed and nothing stopped the run |
-| 1 | at least one attempt failed, or the invocation stopped early |
+| 1 | an attempt failed or was given up on, a run has more attempts than are collected, or the invocation stopped early |
 | 2 | bad arguments, an unreadable run list, or a damaged checkpoint, or one walked with another `--workflow` |
 
 ## How one invocation works
