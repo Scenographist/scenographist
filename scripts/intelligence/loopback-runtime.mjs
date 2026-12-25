@@ -3,11 +3,11 @@
  *
  * Speaks the llama.cpp server's `/health` and non-streaming `/completion`
  * (tools/server/README.md) to a loopback IP or a unix socket. It starts no
- * process and downloads nothing. It loads fixture models only: a real model
- * needs an approved generation (SCENO-INT-24, #604), as in local-runtime.mjs.
+ * process and downloads nothing. It loads fixture models only, unless it is
+ * given the check of an approved admission (model-admission.mjs).
  */
 import http from 'node:http';
-import { RuntimeRefused, endpointProblem } from './local-runtime.mjs';
+import { RuntimeRefused, endpointProblem, modelProblems } from './local-runtime.mjs';
 
 export const LIMITS = { responseBytes: 1024 * 1024, requestBytes: 1024 * 1024, loadTimeoutMs: 5_000 };
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -58,7 +58,7 @@ function request(where, method, path, body, signal) {
  * An adapter for runPlan() and runBenchmark(). `name` and `version` are what
  * the operator states about the server; the protocol gives no proof of either.
  */
-export function loopbackAdapter({ endpoint, name, version }) {
+export function loopbackAdapter({ endpoint, name, version, admitted = null }) {
   const problem = endpointProblem(endpoint) ?? (endpoint.startsWith('inproc:') ? 'endpoint is in-process, not a server' : null);
   if (problem) throw new RuntimeRefused([`runtime endpoint: ${problem}`]);
   if (!NAME.test(name ?? '') || !NAME.test(version ?? '')) throw new RuntimeRefused(['runtime name or version']);
@@ -68,7 +68,8 @@ export function loopbackAdapter({ endpoint, name, version }) {
     info: () => ({ name, version, endpoint }),
     async load(model) {
       loaded = null;
-      if (model.format !== 'fixture') throw new RuntimeRefused([`model ${model.id} has no approved generation (SCENO-INT-24); only fixture models can run`]);
+      const problems = modelProblems(model, { name, version, endpoint }, admitted);
+      if (problems.length) throw new RuntimeRefused(problems);
       const health = await request(where, 'GET', '/health', undefined, AbortSignal.timeout(LIMITS.loadTimeoutMs));
       if (health?.status !== 'ok') throw new RuntimeRefused(['runtime is not ready']);
       loaded = model.id;

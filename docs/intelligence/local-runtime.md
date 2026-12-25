@@ -51,7 +51,7 @@ It uses the [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master
 - The endpoint must be a loopback IP with a port, or a unix socket. Redirects are refused and proxy settings are not read.
 - An answer is refused if it is not 200 JSON, is over 1 MiB, names another model, or reports a truncated context.
 - Cancelling a run closes the connection. Whether the server then stops generating is up to the server.
-- It starts, installs and downloads nothing. It still refuses every non-fixture model.
+- It starts, installs and downloads nothing. It refuses every non-fixture model unless it is given the check of an approved [model admission](model-admission.md).
 - The operator states the name and version. The protocol does not prove them, and token counts are the server's own. An answer with text but no tokens, or with anything other than token IDs, is refused.
 - Retrieval and tool assistance are refused.
 
@@ -79,7 +79,7 @@ Hand-computed values:
 
 ## Dependencies not yet bound
 
-- **SCENO-INT-24 (#604):** model admission and the approved generation. Until then, real models cannot run.
+- **SCENO-INT-24 (#604):** the approved generation. A real model can be measured under an approved [model admission](model-admission.md); these runs still refuse it.
 - **SCENO-INT-02 (#582):** the local agent identity in the authority matrix. `producedBy` is a plain identifier for now.
 - **#583:** shared schema names.
 

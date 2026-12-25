@@ -236,6 +236,15 @@ export class RuntimeRefused extends Error {
   constructor(problems) { super(`Refused: ${problems.join('; ')}`); this.problems = problems; }
 }
 
+/**
+ * Why a model may not run, or an empty list. The fixture always may. A real one needs `admitted`, the check that
+ * model-admission.mjs makes from an approved admission; without it every real model is refused.
+ */
+export function modelProblems(model, info, admitted = null) {
+  if (model.format === 'fixture') return [];
+  return admitted ? admitted(model, info) : [`model ${model.id} has no approved generation (SCENO-INT-24); only fixture models can run`];
+}
+
 /** Run one arm using a trusted local fixture adapter. Assistance is controller-owned. */
 export async function runPlan({
   adapter, registry, plan, suite, producedBy, clock = { now: () => performance.now() },

@@ -38,7 +38,7 @@ const text = (value, max = 2_000) => typeof value === 'string' && value.trim().l
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
 
 /** What the agent is told. Tool results are quoted data, whatever they say. */
-const INSTRUCTIONS = [
+export const INSTRUCTIONS = [
   'Answer with exactly one JSON object and nothing else.',
   'Use a tool: {"action":"tool","tool":<name>,"args":{...}}.',
   'Finish: {"action":"finish","summary":<text>,"claims":[{"text":<text>,"evidence":[<call id>...],"confidence":"high"|"low"}]}.',
