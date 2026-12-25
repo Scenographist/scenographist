@@ -21,6 +21,7 @@ import { SceneHistoryControls } from "./scene-history-controls";
 import { nothingFocused } from "@/lib/return-focus";
 import { Viewport, type CameraPose, type ViewportTool } from "./viewport";
 import { deferredControls, editable, guidedNextAction, nudge, type GuidedNextAction, type StudioWorkspace } from "./guided-model";
+import { resizeOps } from "./resize-ops";
 import { GuidedName } from "./guided-name";
 import { GuidedObjectList, type ObjectListHandle } from "./guided-object-list";
 
@@ -471,7 +472,10 @@ export function GuidedStudio({
             style={{ backgroundColor: "hsl(var(--card))", opacity: 0.999 }}
             aria-label={`${object.name} size and position`}
             className={cn("absolute z-20 space-y-3 overflow-y-auto border bg-background/95 p-3 text-xs shadow-lg",
-              mobile ? "inset-x-0 bottom-0 max-h-[60%] rounded-t-md" : "left-2 top-12 max-h-[calc(100%-7.5rem)] w-72 rounded-md")}
+              mobile ? cn("inset-x-0 bottom-0 max-h-[60%] rounded-t-md",
+                // The shortest phones: size, move and Place all in view, under
+                // the workspace switch. Placing gives the plan its room back.
+                !placing && "[@media(max-height:619px)]:max-h-[max(60%,calc(100%-3.5rem))] [@media(max-height:619px)]:space-y-2") : "left-2 top-12 max-h-[calc(100%-7.5rem)] w-72 rounded-md")}
           >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 flex-1">
@@ -487,7 +491,7 @@ export function GuidedStudio({
               </div>
               <Button size="sm" variant="ghost" type="button" className={mobile ? "min-h-11" : undefined} onClick={closePanel}>Close</Button>
             </div>
-            <ProvenanceTag value={object.provenance} />
+            <div className={cn("flex", mobile && "[@media(max-height:619px)]:absolute [@media(max-height:619px)]:right-3 [@media(max-height:619px)]:top-14")}><ProvenanceTag value={object.provenance} /></div>
             {/* Saving makes the fields read-only rather than disabled, so a
                 field being typed in keeps focus while the last edit saves (#137). */}
             <fieldset ref={sizeFields} disabled={fixed} className="grid grid-cols-3 gap-2">
@@ -499,7 +503,7 @@ export function GuidedStudio({
                     className={mobile ? "min-h-11" : undefined} readOnly={disabled || undefined}
                     onCommit={(value) => {
                       const was = object.size[axis];
-                      onEdit([{ type: "resize", id: object.id, size: { ...object.size, [axis]: value } }]);
+                      onEdit(resizeOps(object, axis, value));
                       if (value !== was) {
                         sayWhenSaved(object.id, (o) => o.size[axis] === value, () => {
                           setApplied({ id: object.id, name, was, value, revision: scene.revision });
