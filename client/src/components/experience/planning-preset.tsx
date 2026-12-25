@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { nothingFocused } from "@/lib/return-focus";
 import { useShortcut } from "@/lib/shortcuts";
 import type { ExperiencePlan } from "@shared/lens/experience/schema";
 import type { Discipline } from "@shared/scene";
@@ -46,7 +47,7 @@ export function PlanningPreset({ discipline, profile, busy, blocked, onApply }: 
     if (busy || !attempted.current) return;
     if (attempted.current.profile === profile) setPreview(null);
     attempted.current = undefined;
-    if (document.activeElement === document.body) control.current?.focus();
+    if (nothingFocused()) control.current?.focus();
   }, [busy, profile]);
 
   useShortcut({ id: "experience-preview-preset", label: "Studio: preview a planning preset", key: "", enabled: () => !blocked, run: () => {

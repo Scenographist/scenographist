@@ -842,6 +842,8 @@ steps. The run then throws, so the platform records a failure.
 5. Remove the migration's entry:
    `DELETE FROM d1_migrations WHERE name = '0003_queue_dlq.sql';`
 
+The 0002 rollback refuses to run until this is done.
+
 The test applies every migration and writes a dead letter, an approval and
 a status row. It then runs the down script and compares the whole
 `sqlite_master` to 0001–0002 alone. It then applies 0003 again.

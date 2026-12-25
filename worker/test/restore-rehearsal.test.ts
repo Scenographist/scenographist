@@ -23,6 +23,9 @@ import {
   planReopen, reopenProblems, RESTORED_JOB_REASON, type CurrentCounters, type RestoredState,
 } from "../../scripts/drills/recovery-reopen";
 
+// Each test builds a project history and restores it (1 to 2.5 s in CI). A busy runner has exceeded the 5 s default.
+vi.setConfig({ testTimeout: 20_000 });
+
 const PASSWORD = "test-password-123", OWNER = "restore@example.test";
 const png = (n: number) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, n]);
 
@@ -191,6 +194,7 @@ async function observe(w: World): Promise<RestoredState> {
     unfinishedJobs: await ids("SELECT id FROM generation_jobs WHERE status IN ('queued','running')"),
     unfinishedExports: await ids("SELECT id FROM export_packages WHERE status IN ('queued','running') AND cancelled_at IS NULL"),
     sessions: (await env.DB.prepare("SELECT COUNT(*) AS n FROM sessions").first<{ n: number }>())!.n,
+    recoveryLinks: (await env.DB.prepare("SELECT COUNT(*) AS n FROM password_resets").first<{ n: number }>())!.n,
     briefDraft: stored && { version: stored.version, discarded: !!stored.discarded },
   };
 }
