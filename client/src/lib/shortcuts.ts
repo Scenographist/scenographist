@@ -5,6 +5,12 @@ export interface Shortcut {
   key: string;
   run: () => void;
   enabled?: () => boolean;
+  /**
+   * The browser has its own action for this key that must not run while the
+   * shortcut is off: ⌘Z on the page undoes typing in some earlier field.
+   * Text fields still keep the key.
+   */
+  reserved?: boolean;
   /** Screen heading in the ? overlay; derived from the id prefix when omitted. */
   group?: string;
 }
@@ -58,7 +64,7 @@ export function useShortcuts() {
 export function useShortcut(command: Shortcut) {
   useEffect(
     () => registerShortcut(command),
-    [command.id, command.key, command.label, command.run, command.enabled, command.group],
+    [command.id, command.key, command.label, command.run, command.enabled, command.group, command.reserved],
   );
 }
 /**
@@ -93,8 +99,20 @@ export function shortcutKey(
 export const SEQUENCE_MS = 1500;
 let pendingSequence: { prefix: string; at: number } | null = null;
 
+/** A field with text of its own to undo; a checkbox or slider has none. */
+const TEXT_FIELD =
+  "textarea,[contenteditable]:not([contenteditable=false]),input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]):not([type=submit]):not([type=reset]):not([type=file]):not([type=color])";
+
+/** Keeps a reserved key that ran nothing from the browser, outside text fields. */
+function holdReserved(e: KeyboardEvent, key: string) {
+  if ((e.target as Partial<HTMLElement> | null)?.closest?.(TEXT_FIELD)) return;
+  if (snapshot.some((c) => c.reserved && c.key === key)) e.preventDefault();
+}
+
 export function handleShortcut(e: KeyboardEvent) {
-  if (e.defaultPrevented || e.isComposing || e.repeat) return;
+  if (e.defaultPrevented || e.isComposing) return;
+  // A held key runs nothing again, but the browser would act on each repeat.
+  if (e.repeat) return holdReserved(e, shortcutKey(e));
   // A key event can target window or document, which have no closest().
   const target = e.target as Partial<HTMLElement> | null;
   const typing = target?.closest?.(
@@ -141,7 +159,7 @@ export function handleShortcut(e: KeyboardEvent) {
   if (match) {
     e.preventDefault();
     match.run();
-  }
+  } else holdReserved(e, key);
 }
 
 /** How a key is shown in the palette, the overlay and the gallery. */

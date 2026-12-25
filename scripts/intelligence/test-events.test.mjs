@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { checkString, parseJson } from './bounded-input.mjs';
 import { assertionId, runFromEnv, safeFile, testEvents, validateTestEvents } from './test-events.mjs';
 
 const here = new URL('./fixtures/test-events/', import.meta.url);
@@ -134,6 +135,38 @@ test('negative: unknown statuses and unusable titles are problems', () => {
   const long = report();
   long.testResults[0].assertionResults[0].title = 'x'.repeat(301);
   assert.ok(codes(events(long)).includes('invalid-title'));
+});
+
+test('a title with invisible characters is written as visible text that the evidence readers accept', () => {
+  const titled = (...titles) => ({ numTotalTests: titles.length, testResults: [{ name: '/repo/worker/test/a.test.ts', status: 'passed',
+    assertionResults: titles.map((title) => ({ ancestorTitles: ['g'], title, status: 'passed', duration: 1 })) }] });
+  const written = (...titles) => {
+    const doc = events(titled(...titles), { suite: 'worker' });
+    assert.deepEqual([doc.check.ok, validateTestEvents(doc)], [true, []]);
+    assert.deepEqual(parseJson(JSON.stringify(doc)), doc);
+    return doc.events.map((e) => e.titlePath[1]);
+  };
+  // The title in worker/test/spatial-meaning.test.ts that made every main report unreadable.
+  assert.deepEqual(written('ar \u200f\u0661\u066b\u0662\u200f is 1.2 m'), ['ar \\u200f\u0661\u066b\u0662\\u200f is 1.2 m']);
+  // Every character: what the reader refuses is either escaped or, for control characters, still an invalid title.
+  let escaped = 0;
+  for (let c = 0; c < 0xd800; c++) {
+    const ch = String.fromCharCode(c), control = c < 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029;
+    let refused = false;
+    try { checkString(ch); } catch { refused = true; }
+    if (control) continue;
+    if (refused) { escaped++; assert.deepEqual(written(ch), [`\\u${c.toString(16).padStart(4, '0')}`]); }
+  }
+  assert.equal(escaped, 12);
+  assert.deepEqual(written('\ufeff'), ['\\ufeff']);
+  assert.deepEqual(codes(events(titled('a\u0007b'), { suite: 'worker' })), ['invalid-title']);
+  // A title that already spells the escape out stays a separate test.
+  assert.deepEqual(written('\u200f', '\\u200f'), ['\\u200f', '\\u200f']);
+  // Both rules apply to one title: the mark is escaped and the artifact-check marker is masked.
+  const [both] = written('ar \u200f PRIVATE-CANARY');
+  assert.ok(both.startsWith('ar \\u200f ') && !both.includes('PRIVATE-CANARY'), both);
+  // The escape may not take a title past the limit.
+  assert.deepEqual(codes(events(titled(`${'a'.repeat(299)}\u200f`), { suite: 'worker' })), ['invalid-title']);
 });
 
 test('closed check: unknown fields, conflicting IDs and inconsistent outcomes are rejected', () => {

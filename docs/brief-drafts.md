@@ -129,6 +129,20 @@ A retry with the same `mutationId` returns the first result.
 Rollback: stored drafts keep the same format, so an older Worker reads them. It
 only refuses new `resolve` requests.
 
+Both sources of a conflict are shown where they were read
+(`client/src/components/dashboard/source-region.tsx`). Every other saved source
+has **Show source**.
+
+| Source | What is shown |
+| --- | --- |
+| Image crop | The picture with the area outlined |
+| PDF region | A blank page with the area outlined, and a link that opens the file at that page. The app does not draw PDF pages |
+| Brief excerpt | The words underlined in the saved brief, with up to 60 characters around them |
+| GLB frame | The part number and frame, in words |
+
+The area is also given in words, as distances from the left and top edges. When
+the brief changed after an excerpt was read, its place is not shown.
+
 ## Optional fields and the breakdown
 
 Empty or whitespace-only fields are stored as absent. `breakdownRequestFromDraft`

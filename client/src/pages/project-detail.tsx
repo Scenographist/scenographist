@@ -28,14 +28,11 @@ import {
   MoreHorizontal,
   Share,
   PanelLeft,
-  Clock,
   Pencil,
   FileUp,
   PenTool,
   Plug,
   FolderKanban,
-  Pin,
-  FolderInput,
   UserMinus,
   Trash2,
   ChevronRight,
@@ -89,9 +86,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubTrigger,
-  DropdownMenuSubContent,
 } from "@/components/ui/dropdown-menu";
 import {
   Dialog,
@@ -101,6 +95,7 @@ import {
   DialogFooter,
   DialogDescription,
 } from "@/components/ui/dialog";
+import { DeleteConversation, lastUsed, type OpenConversation } from "@/components/project/delete-conversation";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
@@ -154,6 +149,7 @@ export default function ProjectDetail() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const attachButton = useRef<HTMLButtonElement>(null);
+  const optionsButton = useRef<HTMLButtonElement>(null);
   const connectHeading = useRef<HTMLHeadingElement>(null);
   const [connectOpen, setConnectOpen] = useState(false);
   
@@ -178,6 +174,9 @@ export default function ProjectDetail() {
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [editTitle, setEditTitle] = useState("");
   const [editInstructions, setEditInstructions] = useState("");
+  
+  // The conversation a person is asked about before it is deleted
+  const [deleting, setDeleting] = useState<OpenConversation | null>(null);
   
   // Share dialog state
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
@@ -501,21 +500,6 @@ export default function ProjectDetail() {
   const openShare = useCallback(() => setShareDialogOpen(true), []);
   useShareShortcut(openShare);
   
-  /**
-   * Animation is not available on the Workers backend.
-   *
-   * The previous implementation ran an ffmpeg pan-and-zoom over the still
-   * image — a Ken Burns effect, not AI animation, despite what the button
-   * implied. Rather than call an endpoint that returns 503, say so up front.
-   */
-  const handleAnimateOutput = async (_output: { prompt: string; url: string }) => {
-    toast({
-      title: "Animation isn't available yet",
-      description:
-        "Image-to-video is being rebuilt on a real generation provider. Try Reiterate to refine the image instead.",
-    });
-  };
-  
   // Text not sent yet stays above what a result button adds.
   const addToMessage = (text: string) => setMessage((current) => current.trim() ? `${current.trimEnd()}\n\n${text}` : text);
 
@@ -696,6 +680,27 @@ export default function ProjectDetail() {
     return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
   };
 
+  const openChat = projectChats.find((chat) => chat.id === selectedChatId);
+  const openChatBegins = messages.find((m) => m.role === "user")?.content;
+  // Deleted: leave it first, so nothing asks the server for its messages again.
+  const conversationDeleted = async (chat: ProjectChat) => {
+    const key = ["/api/projects", projectId, "chats"];
+    await queryClient.cancelQueries({ queryKey: key });
+    const rest = (queryClient.getQueryData<ProjectChat[]>(key) ?? []).filter((c) => c.id !== chat.id);
+    queryClient.setQueryData(key, rest);
+    setSelectedChatId((current) => (current === chat.id ? rest[0]?.id ?? null : current));
+    setDeleting(null);
+    // Another tab may have deleted more: say what the refreshed list holds.
+    await queryClient.invalidateQueries({ queryKey: key });
+    const left = queryClient.getQueryData<ProjectChat[]>(key) ?? rest;
+    setSelectedChatId((current) => (left.some((c) => c.id === current) ? current : left[0]?.id ?? null));
+    // The list is often closed, and another conversation opens in its place.
+    toast({
+      title: "Conversation deleted",
+      description: left[0] ? `Now open: “${left[0].title}”, last used ${lastUsed(left[0])}.` : "This project has no other conversation.",
+    });
+  };
+
   const allOutputs = messages
     .filter((m) => m.outputs && m.outputs.length > 0)
     .flatMap((m) => m.outputs!);
@@ -709,38 +714,32 @@ export default function ProjectDetail() {
           <div className="flex items-center gap-2">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label="Project options" data-testid="button-more-options">
+                <Button ref={optionsButton} variant="ghost" size="icon" aria-label="Project options" data-testid="button-more-options">
                   <MoreHorizontal className="h-4 w-4" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-48">
-                <DropdownMenuItem className="gap-3 cursor-pointer" data-testid="menu-pin">
-                  <Pin className="h-4 w-4" />
-                  <span>Pin</span>
-                </DropdownMenuItem>
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger className="gap-3 cursor-pointer" data-testid="menu-move-to-project">
-                    <FolderInput className="h-4 w-4" />
-                    <span>Move to Project</span>
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    <DropdownMenuItem className="cursor-pointer" data-testid="menu-move-project-1">Hamlet Stage Design</DropdownMenuItem>
-                    <DropdownMenuItem className="cursor-pointer" data-testid="menu-move-project-2">Sci-Fi Film Set</DropdownMenuItem>
-                    <DropdownMenuItem className="cursor-pointer" data-testid="menu-move-project-3">Modern Loft Interior</DropdownMenuItem>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-                <DropdownMenuItem className="gap-3 cursor-pointer" data-testid="menu-review-links" onClick={openShare}>
+                <DropdownMenuItem className="gap-3 cursor-pointer min-h-11 sm:min-h-0" data-testid="menu-review-links" onClick={openShare}>
                   <UserMinus className="h-4 w-4" />
                   <span>Manage review links</span>
                 </DropdownMenuItem>
-                <DropdownMenuItem asChild>
+                <DropdownMenuItem asChild className="min-h-11 sm:min-h-0">
                   <Link href={`/projects/${project.id}/estimates`}>Project estimates</Link>
                 </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem className="gap-3 cursor-pointer text-destructive" data-testid="menu-delete">
-                  <Trash2 className="h-4 w-4" />
-                  <span>Delete Chat</span>
-                </DropdownMenuItem>
+                {openChat && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      className="gap-3 cursor-pointer min-h-11 text-destructive sm:min-h-0"
+                      data-testid="menu-delete"
+                      disabled={sending}
+                      onSelect={() => setDeleting({ ...openChat, begins: openChatBegins })}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      <span>Delete conversation…</span>
+                    </DropdownMenuItem>
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
             <Button 
@@ -757,7 +756,7 @@ export default function ProjectDetail() {
       });
     }
     return () => setHeaderActions({});
-  }, [project, setHeaderActions, resourcesSidebarOpen]);
+  }, [project, setHeaderActions, resourcesSidebarOpen, openChat, openChatBegins, sending]);
 
   if (projectLoading) {
     return (
@@ -814,7 +813,7 @@ export default function ProjectDetail() {
             </Button>
           </div>
           <div className="px-3 py-2 text-sm text-muted-foreground">
-            Set up instructions for AI in this project
+            Notes saved with this project. Generation does not read them yet.
           </div>
           
           <div className="border-b">
@@ -1011,54 +1010,18 @@ export default function ProjectDetail() {
                 <Separator />
                 
                 <div className="space-y-2">
-                  <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">CAD Files</h4>
-                  {project.chatType === "concept" ? (
-                    <p className="text-sm text-muted-foreground">Upgrade to Studio for CAD</p>
-                  ) : (
-                    <div className="space-y-1">
-                      <Button 
-                        variant="ghost" 
-                        size="sm"
-                        className="w-full justify-start gap-2"
-                        data-testid="cad-file-dxf"
-                      >
-                        <FileText className="h-4 w-4" />
-                        <span className="text-sm">stage-model.dxf</span>
-                      </Button>
-                      <Button 
-                        variant="ghost" 
-                        size="sm"
-                        className="w-full justify-start gap-2"
-                        data-testid="cad-file-obj"
-                      >
-                        <Box className="h-4 w-4" />
-                        <span className="text-sm">stage-model.obj</span>
-                      </Button>
-                    </div>
-                  )}
-                </div>
-                
-                <Separator />
-                
-                <div className="space-y-2">
                   <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Versions</h4>
                   {versions.length === 0 ? (
                     <p className="text-sm text-muted-foreground">No versions saved</p>
                   ) : (
-                    <div className="space-y-1">
+                    <ul className="space-y-1">
                       {versions.map((version) => (
-                        <Button 
-                          key={version.id} 
-                          variant="ghost" 
-                          size="sm"
-                          className="w-full justify-start gap-2"
-                          data-testid={`version-item-${version.id}`}
-                        >
-                          <RefreshCw className="h-4 w-4" />
-                          <span className="text-sm">v{version.version}</span>
-                        </Button>
+                        <li key={version.id} className="px-2 py-1 text-sm break-words" data-testid={`version-item-${version.id}`}>
+                          <span className="font-medium">v{version.version}</span>
+                          <span className="text-muted-foreground"> · {version.description}</span>
+                        </li>
                       ))}
-                    </div>
+                    </ul>
                   )}
                 </div>
               </div>
@@ -1084,7 +1047,6 @@ export default function ProjectDetail() {
                         key={msg.id} 
                         message={msg} 
                         layout="standard"
-                        onAnimate={handleAnimateOutput}
                         onReiterate={handleReiterateOutput}
                         onCreateCAD={handleCreateCADOutput}
                       />
@@ -1206,43 +1168,27 @@ export default function ProjectDetail() {
                       onCloseAutoFocus={(event) => { if (connectOpen) event.preventDefault(); }}
                     >
                       <DropdownMenuItem 
-                        className="gap-3 cursor-pointer" 
+                        className="gap-3 cursor-pointer min-h-11 sm:min-h-0"
                         data-testid="menu-upload-file"
                         onClick={() => fileInputRef.current?.click()}
                       >
                         <FileUp className="h-4 w-4" />
                         <span>Upload a file</span>
                       </DropdownMenuItem>
-                      <DropdownMenuItem className="gap-3 cursor-pointer" data-testid="menu-draw-sketch">
-                        <PenTool className="h-4 w-4" />
-                        <span>Draw a sketch</span>
+                      <DropdownMenuItem asChild className="gap-3 cursor-pointer">
+                        <Link href="/draw" data-testid="menu-draw-sketch">
+                          <PenTool className="h-4 w-4" />
+                          <span>
+                            Draw a sketch
+                            <span className="block text-xs text-muted-foreground">Opens Draw. The sketch starts its own project.</span>
+                          </span>
+                        </Link>
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
-                      <DropdownMenuItem className="gap-3 cursor-pointer" onSelect={() => setConnectOpen(true)}>
+                      <DropdownMenuItem className="gap-3 cursor-pointer min-h-11 sm:min-h-0" onSelect={() => setConnectOpen(true)}>
                         <Plug className="h-4 w-4" />
                         <span>Connectors</span>
                       </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuSub>
-                        <DropdownMenuSubTrigger className="gap-3 cursor-pointer" data-testid="menu-recent">
-                          <Clock className="h-4 w-4" />
-                          <span>Recent</span>
-                        </DropdownMenuSubTrigger>
-                        <DropdownMenuSubContent>
-                          <DropdownMenuItem className="cursor-pointer" data-testid="menu-recent-1">Recent Project 1</DropdownMenuItem>
-                          <DropdownMenuItem className="cursor-pointer" data-testid="menu-recent-2">Recent Project 2</DropdownMenuItem>
-                        </DropdownMenuSubContent>
-                      </DropdownMenuSub>
-                      <DropdownMenuSub>
-                        <DropdownMenuSubTrigger className="gap-3 cursor-pointer" data-testid="menu-projects">
-                          <FolderKanban className="h-4 w-4" />
-                          <span>Projects</span>
-                        </DropdownMenuSubTrigger>
-                        <DropdownMenuSubContent>
-                          <DropdownMenuItem className="cursor-pointer" data-testid="menu-all-projects">All Projects</DropdownMenuItem>
-                          <DropdownMenuItem className="cursor-pointer" data-testid="menu-shared">Shared with me</DropdownMenuItem>
-                        </DropdownMenuSubContent>
-                      </DropdownMenuSub>
                     </DropdownMenuContent>
                   </DropdownMenu>
                   
@@ -1280,27 +1226,27 @@ export default function ProjectDetail() {
                         className="w-[calc(100vw-2rem)] sm:w-80 p-0"
                         data-testid="popover-tier-options"
                       >
-                        <div className="p-2 space-y-1">
+                        {/* A project keeps the level it was created with, so this only says which one it is. */}
+                        <ul className="p-2 space-y-1">
                           {(Object.entries(chatTypeInfo) as [ChatType, typeof chatTypeInfo[ChatType]][]).map(
                             ([key, info]) => {
                               const Icon = chatTypeIcons[key];
                               return (
-                                <Button
+                                <li
                                   key={key}
-                                  variant={project.chatType === key ? "secondary" : "ghost"}
-                                  className="w-full justify-start gap-3"
+                                  className={`flex min-h-9 items-center gap-3 rounded-md px-4 text-sm ${project.chatType === key ? "bg-secondary" : "text-muted-foreground"}`}
                                   data-testid={`option-tier-${key}`}
                                 >
                                   <Icon className="h-4 w-4 shrink-0" />
                                   <span className="font-medium">{info.name}</span>
                                   {project.chatType === key && (
-                                    <Check className="h-4 w-4 text-primary ml-auto" />
+                                    <span className="ml-auto text-xs text-muted-foreground">This project</span>
                                   )}
-                                </Button>
+                                </li>
                               );
                             }
                           )}
-                        </div>
+                        </ul>
                         <Separator />
                         <div className="p-3">
                           <div className="flex items-center justify-between p-2 rounded-md bg-muted">
@@ -1827,6 +1773,13 @@ export default function ProjectDetail() {
         </DialogContent>
       </Dialog>
       
+      <DeleteConversation
+        chat={deleting}
+        onClose={() => setDeleting(null)}
+        onDeleted={conversationDeleted}
+        returnFocus={() => optionsButton.current?.focus()}
+      />
+
       {/* Edit Project Dialog */}
       <Dialog open={editDialogOpen} onOpenChange={setEditDialogOpen}>
         <DialogContent>
@@ -1851,7 +1804,7 @@ export default function ProjectDetail() {
                 id="edit-instructions"
                 value={editInstructions}
                 onChange={(e) => setEditInstructions(e.target.value)}
-                placeholder="Set up instructions for AI in this project..."
+                placeholder="Notes to keep with this project"
                 rows={4}
                 data-testid="input-edit-instructions"
               />

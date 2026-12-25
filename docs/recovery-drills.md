@@ -57,7 +57,7 @@ node --import tsx scripts/drills/restore-local.ts --record docs/evidence/recover
 | --- | --- | --- |
 | `scene-assets` | keys in `scenes.graph` | `scene <h> object <h>` |
 | `generation-outputs` | `generation_jobs.output_keys` | `job <h>` |
-| `export-files` | `export_files.r2_key` of written (`succeeded`) files | `export <h> file <h>` |
+| `export-files` | `export_files.r2_key` of written (`succeeded`) files; the package's `limitations.json` beside them (#559), from the bucket listing, because no row names it and older packages have none | `export <h> file <h>`, `export <h> limitations` |
 | `archived-takes` | `take_publications.r2_prefix`: `publication.json` and each file in the stored manifest; `takes.thumbnail_r2_key` | `take <h> publication…`, `take <h> thumbnail` |
 | `project-uploads` | the bucket listing, `users/<u>/projects/<p>/files/<sha256>`, kept when project `<p>` exists and belongs to `<u>` (uploads have no row) | `project <h> upload <h>` |
 

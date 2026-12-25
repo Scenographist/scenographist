@@ -13,7 +13,7 @@ for (const width of [1280, 390]) {
     await briefDestinationKnown(page);
     const brief = page.getByRole('textbox', { name: 'Brief' });
     const dialog = page.getByRole('dialog', { name: 'New scene' });
-    const text = 'Pavilion entry hall with a plinth for a sculpture';
+    const text = 'Pavilion entry hall with a plinth for a sculpture and one low bench';
     await brief.focus();
     await page.keyboard.type(text);
 
@@ -56,10 +56,11 @@ test('Escape during an in-flight upload, then re-entry with another project, sho
   const brief = region.getByRole('textbox', { name: 'Brief' });
   const dialog = page.getByRole('dialog', { name: 'New scene' });
   const sheetProject = dialog.getByRole('combobox').first();
+  const text = 'Pavilion entry hall with a plinth for a sculpture and one low bench';
   const inSheet = () => expect.poll(() => dialog.evaluate(d => d.contains(document.activeElement))).toBe(true);
   await region.getByRole('combobox', { name: 'Project' }).selectOption(first);
   await brief.focus();
-  await page.keyboard.type('Hall'); // fails the precheck at once: nothing is generated
+  await page.keyboard.type(text); // long enough to open the sheet (#836); the model is unavailable here
   await page.keyboard.press('ControlOrMeta+Enter');
   await expect(sheetProject).toHaveValue(first);
 
@@ -91,5 +92,5 @@ test('Escape during an in-flight upload, then re-entry with another project, sho
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(brief).toBeFocused();
-  await expect(brief).toHaveValue('Hall');
+  await expect(brief).toHaveValue(text);
 });

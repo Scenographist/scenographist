@@ -4,8 +4,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
 import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
 import { NewSceneSheet } from "@/components/new-scene/new-scene-sheet";
+import { CommandPalette } from "@/components/command-palette";
 import type { DashboardScene } from "@shared/schema";
 import Dashboard from "./dashboard";
+
+// cmdk measures its list; jsdom has neither API.
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= () => {};
 
 beforeEach(() => window.addEventListener("keydown", handleShortcut));
 afterEach(() => {
@@ -165,6 +170,7 @@ it("offers a newcomer Try a sample first, then Start blank and From brief, with 
     "5Reopen from Scenes · Resume",
     "6Hand off a revision · Studio · Export",
   ]);
+  expect(screen.getByRole("link", { name: "Studio tool guide" }).getAttribute("href")).toBe("/help");
   fireEvent.click(sample);
   fireEvent.click(within(firstRun).getByRole("button", { name: /^Start blank/ }));
   expect(opened).toEqual([{ projectId: "p1", start: "harbour-light" }, { projectId: "p1", start: "blank" }]);
@@ -228,6 +234,36 @@ it("shows a returning artist Resume on the last saved scene, then New scene, fou
   expect(screen.getByRole("region", { name: "Brief" })).toBeTruthy();
   expect(screen.getByTestId("button-from-brief").getAttribute("aria-expanded")).toBe("true");
   stop();
+});
+
+it.each([
+  ["after the palette closed onto the page", false, false, "button-resume"],
+  ["while the palette is open over nothing focused", true, false, "button-resume"],
+  ["while the palette is open over a control in use", true, true, "opener"],
+])("initial focus when the list arrives %s (#543)", async (_when, whileOpen, fromControl, target) => {
+  serve(fourScenes);
+  const answer = fetch;
+  let arrive!: () => void;
+  const listed = new Promise<void>((resolve) => { arrive = resolve; });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/dashboard/scenes") await listed;
+    return answer(url);
+  }));
+  render(<main><button data-testid="opener">Opener</button><CommandPalette /></main>);
+  renderDashboard();
+  if (fromControl) screen.getByTestId("opener").focus();
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  if (whileOpen) {
+    await act(async () => arrive());
+    await waitFor(() => expect(document.querySelector("[data-testid=button-resume]")).toBeTruthy());
+    expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
+  }
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  if (!whileOpen) {
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("main")));
+    await act(async () => arrive());
+  }
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId(target)));
 });
 
 it("states the brief's price before it runs, and continues free when assisted breakdown is unavailable", async () => {
@@ -437,7 +473,7 @@ function serveNoProject(calls: string[], projects: { id: string; title: string }
   );
 }
 
-it("creates no project when a first-run brief fails its check or the sheet is closed", async () => {
+it("does not start or create a project from a first-run brief that is too short", async () => {
   const calls: string[] = [];
   serveNoProject(calls);
   renderDashboard(<NewSceneSheet />);
@@ -446,12 +482,17 @@ it("creates no project when a first-run brief fails its check or the sheet is cl
   await screen.findByTestId("input-new-project-name");
   fireEvent.change(screen.getByTestId("input-brief"), { target: { value: "Two chairs." } });
   expect((screen.getByTestId("input-new-project-name") as HTMLInputElement).value).toBe("Two chairs.");
-  fireEvent.click(screen.getByTestId("button-start-breakdown"));
-  expect(await screen.findByTestId("brief-precheck")).toBeTruthy();
-  // The sheet offers the project it would create, without creating it.
-  expect(screen.getByRole("option", { name: "New project: Two chairs." })).toBeTruthy();
-  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const field = screen.getByTestId("input-brief"), start = screen.getByTestId("button-start-breakdown") as HTMLButtonElement;
+  expect(start.disabled).toBe(true);
+  expect(screen.getByTestId("brief-start-reason").textContent).toBe("Too short to break down: 2 words, and at least 12 are needed. Your text is kept.");
+  fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  // The boundary: 11 words are refused, 12 can start.
+  fireEvent.change(field, { target: { value: Array(11).fill("word").join(" ") } });
+  expect(start.disabled).toBe(true);
+  fireEvent.change(field, { target: { value: Array(12).fill("word").join(" ") } });
+  expect(start.disabled).toBe(false);
+  expect(screen.queryByTestId("brief-start-reason")).toBeNull();
   expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
 });
 
@@ -590,7 +631,7 @@ it("names a new project only after the list is confirmed empty, and needs a name
   expect(startButton().disabled).toBe(true);
   expect(screen.getByTestId("brief-start-reason").textContent).toContain("Name the new project before starting.");
   fireEvent.change(name, { target: { value: "Harbour light" } });
-  fireEvent.change(brief, { target: { value: "Harbour light exhibition, three rooms, one way" } });
+  fireEvent.change(brief, { target: { value: "Harbour light exhibition, three rooms, one way, with a low bench in each room" } });
   expect(name.value).toBe("Harbour light"); // an edited name no longer follows the brief
   fireEvent.keyDown(brief, { key: "Enter", ctrlKey: true });
   await waitFor(() => expect(opened).toHaveLength(1));
