@@ -42,13 +42,13 @@ The caller supplies `isRole` and `isEvidence`. Without them nobody is trusted. A
 | Class `security`, or a path the security role must review | `security`: checked by the security role; if that role wrote the patch, by another role |
 | Class `cross-file`, or more than one path | `whole-tree`: every check on the resulting tree, not on the parts |
 
-- **The patch decides, not the declaration.** Git reads which files the patch touches. One outside the task is refused, and so are renames, links, submodules and a task path with `*`.
+- **The patch decides, not the declaration.** Git reads which files the patch touches. One outside the task is refused, and so are renames, new links, submodules and a task path with `*`. An edit of a link that already exists is refused where the patch shows it, but git doesn't need it to. **Don't give a task a path that is a link.** Agent sessions can't write through one.
 - **The task must be the one that was assigned.** `decisionDigest` is the digest of the routing decision, from the owner's store. A class, path, role or reviewer changed since then gives another digest.
 - The verifier isn't the author, has another role, and holds that role according to the caller's `isRole`.
 - `authorMethod` comes from the author's record, not from the verifier.
 - A verification belongs to one exact task and patch. One that failed can't be outweighed by one that passed.
 - **The receipt store has the last word.** `receiptOf(digest)` returns the owner's own copy: kind, task, patch, verifier, role, method and result. It must say exactly the same, and each receipt counts once. Without `isRole` and `receiptOf` nothing is verified.
-- Reviews and challenges count only from someone who holds that role according to `isRole`, and one person can't give two of them.
+- Reviews and challenges count only from someone who holds that role according to `isRole`, one person can't give two reviews, and a reviewer can't also be the challenger. A challenger may try several attacks.
 - The patch is text in UTF-8 and ends with a line end. A change to a file in another encoding goes to a person.
 - Names must be plain lower-case identifiers. A missing name, a list or another spelling isn't a second person.
 

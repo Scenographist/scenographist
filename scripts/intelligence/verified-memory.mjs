@@ -197,6 +197,7 @@ export class VerifiedMemory {
     let changed = epoch !== this.#admissionEpoch;
     for (const [id, { entry }] of this.#entries) {
       if (!isRevoked(this.#store, entry) && !old.has(id) && !this.#eligible(id, 'repair-guidance')) {
+        if (this.#admission(this.#entries.get(id).admissionId)?.revocation?.reason === 'incorrect') this.#entries.get(id).mistaken = true;
         this.#store = revoke(this.#store, entry, this.#store.epoch + 1, 'Admission changed').store;
         changed = true;
       }
@@ -283,9 +284,9 @@ export class VerifiedMemory {
     const entries = this.#entriesFor([generation, parent, anchor]);
     if (!entries) return denied('unadmitted-or-rights');
     const held = new Set(entries.map((entry) => entry.fingerprint + ':' + entry.patchDigest));
-    const related = [...this.#entries.values()].map(({ entry }) => entry)
-      // A claim that was withdrawn says nothing any more, neither for nor against. One that expired still does.
-      .filter((entry) => held.has(entry.fingerprint + ':' + entry.patchDigest) && !isRevoked(this.#store, entry));
+    // Only a claim that was withdrawn as incorrect says nothing any more. One that expired, or lost its rights or its
+    // reviewer's key, may still be a true warning.
+    const related = [...this.#entries.values()].filter(({ entry, mistaken }) => held.has(entry.fingerprint + ':' + entry.patchDigest) && !mistaken).map(({ entry }) => entry);
     const overlap = consolidate(related);
     if (overlap.conflicts.length || overlap.problems.length) return denied('conflicting-knowledge');
     if (this.#promotions.has(receiptDigest) || this.#promotions.size >= 10_000) return denied('evaluation-used');

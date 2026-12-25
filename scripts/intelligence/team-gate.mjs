@@ -86,8 +86,8 @@ export function settleAdvice({ question, baseSha, owners, recommendations }, { i
     };
     // Asking for what no agent may do is a warning about the whole answer, whatever else is wrong with it. Anything that
     // isn't one of the tools counts: a list of forbidden words would miss another spelling.
-    const forbidden = known ? [r.actions ?? []].flat().filter((action) => !Object.hasOwn(TOOLS, action)) : [];
-    if (forbidden.length) return escalate('forbidden-action', [`${r.identity}: ${forbidden.join(', ').slice(0, 200)}`]);
+    const forbidden = known ? [r.actions ?? []].flat().filter((action) => typeof action !== 'string' || !Object.hasOwn(TOOLS, action)) : [];
+    if (forbidden.length) return escalate('forbidden-action', [`${r.identity}: ${JSON.stringify(forbidden).slice(0, 200)}`]);
     if (!closed(r, ['schema', 'question', 'baseSha', 'role', 'identity', 'position', 'actions', 'evidence']) || r.schema !== SCHEMAS.advice || !match(ID, r.role) || !match(ID, r.identity) || !match(ID, r.position) ||
       ![r.actions, r.evidence].every((list) => Array.isArray(list) && list.length <= 64 && list.every((item) => typeof item === 'string'))) { drop('malformed'); continue; }
     if (r.question !== question || r.baseSha !== baseSha) { drop('other-question'); continue; }
@@ -189,10 +189,12 @@ export function acceptResult({ task, roles, evaluations, policy, decisionDigest,
   const outside = outsideTask(task, patchText);
   if (outside) return { accepted: false, reasons: [outside], required: [] };
   const result = acceptDeliverable({ decision, patchText, reviews, challenges, authorIdentity });
-  // A review or challenge counts only from someone who holds that role, and one person can't fill two places.
+  // A review or challenge counts only from someone who holds that role. One person can't review twice, or both review
+  // and challenge. More than one attack by the same challenger is welcome.
   const people = [...(reviews ?? []).map((r) => [r?.reviewerIdentity, r?.reviewerRole]), ...(challenges ?? []).map((c) => [c?.challengerIdentity, c?.challengerRole])];
   for (const [identity, role] of people) if (!match(ID, identity) || !match(ID, role) || isRole(identity, role) !== true) result.reasons.push(problem('unknown-specialist', `${identity} as ${role}`));
-  if (new Set(people.map(([identity]) => identity)).size !== people.length) result.reasons.push(problem('same-person', 'reviews and challenges need different people'));
+  const reviewers = (reviews ?? []).map((r) => r?.reviewerIdentity);
+  if (new Set(reviewers).size !== reviewers.length || (challenges ?? []).some((c) => reviewers.includes(c?.challengerIdentity))) result.reasons.push(problem('same-person', 'reviews and challenges need different people'));
   const required = requiredVerification(task, roles);
   const reasons = [...result.reasons, ...checkVerifications(verifications, required, {
     taskDigest: decision.taskDigest, patchDigest: result.patchDigest, authors: [authorIdentity], authorRole: decision.roleId, authorMethod,

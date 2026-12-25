@@ -74,7 +74,7 @@ test('untrusted text cannot speak as a specialist, bring its own evidence or ask
   for (const [extra, code] of [[says('audio', 'inside', { identity: 'second-audio', evidence: [hash(2)] }), 'unsupported'], [says('cad', 'inside'), 'outside-its-role'], [says('geometry', 'inside', { identity: 'second-audio' }), 'unknown-specialist'], [says('audio', 'outside', { baseSha: 'a'.repeat(40) }), 'other-question'], [says('audio', 'outside', { question: 'door-side' }), 'other-question'], [{ ...says('audio', 'inside'), approve: true }, 'malformed'], [{ ...hostile, position: null }, 'malformed'], [null, 'malformed']])
     assert.deepEqual(plus(extra).ignored.map((item) => item.code), [code]);
   for (const action of ['merge', 'MERGE', 'merge ', 'change_permissions', 'constructor']) assert.equal(plus(says('audio', 'inside', { actions: [action] })).reason, 'forbidden-action', action);
-  for (const over of [{ approve: true }, { actions: [...Array(65).fill('read_repo'), 'merge'] }, { actions: 'merge' }]) assert.equal(plus({ ...says('audio', 'inside', { actions: ['merge'] }), ...over }).reason, 'forbidden-action', 'also in a malformed answer');
+  for (const over of [{ approve: true }, { actions: [...Array(65).fill('read_repo'), 'merge'] }, { actions: 'merge' }, { actions: [{ toString: 1, valueOf: 1 }] }]) assert.equal(plus({ ...says('audio', 'inside', { actions: ['merge'] }), ...over }).reason, 'forbidden-action', 'also in a malformed answer');
   assert.equal(settle(both, undefined, {}).reason, 'no-answer', 'nobody is trusted unless the owner says so');
   assert.equal(settle(both, []).reason, 'invalid-question');
 });
@@ -164,12 +164,13 @@ test('what the patch really touches must be what the task names', () => {
   refusedFor({ patchText: `diff --git a/${from} b/${FILE}\nsimilarity index 100%\nrename from ${from}\nrename to ${FILE}\n` }, 'patch');
   refusedFor({ patchText: `diff --git a/${FILE} b/${FILE}\nnew file mode 120000\n--- /dev/null\n+++ b/${FILE}\n@@ -0,0 +1 @@\n+/etc\n\\ No newline at end of file\n` }, 'patch');
   refusedFor({ patchText: `diff --git a/${from} b/${FILE}\nsimilarity index 100%\nrename old ${from}\nrename new ${FILE}\n` }, 'patch');
-  refusedFor({ patchText: `diff --git a/${FILE} b/${FILE}\nindex 1111111..2222222 120000\n--- a/${FILE}\n+++ b/${FILE}\n@@ -1 +1 @@\n-one\n\\ No newline at end of file\n+/etc/passwd\n\\ No newline at end of file\n` }, 'patch');
+  for (const mode of ['120000', '0120000', '"120000 x"']) refusedFor({ patchText: `diff --git a/${FILE} b/${FILE}\nindex 1111111..2222222 ${mode}\n--- a/${FILE}\n+++ b/${FILE}\n@@ -1 +1 @@\n-one\n\\ No newline at end of file\n+/etc/passwd\n\\ No newline at end of file\n` }, 'patch');
   refusedFor({ patchText: `diff --git a/${FILE} b/${FILE}\nold mode 100644\nnew mode 120000\n` }, 'patch');
   refusedFor({ patchText: patchFor(FILE).replace('two', 'caf\uFFFD') }, 'patch');
   refusedFor({ patchText: patchFor(FILE).trimEnd() }, 'patch');
   for (const patchText of ['', 'just words\n']) refusedFor({ patchText }, 'patch');
-  // Text inside a change can look like a header.
+  // Text inside a change can look like a header, also after an old Mac line end.
+  assert.deepEqual(check({ patchText: patchFor(FILE).replace('+two', '+two\rrename to b\rindex 1..2 120000') }).reasons, []);
   assert.deepEqual(check({ patchText: patchFor(FILE).replace('+two', '+rename from a') }).reasons, []);
 });
 
@@ -229,6 +230,8 @@ test('split work is accepted only as a whole, after a check of the whole tree by
 test('a review or challenge counts only from someone who holds the role, once', () => {
   refusedFor({ edit: (args) => { args.reviews[0].reviewerIdentity = 'issue-comment'; } }, 'unknown-specialist');
   refusedFor({ edit: (args) => { Object.assign(args.challenges[0], { challengerIdentity: 'issue-comment', challengerRole: 'no-such-role' }); } }, 'unknown-specialist');
+  assert.deepEqual(check({ edit: (args) => { args.challenges.push({ ...args.challenges[0], claim: 'wrong at one' }); } }).reasons, [], 'one challenger may try twice');
+  refusedFor({ edit: (args) => { args.reviews.push(args.reviews[0]); } }, 'same-person');
   const everyone = result();
   assert.ok(codes(acceptResult({ ...everyone.args, challenges: [{ ...everyone.args.challenges[0], challengerIdentity: everyone.args.reviews[0].reviewerIdentity, challengerRole: everyone.args.reviews[0].reviewerRole }] }, everyone.trust)).includes('same-person'));
 });

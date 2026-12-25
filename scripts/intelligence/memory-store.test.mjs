@@ -3,6 +3,8 @@
 // was learned.
 import assert from 'node:assert/strict';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -331,4 +333,29 @@ test('a memory with more than a thousand generations and claims still opens', (t
   assert.equal(f.open().active().digest, generation.digest);
   assert.equal(f.open().rollback(parent.digest).ok, true);
   assert.equal(f.open().restore(f.open().backup()).active, parent.digest);
+});
+
+test('a file written before the growing parts were lists still opens, and a damaged list is refused by name', (t) => {
+  const f = fixture(t);
+  const { generation } = f.learn('c');
+  const doc = JSON.parse(f.open().backup());
+  const names = ['generations', 'claims', 'revoked'];
+  const old = { ...doc, state: { ...doc.state, store: { ...doc.state.store, ...Object.fromEntries(names.map((name) => [name, Object.fromEntries(doc.state.store[name])])) } } };
+  const bytes = Buffer.from(JSON.stringify(old));
+  writeFileSync(f.file, bytes);
+  assert.equal(f.open().active().digest, generation.digest);
+  assert.equal(f.open().restore(bytes).active, generation.digest, 'an old backup too');
+  for (const claims of [[1], [['a']], null, 'x']) {
+    writeFileSync(f.file, JSON.stringify({ ...doc, state: { ...doc.state, store: { ...doc.state.store, claims } } }));
+    rejects(() => f.open().active(), 'invalid-state');
+  }
+});
+
+test('a short wait for another process is not an error', async (t) => {
+  const f = fixture(t);
+  const lock = join(f.file, '..', 'memory.lock');
+  mkdirSync(lock);
+  const freed = once(spawn('sh', ['-c', 'sleep 0.3; rmdir "$1"', 'sh', lock]), 'exit');
+  assert.equal(f.open().active().round, 0);
+  await freed;
 });

@@ -431,4 +431,17 @@ test('finished work is kept when the claims stay locked, and nobody takes it for
   rmSync(lock, { recursive: true });
   assert.deepEqual([out.status, out.reason, out.patch], ['unconfirmed', 'store-busy', undefined]);
   assert.match(readFileSync(join(out.worktree.dir, FILE), 'utf8'), /0\.25/);
+
+  // Any other trouble with the claims keeps it too, and work that was never finished leaves nothing in the way.
+  const g = fixture(t);
+  g.teach();
+  const next = join(g.dirs.team, 'team.json.next');
+  const broken = await g.start([...edit, () => { mkdirSync(next); return finish('Changed the gain.', ['c1', 'c2']); }]);
+  assert.deepEqual([broken.status, Boolean(broken.worktree)], ['unconfirmed', true]);
+  const h = fixture(t);
+  h.teach();
+  const held = join(h.dirs.team, 'team.lock');
+  const idle = await h.start([...edit, () => { mkdirSync(held); return { action: 'abstain', reason: 'Not sure.' }; }]);
+  rmSync(held, { recursive: true });
+  assert.deepEqual([idle.status, idle.worktree, git(h.repo, 'branch', '--list', 'agent/*')], ['unconfirmed', undefined, '']);
 });

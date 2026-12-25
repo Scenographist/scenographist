@@ -78,13 +78,13 @@ export class TeamStore {
 
   #locked(work) {
     const lock = join(this.#root, 'team.lock');
-    for (const until = Date.now() + LOCK_WAIT_MS; ;) {
+    for (const until = performance.now() + LOCK_WAIT_MS; ;) {
       try {
         mkdirSync(lock, { mode: 0o700 });
         break;
       } catch (error) {
         if (error.code !== 'EEXIST') throw error;
-        requireThat(Date.now() < until, 'store-busy');
+        requireThat(performance.now() < until, 'store-busy');
       }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }

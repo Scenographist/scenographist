@@ -164,10 +164,7 @@ export class Supervisor {
     } finally {
       try {
         this.team.endSession(key, place.session, usage);
-      } catch (error) {
-        // Another supervisor holds the lock. The finished work matters more: this session is charged in full when its time is up.
-        if (error.code !== 'store-busy') throw error;
-      }
+      } catch { /* The result matters more. The session stays open and is charged in full; a broken store refuses the next one. */ }
     }
   }
 }

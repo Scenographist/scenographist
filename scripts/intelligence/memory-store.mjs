@@ -16,6 +16,8 @@ import { VerifiedMemory } from './verified-memory.mjs';
 
 export const STATE_SCHEMA = 'sceno.intelligence.verified-memory-state/v1';
 export const CHECKPOINT_SCHEMA = 'sceno.intelligence.verified-memory-checkpoint/v1';
+/** How long to wait for another process, which holds the lock for one step only. */
+const LOCK_WAIT_MS = 2_000;
 const MAX_BYTES = 48 * 1024 * 1024;
 const HEX64 = /^[0-9a-f]{64}$/;
 
@@ -69,10 +71,10 @@ function replace(path, bytes) {
 
 /** A state document whose digest matches. The digest finds damage; the checkpoint finds replacement. */
 function checkedState(doc) {
-  requireThat(doc?.schema === STATE_SCHEMA && Object.keys(doc).length === 3 && GROWING.every((name) => Array.isArray(doc.state?.store?.[name])), 'invalid-state');
+  requireThat(doc?.schema === STATE_SCHEMA && Object.keys(doc).length === 3, 'invalid-state');
   let state;
-  try { state = withStore(doc.state, Object.fromEntries); } catch { throw new MemoryFileError('invalid-state'); }
-  requireThat(doc.digest === recordDigest(state), 'invalid-state');
+  // Files from before the lists hold plain objects. The digest is over that form, so both are checked alike.
+  try { state = withStore(doc.state, (part) => (Array.isArray(part) ? Object.fromEntries(part) : part)); requireThat(doc.digest === recordDigest(state), 'invalid-state'); } catch { throw new MemoryFileError('invalid-state'); }
   return { ...doc, state };
 }
 /** These grow with use, and the reader allows an object only 1,000 keys. The file holds them as lists of pairs. */
@@ -115,10 +117,16 @@ export class MemoryFile {
 
   #locked(work) {
     const lock = join(this.#root, 'memory.lock');
-    try {
-      mkdirSync(lock, { mode: 0o700 });
-    } catch (error) {
-      throw error.code === 'EEXIST' ? new MemoryFileError('store-busy') : error;
+    // Every read takes the lock for a moment. Refusing at once would look like withdrawn evidence to a session.
+    for (const until = performance.now() + LOCK_WAIT_MS; ;) {
+      try {
+        mkdirSync(lock, { mode: 0o700 });
+        break;
+      } catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+        requireThat(performance.now() < until, 'store-busy');
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
     try {
       return work();

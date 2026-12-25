@@ -145,7 +145,7 @@ test('a hidden answer or the canary is refused, without saying which', () => {
   const answer = 'shared/playback/ticks.ts';
   const hidden = [{ statement: `See ${answer}` }, { statement: `x ${oracle.canary}` }, { rights: { ...rights, basis: `Read. ${answer}` } }, { rights: { ...rights, basis: oracle.canary } },
     { value: answer }, { source: { ...make().source, locator: answer } }, { statement: 'shared/play\u200bback/ticks.ts' }, { statement: 'shared/playback/\uff54icks.ts' },
-    ...['sh\u0430red/playb\u0430ck/ticks.ts', 'shared/play\u3164back/ticks.ts', 'shared/play\u034fback/ticks.ts', 'shared/play\ufe0fback/ticks.ts', 'shared/play\u2800back/ticks.ts', 'sh\u00e1red/playback/ticks.ts', 'shared\u2215playback/ticks.ts', 'an \u0561nswer in disguise: sh\u0561red'].map((statement) => ({ statement })), { statement: `It asks: ${suite.tasks[0].prompt}` }];
+    ...['sh\u0430red/playb\u0430ck/ticks.ts', 'shared/play\u3164back/ticks.ts', 'shared/play\u034fback/ticks.ts', 'shared/play\ufe0fback/ticks.ts', 'shared/play\u2800back/ticks.ts', 'sh\u00e1red/playback/ticks.ts', 'shared\u2215playback/ticks.ts', 'an \u0561nswer in disguise: sh\u0561red', 'shared/pIayback/t1cks.ts', 'shared/play\u200aback/ticks.ts', 'shared/play\nback/ticks.ts', 'sh\u1d00red/playback/ticks.ts', 'a control \u0001 character', 'a private \ue000 one', oracle.canary.replace('-', ' -')].map((statement) => ({ statement })), { statement: `It asks: ${suite.tasks[0].prompt}` }];
   for (const over of hidden) {
     const finding = make(over);
     const screen = screened(finding);

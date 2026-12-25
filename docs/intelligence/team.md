@@ -119,7 +119,8 @@ ID were registered. Use TeamStore, below, for anything that outlives a process.
 | --- | --- |
 | `no-state` | The file is missing. Restore it from a backup. Calling `create()` starts empty and forgets used approvals, so every run then needs a new run ID. |
 | `invalid-state` | The file is damaged, too large or a link. Recover as for `no-state`. |
-| `store-busy` | Another supervisor is working, or one crashed. After a crash, confirm it has stopped, then remove the empty `team.lock` directory. |
+| `state-unreadable` | The new state couldn't be read back, for example because a path holds an invisible character. Nothing was written. |
+| `store-busy` | Another supervisor held the lock for more than two seconds, or one crashed. After a crash, confirm it has stopped, then remove the empty `team.lock` directory. |
 | `state-full` | The state would pass 8 MiB. Retire finished runs. |
 
 If a call throws after the file was replaced, the decision may already be saved. An approval is then used up without its action being done; ask for a new one.

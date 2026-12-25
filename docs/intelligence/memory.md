@@ -192,10 +192,9 @@ A repair that nobody admitted isn't in the memory at all.
 
 - When an entry in use expires, the memory goes back to the newest generation without it. A restart, a restored backup or an operator rollback doesn't bring it back.
 - **Once an entry has expired, it stays expired**, also if the clock is put back or the limit is raised. The claim isn't withdrawn: it can return as a new record, once someone has qualified, reviewed and evaluated it again.
-- An expired failure still blocks a success for the same patch. A failure that was withdrawn as a mistake doesn't.
+- An expired failure still blocks a success for the same patch. So does one that lost its rights or its reviewer's key. Only a failure withdrawn as `incorrect` stops blocking.
 - Don't withdraw the old approval of a claim that was renewed. A withdrawal covers the claim, so the renewed entry would go too, for good. Revoking the reviewer's key has the same effect.
 - A memory that was kept with a limit doesn't open without one. The owner may change the number. A limit with an unknown name is refused.
-- An expired failure still blocks the same patch from being promoted as a success.
 - If the clock says that an approval is still to come, every call is refused with `clock` and nothing is changed. Once the clock is right, the memory is too.
 - **A clock that runs ahead does lasting harm:** entries expire for good, and need a new review. Use a machine whose clock is kept right.
 

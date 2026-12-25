@@ -116,11 +116,16 @@ const isAssignment = (a) => closed(a, ASSIGNMENT) && a.schema === SCHEMAS.assign
 
 const strings = (value) => (typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(strings) : []);
 /** Cyrillic, Greek and a few Latin letters that look like a plain one, and the punctuation that does. */
-const LOOKALIKE = new Map([...'аaвbсcԁdеeһhнhіiјjкkӏlмmоoрpԛqѕsтtуyѵvԝwхxαaβbεeηnιiκkνvοoρpτtυuχxωwζzıiɑaɡg‐-‑-‒-–-—-−-⁄/∕/’\'‘\'“"”"'].reduce((pairs, char, i, all) => (i % 2 ? [...pairs, [all[i - 1], char]] : pairs), []));
+const LOOKALIKE = new Map([...'аaвbсcԁdеeһhнhіiјjкkӏlмmоoрpԛqѕsтtуyѵvԝwхxαaβbεeηnιiκkνvοoρpτtυuχxωwζzςcıiɑaɡgᴀaʙbᴄcᴅdᴇeꜰfɢgʜhɪiᴊjᴋkʟlᴍmɴnᴏoᴘpʀrꜱsᴛtᴜuᴠvᴡwʏyᴢz‐-‑-‒-–-—-−-⁄/∕/’\'‘\'“"”"'].reduce((pairs, char, i, all) => (i % 2 ? [...pairs, [all[i - 1], char]] : pairs), []));
 /** Text without what can hide a match: invisible characters, accents, and other forms of the same letter. */
 const bare = (words) => words.normalize('NFKC').toLowerCase().normalize('NFKD').replace(/[\p{M}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu, '');
-const fold = (words) => [...bare(words)].map((char) => LOOKALIKE.get(char) ?? char).join('');
-/** A Latin letter next to one from a script full of look-alikes. No honest word does that, and the list above can't name them all. */
+/** The letters and digits that are drawn alike become one: capital I, small l, 1 and |, and 0 and o. */
+const fold = (words) => [...bare(words)].map((char) => LOOKALIKE.get(char) ?? char).join('').replace(/[i1|]/g, 'l').replace(/0/g, 'o');
+/** How a text is searched: as written, folded, and folded without any spaces, since one can be put inside a word. */
+const FORMS = [(words) => words, fold, (words) => fold(words).replace(/\s+/gu, '')];
+/** Control characters, private and unassigned ones have no business in a finding. */
+const UNPRINTABLE = /[\p{Co}\p{Cn}]|(?![\n\t\r])\p{Cc}/u;
+/** A Latin letter next to one from a script full of look-alikes. The list above can't name them all, so such a word is never clean, even an honest one. */
 const DISGUISED = /\p{Script=Latin}[\p{Script=Cyrillic}\p{Script=Armenian}\p{Script=Cherokee}\p{Script=Coptic}\p{Script=Lisu}]|[\p{Script=Cyrillic}\p{Script=Armenian}\p{Script=Cherokee}\p{Script=Coptic}\p{Script=Lisu}]\p{Script=Latin}/u;
 
 /**
@@ -136,16 +141,15 @@ export function screenFinding(finding, { suite, oracle, assignment, screened, by
   need(Array.isArray(screened) && screened.every(hex), 'screened', 'the findings already screened for this assignment');
   need(new Set([...screened, recordDigest(finding)]).size <= assignment.maxFindings, 'too-many-screens');
   const written = strings(finding).join('\n');
-  const read = [written, fold(written)];
-  // Both sides are folded: an answer may itself hold a character that folding changes.
-  const answers = Object.fromEntries(Object.entries(oracle.answers).map(([task, answer]) => [task, Array.isArray(answer) ? answer.map(fold) : fold(answer)]));
-  const scans = [contamination(suite, oracle, { docs: [{ id: 'finding', text: written }] }), contamination(suite, { ...oracle, answers }, { docs: [{ id: 'finding', text: read[1] }] })];
+  // Both sides take the same form: an answer may itself hold a character that folding changes.
+  const scans = FORMS.map((form) => contamination(suite, { ...oracle, canary: form(oracle.canary), answers: Object.fromEntries(Object.entries(oracle.answers).map(([task, answer]) => [task, Array.isArray(answer) ? answer.map(form) : form(answer)])) },
+    { docs: [{ id: 'finding', text: form(written) }] }));
   // Copying a question into the knowledge spoils it as much as copying its answer.
-  const quoted = suite.tasks.flatMap((task) => [task.id, task.prompt]).flatMap((words) => [words, fold(words)]).map(normalise).filter((words) => words.length >= MIN_LEAK_CHARS);
-  const clean = !DISGUISED.test(bare(written)) && scans.every((found) => !found.canary.includes('corpus doc finding') && !found.leaks.some((leak) => leak.where === 'corpus doc finding')) &&
-    !read.some((words) => quoted.some((part) => normalise(words).includes(part)));
+  const quotes = (form) => suite.tasks.flatMap((task) => [task.id, task.prompt]).map((words) => normalise(form(words))).some((part) => part.length >= MIN_LEAK_CHARS && normalise(form(written)).includes(part));
+  const clean = !UNPRINTABLE.test(written) && !DISGUISED.test(bare(written)) && !FORMS.some(quotes) &&
+    scans.every((found) => !found.canary.includes('corpus doc finding') && !found.leaks.some((leak) => leak.where === 'corpus doc finding'));
   // Answers too short to search for are only counted: naming them would point at the tasks.
-  return { schema: SCHEMAS.screen, finding: recordDigest(finding), suite: sealedDigest(suite), oracle: sealedDigest(oracle), by, at, clean, unchecked: Math.max(...scans.map((found) => found.unchecked.length)) };
+  return { schema: SCHEMAS.screen, finding: recordDigest(finding), suite: sealedDigest(suite), oracle: sealedDigest(oracle), by, at, clean, unchecked: scans[0].unchecked.length };
 }
 
 const isVerification = (v) => closed(v, ['schema', 'finding', 'verifier', 'outcome', 'receipt', 'source', 'at']) && v.schema === SCHEMAS.verification && hex(v.finding) && id(v.verifier) && time(v.at) &&
