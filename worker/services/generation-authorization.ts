@@ -89,7 +89,9 @@ export async function runConfirmedImage<T>(
 
   const settle = async (actual: number) => {
     try {
-      await settleWorkspaceCredits(env.DB, userId, operation, `${operation}:end`, actual, c.get("imageMade") ? credits * MICRO : 0);
+      const settled = await settleWorkspaceCredits(env.DB, userId, operation, `${operation}:end`, actual, c.get("imageMade") ? credits * MICRO : 0);
+      // An admin settled it first (admin/credits.ts). Their record stands; say so, since it may be wrong now.
+      if (settled !== "settled") console.error("Image credits were already settled by review; compare with the provider's records");
     } catch {
       console.error("Image credit settlement deferred; the reservation is still held");
     }
