@@ -6,13 +6,14 @@
 import type { Scene } from "@shared/scene";
 import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
-import { formatLength, useDisplayUnits } from "@/lib/units";
+import { useDisplayUnits } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import type { FieldNotes } from "./field-notes";
+import { measuredText, type Measured } from "./measure-model";
 import { partParams } from "./part-view";
 
 export function FieldDrafts({ scene, notes, measurement, first = [], only, onOpenNote, onOpenMeasurement, className }: {
-  scene: Scene; notes: FieldNotes; measurement: number | null;
+  scene: Scene; notes: FieldNotes; measurement: Measured | null;
   /** The selection: its drafts come first. */
   first?: string[];
   /** Show this object's draft alone. */
@@ -28,7 +29,7 @@ export function FieldDrafts({ scene, notes, measurement, first = [], only, onOpe
     <section aria-label="From Field" data-testid="field-drafts" className={cn("space-y-2 text-xs", className)}>
       {measurement !== null && (
         <div className="flex items-center gap-2 rounded-md border px-2 py-1">
-          <p className="min-w-0 flex-1"><span className="text-muted-foreground">Measured in Field</span> · {formatLength(measurement)}</p>
+          <p className="min-w-0 flex-1"><span className="text-muted-foreground">Measured in Field</span> · {measuredText(scene, measurement)}</p>
           <Button size="sm" variant="outline" type="button" className={open} aria-label="Open in Field, the measurement" onClick={onOpenMeasurement}>Open in Field</Button>
         </div>
       )}

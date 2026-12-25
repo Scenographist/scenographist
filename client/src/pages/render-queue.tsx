@@ -710,7 +710,7 @@ export default function RenderQueue() {
   return (
     <div className="flex-1 overflow-auto">
       <div className="max-w-6xl mx-auto p-4 md:p-8 space-y-4">
-        <header className="flex items-center justify-between">
+        <header className="flex items-center justify-between large-text:flex-wrap">
           <h1 className="font-serif text-3xl">Render queue</h1>
           <div className="flex gap-1 items-center" role="group" aria-label="View">
             <Button size="sm" variant={view === "tree" ? "secondary" : "ghost"} aria-pressed={view === "tree"} onClick={() => setView("tree")}>Tree</Button>
@@ -730,7 +730,7 @@ export default function RenderQueue() {
             </Button>
           )}
           {view === "tree" && (
-            <span className="ml-auto flex items-center gap-2">
+            <span className="ml-auto flex items-center gap-2 large-text:flex-wrap">
               <Button variant="outline" size="sm" disabled={!eligible.length} onClick={retryAll} aria-keyshortcuts="Shift+R" aria-describedby="retry-all-why">
                 Retry all eligible · {eligible.length} <kbd className="ml-2 text-[10px] text-muted-foreground">⇧R</kbd>
               </Button>

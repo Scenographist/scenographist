@@ -65,7 +65,7 @@ export function reconcile(summaries, expected) {
     if (r.run !== run) fail('run-mismatch', `slot ${r.slot} is from a different workflow run`);
     if (!Number.isSafeInteger(r.attempt) || r.attempt < 1 || r.attempt > attempt) fail('attempt-mismatch', `slot ${r.slot} is from attempt ${r.attempt}, this is attempt ${attempt}`);
     if (r.verified !== true)
-      fail(r.attempt === attempt ? 'unverified' : 'unverified-prior-result', `slot ${r.slot} (attempt ${r.attempt}) was not verified by its own shard; re-run both shards`);
+      fail(r.attempt === attempt ? 'unverified' : 'unverified-prior-result', `slot ${r.slot} (attempt ${r.attempt}) was not verified by its own shard; re-run every shard`);
     // Do not take the flag's word for it: the slot must have completed what it planned.
     const done = new Set(r.completed);
     if (r.completed.length !== r.planned.length || r.planned.some((id) => !done.has(id)))
@@ -125,7 +125,7 @@ function main() {
   let ok;
   if (route.action === 'documentation-only') {
     ok = true;
-    lines.push('studio-e2e: pass (documentation-only pull request; both shards skipped on purpose)');
+    lines.push('studio-e2e: pass (documentation-only pull request; every shard skipped on purpose)');
   } else if (route.action === 'fail') {
     ok = false;
     lines.push(`studio-e2e: FAIL (${route.reason})`);

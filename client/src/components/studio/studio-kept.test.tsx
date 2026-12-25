@@ -50,7 +50,7 @@ it("reads each scene's own zoom, and has a key for every button, also with the b
 it("shows Field's drafts with the selection first, says they are not posted, and opens only what Field can open", () => {
   const onOpenNote = vi.fn(), onOpenMeasurement = vi.fn();
   const notes = { Hidden: "Check behind", gone: "Old text", "Vitrine 4": "Move west\nMeasured 1.9 m" };
-  const props = { scene, notes, measurement: 1.85, onOpenNote, onOpenMeasurement };
+  const props = { scene, notes, measurement: { kind: "points" as const, metres: 1.85, a: { x: 0, y: 0, z: 0 }, b: { x: 1.85, y: 0, z: 0 } }, onOpenNote, onOpenMeasurement };
   const { rerender } = render(<FieldDrafts {...props} first={["Vitrine 4"]} />);
   expect(screen.getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual([
     "Draft note on Vitrine 4", "Draft note on Hidden", "Draft note on an object no longer in the scene"]);

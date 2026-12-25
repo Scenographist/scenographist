@@ -3,10 +3,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Scene, SceneObject } from "@shared/scene";
 import { handleShortcut } from "@/lib/shortcuts";
 import { FieldStudio, type FieldPanel, type FieldView } from "./field-studio";
+import type { Measured } from "./measure-model";
 import { FIELD_NOTES_KEY, attachToNote, readFieldNotes, storeFieldNotes, useFieldMeasurement, useFieldNotes, withFieldNote } from "./field-notes";
 
 // WebGL is not available here; the stand-in records what Field hands it.
-const viewports: { view?: string; goTo?: unknown; onCamera?: unknown; onDistanceMeasured?: (metres: number | null) => void }[] = [];
+const viewports: { view?: string; goTo?: unknown; onCamera?: unknown; onDistanceMeasured?: (measured: Measured | null) => void }[] = [];
 vi.mock("./viewport", () => ({
   Viewport: (props: (typeof viewports)[number]) => { viewports.push(props); return null; },
 }));
@@ -21,6 +22,7 @@ const scene: Scene = {
   id: "scene", projectId: "project", title: "Harbour light exhibition", discipline: "stage", revision: 2,
   settings: {}, bounds: { width: 24, depth: 18, height: 12 }, objects: [object("Vitrine 4"), object("Hidden", { visible: false })],
 };
+const measuredOf = (metres: number, extra: Partial<Measured> = {}): Measured => ({ kind: "points", metres, a: { x: 0, y: 0, z: 0 }, b: { x: metres, y: 0, z: 0 }, ...extra });
 afterEach(() => { cleanup(); viewports.length = 0; localStorage.clear(); });
 
 it("keeps drafts per scene and object, and drops empty ones", () => {
@@ -66,8 +68,8 @@ it("useFieldNotes follows a draft changed in another tab, and the next one typed
   expect(readFieldNotes("scene")).toEqual({ "Vitrine 4": "New text", Bench: "Here" });
 });
 
-function renderField(options: { refused?: string; scene?: Scene; selected?: string[]; panel?: FieldPanel; history?: Partial<Parameters<typeof FieldStudio>[0]["history"]>; notes?: Record<string, string>; measurement?: number | null; view?: FieldView } = {}) {
-  const calls = { panels: [] as FieldPanel[], views: [] as FieldView[], notes: [] as [string, string][], comments: [] as string[], edits: [] as unknown[], exits: 0, measurements: [] as (number | null)[] };
+function renderField(options: { refused?: string; scene?: Scene; selected?: string[]; panel?: FieldPanel; history?: Partial<Parameters<typeof FieldStudio>[0]["history"]>; notes?: Record<string, string>; measurement?: Measured | null; view?: FieldView } = {}) {
+  const calls = { panels: [] as FieldPanel[], views: [] as FieldView[], notes: [] as [string, string][], comments: [] as string[], edits: [] as unknown[], exits: 0, measurements: [] as (Measured | null)[] };
   const props = {
     scene: options.scene ?? scene, selected: options.selected ?? [], tool: "select" as const, panel: options.panel ?? null,
     onPanelChange: (p: FieldPanel) => calls.panels.push(p), onSelect: () => {}, onEdit: (ops: unknown[]) => void calls.edits.push(ops), onTool: () => {},
@@ -75,7 +77,7 @@ function renderField(options: { refused?: string; scene?: Scene; selected?: stri
     onTakes: () => {}, onShare: () => {}, onExport: () => {}, inspector: null, jobs: [], disabled: false, assetUrl: (k: string) => k,
     history: { pending: false, canUndo: false, canRedo: false, undo: async () => {}, redo: async () => {}, ...options.history }, connection: "live", refused: options.refused,
     view: options.view ?? ("perspective" as FieldView), onViewChange: (v: FieldView) => calls.views.push(v),
-    measurement: options.measurement ?? null, onMeasurement: (metres: number | null) => calls.measurements.push(metres),
+    measurement: options.measurement ?? null, onMeasurement: (measured: Measured | null) => calls.measurements.push(measured),
     notes: options.notes ?? {}, onNote: (id: string, text: string) => calls.notes.push([id, text]),
   };
   render(<FieldStudio {...props} />);
@@ -104,11 +106,11 @@ it("has a slim Back and saved header, one Plan/3D switch and the thumb actions S
 });
 
 it("clears the last distance when the first point of a new measurement is picked", () => {
-  const calls = renderField({ measurement: 5 });
+  const calls = renderField({ measurement: measuredOf(5) });
   const report = viewports.at(-1)!.onDistanceMeasured!;
   act(() => report(null));
-  act(() => report(2.5));
-  expect(calls.measurements).toEqual([null, 2.5]);
+  act(() => report(measuredOf(2.5)));
+  expect(calls.measurements).toEqual([null, measuredOf(2.5)]);
 });
 
 it("names the selection with its size and opens Dimensions", () => {
@@ -153,15 +155,15 @@ it("does not offer an edit of fixed sizes, and opens the inspector for a part, w
 });
 
 it("drafts a note as the person types, attaches the measurement and posts only through review", () => {
-  const calls = renderField({ selected: ["Vitrine 4"], panel: "note", measurement: 1.85, notes: { "Vitrine 4": "Move west" } });
+  const calls = renderField({ selected: ["Vitrine 4"], panel: "note", measurement: measuredOf(1.85), notes: { "Vitrine 4": "Move west" } });
   const dialog = screen.getByRole("dialog", { name: "Note on Vitrine 4" });
   const draft = screen.getByLabelText("Draft note");
   expect((draft as HTMLTextAreaElement).value).toBe("Move west");
   expect(screen.getByTestId("field-note-state").textContent).toBe("Draft · not posted · kept on this device");
   fireEvent.change(draft, { target: { value: "Move west 0.30 m" } });
   expect(calls.notes.at(-1)).toEqual(["Vitrine 4", "Move west 0.30 m"]);
-  fireEvent.click(screen.getByRole("button", { name: "Attach 1.9 m" }));
-  expect(calls.notes.at(-1)).toEqual(["Vitrine 4", "Move west\nMeasured 1.9 m"]);
+  fireEvent.click(screen.getByRole("button", { name: "Attach 1.85 m" }));
+  expect(calls.notes.at(-1)).toEqual(["Vitrine 4", "Move west\nMeasured 1.85 m"]);
   expect(dialog).toBeTruthy();
   expect(calls.comments).toEqual([]);
 });
@@ -192,9 +194,9 @@ it("undoes and redoes by key and button with every sheet closed, and registers t
 
 it("keeps the measurement until the geometry changes, wherever that happens", () => {
   const { result, rerender } = renderHook(({ scene }) => useFieldMeasurement(scene), { initialProps: { scene: scene as Scene | undefined } });
-  act(() => result.current[1](5));
+  act(() => result.current[1](measuredOf(5)));
   rerender({ scene: { ...scene, revision: 3, objects: scene.objects.map(o => ({ ...o, name: `${o.name} renamed` })) } });
-  expect(result.current[0]).toBe(5);
+  expect(result.current[0]?.metres).toBe(5);
   rerender({ scene: { ...scene, revision: 4, objects: scene.objects.map(o => ({ ...o, position: { ...o.position, x: 1 } })) } });
   expect(result.current[0]).toBeNull();
 });

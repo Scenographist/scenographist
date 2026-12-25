@@ -40,6 +40,7 @@ import {
 } from "@shared/breakdown";
 import { boundsSchema, disciplineSchema, type Discipline, type Scene } from "@shared/scene";
 import type { Project } from "@shared/schema";
+import { beginFirstSteps } from "@/components/studio/first-steps-model";
 import { useAuth } from "@/hooks/use-auth";
 import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { deterministicBreakdown, THREE_ROOM_BRIEF } from "@shared/deterministic-breakdown";
@@ -545,6 +546,7 @@ function BreakdownFlow({
       const scene = (await res.json()) as Scene;
       if (!mounted.current || !isCurrent()) return;
       sessionStorage.removeItem(storageKey);
+      beginFirstSteps(user?.id, scene.id);
       navigate(`/studio/${scene.id}`);
       onClose();
     } catch (e) {
@@ -629,6 +631,7 @@ function BreakdownFlow({
       void queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
       void queryClient.invalidateQueries({ queryKey: [`/api/projects/${scene.projectId}/scenes`] });
       if (!mounted.current || !isCurrent()) return;
+      beginFirstSteps(user?.id, scene.id);
       navigate(`/studio/${scene.id}`);
       onClose();
     } catch (e) {

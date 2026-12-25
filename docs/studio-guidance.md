@@ -26,6 +26,88 @@ score UI/joined acceptance; C1 owns admission/runtime capabilities. Saved scores
 admitted assets and last-valid takes are untouched. No complete joined score
 or render acceptance is claimed.
 
+## The path for a second revision (#543)
+
+A scene with a visitor route, and an earlier take that had one, shows five steps
+in Guided: Resume, the change, Compare, Visit and Hand off. On a phone one button
+opens the current step in a sheet. A is the take the open scene came from; B is
+the scene as it is open. Compare outlines what changed in the scene, A dashed and
+B solid, and lists it. The only thing the path saves is a take, when asked to keep
+B. Which steps were done is kept in this browser for that exact version; an edit
+starts it again. It does not ask for takes when the scene names none, because
+asking makes a first one. Sightlines and side by side stay in Takes.
+
+## Names on the canvas (#5, #156, #543)
+
+Guided and Field write object names on the scene, the selected one first. In Plan
+they also draw the rooms, the visitor route and its numbered stops, and say how
+many there are. A name that would lie over another is left out until the view
+moves. The selection's three measurements join its name when they would overlap.
+On a phone, Guided writes only the selected name, rooms and stops, so that 55% of
+the screen stays clear. The names are hidden from screen readers, because the lists
+beside the scene have the objects. Commands has "hide names on the canvas", kept in
+this browser. Advanced is as it was, with its planning view. Take thumbnails and
+Compare have their own camera and draw none of this.
+
+## The object list by room (#137)
+
+Where a scene has rooms, Guided lists its objects by room, in the order they are
+visited, with each room's stops. Rooms that no route visits come after those, then
+objects in no room. An object is in the room it stands in; one that stands in none
+is in the room it was saved with. Find takes a room's name too. The room is in the
+size panel, in what is announced, and in Field's selection line. Names and stop
+numbers are the ones on the plan. A scene without rooms keeps its scene order.
+
+## Sheets on a phone (#5, #137, #543)
+
+The size panel, Scene tools and the revision path are sheets over the object list,
+under the scene, or beside it on a phone on its side. The scene is drawn whole in
+the room that is left, and the actions at the bottom stay. Close, Esc or a swipe
+down on a sheet's top closes it, and the list is there again. A size typed and not
+left is saved by a swipe, as by Close.
+
+## The selection when a scene opens again (#149, #543)
+
+Guided, Field and Advanced open a scene with what was selected in it last: in this
+tab after a reload, and otherwise from this device, for the last 20 scenes of the
+account. Only object IDs are stored, in the browser; objects that are gone are left
+out. A scene that opens in Guided has it selected in the list with its panel shut,
+because nobody just chose it; choosing it opens the panel.
+
+## Large text on a phone (#137)
+
+From 1.5 times the usual text size the words need the screen. The top bar keeps
+Back, the workspace and More, which then has Commands. On a phone, Guided keeps the
+scene behind "Show plan, 3D", so the object list or an open sheet has the room; a
+tablet has room for both. A walk, a placement, or a notice from the 3D view opens it
+by itself, and the walk's buttons and what to tap are said beside the scene, not over
+it. The scene goes on behind it, so showing it again is immediate and the camera is
+where it was. On a low screen Guided scrolls as a page. Find by name is in Options,
+and Scene tools has the way to Advanced.
+
+## When it was saved (#5, #156, #543)
+
+Guided and Field say when the scene was last saved, and Guided on a computer and
+Advanced also say "from take 3": the take it was last kept as or brought back
+from, which is not what it is after an edit. Advanced and Field say it once
+the page has read the takes, and do not ask for them. The time is the server's own, from the
+scene's edit log, in the reader's clock, with the day when it was not today. A live
+edit brings its time; on opening, the last one is read once. A scene that was never
+edited says Saved, as before. Phones have the time, and the take in the full wording;
+Guided leaves the time out under 380 px and Field under 480 px, where the scene's
+name and the selection need the width. None of it shows while a change is being
+saved, waits for a choice or waits for the connection, and a screen reader is told
+only that everything is saved, not each new time.
+
+## The first scene's steps (#362)
+
+The first scene an account creates carries its steps on in Guided: one edit, undo,
+saved, opened again, Export opened. Each is ticked by what was done, and names the
+tool it uses. An edit counts once the server has it, so a refused one does not; a
+reload is not an opening. A computer shows the steps in a strip above the scene, a
+phone in the object list, so the scene keeps its height. They are kept in this
+browser for the account. Hide is remembered, and Commands can show them again.
+
 ## Fresh evidence
 
 Base `9da55ea1624662706e2ef9ff31fec7003d32af68`; macOS arm64, Node22.23.4,
