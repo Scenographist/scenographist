@@ -20,7 +20,8 @@ def glb(points=((0, 0, 0), (1, 0, 0), (0, 2, 0)), order=(0, 1, 2), change=lambda
     doc = {"asset": {"version": "2.0"}, "buffers": [{"byteLength": len(binary)}],
         "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": split}, {"buffer": 0, "byteOffset": split, "byteLength": len(binary) - split}],
         "accessors": [{"bufferView": 0, "componentType": 5126, "count": len(points), "type": "VEC3"}, {"bufferView": 1, "componentType": 5125, "count": len(order), "type": "SCALAR"}],
-        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}]}
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+        "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}]}
     change(doc)
     text = json.dumps(doc).encode()
     text += b" " * (-len(text) % 4)
@@ -59,6 +60,32 @@ class Output(unittest.TestCase):
         self.refused("does not exist", glb(order=(0, 1, 3)))
         self.refused("does not exist", glb(order=(0, 1)))
         self.refused("no extent", glb(points=((1, 1, 1),) * 3))
+
+    def test_the_size_is_the_one_a_viewer_shows(self):
+        size = lambda *nodes: [round(s, 5) for s in check(glb(change=lambda d: d.update(nodes=list(nodes))))["size"]]
+        turn = [0, 0, 0.5**0.5, 0.5**0.5]  # A quarter turn about z.
+        self.assertEqual(size({"mesh": 0}), [1, 2, 0])
+        self.assertEqual(size({"mesh": 0, "scale": [3, 1, 1], "translation": [9, 9, 9]}), [3, 2, 0])
+        self.assertEqual(size({"mesh": 0, "rotation": turn, "scale": [3, 1, 1]}), [2, 3, 0])
+        self.assertEqual(size({"children": [1], "scale": [3, 1, 1]}, {"mesh": 0, "rotation": turn}), [6, 1, 0])
+        self.assertEqual(size({"mesh": 0, "matrix": [0, 2, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 5, 5, 5, 1]}), [2, 2, 0])
+        scene = trimesh.Scene()
+        box = trimesh.creation.box((1, 2, 3))
+        scene.add_geometry(box, transform=trimesh.transformations.rotation_matrix(0.7, (1, 2, 3), (4, 5, 6)))
+        scene.add_geometry(box.copy(), transform=trimesh.transformations.scale_matrix(2.5))
+        for got, want in zip(check(scene.export(file_type="glb"))["size"], scene.extents):
+            self.assertAlmostEqual(got, want, 4)
+
+    def test_the_scene_must_show_every_mesh_once_through_a_tree(self):
+        self.refused("does not show", glb(change=lambda d: d.update(nodes=[{}])))
+        self.refused("does not show", glb(change=lambda d: d.update(scenes=[{}])))
+        for change in [
+            lambda d: d.pop("scenes"), lambda d: d.update(scene=4), lambda d: d.update(nodes=[{"mesh": 3}]), lambda d: d.update(nodes=[{"mesh": 0, "children": [0]}]),
+            lambda d: d.update(nodes=[{"mesh": 0, "children": 5}]), lambda d: d["nodes"][0].update(scale=[1, 1]), lambda d: d["nodes"][0].update(rotation=[0, 0, 0, 0]),
+            lambda d: d["nodes"][0].update(matrix=[1] * 16), lambda d: d["nodes"][0].update(scale=[0, 0, 0]), lambda d: d.update(scenes=[{"nodes": 5}]),
+        ]:
+            with self.assertRaises(Refused):
+                check(glb(change=change))
 
     def test_nothing_outside_the_file_is_accepted(self):
         self.refused("inside the file", glb(change=lambda d: d["buffers"][0].update(uri="https://example.test/a.bin")))

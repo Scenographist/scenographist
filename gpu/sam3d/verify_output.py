@@ -2,8 +2,8 @@
 
 The GPU node must not grade its own output. This reads files only, with
 Python's standard library and none of the handler's code: the digest is the
-one the control plane stored, the file is self-contained, and its triangles use
-real, finite corners. It says nothing about whether the shape looks right.
+one the control plane stored, the file is self-contained, its triangles use real,
+finite corners, and its scene shows every mesh. It says nothing about whether the shape looks right.
 
     python gpu/sam3d/verify_output.py chair-1.glb --sha256 <stored digest>
 """
@@ -18,6 +18,7 @@ import struct
 MAX_BYTES = 100 * 1024 * 1024
 MAX_JSON = 4 * 1024 * 1024
 MAX_CORNERS = 5_000_000
+MAX_NODES = 10_000
 SIZES = {5121: ("B", 1), 5123: ("H", 2), 5125: ("I", 4), 5126: ("f", 4)}
 
 
@@ -72,6 +73,52 @@ def read(doc, binary, index, width, kinds):
     return [form.unpack_from(binary, start + offset + step * i) for i in range(a["count"])]
 
 
+def times(a, b):
+    """Two 4 by 4 matrices, stored column by column as glTF does."""
+    return [sum(a[k * 4 + row] * b[column * 4 + k] for k in range(4)) for column in range(4) for row in range(4)]
+
+
+def placement(node):
+    """A node's own matrix."""
+    def numbers(name, default):
+        v = node.get(name, default)
+        need(isinstance(v, list) and len(v) == len(default) and all(isinstance(x, (int, float)) and not isinstance(x, bool) and abs(x) < 1e9 for x in v), f"a node has a bad {name}")
+        return v
+
+    if "matrix" in node:
+        m = numbers("matrix", [0] * 16)
+        need(m[3::4] == [0, 0, 0, 1], "a node has a bad matrix")
+        return m
+    (tx, ty, tz), (x, y, z, w), (sx, sy, sz) = numbers("translation", [0] * 3), numbers("rotation", [0, 0, 0, 1]), numbers("scale", [1] * 3)
+    need(abs(x * x + y * y + z * z + w * w - 1) < 1e-3, "a node has a bad rotation")
+    return [
+        (1 - 2 * (y * y + z * z)) * sx, 2 * (x * y + z * w) * sx, 2 * (x * z - y * w) * sx, 0,
+        2 * (x * y - z * w) * sy, (1 - 2 * (x * x + z * z)) * sy, 2 * (y * z + x * w) * sy, 0,
+        2 * (x * z + y * w) * sz, 2 * (y * z - x * w) * sz, (1 - 2 * (x * x + y * y)) * sz, 0,
+        tx, ty, tz, 1,
+    ]
+
+
+def shown(doc):
+    """Every mesh number that the default scene shows, with its matrix."""
+    scene = item(doc, "scenes", doc.get("scene", 0))
+    roots = scene.get("nodes", [])
+    need(isinstance(roots, list), "the scene has bad nodes")
+    todo, seen, found = [(n, None) for n in roots], set(), []
+    while todo:
+        index, parent = todo.pop()
+        node = item(doc, "nodes", index)
+        need(index not in seen and len(seen) < MAX_NODES, "a node is used twice, or there are too many")
+        seen.add(index)
+        matrix = placement(node) if parent is None else times(parent, placement(node))
+        if "mesh" in node:
+            found.append((node["mesh"], matrix))
+        children = node.get("children", [])
+        need(isinstance(children, list), "a node has bad children")
+        todo += [(c, matrix) for c in children]
+    return found
+
+
 def verify(data, sha256):
     """Facts about one file, or Refused with the reason."""
     digest = hashlib.sha256(data).hexdigest()
@@ -90,10 +137,11 @@ def verify(data, sha256):
     meshes = doc.get("meshes")
     need(isinstance(meshes, list) and meshes, "no mesh")
     corners = triangles = 0
-    low, high = [math.inf] * 3, [-math.inf] * 3
+    points_of = []
     for mesh in meshes:
         primitives = mesh.get("primitives") if isinstance(mesh, dict) else None
         need(isinstance(primitives, list) and primitives, "a mesh without triangles")
+        points_of.append([])
         for p in primitives:
             need(isinstance(p, dict) and p.get("mode", 4) == 4 and isinstance(p.get("attributes"), dict), "not made of triangles")
             points = read(doc, binary, p["attributes"].get("POSITION"), 3, {5126})
@@ -103,9 +151,19 @@ def verify(data, sha256):
             corners += len(points)
             triangles += len(order) // 3
             need(corners <= MAX_CORNERS and triangles <= MAX_CORNERS, "too many corners or triangles")
+            points_of[-1].append(points)
+    # Sizes are those of the scene, as a viewer shows it.
+    low, high, drawn, used = [math.inf] * 3, [-math.inf] * 3, 0, set()
+    for index, m in shown(doc):
+        item(doc, "meshes", index)
+        used.add(index)
+        for points in points_of[index]:
+            drawn += len(points)
+            need(drawn <= MAX_CORNERS, "too many corners or triangles")
             for k in range(3):
-                low[k] = min(low[k], min(point[k] for point in points))
-                high[k] = max(high[k], max(point[k] for point in points))
+                at = [m[k] * x + m[4 + k] * y + m[8 + k] * z + m[12 + k] for x, y, z in points]
+                low[k], high[k] = min(low[k], min(at)), max(high[k], max(at))
+    need(len(used) == len(meshes), "the scene does not show every mesh")
     size = [b - a for a, b in zip(low, high)]
     need(sum(s > 0 for s in size) >= 2, "the shape has no extent")
     return {"sha256": digest, "bytes": len(data), "meshes": len(meshes), "corners": corners, "triangles": triangles, "size": size}

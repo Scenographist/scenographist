@@ -36,7 +36,7 @@ If the purpose is recorded as "never", stop here: #479 then closes without a run
 python gpu/sam3d/verify_output.py chair-1.glb --sha256 <stored digest>
 ```
 
-It uses none of the handler's code. It refuses another file, a link to anything outside the file, a corner that is not a finite number and a triangle with a missing corner. Whether the shape matches the picture is for a person to judge (#31).
+It uses none of the handler's code. It refuses another file, a link to anything outside the file, a corner that is not a finite number, a triangle with a missing corner and a mesh that the scene does not show. The size it prints is the one a viewer shows, after every move, turn and scale. Whether the shape matches the picture is for a person to judge (#31).
 
 ## Security review
 
