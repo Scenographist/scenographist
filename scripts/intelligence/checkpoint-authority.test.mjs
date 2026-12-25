@@ -87,6 +87,28 @@ test('of two writers that read the same mark one wins and the other changes noth
   assert.deepEqual(f.open().read(), { n: 'a' });
 });
 
+test('of eight writers at the same moment exactly one wins', async (t) => {
+  const f = setup(t);
+  let last = { seq: 0, head: null };
+  for (let round = 1; round <= 3; round++) {
+    const answers = await Promise.all(Array.from({ length: 8 }, async (_, i) => {
+      const child = spawn(f.command[0], f.command.slice(1), { stdio: ['pipe', 'pipe', 'inherit'] });
+      child.stdin.end(JSON.stringify({ name: 'team', op: 'write', seen: last, mark: `${round}-${i}` }));
+      let out = '';
+      for await (const chunk of child.stdout) out += chunk;
+      return JSON.parse(out);
+    }));
+    const [won, ...more] = answers.filter((a) => a.ok);
+    assert.deepEqual([more.length, won.seq], [0, round]);
+    assert.ok(answers.every((a) => a.ok || a.code === 'stale-checkpoint'), JSON.stringify(answers));
+    last = { seq: won.seq, head: won.head };
+    assert.equal(f.run('heads').team.head, won.head, 'the winner is what is kept');
+  }
+  // The newest entry must follow the one before it.
+  rmSync(join(f.dirs.held, 'team', readdirSync(join(f.dirs.held, 'team')).sort()[1]));
+  assert.equal(f.run('heads').code, 'authority-damaged');
+});
+
 test('a damaged, open or missing directory, a bad request and a silent program are refused', (t) => {
   const f = setup(t);
   f.open().write({ n: 1 });

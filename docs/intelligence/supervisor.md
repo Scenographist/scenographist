@@ -24,7 +24,7 @@
 - **An admission ledger without a checkpoint.** The supervisor is only given a function that reads it. Give its `FileStore` a checkpoint too ([admission.md](admission.md)).
 - **Restoring everything at once, if the checkpoints are plain files.** Give the supervisor a [checkpoint authority](checkpoint-authority.md), which keeps them under another account. Without one, keep the checkpoint directory out of the backup set that holds the stores. A store and its checkpoint restored together are then read as current, and a generation store deleted with its checkpoint looks new.
 - **Another process of the same account** can change the stores. That needs a separate operating system account, which the operator sets up.
-- **A supervisor killed while writing** leaves its lock directory. Remove it by hand once no supervisor is running. The next open settles on whichever side of the write the file holds.
+- **A supervisor killed while writing** leaves its lock directory. Remove it by hand once no supervisor is running. Until then reads that need the unfinished write are refused too. The next open settles on whichever side of the write the file holds.
 - **Text in a merged file can still mislead a model.** The session treats it as data, and a forbidden action ends the session, but a wrong answer needs a reviewer to catch it.
 
 ## Checks and removal

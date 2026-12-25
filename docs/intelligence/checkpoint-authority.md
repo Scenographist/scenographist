@@ -17,6 +17,7 @@ Every mark is a new numbered file that includes the digest of the one before. A 
 | --- | --- |
 | A store | `store-restored` |
 | A store and everything else the supervisor can write | `store-restored` |
+| The same, from more than 1,000 marks ago (about 500 changes) | `seen-too-old` |
 | The authority's directory, or an empty one in its place | `authority-restored` |
 | The authority's directory, which then went on from there | `authority-restored` |
 | **The whole machine** | Nothing on it can tell. The owner's list can: see below |
@@ -69,6 +70,8 @@ sudo -u sceno-checkpoint /usr/bin/node /opt/sceno/checkpoint-authority.mjs check
 Exit code 0 means the machine is not older than the list. It says nothing about changes made after the list was printed. `seen-too-old` means more than 1,000 changes have passed and the list can't be checked.
 
 ## When it refuses
+
+After `seen-too-old`, restore the newest copy of the supervisor's files. The authority itself is fine.
 
 There is no reset command. After `authority-restored`, find out what was restored, then restore the newest copy. If there is none, start with new directories. Approvals already used and knowledge withdrawn since the older copy are otherwise forgotten.
 

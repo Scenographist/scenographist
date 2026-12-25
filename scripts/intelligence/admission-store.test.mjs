@@ -1,5 +1,6 @@
 // An admission ledger put back to before a revocation must not bring the approval back (#604, #615).
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -68,10 +69,12 @@ test('a write that was cut short opens on the side the file holds, and only that
   const after = readFileSync(f.path);
   const digest = (bytes) => recordDigest(JSON.parse(bytes));
   const cut = { ...JSON.parse(settled), current: digest(before), pending: digest(after) };
-  for (const [bytes, epoch] of [[before, 0], [after, 1]]) {
+  for (const [bytes, epoch, other] of [[before, 0, after], [after, 1, before]]) {
     writeFileSync(f.path, bytes);
     writeFileSync(f.mark, JSON.stringify(cut));
     assert.equal(f.ledger().read().epoch, epoch);
+    writeFileSync(f.path, other);
+    rejects(() => f.ledger().read(), 'store-restored'); // what was read once is settled
   }
   writeFileSync(f.path, before);
   writeFileSync(f.mark, JSON.stringify(cut));
@@ -79,6 +82,77 @@ test('a write that was cut short opens on the side the file holds, and only that
   assert.equal(f.ledger().read().epoch, 1);
   writeFileSync(f.path, before);
   rejects(() => f.ledger().read(), 'store-restored');
+});
+
+/** A checkpoint that kills its own process at one of its writes, before or after doing it. */
+const KILLED = `
+  const [modules, dir, at, input] = process.argv.slice(1);
+  const { AdmissionAuthority, FileStore } = await import(modules + 'admission.mjs');
+  const { FileCheckpoint, GenerationStore } = await import(modules + 'generation-sync.mjs');
+  const die = () => process.kill(process.pid, 'SIGKILL');
+  class Dying extends FileCheckpoint {
+    #n = 0;
+    write(value) { const n = this.#n++; if (at === 'before-' + n) die(); super.write(value); if (at === 'after-' + n) die(); }
+  }
+  const { publicKeys, revoke, seed, options } = JSON.parse(input);
+  if (revoke) {
+    const { createPrivateKey } = await import('node:crypto');
+    const authority = new AdmissionAuthority({ store: new FileStore(dir + '/ledger/admissions.json', { checkpoint: new Dying(dir + '/marks/admissions.json') }), publicKeys });
+    authority.revoke(revoke.id, revoke.digest, { ...revoke.by, privateKey: createPrivateKey({ key: Buffer.from(seed, 'hex'), format: 'der', type: 'pkcs8' }) });
+  } else new GenerationStore(dir + '/generations', { ...options, checkpoint: new Dying(dir + '/marks/generations.json') }).rollback(null);`;
+const killAt = (f, at, input) => {
+  const { signal, stderr } = spawnSync(process.execPath, ['--input-type=module', '-e', KILLED, new URL('.', import.meta.url).href, f.dir, at, JSON.stringify(input)], { encoding: 'utf8' });
+  assert.equal(signal, 'SIGKILL', stderr);
+};
+
+test('a revocation that is killed at any step can not be undone once it has been read', (t) => {
+  for (const [at, epoch] of [['before-0', 0], ['after-0', 0], ['before-1', 1], ['after-1', 1]]) {
+    const f = fixture(t);
+    const old = readFileSync(f.path);
+    killAt(f, at, { publicKeys, seed: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('hex'),
+      revoke: { id: f.approved.id, digest: recordDigest(f.approved), by: { by: reviewer, reason: 'rights-withdrawn', at: '2026-12-20T11:30:00Z', keyId: reviewer.principal } } });
+    rejects(() => f.ledger().write({ epoch: 9, records: {} }, JSON.parse(readFileSync(f.path)).version), 'store-busy');
+    if (['after-0', 'before-1'].includes(at)) rejects(() => f.ledger().read(), 'store-busy'); // nothing is read from an open write
+    rmSync(`${f.path}.lock`, { recursive: true });
+    assert.equal(f.ledger().read().epoch, epoch, at);
+    if (epoch) {
+      writeFileSync(f.path, old);
+      rejects(() => f.ledger().read(), 'store-restored');
+    } else {
+      f.withdraw();
+      assert.equal(f.ledger().read().epoch, 1);
+    }
+  }
+});
+
+test('the same holds for the generation that agents read', (t) => {
+  const f = fixture(t);
+  const file = join(f.dir, 'generations/generations.json');
+  const checkpoint = new FileCheckpoint(join(f.dir, 'marks/generations.json'));
+  const store = () => new GenerationStore(join(f.dir, 'generations'), { repository, maxApprovalAgeMs: 7_200_000, readAuthority: () => f.ledger().read(), clock: () => now, controls: () => ({ publicKeys, killSwitchEngaged: false }), checkpoint });
+  store().adoptCheckpoint(recordDigest(JSON.parse(readFileSync(file))));
+  const old = readFileSync(file);
+  assert.equal(store().read('retrieval', testedSha).evidence.length, 1);
+  killAt(f, 'before-1', { options: {} });
+  rejects(() => store().read('retrieval', testedSha), 'store-busy');
+  rmSync(join(f.dir, 'generations/generation.lock'), { recursive: true });
+  assert.equal(store().read('retrieval', testedSha), null);
+  writeFileSync(file, old);
+  rejects(() => store().read('retrieval', testedSha), 'store-restored');
+});
+
+test('a second writer is refused while one is at work, and a failed checkpoint leaves no lock', (t) => {
+  const f = fixture(t);
+  const real = new FileCheckpoint(f.mark);
+  let inside;
+  const during = { read: () => real.read(), write: (value) => { try { f.withdraw(); inside = 'written'; } catch (error) { inside = error.code; } real.write(value); } };
+  const { version, ...rest } = f.ledger().read();
+  f.ledger({ checkpoint: during }).write(rest, version);
+  assert.equal(inside, 'store-busy');
+  const failing = { read: () => real.read(), write: () => { throw new Error('disk full'); } };
+  assert.throws(() => f.ledger({ checkpoint: failing }).write(rest, version + 1), /disk full/);
+  f.withdraw();
+  assert.equal(f.ledger().read().epoch, 1);
 });
 
 test('an existing ledger gets a checkpoint only for the exact bytes the owner looked at', (t) => {
