@@ -9,6 +9,7 @@ import { analyzeExperience } from '../../../shared/lens/experience/analysis';
 import { powerAvScheduleCsv, relevantDevices } from '../../../shared/lens/experience/power-av';
 import { AV_COMPARISON_KEY, AV_KEY, avOf, resolveAvInput } from '../../../shared/lens/experience/av-scene';
 import { graphicsScheduleCsv, sourceText, standDrawingPdf, standObjects, visitorRouteCsv, type PackSource } from '../../../shared/lens/experience/packs';
+import { TIMING_WRITER, timingPaths, writeTimingFile, type TimingSource } from "../../../shared/export/timing-files";
 import { openingScheduleCsv } from '../../../shared/lens/arch/openings';
 import { fixtureIntent, materialIntent, textureTransfers } from "../../../shared/export/appearance-intent";
 import { materialManifest } from "../../../shared/materials";
@@ -565,6 +566,29 @@ registerFileContributor({
   async write(path, scene, _extra, ctx) {
     // The source comes from the package's frozen options and captured take (ctx.take).
     return writeExperiencePack(path, scene, await packSource({ ...ctx, scene }), ctx.options);
+  },
+});
+/**
+ * Cues and sound sources (#543). Only for a package stamped with the profile:
+ * an older one keeps its files and still says that it has neither.
+ */
+const timingSource = async (ctx: ExportContext): Promise<TimingSource> =>
+  ({ ...await packSource(ctx), sceneId: ctx.sceneId, takeId: typeof ctx.options?.takeId === "string" ? ctx.options.takeId : null });
+registerFileContributor({
+  id: TIMING_WRITER,
+  packs: ["previs", "stage", "engine", "bim"],
+  async load(ctx) {
+    if (ctx.options?.timingWriterProfile !== 1 || !ctx.scene) return null;
+    const source = await timingSource(ctx), sizes: Record<string, number> = {};
+    for (const path of timingPaths(ctx.scene)) sizes[path] = size(writeTimingFile(path, ctx.scene, source));
+    return { sizes };
+  },
+  plan(scene, extra) {
+    const sizes = (extra as { sizes?: Record<string, number> } | null | undefined)?.sizes;
+    return sizes ? timingPaths(scene).map((path) => ({ path, writer: TIMING_WRITER, estimatedBytes: sizes[path] ?? 2048, fidelity: "exact" as const })) : [];
+  },
+  async write(path, scene, _extra, ctx) {
+    return writeTimingFile(path, scene, await timingSource({ ...ctx, scene }));
   },
 });
 /**

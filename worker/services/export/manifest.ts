@@ -16,6 +16,7 @@ import { cutsOpenings, ifcBodies, inspectSiteOpenings, type IfcOptions } from ".
 import { ifcNotice } from "./ifc";
 import { mvrWarnings } from "../../../shared/export/mvr";
 import { timedOmissions } from "../../../shared/export/timed-omissions";
+import { TIMING_WRITER } from "../../../shared/export/timing-files";
 import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schema";
 import { packOptions } from "./options";
 import { cutsDoors, cutsWindows } from "./collision";
@@ -142,7 +143,7 @@ export function planPackage(
     warnings.push(
       `${boxed.length} generated ${boxed.length === 1 ? "object is" : "objects are"} written as nominal bounding boxes marked visual only; no generated mesh is written`,
     );
-  warnings.push(...timedOmissions(scene));
+  warnings.push(...timedOmissions(scene, files.some((f) => f.writer === TIMING_WRITER)));
   if (!drawnObjects(scene).length) warnings.push("The scene has no visible objects");
   return {
     kind,

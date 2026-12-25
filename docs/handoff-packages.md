@@ -433,3 +433,18 @@ Never regenerate the expected hashes from changed writers to make tests pass.
 `textureSize` remains an importer limit with an explicit source-texture warning;
 no resize or compression is claimed. Readiness and installer presentation remain
 with S08 #140. This validation requires no provider execution or paid calls.
+
+## Cues and sound sources (`timing/`)
+
+Every pack carries these when the scene has cues or sound sources.
+
+| File | Contents |
+| --- | --- |
+| `timing/timing.json` | The saved score and sound layout, unchanged, with each source's world position |
+| `timing/cue-sheet.csv` | One row for each cue: trigger, timecode, frame, seconds, ticks and 48 kHz sample |
+| `timing/sound-sources.csv` | One row for each source: position, gain, distance settings, and the recording's ID and SHA-256 |
+
+- Recordings are not copied. Send them separately and check each one against its SHA-256.
+- The sample is blank when a cue falls between two samples. Ticks are always exact.
+- The position is blank when a source follows an object that is not in the package.
+- Nothing here plays a cue in the receiving application.

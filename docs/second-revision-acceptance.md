@@ -24,16 +24,16 @@ python scripts/receiving/read_second_revision.py engine-B.zip previs-B.zip stage
 | --- | --- | --- | --- | --- |
 | New stop order (`experience/plan.json`) | yes | yes | yes | yes |
 | Moved speaker, read independently at x = 4 m | GLB JSON | OpenUSD | not carried; rig only | IfcOpenShell |
-| Cue at its new time | no | no | no | no |
-| Emitter and sound layout | no | no | no | no |
-| Export plan says the cue is left out | yes | yes | yes | yes |
-| Export plan says the sound is left out | yes | yes | yes | yes |
+| Cue at its new time (`timing/cue-sheet.csv`) | yes | yes | yes | yes |
+| Emitter at its new position (`timing/sound-sources.csv`) | yes | yes | yes | yes |
+| Recordings | no | no | no | no |
+| Export plan says the recordings are left out | yes | yes | yes | yes |
 
-So a receiver cannot rebuild the cue or the sound from any package. The export plan and the package's readiness view tell the sender so (`shared/export/timed-omissions.ts`). The downloaded files do not repeat it, so the sender must pass it on. The test fails when a package starts to carry either, or a plan stops saying so. The emitter uses a synthetic stem reference; no audio was played or measured. [Digests and readbacks](receiving/2026-12-23-full-second-revision.json).
+A receiver can set up the cue and the sound source again from `timing/`. They must do it by hand: the GLB, USD, MVR and IFC files do not play or hold either one. `timing/timing.json` holds the saved score and sound layout unchanged, and names what is not included. A package made before these files were added keeps its files and still says that it has neither (`shared/export/timed-omissions.ts`). So does an engine package requested through the API without a target. The emitter uses a synthetic stem reference; no audio was played or measured. [Digests and readbacks](receiving/2026-12-23-full-second-revision.json).
 
 ```sh
 npm run test:e2e -- tests/e2e/full-second-revision.spec.ts
-python scripts/receiving/read_second_revision.py engine-B.zip previs-B.zip stage-B.zip bim-B.zip --stops visit-arrival visit-dwell visit-gallery-first visit-gallery-return
+python scripts/receiving/read_second_revision.py engine-B.zip previs-B.zip stage-B.zip bim-B.zip --stops visit-arrival visit-dwell visit-gallery-first visit-gallery-return --cue-seconds 2
 ```
 
 To measure the frame itself in all four packages, for A and then B:
