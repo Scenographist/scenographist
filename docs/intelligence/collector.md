@@ -192,7 +192,7 @@ rename would leave an empty claim, and the attempt would read as
 
 - **One live run so far.** On 25 December 2026 a reviewer ran the command on pull
   request run `51557606608`, with no token set in the shell. One artifact was
-  `verified` with the digest from the job log, eight were `unbound`, one was
+  `verified` with the digest from that run's own job log (so consistent, not trusted), eight were `unbound`, one was
   `refused`, and every stored file matched its digest. An expired token, a rate
   limit, a fork and a run with several attempts are tested with synthetic
   answers only.

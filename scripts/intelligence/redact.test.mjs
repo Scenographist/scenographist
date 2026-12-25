@@ -130,6 +130,20 @@ test('a credential in text is redacted to its end, and what follows it stays', (
     [`password=${a},user=bob`, `password=${M},user=bob`],
     [`{"env":"PASSWORD=${a}","x":1}`, `{"env":"PASSWORD=${M}","x":1}`],
     [`sh -c 'TOKEN=${a}' && ls`, `sh -c 'TOKEN=${M}' && ls`],
+    [`password="${a} ${b}`, `password="${M}`],
+    [`password="${a} ${b}\nnext "line"`, `password="${M}\nnext "line"`],
+    [`password=${a},"q":1`, `password=${M},"q":1`],
+    [`password=${a},\\"q\\":1`, `password=${M},\\"q\\":1`],
+    [`password=${a},user:bob`, `password=${M},user:bob`],
+    [`token=${a}&a%20b=1`, `token=${M}&a%20b=1`],
+    [`password=${a},`, `password=${M},`],
+    [`(password=${a}"`, `(password=${M}"`],
+    [`\\"password=${a}\\", x`, `\\"password=${M}\\", x`],
+    [`{\\'token\\': \\'${a} ${b}\\', x: 1}`, `{\\'token\\': \\'${M}\\', x: 1}`],
+    [`password='a\\'${b}' next`, `password='${M}' next`],
+    // Shorter than 4 characters.
+    ['password=abc', 'password=abc'],
+    ['password="abc" x', 'password="abc" x'],
     [`{"token":"","name":"kept value"}`, `{"token":"","name":"kept value"}`],
   ]) {
     const { text: out } = redactString(text);
