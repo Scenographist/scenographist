@@ -17,7 +17,7 @@
  * never a key, prompt, title or user id.
  */
 import type { Env } from "../../env";
-import { HELD_AFTER_SECONDS } from "../workspace-credits";
+import { HELD, HELD_AFTER_SECONDS } from "../workspace-credits";
 
 export interface ConsistencyOptions {
   /** Newest succeeded rows per source whose objects are checked. */
@@ -144,7 +144,7 @@ export async function recoveryReport(env: Env, options: ConsistencyOptions = {})
 
   const held = await env.DB.prepare(
     `SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM workspace_credit_reservations
-      WHERE settlement_event_id IS NULL AND (created_at IS NULL OR created_at <= ?)`,
+      WHERE ${HELD}`,
   )
     .bind(Math.floor(nowMs / 1000) - HELD_AFTER_SECONDS)
     .first<{ n: number; oldest: number | null }>();

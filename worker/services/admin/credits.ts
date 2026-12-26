@@ -10,13 +10,13 @@
 import type { Env } from "../../env";
 import { ApiError, notFound } from "../../lib/errors";
 import { now, secureId } from "../../lib/ids";
-import { HELD_AFTER_SECONDS } from "../workspace-credits";
+import { HELD, HELD_AFTER_SECONDS } from "../workspace-credits";
 import { conditionalAuditStatement, writeAudit } from "./audit";
 import { ACTOR_AUTHORIZED, actorAuthorized, actorRevoked, type Actor } from "./grants";
 
 /**
  * What the provider's records show, and what each means for the two amounts.
- * Images are sold at one fixed price, so the full price is the only charge.
+ * Images and Studio jobs have one fixed price each, so the full price is the only charge.
  */
 export const HELD_OUTCOMES = {
   /** The provider never ran it. */
@@ -28,8 +28,8 @@ export const HELD_OUTCOMES = {
 } as const;
 export type HeldOutcome = keyof typeof HELD_OUTCOMES;
 
-const FIXED_PRICE = "generation.image";
-const HELD = "settlement_event_id IS NULL AND (created_at IS NULL OR created_at <= ?)";
+/** generation.image, and generation.{kind}.{provider} for Studio jobs. */
+const FIXED_PRICE = "generation.";
 const heldBefore = () => Math.floor(Date.now() / 1000) - HELD_AFTER_SECONDS;
 
 /** Oldest first, all accounts. User ids only, as everywhere in the admin API. */
@@ -66,9 +66,9 @@ export async function settleHeldCredits(
     env.DB.prepare(
       `UPDATE workspace_credit_reservations
           SET settlement_event_id = ?, settled_microcredits = cap_microcredits * ?, incurred_microcredits = cap_microcredits * ?
-        WHERE user_id = ? AND job_id = ? AND quote_id = ? AND user_id <> ? AND ${HELD} AND ${ACTOR_AUTHORIZED}
+        WHERE user_id = ? AND job_id = ? AND substr(quote_id, 1, length(?)) = ? AND user_id <> ? AND ${HELD} AND ${ACTOR_AUTHORIZED}
         RETURNING settled_microcredits AS settled, cap_microcredits AS reserved`,
-    ).bind(`review:${secureId()}`, Number(charged), Number(incurred), input.userId, input.jobId, FIXED_PRICE, actor.userId,
+    ).bind(`review:${secureId()}`, Number(charged), Number(incurred), input.userId, input.jobId, FIXED_PRICE, FIXED_PRICE, actor.userId,
       heldBefore(), actor.userId, actor.googleSub),
     conditionalAuditStatement(env.DB, { ...entry, target, outcome: "success" }, "changes() > 0", [], at),
   ]);
@@ -85,6 +85,6 @@ export async function settleHeldCredits(
   if (!found) throw notFound("No such reservation");
   if (input.userId === actor.userId) throw new ApiError(409, "Another admin must settle your own credits");
   if (found.settlement_event_id !== null) throw new ApiError(409, "This reservation is already settled");
-  if (found.quote_id !== FIXED_PRICE) throw new ApiError(409, "This reservation has no fixed price, so it cannot be settled here");
+  if (!found.quote_id.startsWith(FIXED_PRICE)) throw new ApiError(409, "This reservation has no fixed price, so it cannot be settled here");
   throw new ApiError(409, "This request may still be running. Try again later");
 }

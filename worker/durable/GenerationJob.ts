@@ -29,6 +29,7 @@ import { executionRefused, HOSTED_OFF_RUNNING } from "../services/executionPolic
 import { priceFor } from "../services/pricing";
 import { copyProviderAsset } from "../lib/providerAsset";
 import { assertJobSource } from "../services/jobSource";
+import { settleJobCredits } from "../services/job-credits";
 import {
   abandonExportPackage,
   recoverExportPackage,
@@ -746,7 +747,10 @@ export class GenerationJob implements DurableObject {
       console.error(`Job ${job.jobId} store failed`);
       await this.fail(job, "Could not store the generated files", { settledHere });
       await this.discardUnadmitted();
+      return;
     }
+    // Only once the result is in the scene: until then the job can still fail.
+    await settleJobCredits(this.env, job.userId, job.jobId);
   }
 
   private async fail(
@@ -770,6 +774,7 @@ export class GenerationJob implements DurableObject {
     await adapter
       ?.failed?.(this.env, job, message)
       .catch((e) => console.error(`Job ${job.jobId} failure hook failed:`, e));
+    await settleJobCredits(this.env, job.userId, job.jobId);
   }
 
   /** Tell open editors of the job's scene; never fails the job. */

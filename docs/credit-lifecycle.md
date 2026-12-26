@@ -1,0 +1,69 @@
+# What happens to a request's credits (#360, #547, #361)
+
+**Everything paid is off.** Images have no approved price or spend limit
+(`priceTable`, `spendCeiling`). Objects and worlds are refused by `studioJobs`
+in `worker/services/pricing.ts`. No account has funded credits. This describes
+what the code does once the owner approves those, and what they must still decide.
+
+## States
+
+A reservation is one row in `workspace_credit_reservations`. It is **open** until
+it is **settled**, and it is settled once.
+
+| Step | Image | Studio job (object, world, split) |
+| --- | --- | --- |
+| Reserve | Under the confirmed operation id, before anything is saved | Under the job's id, before its row is written |
+| Refused: no price, no limit, no funds, over the limit | Nothing saved, sent or charged | The same. A run of several objects is refused as a whole when the balance cannot cover it |
+| Row not written, or another request already made the same retry | – | Settled at zero |
+| Submit | Once per operation id | Only with an open reservation; one delivery wins |
+| Provider refuses, or the job never leaves the queue | – | Settled at zero |
+| Usable result stored | Full price | Full price, after the result is in the scene |
+| Provider's final answer is a failure, or the files cannot be stored | Zero, counts towards the limit | The same |
+| Cancelled before it is sent, or the provider refused it | – | Settled at zero |
+| Cancelled after the provider accepted it | – | **Held** |
+| No final answer: lost response, interruption, timeout, or a key, price, clearance or policy that changed | **Held** | **Held** |
+
+## Held credits
+
+- They stay reserved, count towards the spend limit, and are never returned or
+  charged because time passed. There is no expiry on purpose: a pending
+  reservation older than 15 minutes is *shown* (Settings, the admin recovery
+  report, the Held credits screen), not released.
+- A Studio job that is still queued or running is not held, however long it takes.
+- An admin settles one from the provider's own records, never their own account's
+  ([super-admin.md](super-admin.md#credits-left-reserved)).
+- A held job cannot be retried or regenerated, also after an admin settled it.
+  A person can still start separate new work on the object.
+- A split or a layout records its cancel as a failure, without saying whether it had been
+  sent, so its credits are held too.
+- A job whose row was deleted while its credits were open stays held, because
+  nothing is left that proves what happened.
+
+## If a step is interrupted
+
+`reconcileWorkspaceJob` settles only when the job's stored row proves the ending,
+in the same statement that writes the settlement. A repeat, a second settler, an
+older message or another account's job of the same id changes nothing. If the
+settlement itself fails, the job's result stands and the hourly sweep
+(`sweepJobCredits`) repeats it 15 minutes after the job ended. The sweep leaves
+every unresolved job alone.
+
+## Before Studio jobs can be offered
+
+Built and tested here: reservation, settlement, limits, holding and recovery. Not built:
+
+- **Confirming a price.** An image request names the price and an id for the
+  action. A Studio request does neither, so pressing twice starts two jobs and
+  reserves twice.
+- **Resuming a held job** once an admin has settled it.
+
+Owner decisions:
+
+1. Prices for objects, worlds and splits, and the spend limit per account and in total.
+2. Whether a provider's failure is free to the person, as built here and for images.
+3. Whether one or two people settle held credits ([settlement-approval.md](settlement-approval.md)). Worlds cost up to 124 credits, so the reason given there for one person, one small fixed price, no longer holds once worlds are sold.
+4. Whether hosted providers are allowed at all (D1 in #439).
+
+**Going back.** Set `studioJobs.approved` to `false`: new jobs stop, and jobs already
+accepted still finish and settle. A release without this code settles nothing, so
+settle or list open reservations before returning to one.

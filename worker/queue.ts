@@ -18,6 +18,7 @@ import { quoteJob } from "./services/jobs";
 import { SubmissionBusy, SubmissionUnknown } from "./lib/providerHttp";
 import { PROVIDER_OUTCOME_UNKNOWN } from "./lib/job-reconciliation";
 import { assertJobSource } from "./services/jobSource";
+import { assertReserved, settleJobCredits } from "./services/job-credits";
 import { ApiError } from "./lib/errors";
 import { handleExportMessage, type ExportMessage } from "./services/export/handler";
 import { recordExportRepair } from "./services/export/dispatch";
@@ -166,6 +167,8 @@ export async function handleGenerationBatch(
         // attempt, so it never counts toward MAX_START_ATTEMPTS.
         await env.GENERATION_QUEUE.send(message.body, { delaySeconds: CAP_DELAY_SECONDS });
       }
+      // Settles only a job that ended here; a started one ends in its Durable Object.
+      if (outcome === "skipped") await settleJobCredits(env, message.body.userId, message.body.jobId);
       message.ack();
     } catch (error) {
       console.error(`Failed to start job ${message.body.jobId}:`, error);
@@ -181,6 +184,7 @@ export async function handleGenerationBatch(
         )
           .bind(reason, new Date().toISOString(), new Date().toISOString(), message.body.jobId)
           .run();
+        await settleJobCredits(env, message.body.userId, message.body.jobId);
         message.ack();
       } else {
         // A busy provider (429/5xx) gets a longer back-off than other errors.
@@ -310,6 +314,8 @@ export async function startJob(
       409,
       "The recorded quote changed; request a new estimate",
     );
+  const quality = "quality" in job ? (job.quality ?? null) : null;
+  await assertReserved(env, job.userId, job.jobId, { kind, provider, quality });
   await assertJobSource(env, { ...job, kind });
   const key = env[adapter.secret] as string;
 

@@ -1020,7 +1020,8 @@ describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => 
     for (const table of KEPT)
       expect(back[table], table).toEqual(rows[table]);
     expect((await send(`/api/review/${a.linkToken}`)).status).toBe(200);
-  });
+    // Every owner route, one after another, twice over: 2 to 6 seconds on a CI machine.
+  }, 15_000);
 });
 
 describe("the owner, with the same requests", () => {
