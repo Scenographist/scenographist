@@ -555,6 +555,16 @@ test('CI24-8: log text is never stored, in a text file or inside JSON', () => {
   assert.equal(storable('r.jsonl', Buffer.from('{"a":1}\n{"a":2}\n')).text, '{"a":1}\n{"a":2}\n');
 });
 
+test('CI24-8: a token inside JSON that was written into a JSON string is not stored', () => {
+  // The inner line break is the two characters "\n", so the text is one line and is not refused as a log.
+  const inner = JSON.stringify({ log: `first\n${GH_TOKEN}` });
+  for (const [path, body] of [['r.json', { stderr: inner }], ['r.jsonl', { stderr: inner }], ['url.json', { url: `https://h.test/?next=a%20${GH_TOKEN}` }]]) {
+    const { text } = storable(path, Buffer.from(JSON.stringify(body)));
+    assert.ok(text.includes('[REDACTED:github-token]'), path);
+    assert.ok(!text.includes(GH_TOKEN.slice(0, 16)), path);
+  }
+});
+
 test('CI24-8: members that cannot be redacted safely are not stored', async () => {
   assert.equal(storable('a.png', Buffer.from([0x89, 0x50])), null);
   assert.deepEqual(storable('bad.jsonl', Buffer.from('{"a":1}\n\n')), { refused: 'blank-line' });
