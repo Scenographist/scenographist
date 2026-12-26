@@ -1,6 +1,7 @@
 import type { Env } from "../env";
 import { ApiError } from "../lib/errors";
-import { COVERAGE_GAP_DAYS, COVERAGE_OBJECT, type WithdrawalTarget } from "../durable/WithdrawalLog";
+import { COVERAGE_GAP_DAYS, COVERAGE_OBJECT } from "../durable/WithdrawalLog";
+import type { WithdrawalTarget } from "../../shared/withdrawal-history";
 
 /** The withdrawal record (#548). Nothing is recorded unless WITHDRAWAL_RECORD is "on". */
 export type WithdrawalEnv = Pick<Env, "DB" | "WITHDRAWAL_LOG" | "WITHDRAWAL_RECORD">;
