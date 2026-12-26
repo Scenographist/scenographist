@@ -339,7 +339,8 @@ export default function ProjectDetail() {
 
   useEffect(() => {
     if (pendingMessage && selectedChatId && !createChatMutation.isPending) {
-      sendMessageMutation.mutate({ content: pendingMessage });
+      // The first message of a new conversation carries its attachments too.
+      sendMessageMutation.mutate({ content: pendingMessage, attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined });
       setPendingMessage(null);
     }
   }, [pendingMessage, selectedChatId, createChatMutation.isPending]);

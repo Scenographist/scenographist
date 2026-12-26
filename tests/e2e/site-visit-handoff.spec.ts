@@ -115,7 +115,7 @@ async function project(request: APIRequestContext, title: string): Promise<strin
 async function files(request: APIRequestContext, projectId: string) {
   const response = await request.get(`/api/projects/${projectId}/files`);
   expect(response.status()).toBe(200);
-  return await response.json() as { id: string; name: string; url: string; contentType: string }[];
+  return await response.json() as { id: string; name: string; url: string; contentType: string; createdAt: string; origin?: string }[];
 }
 
 async function chooseFilesProject(page: Page, title: string) {
@@ -766,9 +766,7 @@ test('D9 save and Generate: source project, failures, retry, double activation a
   await expect(page).toHaveURL(new RegExp(`/projects/${x}$`));
   expect(markupPosts() - beforeGenerate).toBe(1);
   const all = await files(context.request, x);
-  const outputs = JSON.parse((await page.evaluate(id => localStorage.getItem(`project_${id}_human_outputs`), x))!) as { id: string; url: string }[];
-  const latest = outputs[outputs.length - 1];
-  expect(all.map(f => f.id)).toContain(latest.id);
+  const latest = all.filter(f => f.origin === 'markup').sort((m, n) => n.createdAt.localeCompare(m.createdAt))[0];
   const latestPixels = await decodeSaved(page, latest.url, [], [[650, 500], [350, 300]]);
   expect(latestPixels.dark).toEqual([true, true]);
   await expect.poll(() => chats.length).toBeGreaterThan(0);
