@@ -133,6 +133,8 @@ WITHDRAWAL_RECORD = "off"
 # WORLDLABS_API_KEY, SAM3D_API_KEY, SAM3D_ENDPOINT, and the optional
 # SUPER_ADMIN_BOOTSTRAP_SHA256 of docs/super-admin.md) are set with
 # `wrangler secret put NAME` and never live in this file.
+# SESSION_SECRET_PREVIOUS is a secret too, set only while rotating SESSION_SECRET
+# (docs/deployment.md, "Rotating SESSION_SECRET").
 # PUBLIC_ORIGIN (the app's https origin, for signed GPU host file URLs, #31)
 # is public and may be set here per environment once a host is deployed.
 

@@ -801,6 +801,22 @@ describe("reviewer sockets", () => {
     } finally { clock.mockRestore(); reviewer.ws.close(1000); }
   });
 
+  it("keeps an unlocked link open across a SESSION_SECRET rotation only while the previous secret is set", async () => {
+    const protectedLink = await link({ access: "view", password: "door" });
+    const old = await signGrant("the-secret-before-rotation", protectedLink.link.id);
+    const forged = await signGrant("a-secret-never-configured", protectedLink.link.id);
+    const open = async (grant: string) => (await request(`/api/review/${protectedLink.token}`, { headers: { "X-Review-Grant": grant } })).status;
+    const rotating = env as unknown as { SESSION_SECRET_PREVIOUS?: string };
+    expect(await open(old.grant)).toBe(401);
+    rotating.SESSION_SECRET_PREVIOUS = "the-secret-before-rotation";
+    try {
+      expect(await open(old.grant)).toBe(200);
+      expect(await open(forged.grant)).toBe(401);
+      expect(await open((await signGrant(env.SESSION_SECRET, protectedLink.link.id)).grant)).toBe(200);
+    } finally { delete rotating.SESSION_SECRET_PREVIOUS; }
+    expect(await open(old.grant)).toBe(401);
+  });
+
   it("refuses outgoing presence to an expired grant while a newer reviewer stays connected", async () => {
     const protectedLink = await link({ access: "view", password: "door" });
     const oldGrant = await signGrant(env.SESSION_SECRET, protectedLink.link.id, Date.now() - 12 * 3600_000 + 60_000);

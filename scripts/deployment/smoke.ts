@@ -34,6 +34,7 @@ export const SMOKE_MESSAGES = {
   SMOKE_EXPECTED_PAIR: "Pass the local frontend release and the exact prepared API release declaration.",
   SMOKE_RELEASE_PAIR: "The frontend/API pair could not be verified against its contracts or build identity.",
   SMOKE_HEALTH: "The health endpoint did not answer ok.",
+  SMOKE_SCHEMA: "The database is missing a migration this Worker needs. Apply the migrations before using this release.",
   SMOKE_ENVIRONMENT: "The health endpoint reports a different environment than expected.",
   SMOKE_ANONYMOUS_API: "The anonymous API request was not denied with 401.",
   SMOKE_SHELL:
@@ -182,9 +183,12 @@ export async function smoke(
   const data = JSON.parse(utf8(await readBounded(health, 64 * 1024))) as {
     status?: string;
     environment?: string;
+    schema?: string;
   };
   if (data.status !== "ok") throw new SmokeError("SMOKE_HEALTH");
   if (data.environment !== expectedEnvironment) throw new SmokeError("SMOKE_ENVIRONMENT");
+  // Absent or unknown is not a failure: an earlier Worker does not report it.
+  if (data.schema === "behind") throw new SmokeError("SMOKE_SCHEMA");
   result.health = true;
 
   const projects = await get("/api/projects");
