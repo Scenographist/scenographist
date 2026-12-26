@@ -145,12 +145,17 @@ describe("a job that ends", () => {
     key = env.TRIPO_API_KEY;
     env.TRIPO_API_KEY = "recorded-only";
     start.mockReset().mockResolvedValue({ taskId: "remote", stage: "model", quality: null });
-    restore = registerAdapter({ kind: "prompt", provider: "tripo", secret: "TRIPO_API_KEY", start, poll });
+    restore = registerAdapter({ kind: "object", provider: "tripo", secret: "TRIPO_API_KEY", start, poll });
     vi.spyOn(env.GENERATION_QUEUE, "send").mockImplementation(async (body) => { messages.push(body as GenerationMessage); return undefined as never; });
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
   afterEach(() => { restore(); env.TRIPO_API_KEY = key; });
-  const insert = () => insertJob(env, { userId: f.owner.id, sceneId: f.scene.id, request: { kind: "prompt", provider: "tripo", userId: f.owner.id, sceneId: f.scene.id, prompt: "Synthetic" } });
+  // A job on a scene names its scene and object in the message too, as dressObject writes it.
+  const insert = () => {
+    const place = { sceneId: f.scene.id, objectId: "a" };
+    const request = { kind: "object" as const, provider: "tripo" as const, userId: f.owner.id, ...place, prompt: "Synthetic", quality: "draft" as const };
+    return insertJob(env, { userId: f.owner.id, ...place, request });
+  };
   const alarm = (id: string) => runDurableObjectAlarm(env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(id)));
   const status = (id: string) => env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ?").bind(id).first("status");
 

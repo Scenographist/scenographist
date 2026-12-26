@@ -46,7 +46,7 @@
     {
       "number": 57,
       "name": "0057_review_owner_comments.sql",
-      "pr": 0,
+      "pr": 1482,
       "summary": "Marks review comments the owner wrote, and adds the owner's own comments on a take.",
       "workerFirst": "The owner's review and take list fail. Review links keep working.",
       "workerRollback": "Safe. The owner's comments on takes are kept but not shown."
@@ -54,7 +54,7 @@
     {
       "number": 58,
       "name": "0058_notifications.sql",
-      "pr": 0,
+      "pr": 1482,
       "summary": "Adds notifications: one row per notice for a scene's owner.",
       "workerFirst": "Notices are not stored and their list fails. Reviews and jobs keep working.",
       "workerRollback": "Safe. The older Worker does not read the table."
