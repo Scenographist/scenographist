@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { queryClient } from "@/lib/queryClient";
 import { markCheckoutPending, rememberPlanIntent, stripeRedirect } from "@/lib/plan-checkout";
+import { CONFIRMING_CHECK_MS } from "@/hooks/use-checkout-confirming";
 import { REFRESH_AFTER_MS } from "./plan-checkout-runner";
 import App from "@/App";
 
@@ -31,6 +32,8 @@ let posts: Array<[string, unknown]> = [];
 // Set to true to answer /api/stripe/products as the Worker does without Stripe keys.
 let billingOff = false;
 let userFetches = 0;
+/** GET /api/billing/status; null answers as an older or broken server would. */
+let status: () => object | null = () => null;
 function serve(me: object | null | (() => object | null)) {
   posts = [];
   userFetches = 0;
@@ -50,6 +53,10 @@ function serve(me: object | null | (() => object | null)) {
       }
       if (url.startsWith("/api/stripe/products")) {
         return billingOff ? Response.json({ error: "Billing is not configured" }, { status: 503 }) : Response.json(products);
+      }
+      if (url === "/api/billing/status") {
+        const body = status();
+        return body ? Response.json(body) : Response.json({ error: "Unavailable" }, { status: 503 });
       }
       return Response.json([]);
     }),
@@ -73,6 +80,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   billingOff = false;
+  status = () => null;
   cleanup();
   queryClient.clear();
   sessionStorage.clear();
@@ -175,6 +183,44 @@ it("shows Confirming payment instead of a second checkout while Stripe confirms"
   await waitFor(() => expect(screen.getByTestId("button-plan-production").textContent).toBe("Confirming payment…"));
   expect((screen.getByTestId("button-plan-production") as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByTestId("button-plan-studio") as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("shows a payment made on another device, then its plan, without a reload", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let tier = "concept", pendingCheckout = "confirming";
+  status = () => ({ tier, status: tier === "concept" ? null : "active", pendingCheckout });
+  window.history.replaceState(null, "", "/settings");
+  serve(() => user(tier, "cus_1", tier === "concept" ? null : "active"));
+  render(<App />);
+  // This browser has no note of its own.
+  expect(localStorage.getItem("scenographist.checkout-pending")).toBeNull();
+  await waitFor(() => expect(screen.getByTestId("button-plan-production").textContent).toBe("Confirming payment…"));
+  expect((screen.getByTestId("button-plan-studio") as HTMLButtonElement).disabled).toBe(true);
+  tier = "studio";
+  pendingCheckout = "none";
+  await vi.advanceTimersByTimeAsync(CONFIRMING_CHECK_MS);
+  await waitFor(() => expect(within(screen.getByTestId("plan-card-studio")).getByText("Current")).toBeTruthy());
+  expect(screen.getByTestId("button-plan-production").textContent).toBe("Change in billing");
+  vi.useRealTimers();
+});
+
+it.each(["none", "open"])("offers the plans again when the server says %s, whatever this browser noted", async (pendingCheckout) => {
+  markCheckoutPending();
+  status = () => ({ tier: "concept", status: null, pendingCheckout });
+  window.history.replaceState(null, "", "/settings");
+  serve(user("concept"));
+  render(<App />);
+  await waitFor(() => expect(screen.getByTestId("button-plan-production").textContent).toBe("Upgrade"));
+});
+
+it("does not start a remembered plan's checkout while a payment from another device is being confirmed", async () => {
+  rememberPlanIntent("studio");
+  status = () => ({ tier: "concept", status: null, pendingCheckout: "confirming" });
+  window.history.replaceState(null, "", "/dashboard");
+  serve(user("concept"));
+  render(<App />);
+  expect(await screen.findByText(/still being confirmed/)).toBeTruthy();
+  expect(posts).toEqual([]);
 });
 
 it("reports a cancelled checkout without marking anything pending", async () => {
