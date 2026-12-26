@@ -9,7 +9,7 @@ that file; this page explains it and says what it does not prove.
 | Class | Who is answered |
 | --- | --- |
 | `public` | Anyone: sign-in, health, public prices, OAuth discovery |
-| `own-credential` | No session; the handler checks a signature, OAuth code or fleet node key itself |
+| `own-credential` | No session; the handler checks a signature, OAuth code, fleet node key or the readiness check's shared secret itself |
 | `link-token` | The holder of a live review link |
 | `bearer` | The holder of an API token, on `/api/mcp` only |
 | `signed-url` | The holder of a signed file URL, on `/api/host-files/` only |

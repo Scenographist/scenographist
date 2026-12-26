@@ -27,6 +27,7 @@
  * message; it never carries a setting's name or value. The admin view adds the
  * names (never the values) of what a capability needs.
  */
+import { unusableCheckoutSettings, usableWebhookSecret } from "./stripe";
 import type { Env } from "../env";
 import { adaptersForKind, adapterProblem, type ProviderAdapter } from "./adapters";
 import { providerEntry, isProviderId, type ProviderId } from "./providers";
@@ -205,7 +206,7 @@ function specs(): Spec[] {
 
 function present(env: Env, name: string): boolean {
   const value = (env as unknown as Record<string, unknown>)[name];
-  return typeof value === "string" ? value.length > 0 : value != null;
+  return typeof value === "string" ? value.trim().length > 0 : value != null;
 }
 
 /** Providers whose last FAILING_RUN finished runs inside the window all failed, with the first of them. */
@@ -232,7 +233,9 @@ export function evaluateCapabilities(
 ): CapabilityInventory<CapabilityDetail> {
   const failing = failingProviders(runs, at.getTime());
   const capabilities = specs().map((s): CapabilityDetail => {
-    const missing = s.requires.filter((n) => !present(env, n));
+    const missing = s.id === "billing.checkout" ? unusableCheckoutSettings(env)
+      : s.id === "billing.webhook" ? s.requires.filter(() => !usableWebhookSecret(env.STRIPE_WEBHOOK_SECRET))
+      : s.requires.filter((n) => !present(env, n));
     let state: CapabilityState, reason: CapabilityReason, since: string | null = null;
     let decision: ReturnType<typeof assistanceModelDecision>;
     const refused = !!s.provider && isProviderId(s.provider) && executionRefused(env, s.provider);

@@ -151,6 +151,28 @@ Primary sources read 2026-12-08 (no longer inaccessible):
 | Product quote | Existing13Draft/124Final Scenographist credits remain unchanged. These are product prices, not exact provider charges. Owner pricing policy is separate |
 | Status | Existing owner confirmation2026-12-04 preserved; no paid jobs run during this audit. Marble/World API ends2027-01-08; CDN assets remain only through2027-02-28. Atlas is a separate product/account/key/API, requiring an owner migration decision |
 
+### Retirement inventory (#1111)
+
+Before the asset links end on 2027-02-28, list which worlds have their files in
+our own storage and which still point at the provider. The inventory is
+read-only and offline: it reads two database exports and prints counts and
+lists, with each world's owner. It fetches nothing and changes nothing.
+
+```
+node --import tsx scripts/deployment/world-asset-inventory.ts --sql
+node --import tsx scripts/deployment/world-asset-inventory.ts --scenes scenes.json --jobs jobs.json [--json]
+```
+
+Only a link counts as "at the provider". A reference that is neither a link
+nor a key in the owner's own folder is counted apart as "not recognised", to
+check by hand, and is not in the number that needs a copy. Ids and field names
+that are not plain are printed in quotes with control characters written out.
+
+`--sql` prints the two SELECTs to export. The exports hold user ids and scene
+contents; keep them out of the repository. The inventory does not check that a
+stored key still has its file (the recovery report does), and it copies nothing:
+the copy needs the owner's approval on #1111.
+
 ### World API reference (primary docs rechecked2026-12-08)
 
 - Base URL `https://api.worldlabs.ai`. Auth header `WLT-Api-Key: <key>`.

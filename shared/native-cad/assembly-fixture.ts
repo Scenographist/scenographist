@@ -9,6 +9,16 @@ export const assemblyFixture:NativeStepInput={version:1,units:'m',frame:'right-h
     {id:'rotated-group',name:'Rotated group',parentId:'rig',definitionId:null,position:[10,0,5],rotation:[0,90,0]},
     {id:'panel-b',name:'Panel',parentId:'rotated-group',definitionId:'panel-def',position:[.25,.75,1.5],rotation:[20,30,40]}]};
 
+/** A left-hand hook: no turn makes it its own mirror image, so a file with the wrong hand shows here and nowhere else.
+ * Seen from above the arm runs along +x and the foot points to +z; the pocket is open at the top. */
+export const handedStepFixture:NativeStepInput={version:1,units:'m',frame:'right-handed-Y-up',id:'handed-hook',revision:4,name:'Left-hand hook',
+  definitions:[{id:'hook-def',name:'Left-hand hook',recipe:{version:2,units:'m',id:'hook',revision:4,tolerance:1e-7,
+    workplane:{origin:[0,0,0],u:[0,0,1],v:[1,0,0]},
+    profile:{id:'outline',outer:[[0,0],[.4,0],[.4,1.6],[1,1.6],[1,2],[0,2],[0,0]],holes:[]},
+    extrusion:{id:'depth',distance:.1},pockets:[{id:'pocket',loop:[[.1,.2],[.3,.2],[.3,.4],[.1,.4],[.1,.2]],depth:.03}]}}],
+  nodes:[{id:'hook-root',name:'Hook root',parentId:null,definitionId:null,position:[0,0,0],rotation:[0,0,0]},
+    {id:'hook-instance',name:'Left-hand hook',parentId:'hook-root',definitionId:'hook-def',position:[0,0,0],rotation:[0,0,0]}]};
+
 /** Known non-box planar boundary and an analytic circle in an oblique frame. */
 export const supplementalStepFixtures:NativeStepInput[]=[{
   version:1,units:'m',frame:'right-handed-Y-up',id:'planar-features',revision:2,name:'Notched panel',

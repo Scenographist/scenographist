@@ -14,3 +14,7 @@
 /assets/basis.worker-*
   ! Content-Security-Policy
   Content-Security-Policy: default-src 'none'; script-src 'self' 'unsafe-eval'
+
+# A review link opens a client's scene: search engines must not list it or follow its links.
+/review/*
+  X-Robots-Tag: noindex, nofollow
