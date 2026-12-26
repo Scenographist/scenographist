@@ -15,9 +15,11 @@ export function SceneHistoryControls({history,shortcuts=true,icons=false}:{histo
   <Button size="sm" variant="ghost" className={size} disabled={!history.canRedo} onClick={redo} aria-label="Redo scene edit">{icons?<Redo2 className="h-4 w-4" aria-hidden/>:'Redo'}</Button>
  </span>;
 }
+/** New scene and its sketch board cover the scene: a key pressed there must not change what nobody sees. */
+const covered=()=>!!document.querySelector('[data-new-scene][data-state="open"]');
 function HistoryShortcuts({canUndo,canRedo,undo,redo}:{canUndo:boolean;canRedo:boolean;undo:()=>void;redo:()=>void}){
- const undoEnabled=useCallback(()=>canUndo && !typingIn(document.activeElement),[canUndo]);
- const redoEnabled=useCallback(()=>canRedo && !typingIn(document.activeElement),[canRedo]);
+ const undoEnabled=useCallback(()=>canUndo && !typingIn(document.activeElement) && !covered(),[canUndo]);
+ const redoEnabled=useCallback(()=>canRedo && !typingIn(document.activeElement) && !covered(),[canRedo]);
  useShortcut({id:'studio-undo-edit',key:'mod+z',label:'Studio: undo scene object edit',run:undo,enabled:undoEnabled,reserved:true});
  useShortcut({id:'studio-redo-edit',key:'mod+shift+z',label:'Studio: redo scene object edit',run:redo,enabled:redoEnabled,reserved:true});
  return null;

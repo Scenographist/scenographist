@@ -80,9 +80,9 @@ export class MockControlPlane implements ControlPlane {
     this.nodes.set(nodeId, { environment: code.environment, pool: code.pool, credential, revoked: false, capabilities: request.capabilities });
     return { nodeId, environment: code.environment, pool: code.pool, credential, credentialExpiresAt: new Date(this.now() + 86_400_000).toISOString() };
   }
-  async rotate(identity: NodeIdentity): Promise<NodeIdentity> {
+  async rotate(identity: NodeIdentity, next: string): Promise<NodeIdentity> {
     const node = this.auth(identity, 'rotate');
-    node.credential = `cred-${randomUUID()}`;
+    node.credential = next;
     return { ...identity, credential: node.credential, credentialExpiresAt: new Date(this.now() + 86_400_000).toISOString() };
   }
   async claim(identity: NodeIdentity, capabilities: Capabilities): Promise<Assignment | null> {

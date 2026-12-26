@@ -1,10 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { compareExternalReturn, prepareExternalReturn } from "../../shared/export/external-return";
-import { sha256Hex } from "../../shared/export/take-publication";
-import { applyOps } from "../../shared/scene";
+import { publicationManifestSchema, sealPublication, sha256Hex } from "../../shared/export/take-publication";
+import { assertMountsCarried, isSeated } from "../../shared/lens/stage/mounting";
+import { applyOps, type Scene, type SceneObject } from "../../shared/scene";
+import { obj } from "./lens-helpers";
 import { externalReturnFixture } from "../../tests/fixtures/publication/external-return";
+import saved from "../../tests/fixtures/publication/external-return-case.json";
 
 describe("offline external return", () => {
+  it("matches the saved case the client tests read", async () => {
+    const { publication, current, returned } = await externalReturnFixture();
+    // The GLB's own bytes differ slightly between JavaScript runtimes, so its hash and the digest over it do too.
+    const manifest = publicationManifestSchema.parse({ ...publication.manifest, files: saved.publication.manifest.files });
+    expect(saved.publication.manifest.files.map(f => f.path)).toEqual(publication.manifest.files.map(f => f.path));
+    const sealed = await sealPublication(manifest);
+    expect(saved).toEqual(JSON.parse(JSON.stringify({ publication: sealed, current, returned: { ...returned, sentDigest: sealed.digest } })));
+  });
+
   it("keeps sibling overrides, prepares a reversible batch and converges on a repeat", async () => {
     const { current, publication, files, returned } = await externalReturnFixture();
     const compare = (scene = current) => compareExternalReturn(publication.manifest, publication.digest, scene, returned);
@@ -61,5 +73,123 @@ describe("offline external return", () => {
     const missing = await compareExternalReturn(manifest, digest, current,
       { ...returned, objects: [{ ...plinth, properties: { materialId: "removed-id" } }] });
     expect(missing.findings).toContainEqual(expect.objectContaining({ reason: "unresolved_material_or_inheritance" }));
+  });
+
+  const row = (id: string | null, properties = {}) => ({ action: "observe", sourceId: id, occurrenceId: id, properties });
+  const float32 = (v: { x: number; y: number; z: number }) => ({ x: Math.fround(v.x), y: Math.fround(v.y), z: Math.fround(v.z) });
+
+  it("does not read 32-bit float noise as an edit, or as a conflict with a local move", async () => {
+    const { current, original, publication, returned } = await externalReturnFixture();
+    const chair = original.objects[0];
+    expect(float32(chair.position)).not.toEqual(chair.position);
+    const delivery = { ...returned, objects: [row("obj_chair", { position_m: float32(chair.position), rotation_deg: float32(chair.rotation) })] };
+    const states = async (scene: typeof current) =>
+      (await compareExternalReturn(publication.manifest, publication.digest, scene, delivery)).findings.filter(f => f.field).map(f => f.state);
+    expect(await states(original)).toEqual(["unchanged", "unchanged"]);
+    // `current` moved the chair, so its position is this side's change and not a conflict.
+    expect(await states(current)).toEqual(["keep_local", "unchanged"]);
+  });
+
+  it("reads the same turn spelled with other angles as no change, and a real turn as an edit", async () => {
+    const { original, publication, returned } = await externalReturnFixture();
+    const at = async (sent: number[], back: number[], now = sent) => {
+      const v = ([x, y, z]: number[]) => ({ x, y, z });
+      const scene = { ...original, objects: [{ ...original.objects[0], rotation: v(sent) }] };
+      const manifest = { ...publication.manifest, objects: publication.manifest.objects.filter(o => o.id === "obj_chair").map(o => ({ ...o, rotation_deg: v(sent) })) };
+      const sealed = await sealPublication(manifest);
+      const live = { ...scene, objects: [{ ...scene.objects[0], rotation: v(now) }] };
+      const view = await compareExternalReturn(sealed.manifest, sealed.digest, live, { ...returned, sentDigest: sealed.digest, objects: [row("obj_chair", { rotation_deg: v(back) })] });
+      return view.findings.filter(f => f.field).map(f => f.state)[0];
+    };
+    // The first four pairs came back from Blender 5.3.1.
+    for (const [sent, back] of [[[0, 270, 0], [0, -90, 0]], [[0, 360, 0], [0, 0, 0]], [[10, 90, 30], [-20, 90, 0]], [[-170, 100, 45], [10, 80, -135]], [[0, 180, 0], [180, 0, 180]]]) {
+      expect(await at(sent, back), `${sent} as ${back}`).toBe("unchanged");
+      // Someone here turned it since: that stays this side's change, not a conflict.
+      expect(await at(sent, back, [0, 12, 0])).toBe("keep_local");
+    }
+    for (const [sent, back] of [[[0, 270, 0], [0, 90, 0]], [[10, 90, 30], [20, 90, 0]], [[0, 0, 0], [0, 0.001, 0]], [[0, 0, 0], [0, 180, 0]]]) expect(await at(sent, back), `${sent} to ${back}`).toBe("ready");
+  });
+
+  it("keeps a real 0.01 mm move, and writes only the axis that moved", async () => {
+    const { original, publication, returned } = await externalReturnFixture();
+    const chair = original.objects[0];
+    const x = Math.fround(chair.position.x + 0.00001);
+    const delivery = { ...returned, objects: [row("obj_chair", { position_m: { ...float32(chair.position), x } })] };
+    const view = await compareExternalReturn(publication.manifest, publication.digest, original, delivery);
+    expect(view.changes.map(c => c.field)).toEqual(["position_m"]);
+    expect(applyOps(original, [view.changes[0].forward]).objects[0].position).toEqual({ ...chair.position, x });
+    expect(applyOps(applyOps(original, [view.changes[0].forward]), [view.changes[0].reverse])).toEqual(original);
+  });
+
+  it("takes the fixtures on a returned bar along in the same batch, and back again", async () => {
+    const { current: base, publication, returned } = await externalReturnFixture();
+    const hung = (id: string, offset: number, over: Partial<SceneObject> = {}) => obj(id, { kind: "fixture", group: "lights", name: id,
+      params: { type: "profile", mode: "1ch", channel: 1, universe: 1, address: 1, colour: "#ffffff", purpose: "Front", positionId: "lx1", offset, focus: { x: 1, y: 0, z: 2 }, beamAngle: 26 },
+      position: { x: -6 + offset, y: 5.75, z: -2.5 }, size: { width: 0.3, depth: 0.3, height: 0.4 }, ...over });
+    const bar = obj("lx1", { kind: "lighting_position", group: "lights", name: "LX 1", params: { type: "bar", label: "LX1", length: 12, height: 6 },
+      position: { x: 0, y: 6, z: -2.5 }, size: { width: 12, depth: 0.1, height: 0.1 } });
+    const scene = (...fixtures: SceneObject[]): Scene => ({ ...base, objects: [...base.objects, bar, ...fixtures] });
+    const [entry] = publication.manifest.objects;
+    const sent = await sealPublication(publicationManifestSchema.parse({ ...publication.manifest, objects: [...publication.manifest.objects,
+      ...scene(hung("spot", 1), hung("wash", 3)).objects.slice(base.objects.length).map((o, i) => ({ ...entry, id: o.id, name: o.name, kind: o.kind, position_m: o.position,
+        rotation_deg: o.rotation, size_m: o.size, materialId: null, layoutNode: publication.manifest.objects.length + i }))] }));
+    const observe = (id: string, properties: object) => ({ action: "observe" as const, sourceId: id, occurrenceId: id, properties });
+    const prepare = async (current: Scene, objects: ReturnType<typeof observe>[]) => {
+      const file = { ...returned, sentDigest: sent.digest, objects };
+      const view = await compareExternalReturn(sent.manifest, sent.digest, current, file);
+      return prepareExternalReturn(sent.manifest, sent.digest, current, file, { revision: view.revision, returnDigest: view.returnDigest,
+        changes: view.changes.map(({ id, field }) => ({ id, field })) });
+    };
+    const lowered = observe("lx1", { position_m: { x: 1, y: 4, z: -2.5 }, rotation_deg: { x: 0, y: 90, z: 0 } });
+    const current = scene(hung("spot", 1), hung("wash", 3));
+    const at = (s: Scene, id: string) => s.objects.find(o => o.id === id)!;
+
+    const batch = await prepare(current, [lowered]);
+    const after = applyOps(current, batch.ops);
+    expect(new Set(batch.follow.map(op => "id" in op && op.id))).toEqual(new Set(["lx1", "spot", "wash"]));
+    // The bar's left end is now at z = -2.5 + 6, and the fixtures keep 1 m and 3 m from it.
+    for (const [id, z] of [["spot", 2.5], ["wash", 0.5]] as const) {
+      expect(at(after, id).position.x).toBeCloseTo(1, 9);
+      expect(at(after, id).position.y).toBeCloseTo(3.75, 9);
+      expect(at(after, id).position.z).toBeCloseTo(z, 9);
+      expect(isSeated(at(after, "lx1"), at(after, id))).toBe(true);
+    }
+    expect(at(after, "lx1").params).toMatchObject({ height: 4, length: 12 });
+    // The server accepts both directions, and the way back is exact.
+    expect(() => assertMountsCarried(current, after, batch.ops)).not.toThrow();
+    const back = applyOps(after, batch.compensation);
+    expect(back).toEqual(current);
+    expect(() => assertMountsCarried(after, back, batch.compensation)).not.toThrow();
+
+    // A fixture the return moved itself goes where the return says.
+    const own = await prepare(current, [observe("lx1", { position_m: { x: 0, y: 4, z: -2.5 } }), observe("spot", { position_m: { x: -4, y: 3.7, z: -2.5 } })]);
+    expect(at(applyOps(current, own.ops), "spot").position).toEqual({ x: -4, y: 3.7, z: -2.5 });
+    expect(own.follow.some(op => op.type === "move" && op.id === "spot")).toBe(false);
+
+    await expect(prepare(scene(hung("spot", 1), hung("wash", 3, { locked: true })), [lowered])).rejects.toThrow("wash hangs on it and is locked");
+    expect((await prepare(current, [observe("lx1", { name: "LX 1 renamed" })])).follow).toEqual([]);
+  });
+
+  it("lets a person match a lost row to a sent object, and nothing else", async () => {
+    const { current, publication, returned } = await externalReturnFixture();
+    const { manifest, digest } = publication;
+    const delivery = { ...returned, objects: [row(null, { name: "Found again" }), row("obj_chair", {})] };
+    const compare = (mappings: { row: number; id: string }[]) => compareExternalReturn(manifest, digest, current, delivery, mappings);
+    expect((await compare([])).findings[0]).toMatchObject({ row: 0, reason: "missing_identity" });
+    const mappings = [{ row: 0, id: "obj_plinth" }];
+    const view = await compare(mappings);
+    expect(view.changes.map(c => [c.id, c.field])).toEqual([["obj_plinth", "name"]]);
+    const approval = { revision: current.revision, returnDigest: view.returnDigest, changes: [{ id: "obj_plinth", field: "name" }] };
+    // The approval must carry the match; without it the change is not available.
+    await expect(prepareExternalReturn(manifest, digest, current, delivery, approval)).rejects.toThrow("unavailable");
+    const batch = await prepareExternalReturn(manifest, digest, current, delivery, { ...approval, mappings });
+    const applied = applyOps(current, batch.ops);
+    expect(applied.objects[1].name).toBe("Found again");
+    expect(applyOps(applied, batch.compensation)).toEqual(current);
+    // A row that kept its identity is never moved, and two rows cannot claim one object.
+    await expect(compare([{ row: 1, id: "obj_plinth" }])).rejects.toThrow("lost identity");
+    await expect(compare([{ row: 0, id: "nowhere" }])).rejects.toThrow("lost identity");
+    await expect(compare([...mappings, ...mappings])).rejects.toThrow("mapped once");
+    expect((await compare([{ row: 0, id: "obj_chair" }])).changes).toEqual([]);
   });
 });

@@ -73,19 +73,19 @@ def rig_readback(root):
         assert len(group.Group) == 1
         nested = group.Group[0]
         translation = tuple(nested.Placement.Base)
-        assert all(abs(a - b) < 1e-6 for a, b in zip(translation, (250, 1500, 750)))
+        assert all(abs(a - b) < 1e-6 for a, b in zip(translation, (250, -1500, 750)))
         # Compare transformed basis columns to the independently constructed
-        # Rz Ry Rx, conjugated by the scene-to-STEP Y/Z permutation.
+        # Rz Ry Rx, conjugated by the turn from scene to STEP, (x, y, z) -> (x, -z, y).
         x, y, z = map(math.radians, (20, 30, 40))
         cx, sx, cy, sy, cz, sz = math.cos(x), math.sin(x), math.cos(y), math.sin(y), math.cos(z), math.sin(z)
         authored = [[cz*cy, cz*sy*sx-sz*cx, cz*sy*cx+sz*sx],
                     [sz*cy, sz*sy*sx+cz*cx, sz*sy*cx-cz*sx],
                     [-sy, cy*sx, cy*cx]]
         matrix = nested.Placement.Rotation.toMatrix()
-        axis_map = [0, 2, 1]
+        axis_map = [(0, 1), (2, -1), (1, 1)]  # file axis -> (scene axis, sign)
         for row in range(3):
             for col in range(3):
-                assert abs(getattr(matrix, f"A{row + 1}{col + 1}") - authored[axis_map[row]][axis_map[col]]) < 1e-10
+                assert abs(getattr(matrix, f"A{row + 1}{col + 1}") - axis_map[row][1] * axis_map[col][1] * authored[axis_map[row][0]][axis_map[col][0]]) < 1e-10
         shape = Part.getShape(assembly, "", needSubElement=False, refine=False)
         solids = sorted(shape.Solids, key=lambda solid: solid.CenterOfMass.x)
         assert len(solids) == 3 and all(solid.isValid() for solid in solids)

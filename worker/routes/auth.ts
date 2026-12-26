@@ -1,4 +1,5 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { hashPassword, verifyPassword } from "../lib/password";
@@ -9,11 +10,13 @@ import { rateLimit } from "../middleware/rateLimit";
 import { badRequest, unauthorized, capabilityRefused, ApiError } from "../lib/errors";
 import { secureId, now } from "../lib/ids";
 import { recordAuthEvent } from "../middleware/telemetry";
+import { linkGoogle } from "../services/google-link";
 import { bootstrapSuperAdmin, isSuperAdminSession } from "../services/admin/grants";
 import { deleteCookie, getCookie } from "hono/cookie";
 import { OAUTH_RESUME_COOKIE } from "../services/oauth";
-import { recoveryOrigin, resetPassword, sendPasswordChangedNotice, sendRecoveryLink } from "../services/password-recovery";
+import { recoveryOrigin, resetPassword, sendGoogleLinkedNotice, sendPasswordChangedNotice, sendRecoveryLink } from "../services/password-recovery";
 import { isAppPage } from "../../shared/sign-in-return";
+import type { SignInError } from "../../shared/sign-in-errors";
 
 const auth = new Hono<AppEnv>();
 
@@ -200,6 +203,22 @@ auth.post("/api/logout", async (c) => {
   return c.json({ message: "Logged out successfully" });
 });
 
+/** Google and X sign-in are page visits: whatever goes wrong, the person lands on the form, not on JSON (#1120). */
+const backToLogin = (c: Context<AppEnv>, error: SignInError) => c.redirect(`/login?error=${error}`);
+
+/** An unexpected error is logged as usual by the app's error handler; only the answer changes. */
+const failsToLogin = (provider: "google" | "twitter") => createMiddleware<AppEnv>(async (c, next) => {
+  await next();
+  if (!c.error) return;
+  recordAuthEvent(c, `signin.failure.${provider}`);
+  c.res = backToLogin(c, `${provider}_failed`);
+  c.res.headers.delete("Content-Type");
+});
+for (const provider of ["google", "twitter"] as const) {
+  auth.use(`/api/auth/${provider}`, failsToLogin(provider));
+  auth.use(`/api/auth/${provider}/callback`, failsToLogin(provider));
+}
+
 /* ---------------------------------------------------------------------------
  * Google OAuth 2.0
  * ------------------------------------------------------------------------ */
@@ -211,7 +230,7 @@ function googleRedirectUri(c: { req: { url: string } }): string {
 auth.get("/api/auth/google", async (c) => {
   const clientId = c.env.GOOGLE_CLIENT_ID;
   if (!clientId || !c.env.GOOGLE_CLIENT_SECRET) {
-    throw capabilityRefused("Google sign-in is not configured", "sign-in.google", "setting_missing");
+    return backToLogin(c, "google_unavailable");
   }
 
   // Random state, echoed back by Google and compared on return: without it an
@@ -249,16 +268,18 @@ auth.get("/api/auth/google/callback", async (c) => {
   const clientId = c.env.GOOGLE_CLIENT_ID;
   const clientSecret = c.env.GOOGLE_CLIENT_SECRET;
   if (!clientId || !clientSecret) {
-    throw capabilityRefused("Google sign-in is not configured", "sign-in.google", "setting_missing");
+    return backToLogin(c, "google_unavailable");
   }
 
   const code = c.req.query("code");
   const { ok } = takeOAuthState(c, c.req.query("state"));
 
-  const failed = () => {
+  const failed = (why: SignInError = "google_failed") => {
     recordAuthEvent(c, "signin.failure.google");
-    return c.redirect("/login?error=google_failed");
+    return backToLogin(c, why);
   };
+
+  if (ok && c.req.query("error") === "access_denied") return failed("google_cancelled");
 
   if (!code || !ok) return failed();
 
@@ -309,13 +330,9 @@ auth.get("/api/auth/google/callback", async (c) => {
       // address: that would hand it (and any grant bound to its identity) to
       // whoever now holds the address at Google. The condition is part of the
       // UPDATE so a concurrent link cannot slip between check and write.
-      const linked = await c.env.DB.prepare(
-        `UPDATE users SET google_id = ?, profile_image_url = COALESCE(?, profile_image_url), updated_at = ?
-          WHERE id = ? AND google_id IS NULL`,
-      )
-        .bind(profile.sub, profile.picture ?? null, now(), user.id)
-        .run();
-      if (!linked.meta.changes) return failed();
+      const linked = await linkGoogle(c.env.DB, user.id, profile.sub, profile.picture ?? null);
+      if (!linked) return failed();
+      if (user.password_hash && c.env.AUTH_EMAIL) c.executionCtx.waitUntil(sendGoogleLinkedNotice(c.env, email));
     }
   }
 
@@ -378,7 +395,7 @@ function xRedirectUri(c: { req: { url: string } }): string {
 auth.get("/api/auth/twitter", async (c) => {
   const clientId = c.env.X_CLIENT_ID;
   if (!clientId || !c.env.X_CLIENT_SECRET) {
-    throw capabilityRefused("X sign-in is not configured", "sign-in.x", "setting_missing");
+    return backToLogin(c, "twitter_unavailable");
   }
 
   const state = randomToken();
@@ -401,15 +418,17 @@ auth.get("/api/auth/twitter/callback", async (c) => {
   const clientId = c.env.X_CLIENT_ID;
   const clientSecret = c.env.X_CLIENT_SECRET;
   if (!clientId || !clientSecret) {
-    throw capabilityRefused("X sign-in is not configured", "sign-in.x", "setting_missing");
+    return backToLogin(c, "twitter_unavailable");
   }
 
   const code = c.req.query("code");
   const { ok, verifier } = takeOAuthState(c, c.req.query("state"));
-  const failed = () => {
+  const failed = (why: SignInError = "twitter_failed") => {
     recordAuthEvent(c, "signin.failure.twitter");
-    return c.redirect("/login?error=twitter_failed");
+    return backToLogin(c, why);
   };
+
+  if (ok && c.req.query("error") === "access_denied") return failed("twitter_cancelled");
 
   if (!code || !ok || !verifier) return failed();
 

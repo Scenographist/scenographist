@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../index";
 import type { Env } from "../env";
 import { projectFileSink } from "../services/drive-import";
+import { revokeProjectFile } from "../services/file-scan";
 import { TEST_ORIGIN, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 
 const PDF = new TextEncoder().encode("%PDF-1.4 synthetic"), TYPE = "application/pdf", ID = "synthetic-scanner-1";
@@ -131,10 +132,9 @@ it("does not reuse one project's or one type's answer for another", async () => 
   expect((await call(`/api/projects/${third}/files`, "POST", PDF, on, "application/octet-stream")).status).toBe(201);
 });
 
-it("covers the Drive import, and closes the routes that have no quarantine", async () => {
+it("covers the Drive import, and closes the scan upload, which is too large to hold in memory", async () => {
   scan.mockImplementation(answer({ ...clean, clean: false }));
   await expect(projectFileSink(on, user.id).put({ ownerId: user.id, projectId, bytes: PDF, contentType: TYPE, name: "a.pdf" } as never)).rejects.toMatchObject({ status: 422 });
-  expect((await call("/api/assets", "POST", PDF)).status).toBe(503);
   expect((await call("/api/worlds/scans/upload?filename=a.ply", "PUT", PDF)).status).toBe(503);
   expect(await readable()).toBe(0);
 });
@@ -144,4 +144,55 @@ it.each([undefined, "", "off"])("changes nothing when the setting is %j", async 
   expect((await upload(off)).status).toBe(201);
   expect((await call("/api/assets", "POST", PDF, off)).status).toBe(201);
   expect(scan).not.toHaveBeenCalled();
+});
+
+describe("an upload that belongs to no project", () => {
+  const send = (as = on) => call("/api/assets", "POST", PDF, as);
+
+  it("is stored only after a clean answer for those bytes", async () => {
+    scan.mockImplementation(async (req) => {
+      expect(new Uint8Array(await req.arrayBuffer())).toEqual(PDF);
+      expect((await env.BUCKET.list()).objects).toEqual([]);
+      return Response.json(clean);
+    });
+    expect((await send()).status).toBe(201);
+    expect(await readable()).toBe(1);
+  });
+
+  it.each([
+    ["it is not clean", { ...clean, clean: false }, 422],
+    ["it is another type than declared", { ...clean, detectedMediaType: "text/html" }, 422],
+    ["another scanner answers", { ...clean, verifier: "other" }, 503],
+    ["the scanner fails", "down", 503],
+  ])("is kept nowhere when %s", async (_name, body, status) => {
+    scan.mockImplementation(answer(body, body === "down" ? 500 : 200));
+    expect((await send()).status).toBe(status);
+    expect((await env.BUCKET.list()).objects).toEqual([]);
+  });
+
+  it("is refused when no scanner is bound", async () => {
+    expect((await send(scanning({ FILE_SCANNER: undefined }))).status).toBe(503);
+    expect((await env.BUCKET.list()).objects).toEqual([]);
+  });
+});
+
+it("stops serving, reusing and re-adding a project file whose check is withdrawn", async () => {
+  const saved = (await (await upload()).json()) as { id: string; url: string };
+  const other = ((await (await requestAs(user, "/api/projects", json("POST", { title: "B", category: "stage-design", chatType: "concept" }))).json()) as { id: string }).id;
+  const twin = (await (await call(`/api/projects/${other}/files`, "POST", PDF)).json()) as { url: string };
+  const sink = projectFileSink(on, user.id), ref = { ownerId: user.id, projectId, fileId: saved.id };
+  expect(await sink.has(ref as never)).toBe(true);
+
+  const stranger = await registerUser("stranger@example.com");
+  expect(await revokeProjectFile(env, stranger.id, projectId, saved.id)).toBe(0);
+  expect(await revokeProjectFile(env, user.id, projectId, saved.id)).toBe(1);
+
+  expect((await call(saved.url, "GET")).status).toBe(404);
+  expect(await sink.has(ref as never)).toBe(false);
+  // Also with scanning off, and without asking the scanner again.
+  for (const as of [on, scanning({ FILE_SCANNING: "off" })]) expect((await upload(as)).status).toBe(422);
+  expect(scan).toHaveBeenCalledTimes(2);
+  // The same bytes in another project keep their own answer, and the owner can still delete the file.
+  expect((await call(twin.url, "GET")).status).toBe(200);
+  expect((await call(saved.url, "DELETE")).status).toBe(204);
 });

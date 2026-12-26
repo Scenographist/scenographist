@@ -25,7 +25,7 @@ import { ownedProject } from "../routes/projects";
  */
 import { CONNECT_CONTRACT, canExchange, type Connection, type ExchangeErrorCode, type ExchangeReceipt, type SourceVersion } from "../../shared/connect-contract";
 import type { Env } from "../env";
-import { projectFilePrefix, putProjectFile } from "./projectFiles";
+import { putProjectFile, usableProjectFile } from "./projectFiles";
 
 /** The only Drive scope the import will ever request (per-file access to picked files). */
 export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
@@ -239,6 +239,8 @@ export async function importSelectedFile(
 
   const file = await input.client.getFile(fileId, input.signal).catch(() => null);
   if (!file || file.id !== fileId) return refuse("source_unavailable", 502);
+  // Without either, two contents would share one version id and a later change would look unchanged.
+  if (!file.headRevisionId && !file.version) return refuse("source_unavailable", 502);
   const source = sourceFor(file);
   const receipt = (over: Partial<ExchangeReceipt>): ExchangeReceipt => ({
     contract: CONNECT_CONTRACT,
@@ -308,6 +310,19 @@ export async function importSelectedFile(
   }
   if (bytes.byteLength > MAX_IMPORT_BYTES)
     return { ok: true, reference: null, name: null, receipt: receipt({ status: "refused", error: "too_large" }) };
+
+  // An export or a download without a checksum reads the current file. Check
+  // the same selected ID again before associating those bytes with a version.
+  if (!checksum) {
+    const beforeVerification = await checkAccess();
+    if (beforeVerification) return refusals(beforeVerification);
+    const current = await input.client.getFile(fileId, input.signal).catch(() => null);
+    if (
+      !current || current.id !== fileId || current.mimeType !== file.mimeType ||
+      current.version !== file.version || driveVersionId(current) !== source.versionId
+    ) return refusals(await checkAccess() ?? refuse("source_unavailable", 502));
+  }
+
   // Checked again after the download: an overlapping refresh of the same
   // version may have been applied meanwhile (`previous` is read live). Then
   // this one is unchanged and writes nothing, whichever started first.
@@ -355,7 +370,7 @@ export function projectFileSink(env: Env, userId: string): ProjectFileSink {
     async has(input) {
       if (input.ownerId !== userId) throw new Error("Project file sink used for another user");
       await ownedProject(env.DB, input.projectId, userId);
-      return (await env.BUCKET.head(`${projectFilePrefix(userId, input.projectId)}${input.fileId}`)) !== null;
+      return (await usableProjectFile(env, userId, input.projectId, input.fileId)) !== null;
     },
   };
 }

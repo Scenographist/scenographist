@@ -170,6 +170,12 @@ Then check the audit trail (`GET /api/admin/audit`) shows exactly one
   count. The check is part of the UPDATE, so two admins revoking each other at
   once cannot leave none, and a database trigger enforces the same rule for
   any writer.
+- Revoking also ends the rest of that person's access, in the same database
+  transaction: every session on every device, every connector and API token
+  with its refresh tokens, and any app connection still being authorized.
+  Their account, projects and review links stay, and they can sign in again as
+  an ordinary user. A refused revocation ends nothing. Revoking yourself signs
+  you out too.
 - The actor's own authority is checked again **inside** each grant and revoke
   statement: the actor must still hold a usable grant bound to the Google
   subject their session was authenticated as. An actor revoked after
@@ -196,9 +202,26 @@ everywhere and disconnects their apps, from their next request. It is one
 transaction with its `admin.end-access` audit row, so neither happens alone.
 
 - **It is not a ban.** The account and its projects stay, and the person can
-  sign in again. Blocking sign-in is not built.
+  sign in again. Blocking sign-in is not built; see
+  [Ended, suspended, deleted](#ended-suspended-deleted).
 - **It does not remove admin access.** Revoke the grant as well.
-- A scene that is already open keeps its live connection until it closes.
+- **An open scene** is closed before it can take another edit or be told about
+  another change. An idle one stays open, but nothing is sent through it. This
+  holds for every way a session ends: here, revoking a grant, a password reset,
+  signing out and expiry.
+- **A request already running** when access ends can still finish. A new API
+  token or connection cannot be created that way.
+
+### Ended, suspended, deleted
+
+| | What it means | State |
+| --- | --- | --- |
+| Access ended | Every session, connector and API token stops. The account, projects and review links stay, and the person can sign in again. | Built: end access, revoke a grant (both also remove connections being set up), password reset |
+| Account suspended | The person cannot sign in until someone lifts it. Data stays. | **Not built.** Needs an owner decision: who may suspend, for what, and how it is appealed |
+| Account deleted | The account and its data are removed for good. | **Not built.** Needs a decision on how long records and backups are kept |
+
+Do not tell someone their account is suspended or deleted when only their
+access was ended.
 
 ### Private shapes in free text
 

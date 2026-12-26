@@ -12,7 +12,7 @@
 import type { Env } from "../env";
 import { ApiError, serviceUnavailable } from "../lib/errors";
 import { MAX_PROJECT_FILE_BYTES } from "../../shared/files";
-import type { FileVerifier } from "./project-media-policy";
+import { projectMediaDigest, verifyProjectMedia, type FileVerifier } from "./project-media-policy";
 import { deleteStagedProjectMedia, stagedMediaKey } from "./project-quarantine";
 import { MAX_ATTEMPTS, stageProjectMediaVersion, verifyProjectMediaVersion, type ProjectMediaPolicy } from "./project-media-versions";
 
@@ -23,6 +23,8 @@ const MAX_ANSWER_BYTES = 4096;
 export const scanningRequired = (env: Pick<Env, "FILE_SCANNING">) => !!env.FILE_SCANNING && env.FILE_SCANNING !== "off";
 
 const notChecked = () => serviceUnavailable("This file could not be checked for safety, so it was not added. Please try again later.");
+
+const rejected = () => new ApiError(422, "This file did not pass the safety check, so it was not added.", { reason: "file_rejected" });
 
 /** Upload routes that have no quarantine yet stay closed while scanning is on. */
 export function refuseUnscannedUpload(env: Pick<Env, "FILE_SCANNING">): void {
@@ -61,6 +63,27 @@ function scannerFrom(env: ScanEnv): FileVerifier | undefined {
   };
 }
 
+/**
+ * For an upload that belongs to no project yet (POST /api/assets): scan it in
+ * memory and return only after a clean answer. Nothing is kept on any other
+ * answer, so there is no copy to sweep and no count of tries.
+ */
+export async function requireCleanUpload(env: ScanEnv, body: ArrayBuffer | Uint8Array, contentType: string): Promise<void> {
+  if (!scanningRequired(env)) return;
+  const requiredVerifier = env.FILE_SCANNER_ID;
+  const scanner = scannerFrom(env);
+  if (!requiredVerifier || !scanner) throw notChecked();
+  const bytes = body instanceof Uint8Array ? body : new Uint8Array(body);
+  const digest = await projectMediaDigest(bytes);
+  const { verdict, detectedMediaType } = await verifyProjectMedia({
+    version: { tenantId: "", projectId: "", sourceId: "upload", revision: digest, digest },
+    bytes, maxBytes: MAX_PROJECT_FILE_BYTES, requiredVerifier, timeoutMs: TIMEOUT_MS, scanner,
+  });
+  if (verdict === "clean" && detectedMediaType === contentType) return;
+  if (verdict === "clean" || verdict === "rejected") throw rejected();
+  throw notChecked();
+}
+
 type ScannedFile = { userId: string; projectId: string; digest: string; contentType: string };
 /** Sources whose clean bytes are kept in the project, so the private copy has no further use. */
 export const PROJECT_FILE_SOURCE = "project-file:";
@@ -68,6 +91,27 @@ export const PROJECT_FILE_SOURCE = "project-file:";
 // another scanner, or about another type, is never reused.
 const fileScope = (file: ScannedFile, verifier: string) =>
   ({ tenantId: file.userId, projectId: file.projectId, sourceId: `${PROJECT_FILE_SOURCE}${verifier}:${file.contentType}`, revision: file.digest });
+
+/**
+ * Whether a check of this project file was withdrawn after it passed. The
+ * project keeps its copy, so every reader asks here before using it.
+ */
+export async function projectFileRevoked(env: Pick<Env, "DB">, userId: string, projectId: string, digest: string): Promise<boolean> {
+  return !!(await env.DB.prepare(`
+    SELECT 1 FROM project_media_versions
+    WHERE project_id = ? AND tenant_id = ? AND revision = ? AND state = 'revoked' AND substr(source_id, 1, ?) = ?
+    LIMIT 1
+  `).bind(projectId, userId, digest, PROJECT_FILE_SOURCE.length, PROJECT_FILE_SOURCE).first());
+}
+
+/** Withdraw every passed or pending check of one project file. Internal: no route calls it yet. */
+export async function revokeProjectFile(env: Pick<Env, "DB">, userId: string, projectId: string, digest: string): Promise<number> {
+  const { meta } = await env.DB.prepare(`
+    UPDATE project_media_versions SET state = 'revoked', lease_until = NULL, updated_at = ?
+    WHERE project_id = ? AND tenant_id = ? AND revision = ? AND state <> 'revoked' AND substr(source_id, 1, ?) = ?
+  `).bind(Date.now(), projectId, userId, digest, PROJECT_FILE_SOURCE.length, PROJECT_FILE_SOURCE).run();
+  return meta.changes;
+}
 
 /** Where an earlier try at this same upload is held, so it is not counted twice against the storage limit. */
 export const heldCopyKey = async (env: ScanEnv, file: ScannedFile) =>
@@ -101,7 +145,7 @@ export async function requireCleanProjectFile(
       await deleteStagedProjectMedia(env, staged.version).catch(() => console.error("A quarantined copy was not removed"));
     };
   if (state === "rejected" || state === "revoked")
-    throw new ApiError(422, "This file did not pass the safety check, so it was not added.", { reason: "file_rejected" });
+    throw rejected();
   if (state === "unavailable" && attempts >= MAX_ATTEMPTS)
     throw new ApiError(503, "This file could not be checked for safety after several tries, so it was not added. Trying again will not help. Contact support.", {
       reason: "scan_attempts_used",

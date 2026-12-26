@@ -3,13 +3,20 @@ import type { Env } from "../env";
 import type { ProjectFile } from "../../shared/files";
 import { now } from "../lib/ids";
 import { requireUploadType } from "../lib/uploadContent";
-import { heldCopyKey, requireCleanProjectFile } from "./file-scan";
+import { heldCopyKey, projectFileRevoked, requireCleanProjectFile } from "./file-scan";
+import { ApiError } from "../lib/errors";
 import { deleteQuarantinedProject } from "./project-quarantine";
 import { requireStorageRoom } from "./storage-limit";
 
 /** R2 prefix of a project's uploaded files (#152). */
 export const projectFilePrefix = (userId: string, projectId: string) =>
   `users/${userId}/projects/${projectId}/files/`;
+
+/** A project file that may be used now, or null when it is absent or its check was withdrawn (#363). */
+export async function usableProjectFile(env: Env, userId: string, projectId: string, fileId: string): Promise<R2Object | null> {
+  const file = await env.BUCKET.head(projectFilePrefix(userId, projectId) + fileId);
+  return file && !(await projectFileRevoked(env, userId, projectId, fileId)) ? file : null;
+}
 
 /** R2 key of a project's brief draft (#134), outside the Files listing. */
 export const briefDraftKey = (userId: string, projectId: string) =>
@@ -64,6 +71,8 @@ export async function putProjectFile(
   const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", input.bytes))]
     .map((b) => b.toString(16).padStart(2, "0")).join("");
   const key = projectFilePrefix(input.userId, input.projectId) + digest;
+  if (await projectFileRevoked(env, input.userId, input.projectId, digest))
+    throw new ApiError(422, "The safety check of this file was withdrawn, so it was not added.", { reason: "file_rejected" });
   const existing = await env.BUCKET.head(key);
   if (existing) return { file: toProjectFile(input.projectId, existing), created: false };
   const file = { userId: input.userId, projectId: input.projectId, digest, contentType: input.contentType };

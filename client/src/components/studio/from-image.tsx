@@ -17,6 +17,7 @@ import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Button } from "@/components/ui/button";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
+import { postAsset } from "@/lib/post-asset";
 import { registerModePanel } from "./mode-panels";
 
 interface Proposed {
@@ -99,12 +100,7 @@ function SceneFromImage({ scene }: { scene: Scene }) {
     if (!ACCEPT.includes(file.type))
       return setState({ step: "failed", message: "Use a PNG, JPEG or WebP image." });
     setState({ step: "uploading" });
-    const res = await fetch("/api/assets", {
-      method: "POST",
-      headers: { "Content-Type": file.type },
-      body: file,
-      credentials: "include",
-    }).catch(() => null);
+    const res = await postAsset(file, file.type).catch(() => null);
     const unfinished: State = { step: "failed", message: "The upload did not finish. Check the connection and try again." };
     if (!res) return setState(unfinished);
     if (!res.ok) return setState({ step: "failed", message: await errorText(res) });

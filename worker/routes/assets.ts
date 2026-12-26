@@ -11,7 +11,7 @@ import { ownedProject } from "./projects";
 import { projectFilePrefix, putProjectFile, toProjectFile, cleanFileName } from "../services/projectFiles";
 import type { ProjectFile } from "../../shared/files";
 import { readProjectFileBody } from "../lib/projectFileBody";
-import { refuseUnscannedUpload } from "../services/file-scan";
+import { projectFileRevoked, refuseUnscannedUpload, requireCleanUpload } from "../services/file-scan";
 import { requireStorageRoom } from "../services/storage-limit";
 import { UPLOAD_TYPES, requireUploadType } from "../lib/uploadContent";
 
@@ -33,8 +33,8 @@ assets.post("/api/assets", async (c) => {
 
   const body = await readProjectFileBody(c.req.raw);
   requireUploadType(body, contentType);
-  refuseUnscannedUpload(c.env);
   await requireStorageRoom(c.env, c.get("userId"), body.byteLength);
+  await requireCleanUpload(c.env, body, contentType);
   const asset = await storeAsset(c, body, contentType, extension);
   return c.json({ key: asset.key, url: asset.url, size: body.byteLength }, 201);
 });
@@ -214,6 +214,7 @@ assets.get("/api/projects/:id/files/:fileId", async (c) => {
   const userId = c.get("userId"), projectId = c.req.param("id"), fileId = c.req.param("fileId");
   await ownedProject(c.env.DB, projectId, userId);
   if (!FILE_ID.test(fileId)) throw notFound("File not found");
+  if (await projectFileRevoked(c.env, userId, projectId, fileId)) throw notFound("File not found");
   const media = await readMedia(c.env.BUCKET, filePrefix(userId, projectId) + fileId, c.req.raw, "File not found");
   if (media instanceof Response) return media;
   const { object, range } = media;
