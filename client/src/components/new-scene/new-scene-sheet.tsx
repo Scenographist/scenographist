@@ -33,6 +33,7 @@ import {
   useWholeSceneParameters,
 } from "@/components/studio/whole-scene-parameters";
 import { useDebouncedCallback } from "@/hooks/use-debounce";
+import { discardReference } from "@/lib/project-thumbnail";
 import { uploadFailure } from "@/lib/upload-failure";
 import { useShortcut } from "@/lib/shortcuts";
 import { formatLength, useDisplayUnits } from "@/lib/units";
@@ -1270,9 +1271,10 @@ function BreakdownFlow({
                 <span>Reference {i + 1}</span>
                 <button
                   className="underline"
-                  onClick={() =>
-                    setReferences((keys) => keys.filter((k) => k !== key))
-                  }
+                  onClick={() => {
+                    setReferences((keys) => keys.filter((k) => k !== key));
+                    discardReference(key);
+                  }}
                 >
                   Remove
                 </button>

@@ -1,6 +1,6 @@
 import { withdraw } from "../services/withdrawals";
 import { isOwnerSceneMedia } from "../lib/scene-media-access";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { AppEnv } from "../env";
 import { notFound, forbidden, badRequest } from "../lib/errors";
 import { storeAsset } from "../services/generation";
@@ -8,8 +8,12 @@ import { ApiError } from "../lib/errors";
 import { id, now } from "../lib/ids";
 import { MAX_SPLAT_BYTES, SPLAT_EXTENSIONS } from "../../shared/world";
 import { ownedProject } from "./projects";
-import { projectFilePrefix, putProjectFile, toProjectFile, cleanFileName } from "../services/projectFiles";
-import type { ProjectFile } from "../../shared/files";
+import { projectFilePrefix, projectThumbnailKey, putProjectFile, toProjectFile, cleanFileName, usableProjectFile } from "../services/projectFiles";
+import { forgetProjectFile, indexProjectFile, listProjectFiles } from "../services/project-file-index";
+import { listProjectResources } from "../services/project-resources";
+import { findFileReferences } from "../services/file-references";
+import { deleteUnusedAsset, isUploadedAsset } from "../services/unused-assets";
+import { MAX_THUMBNAIL_BYTES, type FileOrigin } from "../../shared/files";
 import { readProjectFileBody } from "../lib/projectFileBody";
 import { projectFileRevoked, refuseUnscannedUpload, requireCleanUpload } from "../services/file-scan";
 import { requireStorageRoom } from "../services/storage-limit";
@@ -120,6 +124,17 @@ assets.get("/api/assets/*", async (c) => {
   return mediaResponse(object, headers, range);
 });
 
+/** Remove an uploaded reference image that nothing uses (#1103). */
+assets.delete("/api/assets/*", async (c) => {
+  const key = new URL(c.req.url).pathname.replace(/^\/api\/assets\//, "");
+  const userId = c.get("userId");
+  if (!key.startsWith(`users/${userId}/`)) throw forbidden("Not your asset");
+  if (!isUploadedAsset(userId, key) || !(await c.env.BUCKET.head(key))) throw notFound("Asset not found");
+  const usedBy = await deleteUnusedAsset(c.env, userId, key);
+  if (usedBy.length) throw new ApiError(409, "This image is still used, so it was kept.", { reason: "file_in_use", usedBy });
+  return c.body(null, 204);
+});
+
 const SCENE_ASSET_CACHE = "private, no-cache";
 
 function etagMatches(header: string, etag: string) {
@@ -186,19 +201,27 @@ function fileName(raw: string | undefined): string {
 assets.get("/api/projects/:id/files", async (c) => {
   const userId = c.get("userId"), projectId = c.req.param("id");
   await ownedProject(c.env.DB, projectId, userId);
-  const files: ProjectFile[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await c.env.BUCKET.list({
-      prefix: filePrefix(userId, projectId), cursor,
-      include: ["customMetadata", "httpMetadata"],
-    });
-    for (const object of page.objects) files.push(toProjectFile(projectId, object));
-    cursor = page.truncated ? page.cursor : undefined;
-  } while (cursor);
-  files.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
+  const { files, next } = await listProjectFiles(c.env, userId, projectId, {
+    origin: c.req.query("origin"), cursor: c.req.query("cursor"), limit: c.req.query("limit"),
+  });
+  // Without a limit the whole list comes back, as before paging.
+  if (next) c.header("X-Next-Cursor", next);
   return c.json(files);
 });
+
+/** What a person's own upload may call itself. The server sets `import` and `generated`. */
+function uploadOrigin(value: string | undefined): FileOrigin {
+  if (value === undefined || value === "upload") return "upload";
+  if (value === "markup" || value === "sketch" || value === "chat-attachment") return value;
+  throw badRequest("Unknown file origin");
+}
+async function uploadSource(c: Context<AppEnv>, projectId: string): Promise<string | undefined> {
+  const source = c.req.header("x-source-file");
+  if (source === undefined) return undefined;
+  if (!FILE_ID.test(source) || !(await usableProjectFile(c.env, c.get("userId"), projectId, source)))
+    throw badRequest("The file this was made from is not in this project");
+  return source;
+}
 
 assets.post("/api/projects/:id/files", async (c) => {
   const userId = c.get("userId"), projectId = c.req.param("id");
@@ -206,7 +229,8 @@ assets.post("/api/projects/:id/files", async (c) => {
   const contentType = c.req.header("content-type")?.split(";")[0]?.trim() ?? "";
   if (!UPLOAD_TYPES.has(contentType)) throw badRequest(`Unsupported content type: ${contentType || "none"}`);
   const body = await readProjectFileBody(c.req.raw);
-  const { file, created } = await putProjectFile(c.env, { userId, projectId, bytes: body, contentType, name: fileName(c.req.header("x-filename")) });
+  const { file, created } = await putProjectFile(c.env, { userId, projectId, bytes: body, contentType, name: fileName(c.req.header("x-filename")),
+    origin: uploadOrigin(c.req.header("x-origin")), sourceFileId: await uploadSource(c, projectId) });
   return c.json(file, created ? 201 : 200);
 });
 
@@ -215,7 +239,19 @@ assets.get("/api/projects/:id/files/:fileId", async (c) => {
   await ownedProject(c.env.DB, projectId, userId);
   if (!FILE_ID.test(fileId)) throw notFound("File not found");
   if (await projectFileRevoked(c.env, userId, projectId, fileId)) throw notFound("File not found");
-  const media = await readMedia(c.env.BUCKET, filePrefix(userId, projectId) + fileId, c.req.raw, "File not found");
+  const key = filePrefix(userId, projectId) + fileId;
+  if (c.req.query("variant") !== undefined) {
+    if (c.req.query("variant") !== "thumb") throw badRequest("Unknown variant");
+    // A picture that outlived its file is never served.
+    if (!(await c.env.BUCKET.head(key))) throw notFound("File not found");
+    const small = await c.env.BUCKET.get(projectThumbnailKey(userId, projectId, fileId));
+    if (!small) throw notFound("This file has no small picture");
+    return mediaResponse(small, new Headers({
+      "Content-Type": small.httpMetadata?.contentType ?? "application/octet-stream",
+      "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    }));
+  }
+  const media = await readMedia(c.env.BUCKET, key, c.req.raw, "File not found");
   if (media instanceof Response) return media;
   const { object, range } = media;
   const headers = new Headers();
@@ -235,8 +271,65 @@ assets.delete("/api/projects/:id/files/:fileId", async (c) => {
   await ownedProject(c.env.DB, projectId, userId);
   if (!FILE_ID.test(fileId)) throw notFound("File not found");
   const key = filePrefix(userId, projectId) + fileId;
-  if (!(await c.env.BUCKET.head(key))) throw notFound("File not found");
+  if (!(await c.env.BUCKET.head(key))) {
+    // An interrupted deletion may have removed the bytes and not the listing.
+    await forgetProjectFile(c.env, userId, projectId, fileId);
+    throw notFound("File not found");
+  }
+  if (c.req.query("confirm") !== "used") {
+    const usedBy = await findFileReferences(c.env, userId, fileId, projectId);
+    if (usedBy.length) throw new ApiError(409, "This file is still used. Deleting it leaves those places without it.", { reason: "file_in_use", usedBy });
+  }
   await withdraw(c.env, userId, { kind: "file", id: fileId, projectId }, () => c.env.BUCKET.delete(key));
+  await forgetProjectFile(c.env, userId, projectId, fileId);
+  return c.body(null, 204);
+});
+
+/** Everything the project holds, not only its files (#1084). */
+assets.get("/api/projects/:id/resources", async (c) => {
+  const userId = c.get("userId"), projectId = c.req.param("id");
+  await ownedProject(c.env.DB, projectId, userId);
+  return c.json(await listProjectResources(c.env, userId, projectId, {
+    kind: c.req.query("kind"), cursor: c.req.query("cursor"), limit: c.req.query("limit"),
+  }));
+});
+
+/** What uses a file, so a person can see it before choosing to delete. */
+assets.get("/api/projects/:id/files/:fileId/uses", async (c) => {
+  const userId = c.get("userId"), projectId = c.req.param("id"), fileId = c.req.param("fileId");
+  await ownedProject(c.env.DB, projectId, userId);
+  if (!FILE_ID.test(fileId) || !(await c.env.BUCKET.head(filePrefix(userId, projectId) + fileId))) throw notFound("File not found");
+  return c.json({ usedBy: await findFileReferences(c.env, userId, fileId, projectId) });
+});
+
+/**
+ * The small picture of an image, made by the browser that uploaded it (#1102).
+ * Only its owner ever sees it, so it needs no image service.
+ */
+assets.put("/api/projects/:id/files/:fileId/thumbnail", async (c) => {
+  const userId = c.get("userId"), projectId = c.req.param("id"), fileId = c.req.param("fileId");
+  await ownedProject(c.env.DB, projectId, userId);
+  if (!FILE_ID.test(fileId)) throw notFound("File not found");
+  const file = await usableProjectFile(c.env, userId, projectId, fileId);
+  if (!file) throw notFound("File not found");
+  if (!file.httpMetadata?.contentType?.startsWith("image/")) throw badRequest("Only images have a small picture");
+  const contentType = c.req.header("content-type")?.split(";")[0]?.trim() ?? "";
+  if (!["image/png", "image/jpeg", "image/webp"].includes(contentType)) throw badRequest(`Unsupported content type: ${contentType || "none"}`);
+  if (Number(c.req.header("content-length") ?? 0) > MAX_THUMBNAIL_BYTES) throw new ApiError(413, "The small picture is too large");
+  const body = await readProjectFileBody(c.req.raw);
+  if (body.byteLength > MAX_THUMBNAIL_BYTES) throw new ApiError(413, "The small picture is too large");
+  requireUploadType(body, contentType);
+  await requireStorageRoom(c.env, userId, body.byteLength);
+  await requireCleanUpload(c.env, body, contentType);
+  const key = projectThumbnailKey(userId, projectId, fileId);
+  await c.env.BUCKET.put(key, body, { httpMetadata: { contentType, cacheControl: "private, no-store" }, customMetadata: { userId, projectId } });
+  // The file may have been deleted while its picture was on the way.
+  if (!(await c.env.BUCKET.head(filePrefix(userId, projectId) + fileId))) {
+    await c.env.BUCKET.delete(key);
+    throw notFound("File not found");
+  }
+  await indexProjectFile(c.env, userId, toProjectFile(projectId, file));
+  await c.env.DB.prepare("UPDATE project_files SET thumbnail = 1 WHERE project_id = ? AND user_id = ? AND id = ?").bind(projectId, userId, fileId).run();
   return c.body(null, 204);
 });
 

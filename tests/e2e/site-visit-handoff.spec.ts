@@ -242,8 +242,9 @@ test('D9 and Generate: markup opens over the photo, saves a PNG to the same proj
   await page.route('**/api/projects/*/chats**', route => route.abort());
   await page.getByTestId('button-generate-image').click();
   await expect(page).toHaveURL(new RegExp(`/projects/${x}$`));
-  const outputs = await page.evaluate(id => localStorage.getItem(`project_${id}_human_outputs`), x);
-  expect(JSON.parse(outputs!)).toEqual([expect.objectContaining({ id: markup.id, url: markup.url })]);
+  // The markup is listed by the server, so another device shows it too (#1084).
+  expect(markup).toMatchObject({ origin: 'markup', sourceFileId: photo.id });
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => /_(human_outputs|uploaded_files)$/.test(key)))).toEqual([]);
   expect((await (await context.request.get('/api/projects')).json() as unknown[]).length).toBe(projectsBefore);
   expect(posts.filter(p => p === 'POST /api/projects')).toEqual([]);
   expect(posts.filter(p => p === `POST /api/projects/${x}/files`)).toHaveLength(1);

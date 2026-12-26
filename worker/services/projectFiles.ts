@@ -1,16 +1,22 @@
 import { storeFile } from "./withdrawals";
 import type { Env } from "../env";
-import type { ProjectFile } from "../../shared/files";
+import { FILE_ORIGINS, type FileOrigin, type ProjectFile } from "../../shared/files";
 import { now } from "../lib/ids";
 import { requireUploadType } from "../lib/uploadContent";
 import { heldCopyKey, projectFileRevoked, requireCleanProjectFile } from "./file-scan";
 import { ApiError } from "../lib/errors";
+import { indexProjectFile } from "./project-file-index";
 import { deleteQuarantinedProject } from "./project-quarantine";
 import { requireStorageRoom } from "./storage-limit";
 
 /** R2 prefix of a project's uploaded files (#152). */
 export const projectFilePrefix = (userId: string, projectId: string) =>
   `users/${userId}/projects/${projectId}/files/`;
+
+/** The small picture of a file, outside the Files prefix so no listing counts it as a file. */
+export const projectThumbnailKey = (userId: string, projectId: string, fileId: string) =>
+  `${projectThumbnailPrefix(userId, projectId)}${fileId}`;
+const projectThumbnailPrefix = (userId: string, projectId: string) => `users/${userId}/projects/${projectId}/thumbs/`;
 
 /** A project file that may be used now, or null when it is absent or its check was withdrawn (#363). */
 export async function usableProjectFile(env: Env, userId: string, projectId: string, fileId: string): Promise<R2Object | null> {
@@ -27,7 +33,7 @@ export const nativeTakeProjectPrefix = (userId: string, projectId: string) =>
 
 /** Remove project uploads, native take files and private copies held for a scan, page by page. */
 export async function deleteProjectFiles(env: Env, userId: string, projectId: string): Promise<void> {
-  for (const prefix of [projectFilePrefix(userId, projectId), nativeTakeProjectPrefix(userId, projectId)]) {
+  for (const prefix of [projectFilePrefix(userId, projectId), projectThumbnailPrefix(userId, projectId), nativeTakeProjectPrefix(userId, projectId)]) {
     let cursor: string | undefined;
     do {
       const page = await env.BUCKET.list({ prefix, cursor });
@@ -43,6 +49,9 @@ export function cleanFileName(name: string): string {
   return name.replace(/[\u0000-\u001f\u007f/\\]/g, "").trim().slice(0, 200) || "Untitled";
 }
 
+const originOf = (value: string | undefined): FileOrigin =>
+  (FILE_ORIGINS as readonly string[]).includes(value ?? "") ? (value as FileOrigin) : "upload";
+
 export function toProjectFile(projectId: string, object: R2Object): ProjectFile {
   const id = object.key.slice(object.key.lastIndexOf("/") + 1);
   return {
@@ -53,6 +62,9 @@ export function toProjectFile(projectId: string, object: R2Object): ProjectFile 
     size: object.size,
     createdAt: object.customMetadata?.createdAt ?? object.uploaded.toISOString(),
     url: `/api/projects/${projectId}/files/${id}`,
+    origin: originOf(object.customMetadata?.origin),
+    status: "ready",
+    ...(object.customMetadata?.sourceFileId ? { sourceFileId: object.customMetadata.sourceFileId } : {}),
   };
 }
 
@@ -65,7 +77,7 @@ export function toProjectFile(projectId: string, object: R2Object): ProjectFile 
  */
 export async function putProjectFile(
   env: Env,
-  input: { userId: string; projectId: string; bytes: ArrayBuffer | Uint8Array; contentType: string; name: string },
+  input: { userId: string; projectId: string; bytes: ArrayBuffer | Uint8Array; contentType: string; name: string; origin?: FileOrigin; sourceFileId?: string },
 ): Promise<{ file: ProjectFile; created: boolean }> {
   requireUploadType(input.bytes, input.contentType);
   const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", input.bytes))]
@@ -74,15 +86,23 @@ export async function putProjectFile(
   if (await projectFileRevoked(env, input.userId, input.projectId, digest))
     throw new ApiError(422, "The safety check of this file was withdrawn, so it was not added.", { reason: "file_rejected" });
   const existing = await env.BUCKET.head(key);
-  if (existing) return { file: toProjectFile(input.projectId, existing), created: false };
+  if (existing) {
+    const file = toProjectFile(input.projectId, existing);
+    // An earlier try may have stored the bytes and stopped before the index.
+    await indexProjectFile(env, input.userId, file);
+    return { file, created: false };
+  }
   const file = { userId: input.userId, projectId: input.projectId, digest, contentType: input.contentType };
   await requireStorageRoom(env, input.userId, input.bytes.byteLength, await heldCopyKey(env, file));
   const copied = await requireCleanProjectFile(env, { ...file,
     bytes: input.bytes instanceof Uint8Array ? input.bytes : new Uint8Array(input.bytes) });
   const stored = await storeFile(env, input.userId, input.projectId, digest, () => env.BUCKET.put(key, input.bytes, {
     httpMetadata: { contentType: input.contentType, cacheControl: "private, no-store" },
-    customMetadata: { userId: input.userId, projectId: input.projectId, filename: cleanFileName(input.name), createdAt: now() },
+    customMetadata: { userId: input.userId, projectId: input.projectId, filename: cleanFileName(input.name), createdAt: now(),
+      origin: input.origin ?? "upload", ...(input.sourceFileId ? { sourceFileId: input.sourceFileId } : {}) },
   }));
   await copied();
-  return { file: toProjectFile(input.projectId, stored!), created: true };
+  const saved = toProjectFile(input.projectId, stored!);
+  await indexProjectFile(env, input.userId, saved);
+  return { file: saved, created: true };
 }

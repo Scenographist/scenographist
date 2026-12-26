@@ -164,6 +164,10 @@
     {
       "name": "0047_project_media_versions.sql",
       "sha256": "c831dfcdf932b5a4f0ae4f65edd240a778fd0ff84fe086871bd280e9158d5baf"
+    },
+    {
+      "name": "0063_project_files.sql",
+      "sha256": "22b8d5d9d8651937f88ee2cb2150847436f53009eb368bd0dc84b9fd2b2577d7"
     }
   ],
   "durableObjects": [

@@ -174,7 +174,7 @@ describe("two references reopened after a browser restart", () => {
   it("reports a reference deleted after saving as missing instead of dropping it", async () => {
     const fileId = await uploadFile(pngNamed("doomed"));
     await put(body(0, "mut-file", { references: [{ kind: "file", fileId }] }));
-    expect((await requestAs(owner, `/api/projects/${projectId}/files/${fileId}`, { method: "DELETE" })).status).toBe(204);
+    expect((await requestAs(owner, `/api/projects/${projectId}/files/${fileId}?confirm=used`, { method: "DELETE" })).status).toBe(204);
     const draft = (await get()).draft!;
     expect(draft.references).toEqual([{ ref: { kind: "file", fileId }, status: "missing", key: null }]);
     expect(breakdownRequestFromDraft(draft).referenceKeys).toEqual([]);
@@ -254,7 +254,7 @@ describe("saving a draft that holds a missing reference", () => {
     const fileId = await uploadFile(pngNamed("doomed-later"));
     const first = await put(body(0, "mut-two-refs-held", { references: [{ kind: "asset", key: keep }, { kind: "file", fileId }] }));
     expect(first.status, JSON.stringify(first.body)).toBe(201);
-    await requestAs(owner, `/api/projects/${projectId}/files/${fileId}`, { method: "DELETE" });
+    await requestAs(owner, `/api/projects/${projectId}/files/${fileId}?confirm=used`, { method: "DELETE" });
     const draft = (await get()).draft!;
     const edited = await put(body(draft.version, "mut-edit-brief", { brief: `${BRIEF} Edited.`, references: draft.references.map((r) => r.ref) }));
     expect(edited.status).toBe(200);
@@ -271,7 +271,7 @@ describe("recovering a draft whose reference became unavailable (#134)", () => {
     const fileId = await uploadFile(doomed);
     const refs = [{ kind: "asset", key: keep }, { kind: "file", fileId }];
     expect((await put(body(0, "mut-recover-1", { references: refs, fields: FIELDS, fixedDimensions: DIMS }))).status).toBe(201);
-    expect((await requestAs(owner, `/api/projects/${projectId}/files/${fileId}`, { method: "DELETE" })).status).toBe(204);
+    expect((await requestAs(owner, `/api/projects/${projectId}/files/${fileId}?confirm=used`, { method: "DELETE" })).status).toBe(204);
     return { keep, doomed, fileId, refs };
   }
 
