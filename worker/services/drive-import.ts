@@ -308,6 +308,19 @@ export async function importSelectedFile(
   }
   if (bytes.byteLength > MAX_IMPORT_BYTES)
     return { ok: true, reference: null, name: null, receipt: receipt({ status: "refused", error: "too_large" }) };
+
+  // An export or a download without a checksum reads the current file. Check
+  // the same selected ID again before associating those bytes with a version.
+  if (!checksum) {
+    const beforeVerification = await checkAccess();
+    if (beforeVerification) return refusals(beforeVerification);
+    const current = await input.client.getFile(fileId, input.signal).catch(() => null);
+    if (
+      !current || current.id !== fileId || current.mimeType !== file.mimeType ||
+      current.version !== file.version || driveVersionId(current) !== source.versionId
+    ) return refusals(await checkAccess() ?? refuse("source_unavailable", 502));
+  }
+
   // Checked again after the download: an overlapping refresh of the same
   // version may have been applied meanwhile (`previous` is read live). Then
   // this one is unchanged and writes nothing, whichever started first.
