@@ -88,6 +88,12 @@ export function fromRecords(
   for (const { id, revision, editedAt } of restoredScenes) {
     const issued = records.issuedRevisions[id], live = records.liveRevisions?.[id] ?? null;
     if (issued === undefined) { missing.push(`an answer from the coordinator of scene ${id}`); continue; }
+    // Gone there without a word in the record: that database is the wrong one or was put back, or the record lost the deletion.
+    if (records.liveRevisions && live === null && !withdrawals.some(w => w.projectId === backup.projectId
+      && (w.target === "project" || (w.target === "scene" && w.id === id)))) {
+      missing.push(`the real replaced database, or a complete withdrawal record: scene ${id} is not in that database, and the record has no deletion of it`);
+      continue;
+    }
     // First the account's record: if it lost its list, it may have lost deletions too, and no answer
     // about one scene can repair that.
     if (!edited.has(id)) {
