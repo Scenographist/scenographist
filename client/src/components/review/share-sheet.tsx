@@ -82,7 +82,9 @@ export function ShareSheet({
   const [chosen, setChosen] = useState<string | undefined>(sceneId);
   useEffect(() => setChosen(sceneId ?? scenes.data?.[0]?.id), [sceneId, scenes.data]);
   const target = sceneId ?? chosen;
-  // Takes (#10) of the chosen scene, newest first; a link pins one of them.
+  // Takes (#10) of the chosen scene, newest first; a link pins one of them. It
+  // starts on the current take, the one the scene is on: after an older take is
+  // restored, the newest is no longer what the owner is working from.
   const takes = useQuery<{ takes: Take[] }>({
     queryKey: [`/api/scenes/${target}/takes`],
     enabled: open && !!target,
@@ -92,13 +94,15 @@ export function ShareSheet({
   const takeList = [...(takes.data?.takes ?? [])].sort((a, b) => b.number - a.number);
   const [takeId, setTakeId] = useState<string | undefined>();
   useEffect(() => setTakeId(undefined), [target]);
-  const pickedTake = takeId ?? takeList[0]?.id;
+  const currentTake = takeList.find((t) => t.current) ?? takeList[0];
+  const shared = takeList.find((t) => t.id === takeId) ?? currentTake;
+  const pickedTake = shared?.id, newestTake = takeList[0];
   const commentTake = useQuery<Take>({
     queryKey: [`/api/takes/${encodeURIComponent(pickedTake ?? "")}`],
     enabled: open && !!commentObjectId && !!pickedTake,
   });
-  // "Latest" is known only once this opening has read the list.
-  const latestUnknown = !takeId && takes.isFetching;
+  // Which take is current is known only once this opening has read the list.
+  const currentUnknown = !takeId && takes.isFetching;
   const commentTarget = commentTake.data?.snapshot?.objects.find(o => o.id === commentObjectId && o.visible);
   const commentBlocked = !!commentObjectId && (!commentTarget || commentTake.isFetching || !!commentTake.error);
   const links = useQuery<ReviewLinkSummary[]>({
@@ -133,7 +137,7 @@ export function ShareSheet({
   }, [open, target, commentObjectId, commentObjectId ? pickedTake : undefined]);
 
   async function create() {
-    if (!target || pending.current || commentBlocked || latestUnknown) return;
+    if (!target || pending.current || commentBlocked || currentUnknown) return;
     pending.current = true;
     const requestScope = scope.current;
     setState("working");
@@ -246,17 +250,24 @@ export function ShareSheet({
               <Label htmlFor="share-take">Take</Label>
               <Select value={pickedTake} onValueChange={setTakeId} disabled={state === "working"}>
                 <SelectTrigger id="share-take" data-testid="share-take">
-                  <SelectValue placeholder={takes.isLoading ? "Loading takes…" : "Latest take"} />
+                  <SelectValue placeholder={takes.isLoading ? "Loading takes…" : "Current take"} />
                 </SelectTrigger>
                 <SelectContent>
                   {takeList.map((t, i) => (
                     <SelectItem key={t.id} value={t.id}>
                       {t.name} · {new Date(t.createdAt).toLocaleDateString()}
-                      {i === 0 ? " · latest" : ""}
+                      {t.current && " · current"}
+                      {t.approved && " · approved"}
+                      {i === 0 && " · latest"}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              {shared && newestTake && shared.id !== newestTake.id && (
+                <p className="text-xs text-muted-foreground" data-testid="share-older">
+                  This link shows {shared.name}{shared.current ? ", the current take" : ""}. {newestTake.name} is newer.
+                </p>
+              )}
               {takes.data && takeList.length === 0 && (
                 <p className="text-xs text-muted-foreground">{commentObjectId ? "No takes yet. Close this sheet and save a take with T before commenting." : "No takes yet. Creating a link saves one from the scene as it is now."}</p>
               )}
@@ -307,7 +318,7 @@ export function ShareSheet({
             // Busy stays focusable: disabling the focused button would drop
             // focus out of the sheet. The pending guard ignores a second press.
             aria-disabled={state === "working" || undefined}
-            disabled={!target || takes.isLoading || latestUnknown || !!takes.error || commentBlocked || (password.length > 0 && password.length < 4)}
+            disabled={!target || takes.isLoading || currentUnknown || !!takes.error || commentBlocked || (password.length > 0 && password.length < 4)}
             onClick={create}
             data-testid="share-create"
           >

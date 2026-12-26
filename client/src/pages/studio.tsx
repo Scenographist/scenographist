@@ -926,7 +926,7 @@ export default function Studio() {
               disabled={query.pending}
             />
           ))
-        : `No ${mode.toLowerCase()} panel registered for ${scene.discipline}.`}
+        : `There are no extra ${mode} tools for ${scene.discipline} scenes.`}
     </div>
   );
   return (
