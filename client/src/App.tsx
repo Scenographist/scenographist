@@ -41,6 +41,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { isSuperAdmin } from "@/components/admin/api";
 
 const Studio = lazyRoute(() => import("@/pages/studio"));
+const ProjectDeliveries = lazy(() => import("@/pages/project-deliveries"));
 const ProjectEstimates = lazy(() => import("@/pages/project-estimates"));
 // The board loads when it is asked for: from a photo in Files, or from Sketch in New scene.
 const DrawPage = lazy(() => import("@/pages/draw"));
@@ -110,6 +111,9 @@ function Router() {
         <Route path="/queue" component={RenderQueue} />
         <Route path="/projects/:id/estimates">
           <Suspense fallback={<p role="status" className="p-8">Opening project estimates…</p>}><ProjectEstimates /></Suspense>
+        </Route>
+        <Route path="/projects/:id/deliveries">
+          <Suspense fallback={<p role="status" className="p-8">Opening receipts…</p>}><ProjectDeliveries /></Suspense>
         </Route>
         <Route path="/projects/:id" component={ProjectDetail} />
         <Route path="/studio/:id">

@@ -29,6 +29,8 @@ const PUBLIC_PATHS = new Set([
   "/api/fleet/v1/renew",
   "/api/fleet/v1/complete",
   "/api/release",
+  // Digests of a receipt whose digest the caller already has (#1097).
+  "/api/receipt-verification",
   "/api/capabilities",
   "/api/auth/login",
   "/api/auth/register",

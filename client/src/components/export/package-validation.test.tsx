@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { DeliveryStates } from "./ExportDialog";
 import { PackageValidation, validatedState } from "./package-validation";
-import type { ReceiptsRead } from "./receipt-data";
+import { recordedStates, type ReceiptsRead } from "./receipt-data";
 import type { PackageStatus, ValidationSummary } from "./types";
 import type { Scene } from "@shared/scene";
 
@@ -27,6 +27,14 @@ it("never shows a check a person typed as a tool result", () => {
   expect([line().dataset.source, line().textContent]).toEqual(["person", expect.stringContaining("Typed in by a person. Not independently validated.")]);
   rerender(show(summary("validated", 2)));
   expect([line().dataset.source, line().textContent]).toEqual(["tool", "✓ Independently validated · all 2 required files passed in Checker 1.0"]);
+});
+
+it("says when the recipient typed it, and that nobody checked who they are", () => {
+  const request = { aspect: "geometry", files: ["a"], result: "passed", evidence: "software", reviewer: "R", test: "t", observedLoss: "None", receiver: { application: "Viewer", version: "1", environment: "x" } };
+  const issued = { latest: 1, receipts: [{ sequence: 1 }] };
+  const read = (source: string) => recordedStates({ enabled: true, list: { data: issued, isError: false }, issued, sequence: 1, detail: { isError: false, data: { state: "current", receipt: { sequence: 1 }, claims: [{ request, source, state: "current", reasons: [] }] } } } as unknown as ReceiptsRead)!.checked.text;
+  expect(read("recipient")).toContain("by R, sent by the recipient");
+  expect(read("owner")).not.toContain("recipient");
 });
 
 const view = (answer: () => Response) => {

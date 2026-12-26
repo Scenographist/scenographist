@@ -8,7 +8,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import type { Scene } from "../../shared/scene";
 import {
-  claimExpiry, claimRequestSchema, packageClaimSchema, packageReceiptSchema, PACKAGE_RECEIPT_FORMAT,
+  claimExpiry, claimRequestSchema, packageReceiptSchema, PACKAGE_RECEIPT_FORMAT,
   receiptContent, receiptDigest, receiptRequestSchema, type PackageClaim,
 } from "../../shared/export/package-receipt";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
@@ -17,9 +17,10 @@ import { ApiError, badRequest, notFound } from "../lib/errors";
 import { rateLimit } from "../middleware/rateLimit";
 import { packageExpiry } from "../services/export/lifetime";
 import { currentDigests } from "../services/export/digests";
+import { recorded } from "../services/export/receipt-index";
 import { limitationsKey, packageLimitationsSchema } from "../services/export/limitations";
 import {
-  append, claims, folder, held, inventory, loadPackage as load, MAX_FILES, MAX_RECEIPT_BYTES, numbered, readReceipt, receiptProblems, revocation, sequences,
+  addClaim, append, claims, folder, held, inventory, loadPackage as load, MAX_FILES, MAX_RECEIPT_BYTES, numbered, readReceipt, receiptProblems, revocation, sequences,
 } from "../services/export/receipts";
 import { parseTakeSource } from "../services/export/registry";
 import { parseBody } from "./projects";
@@ -75,8 +76,8 @@ app.post(root, rateLimit("RL_GENERATION"), async (c) => {
     if (earlier && receiptContent(earlier.receipt) === content && !(await revocation(c.env, pkg, n)))
       return c.json({ ...earlier, reprint: true });
   }
-  const receipt = await append(c.env, (n) => `${folder(pkg)}${numbered(n)}.json`, (issued.at(-1) ?? 0) + 1,
-    (sequence) => packageReceiptSchema.parse({ ...body, sequence, issuedAt: now() }));
+  const receipt = await recorded(c.env, pkg, () => append(c.env, (n) => `${folder(pkg)}${numbered(n)}.json`, (issued.at(-1) ?? 0) + 1,
+    (sequence) => packageReceiptSchema.parse({ ...body, sequence, issuedAt: now() })));
   return c.json({ receipt, digest: await receiptDigest(receipt), reprint: false }, 201);
 });
 
@@ -120,15 +121,7 @@ app.post(`${root}/:sequence/claims`, rateLimit("RL_GENERATION"), async (c) => {
   const { pkg } = await load(c.env, c.get("userId"), c.req.param("id")), read = await readReceipt(c.env, pkg, sequence);
   if (!read) throw notFound("Receipt not found");
   if (await revocation(c.env, pkg, sequence)) throw new ApiError(409, "This receipt was revoked");
-  const digests = new Map(read.receipt.files.map((f) => [f.path, f.sha256]));
-  const unknown = request.files.filter((p) => !digests.has(p));
-  if (unknown.length) throw badRequest(`${unknown.join(", ")} ${unknown.length === 1 ? "is" : "are"} not on this receipt`);
-  const claim = packageClaimSchema.parse({
-    request, recordedAt: now(),
-    basis: { receipt: read.digest, files: Object.fromEntries(request.files.map((p) => [p, digests.get(p)!])), settingsSha256: read.receipt.writer.settingsSha256, profile: read.receipt.writer.profile },
-  });
-  await append(c.env, (n) => `${folder(pkg)}${numbered(sequence)}/claims/${numbered(n)}.json`, 1, () => claim);
-  return c.json(claim, 201);
+  return c.json(await recorded(c.env, pkg, () => addClaim(c.env, pkg, read, request)), 201);
 });
 
 app.post(`${root}/:sequence/revoke`, async (c) => {
@@ -138,7 +131,7 @@ app.post(`${root}/:sequence/revoke`, async (c) => {
   const { pkg } = await load(c.env, c.get("userId"), c.req.param("id"));
   if (!(await readReceipt(c.env, pkg, sequence))) throw notFound("Receipt not found");
   // The first reason stands; a repeat answers with it.
-  await c.env.BUCKET.put(`${folder(pkg)}${numbered(sequence)}/revoked.json`, JSON.stringify({ at: now(), reason }), { onlyIf: { etagDoesNotMatch: "*" }, httpMetadata: { contentType: "application/json" } });
+  await recorded(c.env, pkg, () => c.env.BUCKET.put(`${folder(pkg)}${numbered(sequence)}/revoked.json`, JSON.stringify({ at: now(), reason }), { onlyIf: { etagDoesNotMatch: "*" }, httpMetadata: { contentType: "application/json" } }));
   return c.json({ sequence, revoked: await revocation(c.env, pkg, sequence) });
 });
 

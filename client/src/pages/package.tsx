@@ -5,11 +5,14 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CheckForm } from "@/components/export/receipt-forms";
 import { PACKS } from "@/components/export/types";
 
 interface Shared {
   recipient: string; purpose: string; expiresAt: string; pack: string; target: string | null; units: string; limitations: string[];
   receipt: { digest: string; issuedAt: string };
+  /** Absent from an older Worker. */
+  mayRecordChecks?: boolean;
   files: { path: string; bytes: number; sha256: string; format: string; units: string; fidelity: "exact" | "visual_only" }[];
 }
 type Failure = { status: number; message: string; passwordRequired?: boolean };
@@ -38,6 +41,7 @@ const Page = ({ children }: { children: ReactNode }) => <main className="mx-auto
 export default function PackagePage({ token }: { token: string }) {
   const [grant, setGrant] = useState(() => sessionStorage.getItem(grantKey(token)) ?? "");
   const [data, setData] = useState<Shared | null>(null), [failure, setFailure] = useState<Failure | null>(null);
+  const [sent, setSent] = useState(false);
   const load = useCallback(() => {
     let current = true;
     request<Shared>(token, grant).then((d) => { if (current) { setData(d); setFailure(null); } }, (f: Failure) => { if (current) { setData(null); setFailure(f); } });
@@ -84,6 +88,16 @@ export default function PackagePage({ token }: { token: string }) {
           <h2 className="text-sm font-medium">What these files do not hold</h2>
           <ul className="list-disc pl-4">{data.limitations.map((l) => <li key={l}>{l}</li>)}</ul>
         </section>
+      )}
+      {data.mayRecordChecks && (
+        <details className="rounded-sm border px-3 text-xs">
+          <summary className="flex min-h-11 cursor-pointer items-center">Tell the sender what you checked</summary>
+          <div className="space-y-2 pb-3">
+            <p className="text-muted-foreground">The sender sees what you write here as a statement by you. Nobody checks who you are.</p>
+            {sent && <p role="status">Sent.</p>}
+            <CheckForm packageId="" path={href("claims")} files={data.files.map((f) => f.path)} onDone={() => setSent(true)} />
+          </div>
+        </details>
       )}
       <p className="break-all font-mono text-xs text-muted-foreground" data-testid="package-receipt-digest">Receipt of {date(data.receipt.issuedAt)}, sha256 {data.receipt.digest}</p>
     </Page>

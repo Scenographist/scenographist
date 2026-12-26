@@ -110,10 +110,13 @@ export const claimRequestSchema = z.object({
   reviewer: line,
   validUntil: z.iso.date().optional(),
 }).strict();
+export type ClaimRequest = z.infer<typeof claimRequestSchema>;
 export const packageClaimSchema = z.object({
   request: claimRequestSchema,
   /** Who typed it: the package's owner, or the recipient through a package link. Never a tool. */
   source: z.enum(["owner", "recipient"]).default("owner"),
+  /** The link a recipient's claim came through, and whom the owner made it for. Nobody checked who used it. */
+  link: z.object({ id: line, recipient: line }).strict().optional(),
   recordedAt: z.iso.datetime(),
   basis: z.object({
     receipt: digest, files: z.record(path, digest), settingsSha256: digest, profile: z.number().int().nullable(),

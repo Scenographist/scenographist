@@ -13,6 +13,10 @@ A package link lets a recipient download one handoff package without an account 
 | `POST /api/package-links/{token}/unlock` with `password` | Recipient | A pass for 12 hours, sent back as `X-Package-Grant` or `?grant=`. |
 | `GET /api/package-links/{token}/archive`, `/files/{path}` | Recipient | The ZIP, or one file. |
 
+## Checks from a recipient (#1097)
+
+With `PACKAGE_RECIPIENT_CLAIMS` also `on`, `POST /api/package-links/{token}/claims` records a check on the receipt. It is off: whether a recipient may do this, and what they must show about who they are, are owner decisions. The check is stored with `source: "recipient"` and the link it came through. Nobody checks who used the link, and the app says so. One link can record 20.
+
 ## Rules
 
 - A link stands on a receipt that is still current. It stops when that receipt is revoked or a stored file no longer matches it.

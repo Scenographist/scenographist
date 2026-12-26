@@ -12,12 +12,14 @@
  *   POST /api/package-links/:token/unlock    password -> short-lived pass
  *   GET  /api/package-links/:token/archive   the package as a ZIP
  *   GET  /api/package-links/:token/files/*   one file
+ *   POST /api/package-links/:token/claims    record a check (#1097), when PACKAGE_RECIPIENT_CLAIMS is "on"
  */
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import type { AppEnv, Env } from "../env";
+import { claimRequestSchema } from "../../shared/export/package-receipt";
 import { ApiError, tooManyRequests, unauthorized } from "../lib/errors";
 import { verifyPassword } from "../lib/password";
 import { verifySecrets } from "../lib/signingSecrets";
@@ -27,7 +29,8 @@ import { contentType } from "../services/export/handler";
 import {
   createLink, downloads, listLinks, MAX_LINK_HOURS, noLink, openLink, recordDownload, revokeLink, sharedPackage, sharingOn, type LinkRow,
 } from "../services/export/links";
-import { loadPackage } from "../services/export/receipts";
+import { recorded } from "../services/export/receipt-index";
+import { addClaim, claims, loadPackage } from "../services/export/receipts";
 import { recordRevoked } from "../services/withdrawals";
 import { packageArchive } from "./exports";
 import { parseBody } from "./projects";
@@ -97,7 +100,7 @@ app.get(open, rateLimit("RL_REVIEW"), async (c) => {
   return c.json({
     recipient: link.recipient, purpose: receipt.purpose, expiresAt: link.expires_at,
     pack: pkg.kind, target: receipt.target, units: receipt.units, limitations: receipt.limitations,
-    receipt: { digest, issuedAt: receipt.issuedAt },
+    receipt: { digest, issuedAt: receipt.issuedAt }, mayRecordChecks: claimsOn(c.env),
     files: receipt.files.map(({ path, bytes, sha256, format, units, fidelity }) => ({ path, bytes, sha256, format, units, fidelity })),
   });
 });
@@ -129,6 +132,19 @@ app.get(`${open}/files/*`, rateLimit("RL_REVIEW_ASSETS"), async (c) => {
   }
   await recordDownload(c.env, link, path);
   return new Response(object.body, { headers });
+});
+
+/** Checks one link may record. */
+export const MAX_LINK_CLAIMS = 20;
+const claimsOn = (env: Env) => env.PACKAGE_RECIPIENT_CLAIMS === "on";
+app.post(`${open}/claims`, rateLimit("RL_REVIEW_STRICT"), bodyLimit({ maxSize: 64 * 1024 }), async (c) => {
+  if (!claimsOn(c.env)) throw noLink();
+  const { link, pkg, receipt, digest } = await admitted(c);
+  const request = await parseBody(await c.req.json().catch(() => null), claimRequestSchema);
+  if ((await claims(c.env, pkg, link.receipt)).filter((x) => x.link?.id === link.id).length >= MAX_LINK_CLAIMS)
+    throw new ApiError(409, `This link has already recorded ${MAX_LINK_CLAIMS} checks.`);
+  const claim = await recorded(c.env, pkg, () => addClaim(c.env, pkg, { receipt, digest }, request, { id: link.id, recipient: link.recipient }));
+  return c.json({ source: claim.source, recordedAt: claim.recordedAt }, 201);
 });
 
 export default app;

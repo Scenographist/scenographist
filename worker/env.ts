@@ -124,6 +124,12 @@ export interface Env {
    * (#1096). Unset until the owner decides whether that is allowed (#1136).
    */
   PACKAGE_SHARING?: string;
+  /**
+   * "on" also lets the holder of a package link record a check on its receipt
+   * (#1097). Unset until the owner decides whether they may, and what they
+   * must show about who they are.
+   */
+  PACKAGE_RECIPIENT_CLAIMS?: string;
 
   /** Kill switch (#127): "off" stops request telemetry writes without a deploy. */
   TELEMETRY?: string;

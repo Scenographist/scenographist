@@ -22,6 +22,7 @@ import reviewRoutes from "./routes/review";
 import exportRoutes from "./routes/exports";
 import exportReadinessRoutes from "./routes/export-readiness";
 import exportReceiptRoutes from "./routes/export-receipts";
+import deliveryRoutes from "./routes/deliveries";
 import packageLinkRoutes from "./routes/package-links";
 import exportValidationRoutes from "./routes/export-validation";
 import exportLifetimeRoutes from "./routes/export-lifetime";
@@ -38,6 +39,7 @@ import fleetRoutes from "./routes/fleet";
 import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
+import { indexPending } from "./services/export/receipt-index";
 import { sweepExpiredPackages } from "./services/export/lifetime";
 import { sweepRevocations } from "./services/withdrawals";
 import projectRoutes from "./routes/projects";
@@ -198,6 +200,7 @@ export function createApp(
   app.route("/", exportLifetimeRoutes);
   app.route("/", exportValidationRoutes);
   app.route("/", packageLinkRoutes);
+  app.route("/", deliveryRoutes);
   app.route("/", tokenRoutes);
   app.route("/", mcpRoutes);
   app.route("/", oauthRoutes);
@@ -253,6 +256,8 @@ export default {
     ctx.waitUntil(recoverExports(env).catch(()=>{console.warn("Export recovery sweep failed");}));
     // Packages past their date (#1098). Nothing is due unless a lifetime is set.
     ctx.waitUntil(sweepExpiredPackages(env,controller.scheduledTime).catch(()=>{console.warn("Package expiry sweep failed");}));
+    // Receipts from before they were indexed, and any whose rows failed (#1097).
+    ctx.waitUntil(indexPending(env).catch(()=>{console.warn("Receipt index sweep failed");}));
     ctx.waitUntil(sweepRevocations(env,controller.scheduledTime).catch(()=>{console.warn("Withdrawal sweep failed");}));
   },
   /** Queue consumer: 3D generation, and one file per message for exports (#20). */

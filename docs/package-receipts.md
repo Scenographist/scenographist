@@ -31,6 +31,13 @@ A claim covers one aspect, such as geometry or sound, on named files in a named 
 
 Every claim is something a person typed. Its `source` says who: `owner`, or `recipient`. It is never shown as a separate check.
 
+## Lists and lookups (#1097)
+
+- `GET /api/projects/{id}/receipts` lists who received what in a project, newest first, with each receipt's links, download counts and checks. Owner only. In the app: the project's menu, Who received what.
+- `GET /api/receipt-verification?digest={sha256}` needs no account. For the digest of a receipt made here it answers whether that receipt was revoked and the SHA-256 of each file. It gives no names, dates or paths, and 404 for any other digest.
+
+Both read rows in the database, not the packages. The files beside each package stay the record. An hourly job adds rows for receipts issued before this existed, and for any that could not be added at the time.
+
 ## Separate checks (#1099)
 
 A separate check is a result a registered tool sent, with the tool's name and version, what it expected, what it found, and the SHA-256 of the file and of the whole package. A result stops counting when either digest changes.
@@ -71,7 +78,7 @@ It reads local files only and exits with an error for a missing, altered or extr
 
 ## Limits
 
-- A copy already delivered cannot be recalled. Revocation shows only when the owner reads the receipt.
+- A copy already delivered cannot be recalled. Revocation shows when the owner reads the receipt, or when somebody looks up its digest.
 - A receipt covers at most 512 files and 256 MB.
 - Claims are statements by the person who enters them. Scenographist does not check the reviewer's identity, and receipts are not signed.
 - Media rights are not recorded, so a change of rights does not expire a claim. Revoke the receipt instead.

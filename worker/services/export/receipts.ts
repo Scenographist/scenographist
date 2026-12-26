@@ -6,12 +6,12 @@
 import { unzipSync } from "fflate";
 import type { Env } from "../../env";
 import {
-  packageClaimSchema, packageReceiptSchema, receiptDigest, statedFormat, type PackageReceipt,
+  packageClaimSchema, packageReceiptSchema, receiptDigest, statedFormat, type ClaimRequest, type PackageReceipt,
 } from "../../../shared/export/package-receipt";
 import { sha256Hex } from "../../../shared/export/take-publication";
 import type { displayUnitsFor } from "../../../shared/units";
 import { fileUnits } from "../../../shared/export/file-units";
-import { ApiError, notFound } from "../../lib/errors";
+import { ApiError, badRequest, notFound } from "../../lib/errors";
 import { hashStream, rememberDigest, type DigestRow, type Digests } from "./digests";
 import { WRITER_RELEASE } from "./handler";
 import type { LifetimeRow } from "./lifetime";
@@ -92,6 +92,22 @@ export async function append<T>(env: Env, key: (n: number) => string, first: num
   throw new ApiError(409, `This package already has ${MAX_RECEIPTS} records`);
 }
 
+/**
+ * Store one claim on the files as the receipt names them. An owner's is stored
+ * without a source, as before there was one, so an older release still reads it.
+ */
+export async function addClaim(env: Env, pkg: PackageRow, on: { receipt: PackageReceipt; digest: string }, request: ClaimRequest, link?: { id: string; recipient: string }) {
+  const { receipt, digest } = on, digests = new Map(receipt.files.map((f) => [f.path, f.sha256]));
+  const unknown = request.files.filter((p) => !digests.has(p));
+  if (unknown.length) throw badRequest(`${unknown.join(", ")} ${unknown.length === 1 ? "is" : "are"} not on this receipt`);
+  const stored = {
+    request, recordedAt: new Date().toISOString(), ...(link ? { source: "recipient" as const, link } : {}),
+    basis: { receipt: digest, files: Object.fromEntries(request.files.map((p) => [p, digests.get(p)!])), settingsSha256: receipt.writer.settingsSha256, profile: receipt.writer.profile },
+  };
+  const claim = packageClaimSchema.parse(stored);
+  await append(env, (n) => `${folder(pkg)}${numbered(receipt.sequence)}/claims/${numbered(n)}.json`, 1, () => stored);
+  return claim;
+}
 
 /** How the stored files differ from what a receipt says. Empty while they match. */
 export function receiptProblems(receipt: PackageReceipt, stored: Digests): string[] {

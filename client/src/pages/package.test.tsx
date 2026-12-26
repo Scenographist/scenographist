@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import PackagePage from "./package";
@@ -35,6 +36,28 @@ it("asks for the password, then passes what it got to each download", async () =
   fireEvent.change(field, { target: { value: "right" } });
   fireEvent.click(screen.getByRole("button", { name: "Open" }));
   expect((await screen.findByRole("link", { name: "Download all as ZIP" })).getAttribute("href")).toBe("/api/package-links/tok/archive?grant=g.1.s");
+});
+
+it("offers to record a check only where that is turned on, and sends it through the link", async () => {
+  const show = (mayRecordChecks: boolean) => {
+    const mock = vi.fn(async (_url: string, init?: RequestInit) => (init?.method === "POST" ? Response.json({ source: "recipient" }, { status: 201 }) : Response.json({ ...shared, mayRecordChecks })));
+    vi.stubGlobal("fetch", mock);
+    render(<QueryClientProvider client={new QueryClient()}><PackagePage token="tok" /></QueryClientProvider>);
+    return mock;
+  };
+  show(false);
+  await screen.findByRole("link", { name: "Download all as ZIP" });
+  expect(screen.queryByText("Tell the sender what you checked")).toBeNull();
+  cleanup();
+  const mock = show(true);
+  await screen.findByText("Tell the sender what you checked");
+  for (const [label, value] of [["Program it was opened in", "Viewer"], ["Program version", "1"], ["Operating system or device", "Test"], ["Checked by", "Site office"], ["Test", "Opened it"], ["Differences or losses seen (write None if none)", "None"]])
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fireEvent.click(screen.getByLabelText("bim/model one.ifc"));
+  fireEvent.submit(screen.getByRole("form", { name: "Record a check" }));
+  expect(await screen.findByText("Sent.")).toBeTruthy();
+  const [url, init] = mock.mock.calls.find(([, i]) => i?.method === "POST")!;
+  expect([url, JSON.parse(init!.body as string)]).toMatchObject(["/api/package-links/tok/claims", { files: ["bim/model one.ifc"], reviewer: "Site office" }]);
 });
 
 it("says a link does not work without guessing why, and lets an outage be tried again", async () => {

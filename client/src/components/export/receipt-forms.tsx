@@ -156,9 +156,13 @@ function FilesChecked({ paths }: { paths: string[] }) {
 }
 
 export function RecordCheckForm({ receipt }: { receipt: PackageReceipt }) {
+  return <CheckForm packageId={receipt.packageId} path={`/api/exports/${receipt.packageId}/receipts/${receipt.sequence}/claims`} files={receipt.files.map((f) => f.path)} />;
+}
+/** Also shown to a recipient, whose link says where it is sent (#1097). */
+export function CheckForm({ packageId, path, files, onDone }: { packageId: string; path: string; files: string[]; onDone?: () => void }) {
   return (
     <ReceiptForm
-      packageId={receipt.packageId} label="Record a check" submit="Record check" busy="Recording…" path={`/api/exports/${receipt.packageId}/receipts/${receipt.sequence}/claims`}
+      packageId={packageId} label="Record a check" submit="Record check" busy="Recording…" path={path} onDone={onDone}
       body={(d): ClaimRequest => ({
         aspect: text(d, "aspect") as ClaimRequest["aspect"],
         files: d.getAll("files").map(String),
@@ -181,7 +185,7 @@ export function RecordCheckForm({ receipt }: { receipt: PackageReceipt }) {
       <Text label="Differences or losses seen (write None if none)" name="observedLoss" required max={1000} />
       <Choice label="Kind of evidence" name="evidence" options={CLAIM_EVIDENCE} />
       <Text label="Valid until" name="validUntil" type="date" />
-      <FilesChecked paths={receipt.files.map((f) => f.path)} />
+      <FilesChecked paths={files} />
     </ReceiptForm>
   );
 }

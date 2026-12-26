@@ -6,6 +6,7 @@ import app from "../index";
 import { TEST_ORIGIN, json, requestAs } from "./helpers";
 import { packageFixture, type PackageFixture } from "./package-fixture";
 import { sweepExpiredPackages } from "../services/export/lifetime";
+import { MAX_LINK_CLAIMS } from "../routes/package-links";
 import { sweepRevocations } from "../services/withdrawals";
 
 let f: PackageFixture, id: string;
@@ -15,7 +16,7 @@ beforeEach(async () => {
   id = await f.pack();
   await f.receipt(id);
 });
-afterEach(() => { vi.restoreAllMocks(); delete env.PACKAGE_SHARING; delete env.EXPORT_PACKAGE_LIFETIME_DAYS; env.WITHDRAWAL_RECORD = "off"; });
+afterEach(() => { vi.restoreAllMocks(); delete env.PACKAGE_SHARING; delete env.PACKAGE_RECIPIENT_CLAIMS; delete env.EXPORT_PACKAGE_LIFETIME_DAYS; env.WITHDRAWAL_RECORD = "off"; });
 
 type Made = { link: { id: string; recipient: string; state: string }; token: string; path: string };
 const create = (body: object = {}, pkg = id, as = f.user) => requestAs(as, `/api/exports/${pkg}/links`, json("POST", { expiresInHours: 24, ...body }));
@@ -25,7 +26,13 @@ const link = async (body: object = {}) => {
   return (await res.json()) as Made;
 };
 /** No cookie at all: the recipient has no session. */
-const open = (path: string, init: RequestInit = {}, on = env) => app.fetch(new Request(`${TEST_ORIGIN}/api/package-links/${path}`, init), on);
+let calls = 0;
+const open = (path: string, init: RequestInit = {}, on = env) => {
+  const headers = new Headers(init.headers);
+  // Another address each time, so the real limiter of the test runtime does not count these together.
+  if (!headers.has("cf-connecting-ip")) headers.set("cf-connecting-ip", `198.51.100.${++calls}`);
+  return app.fetch(new Request(`${TEST_ORIGIN}/api/package-links/${path}`, { ...init, headers }), on);
+};
 const statuses = (token: string, file: string) => Promise.all([token, `${token}/archive`, `${token}/files/${file}`].map(async (p) => (await open(p)).status));
 type Shown = { files: { path: string; bytes: number; sha256: string }[]; receipt: { digest: string } };
 const list = () => f.get<{ available: boolean; links: { id: string; downloads: number; lastDownloadAt: string | null; state: string }[] }>(`/api/exports/${id}/links`);
@@ -134,6 +141,45 @@ describe("a password", () => {
     const unknown = [];
     for (let i = 0; i < 4; i++) unknown.push((await open(`missing-${i}/unlock`, { ...json("POST", { password: "x" }), headers: { "Content-Type": "application/json", "cf-connecting-ip": "192.0.2.50" } }, limited)).status);
     expect(unknown).toEqual([404, 404, 404, 429]);
+  });
+});
+
+describe("a check recorded through a link", () => {
+  const check = (files: string[], over: object = {}) => json("POST", {
+    aspect: "geometry", files, receiver: { application: "Synthetic viewer", version: "1", environment: "test" }, test: "Opened it", result: "passed", observedLoss: "None", evidence: "software", reviewer: "Site office", ...over,
+  });
+
+  it("is refused until the owner turns it on, whatever else is on", async () => {
+    const { token } = await link(), shown = (await (await open(token)).json()) as Shown & { mayRecordChecks: boolean };
+    expect(shown.mayRecordChecks).toBe(false);
+    expect((await open(`${token}/claims`, check([shown.files[0].path]))).status).toBe(404);
+    env.PACKAGE_RECIPIENT_CLAIMS = "on";
+    env.PACKAGE_SHARING = "off";
+    expect((await open(`${token}/claims`, check([shown.files[0].path]))).status).toBe(404);
+  });
+
+  it("is stored as the recipient's, and never counts as a separate check", async () => {
+    env.PACKAGE_RECIPIENT_CLAIMS = "on";
+    const { token, link: made } = await link({ recipient: "Workshop B", password: "opensesame" }), files = [(await f.get<{ receipt: Shown }>(`/api/exports/${id}/receipts/1`)).receipt.files[0].path];
+    expect((await open(`${token}/claims`, check(files))).status).toBe(401);
+    const { grant } = (await (await open(`${token}/unlock`, json("POST", { password: "opensesame" }))).json()) as { grant: string };
+    const at = `${token}/claims?grant=${encodeURIComponent(grant)}`;
+    expect((await open(at, check(files, { source: "owner" }))).status).toBe(400);
+    expect((await open(at, check(["not-in-it.txt"]))).status).toBe(400);
+    const res = await open(at, check(files));
+    expect([res.status, await res.json()]).toEqual([201, { source: "recipient", recordedAt: expect.any(String) }]);
+    expect((await f.post(`/api/exports/${id}/receipts/1/claims`, JSON.parse(check(files).body as string))).status).toBe(201);
+    const { claims } = await f.get<{ claims: { source: string; link?: object }[] }>(`/api/exports/${id}/receipts/1`);
+    expect(claims.map((c) => [c.source, c.link])).toEqual([["recipient", { id: made.id, recipient: "Workshop B" }], ["owner", undefined]]);
+    expect(await f.get(`/api/exports/${id}/validation`)).toMatchObject({ summary: { state: "not-yet" } });
+  });
+
+  it("can be recorded a limited number of times by one link", async () => {
+    env.PACKAGE_RECIPIENT_CLAIMS = "on";
+    const { token } = await link(), files = [((await (await open(token)).json()) as Shown).files[0].path];
+    for (let i = 0; i < MAX_LINK_CLAIMS; i++) expect((await open(`${token}/claims`, check(files))).status).toBe(201);
+    expect((await open(`${token}/claims`, check(files))).status).toBe(409);
+    expect((await open(`${(await link()).token}/claims`, check(files))).status).toBe(201);
   });
 });
 

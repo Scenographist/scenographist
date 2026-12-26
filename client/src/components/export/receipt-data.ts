@@ -52,6 +52,8 @@ export interface JudgedClaim {
   request: ClaimRequest;
   /** Who typed it. Absent from an older Worker, where only the owner could. */
   source?: "owner" | "recipient";
+  /** Whom the owner made the recipient's link for. */
+  link?: { id: string; recipient: string };
   recordedAt: string;
   state: "current" | "expired" | "suspended";
   reasons: string[];
@@ -169,7 +171,7 @@ export function recordedStates({ enabled, list, issued, detail: read, sequence }
       opened: { mark: "○", state: "not-yet", text: "Not recorded as opened by a check that still holds" },
     };
   }
-  const said = unique(held.map((c) => `${c.request.aspect} ${c.request.result} in ${c.request.receiver.application} ${c.request.receiver.version} (${c.request.evidence}, by ${c.request.reviewer})`));
+  const said = unique(held.map((c) => `${c.request.aspect} ${c.request.result} in ${c.request.receiver.application} ${c.request.receiver.version} (${c.request.evidence}, by ${c.request.reviewer}${c.source === "recipient" ? ", sent by the recipient" : ""})`));
   const failed = held.some((c) => c.request.result === "failed");
   const passed = held.some((c) => c.request.result === "passed");
   const opened = held.filter((c) => c.request.result !== "failed");

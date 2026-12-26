@@ -188,6 +188,11 @@ const ACCESS: Record<string, Access> = {
   "POST /api/exports/:id/links": "owner",
   "GET /api/exports/:id/links/:linkId": "owner",
   "DELETE /api/exports/:id/links/:linkId": "owner",
+  "POST /api/package-links/:token/claims": "link-token",
+  "GET /api/projects/:id/receipts": "owner",
+  "GET /api/receipt-verification": "public",
+  "POST /api/projects/:id/estimates/:estimateId/archive": "owner",
+  "DELETE /api/projects/:id/estimates/:estimateId/archive": "owner",
   "GET /api/package-links/:token": "link-token",
   "POST /api/package-links/:token/unlock": "link-token",
   "GET /api/package-links/:token/archive": "link-token",
@@ -326,6 +331,7 @@ const unlimited = Object.create(env, {
     ),
   ),
   PACKAGE_SHARING: { value: "on" },
+  PACKAGE_RECIPIENT_CLAIMS: { value: "on" },
   EXPORT_VALIDATION_SECRET: { value: "synthetic-checker-secret-0123456789" },
 }) as typeof env;
 async function send(path: string, init: RequestInit = {}, user?: TestUser) {
