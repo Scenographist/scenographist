@@ -30,7 +30,7 @@
 import type { Env } from "../env";
 import { adaptersForKind, adapterProblem, type ProviderAdapter } from "./adapters";
 import { providerEntry, isProviderId, type ProviderId } from "./providers";
-import { approvedCeiling, priceTable } from "./pricing";
+import { approvedCeiling, priceTable, studioJobs } from "./pricing";
 import { executionRefused } from "./executionPolicy";
 import "./adapters";
 import { assistanceModelDecision, type AssistanceRole } from "./assistanceModels";
@@ -100,6 +100,9 @@ const KIND_LABEL: Record<string, string> = {
 };
 /** Kinds the route refuses without an approved price row (imageLayout.ts, parts.ts, generation.ts). */
 const PRICE_REQUIRED = new Set(["image_layout", "segmentation", "prompt"]);
+
+/** Kinds with a provisional price, off until studioJobs is approved (pricing.ts, jobs.ts). */
+const PRICED_JOBS = new Set(["object", "world"]);
 
 const MESSAGE: Record<CapabilityReason, (label: string) => string> = {
   ok: (l) => `${l} is available.`,
@@ -256,6 +259,9 @@ export function evaluateCapabilities(
     else if (s.off) [state, reason, since] = ["disabled", s.off.reason, s.off.since];
     else if (missing.length)
       [state, reason] = ["unconfigured", missing.some((n) => s.bindings?.includes(n)) ? "binding_missing" : "setting_missing"];
+    // The same order as quoteJob: a missing key is named first.
+    else if (PRICED_JOBS.has(s.id.split(".")[1]) && s.area === "generation" && !studioJobs.approved)
+      [state, reason] = ["disabled", "price_missing"];
     else if (s.model && !(decision = assistanceModelDecision(s.model.id, s.model.role)).ok)
       [state, reason] = ["disabled", decision.reason];
     else if (s.provider && failing.has(s.provider))

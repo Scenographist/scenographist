@@ -7,6 +7,11 @@
  * table wrangler uses.
  */
 import { env, applyD1Migrations } from "cloudflare:test";
+import { studioJobs } from "../services/pricing";
+
+// Studio jobs are refused until the owner approves their prices. Tests of what a
+// job does need them on; studio-job-gate.test.ts covers the real setting.
+studioJobs.approved = true;
 
 // Runtime tests cannot spend AI credits; model tests inject recorded responses.
 env.AI.run = async () => { throw new Error("Live Workers AI is disabled in tests; inject a recorded model"); };
