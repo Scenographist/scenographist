@@ -144,6 +144,16 @@ describe.each(["object", "world", "segmentation", "image_layout"])("a %s job who
       .toEqual({ status: "failed", error: SCENE_GONE, provider_job_id: null, started_at: null });
   });
 
+  it("is not ended by a message that names another scene", async () => {
+    const { message } = await queueJob(requests()[kind]);
+    await env.DB.prepare("DELETE FROM scenes WHERE id = ?").bind(scenes.bob).run();
+    const before = await jobs();
+    for (const sceneId of [scenes.alice, scenes.bobOther])
+      expect(await deliver({ ...message, sceneId } as unknown as QueueBody, 3)).toEqual(["ack"]);
+    expect(calls).toEqual([]);
+    expect(await jobs()).toEqual(before);
+  });
+
   it("cannot be retried, and refusing changes nothing", async () => {
     const { id } = await queueJob(requests()[kind]);
     await env.DB.prepare("UPDATE generation_jobs SET status = 'failed', error = 'Provider error' WHERE id = ?").bind(id).run();
