@@ -101,6 +101,9 @@ test('Connect and back by S, chooser, rail and Back keeps the scene, selection a
       await expect(page.getByTestId('link-workspace-connect')).toHaveAttribute('aria-current', 'page');
       await expect(page.getByTestId('link-workspace-connect')).toContainText('Current');
       await expect(page.getByTestId('link-workspace-review')).toHaveAttribute('href', `/studio/${scene.id}?review=1`);
+      // The menu is on screen a moment before it listens for keys; once it has the focus, it does.
+      const menu = page.getByRole('dialog', { name: 'Workspace', exact: true });
+      await expect.poll(() => menu.evaluate((el) => el.contains(document.activeElement))).toBe(true);
       await page.keyboard.press('Escape');
       await expect(page.getByRole('navigation', { name: 'Workspaces' })).toHaveCount(0);
     }
