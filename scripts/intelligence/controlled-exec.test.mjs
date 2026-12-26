@@ -96,6 +96,34 @@ test('broker: reads, writes and commands outside the policy are denied and audit
   } finally { b.close(); wt.remove(); }
 });
 
+test('broker: nested Git files, odd names and malformed arguments are denied and audited', () => {
+  const wt = worktreeAt(repo, START);
+  const b = createBroker({ root: wt.dir, policy: policy(), identity: 'agent-local-1', clock, trustedFixtureCommands: true });
+  try {
+    put(wt.dir, 'a\nb/.env', 'SECRET');
+    let deep = 'x';
+    for (let i = 0; i < 5_000; i++) deep = [deep];
+    const paths = ['src/sub/.git/config', 'src/.git', 'a\nb/.env', 1 / 0, deep, 'x'.repeat(5_000_000), null];
+    for (const path of paths) for (const [tool, args] of [['read', { path }], ['write', { path, content: 'x' }]]) assert.equal(b.handle({ tool, args }).allowed, false);
+    for (const tool of [deep, 1 / 0, null, 'y'.repeat(5_000_000)]) assert.equal(b.handle({ tool, args: {} }).allowed, false);
+    assert.equal(b.handle({ tool: 'read', args: { ['z'.repeat(5_000_000)]: 1 } }).allowed, false);
+    assert.equal(b.log.length, 2 * paths.length + 5);
+    assert.ok(JSON.stringify(b.log).length < 20_000);
+    assert.equal(verifyAudit(b.log), -1);
+  } finally { b.close(); wt.remove(); }
+});
+
+test('a change with a file that git ignores is refused, since the patch would not hold it', () => {
+  const wt = worktreeAt(repo, START);
+  try {
+    put(wt.dir, '.gitignore', '*.log\n');
+    put(wt.dir, 'src/data.txt', 'x');
+    assert.ok(patchOf(wt.dir, START).bytes.length);
+    put(wt.dir, 'src/data.log', 'x');
+    assert.throws(() => patchOf(wt.dir, START), /git ignores/);
+  } finally { wt.remove(); }
+});
+
 test('audit log is hash-chained, records digests instead of written content, and detects tampering', () => {
   const { log } = agentPatch((b) => {
     assert.equal(b.handle({ tool: 'write', args: { path: 'src/add.mjs', content: FIX } }).allowed, true);
@@ -168,7 +196,7 @@ test('patch verification denials: digest, independence, policy paths, oracle pat
   const good = agentPatch((b) => b.handle({ tool: 'write', args: { path: 'src/add.mjs', content: FIX } }));
   const flipped = Buffer.from(good.bytes); flipped[flipped.length - 3] ^= 1;
   assert.equal(v({ bytes: flipped, digest: good.digest }).reason, 'patch bytes do not match the expected digest');
-  assert.equal(v(good, { verifiedBy: 'agent-local-1' }).reason, 'the verifier produced this patch; verification must be independent');
+  for (const verifiedBy of ['agent-local-1', 'Agent-Local-1']) assert.equal(v(good, { verifiedBy }).reason, 'the verifier produced this patch; verification must be independent');
   // A malicious agent edits the workspace directly, bypassing the broker: the verifier still refuses.
   const ci = agentPatch((_, dir) => put(dir, '.github/workflows/ci.yml', 'on: push\njobs: {}\n'));
   assert.equal(v(ci).reason, 'patch changes .github/workflows/ci.yml, which the policy does not allow');
@@ -212,6 +240,10 @@ test('submission is an inert handoff and requires distinct isolated verification
     { now: '2026-12-21T13:00:00Z' }, { receipt: { ...receipt, schema: SCHEMA } },
     { receipt: { ...receipt, resultTree: 'f'.repeat(40) } }, { approval: { ...approval, approver: receipt.producedBy } },
   ]) assert.equal(ask(modified).ready, false);
+  // An approval edited after the owner gave it, and a producer who approves under another spelling.
+  assert.deepEqual(ask({ approval: { ...approval, expiresAt: '2026-12-21T12:00:00Z' } }).problems, ['separately trusted approval and verification digests are required']);
+  const self = { ...approval, approver: 'Agent-Local-1' };
+  assert.deepEqual(ask({ approval: self, trusted: { ...trusted, approver: self.approver, approvalDigest: digest(self) } }).problems, ['an independent human approver is required']);
 });
 
 test('sealed verification validates exact public patch bytes and cannot fall back to the host', (t) => {
@@ -224,6 +256,7 @@ test('sealed verification validates exact public patch bytes and cannot fall bac
   };
   assert.match(verifySealedPatch({ ...opts, expectedDigest: '0'.repeat(64) }).reason, /patch bytes/);
   assert.match(verifySealedPatch({ ...opts, verifiedBy: opts.producedBy }).reason, /independent/);
+  assert.match(verifySealedPatch({ ...opts, verifiedBy: opts.producedBy.toUpperCase() }).reason, /independent/);
   assert.match(verifySealedPatch({ ...opts, publicFiles: ['.git'] }).reason, /unsafe public/);
   assert.match(verifySealedPatch({ ...opts, publicFiles: ['test/add.visible.test.mjs'] }).reason, /unobserved file/);
   assert.match(verifyPatch({ ...opts, oracle: ORACLE }).reason, /trusted fixtures/);

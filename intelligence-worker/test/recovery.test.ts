@@ -144,6 +144,25 @@ test('the weekly retention report checks the switch and never deletes eligible s
   assert.equal(v.objects.size, 1);
 });
 
+test('an object that arrives after the planned time of the report is new, and a wrong clock is an error', async () => {
+  const q = emulatedR2();
+  let uploaded = new Date(103_000);
+  q.list = async () => ({ objects: [{ key: 'batches/evidence/x', uploaded }], truncated: false });
+  const report = await reportRetention(q, emulatedR2(), 100, null);
+  assert.deepEqual([report.quarantine.objects, report.quarantine.oldestAgeSeconds], [1, 0]);
+  for (uploaded of [new Date((100 + 86_401) * 1_000), new Date(NaN)]) await assert.rejects(reportRetention(q, emulatedR2(), 100, null), /timestamp/);
+});
+
+test('an existing object with the right size and other bytes is not taken for the evidence', async () => {
+  const bucket = emulatedR2();
+  const bytes = new TextEncoder().encode(TEST_EVENTS);
+  const digest = await sha256Hex(bytes);
+  const other = Uint8Array.from(bytes);
+  other[0] ^= 1;
+  await bucket.put(evidenceKey(digest), other);
+  assert.equal(await writeEvidence(bucket, digest, bytes), false);
+});
+
 test('bounded retention reports partial listings honestly', async () => {
   const q = emulatedR2();
   let requests = 0;
@@ -263,4 +282,13 @@ for (const [name, deeper] of [
 
   assert.equal((sqlite.prepare('SELECT count(*) AS n FROM evidence_revocations').get() as { n: number }).n, 0);
   assert.throws(() => restoreLocalBackup(input), /revocation ledger is incomplete/);
+});
+
+test('a restore refuses a current ledger that does not know a decision in the backup', async () => {
+  const r = rig();
+  await decideEvidence(r, 'approved');
+  const bundle = await captureLocalBackup({
+    database: r.env.INTEL_DB.sqlite, quarantine: r.env.INTEL_QUARANTINE, verified: r.env.INTEL_OBJECTS, testedSha: SHA, createdAt: AT,
+  });
+  assert.throws(() => restoreLocalBackup({ backup: bundle, trustedManifestDigest: bundle.manifestDigest, currentRevocations: rig().env.INTEL_DB.sqlite, restoredAt: RESTORED_AT }), /older than the backup/);
 });

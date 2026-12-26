@@ -84,6 +84,8 @@ function validatePackage(bundle, options, snapshot) {
     exactTime(entry.expiresAt)), 'invalid-manifest');
   requireThat(recordDigest(manifest) === g.manifestDigest, 'tampered-manifest');
 
+  // A withdrawal is about the evidence. Another approval of the same evidence doesn't outlive it.
+  const withdrawn = new Set(Object.values(snapshot.records).filter((record) => record?.state === 'revoked').map((record) => record.subject?.digest));
   const used = new Set();
   for (const [i, entry] of manifest.entries.entries()) {
     const decision = snapshot.records[entry.admissionId];
@@ -98,6 +100,7 @@ function validatePackage(bundle, options, snapshot) {
     requireThat(PURPOSES.every((purpose) => g.rights[purpose] !== 'granted' || decision.rights[purpose] === 'granted'), 'rights-exceeded');
     const record = evidence[i];
     const { kind, digest } = decision.subject;
+    requireThat(!withdrawn.has(digest), 'revoked-evidence');
     requireThat(record?.repository === repository && record.testedSha === decision.testedSha &&
       validate(kind, record).length === 0 && recordDigest(record) === digest && !used.has(digest), 'evidence-mismatch');
     used.add(digest);
@@ -230,6 +233,7 @@ export class GenerationStore {
   #root;
   #file;
   #options;
+  #maxBytes;
   #observedEpoch = 0;
   #observedTime = 0;
 
@@ -237,6 +241,8 @@ export class GenerationStore {
     this.#root = realpathSync(root);
     this.#file = join(this.#root, 'generations.json');
     this.#options = options;
+    // A caller may ask for less room, never for more.
+    this.#maxBytes = Math.min(options.maxStoreBytes ?? MAX_STORE_BYTES, MAX_STORE_BYTES);
     const { checkpoint } = options;
     if (checkpoint instanceof FileCheckpoint) {
       // A checkpoint inside the store would be restored together with it.
@@ -303,7 +309,7 @@ export class GenerationStore {
       const result = change(state);
       if (!result.next) return result.value;
       const bytes = Buffer.from(canonicalJson(result.next));
-      requireThat(bytes.length <= MAX_STORE_BYTES, 'store-full');
+      requireThat(bytes.length <= this.#maxBytes, 'store-full');
       // Check the exact persisted representation before activation.
       parseJson(decodeUtf8(bytes));
       const before = recordDigest(state);
@@ -367,8 +373,11 @@ export class GenerationStore {
       if (head) {
         requireThat(g.number === head.number + 1 && validate('generation', g, { predecessor: head }).length === 0, 'stale-generation');
       } else requireThat(g.number === 1, 'stale-generation');
+      let history = [...state.history, bundle].slice(-KEEP);
+      // Large packages: keep fewer earlier ones, rather than refuse every new one from here on.
+      while (history.length > 1 && Buffer.byteLength(canonicalJson({ ...state, active: digest, history })) > this.#maxBytes) history = history.slice(1);
       return {
-        next: { ...state, active: digest, history: [...state.history, bundle].slice(-KEEP) },
+        next: { ...state, active: digest, history },
         value: { digest, duplicate: false },
         recheck: () => this.#verify(bundle, state, 'install', 'collector'),
       };

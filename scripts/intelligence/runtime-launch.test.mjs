@@ -121,6 +121,7 @@ test('a program, a library or weights that are not the approved ones never start
     appendFileSync(join(f.root, file), 'x');
     assert.match((await f.gate()).blockers().join(), pattern);
     await refused(f.start({ gate }), /not the approved one/);
+    await refused(f.start({ gate, admission: { ...f.admission, machine: { ...f.admission.machine, context: 1 } } }), /not the one the gate checked/);
   }
   const f = await setup(t);
   f.state.approved = false;
@@ -266,11 +267,11 @@ test('the runtime does not outlive a supervisor that is killed', { skip }, async
   writeFileSync(input, JSON.stringify({ admission: f.admission, registry: f.models, weightsRoot: f.root, runtimePath: join(f.root, 'server') }));
   const child = spawn(process.execPath, ['--input-type=module', '-e', `
     import { readFileSync } from 'node:fs';
-    const [launcher, input] = process.argv.slice(1);
+    const [launcher, input, digest] = process.argv.slice(1);
     const { launchRuntime } = await import(launcher);
-    const { pid } = await launchRuntime({ ...JSON.parse(readFileSync(input, 'utf8')), gate: { digest: null, blockers: () => [], admitted: () => [] } });
+    const { pid } = await launchRuntime({ ...JSON.parse(readFileSync(input, 'utf8')), gate: { digest, blockers: () => [], admitted: () => [] } });
     process.stdout.write(String(pid));
-    setInterval(() => {}, 1_000);`, new URL('./runtime-launch.mjs', import.meta.url).href, input], { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, TMPDIR: f.root } }); // its private copy stays behind
+    setInterval(() => {}, 1_000);`, new URL('./runtime-launch.mjs', import.meta.url).href, input, recordDigest(f.admission)], { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, TMPDIR: f.root } }); // its private copy stays behind
   const pid = Number(String((await once(child.stdout, 'data'))[0]));
   assert.equal(alive(pid), true);
   child.kill('SIGKILL');

@@ -15,7 +15,7 @@ The command only reads. It signs, revokes and sends nothing.
 
 | Field | Meaning | What to do |
 | --- | --- | --- |
-| `withdrawn` | Approvals whose key is revoked or no longer registered | Review each again. An honest one needs a new review and a signature from a current key. |
+| `withdrawn` | Approvals whose key is revoked or no longer registered | Stop using them. The same item can't be approved again ([why](admission.md#limitations)): produce new evidence and review that. |
 | `damaged` | Records that are altered or filed under another id | Restore the store from a backup, then run this again. |
 | `server` | Rights the server grants and the signed records do not. `not-in-store` means the reviewer's store has no such decision. | Do not use these admissions. |
 

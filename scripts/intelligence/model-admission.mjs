@@ -13,6 +13,7 @@ import { open } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { checkInstalled, endpointProblem, fitBudget, memoryEstimate, validateRegistry } from './local-runtime.mjs';
 import { recordDigest } from './schemas.mjs';
+import { samePerson } from './sealed-eval.mjs';
 
 export const SCHEMA = 'sceno.intelligence.model-admission/v1';
 export const PURPOSES = Object.freeze(['qualification']);
@@ -41,7 +42,7 @@ export function validateAdmission(a) {
   if (!closed(m, ['fingerprint', 'device', 'context']) || !text(m.fingerprint, HEX64) || !text(m.device, /^(?:cpu|gpu:\d{1,2})$/) || !Number.isSafeInteger(m.context) || m.context < 1) out.push('admission: machine needs its fingerprint, a device and a context size');
   if (!PURPOSES.includes(a.purpose)) out.push('admission: the only purpose is qualification');
   if (![a.requestedBy, a.approver].every((name) => text(name, ID))) out.push('admission: requestedBy and approver');
-  else if (a.requestedBy === a.approver) out.push('admission: whoever asked cannot approve');
+  else if (samePerson(a.requestedBy, a.approver)) out.push('admission: whoever asked cannot approve');
   const from = time(a.approvedAt);
   const to = time(a.expiresAt);
   if (from === null || to === null || to <= from || to - from > MAX_DAYS * 86_400_000) out.push(`admission: it must end within ${MAX_DAYS} days of its approval`);
@@ -90,7 +91,7 @@ export async function modelAdmission({ admission, licenseText, registry, weights
       if (machine.context > entry.architecture.contextMax) fixed.push('memory: the context is larger than the model supports');
       else {
         const { layers, kvHeads, headDim } = entry.architecture;
-        const fit = fitBudget(memoryEstimate({ parameters: entry.parameters, quantization: entry.quantization, layers, kvHeads, headDim, context: machine.context }), hardware, { device: machine.device });
+        const fit = fitBudget(memoryEstimate({ parameters: entry.parameters, quantization: entry.quantization, layers, kvHeads, headDim, context: machine.context, fileBytes: entry.weights.bytes }), hardware, { device: machine.device });
         if (!fit.fits) fixed.push(`memory: ${fit.reason}`);
       }
     }

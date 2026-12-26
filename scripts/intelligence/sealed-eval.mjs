@@ -59,6 +59,8 @@ function closed(obj, keys) {
 const uint = (n, max = Number.MAX_SAFE_INTEGER) => Number.isSafeInteger(n) && n >= 0 && n <= max;
 const str = (s, max) => typeof s === 'string' && s.length > 0 && s.length <= max;
 /** Lower case, whitespace collapsed, trimmed: how answers and outputs are compared. */
+/** Two names that differ only in capitals are the same person or agent. */
+export const samePerson = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 export const normalise = (s) => String(s).toLowerCase().replace(/\s+/g, ' ').trim();
 
 // ---- Validation (each returns a list of problems; empty means valid) ----------
@@ -91,8 +93,8 @@ export function validateOracle(o, suite) {
   for (const [id, t] of tasks) {
     const a = o.answers[id];
     if (a === undefined) e.push(`oracle: no answer for ${id}`);
-    else if (t.oracle === 'exact' && !str(a, LIMITS.answer)) e.push(`oracle: ${id} needs one answer string`);
-    else if (t.oracle === 'set' && !(Array.isArray(a) && a.length > 0 && a.every((x) => str(x, LIMITS.answer)) && new Set(a.map(normalise)).size === a.length))
+    else if (t.oracle === 'exact' && !(str(a, LIMITS.answer) && normalise(a))) e.push(`oracle: ${id} needs one answer string`);
+    else if (t.oracle === 'set' && !(Array.isArray(a) && a.length > 0 && a.every((x) => str(x, LIMITS.answer) && normalise(x)) && new Set(a.map(normalise)).size === a.length))
       e.push(`oracle: ${id} needs a list of distinct answer strings`);
   }
   return e;
@@ -161,7 +163,8 @@ const answersOf = (oracle) => Object.entries(oracle.answers).flatMap(([taskId, a
 export function contamination(suite, oracle, corpus = null) {
   const places = [
     ...suite.tasks.map((t) => ({ where: `suite task ${t.id}`, text: t.prompt })),
-    ...(corpus ? corpus.docs.map((d) => ({ where: `corpus doc ${d.id}`, text: d.text })) : []),
+    // Retrieval hands over a document's id as well as its text.
+    ...(corpus ? corpus.docs.flatMap((d) => [{ where: `corpus doc ${d.id}`, text: d.text }, { where: `corpus id ${d.id}`, text: d.id }]) : []),
   ].map((p) => ({ ...p, norm: normalise(p.text) }));
   const leaks = [], unchecked = new Set();
   for (const a of answersOf(oracle)) {
@@ -196,7 +199,7 @@ export function score({ suite, oracle, plan, run, scorer, corpus = null }) {
   if (plan.suiteDigest !== digest(suite)) problems.push('plan: made for a different suite');
   if (plan.startSha !== suite.startSha) problems.push('plan: startSha differs from the suite');
   if (!ID.test(scorer ?? '')) problems.push('scorer identity');
-  else if (scorer === run.producedBy) problems.push(`scorer ${scorer} produced this run; scoring must be independent`);
+  else if (samePerson(scorer, run.producedBy)) problems.push(`scorer ${scorer} produced this run; scoring must be independent`);
   if (run.arm === 'retrieval') {
     if (!corpus) problems.push('retrieval run: the corpus it read is required to check contamination');
     else {
@@ -232,7 +235,11 @@ export function score({ suite, oracle, plan, run, scorer, corpus = null }) {
 export function compare(plan, scores) {
   const pd = digest(plan);
   const problems = [];
-  for (const s of scores) if (s.planDigest !== pd) problems.push(`score for ${s.arm} is under a different plan`);
+  for (const s of scores) {
+    if (s.planDigest !== pd) problems.push(`score for ${s.arm} is under a different plan`);
+    if (samePerson(s.scoredBy, s.producedBy)) problems.push(`score for ${s.arm} was made by its own runner`);
+    if (!Array.isArray(s.tasks) || s.total !== s.tasks.length || s.passed !== s.tasks.filter((t) => t?.verdict === 'pass').length) problems.push(`score for ${s.arm} does not add up`);
+  }
   if (new Set(scores.map((s) => s.oracleDigest)).size > 1) problems.push('scores use different oracles');
   if (new Set(scores.map((s) => s.arm)).size !== scores.length) problems.push('an arm is scored twice');
   if (problems.length) throw new ScoreRefused(problems);

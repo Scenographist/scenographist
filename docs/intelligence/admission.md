@@ -123,9 +123,18 @@ CI runs it in `validate` through the existing
 - **Registry key status is all that limits a key in time.** Nothing records
   when a key became valid or invalid, so a record signed before a key was
   revoked also stops verifying. This is deliberate (fail closed), but it
-  means an honest record must be signed again after a key is rotated.
+  means that revoking a key ends every approval it signed. **Such an approval
+  can't be given again for the same item**: its id comes from the repository,
+  commit, subject and producer, and that id stays refused as `revoked-key`.
+  The way out is new evidence, for example from a new run on a later commit.
+  A second review of the same item needs a versioned id, which doesn't exist
+  yet. To replace a key that isn't compromised without this loss, destroy its
+  private half and leave the public one `active`.
   **No key expires by itself**: a key nobody revokes stays valid. What does run
   out is each approval, after the consumer's `maxApprovalAgeMs`.
+- **Producer names are taken as given.** A producer that isn't in the key
+  registry is only a name. The rule against approving one's own work is as
+  strong as the collector's proof of who produced the item.
 - **Generation synchronization (#604) is not here.** It needs INT-22 (#602).
 
 ## Rollback
