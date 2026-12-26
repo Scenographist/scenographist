@@ -360,9 +360,9 @@ added to the list, with a test, before the check passes again.
 | `budget-ceiling-missing`, `budget-currency-mismatch`, `budget-exceeded` | No ceiling amount; currencies differ; estimates above the ceiling. |
 | `budget-line-mismatch`, `budget-unknowns-unlisted`, `estimate-basis-missing` | Not exactly one line per resource; unknown lines not listed; an estimate that does not cite a price record under `docs/intelligence/prices/`. |
 | `owner-value-without-approval` | A placeholder ceiling that is not 0, or an owner-set ceiling without the owner's recorded spend approval. |
-| `kill-switch-missing`, `kill-switch-incomplete`, `kill-switch-initially-released` | No kill switch; it does not stop ingestion, queue, cron and GPU; it starts released. |
+| `kill-switch-missing`, `kill-switch-incomplete`, `kill-switch-initially-released` | No kill switch; it does not stop ingestion, queue, cron, GPU and local installs; it starts released. |
 | `kill-switch-engage-not-authorized`, `kill-switch-release-not-owner` | An engager the matrix does not grant, or a machine engager whose signed `engageRequestKind` (`kill-switch`) is not an ingestion kind it may post; a releaser other than the owner. |
-| `approval-without-record`, `approval-inconsistent`, `approval-step-missing`, `approval-step-invalid` | See the approval procedure; every resource needs a provision step, and spend and secrets need their steps. |
+| `approval-without-record`, `approval-inconsistent`, `approval-step-missing`, `approval-step-invalid` | See the approval procedure; every resource needs a provision step, and spend, secrets and the deployment of both Workers, the crons and the kill switch need their steps. |
 | `placeholder-real-looking` | The owner alert's destination address (plan `destinationAddress`, example `destination_address`) is anything but `REPLACE_WITH_OWNER_ALERT_ADDRESS`. An account id, database id or hostname is not a `REPLACE_WITH_...` placeholder, or the placeholder carries a UUID, a 32-hex id, a run of more than 7 hexadecimal characters, more than 8 characters in total in `_`-separated segments made only of 0-9 and A-F, or more than 4 digits. The last two stop an id split into short chunks. Checked in the plan and in the example file. |
 | `example-config-drift` | The example file differs from the plan, adds a key, a route or an environment table, or cannot be read (an address key such as `destination_address` inside an inline table cannot be read). `compatibility_date` (a real `YYYY-MM-DD`) and `compatibility_flags` (flag names) are accepted only at the top level, and `migrations_dir` (a relative repository path) only in a `[[d1_databases]]` entry; anywhere else, or in another shape, they are drift. Keys are compared inside their table entry, so a binding moved to another table, or swapped between two buckets, is drift. |
 
@@ -455,7 +455,9 @@ runs none of it. A binding or cron added on one side only fails the test.
   has an owner record with a real UTC time and a reference. It does not check
   that the time is plausible (a date in 1970 or 2099 is accepted), that the
   reference exists, or the order of steps (a deploy step can be approved while
-  provision steps are not). The owner's review must check these.
+  provision steps are not). It also accepts approved steps while prices are
+  unknown and the ceiling is 0, and two deploy steps for one resource, of which
+  only one is approved. The owner's review must check these.
 - Value detection outside `secrets[]` recognises only known credential
   prefixes. A short value, or `token=` followed by a value in prose, is not
   found.

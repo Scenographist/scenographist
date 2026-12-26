@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { expireDeleted, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import type { ProjectFile } from "../../shared/files";
 import { isOwnerSceneMedia } from "../lib/scene-media-access";
 
@@ -124,6 +124,8 @@ describe("project files (#152)", () => {
     expect((await requestAs(owner, a.url)).status).toBe(404);
     expect(await list(owner, projectId)).toHaveLength(1);
     expect((await requestAs(owner, `/api/projects/${projectId}`, { method: "DELETE" })).status).toBe(204);
+    expect((await env.BUCKET.list({ prefix: `users/${owner.id}/projects/${projectId}/` })).objects).toHaveLength(1);
+    await expireDeleted();
     expect((await env.BUCKET.list({ prefix: `users/${owner.id}/projects/${projectId}/` })).objects).toEqual([]);
   });
 });

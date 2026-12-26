@@ -12,7 +12,7 @@
 //      bomb or duplicate gets through;
 //   5. bound to the run by its manifest.json (#586), against a manifest digest
 //      and job the caller holds, never against anything in the zip;
-//   6. reduced to a record, and its JSON, JSONL and text members are redacted
+//   6. reduced to a record, and its JSON and JSONL members are redacted
 //      (#587) before anything is persisted.
 //
 // The run's provenance decides trust: a run from a fork or from an event that
@@ -386,21 +386,33 @@ function bindManifest(entries, run, artifact, expected, problems) {
   return digest;
 }
 
-/** Redacted bytes to persist for one member, or null when the type is not kept. */
+/** A string that runs over several lines is log text, whatever file it is in. */
+const holdsRawText = (v) =>
+  typeof v === 'string' ? /\n/.test(v) : v !== null && typeof v === 'object' && Object.entries(v).some(([k, x]) => holdsRawText(k) || holdsRawText(x));
+
+/**
+ * Redacted bytes to persist for one member, or null when the type is not kept.
+ * Pattern redaction cannot promise that free text holds no secret, so .txt and .log
+ * files, and any JSON with a string over several lines, are recorded by hash
+ * and never written. A log in another form is not recognised (collector.md).
+ */
 export function storable(path, data) {
   const lower = path.toLowerCase();
   try {
-    if (lower.endsWith('.jsonl')) return { text: prepareJsonl(parseJsonl(data)).text };
-    if (lower.endsWith('.json')) {
-      const { value } = redactValue(parseJson(decodeUtf8(data)));
-      assertNoSecrets(value);
-      return { text: JSON.stringify(value) + '\n' };
+    if (lower.endsWith('.jsonl')) {
+      const records = parseJsonl(data);
+      return holdsRawText(records) ? { refused: 'raw-text' } : { text: prepareJsonl(records).text };
     }
-    if (lower.endsWith('.txt') || lower.endsWith('.log')) {
-      const { text } = redactString(decodeUtf8(data));
-      assertNoSecrets(text);
+    if (lower.endsWith('.json')) {
+      const parsed = parseJson(decodeUtf8(data));
+      if (holdsRawText(parsed)) return { refused: 'raw-text' };
+      const { value } = redactValue(parsed);
+      assertNoSecrets(value);
+      const text = JSON.stringify(value) + '\n';
+      parseJson(text); // redaction can make a string longer than the reader accepts
       return { text };
     }
+    if (lower.endsWith('.txt') || lower.endsWith('.log')) return { refused: 'raw-text' };
   } catch (e) {
     return { refused: e instanceof BoundedInputError ? e.code : e.code === 'secret-residue' ? 'secret-residue' : 'unreadable' };
   }
@@ -597,12 +609,14 @@ export function validateCollectionRecord(kind, record) {
     const names = record.artifacts.map((a) => a.name).filter((n) => n !== null);
     if (new Set(names).size !== names.length) problems.push('/artifacts names one artifact twice');
     record.artifacts.forEach((a, i) => {
+      if (nameHoldsSecret(a.name)) problems.push(`/artifacts/${i}/name is not one to store`);
       outcome(a, `/artifacts/${i}`);
       if (a.name === null ? a.outcome !== 'refused' || a.id !== undefined : a.id !== idOf(a.name)) problems.push(`/artifacts/${i}/id does not match`);
     });
     return problems;
   }
   outcome(record, '/');
+  if (nameHoldsSecret(record.artifact.name)) problems.push('/artifact/name is not one to store');
   if (record.id !== idOf(record.artifact.name)) problems.push('/id does not match');
   if (record.outcome === 'verified' && !record.manifestDigest) problems.push('/manifestDigest is missing');
   if (record.outcome === 'missing' ? record.members.length || record.manifestDigest : record.artifact.expired !== false || !record.artifact.zipSha256 || record.artifact.id === undefined) problems.push('/artifact does not fit the outcome');

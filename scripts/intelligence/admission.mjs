@@ -14,7 +14,8 @@
 // code; nothing is partially written.
 
 import { createPublicKey, createPrivateKey, sign as edSign, verify as edVerify } from 'node:crypto';
-import { readFileSync, writeFileSync, renameSync, existsSync, openSync, fsyncSync, closeSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, relative, sep } from 'node:path';
 import { authorize, committedMatrix, encodePublicKey, signIngestionRequest, KILL_SWITCH_KIND, PUBLIC_KEYS_SCHEMA_PATH } from './authority.mjs';
 import { admissionId, canonicalJson, recordDigest, unsignedDigest, validate } from './schemas.mjs';
 import { validate as validateJson } from './json-schema.mjs';
@@ -48,6 +49,11 @@ export const ADMISSION_CODES = Object.freeze({
   'conflict': 'A different record is already stored under this admission id.',
   'not-found': 'No record with this admission id is stored.',
   'store-conflict': 'The store changed between read and write; nothing was written.',
+  'store-busy': 'Another writer is at work, or one was killed and left its lock directory behind.',
+  'store-restored': 'The ledger is not the one its checkpoint names: an older copy was put back, or it was deleted.',
+  'checkpoint-missing': 'The ledger holds records but its checkpoint is gone, or was never made (adoptCheckpoint).',
+  'invalid-checkpoint': 'The checkpoint is not a closed admission-checkpoint/v1 document.',
+  'checkpoint-inside-store': 'The checkpoint file is in the ledger\'s directory, where one restore would cover both.',
 });
 
 export class AdmissionError extends Error {
@@ -311,12 +317,80 @@ export class MemoryStore {
   }
 }
 
-/** A JSON file written atomically (temp file, fsync, rename). Single writer: the reviewer's machine. */
+const CHECKPOINT_SCHEMA = 'sceno.intelligence.admission-checkpoint/v1';
+const HEX64 = /^[0-9a-f]{64}$/;
+const flush = (path) => {
+  const fd = openSync(path, 'r');
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+};
+
+/**
+ * A JSON file written atomically (temp file, fsync, rename). One writer at a time, held by a lock directory.
+ * `checkpoint` has read() and write(), such as FileCheckpoint or a CheckpointAuthority's, and names the ledger that
+ * the file must hold. Without it, a copy from before a revocation that is put back makes the approval count again.
+ */
 export class FileStore {
-  constructor(path) {
+  #checkpoint;
+  constructor(path, { checkpoint = null } = {}) {
     this.path = path;
+    this.#checkpoint = checkpoint;
+    if (typeof checkpoint?.path === 'string') {
+      const from = relative(realpathSync(dirname(path)), checkpoint.path);
+      if (from !== '..' && !from.startsWith(`..${sep}`) && !isAbsolute(from)) fail('checkpoint-inside-store');
+    }
   }
   read() {
+    return this.#load();
+  }
+  /**
+   * The ledger, if the checkpoint agrees with it. A write that was cut short leaves both sides open. Whoever reads
+   * first settles it on the side that the file holds, so what was once read as revoked can't be put back.
+   */
+  #load({ locked = false } = {}) {
+    // A reader can see the file and the checkpoint on either side of one write, so it looks again before refusing.
+    for (let attempt = 0; ; attempt++) {
+      const state = this.#file();
+      if (!this.#checkpoint) return state;
+      const mark = this.#checkpoint.read();
+      if (mark === null) {
+        if (state.version !== 0) fail('checkpoint-missing');
+        return state;
+      }
+      if (!isObject(mark) || Object.keys(mark).sort().join() !== 'current,pending,schema' || mark.schema !== CHECKPOINT_SCHEMA || !HEX64.test(mark.current) || !(mark.pending === null || HEX64.test(mark.pending))) fail('invalid-checkpoint');
+      const digest = recordDigest(state);
+      if (digest === mark.current && mark.pending === null) return state;
+      if (digest === mark.current || digest === mark.pending) {
+        if (!locked) return this.#locked(() => this.#load({ locked: true }), 2_000); // a writer may be at work
+        this.#mark(digest, null);
+        return state;
+      }
+      if (locked || attempt === 2) fail('store-restored');
+    }
+  }
+  /** One writer at a time. A process that was killed leaves its lock behind, and a person removes it. */
+  #locked(work, waitMs = 0) {
+    const lock = `${this.path}.lock`;
+    for (const until = Date.now() + waitMs; ;) {
+      try { mkdirSync(lock, { mode: 0o700 }); break; } catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+        if (Date.now() >= until) fail('store-busy', `another writer holds ${lock}`);
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+    try { return work(); } finally { rmdirSync(lock); }
+  }
+  /** Owner only: accept the present ledger, named by the digest of its content that the owner reviewed. */
+  adoptCheckpoint(expectedDigest) {
+    this.#locked(() => {
+      const digest = recordDigest(this.#file());
+      if (digest !== expectedDigest) fail('stale-record');
+      this.#mark(digest, null);
+    });
+  }
+  #mark(current, pending) {
+    this.#checkpoint?.write({ schema: CHECKPOINT_SCHEMA, current, pending });
+  }
+  #file() {
     if (!existsSync(this.path)) return { version: 0, epoch: 0, records: {} };
     const state = JSON.parse(readFileSync(this.path, 'utf8'));
     if (!isObject(state) || Object.keys(state).sort().join() !== 'epoch,records,version' || !Number.isSafeInteger(state.version) || !Number.isSafeInteger(state.epoch) || !isObject(state.records))
@@ -324,13 +398,19 @@ export class FileStore {
     return state;
   }
   write(next, expectedVersion) {
-    if (this.read().version !== expectedVersion) fail('store-conflict');
+    this.#locked(() => this.#write(next, expectedVersion));
+  }
+  #write(next, expectedVersion) {
+    const now = this.#load({ locked: true });
+    if (now.version !== expectedVersion) fail('store-conflict');
+    const state = { ...next, version: expectedVersion + 1 };
+    this.#mark(recordDigest(now), recordDigest(state));
     const tmp = `${this.path}.tmp-${process.pid}`;
-    writeFileSync(tmp, canonicalJson({ ...next, version: expectedVersion + 1 }) + '\n');
-    const fd = openSync(tmp, 'r');
-    fsyncSync(fd);
-    closeSync(fd);
+    writeFileSync(tmp, canonicalJson(state) + '\n');
+    flush(tmp);
     renameSync(tmp, this.path);
+    flush(dirname(this.path)); // a revocation that was reported done must survive a power cut
+    this.#mark(recordDigest(state), null);
   }
 }
 

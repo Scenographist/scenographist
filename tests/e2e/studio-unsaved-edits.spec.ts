@@ -52,6 +52,10 @@ test('edits made offline stay on screen, say they are not saved, and are saved i
   await fixtureOwner(context, 'unsaved-offline');
   const scene = await create(context), peer = await peerOf(context, baseURL!);
   await select(page, scene);
+  // When it was saved goes with the connection, and is not asked for without one.
+  const savedAt = page.getByTestId('studio-saved'), asked: string[] = [];
+  await expect(savedAt).toBeVisible();
+  page.on('request', (req) => { if (req.url().includes('/ops?since=')) asked.push(req.url()); });
   await context.setOffline(true);
   await commit(page, '2');
   await expect(status(page)).toHaveText('Offline · 1 change not saved yet; kept here and sent when you reconnect');
@@ -60,6 +64,7 @@ test('edits made offline stay on screen, say they are not saved, and are saved i
   await expect(status(page)).toContainText('2 changes not saved yet');
   await expect(page.getByLabel('size width', { exact: true })).toHaveValue('2');
   await expect(page.locator('body')).not.toContainText(RAW);
+  await expect(savedAt).toHaveCount(0);expect(asked).toEqual([]);
   await info.attach('offline', { body: await page.screenshot(), contentType: 'image/png' });
   expect((await read(peer, scene)).revision).toBe(scene.revision);
   // Leaving Studio keeps them too; only a reload would not, and it warns.
@@ -69,6 +74,7 @@ test('edits made offline stay on screen, say they are not saved, and are saved i
   await expect.poll(async () => (await read(peer, scene)).objects[0].size).toMatchObject({ width: 2, depth: 3 });
   expect((await read(peer, scene)).revision).toBe(scene.revision + 2);
   await expect.poll(() => warns(page)).toBe(false);
+  await expect(savedAt).toBeVisible();
   await peer.close();
 });
 
@@ -182,6 +188,7 @@ test('an edit made offline that meets a newer revision waits for a choice and ov
   await page.getByRole('button', { name: 'Outliner', exact: true }).click();
   await page.getByRole('button', { name: 'Bench', exact: true }).click();
   await page.getByRole('button', { name: 'Inspector', exact: true }).click();
+  await expect(page.getByTestId('studio-saved')).toHaveCount(1);
   await context.setOffline(true);
   await commit(page, '2');
   await expect(status(page)).toContainText('1 change not saved yet');
@@ -192,9 +199,12 @@ test('an edit made offline that meets a newer revision waits for a choice and ov
   await expect(card).toContainText('Resize Bench to 2');
   await expect(page.getByLabel('size width', { exact: true })).toHaveValue('7');
   expect(await width(peer, scene)).toBe(7);
+  // Not "Saved 14:02" beside a change that is not.
+  await expect(page.getByTestId('studio-saved')).toHaveCount(0);
   await info.attach('conflict', { body: await page.screenshot(), contentType: 'image/png' });
   await card.getByRole('button', { name: 'Save my change' }).click();
   await expect(card).toHaveCount(0);
+  await expect(page.getByTestId('studio-saved')).toHaveCount(1);
   await expect.poll(() => width(peer, scene)).toBe(2);
   expect((await read(peer, scene)).revision).toBe(scene.revision + 2);
   await peer.close();

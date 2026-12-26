@@ -8,7 +8,8 @@ import { test, type TestContext } from "node:test";
 import { runInThisContext } from "node:vm";
 import { Session } from "node:inspector";
 import { transformWithEsbuild } from "vite";
-import { buildReport, captureVitest, CoverageError, decodeMappings, mapScript, sourcePath, sourceSites, validateSourceCoverage, type ScriptCoverage, type SourceCoverage } from "./source-coverage";
+import { buildReport, captureVitest, CoverageError, decodeMappings, mapScript, requireCheckout, sourcePath, sourceSites, validateSourceCoverage, type ScriptCoverage, type SourceCoverage } from "./source-coverage";
+import { ranTests } from "./source-coverage-scope";
 import { digestOf } from "./repo-graph";
 
 const FILE = "shared/probe.ts";
@@ -160,4 +161,28 @@ test("a real client test file is measured inside its Vitest worker", async () =>
   assert.ok([...lines.values()].some((hit) => !hit) && [...lines.values()].some(Boolean));
   await assert.rejects(captureVitest(root, ["worker/test/scenes.test.ts"]), /not-a-client-test/);
   await assert.rejects(captureVitest(root, ["client/src/../../x.test.ts"]), /not-a-client-test/);
+});
+
+test("skipped and todo tests did not run", () => {
+  const tests = (...states: string[]) => states.map((state) => ({ result: () => ({ state }) }));
+  assert.equal(ranTests(tests("skipped", "pending")), 0);
+  assert.equal(ranTests(tests("skipped", "failed", "passed")), 2);
+});
+
+test("a checkout at another commit, or with an edited or untracked file, is refused", (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "coverage-checkout-"));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const run = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.test", ...args], { encoding: "utf8" }).trim();
+  run("init", "-q");
+  const commit = () => { run("add", "-A"); run("commit", "-qm", "x"); return run("rev-parse", "HEAD"); };
+  writeFileSync(join(repo, "a.test.ts"), "1");
+  const first = commit();
+  requireCheckout(repo, first);
+  writeFileSync(join(repo, "a.test.ts"), "2");
+  assert.throws(() => requireCheckout(repo, first), /checkout-changed/);
+  const second = commit();
+  requireCheckout(repo, second);
+  assert.throws(() => requireCheckout(repo, first), /other-commit/);
+  writeFileSync(join(repo, "b.test.ts"), "1");
+  assert.throws(() => requireCheckout(repo, second), /checkout-changed/);
 });
