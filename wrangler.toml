@@ -60,8 +60,8 @@ class_name = "GenerationJob"
 tag = "v1"
 new_sqlite_classes = ["GenerationJob"]
 
-# Per-endpoint rate limiting. Unlike an in-memory Map these are enforced
-# across every isolate in every colo, and survive restarts.
+# Per-endpoint rate limiting. Unlike an in-memory Map these survive restarts and
+# are shared by the isolates of one Cloudflare location. Locations count apart.
 [[unsafe.bindings]]
 name = "RL_AUTH"
 type = "ratelimit"
