@@ -404,6 +404,29 @@ export interface NeedsYou {
   items?: NeedsYouItem[];
   /** Most items returned per kind (50). Absent from older servers. */
   itemLimit?: number;
+  /** The account's unread notices (#1093). Null means "not available yet"; absent from older servers. */
+  unreadNotices?: number | null;
+}
+export type NoticeKind = "review_comment" | "review_decision" | "job_succeeded" | "job_failed" | "invoice.payment_failed";
+/** One stored notice for the signed-in account (#1093). */
+export interface Notice {
+  id: string;
+  /** Grows with each notice; pass the largest seen as `since` to read the ones after it. */
+  seq: number;
+  kind: NoticeKind;
+  text: string;
+  sceneId: string | null;
+  sceneTitle: string | null;
+  /** ISO 8601. */
+  at: string;
+  href: string;
+  read: boolean;
+}
+export interface NoticeList {
+  notifications: Notice[];
+  /** Every unread notice, on this page or not. */
+  unread: number;
+  cursor: number;
 }
 export interface SceneUsage {
   sceneId: string;

@@ -258,3 +258,35 @@ new scene/job deep link. Queue and Files lifecycle implementation remains with
 S03. Synthetic desktop Chromium checks do not constitute physical-phone or
 spoken assistive-technology acceptance. Private artwork and runtime traces are
 not published as evidence.
+
+## Notices (#1093)
+
+`notifications` (migration 0058) keeps one row per event for the account that
+owns the scene. It holds ids only; the words are read from the comment,
+decision or job when the list is read. Reviewers have no route to it, and
+nothing is emailed.
+
+`notify(env, {userId, kind, sceneId, takeId, subjectId, eventKey})` in
+`worker/services/notifications.ts` is the only writer. A second call with the
+same `eventKey` for the same account writes nothing. It never throws, so the
+review, job or payment it reports is not affected if the notice is lost.
+
+| Kind | Written when | Event key |
+| --- | --- | --- |
+| `review_comment` | a reviewer comments or replies | `review_comment:<id>` |
+| `review_decision` | a reviewer decides | `review_decision:<id>` |
+| `job_succeeded`, `job_failed` | a generation job ends, but not when its owner cancels it | `job:<id>:<status>` |
+| `invoice.payment_failed` | for the billing code to call | chosen by the caller |
+
+Export packages do not write notices.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/notifications` | The newest 50, `unread` and `cursor`. With `?since=<cursor>`, the next 50 after it, oldest first, so a client that was away misses none. |
+| `POST /api/notifications/:id/read` | Mark one read. 404 for another account's. |
+| `POST /api/notifications/read` | `{through}`: mark all read up to that `seq`. |
+
+`GET /api/dashboard/needs-you` carries `unreadNotices`. The app reads the list
+again on focus, on reconnect and when an open Studio hears of a job or review.
+Notices go with the account or scene they belong to. How long read notices are
+kept is not decided; nothing removes them yet.

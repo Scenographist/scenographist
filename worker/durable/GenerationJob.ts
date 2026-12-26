@@ -13,6 +13,7 @@
  * run concurrently.
  */
 import type { Env } from "../env";
+import { notifyJob } from "../services/notifications";
 import type { GenerationMessage } from "../queue";
 import { SubmissionUnknown } from "../lib/providerHttp";
 import {
@@ -741,6 +742,7 @@ export class GenerationJob implements DurableObject {
       settledHere = true;
       await adapter.finish?.(this.env, job, stored, result);
       await this.state.storage.deleteAll();
+      await notifyJob(this.env, job.jobId);
       await this.notify(job, "succeeded", 100);
     } catch (error) {
       console.error(`Job ${job.jobId} store failed`);
@@ -765,6 +767,7 @@ export class GenerationJob implements DurableObject {
       .run();
     await this.endJob();
     if (!failed.meta.changes) return;
+    await notifyJob(this.env, job.jobId);
     await this.notify(job, "failed", job.progress ?? 0, message);
     const adapter = findAdapter(job.kind, job.provider);
     await adapter

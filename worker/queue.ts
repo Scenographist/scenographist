@@ -8,6 +8,7 @@
  * for that.
  */
 import { glbJson, glbParts } from "../shared/glb-parts";
+import { notifyJob } from "./services/notifications";
 import type { Env } from "./env";
 import type { Quality } from "../shared/dress";
 import { executionRefused, HOSTED_OFF } from "./services/executionPolicy";
@@ -181,6 +182,7 @@ export async function handleGenerationBatch(
         )
           .bind(reason, new Date().toISOString(), new Date().toISOString(), message.body.jobId)
           .run();
+        await notifyJob(env, message.body.jobId);
         message.ack();
       } else {
         // A busy provider (429/5xx) gets a longer back-off than other errors.
@@ -289,6 +291,7 @@ export async function startJob(
     )
       .bind(HOSTED_OFF, time, time, job.jobId, job.userId)
       .run();
+    await notifyJob(env, job.jobId);
     return "skipped";
   }
 
@@ -445,6 +448,7 @@ export async function startJob(
           job.jobId,
         )
         .run();
+      await notifyJob(env, job.jobId);
       throw failure;
     }
     await env.DB.prepare(

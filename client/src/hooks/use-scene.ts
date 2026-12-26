@@ -95,7 +95,7 @@ export function useScene(id: string | undefined) {
             void client.invalidateQueries({
               predicate: (q) =>
                 typeof q.queryKey[0] === "string" &&
-                q.queryKey[0].startsWith(`/api/scenes/${id}/`) &&
+                (q.queryKey[0] === "/api/notifications" || q.queryKey[0].startsWith(`/api/scenes/${id}/`)) &&
                 !q.queryKey[0].includes("/ops"),
             });
             return;

@@ -8,6 +8,7 @@ import deletedRoutes from "./routes/deleted";
 import { sweepDeleted } from "./services/deletions";
 import { capabilityInventory, publicInventory } from "./services/capabilities";
 import dashboardRoutes from "./routes/dashboard";
+import notificationRoutes from "./routes/notifications";
 import { createJobRoutes, type JobServices } from "./routes/jobs";
 import { retryJob } from "./services/jobs";
 import { priceFor } from "./services/pricing";
@@ -175,6 +176,7 @@ export function createApp(
   app.route("/", sceneRoutes);
   app.route("/", createPartRoutes());
   app.route("/", dashboardRoutes);
+  app.route("/", notificationRoutes);
   app.route("/", createJobRoutes(jobServices));
   app.route("/", authRoutes);
   app.route("/", adminRoutes);

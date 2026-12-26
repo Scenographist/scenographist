@@ -3,6 +3,7 @@ import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useSearch } from "wouter";
 import {
   ArrowLeft,
+  Bell,
   Command,
   Check,
   CircleHelp,
@@ -21,6 +22,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { accountDisplayName, accountInitials } from "@/lib/account-identity";
+import { useNotices } from "@/components/notices";
 import { Button } from "@/components/ui/button";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { AppClock } from "@/components/app-chrome";
@@ -333,6 +335,7 @@ export const MORE_ITEMS = [
   { id: "jobs", label: "Jobs", note: "Render queue", href: "/queue", testId: "link-render-queue", icon: ListTree },
   { id: "files", label: "Files", note: "Project uploads", href: "/files", testId: "link-files", icon: FolderOpen },
   { id: "tasks", label: "Tasks", note: "Kanban", href: "/tasks", testId: "menu-tasks", icon: ListTodo },
+  { id: "notices", label: "Notices", note: "Reviews and jobs", href: "/dashboard?notices=1", testId: "link-notices", icon: Bell },
 ] as const;
 
 function MoreLink({ href, testId, children, onPick, current }: { href: string; testId: string; children: ReactNode; onPick: () => void; current?: boolean }) {
@@ -371,17 +374,21 @@ function AppsNote() {
   const n = tokens.data.filter((token) => !["revoked", "expired"].includes(connectionState(token))).length;
   return <>{n ? `${n} ${n === 1 ? "connection" : "connections"}` : "No connections"}</>;
 }
+function NoticesNote() {
+  const unread = useNotices().data?.unread;
+  return <>{unread ? `${unread} unread` : "Reviews and jobs"}</>;
+}
 function CreditsNote() {
   const balance = useQuery<{ status: "funded" | "unfunded"; available: number | null }>({ queryKey: ["/api/billing/credits"], staleTime: 0 });
   if (balance.isError || (balance.isPaused && !balance.data)) return <>Credit balance unavailable</>;
   if (!balance.data) return <>Loading credits…</>;
   return <>{balance.data.status === "funded" ? `Credits ${creditAmount(balance.data.available)}` : "No credit balance in this workspace"}</>;
 }
-const LIVE_NOTES: Partial<Record<(typeof MORE_ITEMS)[number]["id"], () => JSX.Element>> = { apps: AppsNote, jobs: JobsNote };
+const LIVE_NOTES: Partial<Record<(typeof MORE_ITEMS)[number]["id"], () => JSX.Element>> = { apps: AppsNote, jobs: JobsNote, notices: NoticesNote };
 
 /**
- * More (#149): the one disclosure for Apps, Jobs, Files, Tasks
- * and the account (settings, local clock, sign out). On phones it also starts
+ * More (#149): the one disclosure for Apps, Jobs, Files, Tasks,
+ * Notices and the account (settings, local clock, sign out). On phones it also starts
  * with New scene, because a page's own actions take its place in the top bar.
  * Below 900 px it also has the open scene's brief, when there is one.
  */
@@ -393,6 +400,7 @@ export function MoreMenu() {
   const large = useLargeText();
   const [location, navigate] = useLocation();
   const { user } = useAuth();
+  const unread = useNotices(!!user).data?.unread ?? 0;
   useShortcut({ id: "shell-more", label: "Open More: apps, jobs, files, account", key: "", run: useCallback(() => setOpen(true), []), group: "Shell" });
   // Every destination in More is also a palette command. New scene already has
   // one: Workspace: First project (G F) opens the same /projects/new flow.
@@ -436,12 +444,13 @@ export function MoreMenu() {
           variant="outline"
           aria-controls={open ? "more-panel" : undefined}
           data-testid="button-more"
-          className="h-11 w-11 md:h-8 md:w-8 shrink-0 p-0"
+          className="relative h-11 w-11 md:h-8 md:w-8 shrink-0 p-0"
         >
           <MoreHorizontal className="h-4 w-4" aria-hidden />
+          {unread > 0 && <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-primary" aria-hidden data-testid="unread-notices" />}
           {/* The name lists what the panel holds at this width. */}
           <span className="sr-only">
-            More: {large && <span className="lg:hidden">commands, </span>}<span className="md:hidden">new scene, </span>{sceneBrief && <span className="min-[900px]:hidden">scene brief, </span>}apps, jobs, files, account
+            More: {large && <span className="lg:hidden">commands, </span>}<span className="md:hidden">new scene, </span>{sceneBrief && <span className="min-[900px]:hidden">scene brief, </span>}apps, jobs, files, account{unread > 0 && `, ${unread} unread ${unread === 1 ? "notice" : "notices"}`}
           </span>
         </Button>
       </PopoverTrigger>

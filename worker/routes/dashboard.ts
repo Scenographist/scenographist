@@ -15,7 +15,9 @@ import type {
   UsageResponse,
 } from "../../shared/schema";
 import type { Discipline, Scene, SceneObject } from "../../shared/scene";
+import { clip, reviewHref, toIso } from "../lib/dashboard-text";
 import { hasColumns } from "../lib/schema-probe";
+import { unreadNotices } from "../services/notifications";
 import { footprint } from "../../shared/lens/geometry";
 import { liveJob, liveScene } from "../db/deleted";
 import { objectChanged } from "./review";
@@ -78,11 +80,6 @@ async function latestTakes(db: D1Database, userId: string) {
   return new Map(results.map((r) => [r.scene_id, r.name]));
 }
 /** D1's datetime('now') ("YYYY-MM-DD HH:MM:SS", UTC) or ISO, as ISO 8601. */
-export function toIso(at: string) {
-  return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(at) ? `${at.replace(" ", "T")}Z` : at;
-}
-const clip = (text: string, max = 140) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
-const reviewHref = (sceneId: string) => `/studio/${sceneId}?review=1`;
 
 /** Items returned per Needs you kind: the newest ones; counts stay exact. */
 export const NEEDS_YOU_ITEM_LIMIT = 50;
@@ -459,6 +456,7 @@ dashboard.get("/api/dashboard/needs-you", async (c) => {
     decisions: decisions?.counted ?? null,
     items,
     itemLimit: NEEDS_YOU_ITEM_LIMIT,
+    unreadNotices: (await hasColumns(c.env.DB, "notifications", "seq", "read_at")) ? await unreadNotices(c.env, userId) : null,
   };
   return c.json(body);
 });

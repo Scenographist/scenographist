@@ -134,6 +134,9 @@ const ACCESS: Record<string, Access> = {
   "POST /api/breakdowns/deterministic": "session",
   "GET /api/dashboard/scenes": "session",
   "GET /api/dashboard/needs-you": "session",
+  "GET /api/notifications": "session",
+  "POST /api/notifications/read": "session",
+  "POST /api/notifications/:id/read": "owner",
   "GET /api/usage/scenes": "session",
   "POST /api/generate": "session",
   "POST /api/animate": "session",
@@ -427,6 +430,7 @@ async function ownerFixture(user: TestUser) {
   const thread = (await ok(await send(`/api/review/${link.token}/comments`, json("POST", {
     authorName: MARK, body: MARK, objectId: "deck", anchor: { x: 0, y: 0, z: 0 },
   })), "review thread")).id;
+  const notice = (await ok<{ notifications: { id: string }[] }>(await send("/api/notifications", {}, user), "notices")).notifications[0].id;
   const estimateId = (await ok(await send(`/api/projects/${project}/estimates`, json("POST", estimate(MARK)), user), "estimate")).id;
   const chat = (await ok(await send(`/api/projects/${project}/chats`, json("POST", { title: MARK }), user), "chat")).id;
   await ok(await send(`/api/projects/${project}/versions`, json("POST", { description: MARK }), user), "version");
@@ -493,7 +497,7 @@ async function ownerFixture(user: TestUser) {
     edit: { id: edit1.id, digest: edit1.digest, quotedCredits: 0 }, publicationFile: publication.files[0].url, dimension: sheet.dimensions[0].key,
     project, estimate: estimateId, scene: scene.id, take, take2, cadObject, chat, task, sprint: "sprint-a", token: token.id, secret: token.token,
     file: file.id, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
-    command: command.command?.id ?? command.id!, pkg, link: link.link.id, linkToken: link.token, thread,
+    command: command.command?.id ?? command.id!, pkg, link: link.link.id, linkToken: link.token, thread, notice,
     nativeFile: native.manifest.definitions[0].recipe.sha256, revision,
   };
 }
@@ -521,7 +525,7 @@ function ownerPath(route: string, f: Ids): string {
     ["/api/projects/", f.project], ["/api/scenes/", f.scene], ["/api/scene-creations/", f.creation], ["/api/takes/", f.take], ["/api/tasks/", f.task],
     ["/api/sprints/", f.sprint], ["/api/tokens/", f.token], ["/api/live-links/proposals/", "prop-a"],
     ["/api/breakdowns/", f.breakdown], ["/api/commands/", f.command], ["/api/exports/", f.pkg],
-    ["/api/generate/jobs/", "job-done"], ["/api/jobs/", "job-done"], ["/api/review-links/", f.link], ["/api/chats/", f.chat],
+    ["/api/generate/jobs/", "job-done"], ["/api/jobs/", "job-done"], ["/api/review-links/", f.link], ["/api/chats/", f.chat], ["/api/notifications/", f.notice],
   ];
   const id = first.find(([prefix]) => path.startsWith(prefix))?.[1];
   if (!id) throw new Error(`No fixture for ${route}`);

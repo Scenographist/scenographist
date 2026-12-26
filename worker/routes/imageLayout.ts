@@ -9,6 +9,7 @@
  * layout result as JSON in R2 and lists the key in output_keys.
  */
 import { Hono } from "hono";
+import { notifyJob } from "../services/notifications";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { calibratedFootprints, calibratedLayoutSchema } from "../../shared/calibrated-layout";
@@ -103,6 +104,7 @@ async function failLayoutJob(env: Env, jobId: string, error: string) {
   )
     .bind(error, now(), jobId)
     .run();
+  await notifyJob(env, jobId);
 }
 
 async function snapshot(env: Env, userId: string, id: string) {

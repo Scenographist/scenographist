@@ -1,4 +1,5 @@
 import { recordRevoked } from "../services/withdrawals";
+import { notify } from "../services/notifications";
 import { isOwnerSceneMedia } from "../lib/scene-media-access";
 /**
  * Review links (#19).
@@ -891,8 +892,12 @@ function anchorsOn(take: TakeSnapshotRow & { scene: Scene }, body: Pick<CommentB
     throw badRequest("stopId: no such journey stop in this take");
   return { stopId, playback };
 }
+/** Tell the owner, once per comment or decision (#1093). A repeat fills in a notice an earlier try could not store. */
+const noticeOf = (link: ReviewLinkRow, kind: "review_comment" | "review_decision", subjectId: string) =>
+  ({ userId: link.user_id, kind, sceneId: link.scene_id, takeId: link.take_id, subjectId, eventKey: `${kind}:${subjectId}` });
 async function replay(c: Context<AppEnv>, ctx: ReviewContext, link: ReviewLinkRow, row: CommentRow, body: CommentBody) {
   if (!sameSubmission(row, body)) throw notTheSame(row.id);
+  await notify(c.env, noticeOf(link, "review_comment", row.id));
   const threads = await threadsForLink(c.env, link);
   // Like Reopen: a repeat broadcasts again so a viewer that missed the first
   // frame converges on the same list.
@@ -969,6 +974,7 @@ review.post("/api/review/:token/comments", async (c) => {
     const winner = await byOperation(c.env, link.id, key);
     if (winner) return replay(c, ctx, link, winner, body);
   }
+  await notify(c.env, noticeOf(link, "review_comment", commentId));
   const threads = await threadsForLink(c.env, link);
   await broadcast(c.env, ctx, { type: "comments", threads });
   return c.json({ id: commentId, pinNumber: pin, threads }, 201);
@@ -1029,6 +1035,7 @@ review.post("/api/review/:token/decision", async (c) => {
   const row = await c.env.DB.prepare("SELECT * FROM review_decisions WHERE id = ?")
     .bind(decisionId)
     .first<DecisionRow>();
+  await notify(c.env, noticeOf(link, "review_decision", decisionId));
   await broadcast(c.env, ctx, { type: "decision", decision: toDecision(row!) });
   return c.json(toDecision(row!), 201);
 });

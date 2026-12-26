@@ -10,6 +10,7 @@ import { Link } from "wouter";
 import { useId } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Check, Paperclip, X } from "lucide-react";
+import { Notices } from "@/components/notices";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -940,7 +941,7 @@ function BesideThisStep() {
 export default function Dashboard() {
   const accountId = useAuth().user?.id ?? null;
   const scenes = useQuery<DashboardScene[]>({ queryKey: ["/api/dashboard/scenes"], staleTime: 0 });
-  const needs = useQuery<NeedsYou>({ queryKey: ["/api/dashboard/needs-you"], staleTime: 0 });
+  const needs = useQuery<NeedsYou>({ queryKey: ["/api/dashboard/needs-you"], staleTime: 0, refetchOnWindowFocus: true });
   const usage = useQuery<UsageResponse>({ queryKey: ["/api/usage/scenes"], staleTime: 0 });
   const projects = useQuery<Project[]>({ queryKey: ["/api/projects"], staleTime: 0 });
   const assistance = useAssistanceAvailability();
@@ -1156,6 +1157,7 @@ export default function Dashboard() {
             ) : null}
             {/* One position in the tree for every state, so the brief's text survives a reload of the list. */}
             <BriefBox key={accountId} projects={projects} briefRef={briefRef} open={briefOpen} />
+            <Notices />
             {latest && !scenes.error && (
               <>
                 {/* Zero activity folds into Scene options; anything waiting stays in view. */}
