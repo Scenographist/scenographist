@@ -7,7 +7,7 @@ import { ApiError } from '../../lib/errors';
 import type { Env } from '../../env';
 import { ownedTake } from '../takes';
 import { apply, mul, rotationMatrix, type Mat3, type Vec3 } from './geometry';
-import { nativeStepBundle, type NativeStepInput } from './native-step';
+import { nativeStepBundle, type NativeStepInput, type NativeStepWriter } from './native-step';
 
 const vector = ({ x, y, z }: SceneObject['position']): Vec3 => [x, y, z];
 const transpose = (matrix: Mat3): Mat3 => [0, 1, 2].map(i => matrix.map(row => row[i])) as Mat3;
@@ -28,7 +28,7 @@ function parentLocal(position: Vec3, rotation: SceneObject['rotation'], parent?:
   return { position: apply(inverse, offset), rotation: angles(mul(inverse, rotationMatrix(rotation))) };
 }
 
-export async function frozenCadStep(env: Env, userId: string, takeId: string) {
+export async function frozenCadStep(env: Env, userId: string, takeId: string, writer: NativeStepWriter = 2) {
   const take = await ownedTake(env, userId, takeId);
   const scene = JSON.parse(take.snapshot) as Scene;
   const objects = new Map(scene.objects.map(object => [object.id, object]));
@@ -92,7 +92,7 @@ export async function frozenCadStep(env: Env, userId: string, takeId: string) {
     version: 1, units: 'm', frame: 'right-handed-Y-up', id: take.id,
     revision: take.scene_revision, name: scene.title.slice(0, 120), definitions: Array.from(definitions.values()), nodes,
   };
-  const bundle = await nativeStepBundle(input, take.created_at);
+  const bundle = await nativeStepBundle(input, take.created_at, writer);
   const manifest = {
     ...bundle.manifest,
     schema: 'scenographist.frozen-cad-step/v1',

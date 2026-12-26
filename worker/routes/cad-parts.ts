@@ -63,7 +63,8 @@ routes.post(`${base}/native-glb`,async c=>{
 });
 routes.post(`${base}/step`,async c=>{
  const result=await construct(c);
- const body=stepFile({name:result.spec.name,primitives:result.solids,timestamp:new Date().toISOString(),description:`Custom restricted parametric part; source=${result.spec.source.kind}; assumed=${result.spec.source.assumed}; dimensional/fabrication review required`,geometryDescription:'Restricted custom parametric solids; unreviewed dimensional source, millimetres, CAD Z up'});
+ // stepFile puts the piece's z on file Y. These parts are in the right-handed Y-up scene frame, so -z keeps their hand.
+ const body=stepFile({name:result.spec.name,primitives:result.solids.map(s=>({...s,center:{...s.center,z:-s.center.z}})),timestamp:new Date().toISOString(),description:`Custom restricted parametric part; source=${result.spec.source.kind}; assumed=${result.spec.source.assumed}; dimensional/fabrication review required`,geometryDescription:'Restricted custom parametric solids; unreviewed dimensional source, millimetres, CAD Z up, X=x Y=-z Z=y'});
  return c.body(body,200,{'Content-Type':'model/step','Content-Disposition':'attachment; filename="custom-parametric-part.step"','Cache-Control':'private, no-store'});
 });
 routes.post(`${base}/apply`, async c => {
@@ -79,7 +80,10 @@ routes.get(`${base}/:objectId/history`, async c => {
   return c.json(rows.results.map(row => JSON.parse(row.receipt)));
 });
 routes.get('/api/takes/:id/native-cad/step', async c => {
-  const bytes = await frozenCadStep(c.env, c.get('userId'), c.req.param('id'));
+  // ?writer=1 writes the mirrored file an earlier release gave for this take, to compare with one already delivered.
+  const writer = c.req.query('writer') ?? '2';
+  if (writer !== '1' && writer !== '2') throw badRequest('writer must be 1 or 2');
+  const bytes = await frozenCadStep(c.env, c.get('userId'), c.req.param('id'), writer === '1' ? 1 : 2);
   return c.body(Uint8Array.from(bytes), 200, {
     'Content-Type': 'application/zip',
     'Content-Disposition': 'attachment; filename="frozen-native-assembly.zip"',
