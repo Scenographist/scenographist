@@ -30,6 +30,7 @@ export const SEARCHES: readonly Search[] = [
   { table: "chat_messages", kind: "message", columns: ["attachments", "outputs"], project: "t.project_id" },
   { table: "generation_jobs", kind: "job", columns: ["r2_key", "output_keys", "thumbnail_key", "request_json"], project: "t.project_id" },
   { table: "project_files", kind: "file", columns: ["source_file_id"], name: "t.name", project: "t.project_id" },
+  { table: "evidence_versions", kind: "source", columns: ["file_id"], id: "o.id", name: "o.name", join: "JOIN evidence_sources o ON o.id = t.source_id", project: "o.project_id", owner: "o.user_id" },
   { table: "projects", kind: "other", columns: ["design_intent", "instructions"], name: "t.title", project: "t.id", deleted: "t.deleted_at" },
   { table: "users", kind: "other", columns: ["profile_image_url"], owner: "t.id" },
 ];

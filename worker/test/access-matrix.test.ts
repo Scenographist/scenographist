@@ -167,6 +167,19 @@ const ACCESS: Record<string, Access> = {
   "PUT /api/projects/:id/brief-draft": "owner",
   "DELETE /api/projects/:id/brief-draft": "owner",
   "POST /api/projects/:id/brief-draft/assertions": "owner",
+  "GET /api/projects/:id/evidence/sources": "owner",
+  "POST /api/projects/:id/evidence/sources": "owner",
+  "GET /api/projects/:id/evidence/sources/:sourceId": "owner",
+  "DELETE /api/projects/:id/evidence/sources/:sourceId": "owner",
+  "POST /api/projects/:id/evidence/sources/:sourceId/versions": "owner",
+  "POST /api/projects/:id/evidence/sources/:sourceId/approvals": "owner",
+  "GET /api/projects/:id/evidence": "owner",
+  "POST /api/projects/:id/evidence": "owner",
+  "POST /api/projects/:id/evidence/:evidenceId/review": "owner",
+  "POST /api/projects/:id/evidence/:evidenceId/correct": "owner",
+  "GET /api/projects/:id/evidence/:evidenceId/citation": "owner",
+  "GET /api/chats/:chatId/evidence-sources": "owner",
+  "PUT /api/chats/:chatId/evidence-sources": "owner",
   "PATCH /api/chats/:chatId": "owner",
   "DELETE /api/chats/:chatId": "owner",
   "GET /api/chats/:chatId/messages": "owner",
@@ -326,6 +339,10 @@ async function send(path: string, init: RequestInit = {}, user?: TestUser) {
 
 const MARK = "SYNTHETIC-OWNER-ONLY";
 const PNG = Uint8Array.from(atob(calibratedPhotoPng), (c) => c.charCodeAt(0));
+/** What an evidence statement says about a picture. */
+const statement = (fileId: string) => ({
+  locator: { kind: "image", fileId, region: { left: 0, top: 0, right: 1, bottom: 1 } }, intent: { role: "context", description: "wall" }, outputIds: ["wall"], confidence: "unverified",
+});
 const GLB = new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]);
 const NOTE = new TextEncoder().encode(`${MARK} file bytes`);
 const HEX = "a".repeat(64);
@@ -478,6 +495,10 @@ async function ownerFixture(user: TestUser) {
        VALUES ('prop-b', ?, ?, ?, 'blender', '[]', '[]', 0, 1)`,
     ).bind(user.id, scene.id, token.id),
   ]);
+  const source = (await ok(await send(`/api/projects/${project}/evidence/sources`, json("POST", { fileId: file.id, name: MARK }), user), "evidence source")).id;
+  const evidence = (await ok(await send(`/api/projects/${project}/evidence`, json("POST", {
+    operationId: crypto.randomUUID(), sourceId: source, version: 1, text: MARK, decision: statement(file.id),
+  }), user), "evidence")).id;
   const revision = (await getScene(user, scene.id)).revision;
   const edit1 = await ok<{ id: string; digest: string }>(
     await send(`/api/scenes/${scene.id}/workspace-edit/preview`, json("POST", { baseRevision: revision, action: widen }), user), "edit preview");
@@ -491,7 +512,7 @@ async function ownerFixture(user: TestUser) {
     project, estimate: estimateId, scene: scene.id, take, take2, cadObject, chat, task, sprint: "sprint-a", token: token.id, secret: token.token,
     file: file.id, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
     command: command.command?.id ?? command.id!, pkg, link: link.link.id, linkToken: link.token,
-    nativeFile: native.manifest.definitions[0].recipe.sha256, revision,
+    source, evidence, nativeFile: native.manifest.definitions[0].recipe.sha256, revision,
   };
 }
 
@@ -527,7 +548,7 @@ function ownerPath(route: string, f: Ids): string {
     .replace(/:(id|sceneId|chatId)\b/, id)
     .replace(":sequence", "1").replace(":fileId", f.file).replace(":objectId", "deck").replace(":worldId", "deck")
     .replace(":jobId", "job-layout").replace(":other", f.take2).replace(":digest", f.nativeFile)
-    .replace(":estimateId", f.estimate).replace(":format", "csv");
+    .replace(":estimateId", f.estimate).replace(":sourceId", f.source).replace(":evidenceId", f.evidence).replace(":format", "csv");
 }
 
 /** A body the route accepts, so a refusal is not a validation error. */
@@ -546,6 +567,13 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
         outputIds: ["output"], confidence: "unverified",
       } },
     },
+    "POST /api/projects/:id/evidence/sources": { fileId: f.file },
+    "POST /api/projects/:id/evidence/sources/:sourceId/versions": { baseVersion: 1, fileId: HEX },
+    "POST /api/projects/:id/evidence/sources/:sourceId/approvals": { version: 1, purpose: "planning", audience: "changed", venue: "changed", outcome: "approved", expiresAt: null },
+    "POST /api/projects/:id/evidence": { operationId: crypto.randomUUID(), sourceId: f.source, version: 1, text: "changed", decision: statement(f.file) },
+    "POST /api/projects/:id/evidence/:evidenceId/review": { baseRevision: 1, version: 1, decision: "confirm", rationale: "changed" },
+    "POST /api/projects/:id/evidence/:evidenceId/correct": { operationId: crypto.randomUUID(), baseRevision: 1, version: 1, text: "changed", decision: statement(f.file), rationale: "changed" },
+    "PUT /api/chats/:chatId/evidence-sources": { pins: [{ sourceId: f.source, version: 1 }] },
     "PATCH /api/chats/:chatId": { title: "changed" },
     "PATCH /api/scenes/:id": { title: "changed" },
     "POST /api/chats/:chatId/messages": { content: "changed" },
@@ -761,6 +789,10 @@ describe("another user's ids inside an own request", () => {
       [`${own}/image-layouts/job-layout/apply`, json("POST", { baseRevision: 1, objectIds: ["block"] })],
       [`${own}/objects/deck/split/job-split/cancel`, json("POST", {})],
       [`${own}/cad-parts/${a.cadObject}/history`],
+      [`/api/projects/${mine.project}/evidence/sources/${a.source}`],
+      [`/api/projects/${mine.project}/evidence/sources`, json("POST", { fileId: a.file })],
+      [`/api/projects/${mine.project}/evidence/${a.evidence}/citation`],
+      [`/api/projects/${mine.project}/evidence?chatId=${a.chat}`],
       [`/api/takes/${mine.take}/diff/${a.take}`],
       [`/api/takes/${a.take}/diff/${mine.take}`],
       [`/api/takes/${mine.take}/components/${a.take}`],

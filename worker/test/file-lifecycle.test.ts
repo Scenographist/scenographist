@@ -263,8 +263,9 @@ describe("unused reference images", () => {
   });
 
   it("searches every table that could name a file", async () => {
-    // A new table goes here only if it cannot hold a file ID or an image key.
-    const CANNOT = /^(_cf_|d1_|sqlite_|fleet_|admin_|api_tokens$|auth_events$|build_dimension_checks$|build_parts$|export_dispatches$|export_files$|export_repairs$|oauth_|password_resets$|project_chats$|project_media_versions$|project_versions$|request_|review_|scene_commands$|scene_links$|sessions$|sprints$|stripe_|tasks$|telemetry_control$|workspace_credit_)/;
+    // A new table goes here only if it cannot hold a file ID or an image key,
+    // or another table does for it: a statement names only files of evidence_versions.
+    const CANNOT = /^(_cf_|d1_|sqlite_|fleet_|admin_|api_tokens$|auth_events$|evidence_(sources|items|approvals|pins)$|build_dimension_checks$|build_parts$|export_dispatches$|export_files$|export_repairs$|oauth_|password_resets$|project_chats$|project_media_versions$|project_versions$|request_|review_|scene_commands$|scene_links$|sessions$|sprints$|stripe_|tasks$|telemetry_control$|workspace_credit_)/;
     const { results } = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>();
     const searched = new Set(SEARCHES.map((s) => s.table));
     expect(results.map((t) => t.name).filter((name) => !searched.has(name) && !CANNOT.test(name))).toEqual([]);

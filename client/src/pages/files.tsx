@@ -117,7 +117,7 @@ function SortCommand({ sort, run }: { sort: (typeof FILE_SORTS)[number]; run: (v
 const PAGE = 60;
 const USE_NAMES: Record<FileReference["kind"], string> = {
   scene: "Scene", take: "Saved take", publication: "Published take", package: "Export package", breakdown: "Brief breakdown",
-  message: "Project message", draft: "Saved brief", file: "File made from it", job: "Generation job", other: "Project details",
+  message: "Project message", draft: "Saved brief", file: "File made from it", job: "Generation job", source: "a source in the project’s evidence", other: "Project details",
 };
 
 export default function FilesPage() {

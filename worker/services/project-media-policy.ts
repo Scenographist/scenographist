@@ -65,11 +65,18 @@ export function decideProjectMedia(input: {
   if (!purposes[action]?.includes(input.purpose)) return "held";
   if (!verification || !sameVersion(verification, media) || verification.verdict !== "clean"
     || !input.verifier || verification.verifier !== input.verifier) return "held";
-  const scoped = input.approvals.filter(approval => sameVersion(approval, media)
-    && approval.purpose === input.purpose && approval.audience === input.audience && approval.venue === input.venue);
+  return approvedFor(input.approvals, media, input, input.now) ? "allowed" : "held";
+}
+
+/** Whether these decisions allow this exact version for this purpose, audience and venue. Anything unknown is a no. */
+export function approvedFor(
+  approvals: readonly MediaApproval[], media: MediaVersion, use: Pick<MediaApproval, "purpose" | "audience" | "venue">, now: number,
+): boolean {
+  const scoped = approvals.filter(approval => sameVersion(approval, media)
+    && approval.purpose === use.purpose && approval.audience === use.audience && approval.venue === use.venue);
   // An explicit negative decision cannot be skipped in favor of an older approval.
-  if (scoped.some(approval => approval.outcome !== "approved")) return "held";
-  return scoped.some(approval => !expires(approval.expiresAt, input.now)) ? "allowed" : "held";
+  if (scoped.some(approval => approval.outcome !== "approved")) return false;
+  return scoped.some(approval => !expires(approval.expiresAt, now));
 }
 
 export interface FileVerifier {

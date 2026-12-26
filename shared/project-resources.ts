@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { evidenceUse } from "./project-evidence";
 import { FILE_ORIGINS } from "./files";
 
 export const RESOURCE_KINDS = ["file", "reference", "generated", "package", "publication"] as const;
@@ -19,10 +20,10 @@ export const projectResourceSchema = z.object({
   version: z.string().nullable(),
   status: z.enum(["ready", "withdrawn", "working", "failed"]),
   /**
-   * Uses somebody approved. Approvals are not stored yet (#546), so this is
-   * always empty: nothing here may be read as permission to publish or train.
+   * Uses the owner approved for this exact version (#546), and still valid.
+   * Empty means none: nothing here may be read as permission to publish or train.
    */
-  approvedUses: z.array(z.string()),
+  approvedUses: z.array(evidenceUse),
   createdAt: z.string(),
   url: z.string().nullable(),
   thumbnailUrl: z.string().nullable(),

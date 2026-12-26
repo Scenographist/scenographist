@@ -22,7 +22,7 @@ const intent = z.discriminatedUnion("role", [
   z.object({ role: z.literal("palette"), description: z.string().trim().min(1).max(160) }).strict(),
   z.object({ role: z.literal("context"), description: z.string().trim().min(1).max(160) }).strict(),
 ]);
-const referenceDecision = z.object({
+export const referenceDecision = z.object({
   id, locator: briefReferenceLocator, intent,
   outputIds: z.array(id).min(1).max(12),
   confidence: z.enum(["unverified", "designer-attested"]),

@@ -41,6 +41,7 @@ import { sweepProjectFileIndex } from "./services/project-file-index";
 import { sweepRevocations } from "./services/withdrawals";
 import projectRoutes from "./routes/projects";
 import projectEstimateRoutes from "./routes/project-estimates";
+import evidenceRoutes from "./routes/evidence";
 import messageRoutes from "./routes/messages";
 import taskRoutes from "./routes/tasks";
 import assetRoutes from "./routes/assets";
@@ -197,6 +198,7 @@ export function createApp(
   app.route("/", projectRoutes);
   app.route("/", projectEstimateRoutes);
   app.route("/", messageRoutes);
+  app.route("/", evidenceRoutes);
   app.route("/", taskRoutes);
   app.route("/", assetRoutes);
   app.route("/", briefDraftRoutes);

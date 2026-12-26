@@ -9,7 +9,9 @@
       "summary": "Fleet fixture: approved bundles, device classes, limits.",
       "workerFirst": "Fleet fixture routes fail. Nothing else reads it.",
       "workerRollback": "Safe. Fails to apply if two fixture jobs of one tenant share a request id.",
-      "breaksPrevious": ["fleet_fixture_jobs refuses repeated values of environment, tenant_id, request_id"]
+      "breaksPrevious": [
+        "fleet_fixture_jobs refuses repeated values of environment, tenant_id, request_id"
+      ]
     },
     {
       "number": 45,
@@ -50,6 +52,14 @@
       "summary": "Adds project_files, the paged list of each project's files, and projects.files_indexed_at.",
       "workerFirst": "Listing, saving and deleting project files fails.",
       "workerRollback": "Safe. The older Worker lists the stored files themselves; the hourly recheck repairs the table later."
+    },
+    {
+      "number": 67,
+      "name": "0067_project_evidence.sql",
+      "pr": 0,
+      "summary": "Adds the private evidence of a project: evidence_sources, evidence_versions, evidence_items, evidence_approvals and evidence_pins.",
+      "workerFirst": "The evidence routes fail, and asking what still uses a file fails.",
+      "workerRollback": "Safe. The older Worker does not read the tables."
     }
   ]
 }
