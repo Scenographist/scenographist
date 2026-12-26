@@ -30,6 +30,15 @@ reads `ci.yml` to confirm three things:
 
 A job added to `ci.yml` without updating the table fails that test.
 
+**A replaced run ends sooner.** A new push cancels the run of the last one, and
+its own run starts only when that one has ended. Jobs with `if: always()` still
+wait for a runner in a cancelled run. In 200 pull request runs up to 25 December
+2026, 30 of 65 replaced runs held back the next one for more than 20 minutes.
+`studio-e2e` and `receiving-blender-artifact` therefore use `!cancelled()`: they
+still run after a failure, and on the full route the gate fails if they did not
+run. `ci-gate` keeps `always()`, because GitHub counts a skipped required check
+as passed.
+
 The existing check names are unchanged. A skipped routed job still reports its
 own check, as "skipped". `studio-e2e` still passes only when every shard passes,
 or when both were skipped on the prose route.

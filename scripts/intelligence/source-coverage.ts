@@ -297,7 +297,10 @@ export async function captureVitest(root: string, testFiles: string[], timeoutMs
         child.on("error", fail);
         child.on("close", done);
       });
-      const parts = readdirSync(out).map((f) => JSON.parse(readFileSync(join(out, f), "utf8")) as ScriptCoverage[]);
+      const names = readdirSync(out);
+      const ran = names.includes("tests.json") ? (JSON.parse(readFileSync(join(out, "tests.json"), "utf8")) as { id: string; tests: number }[]) : [];
+      if (!ran.find((r) => r.id === id)?.tests) throw new CoverageError("no-test-ran", `${id} (exit ${status})`);
+      const parts = names.filter((f) => f !== "tests.json").map((f) => JSON.parse(readFileSync(join(out, f), "utf8")) as ScriptCoverage[]);
       if (!parts.length) throw new CoverageError("no-coverage", `${id} left no counters (exit ${status})`);
       const scripts = parts.flat().filter((s) => sourcePath(s.url, root)).map((s) => {
         if (!sources.has(s.source)) sources.set(s.source, s.source);
@@ -331,7 +334,8 @@ export async function captureWorker(root: string, testFiles: string[], timeoutMs
     // Vitest treats a name as a filter, so it can also run files that were not asked for.
     const runs = testFiles.map((id) => {
       const run = seen.find((r) => r.id === id);
-      if (!run?.counters || !run.tests) throw new CoverageError("no-coverage", `${id} left no counters (exit ${status})`);
+      if (run && !run.tests) throw new CoverageError("no-test-ran", `${id} (exit ${status})`);
+      if (!run?.counters) throw new CoverageError("no-coverage", `${id} left no counters (exit ${status})`);
       return { id, passed: run.passed, scripts: [], counters: run.counters };
     });
     return { version, runs };
@@ -384,6 +388,12 @@ export async function captureBrowser(root: string, routes: string[], executableP
   }
 }
 
+/** The tests that run are the files on disk, so the checkout must be the commit, before and after the run. */
+export function requireCheckout(root: string, commit: string) {
+  if (git(root, ["rev-parse", "HEAD"]).toString().trim() !== commit) throw new CoverageError("other-commit", `the checkout is not at ${commit}`);
+  if (git(root, ["status", "--porcelain"]).toString().trim()) throw new CoverageError("checkout-changed", "the checkout has changes; commit them first and write reports outside it");
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   try {
     const { values, positionals: [kind, ...ids] } = parseArgs({ allowPositionals: true, options: { commit: { type: "string" }, out: { type: "string" } } });
@@ -391,13 +401,15 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     const root = resolve(import.meta.dirname, "../..");
     const commit = resolvePinned(root, values.commit ?? "");
     const unique = [...new Set(ids)];
+    requireCheckout(root, commit);
     const { version, runs } = kind === "vitest" ? await captureVitest(root, unique) : kind === "worker" ? await captureWorker(root, unique) : await captureBrowser(root, unique, process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH);
+    requireCheckout(root, commit);
     const report = buildReport(root, commit, { kind: kind === "vitest" ? "vitest" : kind === "worker" ? "workerd" : "chromium", version }, runs);
     const problems = validateSourceCoverage(report);
     if (problems.length) throw new CoverageError("invalid-report", problems.join(", "));
     writeFileSync(values.out, `${JSON.stringify(report, null, 1)}\n`);
     const { files, functions, lines, unmapped } = report.totals;
-    console.log(`files loaded ${files.loaded}/${files.found}, functions ${functions.hit}/${functions.found}, statement lines ${lines.hit}/${lines.found}, unmapped ${unmapped} (execution only)`);
+    console.log(`${runs.length} run(s), ${runs.filter((r) => !r.passed).length} failed; files loaded ${files.loaded}/${files.found}, functions ${functions.hit}/${functions.found}, statement lines ${lines.hit}/${lines.found}, unmapped ${unmapped} (execution only)`);
     process.exitCode = runs.every((r) => r.passed) ? 0 : 1;
   } catch (error) {
     console.error(error instanceof Error ? error.message : "source coverage failed");
