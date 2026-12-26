@@ -59,7 +59,11 @@ function ramp(o: SceneObject) {
 
 function opening(o: SceneObject) {
   const group = new THREE.Group();
-  group.add(box(o, 0x1c2321, 0.35));
+  // An opening as deep as its wall shares the wall's faces: draw it in front of
+  // them, or the two flicker through each other.
+  const fill = box(o, 0x1c2321, 0.35);
+  Object.assign(fill.material, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  group.add(fill);
   const edges = new THREE.LineSegments(
     new THREE.EdgesGeometry(
       new THREE.BoxGeometry(o.size.width, o.size.height, o.size.depth),

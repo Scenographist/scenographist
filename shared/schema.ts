@@ -115,6 +115,31 @@ export interface Project {
   updatedAt: string;
 }
 
+/** GET /api/projects: a project with what the list says about its scenes (#353). */
+export interface ProjectListItem extends Project {
+  sceneCount: number;
+  /** The scene saved last; null without scenes. */
+  lastScene: { title: string; footprint: { width: number; depth: number; height: number } } | null;
+}
+
+/** How long a deleted project or scene can be restored. */
+export const DELETED_DAYS = 30;
+/** One row of Recently deleted. */
+export interface DeletedItem {
+  kind: "project" | "scene";
+  id: string;
+  title: string;
+  /** A scene's project. */
+  projectTitle?: string;
+  /** The scene's project is deleted too, so that one is restored first. */
+  projectDeleted?: boolean;
+  /** A project's scenes that were deleted with it. */
+  sceneCount?: number;
+  deletedAt: string;
+  /** Restore works until then; after it the item is deleted for good. */
+  expiresAt: string;
+}
+
 export interface InsertProject {
   title: string;
   category: ProjectCategory;
@@ -300,6 +325,12 @@ export interface DashboardScene {
   discipline: SceneDiscipline;
   footprint: { width: number; depth: number; height: number };
   objectCount: number;
+  /**
+   * Plan outlines of the visible objects, as [x, z] corners in metres about the
+   * scene centre, for the Resume card. Only on the newest scene of the list;
+   * absent from older servers.
+   */
+  plan?: [number, number][][];
   /** Null until takes (#10) exist for the scene. */
   latestTake: string | null;
   stage: SceneStage;

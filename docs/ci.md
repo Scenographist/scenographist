@@ -30,6 +30,15 @@ reads `ci.yml` to confirm three things:
 
 A job added to `ci.yml` without updating the table fails that test.
 
+**A replaced run ends sooner.** A new push cancels the run of the last one, and
+its own run starts only when that one has ended. Jobs with `if: always()` still
+wait for a runner in a cancelled run. In 200 pull request runs up to 25 December
+2026, 30 of 65 replaced runs held back the next one for more than 20 minutes.
+`studio-e2e` and `receiving-blender-artifact` therefore use `!cancelled()`: they
+still run after a failure, and on the full route the gate fails if they did not
+run. `ci-gate` keeps `always()`, because GitHub counts a skipped required check
+as passed.
+
 The existing check names are unchanged. A skipped routed job still reports its
 own check, as "skipped". `studio-e2e` still passes only when every shard passes,
 or when both were skipped on the prose route.
@@ -304,13 +313,15 @@ Retries stay at zero and no rate limit changed.
    `design-coverage` and `experience-geometry` from GitHub Actions after
    rehearsing the rule. The [21 December qualification](ci-qualification-2026-12-21.md#main-branch-rules--457)
    records the exact setup, preview checks and rollback.
-2. **Main push supersession.** The concurrency group `ci-${{ github.ref }}`
-   with `cancel-in-progress: true` cancelled 10 of the latest 12 main pushes
-   (2026-12-10). Every merge still reached a tested tip.
-   - Per-commit main coverage needs a per-SHA group for pushes, for example
-     `ci-${{ github.event_name == 'push' && github.sha || github.ref }}`.
-   - Cost: about 41–45 job-minutes per extra main push.
-   - Not changed here.
+2. **Main push supersession.** A newer push used to cancel the run of the one
+   before it on `main` too. On 25 December 2026, 94 of its latest 100 runs were
+   cancelled; 4 passed and 1 failed. Only pull requests cancel a running run now.
+   - On `main` the running one finishes. GitHub keeps only the newest waiting
+     run, so commits merged in between still have no run of their own.
+   - One run at a time, as before. A new tip can wait for the run ahead of it.
+   - A run for every commit needs a group per commit, for example
+     `ci-${{ github.event_name == 'push' && github.sha || github.ref }}`, at
+     about 41–45 job-minutes per extra push. That is still the owner's choice.
 3. **Full-SHA enforcement.** After the pins below land, the owner can turn on
    "Require actions to be pinned to a full-length commit SHA" in Settings →
    Actions → General, and confirm in Settings → Code security that Dependabot
@@ -608,3 +619,63 @@ Even an eligible record says `releaseAuthorized:false` and
 `listeningPassInferred:false`: authenticity, listening judgment and release are
 owner decisions. A software-packet success cannot substitute for that record.
 No actual physical-record success was observed in this session.
+
+## Merged, but not on `main`
+
+GitHub calls a pull request merged when it goes into any branch. If its base
+branch has already landed, the change stays there. `stacked-merges.mjs` finds
+these. It only reads:
+
+```bash
+git fetch origin
+node scripts/ci/stacked-merges.mjs collect Scenographist/scenographist > pulls.json
+node scripts/ci/stacked-merges.mjs report pulls.json
+```
+
+It needs a full clone and refuses a shallow one. It compares content, not only
+history, so a squash, a cherry-pick or a change that arrived in pieces is not
+reported. Exit 0: nothing is lost. 1: something needs a person. 2: refused.
+Without the fetch, a change that only an open pull request carries looks
+`missing`; the report names every open pull request it could not read.
+
+| State | The change |
+| --- | --- |
+| `reached`, `same-patch`, `present` | got to `main`. If the report says none of its lines is there today, it was reverted or replaced since |
+| `arrived` | matches `main` line by line, which common lines can do by chance, so the report lists it |
+| `open` | is carried by the open pull requests it names, as the same commits or as the same changed lines |
+| `partial`, `missing` | some or all of its lines never reached `main` |
+| `unavailable` | could not be checked |
+
+`partial` is a question, not a verdict: a change rewritten on its way to `main`
+looks the same as one half lost, and a replacement in other words looks `missing`.
+A line counts as arrived if `main` added or removed it in that file in a commit the
+pull request did not start from, so a common line can still be counted by chance.
+
+The report also names files of a landed change that hold none of its lines today
+(moved, rewritten or taken out since; this does not change the exit code), and an open recovery that targets another branch,
+which can be lost the same way.
+
+**What a person decided** about each loss is in
+`scripts/ci/stacked-merges.decisions.json`: `recovery-open`, `recovered`,
+`superseded` or `not-needed`, the pull requests it relies on, and why. The report
+looks up where each of those is now (`landed`, `open`, `open-elsewhere`,
+`merged-elsewhere`, `gone`, `closed`). A loss counts as settled only while the
+branch being checked holds all of them. `gone` means a recovery landed and nothing
+of it is there now; `unknown`, that its change cannot be delimited in this clone. Add an entry when the report lists a new one. `--json` prints
+everything for other tools.
+
+### Result at `2c1fb053` (26 December 2026)
+
+732 merged, 85 of them into another branch: 40 `reached`, 8 `same-patch`,
+3 `arrived`, 21 `open` and 13 `partial`.
+
+- **Five wait for a recovery:** #749 (#1022), #750 (#1012), #754 (#1017),
+  #756 (#1009) and #1019 (#1042, which targets
+  `s04/838-server-generation-gate`, not `main`).
+- **#192** is back, through #1024 and #1034.
+- **#757** was replaced by #870 in other code. Two gaps are left; the decisions file names them.
+- **Nine more** are recovered or differ in a few lines.
+- The other `open` ones are stacks that have not landed yet. #973 alone carries 12.
+
+To avoid it, change a stacked pull request's base to `main` once its base branch
+has landed, before merging it.

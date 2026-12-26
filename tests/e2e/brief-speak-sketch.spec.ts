@@ -1,0 +1,243 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { fixtureOwner } from './fixture-auth';
+
+// Speaking and sketching a brief are part of New scene (they were the Voice and Draw pages).
+// Speech is a local fixture: no microphone, no upload, no provider call. Synthetic data only.
+test.use({ storageState: { cookies: [], origins: [] } });
+async function speech(page: Page, mode: 'grant' | 'refuse' | 'none') {
+  await page.addInitScript((mode) => {
+    const w = window as any;
+    delete w.webkitSpeechRecognition;delete w.SpeechRecognition;
+    if (mode === 'none') return;
+    w.SpeechRecognition = class {
+      onerror: any; onend: any; onresult: any;
+      constructor() { w.heard = this; }
+      start() { w.starts = (w.starts ?? 0) + 1; if (mode === 'refuse') queueMicrotask(() => this.onerror?.({ error: 'not-allowed' })); }
+      stop() { w.stops = (w.stops ?? 0) + 1; queueMicrotask(() => this.onend?.()); }
+    };
+  }, mode);
+}
+/** The sheet and the board slide in, and the board cancels a stroke that begins while it is still moving. */
+const settled = async (panel: Locator) => {
+  await expect(panel).toBeVisible();
+  await expect.poll(() => panel.evaluate((el) => el.getAnimations({ subtree: true }).every((a) => a.playState === 'finished'))).toBe(true);
+};
+/** Typed once the command list has the keyboard; before that the keys go to the page under it. */
+const find = async (page: Page, text: string) => {
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(page.getByPlaceholder('Find a command')).toBeFocused();
+  await page.keyboard.type(text);
+};
+/** As the browser reports it: only the results from `from` on are new. */
+const say = (page: Page, parts: [string, boolean][], from = 0) => page.evaluate(([parts, from]) => (window as any).heard.onresult({ resultIndex: from, results: parts.map(([transcript, isFinal]) => Object.assign([{ transcript }], { isFinal })) }), [parts, from] as const);
+
+for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) test(`a brief is spoken and sketched inside New scene at ${size.width}`, async ({ page, context }, info) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize(size);
+  await fixtureOwner(context, `brief-inputs-${size.width}`);
+  await speech(page, 'grant');
+  const created: string[] = [];
+  page.on('request', (r) => { if (r.method() === 'POST' && /\/api\/(projects|scenes)/.test(r.url())) created.push(r.url()); });
+
+  // Neither is a destination any more.
+  await page.goto('/dashboard');
+  await page.getByTestId('button-more').click();
+  const menu = page.getByRole('navigation', { name: 'More' });
+  await expect(menu.getByRole('link', { name: /^Apps/ })).toBeVisible();
+  for (const name of [/^Draw/, /^Voice/]) await expect(menu.getByRole('link', { name })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // The old address opens New scene on the brief, with Speak in reach.
+  await page.goto('/voice');
+  await expect(page).toHaveURL(/\/dashboard$/);
+  const brief = page.getByRole('textbox', { name: 'Design brief or script page' });
+  const speak = page.getByTestId('button-brief-speak'), status = page.getByTestId('brief-speech');
+  await expect(speak).toBeFocused();
+  await brief.fill('A bare black-box stage.');
+  await speak.click();
+  // The name is the next action; no pressed state is read out beside it.
+  await expect(speak).toHaveAccessibleName('Stop');expect(await speak.getAttribute('aria-pressed')).toBeNull();
+  await expect(status).toContainText('Listening');
+  await say(page, [['Two chairs downstage', true], ['and a tab', false]]);
+  // Added to what was written, not in its place.
+  await expect(brief).toHaveValue('A bare black-box stage. Two chairs downstage and a tab');
+  await say(page, [['Two chairs downstage', true], ['and a table.', true]], 1);
+  await speak.click();
+  await expect(status).toContainText('Stopped. Your words are in the brief to edit.');
+  await expect(brief).toHaveValue('A bare black-box stage. Two chairs downstage and a table.');
+  await expect(speak).toHaveAccessibleName('Speak');
+
+  // A sketch becomes one of the brief's reference images.
+  await page.getByTestId('button-brief-sketch').click();
+  const board = page.getByTestId('brief-sketch'), add = board.getByRole('button', { name: 'Add to brief', exact: true });
+  await expect(board.getByRole('heading', { level: 1, name: 'Sketch a reference' })).toBeVisible();
+  await expect(add).toBeDisabled();
+  await settled(board);
+  const canvas = (await board.getByTestId('canvas-drawing').boundingBox())!;
+  await page.mouse.move(canvas.x + 20, canvas.y + 20);await page.mouse.down();
+  await page.mouse.move(canvas.x + canvas.width - 20, canvas.y + canvas.height - 20, { steps: 8 });await page.mouse.up();
+  await expect(add).toBeEnabled();
+  // Undo keys act on the drawing, and the page behind finds them already handled.
+  await page.evaluate(() => window.addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'z') ((window as any).zKeys ??= []).push(e.defaultPrevented); }));
+  await page.keyboard.press('Control+z');
+  await expect(add).toBeDisabled();
+  await page.keyboard.press('Control+Shift+z');
+  await expect(add).toBeEnabled();
+  expect(await page.evaluate(() => (window as any).zKeys)).toEqual([true, true]);
+  await info.attach(`sketch-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
+  expect((await new AxeBuilder({ page }).include('[data-testid="brief-sketch"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()).violations.map((v) => v.id)).toEqual([]);
+  await add.click();
+  await expect(board).toHaveCount(0);
+  await expect(page.getByText('Reference images · 1/6')).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Reference 1' })).toBeVisible();
+  await expect(brief).toHaveValue('A bare black-box stage. Two chairs downstage and a table.');
+  await info.attach(`brief-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
+  // Cancel keeps the brief and adds nothing.
+  await page.getByTestId('button-brief-sketch').click();
+  await board.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByText('Reference images · 1/6')).toBeVisible();
+  // Nothing was created by speaking or sketching: no project, no scene.
+  expect(created).toEqual([]);
+
+  // The old Draw address opens the board there too.
+  await page.goto('/draw');
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(board.getByRole('button', { name: 'Add to brief', exact: true })).toBeVisible();
+});
+
+for (const mode of ['refuse', 'none'] as const) test(`a microphone that is ${mode === 'refuse' ? 'refused' : 'not there'} says so and leaves the brief to type`, async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fixtureOwner(context, `brief-inputs-${mode}`);
+  await speech(page, mode);
+  await page.goto('/voice');
+  const brief = page.getByRole('textbox', { name: 'Design brief or script page' }), speak = page.getByTestId('button-brief-speak');
+  await speak.click();
+  await expect(page.getByTestId('brief-speech')).toContainText(mode === 'refuse' ? 'Microphone access was refused. Type the brief instead' : "Speech input isn't available in this browser. Type the brief instead.");
+  await expect(speak).toHaveAccessibleName('Speak');
+  await expect(brief).toBeFocused();
+  await page.keyboard.type('A raked stage');
+  await expect(brief).toHaveValue('A raked stage');
+});
+
+test('what is typed while listening stays: typing, Clear and the board each end the recording, at 320 px', async ({ page, context }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await fixtureOwner(context, 'brief-inputs-typed');
+  await speech(page, 'grant');
+  await page.goto('/voice');
+  const brief = page.getByRole('textbox', { name: 'Design brief or script page' });
+  const speak = page.getByTestId('button-brief-speak'), status = page.getByTestId('brief-speech');
+  const sheet = page.getByRole('dialog', { name: 'New scene' });
+  const stops = () => page.evaluate(() => (window as any).stops ?? 0);
+  const scan = async () => (await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()).violations.map((v) => v.id);
+
+  // The row of buttons wraps: none is cut off or pushed out of a 320 px window.
+  await expect(speak).toBeFocused();
+  await settled(sheet);
+  expect(await sheet.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  for (const name of ['Speak', 'Sketch', 'Use sample', 'Clear']) {
+    const box = (await sheet.getByRole('button', { name, exact: true }).boundingBox())!;
+    expect([name, box.x >= 0, box.x + box.width <= 320]).toEqual([name, true, true]);
+  }
+  // The status is in the page before it has anything to say, so its first message is announced.
+  await expect(status).toBeAttached();await expect(status).toHaveText('');
+  expect(await scan()).toEqual([]);
+
+  await brief.fill('Typed before.');
+  await speak.click();
+  await say(page, [['spoken one', true]]);
+  await expect(brief).toHaveValue('Typed before. spoken one ');
+  expect(await scan()).toEqual([]);
+  // Typing ends the recording, and what is heard afterwards does not take the typing's place.
+  await brief.press('End');
+  await page.keyboard.type('TYPED');
+  await expect(status).toContainText('Stopped.');
+  await expect(speak).toHaveAccessibleName('Speak');
+  expect(await stops()).toBe(1);
+  await say(page, [['spoken one', true], ['two', true]], 1);
+  await expect(brief).toHaveValue('Typed before. spoken one TYPED');
+
+  // A line that was ended stays ended: speech begins on the next one.
+  await brief.fill('Line one.\n');
+  await speak.click();
+  await say(page, [['line two', true]]);
+  await expect(brief).toHaveValue('Line one.\nline two ');
+  // Clear while listening stays cleared.
+  await sheet.getByRole('button', { name: 'Clear', exact: true }).click();
+  expect(await stops()).toBe(2);
+  await say(page, [['line two', true], ['back again', true]], 1);
+  await expect(brief).toHaveValue('');
+
+  // The board covers Stop, so opening it ends the recording too.
+  await brief.fill('Base text.');
+  await speak.click();
+  await expect(speak).toHaveAccessibleName('Stop');
+  // An earlier refusal belongs to the sheet: the board opens without it.
+  await sheet.locator('input[type="file"]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not an image') });
+  await expect(sheet.getByRole('alert').filter({ hasText: 'Use PNG, JPEG or WebP images' })).toBeVisible();
+  await page.getByTestId('button-brief-sketch').click();
+  const board = page.getByTestId('brief-sketch');
+  await expect(board.getByRole('heading', { level: 1, name: 'Sketch a reference' })).toBeVisible();
+  await expect(board).toHaveAccessibleName('Sketch a reference');
+  await expect(board.getByRole('alert')).toHaveCount(0);
+  expect(await stops()).toBe(3);
+  await say(page, [['said under the board', true]]);
+  await board.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(brief).toHaveValue('Base text.');
+  await expect(speak).toHaveAccessibleName('Speak');
+});
+
+test('leaving a board that holds a drawing asks first; an empty one just closes', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await fixtureOwner(context, 'brief-sketch-leave');
+  await page.goto('/draw');
+  const board = page.getByTestId('brief-sketch'), canvas = board.locator('canvas').first(), ask = page.getByRole('alertdialog', { name: 'Discard this sketch?' });
+  const use = page.getByTestId('button-use-sketch');
+  await expect(canvas).toBeVisible();
+  await settled(board);
+  const at = (await canvas.boundingBox())!;
+  await page.mouse.move(at.x + 80, at.y + 80);await page.mouse.down();await page.mouse.move(at.x + 180, at.y + 140, { steps: 5 });await page.mouse.up();
+  await expect(use).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(ask.getByRole('button', { name: 'Keep drawing' })).toBeFocused();
+  await settled(ask);
+  // Escape answers the question with the safe choice, and the drawing is still there.
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  await expect(use).toBeEnabled();
+  await board.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await ask.getByRole('button', { name: 'Discard sketch' }).click();
+  await expect(board).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'New scene' })).toBeVisible();
+  // The next board starts empty and closes without a question.
+  await page.getByTestId('button-brief-sketch').click();
+  await expect(use).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  await expect(board).toHaveCount(0);
+});
+
+test('Speak, run from Commands, starts in the project last worked in, and a choice made there stands', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await fixtureOwner(context, 'brief-inputs-commands');
+  await speech(page, 'grant');
+  const made = await context.request.post('/api/projects', { data: { title: 'Existing hall', category: 'stage-design', chatType: 'concept' } });
+  expect(made.status()).toBe(201);
+  const project = (await made.json()) as { id: string };
+
+  await page.goto('/dashboard');
+  await expect(page.getByTestId('button-more')).toBeVisible();
+  await find(page, 'speak a brief');
+  await page.getByRole('option', { name: /Speak a brief \(New scene\)/ }).click();
+  const sheet = page.getByRole('dialog', { name: 'New scene' });
+  await expect(page.getByTestId('button-brief-speak')).toBeFocused();
+  const destination = sheet.getByRole('combobox', { name: 'Project' });
+  await expect(destination).toHaveValue(project.id);
+  // A choice made here stands, also the new project over the default.
+  await destination.selectOption({ label: 'Create a new project' });
+  await expect(destination.locator('option:checked')).toHaveText('Create a new project');
+  await destination.selectOption(project.id);
+  await expect(destination).toHaveValue(project.id);
+  // That the two commands are off over an open New scene is in app-shell-nav.test.tsx:
+  // Commands opened a second time over a sheet does not reliably take the keyboard.
+});

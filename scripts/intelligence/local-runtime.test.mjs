@@ -58,6 +58,8 @@ test('memory estimate for a 7B q4_0 model at 4096 context, by hand', () => {
   const est = memoryEstimate({ parameters: 7e9, quantization: 'q4_0', layers: 32, kvHeads: 8, headDim: 128, context: 4096 });
   assert.deepEqual(est, { weightsBytes: 3_937_500_000, kvCacheBytes: 536_870_912, overheadBytes: 536_870_912, totalBytes: 5_011_241_824 });
   assert.equal(memoryEstimate({ parameters: 7e9, quantization: 'q8_0', layers: 32, kvHeads: 8, headDim: 128, context: 4096 }).weightsBytes, 7_437_500_000);
+  assert.equal(memoryEstimate({ parameters: 1, quantization: 'q8_0', layers: 1, kvHeads: 1, headDim: 1, context: 1, fileBytes: 3 * 2 ** 30 }).weightsBytes, 3 * 2 ** 30, 'the file counts when it is larger than declared');
+  assert.equal(memoryEstimate({ parameters: 7e9, quantization: 'q8_0', layers: 32, kvHeads: 8, headDim: 128, context: 4096, fileBytes: 1 }).weightsBytes, 7_437_500_000);
   assert.throws(() => memoryEstimate({ parameters: 7e9, quantization: 'q4_k_m', layers: 32, kvHeads: 8, headDim: 128, context: 4096 }), /unknown quantization/);
   assert.throws(() => memoryEstimate({ parameters: 7e9, quantization: 'q4_0', layers: 32, kvHeads: 8, headDim: 128, context: 0 }), /context/);
 });
@@ -147,6 +149,16 @@ test('benchmark protocol: warmup discarded, outputs repeat exactly, rates summar
   await refused(() => runBenchmark({ plan: { ...bplan, hardwareFingerprint: '0'.repeat(64) }, adapter, registry: registry(), suite: suite(), hardware: hardware(), clock }), /different hardware/);
   await refused(() => runBenchmark({ plan: { ...bplan, temperature: 0.7 }, adapter, registry: registry(), suite: suite(), hardware: hardware(), clock }), /temperature must be 0/);
   await refused(() => runBenchmark({ plan: { ...bplan, repetitions: 1 }, adapter, registry: registry(), suite: suite(), hardware: hardware(), clock }), /repetitions/);
+});
+
+test('a benchmark ends a stalled answer and refuses an impossible one', async () => {
+  const bplan = { schema: 'sceno.intelligence.local-runtime/v1', kind: 'benchmark-plan', modelId: 'fixture-echo', modelDigest: plan().model.digest, runtime: { name: 'fixture-runtime', version: '1' },
+    hardwareFingerprint: hardware().fingerprint, promptsDigest: digest(suite()), seed: 42, temperature: 0, maxTokens: 2, warmup: 0, repetitions: 2 };
+  const run = (generate) => runBenchmark({ plan: bplan, adapter: { ...fixtureAdapter(), async load() {}, generate }, registry: registry(), suite: suite(), hardware: hardware(), clock: fakeClock(), maxWallMs: 50 });
+  let ended = false;
+  await refused(() => run(({ signal }) => new Promise(() => { signal.addEventListener('abort', () => { ended = true; }); })), /wall deadline/);
+  assert.equal(ended, true);
+  for (const out of [{ text: 'a', outputTokens: 3 }, { text: 'a', outputTokens: -1 }, { text: 1, outputTokens: 1 }, null]) await refused(() => run(async () => out), /invalid adapter output/);
 });
 
 test('a runtime whose outputs drift between repetitions is reported as non-deterministic', async () => {

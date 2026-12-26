@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { resizeOps } from "@shared/resize";
 import { combinedBox, paletteOf, type Scene, type SceneObject, type SceneOp, type SceneLog } from "@shared/scene";
 import { CadRecipeEditor } from "./cad-recipe-editor";
 import { FabricationFitCheck } from "./fabrication-fit-check";
@@ -206,7 +207,7 @@ export function Inspector({
                   onBlur={e => { const v=e.target.valueAsNumber; if(Number.isFinite(v) && v!==value) onEdit([{type:'rotate',id:object.id,rotation:{...object.rotation,[axis]:v}}]); }}
                 /> : <LengthInput key={`${object.id}-${transform}-${axis}`} aria-label={`${transform} ${axis}`} value={value}
                   min={transform === 'size' ? Number.MIN_VALUE : undefined}
-                  onCommit={v => onEdit([transform === 'position' ? {type:'move',id:object.id,position:{...object.position,[axis]:v}} : {type:'resize',id:object.id,size:{...object.size,[axis]:v}}])} />}
+                  onCommit={v => onEdit(transform === 'position' ? [{type:'move',id:object.id,position:{...object.position,[axis]:v}}] : resizeOps(object, axis as keyof typeof object.size, v))} />}
                 <span className="text-muted-foreground">
                   {transform === "rotation"
                     ? `${value.toFixed(1)}°`
@@ -504,7 +505,7 @@ export function BlockoutFields({
   ) => (
     <label className="text-[11px]" key={label}>
       {label}
-      {unit === 'm' ? <LengthInput aria-label={label} value={value} disabled={disabled || fixed} min={['Width','Depth','Height'].includes(label) ? Number.MIN_VALUE : undefined} onCommit={v => onEdit(apply(v))} /> : <Input
+      {unit === 'm' ? <LengthInput key={object.id} aria-label={label} value={value} disabled={disabled || fixed} min={['Width','Depth','Height'].includes(label) ? Number.MIN_VALUE : undefined} onCommit={v => onEdit(apply(v))} /> : <Input
         key={`${object.id}-${label}-${value}`}
         aria-label={label}
         type="number"
@@ -521,20 +522,7 @@ export function BlockoutFields({
       </span>
     </label>
   );
-  const resize = (axis: "width" | "depth" | "height") => (v: number): SceneOp[] => {
-    const size = { ...object.size, [axis]: v };
-    // Height grows upward from the current elevation.
-    return axis === "height"
-      ? [
-          { type: "resize", id: object.id, size },
-          {
-            type: "move",
-            id: object.id,
-            position: { ...object.position, y: elevation + v / 2 },
-          },
-        ]
-      : [{ type: "resize", id: object.id, size }];
-  };
+  const resize = (axis: "width" | "depth" | "height") => (v: number) => resizeOps(object, axis, v);
   return (
     <fieldset className="space-y-2 border-t pt-3" aria-label="Blockout">
       <legend className="text-xs">Blockout · {object.kind}</legend>

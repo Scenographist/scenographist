@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useId,
@@ -16,6 +18,11 @@ import {
   SheetTitle,
   SheetDescription,
 } from "@/components/ui/sheet";
+import { AudioLines, PenTool, Square } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { LengthInput } from "@/components/ui/length-input";
@@ -30,8 +37,14 @@ import { uploadFailure } from "@/lib/upload-failure";
 import { useShortcut } from "@/lib/shortcuts";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { useFreeSceneRecovery } from "@/lib/free-scene-recovery";
-import { FREE_SAMPLES, sceneCreationSchema } from "@shared/scene-creation";
+import { lookUpCreation, useCreationCheck, useCreationSheetOpen, useFreeSceneRecovery } from "@/lib/free-scene-recovery";
+import { errorStatus, serverReason } from "@/lib/request-reason";
+import { keptBriefSent, keptBriefUsed } from "@/lib/kept-brief";
+import { proposedSceneName } from "@/lib/scene-name";
+import { RecoveredCreationRow } from "./creation-notice";
+import type { CreationFailure } from "./creation-panel";
+import { FREE_SAMPLES, MAX_BRIEF_LENGTH, NO_BRIEF_TEXT, sceneCreationSchema, type SceneCreation } from "@shared/scene-creation";
+import { HARBOUR_LIGHT_SIZE } from "@shared/harbour-light";
 import {
   breakdownSummary,
   REFERENCE_IMAGE_TYPES, MAX_REFERENCE_IMAGE_BYTES, MAX_REFERENCE_TOTAL_BYTES,
@@ -39,12 +52,15 @@ import {
   type BreakdownRow,
 } from "@shared/breakdown";
 import { boundsSchema, disciplineSchema, type Discipline, type Scene } from "@shared/scene";
-import type { Project } from "@shared/schema";
+import type { DashboardScene, Project } from "@shared/schema";
+import { beginFirstSteps } from "@/components/studio/first-steps-model";
 import { useAuth } from "@/hooks/use-auth";
+import { useDictation } from "@/hooks/use-dictation";
 import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { deterministicBreakdown, THREE_ROOM_BRIEF } from "@shared/deterministic-breakdown";
+import { shownAccount } from "@/lib/shown-account";
 import { createFreeBreakdown, FreeDraftError, freeBreakdownRequestSchema, type FreeBreakdownRequest } from "@/lib/free-breakdown";
-import { CreationPanel, InterruptedCreation, type CreationStart, type DestinationState } from "./creation-panel";
+import { CreationPanel, InterruptedCreation, SAMPLE, type CreationStart, type DestinationState } from "./creation-panel";
 import { MAX_SCENE_SIZE, MIN_SCENE_SIZE } from "@shared/brief-policy";
 import { MIN_BRIEF_WORDS, briefReady, checkBrief, countWords, missingItems, type BriefCheck } from "./brief-check";
 /** A sample brief for "Use sample": illustrative text only, not a saved scene. */
@@ -86,15 +102,32 @@ export function failedBreakdownId(message: string): string | null {
   }
 }
 /** The readable part of an API error ("502: {json}" → its error text). */
-export function errorText(message: string): string {
-  const body = message.replace(/^\d{3}:\s*/, "");
-  try {
-    const parsed = JSON.parse(body) as { error?: unknown };
-    return typeof parsed.error === "string" ? parsed.error : message;
-  } catch {
-    return message;
-  }
+export const errorText = serverReason;
+/** A breakdown's brief as the person wrote it: nothing where a placeholder stands in for none. */
+const written = (brief: string) => brief === NO_BRIEF_TEXT ? "" : brief;
+/** Answers that may pass later with the same request: signed out, too many requests. */
+const waits = (status?: number) => status === 401 || status === 429;
+/** The server answered no, and the same request would get the same answer. 408
+ * and 425 say nothing certain about an earlier arrival, so they stay unknown. */
+const refusedForGood = (status?: number) =>
+  status !== undefined && status >= 400 && status < 500 && !waits(status) && status !== 408 && status !== 425;
+/** The answer when the destination was deleted elsewhere, or is no longer the caller's. */
+const projectGone = (reason: string) => reason === "Project not found";
+/** Why a creation was refused, in plain words. */
+function refusal(status: number | undefined, message: string): string {
+  if (status === 401 && message.includes("another account")) return "This browser is now signed in to another account, so nothing was created there. Sign in to this account again, then retry. Your choices are kept.";
+  if (status === 401) return "Your session has ended. Sign in again, then retry. Your choices are kept.";
+  if (status === 429) return "Too many requests. Wait a minute, then retry. Your choices are kept.";
+  if (status === 403) return "Scenographist does not allow this account to create the scene. Nothing was created. Your choices are kept.";
+  if (status === 404) return "The project for this scene was not found; it may have been deleted. Nothing was created. Choose another destination.";
+  if (status === 409) return "This did not match the request already sent. Nothing was created. Your choices are kept; create again.";
+  return `${serverReason(message).replace(/[.\s]+$/, "")}. Nothing was created. Your choices are kept.`;
 }
+const SketchBoard = lazy(() => import("@/pages/draw"));
+/** What is said goes after what is written: on the same line, unless the text ends one. */
+export const spokenAfter = (written: string, said: string) =>
+  !said ? written : !written || /\s$/.test(written) ? written + said : `${written} ${said}`;
+
 export interface NewSceneInput {
   projectId?: string;
   /**
@@ -110,6 +143,11 @@ export interface NewSceneInput {
   startBreakdown?: boolean;
   /** #362: the start the Scenes page chose (Try a sample or Start blank). */
   start?: CreationStart;
+  /** Open on the brief with Speak ready, or with the sketch board up. */
+  speak?: boolean;
+  sketch?: boolean;
+  /** #543: the refused request to continue. */
+  refusedRequestId?: string;
 }
 /** Select value for the project that newProject describes, before it exists. */
 export const NEW_PROJECT = "new";
@@ -154,6 +192,14 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
     >
       <SheetContent
         className="w-full sm:max-w-5xl overflow-y-auto"
+        // Opened to speak (#155): start on Speak. Here, not in an effect, so the
+        // sheet has already noted where focus returns to when it closes.
+        onOpenAutoFocus={(event) => {
+          const speak = input?.value.speak ? (event.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-testid="button-brief-speak"]') : null;
+          if (!speak) return;
+          event.preventDefault();
+          speak.focus();
+        }}
       >
         <SheetHeader>
           <SheetTitle>New scene</SheetTitle>
@@ -163,6 +209,7 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
             create or confirm.
           </SheetDescription>
         </SheetHeader>
+        <RecoveredCreationRow onOpen={() => setInput(null)} />
         {input && input.accountId===accountId &&
           (children ?? (
             <BreakdownFlow key={input.id} initial={input.value}
@@ -190,8 +237,17 @@ function BreakdownFlow({
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const {creationKey,pendingCreation,setPendingCreation,isCreationOwner}=useFreeSceneRecovery();
+  const {pendingCreation,setPendingCreation,isCreationPending,clearCreation,isCreationOwner,settleCreation,recoveredCreation,refusedCreations,refuseCreation,openedCreation,beginAttempt,attemptsOf}=useFreeSceneRecovery();
+  useCreationSheetOpen();
+  // #543: a request found unconfirmed when the sheet opens is looked up once;
+  // after that, Retry in this sheet is what settles it.
+  const [checkStored, setCheckStored] = useState(!!pendingCreation);
+  const creationCheck = useCreationCheck(checkStored);
+  // The request whose choices each of this sheet's forms still holds.
+  const held = useRef<{ create?: string; brief?: string }>({});
+  const holds = (requestId?: string) => !!requestId && Object.values(held.current).includes(requestId);
   const [newProjectTitle, setNewProjectTitle] = useState(initial.newProject?.title ?? "My first project");
+  const [newProjectCategory, setNewProjectCategory] = useState(initial.newProject?.category ?? "stage-design");
   const units = useDisplayUnits();
   const { user } = useAuth();
   const freeRequestKey = `free-breakdown-request:${user?.id ?? "unknown"}`;
@@ -214,14 +270,41 @@ function BreakdownFlow({
   const modeRef = useRef(mode);
   modeRef.current = mode;
   const [creationStart, setCreationStart] = useState<CreationStart>(initial.start ?? "blank");
-  const [sceneName, setSceneName] = useState(initial.start && initial.start !== "blank" ? FREE_SAMPLES[initial.start].label : "Scene 1");
-  const sceneNameTouched = useRef(false);
-  const [failures, setFailures] = useState(0);
-  const [failure, setFailure] = useState<{ at: Date; lost: boolean } | null>(null);
+  // Null until the person names the scene: until then the sheet proposes a
+  // name the destination does not already hold.
+  const [typedName, setTypedName] = useState<string | null>(null);
+  // The brief that came with a refused request's choices (#362).
+  const [choicesBrief, setChoicesBrief] = useState<string>();
+  // The brief kept on this device that this sheet was opened with; it follows
+  // an edit made here once that text is sent (#514).
+  const keptText = useRef(initial.brief);
+  const sendBrief = (text: string) => {
+    keptBriefSent(user?.id, keptText.current, text);
+    if (keptText.current !== undefined && text.trim()) keptText.current = text;
+  };
+  // What this sheet's own attempts of one request came to. It is read only
+  // while that request is the stored one, so whatever settles the request,
+  // here or behind the sheet, also ends what was said about it (#543).
+  const [attempted, setAttempted] = useState<{ requestId: string; failures: number; failure: CreationFailure; error: string } | null>(null);
+  const attempt = attempted && attempted.requestId === pendingCreation?.requestId ? attempted : null;
+  // Set once a creation may have added or lost a project: the destination then
+  // waits for the fresh list, so a second project is never proposed by mistake.
+  const [projectsMoved, setProjectsMoved] = useState(false);
   const [projectId, setProjectId] = useState(
       initial.projectId ?? NEW_PROJECT,
     ),
     destinationTouched = useRef(!!initial.projectId || !!initial.newProject),
+    // Opened on Speak or Sketch without a project: the default destination applies on the brief too.
+    untargeted = useRef((!!initial.speak || !!initial.sketch) && !initial.projectId && !initial.newProject),
+    // The project that default chose, which must not pull its saved brief run over an empty brief.
+    defaulted = useRef<string | null>(null),
+    // The destination came back with a refused request, so its saved brief run
+    // must not take the place of the choices beside the refusal (#543).
+    // The stored request this sheet speaks for. An earlier refusal is one only
+    // when the person continues it: any other opening keeps the project and
+    // start it was opened with, and the refused choices stay on the page.
+    shownRequest = useRef(initial.refusedRequestId),
+    destinationRestored = useRef(!!shownRequest.current),
     // Bumped on every explicit destination pick, so choosing the project that
     // is already the default still restores its saved brief run.
     [destinationPicks, setDestinationPicks] = useState(0),
@@ -285,9 +368,9 @@ function BreakdownFlow({
     if (projectId !== NEW_PROJECT) return projectId;
     creating.current ??= apiRequest("POST", "/api/projects", {
       title: newProjectTitle.trim(),
-      category: initial.newProject?.category ?? "stage-design",
+      category: newProjectCategory,
       chatType: "concept",
-    })
+    }, shownAccount(user?.id))
       .then((r) => r.json())
       .then((p: Project) => p.id);
     try {
@@ -299,18 +382,43 @@ function BreakdownFlow({
       creating.current = null;
       throw e;
     }
-  }, [projectId, initial.newProject, newProjectTitle]);
+  }, [projectId, newProjectCategory, newProjectTitle]);
   // #353: with several projects the most recent one is the selected
   // destination until the user changes it; a zero-project account gets a new
   // project proposed together with the scene.
+  // Speak and Sketch open on the brief with no destination of their own (they
+  // were pages, not a project's actions), so they get the same default.
   useEffect(() => {
-    if (mode !== "create" || destinationTouched.current) return;
+    if (destinationTouched.current || (mode !== "create" && !untargeted.current)) return;
     const list = projectsQuery.data;
-    if (list?.length && (projectId === NEW_PROJECT || !list.some(p => p.id === projectId))) setProjectId(list[0].id);
+    if (list?.length && (projectId === NEW_PROJECT || !list.some(p => p.id === projectId))) {
+      if (mode !== "create") defaulted.current = list[0].id;
+      setProjectId(list[0].id);
+    }
   }, [mode, projectsQuery.data, projectId]);
   // A confirmed-empty account always creates the project with the scene.
   const destinationId = mode === "create" && projectsQuery.data?.length === 0 ? NEW_PROJECT : projectId;
   const storageKey = `breakdown-draft:${projectId}`;
+  const scenesQuery = useQuery<DashboardScene[]>({ queryKey: ["/api/dashboard/scenes"], enabled: mode === "create", staleTime: 0 });
+  // The proposed name waits for the names in use, so it is not one of them and
+  // does not change under the person. A typed name never waits.
+  const readingNames = typedName === null && scenesQuery.isFetching && projectsQuery.data?.length !== 0;
+  const sceneName = typedName ?? (readingNames ? "" : proposedSceneName(
+    (scenesQuery.data ?? []).filter(scene => scene.projectId === destinationId).map(scene => scene.title),
+    creationStart === "blank" ? undefined : FREE_SAMPLES[creationStart].label,
+  ));
+  const nameNote = readingNames
+    ? "Reading the names in use… Create waits for a name; type one to go on."
+    : typedName === null && scenesQuery.isError && !scenesQuery.data && destinationId !== NEW_PROJECT
+      ? "The names in use could not be read, so this one may already be taken."
+      : undefined;
+  /** The chosen project is gone (#514): say so and ask again, instead of offering it a second time. */
+  const chooseAgain = () => {
+    setError(refusal(404, ""));
+    setProjectId("");
+    setStep(0);
+    refreshProjects();
+  };
   // A create that lands after the sheet was closed or moved on is still a
   // quoted run of its project: record it so choosing that project restores it
   // instead of charging a second call (#6). A stale flow never replaces a run
@@ -408,11 +516,12 @@ function BreakdownFlow({
     try {
       id = await ensureProject();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not create the project");
+      setError(e instanceof Error ? serverReason(e.message) : "Could not create the project");
       setStep(0);
       setBusy(false);
       return;
     }
+    sendBrief(brief);
     try {
       const res = await apiRequest("POST", "/api/breakdowns", {
         projectId: id,
@@ -420,12 +529,13 @@ function BreakdownFlow({
         discipline,
         referenceKeys: references,
         ...(fixed ? { fixedDimensions: fixedSize } : {}),
-      });
+      }, shownAccount(user?.id));
       const b = (await res.json()) as Breakdown;
       setBreakdown(b);
       remember(`breakdown-draft:${id}`, b.id);
     } catch (e) {
       const message = e instanceof Error ? e.message : "Breakdown failed";
+      if (projectGone(errorText(message))) { chooseAgain(); return; }
       setError(errorText(message));
       // The run is stored as failed; load it so the failed state can retry it.
       const failedId = failedBreakdownId(message);
@@ -479,16 +589,21 @@ function BreakdownFlow({
         sessionStorage.setItem(freeRequestKey,JSON.stringify(request));
         setFreeRequest(request);
       }
-      const draft = await createFreeBreakdown(request);
+      if (request.input.brief === brief) sendBrief(brief);
+      else keptText.current = undefined; // An earlier draft, not this text.
+      const draft = await createFreeBreakdown(request, undefined, user?.id);
       sessionStorage.removeItem(freeRequestKey); setFreeRequest(null);
       remember(`breakdown-draft:${draft.projectId}`,draft.id);
       if (!mounted.current || !isCurrent()) return;
       if (draft.status === "confirmed" && draft.sceneId) { navigate(`/studio/${draft.sceneId}`); onClose(); return; }
-      setBrief(draft.brief); setDiscipline(draft.discipline);
+      setBrief(written(draft.brief)); setDiscipline(draft.discipline);
       setBreakdown(draft); setStep(1); setProjectId(draft.projectId);
     } catch (error) {
       if (error instanceof FreeDraftError && !error.uncertain) { sessionStorage.removeItem(freeRequestKey); setFreeRequest(null); }
-      if (mounted.current && isCurrent()) setError(error instanceof Error ? error.message : "Could not start a free draft");
+      if (mounted.current && isCurrent()) {
+        if (error instanceof Error && projectGone(serverReason(error.message))) chooseAgain();
+        else setError(error instanceof Error ? serverReason(error.message) : "Could not start a free draft");
+      }
     } finally { if (mounted.current) setBusy(false); }
   };
   useEffect(() => {
@@ -506,7 +621,8 @@ function BreakdownFlow({
     if (initial.startBreakdown || !projectId || projectId === NEW_PROJECT) return;
     // The creation view's own default destination never pulls the user into a
     // brief run; an entry's project or the user's choice does.
-    if (modeRef.current === "create" && !destinationTouched.current) return;
+    if (modeRef.current === "create" && (!destinationTouched.current || destinationRestored.current)) return;
+    if (defaulted.current === projectId) return;
     const id = sessionStorage.getItem(storageKey);
     if (!id) return;
     let active = true;
@@ -519,7 +635,8 @@ function BreakdownFlow({
           setTyped({}); // the fields open again with the accepted sizes
           setMode("brief");
           setBreakdown(b);
-          setBrief(b.brief);
+          setBrief(written(b.brief));
+          keptText.current = undefined;
           setDiscipline(b.discipline);
           setReferences(b.referenceKeys);
           setStep(1);
@@ -536,7 +653,7 @@ function BreakdownFlow({
       apiRequest("GET", `/api/breakdowns/${breakdown.id}`)
         .then((r) => r.json())
         .then(setBreakdown)
-        .catch((e) => setError(e.message));
+        .catch((e) => setError(serverReason(e.message)));
     }, 1200);
     return () => clearInterval(timer);
   }, [breakdown?.id, breakdown?.status]);
@@ -555,8 +672,10 @@ function BreakdownFlow({
         { expectedUpdatedAt: latest.current.updatedAt },
       );
       const scene = (await res.json()) as Scene;
+      keptBriefUsed(user?.id, latest.current?.brief, latest.current?.referenceKeys);
       if (!mounted.current || !isCurrent()) return;
       sessionStorage.removeItem(storageKey);
+      beginFirstSteps(user?.id, scene.id);
       navigate(`/studio/${scene.id}`);
       onClose();
     } catch (e) {
@@ -568,7 +687,7 @@ function BreakdownFlow({
     } finally {
       setBusy(false);
     }
-  }, [busy, saveNow, storageKey, navigate, onClose, isCurrent]);
+  }, [busy, saveNow, storageKey, navigate, onClose, isCurrent, user?.id]);
   // Disabling Draft blockout while it saved dropped focus to the page; after a
   // refusal, put it back on the control the designer used, beside the alert.
   const confirmButton = useRef<HTMLButtonElement>(null), refusedConfirm = useRef(false);
@@ -587,6 +706,50 @@ function BreakdownFlow({
   });
   // One guard for click, Enter and a rapid double submit: one request at a time.
   const sending = useRef(false);
+  const refreshProjects = () => {
+    setProjectsMoved(true);
+    void queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
+  };
+  /** Put a refused request's choices back in the form when no form here has them. */
+  const restoreChoices = (request: SceneCreation, projectExists: boolean) => {
+    if (!holds(request.requestId)) {
+      held.current.create = request.requestId;
+      // Also when the sheet was opened for a brief: that form cannot show them.
+      // Its brief stays behind "Write a brief instead".
+      setMode("create");
+      setStep(breakdown ? step : 0);
+      destinationRestored.current = true;
+      // The form offers one sample: an earlier one starts from it instead, under its name and at a size it fits.
+      const replaced = !!request.sample && request.sample !== SAMPLE;
+      setTypedName(replaced && request.title === FREE_SAMPLES[request.sample!].label ? FREE_SAMPLES[SAMPLE].label : request.title);
+      setChoicesBrief(request.brief);
+      if (request.brief && !brief.trim()) setBrief(request.brief);
+      setDiscipline(request.discipline);
+      setCreationStart(request.sample ? SAMPLE : "blank");
+      setFixed(true);
+      const { bounds } = request;
+      setDimensions(replaced ? {
+        width: Math.max(bounds.width, HARBOUR_LIGHT_SIZE.width), depth: Math.max(bounds.depth, HARBOUR_LIGHT_SIZE.depth), height: Math.max(bounds.height, HARBOUR_LIGHT_SIZE.height),
+      } : bounds);
+      destinationTouched.current = true;
+      setProjectId(request.project.kind === "new" ? NEW_PROJECT : request.project.id);
+      if (request.project.kind === "new") { setNewProjectTitle(request.project.title); setNewProjectCategory(request.project.category); }
+    }
+    // Its new project was saved with it: the list offers that one, not a second.
+    if (projectExists && request.project.kind === "new") destinationTouched.current = false;
+  };
+  // The request this sheet shows can also be settled from outside it.
+  useEffect(() => {
+    if (pendingCreation) { shownRequest.current = pendingCreation.requestId; return; }
+    const shown = shownRequest.current;
+    if (!shown) return;
+    const refused = refusedCreations.find(({ request }) => request.requestId === shown);
+    if (refused) {
+      restoreChoices(refused.request, false);
+      setError(refused.reason);
+    } else if (recoveredCreation?.requestId === shown) setProjectsMoved(true);
+    shownRequest.current = undefined;
+  }, [pendingCreation, refusedCreations, recoveredCreation]);
   /**
    * The one free creation operation (#353): Projects, Scenes, Studio and the
    * Brief footer all send POST /api/scenes/create. The request is stored
@@ -595,6 +758,12 @@ function BreakdownFlow({
    */
   const empty = async (start: CreationStart = "blank") => {
     if (sending.current) return;
+    // The whole brief stays with the scene (#362), so one that is too long is refused, never cut.
+    const text = mode === "brief" ? brief : choicesBrief;
+    if (!pendingCreation && (text?.length ?? 0) > MAX_BRIEF_LENGTH) {
+      setError(`This brief has ${text!.length} characters and a scene keeps at most ${MAX_BRIEF_LENGTH}. Shorten it, then create again. Nothing was created.`);
+      return;
+    }
     if (!pendingCreation && (!destinationId || (destinationId === NEW_PROJECT && !newProjectTitle.trim()))) {
       setError(destinationId === NEW_PROJECT ? "Enter a project name" : "Choose a project for the scene");
       return;
@@ -603,6 +772,9 @@ function BreakdownFlow({
     sending.current = true;
     setBusy(true);
     setError("");
+    setCheckStored(false);
+    let sent: string | null = null;
+    let ended: ReturnType<typeof beginAttempt> | undefined;
     try {
       const spatial = projects.find(project => project.id === destinationId)?.spatialConstraints;
       const venue = boundsSchema.safeParse({width:spatial?.width,depth:spatial?.depth,height:spatial?.height});
@@ -610,69 +782,139 @@ function BreakdownFlow({
       const request = pendingCreation ?? sceneCreationSchema.parse({
         requestId: crypto.randomUUID(),
         project: destinationId === NEW_PROJECT
-          ? { kind: "new", title: newProjectTitle.trim(), category: initial.newProject?.category ?? "stage-design" }
+          ? { kind: "new", title: newProjectTitle.trim(), category: newProjectCategory }
           : { kind: "existing", id: destinationId },
         title: title || "Untitled scene",
         discipline,
         bounds: fixed ? fixedSize : venue.success ? venue.data : { width: 24, depth: 18, height: 12 },
         ...(start !== "blank" ? { sample: start } : {}),
+        ...(text?.trim() ? { brief: text } : {}),
       });
       // Persist before dispatch. Closing the sheet or losing its acknowledgement
       // must retry the same operation, including its original inputs.
-      sessionStorage.setItem(creationKey, JSON.stringify(request));
-      setPendingCreation(request);
+      if (!pendingCreation) {
+        if (mode === "brief") sendBrief(brief);
+        setPendingCreation(request, held.current[mode]);
+        held.current[mode] = request.requestId;
+      }
+      sent = request.requestId;
+      ended = beginAttempt(sent, !!pendingCreation);
       let res: Response;
       try {
-        res = await apiRequest("POST", "/api/scenes/create", request);
+        res = await apiRequest("POST", "/api/scenes/create", request, shownAccount(user?.id));
       } catch (e) {
-        // A refusal the server answered for certain (4xx other than a lost
-        // reply) never committed: drop the stored request and keep the
-        // choices in the form, instead of offering a retry that cannot pass.
-        const status = e instanceof Error ? Number(/^(\d{3}):/.exec(e.message)?.[1]) : NaN;
-        if (status === 400 || status === 422) {
-          sessionStorage.removeItem(creationKey);
-          setPendingCreation(null);
+        // A refusal the server answered for certain never committed: drop the
+        // stored request and keep the choices in the form, instead of offering
+        // a retry that cannot pass. An earlier attempt may still have
+        // committed, and a 409 means this request is on record: ask first.
+        const status = errorStatus(e);
+        ended(refusedForGood(status) || waits(status));
+        if (refusedForGood(status)) {
+          const others = attemptsOf(sent);
+          const outcome = others.sending || others.lost || status === 409
+            ? await lookUpCreation(request.requestId, user?.id).catch(() => null)
+            : { state: "none" as const };
+          if (outcome?.state === "saved") {
+            settleCreation(outcome, request);
+            if (isCreationOwner() && mounted.current) refreshProjects();
+            return;
+          }
+          // Not found while another attempt is on its way: that one may still save it.
+          if (outcome && !(outcome.state === "none" && attemptsOf(sent).sending)) {
+            const here = isCreationOwner() && mounted.current;
+            if (here && !isCreationPending(sent)) throw e;
+            // Kept for the page as well: this sheet can be closed at any time.
+            if (outcome.state === "none") refuseCreation(request, refusal(status, (e as Error).message));
+            else if (!here) settleCreation(outcome, request);
+            if (!here) return;
+            clearCreation(request.requestId);
+            restoreChoices(request, outcome.state === "deleted");
+            if (status === 404 || status === 409) refreshProjects();
+            if (status === 404 && held.current.brief === request.requestId) setProjectId("");
+            setError(outcome.state === "deleted"
+              ? "This scene was saved earlier and has been deleted since. Your choices are kept in this form; create again to start a new scene."
+              : refusal(status, (e as Error).message));
+            return;
+          }
         }
         throw e;
       }
       const scene = (await res.json()) as Scene;
-      sessionStorage.removeItem(creationKey);
-      setPendingCreation(null);
+      ended(true);
+      keptBriefUsed(user?.id, request.brief);
+      if (!isCreationOwner()) clearCreation(request.requestId);
+      else if (mounted.current && isCurrent()) openedCreation(request.requestId);
+      // The sheet was closed before the reply: the page behind it says so.
+      else settleCreation({ state: "saved", scene: { id: scene.id, projectId: scene.projectId, title: scene.title ?? request.title } }, request);
       if (!isCreationOwner()) return;
       void queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
       void queryClient.invalidateQueries({ queryKey: [`/api/projects/${scene.projectId}/scenes`] });
       if (!mounted.current || !isCurrent()) return;
+      beginFirstSteps(user?.id, scene.id);
       navigate(`/studio/${scene.id}`);
       onClose();
     } catch (e) {
+      ended?.(false);
       if (!mounted.current) return;
-      const reason = e instanceof Error ? errorText(e.message) : "Could not create scene";
-      const status = e instanceof Error ? Number(/^(\d{3}):/.exec(e.message)?.[1]) : NaN;
-      if (status === 400 || status === 422) {
-        // A certain refusal cleared the stored request; the form is back, so
-        // the next attempt starts a fresh Retry once / Create again sequence.
-        setFailures(0);
-        setFailure(null);
-        setError(reason);
+      if (!sent) {
+        setError("These choices could not be sent. Check the names and the scene size, then create again. Nothing was created.");
+        return;
+      }
+      // An earlier attempt's reply arrived meanwhile: the scene is saved, and
+      // this answer changes nothing.
+      if (!isCreationPending(sent)) {
+        refreshProjects();
+        return;
+      }
+      const failures = attempt?.failures ?? 0;
+      const reason = e instanceof Error ? serverReason(e.message) : "Could not create scene";
+      const status = errorStatus(e);
+      if (waits(status)) {
+        // Turned away before the request was read. It can pass later as it is,
+        // so this does not use up Retry once.
+        const others = attemptsOf(sent);
+        setAttempted({ requestId: sent, failures, failure: { at: new Date(), lost: others.sending || others.lost, status }, error: refusal(status, (e as Error).message) });
         return;
       }
       // No reply, or a 5xx (a gateway can answer after the Worker committed):
-      // the scene may exist, so only a 4xx counts as "not created".
-      const lost = !(status >= 400 && status < 500);
-      setFailures(n => n + 1);
-      setFailure({ at: new Date(), lost });
-      setError(lost
-        ? `Creation was not acknowledged. Retry the same request to recover its scene. ${reason}`
-        : reason);
+      // the scene may exist.
+      setAttempted({ requestId: sent, failures: failures + 1, failure: { at: new Date(), lost: true }, error: refusedForGood(status)
+        ? `This request was refused: ${reason.replace(/[.\s]+$/, "")}. Whether an earlier attempt was saved is still not known.`
+        : `Creation was not acknowledged. Retry the same request to recover its scene. ${reason}` });
     } finally {
       sending.current = false;
       if (mounted.current) setBusy(false);
     }
   };
+  // Speaking adds to what is written; a refusal leaves the field to type in.
+  const spokenOnto = useRef("");
+  const briefField = useRef<HTMLTextAreaElement>(null);
+  const dictation = useDictation(
+    (said) => { setBrief(spokenAfter(spokenOnto.current, said)); setPrecheck(null); },
+    () => briefField.current?.focus(),
+  );
+  const speak = () => { if (!dictation.recording) spokenOnto.current = brief; dictation.toggle(); };
+  const speechStatus = dictation.problem ?? (dictation.recording ? "Listening… your words are added to the brief. Typing or Stop ends it."
+    : dictation.stopped ? "Stopped. Your words are in the brief to edit." : "");
+  // A change made by hand ends the recording first, so what is heard next cannot take its place.
+  const writeBrief = (text: string) => { dictation.stop(); setBrief(text); setPrecheck(null); };
+  const [sketching, setSketching] = useState(!!initial.sketch);
+  // The board keeps its drawing nowhere else, so leaving one that holds a drawing asks first.
+  // A ref: Escape right after a stroke must already see it.
+  const drawn = useRef(false), [discarding, setDiscarding] = useState(false);
+  const setDrawn = useCallback((now: boolean) => { drawn.current = now; }, []);
+  const leaveBoard = () => (drawn.current ? setDiscarding(true) : setSketching(false));
+  const closeBoard = () => { drawn.current = false; setSketching(false); };
+  // The first reply of a creation this sheet just sent is still due: the brief stays on screen meanwhile.
+  const firstReplyDue = busy && !attempt && holds(pendingCreation?.requestId);
+  // A recording ends whenever its Stop button is not on screen: another step or
+  // view, a creation that lost its reply, or the sketch board over the brief.
+  const speakShown = mode === "brief" && step === 0 && !sketching && !(pendingCreation && !firstReplyDue);
+  useEffect(() => { if (!speakShown) dictation.stop(); }, [speakShown]);
   const upload = async (files: File[]) => {
     if (files.length + references.length > 6) {
       setError("Choose up to six reference images");
-      return;
+      return false;
     }
     setUploading(true);
     setError("");
@@ -689,7 +931,7 @@ function BreakdownFlow({
         const res = await fetch("/api/assets", {
           method: "POST",
           credentials: "include",
-          headers: { "Content-Type": file.type },
+          headers: { "Content-Type": file.type, ...shownAccount(user?.id) },
           body: file,
         });
         if (!res.ok) throw await uploadFailure(res);
@@ -700,8 +942,10 @@ function BreakdownFlow({
         // retrying that file does not discard or upload its siblings again.
         setReferences((values) => [...values, receipt.key]);
       }
+      return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Upload failed");
+      setError(e instanceof Error ? serverReason(e.message) : "Upload failed");
+      return false;
     } finally {
       setUploading(false);
     }
@@ -755,13 +999,38 @@ function BreakdownFlow({
       ),
     });
   };
-  if (pendingCreation) return (
-    <InterruptedCreation request={pendingCreation} projects={projectsQuery.data} failure={failure} failures={failures}
-      busy={busy} error={error} onRetry={() => void empty()}
-      onStartOver={() => {sessionStorage.removeItem(creationKey);setPendingCreation(null);setError("");setFailures(0);setFailure(null);void queryClient.invalidateQueries({queryKey:["/api/projects"]});}} />
+  /** Leave the unconfirmed request behind. If it did save a scene, name it; if
+   * the server cannot say, name what is still unknown. */
+  const startOver = async () => {
+    if (!pendingCreation || sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    const outcome = await lookUpCreation(pendingCreation.requestId, user?.id).catch(() => null);
+    sending.current = false;
+    // Its own reply can have settled it meanwhile.
+    if (isCreationPending(pendingCreation.requestId)) {
+      if (outcome?.state === "saved") settleCreation(outcome, pendingCreation);
+      // An attempt still on its way may yet save it.
+      else if (!outcome || attemptsOf(pendingCreation.requestId).sending) settleCreation({ state: "unknown" }, pendingCreation);
+      else clearCreation(pendingCreation.requestId);
+    }
+    if (!mounted.current) return;
+    // What the form makes next is another scene, not this one again.
+    if (held.current.create === pendingCreation.requestId) delete held.current.create;
+    if (held.current.brief === pendingCreation.requestId) delete held.current.brief;
+    setBusy(false); setError("");
+    refreshProjects();
+  };
+  // While the form's own first request is on its way the form stays, busy: it
+  // is not unconfirmed until the reply is known to be missing.
+  if (pendingCreation && !firstReplyDue) return (
+    <InterruptedCreation request={pendingCreation} projects={projectsQuery.data} failure={attempt?.failure ?? null} failures={attempt?.failures ?? 0}
+      check={creationCheck} busy={busy} error={busy ? "" : attempt?.error ?? ""} onRetry={() => void empty()} onStartOver={() => void startOver()} />
   );
   if (mode === "create") {
-    const destination: DestinationState = projectsQuery.data
+    const destination: DestinationState = projectsMoved && projectsQuery.fetchStatus !== "idle"
+      ? { state: "loading" }
+      : projectsQuery.data && !(projectsMoved && projectsQuery.isError)
       ? projectsQuery.data.length ? { state: "chosen", projects: projectsQuery.data } : { state: "empty" }
       : projectsQuery.isError
         ? { state: "failed", retry: () => void projectsQuery.refetch(), retrying: projectsQuery.isFetching }
@@ -770,16 +1039,15 @@ function BreakdownFlow({
       <CreationPanel
         destination={destination}
         projectId={destinationId}
-        onProjectChange={(id) => { destinationTouched.current = true; setProjectId(id); setDestinationPicks(n => n + 1); }}
+        onProjectChange={(id) => { destinationTouched.current = true; destinationRestored.current = false; setProjectId(id); setDestinationPicks(n => n + 1); }}
         projectName={newProjectTitle}
         onProjectNameChange={setNewProjectTitle}
         sceneName={sceneName}
-        onSceneNameChange={(name) => { sceneNameTouched.current = true; setSceneName(name); }}
+        onSceneNameChange={setTypedName}
+        nameNote={nameNote}
         start={creationStart}
-        onStartChange={(start) => {
-          setCreationStart(start);
-          if (!sceneNameTouched.current) setSceneName(start === "blank" ? "Scene 1" : FREE_SAMPLES[start].label);
-        }}
+        onStartChange={setCreationStart}
+        brief={choicesBrief}
         discipline={discipline}
         onDisciplineChange={setDiscipline}
         unitsLabel={units === "imperial" ? "feet and inches" : "metres"}
@@ -839,7 +1107,7 @@ function BreakdownFlow({
           <div className="flex flex-wrap gap-2">
             <Button disabled={busy} onClick={() => void startFree("manual")}>Write rows manually</Button>
             <Button variant="outline" disabled={busy || !brief.trim()} onClick={() => void startFree("deterministic")}>Parse explicit dimensions</Button>
-            <Button variant="outline" disabled={busy} onClick={() => {setBrief(THREE_ROOM_BRIEF);setStep(0);setPrecheck(null);}}>Use three-room sample</Button>
+            <Button variant="outline" disabled={busy} onClick={() => {writeBrief(THREE_ROOM_BRIEF);setStep(0);}}>Use three-room recipe</Button>
           </div>
           <p>Recipe: Name | set/prop/light/people | quantity | width x depth x height (each with units) | material. Prefix a room name with “room:”. Missing scale stays unresolved; edit manually instead. These actions do not analyze or attach images. Keep project reference files in Files; existing saved brief drafts are unchanged.</p>
         </>}
@@ -852,9 +1120,13 @@ function BreakdownFlow({
             <select
               className="block w-full border bg-background p-2"
               value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
+              onChange={(e) => {
+                // A choice made here stands, also "Create a new project" over the default.
+                if (untargeted.current) { destinationTouched.current = true; defaulted.current = null; }
+                setProjectId(e.target.value);
+              }}
             >
-              <option value="">Choose a project</option>
+              <option value="">{projectsMoved ? "Choose again" : "Choose a project"}</option>
               <option value={NEW_PROJECT}>{initial.newProject ? `New project: ${newProjectTitle}` : "Create a new project"}</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -891,24 +1163,38 @@ function BreakdownFlow({
           )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label htmlFor={`${briefHelpId}-brief`}>Design brief or script page</label>
-            <span className="flex gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => { setBrief(SAMPLE_BRIEF); setPrecheck(null); }}>
+            <span className="flex flex-wrap justify-end gap-2" data-testid="brief-tools">
+              {/* Speaking and sketching were pages of their own (Voice, Draw). The name is the
+                  next action, Speak or Stop, so the button carries no pressed state beside it. */}
+              <Button type="button" variant={dictation.recording ? "secondary" : "outline"} size="sm" className="min-h-11 gap-1.5 sm:min-h-8"
+                aria-describedby={`${briefHelpId}-speech`} data-testid="button-brief-speak" onClick={speak}>
+                {dictation.recording ? <Square className="h-3.5 w-3.5" aria-hidden /> : <AudioLines className="h-3.5 w-3.5" aria-hidden />}
+                {dictation.recording ? "Stop" : "Speak"}
+              </Button>
+              <Button type="button" variant="outline" size="sm" className="min-h-11 gap-1.5 sm:min-h-8" disabled={uploading || references.length >= 6}
+                aria-haspopup="dialog" data-testid="button-brief-sketch" onClick={() => { setError(""); setSketching(true); }}>
+                <PenTool className="h-3.5 w-3.5" aria-hidden />Sketch
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => writeBrief(SAMPLE_BRIEF)}>
                 Use sample
               </Button>
-              <Button type="button" variant="outline" size="sm" disabled={!brief} onClick={() => { setBrief(""); setPrecheck(null); }}>
+              <Button type="button" variant="outline" size="sm" disabled={!brief} onClick={() => writeBrief("")}>
                 Clear
               </Button>
             </span>
           </div>
           <Textarea
             id={`${briefHelpId}-brief`}
+            ref={briefField}
             className="min-h-40"
             value={brief}
-            onChange={(e) => { setBrief(e.target.value); setPrecheck(null); }}
+            onChange={(e) => writeBrief(e.target.value)}
             aria-describedby={briefHelpId}
             aria-invalid={precheck ? true : undefined}
             placeholder="INT. ORBITAL OPERA HOUSE, NIGHT. A circular stage under a floating ring truss…"
           />
+          {/* Always in the page, so the first message is announced too; out of sight while it says nothing. */}
+          <p id={`${briefHelpId}-speech`} role="status" className={speechStatus ? "text-muted-foreground" : "sr-only"} data-testid="brief-speech">{speechStatus}</p>
           <p id={briefHelpId} className="flex flex-wrap justify-between gap-2 text-muted-foreground" data-testid="brief-readiness">
             <span>
               {countWords(brief)} word{countWords(brief) === 1 ? "" : "s"} · {brief.length} characters ·{" "}
@@ -1013,6 +1299,31 @@ function BreakdownFlow({
           </Button>
         </>
       )}
+      {/* The board fills the window, as its own page did; the brief waits underneath. */}
+      <Dialog open={sketching} onOpenChange={(next) => !next && leaveBoard()}>
+        <DialogContent className="flex h-dvh max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 p-0 left-0 top-0 sm:rounded-none [&>button]:hidden" data-testid="brief-sketch">
+          <DialogTitle className="sr-only">Sketch a reference</DialogTitle>
+          <DialogDescription className="sr-only">Draw a plan or an idea. Add to brief puts it with the reference images; nothing is generated here.</DialogDescription>
+          {error && <p role="alert" className="border-b border-destructive px-4 py-2 text-xs text-destructive">{error}</p>}
+          <div className="min-h-0 flex-1">
+            <Suspense fallback={<p role="status" className="p-4 text-sm">Opening the board…</p>}>
+              <SketchBoard sketch={{ onDrawn: setDrawn, onCancel: leaveBoard, onUse: async (file) => { if (await upload([file])) closeBoard(); } }} />
+            </Suspense>
+          </div>
+          <AlertDialog open={discarding} onOpenChange={setDiscarding}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Discard this sketch?</AlertDialogTitle>
+                <AlertDialogDescription>It has not been added to the brief, and it is not saved anywhere else.</AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Keep drawing</AlertDialogCancel>
+                <AlertDialogAction onClick={closeBoard}>Discard sketch</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </DialogContent>
+      </Dialog>
       {step === 1 && (
         <>
           {busy || breakdown?.status === "working" ? (
@@ -1333,7 +1644,7 @@ function BreakdownFlow({
       )}
       <div className="border-t pt-4 flex flex-col sm:flex-row gap-3 sm:justify-between sm:items-center">
         <span className="text-muted-foreground">
-          No model call for an empty scene
+          No model call for an empty scene{brief.trim() ? " · the brief is kept with it" : ""}{references.length ? ` · its ${references.length === 1 ? "reference image is" : `${references.length} reference images are`} not attached` : ""}
         </span>
         <Button variant="outline" disabled={busy || (!pendingCreation && invalidSizes.length > 0)} onClick={() => void empty()}>
           Create empty scene
