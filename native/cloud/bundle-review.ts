@@ -10,31 +10,16 @@
  *   node --import tsx native/cloud/bundle-review.ts <bundle.tar> [signature.json]
  */
 import { readFile } from 'node:fs/promises';
-import { createPublicKey, verify } from 'node:crypto';
+import { signatureProblem, statementText, TRUSTED_KEYS, type BundleSignature, type BundleStatement, type TrustedKey } from '../../shared/fleet-release';
 import { buildBundle, bundleProblems, registryFindings, type BundleManifest } from './bundle';
-import { canonicalJson, sha256 } from './canonical';
+import { sha256 } from './canonical';
 
-export interface BundleStatement { schema: 'scenographist.worker-bundle-signature/1'; bundleSha256: string; bytes: number; revision: string }
-export interface BundleSignature { keyId: string; signature: string }
+export { TRUSTED_KEYS, type BundleSignature, type BundleStatement, type TrustedKey };
 /** Implemented by whatever holds the key: a hardware token, an offline machine or a service. */
 export interface BundleSigner { keyId: string; sign(statement: Uint8Array): Promise<string> }
-export interface TrustedKey { keyId: string; publicKey: string; revoked?: boolean }
-export const TRUSTED_KEYS: readonly TrustedKey[] = Object.freeze([]);
-
-export const statementBytes = (s: BundleStatement) => Buffer.from(canonicalJson(s));
+export const statementBytes = (s: BundleStatement) => Buffer.from(statementText(s));
 export const statementFor = (tar: Uint8Array, revision: string): BundleStatement =>
   ({ schema: 'scenographist.worker-bundle-signature/1', bundleSha256: sha256(tar), bytes: tar.byteLength, revision });
-
-export function signatureProblem(statement: BundleStatement, signature: BundleSignature | null, keys: readonly TrustedKey[] = TRUSTED_KEYS): string | null {
-  if (!signature) return 'not signed';
-  const key = keys.find(k => k.keyId === signature.keyId);
-  if (!key) return 'signed by a key that is not trusted';
-  if (keys.some(k => k.keyId === signature.keyId && k.revoked)) return 'signed by a revoked key';
-  try {
-    const publicKey = createPublicKey({ format: 'jwk', key: { kty: 'OKP', crv: 'Ed25519', x: key.publicKey } });
-    return verify(null, statementBytes(statement), publicKey, Buffer.from(signature.signature, 'base64url')) ? null : 'signature does not match this bundle';
-  } catch { return 'signature cannot be checked'; }
-}
 
 /** Reads the plain files of a tar made by buildBundle. Anything else is an error, not skipped. */
 export function readBundle(tar: Uint8Array): Map<string, Uint8Array> {
@@ -91,7 +76,7 @@ export async function reviewBundle(tar: Uint8Array, signature: BundleSignature |
   findings.push(...secretFindings(files));
   for (const [name, bytes] of files) if (/\.(?:sh|ts|js|mjs|cjs|json|toml|ya?ml)$|^bin\//.test(name) && !(sha256(bytes) in READ_BY_HAND))
     findings.push(...registryFindings(Buffer.from(bytes).toString()).map(f => `${name}: hosted registry, ${f.split(':')[0]}`));
-  const unsigned = signatureProblem(statementFor(tar, manifest.revision), signature, keys);
+  const unsigned = await signatureProblem(statementFor(tar, manifest.revision), signature, keys);
   if (unsigned) findings.push(unsigned);
   return done();
 }

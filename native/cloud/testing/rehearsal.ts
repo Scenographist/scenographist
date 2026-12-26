@@ -3,10 +3,7 @@
  * money, with the real Worker in local emulation, the real agent and the CPU
  * renderer. It proves the procedure. It is not evidence about a GPU, a rented
  * machine or a real network.
- *
- *   node --import tsx native/cloud/testing/rehearsal.ts first|second
  */
-import { pathToFileURL } from 'node:url';
 import { fleetAssignmentSchema, sha256Hex, verifyFleetReceipt } from '../../../shared/fleet';
 import { evaluateBootPosture, networkExpectations } from '../../agent/posture';
 import { waitFor, fakeProbes } from '../../agent/testing/harness';
@@ -20,6 +17,7 @@ import { estimateBound } from '../budget';
 import { commission, type CommissionRecord, type Order, type Site, type Still } from '../commission';
 import { syntheticOffer } from '../fixtures/offer';
 import { FakeClock, FakeProvider } from '../lifecycle';
+import { emptyTag, reconcileSpending, type Bill, type CleanUp, type RentalRecord, type SpendingReport } from '../reconcile';
 import { offerDigest, provisioningPlan, type Approvals } from '../offer';
 import { SecondProviderService, secondInventory, secondProvider } from './second-provider';
 
@@ -48,27 +46,27 @@ export function syntheticOrder(change: (approvals: Approvals) => void = () => {}
 const references = new Map<string, Still>();
 
 /** The part that differs between providers, and nothing else. */
-export type Cloud = Pick<Site, 'providerName' | 'provider' | 'inventory'> & { loseAnswers(n: number): void };
+export type Cloud = Pick<Site, 'providerName' | 'provider' | 'inventory'> & { loseAnswers(n: number): void; /** What the provider says existed, for its bill. */ history(): { id: string; kind: string; startMs: number; endMs: number | null }[] };
 export const CLOUDS = {
   first(clock: FakeClock): Cloud {
     const provider = new FakeProvider(clock);
-    return { providerName: 'synthetic-provider', provider, loseAnswers: n => { provider.loseCreateAnswers = n; },
+    return { history: () => [...provider.resources.values()].map(r => ({ id: r.id, kind: r.kind, startMs: r.createdAt, endMs: r.endedAt })), providerName: 'synthetic-provider', provider, loseAnswers: n => { provider.loseCreateAnswers = n; },
       inventory: async tag => provider.listFarmResources(tag).filter(r => r.state === 'running' || r.state === 'present').map(({ id, kind }) => ({ id, kind })) };
   },
   second(clock: FakeClock): Cloud {
     const service = new SecondProviderService(clock);
-    return { providerName: 'second-synthetic-provider', provider: secondProvider(service, clock.now), inventory: secondInventory(service), loseAnswers: n => { service.loseAnswers = n; } };
+    return { history: () => [...service.history].map(([id, h]) => ({ id, ...h })), providerName: 'second-synthetic-provider', provider: secondProvider(service, clock.now), inventory: secondInventory(service), loseAnswers: n => { service.loseAnswers = n; } };
   },
 };
 
-export async function rehearse(name: keyof typeof CLOUDS, { fleet, order = syntheticOrder(), change = s => s, loseAnswers = 0 }: { fleet: FleetService; order?: Order; change?: (site: Site) => Site; loseAnswers?: number }): Promise<CommissionRecord> {
+export async function rehearse(name: keyof typeof CLOUDS, { fleet, order = syntheticOrder(), change = s => s, loseAnswers = 0 }: { fleet: FleetService; order?: Order; change?: (site: Site & Cloud) => Site; loseAnswers?: number }): Promise<CommissionRecord> {
   const clock = new FakeClock(START), cloud = CLOUDS[name](clock), run = `${name}-${Date.now().toString(36)}`, tenant = `tenant-${run}`;
   cloud.loseAnswers(loseAnswers);
   type Enrolled = Awaited<ReturnType<FleetService['agent']>>;
   let node: Enrolled | null = null;
   const done: string[] = [];
   const input = [{ name: 'take', kind: 'scene-package', bytes: take.bundle.length, sha256: await sha256Hex(take.bundle) }];
-  const site: Site = {
+  const site: Site & Cloud = {
     ...cloud, rehearsal: true, now: clock.now, wait: async ms => { clock.advance(ms); }, report: () => {},
     // Made-up readings. The live probe needs the proxy on the node, so a real one stays closed.
     posture: async () => evaluateBootPosture(['Uid:\t65534\t65534\t65534\t65534', ...['Inh', 'Prm', 'Eff', 'Bnd', 'Amb'].map(c => `Cap${c}:\t${'0'.repeat(16)}`), 'NoNewPrivs:\t1'].join('\n'), networkExpectations, 'simulated'),
@@ -157,11 +155,32 @@ export async function rehearse(name: keyof typeof CLOUDS, { fleet, order = synth
   return commission({ ...order, bundleSha256: order.bundleSha256 || fleet.runtimeSha256 }, change(site));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const name = process.argv[2];
-  if (name !== 'first' && name !== 'second') { console.error('usage: rehearsal.ts first|second'); process.exit(2); }
-  const fleet = await startFleetService();
-  const record = await rehearse(name, { fleet }).finally(() => fleet.stop());
-  console.log(JSON.stringify(record, null, 1));
-  process.exit(record.outcome === 'rehearsed' ? 0 : 1);
+/** The bill a made-up provider sends: each resource for as long as it existed, at the offer's rates. */
+export function syntheticBill(cloud: Pick<Cloud, 'history'>, offer = syntheticOffer(), nowMs = Date.now()): Bill {
+  const t = offer.tariff, disks = offer.disk.bootGb + offer.disk.scratchGb;
+  return { final: true, lines: cloud.history().map(({ id, kind, startMs, endMs }) => {
+    const seconds = Math.max(offer.billing.minimumSeconds!, Math.ceil(((endMs ?? nowMs) - startMs) / 1000)), machine = kind === 'instance';
+    return { id: `line-${id}`, resourceId: id, item: machine ? 'compute' as const : 'disk' as const, startAt: new Date(startMs).toISOString(), endAt: new Date(endMs ?? nowMs).toISOString(),
+      charge: { currency: t.currency, micros: Math.floor(machine ? seconds * t.computeMicrosPerHour! / 3600 : disks * t.diskMicrosPerGbMonth! * seconds / t.diskMonthSeconds!) } };
+  }) };
+}
+
+export interface FullRehearsal { run: CommissionRecord; spending: SpendingReport; own: RentalRecord; bill: Bill; abandoned: CleanUp & { before: number } }
+/** The whole commissioning day: the run, its bill, and a second machine whose controller dies, removed from its tag alone. */
+export async function rehearseAll(name: keyof typeof CLOUDS, fleet: FleetService): Promise<FullRehearsal> {
+  const resources = new Map<string, { id: string; kind: string }>(), order = syntheticOrder();
+  let cloud!: Cloud;
+  const run = await rehearse(name, { fleet, order, change: site => { cloud = site; return { ...site,
+    // Ten minutes for each still, so that there is time to bill.
+    render: async profile => { await site.wait(600_000); return site.render(profile); }, inventory: async tag => { const list = await site.inventory(tag); for (const r of list) resources.set(r.id, r); return list; } }; } });
+  const at = (step: string) => run.steps.find(s => s.step === step)!.at!, cap = order.approvals.maxTotal;
+  if (cap.state !== 'approved') throw new Error('The rehearsal needs its made-up total');
+  const own: RentalRecord = { offer: syntheticOffer(), cap: cap.cap, startedAt: at('launch'), emptyAt: at('reconciliation'), resources: [...resources.values()], transfer: { inBytes: 1e9, outBytes: 1e9 } };
+  const bill = syntheticBill(cloud);
+  // The controller creates a machine and is never heard of again.
+  const clock = new FakeClock(START), lost = CLOUDS[name](clock);
+  await lost.provider.createInstance({ instanceId: 'abandoned-1', farmTag: TAG, endsAtMs: START + 2 * HOUR });
+  const before = (await lost.inventory(TAG)).length;
+  const abandoned = await emptyTag(TAG, { inventory: lost.inventory, destroy: id => lost.provider.destroyInstance(id), wait: async ms => { clock.advance(ms); } });
+  return { run, own, bill, spending: reconcileSpending(own, bill), abandoned: { before, ...abandoned } };
 }

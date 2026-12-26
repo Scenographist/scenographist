@@ -227,7 +227,7 @@ describe("charges", () => {
       await lease(rig);
       await end(id, start + 5 * SECOND);
       await claimFixtureLease(env, await node(start + 7 * SECOND), start + 7 * SECOND);
-      expect([id, (await attempts(id))[0].ms]).toEqual([id, id === "cancel" ? 5 * SECOND : 7 * SECOND]);
+      expect([id, (await attempts(id))[0].ms]).toEqual([id, 5 * SECOND]);
     }
     async function cancel(id: string, now: number) { await cancelFixtureJob(env, "tenant-a", id, now); }
     async function revoke(_id: string, now: number) { await operate("node.revoke", rig.id, now); }
@@ -285,14 +285,15 @@ describe("a withdrawn bundle", () => {
     await expect(finish(rig, work, 1, start)).rejects.toMatchObject(notCurrent);
   });
 
-  it("a result accepted before the withdrawal stays, and its repeat is still answered", async () => {
+  it("a result accepted before the withdrawal stays, and the refused node cannot send it again", async () => {
     const rig = await node();
     await admitStill("tenant-a", "one");
     const work = await lease(rig);
     await upload(rig, work, 1, start);
-    const first = await finish(rig, work, 1, start);
+    await finish(rig, work, 1, start);
     await operate("release.withdraw", runtime, start + SECOND);
-    expect(await finish(rig, work, 1, start + 2 * SECOND)).toEqual(first);
+    await expect(finish(rig, work, 1, start + 2 * SECOND)).rejects.toMatchObject(notCurrent);
+    expect(await status("one")).toBe("succeeded");
     await expect(readInput(env, rig, "one", work.attemptId, "take", start + 2 * SECOND)).rejects.toMatchObject(notCurrent);
   });
 });

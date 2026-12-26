@@ -17,7 +17,8 @@ import { startFleetService } from '../agent/testing/fleet-service';
 import { fakeProbes, kernelIsolates, tempConfig } from '../agent/testing/harness';
 import { bundleProblems, type BundleManifest } from './bundle';
 import { assemble, lockedPackages, packageFiles } from './bundle-pack';
-import { signatureProblem, statementBytes, statementFor } from './bundle-review';
+import { signatureProblem } from '../../shared/fleet-release';
+import { statementBytes, statementFor } from './bundle-review';
 import { canonicalJson, sha256 } from './canonical';
 
 const repo = path.resolve(import.meta.dirname, '../..'), lock = JSON.parse(readFileSync(path.join(repo, 'package-lock.json'), 'utf8'));
@@ -112,16 +113,16 @@ test('a changed file with a matching manifest gets another digest, and the servi
   } finally { await fleet.stop(); }
 });
 
-test('a signature covers every field of the statement, and a malformed one is refused, not an error', () => {
+test('a signature covers every field of the statement, and a malformed one is refused, not an error', async () => {
   const { privateKey } = generateKeyPairSync('ed25519'), trusted = { keyId: 'memory-only', publicKey: privateKey.export({ format: 'jwk' }).x! };
   const statement = statementFor(bundle.tar, 'independent'), signature = { keyId: 'memory-only', signature: sign(null, statementBytes(statement), privateKey).toString('base64url') };
-  assert.equal(signatureProblem(statement, signature, [trusted]), null);
+  assert.equal(await signatureProblem(statement, signature, [trusted]), null);
   for (const change of [{ bundleSha256: '0'.repeat(64) }, { bytes: statement.bytes + 1 }, { revision: 'later' }, { schema: 'another/1' as typeof statement.schema }])
-    assert.match(signatureProblem({ ...statement, ...change }, signature, [trusted])!, /does not match/, JSON.stringify(change));
+    assert.match((await signatureProblem({ ...statement, ...change }, signature, [trusted]))!, /does not match/, JSON.stringify(change));
   const cut = signature.signature.slice(0, -4);
-  for (const bad of [{ signature: '' }, { signature: cut }, { signature: undefined as unknown as string }, { keyId: 'MEMORY-ONLY' }, { keyId: '' }]) assert.ok(signatureProblem(statement, { ...signature, ...bad }, [trusted]), JSON.stringify(bad));
-  assert.match(signatureProblem(statement, signature, [{ ...trusted, publicKey: 'short' }])!, /cannot be checked/);
-  for (const keys of [[trusted, { ...trusted, revoked: true }], [{ ...trusted, revoked: true }, trusted]]) assert.match(signatureProblem(statement, signature, keys)!, /revoked/, 'a revoked entry wins in either order');
+  for (const bad of [{ signature: '' }, { signature: cut }, { signature: undefined as unknown as string }, { keyId: 'MEMORY-ONLY' }, { keyId: '' }]) assert.ok(await signatureProblem(statement, { ...signature, ...bad }, [trusted]), JSON.stringify(bad));
+  assert.match((await signatureProblem(statement, signature, [{ ...trusted, publicKey: 'short' }]))!, /cannot be checked/);
+  for (const keys of [[trusted, { ...trusted, revoked: true }], [{ ...trusted, revoked: true }, trusted]]) assert.match((await signatureProblem(statement, signature, keys))!, /revoked/, 'a revoked entry wins in either order');
 });
 
 test('a manifest cannot use a path that a shell or tar reads in another way', () => {

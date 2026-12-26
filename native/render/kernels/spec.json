@@ -8,6 +8,11 @@
     "Vulkan, Limits (KhronosGroup/Vulkan-Docs main, chapters/limits.adoc, sha256 ed03a208e5692e9621f4ea457ef4c9ba5605aef59502ad062db346b43baebfb4)"
   ],
   "device": { "subPixelPrecisionBits": 8, "why": "Core Vulkan guarantees only 4. The 1/256 px edge band needs 8, so a device that reports fewer gives no GPU evidence." },
+  "dispatch": {
+    "maxInvocationsPerWorkgroup": 128, "maxWorkgroupsPerDispatch": 65535, "maxStorageBindingBytes": 134217728,
+    "why": "The smallest limits any conforming device may report, from the WebGPU limits table (gpuweb/gpuweb main, spec/index.bs, sha256 7462a5c93d245bb0b1d46b9707a853582bba68d2ed31a3da0480a2321ec77b84) and core Vulkan 1.0. One record is one invocation, and invocations share nothing."
+  },
+  "fixtures": { "seed": 446, "inputsSha256": "451b7b71065960e916571579f86aba3a7b185622349510eff47cd60236c09c3d", "expectedSha256": "6f83b3cc0e776650b360653d01649f999434225fe227a3474415638faa496411" },
   "bands": { "edgePixels": 0.00390625, "texel": 0.00390625, "displayCode": 0.001953125 },
   "kernels": {
     "world-to-view": {

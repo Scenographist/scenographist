@@ -38,6 +38,8 @@ export interface Env {
   RL_MCP: RateLimiter;
 
   ENVIRONMENT: string;
+  /** Local fleet fixture: seconds until a tenant counts as starving, a node's turn, and time to replace it. Unset: off. */
+  FLEET_REBALANCE?: string;
 
   SESSION_SECRET: string;
 

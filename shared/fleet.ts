@@ -108,7 +108,9 @@ export const fleetAssignmentSchema = z.object({
   outputs: z.array(z.object({
     name: contractName, maxBytes: positive.max(FLEET_MAX_ARTIFACT_BYTES), mediaType: z.enum(["image/png", "image/x-exr", "audio/wav", "application/json"]),
   }).strict()).min(1).max(8),
-  limits: z.object({ wallClockMs: positive, scratchBytes: positive, inputBytes: positive }).strict(),
+  limits: z.object({ wallClockMs: positive, scratchBytes: positive, inputBytes: positive,
+    /** Only a node whose kernel enforces the limits may run this. Any other refuses it. */
+    enforced: z.literal(true).optional() }).strict(),
 }).strict().superRefine((value, context) => {
   for (const key of ["inputs", "outputs"] as const)
     if (new Set(value[key].map(item => item.name)).size !== value[key].length)
@@ -155,14 +157,14 @@ export const fleetRecipeDigest = (recipe: { id: string; version: string }, runti
 
 export const FLEET_ACTIONS = [
   "pool.pause", "pool.resume", "node.drain", "node.resume", "node.revoke",
-  "job.cancel", "job.requeue", "release.approve", "release.withdraw",
+  "job.cancel", "job.requeue", "release.approve", "release.withdraw", "key.revoke",
 ] as const;
 export type FleetAction = (typeof FLEET_ACTIONS)[number];
 export const fleetOperationSchema = z.object({
   /** Chosen by the caller. Repeating it repeats the answer, not the change. */
   operationId: fleetId,
   action: z.enum(FLEET_ACTIONS),
-  /** A pool, node or job ID, or a release digest. */
+  /** A pool, node, job or signing key ID, or a release digest. */
   target: fleetId,
   reason: z.string().trim().min(3).max(300),
 }).strict();

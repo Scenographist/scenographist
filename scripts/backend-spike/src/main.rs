@@ -1,13 +1,17 @@
 //! #444 spike: draws the same jobs on one of two candidate backends and prints
 //! the raw buffers. `backend-spike <webgpu|vulkan> < jobs.json > results.json`
 //! With `kernels` as a second word it runs the twelve kernels of
-//! native/render/kernels/spec.json as compute shaders instead of drawing.
+//! native/render/kernels/spec.json as compute shaders instead of drawing, and a
+//! third word `hardware` asks for a real GPU and accepts nothing else.
 mod vulkan;
 mod webgpu;
 
 use serde_json::{json, Value};
 use std::io::Read;
 
+pub fn hardware() -> bool {
+    std::env::args().nth(3).as_deref() == Some("hardware")
+}
 pub const SHADER: &str = include_str!("kernels.wgsl");
 pub const CONFORMANCE: &str = include_str!("conformance.wgsl");
 /// World position, uv and instance id.
@@ -79,7 +83,7 @@ fn conform(candidate: Option<&str>, text: &str) {
     let (device, outputs) = match candidate {
         Some("webgpu") => webgpu::conform(&list),
         Some("vulkan") => vulkan::conform(&list),
-        _ => panic!("usage: backend-spike <webgpu|vulkan> kernels"),
+        _ => panic!("usage: backend-spike <webgpu|vulkan> kernels [hardware]"),
     };
     let outputs: Vec<Vec<u32>> = outputs.iter().map(|o| o.chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()).collect();
     println!("{}", json!({ "device": device, "outputs": outputs }));

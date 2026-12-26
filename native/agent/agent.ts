@@ -10,6 +10,7 @@ import { probeCapabilities, type Probes, defaultProbes } from './capabilities';
 import { AGENT_VERSION, claimableMs, type AgentConfig } from './config';
 import { attemptDir, bindingOf, runAttempt, sendFinal } from './execute';
 import { probeIsolation } from './isolation';
+import { needsEnforcedLimits, probeLimits } from './limits';
 import type { Logger } from './log';
 import { ProtocolError, type Assignment, type Capabilities, type ControlPlane, type FinalResult, type NodeIdentity } from './protocol';
 import { RECIPES, type RecipeEntry } from './recipes';
@@ -64,7 +65,7 @@ export class Agent {
 
   async start(enrollmentCode?: string) {
     const { config, control } = this.o;
-    this.capabilities = await probeCapabilities(config, this.o.probes ?? defaultProbes, this.o.registry ?? RECIPES);
+    this.capabilities = await probeCapabilities(config, this.o.probes ?? defaultProbes, (this.o.registry ?? RECIPES).filter(r => config.recipeCgroup || !needsEnforcedLimits(r)));
     const { runtimeDigest } = this.capabilities;
     if (runtimeDigest.state !== 'available') throw new ProtocolError('rejected', `Not starting: ${runtimeDigest.reason}`);
     if (claimableMs(config, this.now()) <= 0) throw new ProtocolError('rejected', 'Host lifetime has ended: not enrolling or claiming');
@@ -78,6 +79,13 @@ export class Agent {
       if (!isolated) {
         this.o.log('error', 'recipes cannot be isolated; not enrolling or claiming', { failures });
         throw new ProtocolError('rejected', `Recipe isolation failed: ${failures.join('; ')}`);
+      }
+    }
+    if (config.recipeCgroup) {
+      const failures = await probeLimits(config);
+      if (failures.length) {
+        this.o.log('error', 'recipe limits are not enforced; not enrolling or claiming', { failures });
+        throw new ProtocolError('rejected', `Recipe limits failed: ${failures.join('; ')}`);
       }
     }
     this.identity = await readIdentity(config.identityFile);

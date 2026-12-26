@@ -7,6 +7,8 @@ What each step of the renderer must do, on any backend, for [#446](https://githu
 | `native/render/kernels/spec.json` | The numbers. This page repeats them, and a test compares the two. |
 | `native/render/kernels/reference.ts` | Each kernel on the CPU in float64 |
 | `native/render/kernels/conformance.ts` | Fixed test cases and the pass rules |
+| `native/render/kernels/input-rules.ts` | What the host refuses, and how it splits work |
+| `native/render/kernels/qualify.ts` | Runs a candidate within limits and writes the receipt |
 | `scripts/backend-spike/` | The two candidates, for comparison only |
 
 The CPU kernels, run in order, give the same image as the renderer, bit for bit. [Results for both candidates](backend-spike.md#all-twelve-kernels).
@@ -14,6 +16,10 @@ The CPU kernels, run in order, give the same image as the renderer, bit for bit.
 ## Common rules
 
 - **Precision.** Inputs and outputs are float32 or int32. `u` is 2⁻²³, the largest relative error of one correctly rounded WGSL operation: WGSL lets a device round either way. Each limit counts the operations it covers.
+- **Input outside its range.** The host refuses it before any dispatch, with a reason. `input-rules.ts` holds one rule for each valid range below, and a test feeds each kernel wrong input.
+- **Workgroups.** One record is one invocation, and invocations share nothing, so the workgroup size cannot change a result. A dispatch stays within what every conforming device accepts: at most 128 invocations in a workgroup, 65,535 workgroups, and 128 MiB in one storage binding. The host splits larger work.
+- **Where those three come from.** Read again on 25 December 2026 from the WebGPU specification, the same bytes as pinned in `spec.json`. 65,535 and 134,217,728 bytes are its defaults. For invocations it says 256, or 128 in compatibility mode, and Vulkan 1.0 guarantees 128, so 128 holds everywhere. They stay a proposal of this page until the owner accepts the backend's requirements in #446.
+- **Fixtures.** They come from seed 446. `spec.json` pins a SHA-256 of all inputs and of all expected outputs, so a changed case or reference fails a test.
 - **Not-a-number and infinity.** The host refuses them before any dispatch. WGSL lets a device assume they never occur, so a check in the shader proves nothing.
 - **Order.** WGSL lets a device reorder and fuse arithmetic. Where that matters, the kernel says so.
 - **Unscored records.** A sample closer to a decision boundary than the stated band may go either way. The report counts these records.
@@ -21,6 +27,32 @@ The CPU kernels, run in order, give the same image as the renderer, bit for bit.
 - **Failure.** A kernel outside its limit fails the backend. Record the kernel and the number, and never loosen the limit after a run.
 
 In the shapes, `f:` is float32, `i:` is int32, and `[3]` is three values.
+
+## Qualifying a device
+
+`native/render/kernels/qualify.ts` runs the kernels in a separate program and writes a receipt. The program is not trusted:
+
+- Input is checked, split and counted before it starts. Too many records or bytes are refused.
+- At the time limit the program and everything it started are killed. The receipt then says `not-finished`.
+- The results are judged on the host against the float64 reference. Everything runs twice, and a device that changes between the runs counts against it.
+- The receipt names the device, driver, vendor and device numbers and limits, and the digests of the program, the specification and the fixtures.
+- `evidence` is never "GPU" for a software or virtual device, whatever it calls itself, nor when a number is missing or sub-pixel precision is below 8 bits. The best value is `gpu-reported`: the driver says so. It becomes evidence only with the operator's record of the machine (#391, #415).
+
+**No GPU has been qualified.** On the software device all twelve kernels pass, and the receipt says `software-or-unknown-device`: [receipt](evidence/native-render/kernel-receipt-software.json).
+
+On an authorised machine with a GPU, a Vulkan driver and Rust, use the comparison program from #444. It downloads its pinned crates from crates.io, so build it before the machine is cut off:
+
+```bash
+cargo build --locked --manifest-path scripts/backend-spike/Cargo.toml --target-dir /tmp/backend-spike
+```
+
+```bash
+node --import tsx scripts/backend-spike/conformance.ts /tmp/backend-spike/debug/backend-spike webgpu kernel-receipt.json --hardware
+```
+
+It ends with exit code 0 only if every kernel passes and the driver reports a real GPU. Without a GPU it refuses and does not fall back. Keep the receipt with the output of `nvidia-smi`, the provider's own record of the machine and the name of the operator.
+
+This qualifies the arithmetic. The rasteriser, a whole still and speed are separate steps in #446 and #391.
 
 ## Kernels
 

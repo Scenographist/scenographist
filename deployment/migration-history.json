@@ -156,6 +156,10 @@
     {
       "name": "0045_fleet_receipts.sql",
       "sha256": "6c35d1a60c6cedec35174df6143c4e97a313cdf660b5343743cd98a6183d28ec"
+    },
+    {
+      "name": "0043_fleet_keys_and_shares.sql",
+      "sha256": "29f9512dabd3ab6f5f3bdcec9319d08ccf1760873d50a07d7d298a05f1dd9f4a"
     }
   ],
   "durableObjects": [

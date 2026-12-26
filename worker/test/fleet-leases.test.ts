@@ -111,15 +111,18 @@ it("keeps admission quotas, one tenant per node, and cross-node attempt authoriz
 it("applies the fixture-wide ceiling across tenants and keeps unsupported work waiting", async () => {
   await env.DB.batch(Array.from({ length: 11 }, (_, index) =>
     env.DB.prepare("INSERT INTO fleet_fixture_quotas VALUES ('test', ?, 2, 86400000)").bind(`fixture-${index}`)));
-  for (let n = 0; n < 10; n++) {
-    await admitFixtureJob(env, `fixture-${n}`, job(`queued-${n}-0`, 2), at);
-    await admitFixtureJob(env, `fixture-${n}`, job(`queued-${n}-1`, 2), at);
-  }
-  await expect(admitFixtureJob(env, "fixture-10", job("global-overflow"), at)).rejects.toMatchObject({ status: 429 });
+  const admit = (tenant: string, id: string) => admitFixtureJob(env, tenant, job(id, 2), at);
+  for (let n = 0; n < 11; n++) await admit(`fixture-${n}`, `queued-${n}-0`);
+  // Two places stay free for the two tenants that have nothing pending.
+  for (let n = 0; n < 7; n++) await admit(`fixture-${n}`, `queued-${n}-1`);
+  await expect(admit("fixture-7", "over-reserve")).rejects.toMatchObject({ status: 429 });
+  await admit("tenant-a", "first-a");
+  await admit("tenant-b", "first-b");
+  await expect(admit("fixture-10", "global-overflow")).rejects.toMatchObject({ status: 429 });
   expect(await fixtureQueueSummary(env, at + 250)).toEqual({
     scope: "local-fixture", queued: 20, oldestWaitMs: 250, multipleSlotsRequired: 20,
     waitingReasons: { poolPaused: 0, releaseNotApproved: 0, waitingToRetry: 0, noReadyNode: 0, noCompatibleGpu: 0, compatibleNodesBusy: 0 },
-    ready: 0, deadLettered: 0,
+    ready: 0, tenantsWithoutNode: 0, deadLettered: 0,
   });
   expect(await claimFixtureLease(env, await rig(16 * GiB), at + 250)).toBeNull();
 });

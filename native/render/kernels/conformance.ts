@@ -6,6 +6,9 @@ import * as ref from './reference';
 import type { Numbers } from './reference';
 
 export const SPEC = JSON.parse(readFileSync(new URL('./spec.json', import.meta.url), 'utf8')) as {
+  device: { subPixelPrecisionBits: number };
+  dispatch: { maxInvocationsPerWorkgroup: number; maxWorkgroupsPerDispatch: number; maxStorageBindingBytes: number };
+  fixtures: { seed: number; inputsSha256: string; expectedSha256: string };
   bands: { edgePixels: number; texel: number; displayCode: number };
   kernels: Record<string, { params: string; in: string; out: string; range: string; ops: number; tolerance: string; failure: string }>;
 };
@@ -98,7 +101,7 @@ function source(seed: number) {
 const many = (n: number, make: (i: number) => number[]) => Array.from({ length: n }, (_, i) => make(i).map(x => x === (x | 0) ? x : f(x)));
 
 export function cases(): Case[] {
-  const { within, vec, int } = source(446), unit = (): Vec3 => normalize(vec(1)).map(f) as Vec3;
+  const { within, vec, int } = source(SPEC.fixtures.seed), unit = (): Vec3 => normalize(vec(1)).map(f) as Vec3;
   const axes = () => { const w = unit(), r = normalize(cross(w, [0, 1, 0])), up = cross(r, w); return [...r, ...up, ...w].map(f); };
   const vertex = (z: number) => [...vec(20).slice(0, 2), z, ...vec(1000), within(0, 1), within(0, 1)];
   const triangle = (size: number, x = within(0, 1280), y = within(0, 720)) => [0, 1, 2].flatMap(() => [f(x + within(-size, size)), f(y + within(-size, size))]);

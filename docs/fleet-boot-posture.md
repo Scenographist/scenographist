@@ -10,7 +10,49 @@ With `"recipeIsolation": "required"` in its configuration, the agent runs each r
 
 Before enrolling, the agent runs a probe in the same way. It must fail to reach a port that is open on the host, both metadata addresses, an outside address and a socket file, and fail to read a private file on the host and one placed beside the identity. If the probe fails or cannot run, the agent does not start.
 
-This is stricter than the proxy rule in #448 for recipes, because the agent moves their files for them. It does not replace the proxy: the agent's own traffic still needs it, so a cloud node stays refused with the three proxy checks unmeasured. A GPU recipe will also need the driver's device files and libraries added to that file system by name. None is shown today. It sets no memory or process limit, is not a VM boundary, and was tested on a Linux container, not on a rented machine.
+This is stricter than the proxy rule in #448 for recipes, because the agent moves their files for them. It does not replace the proxy: the agent's own traffic still needs it, so a cloud node stays refused with the three proxy checks unmeasured. A GPU recipe will also need the driver's device files and libraries added to that file system by name. None is shown today. It is not a VM boundary, and was tested on a Linux container, not on a rented machine.
+
+## Limits on a recipe
+
+Two mechanisms exist, and only the second is enforced by the operating system.
+
+- **Sampled.** Always on. The agent looks at the recipe every 50 ms and stops it when it is over. A recipe can pass a limit between two looks, so this is not a hard limit.
+- **Enforced.** On when the configuration names a `recipeCgroup`, a control group that this agent alone may manage. Then:
+
+| Limit | What holds it | Hard limit? |
+| --- | --- | --- |
+| Memory | Control group, no swap. The attempt's files are kept in memory and count too. | Yes |
+| Processes and threads | Control group (`tasks`, 512 by default) | Yes |
+| Disk | The only writable place is a file system of the size left after the inputs, with at most 16,384 files. | Yes |
+| Output size | Outputs are checked and copied after everything the recipe started has ended. | Yes |
+| Network | The recipe has none. | Yes |
+| Processor time of one process | `RLIMIT_CPU` | Yes |
+| Processors all processes use at once | Control group (`cpus`: by default the machine's processors, shared equally between slots) | Yes |
+| Run time | The agent's timer first. Five seconds later a watchdog outside the recipe ends it, also when the agent hangs or is stopped. If the agent is killed, the recipe ends with it. | Yes, with 5 seconds more |
+| Processor time of all processes together | At most processors × run time, from the two rows above. A lower `cpuMs` is reached earlier, but by the agent reading the kernel's count. | Yes for the product, **no** for a lower `cpuMs` |
+
+Before enrolling, the agent overruns the memory, file, process, disk, output, processor and run time limits for real. If one does not hold, it does not start. An unmeasured setting is never trusted.
+
+**Without a `recipeCgroup` the agent refuses work that needs enforced limits:** every GPU recipe, a recipe marked `enforcedLimits`, and a job sent with `limits.enforced`. It does not offer such recipes to the service either. A rented machine does not start at all.
+
+Because files count as memory, a job's `scratchBytes` must fit in the memory one recipe may use. A job that needs more disk than that is refused; it would need a real disk volume with a quota, which does not exist yet.
+
+The machine needs `util-linux`, and on Ubuntu 26.04 also `util-linux-extra`, which holds `pivot_root`. Ubuntu's server and cloud images include both; its minimal ones do not. Without them the agent refuses to start.
+
+**Ubuntu 24.04 and later stop an ordinary user from isolating recipes** (`kernel.apparmor_restrict_unprivileged_userns`). An agent run as an ordinary user refuses to start there. It needs an AppArmor profile that allows `userns` for the agent's program alone. That profile is not written yet, and a real node needs it or an agent run as root. Do not switch the setting off for the whole machine.
+
+Install the bundle in a folder that every user can read, such as one under `/opt`. In a private folder of another user even an agent run as root cannot isolate a recipe, and it refuses to start.
+
+Under systemd, give the service `Delegate=cpu memory pids` and `DelegateSubgroup=agent` (version 254 or later), and set `recipeCgroup` to the service's own group, for example `/sys/fs/cgroup/system.slice/scenographist-agent.service`. This unit has not been run on a real node.
+
+A recipe also stops when the service has not answered a renewal for a whole lease (30 seconds): by then the work may have been given away.
+
+Where this was tested:
+
+- **Version 1:** every test in `native/agent/limits.test.ts`, on the file systems of Ubuntu 24.04 and 26.04 in a Linux container, as root and as an ordinary user who owns only the delegated groups.
+- **Version 2:** the seven overruns of the start-up probe, with Linux 6.8 and the same two file systems in an emulated machine, as root and as an ordinary user. All held and nothing was left behind. Emulation is slow, so that run had longer time limits (12 seconds for run time instead of 1.5). In CI, on Ubuntu 26.04 with version 2, every other limit test passed as root on 26 December 2026. An ordinary user is refused there, as described above.
+
+GPU memory has no such limit here. Nothing ran on a rented machine or a GPU.
 
 | Baseline item | Gate | Evidence required |
 | --- | --- | --- |

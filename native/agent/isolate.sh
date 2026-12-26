@@ -6,11 +6,16 @@
 # isolation.ts starts it as root of a fresh user, mount, network, IPC and process
 # namespace: that "root" has no rights outside it. Any step that fails stops the recipe.
 #
-#   isolate.sh <attempt folder> <scratch root> <readable folder>... -- <private folder>... -- <command>...
+# With a byte limit, the attempt folder is a file system of that size in memory, its
+# inputs are read-only, and only the named outputs are copied out, each within its own limit.
+#
+#   isolate.sh <attempt folder> <scratch root> <bytes or -> <name:bytes ...> <readable folder>... -- <private folder>... -- <command>...
 set -eu
-work=$1 new=$2
-shift 2
+work=$1 new=$2 limit=$3 outputs=$4
+shift 4
 cd "$work"
+# Where outputs go. The recipe is started without it.
+[ "$limit" = - ] || exec 9<./out
 mount --make-rprivate /
 # The new root covers the scratch root, so other attempts disappear with it.
 mount -t tmpfs -o mode=0755 tmpfs "$new"
@@ -27,7 +32,13 @@ shift
 mkdir -p "$new/dev" "$new/etc" "$new/proc" "$new/.old" "$new$work"
 for device in null zero random urandom; do : > "$new/dev/$device"; mount --bind "/dev/$device" "$new/dev/$device"; done
 [ ! -f /etc/ld.so.cache ] || cp /etc/ld.so.cache "$new/etc/"
-mount --no-canonicalize --bind . "$new$work"
+if [ "$limit" = - ]; then mount --no-canonicalize --bind . "$new$work"; else
+  mount -t tmpfs -o "size=$limit,nr_inodes=16384,mode=0700" tmpfs "$new$work"
+  mkdir "$new$work/in" "$new$work/out"
+  : > "$new$work/job.json"
+  mount --no-canonicalize --bind ./in "$new$work/in"
+  mount --no-canonicalize --bind ./job.json "$new$work/job.json"
+fi
 # A new process list, so the agent's environment cannot be read through /proc.
 mount -t proc proc "$new/proc"
 cd "$new"
@@ -52,4 +63,22 @@ while read -r _ at _ options _; do
 done < /proc/self/mounts
 ulimit -c 0
 # An ordinary user with no capabilities, and no way to gain any.
-exec unshare --user --map-user=65534 --map-group=65534 --keep-caps -- setpriv --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all "$@"
+set -- unshare --user --map-user=65534 --map-group=65534 --keep-caps -- setpriv --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all "$@"
+[ "$limit" != - ] || exec "$@"
+code=0
+"$@" 9<&- || code=$?
+# This shell is process 1 here: everything the recipe started ends now.
+kill -9 -1 2>/dev/null || :
+if [ "$code" != 0 ]; then
+  # shellcheck disable=SC2046
+  set -- $(stat -f -c '%a %d' "$work")
+  # Limits.ts reads these two codes: 75 the disk is full, 76 an output is too large.
+  if [ "$1" -lt 4 ] || [ "$2" -lt 4 ]; then exit 75; fi
+  exit "$code"
+fi
+for output in $outputs; do
+  file=$work/out/${output%%:*}
+  if [ -L "$file" ] || [ ! -f "$file" ]; then continue; fi
+  [ "$(stat -c %s "$file")" -le "${output#*:}" ] || exit 76
+  cp "$file" "/proc/self/fd/9/${output%%:*}"
+done

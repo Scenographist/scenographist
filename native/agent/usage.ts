@@ -1,6 +1,9 @@
 /**
  * What a running recipe uses, and the limits it must stay under (#448).
  *
+ * Without `recipeCgroup` this is all there is. limits.ts holds the limits the
+ * kernel enforces.
+ *
  * Samples /proc for the recipe and everything it started. This is a check
  * several times a second, not a kernel limit: a recipe can pass a limit for one
  * sample. Without isolation a process can also leave the tree; inside it, none can.
@@ -12,13 +15,17 @@ export interface RecipeLimits {
   /** Resident memory of all processes together. Memory they share counts more than once. */
   memoryBytes: number;
   processes: number;
+  /** Processes and their threads together. Only the kernel checks this one, and only with `recipeCgroup`. */
+  tasks: number;
   /** Processor time of all processes together. */
   cpuMs: number;
+  /** Processors all processes together may use at once. Only the kernel holds this one, and only with `recipeCgroup`. */
+  cpus: number;
 }
-export type Usage = RecipeLimits;
+export type Usage = Omit<RecipeLimits, 'tasks' | 'cpus'>;
 
 export const recipeLimits = (configured: Partial<RecipeLimits> | undefined, slots: number, wallClockMs: number): RecipeLimits => ({
-  memoryBytes: Math.floor(totalmem() * 0.75 / slots), processes: 64, cpuMs: wallClockMs * availableParallelism(), ...configured,
+  memoryBytes: Math.floor(totalmem() * 0.75 / slots), processes: 64, tasks: 512, cpuMs: wallClockMs * availableParallelism(), cpus: Math.max(1, Math.floor(availableParallelism() / slots)), ...configured,
 });
 
 /** Null where there is no /proc, or when the recipe has ended. */
