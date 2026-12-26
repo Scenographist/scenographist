@@ -24,6 +24,7 @@ import { ADMIN_CONTRACT_VERSION } from "../../../shared/admin";
 import { adminCapabilitySection } from "../capabilities";
 import { allAdapters, adapterProblem } from "../adapters";
 import { providers } from "../providers";
+import { liveScene } from "../../db/deleted";
 import { minuteOf, collectionEnabled } from "../../middleware/telemetry";
 
 export type SectionStatus = "ok" | "degraded" | "unavailable";
@@ -480,7 +481,7 @@ async function usageSection(env: Env, nowMs: number): Promise<Loaded<UsageData>>
               SUM(subscription_tier = 'production') AS production
          FROM users`,
     ).bind(nowSeconds - 7 * DAY_SECONDS),
-    env.DB.prepare("SELECT COUNT(*) AS scenes, MAX(unixepoch(created_at)) AS newest FROM scenes"),
+    env.DB.prepare(`SELECT COUNT(*) AS scenes, MAX(unixepoch(created_at)) AS newest FROM scenes WHERE ${liveScene("scenes.id")}`),
     // Credits sum every quote recorded on a job row created in the window,
     // the same rule the owner's own usage report applies.
     env.DB.prepare(

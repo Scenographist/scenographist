@@ -444,6 +444,10 @@ class Outboxes {
     if (!box) this.scenes.set(id, box = new SceneOutbox(this.client, id, this.changed));
     return box;
   }
+  /** Scenes with edits that are not saved, or that were refused or met a conflict. */
+  unsaved(match: (id: string) => boolean): SceneOutbox[] {
+    return Array.from(this.scenes.values()).filter((box) => match(box.id) && (box.busy || !!box.snapshot().conflict));
+  }
   private changed = () => {
     this.waiting = Array.from(this.scenes.values()).find((box) => box.snapshot().held) ?? null;
     this.ended = null;

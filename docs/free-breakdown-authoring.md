@@ -5,7 +5,7 @@ authoring, not a replacement model evaluation. Neither invokes a provider,
 queues generation, reserves credits or changes the hosted-execution policy.
 
 New scene exposes **Write rows manually**, **Parse explicit dimensions** and
-**Use three-room sample**. Manual starts an editable assumed 1 m placeholder;
+**Use three-room recipe**. Manual starts an editable assumed 1 m placeholder;
 its dimensions are not extracted from the brief. Existing row/proposal editing,
 stamped autosave, review and confirmation remain shared. Existing saved brief
 reference data is untouched. These free actions do not analyze or attach images;
@@ -43,10 +43,10 @@ The free response reports zero quoted credits and identifies `manual` or
 `explicit-lines/v1`. Historical hosted estimates are not execution permission.
 No hosted baseline, model quality, latency or licence approval is claimed.
 
-Help and Commands expose versioned `workspace-tools/v1` purpose, inputs, outputs,
-availability and cost guidance, plus the explicit free three-room sample. Opening
-Help or the sample sends no authoring/generation request. The sample explicitly
-names a new project and does not choose #514's dashboard loading default.
+Help and Commands expose versioned `workspace-tools/v2` purpose, inputs, outputs,
+availability and cost guidance, plus the free sample (Harbour light, `docs/free-scene-creation.md`) and this
+explicit three-room recipe. Opening Help, the sample or the recipe sends no
+authoring/generation request. The recipe explicitly names a new project and does not choose #514's dashboard loading default.
 
 ## Evidence and integration
 

@@ -221,7 +221,10 @@ test('a draft keeps its project across tabs, project switching and sign-out/sign
   await tabB.goto('/dashboard');
   await openBrief(tabB);
   const briefB = tabB.getByRole('region', { name: 'Brief' });
-  await expect(briefB.getByRole('textbox', { name: 'Brief' })).toHaveValue(''); // opening a tab restores nothing
+  // #514: a tab restores what this account typed on this device, and still
+  // nothing from the server draft (no draft request, checked below).
+  await expect(briefB.getByRole('textbox', { name: 'Brief' })).toHaveValue(BRIEF);
+  await expect(briefB.getByRole('combobox', { name: 'Project' })).toHaveValue(original);
   await briefB.getByRole('combobox', { name: 'Project' }).selectOption(other);
   await tabB.waitForTimeout(1_000);
   expect(draftCalls.get(tabB)).toBe(0); // switching projects loads nothing
@@ -263,10 +266,13 @@ test('a draft keeps its project across tabs, project switching and sign-out/sign
 
   // First unwired UI interaction, recorded above: typing in the shipped Brief
   // with a project chosen saves nothing, and switching projects loads nothing.
-  // The dashboard reopens with an empty Brief beside a saved two-reference draft.
+  // The dashboard reopens with the text this device kept (#514), beside a saved
+  // two-reference draft that it neither loads nor changes.
+  const calls = draftCalls.get(tabA);
   await tabA.reload();
   await openBrief(tabA);
-  await expect(tabA.getByRole('region', { name: 'Brief' }).getByRole('textbox', { name: 'Brief' })).toHaveValue('');
+  await expect(tabA.getByRole('region', { name: 'Brief' }).getByRole('textbox', { name: 'Brief' })).toHaveValue(BRIEF);
+  expect(draftCalls.get(tabA)).toBe(calls);
   await context.close();
 });
 

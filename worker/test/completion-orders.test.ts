@@ -176,6 +176,23 @@ it.each([0, 25, 50, 75])("25 completion orders from seed %i: every file belongs 
   expect(stoppedEarly).toBeGreaterThan(0);
 }, 120_000);
 
+it("a package cancelled while it is being settled keeps nothing stored after the cancel", async () => {
+  const pkg = await create("engine", takes.A);
+  const put = env.BUCKET.put.bind(env.BUCKET);
+  let answer = 0;
+  // Every file is written; the cancel lands as the package's limitations are about to be stored.
+  vi.spyOn(env.BUCKET, "put").mockImplementation((async (...args: Parameters<R2Bucket["put"]>) => {
+    if (!answer && args[0].endsWith("/limitations.json")) answer = (await requestAs(user, `/api/exports/${pkg.id}/cancel`, { method: "POST" })).status;
+    return put(...args);
+  }) as R2Bucket["put"]);
+  for (const message of pkg.messages) await deliver(message);
+  expect(answer).toBe(200);
+  expect(await status(pkg.id)).toBe("cancelled");
+  const written = await env.DB.prepare("SELECT path FROM export_files WHERE package_id = ? AND status = 'succeeded'").bind(pkg.id).all<{ path: string }>();
+  expect(written.results.length).toBeGreaterThan(1);
+  expect(Object.keys(await stored(pkg.id)).sort()).toEqual(written.results.map((row) => row.path).sort());
+});
+
 it("negative control: a package that reads the other take's scene is noticed", async () => {
   for (const kind of KINDS) {
     expect(changed(kind).length, kind).toBeGreaterThan(1);

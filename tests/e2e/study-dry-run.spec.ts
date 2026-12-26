@@ -16,6 +16,7 @@ import { fixtureOwner } from './fixture-auth';
 // @ts-expect-error plain ESM helper without type declarations
 import { SCHEMA, validate, score } from '../../scripts/study/score.mjs';
 import { briefDestinationKnown, openBrief } from './brief-destination';
+import { HARBOUR_LIGHT_VERSION } from '../../shared/harbour-light';
 
 test.skip(process.env.STUDY_DRY_RUN !== '1', 'opt-in: STUDY_DRY_RUN=1');
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -36,7 +37,7 @@ const paidRequests = (page: Page) => {
   return seen;
 };
 
-test('one complete synthetic journey and one blocked journey, scored as a dry run', async ({ page, context, baseURL }) => {
+test('one complete synthetic journey on the sample, scored as a dry run', async ({ page, context, baseURL }) => {
   test.setTimeout(180_000);
   await fixtureOwner(context, `study-dry-run-${Date.now()}`);
   const paid = paidRequests(page);
@@ -46,91 +47,60 @@ test('one complete synthetic journey and one blocked journey, scored as a dry ru
   // Eligibility for the slot account: a new workspace with no projects.
   expect(await (await context.request.get('/api/projects')).json()).toEqual([]);
 
-  // Start event: the dashboard Brief field is enabled. Every time below is measured from here.
+  // Start event: Scenes shows Try a sample. Every time below is measured from here.
   await page.goto('/dashboard');
-  // #362: the Brief is From brief, one of the Scenes starts.
-  await openBrief(page);
+  await expect(page.getByTestId('button-try-sample')).toBeEnabled();
   const brief = page.getByRole('textbox', { name: 'Brief' });
-  await expect(brief).toBeEnabled();
   // One session clock on the observer's side: the page's own clock restarts on every navigation.
   const t0 = Date.now();
   const now = async () => Date.now() - t0;
   const tasks: Record<string, unknown>[] = [];
   const observations: Record<string, unknown> = {};
 
-  // T1, first route tried: the header New scene. Before #353 an account with no projects was blocked here; it now proposes the project and scene together.
+  // T1 · open the free sample. The sheet proposes its project and scene together.
   let start = await now();
-  const start0 = start;
-  await page.getByTestId('button-new-scene-header').click();
   const sheet = page.getByRole('dialog', { name: 'New scene' });
-  await expect(sheet).toBeVisible();
+  await page.getByTestId('button-try-sample').click();
   await expect(sheet.getByText('Proposed together · no project to pick')).toBeVisible();
   await sheet.getByRole('button', { name: /^Create project and scene/ }).click();
-  const refused = sheet.getByText('Choose a project for the scene');
-  await expect(refused.or(page.getByTestId('blockout-empty'))).toBeVisible();
-  observations.headerEntryBlocked = await refused.isVisible();
-  observations.headerEntryProjectOptions = observations.headerEntryBlocked ? await sheet.getByRole('combobox', { name: 'Project' }).locator('option').allInnerTexts() : [];
-  const headerEnd = await now();
-  if (observations.headerEntryBlocked) {
-    await page.keyboard.press('Escape');
-    await expect(sheet).toHaveCount(0);
-  }
-
-  // T1, the route that works today: a brief on the dashboard, then Create empty scene, which names a new project from the brief.
-  if (observations.headerEntryBlocked) {
-    await briefDestinationKnown(page);
-    await brief.fill('Pavilion entry hall');
-    await brief.press('ControlOrMeta+Enter');
-    await expect(sheet).toBeVisible();
-    await sheet.getByRole('button', { name: 'Create empty scene' }).click();
-  }
   await expect(page).toHaveURL(/\/studio\//);
   const sceneId = page.url().split('/studio/')[1].split(/[?#]/)[0];
-  await expect(page.getByTestId('blockout-empty')).toBeVisible();
-  tasks.push({ id: 'T1-first-scene', status: 'success', help: 'none', startMs: start, endMs: await now(), perf: { load: 'cold', sampleId: 'dry-run-dashboard' },
-    ...(observations.headerEntryBlocked ? { wrongTurns: [{ route: '/dashboard#new-scene-header', recovered: 'self' }] } : {}) });
+  type Item = { id: string; name: string; size: { width: number } };
+  const objects = async () => ((await (await context.request.get(`/api/scenes/${sceneId}`)).json()).objects as Item[]);
+  const sample = await objects();
+  expect(sample.map((o) => o.name)).toEqual(expect.arrayContaining(['Arrival', 'Archive', 'Reveal', 'Opening B']));
+  tasks.push({ id: 'T1-first-scene', status: 'success', help: 'none', startMs: start, endMs: await now(), perf: { load: 'cold', sampleId: 'dry-run-dashboard' } });
 
-  // T2 · place one object.
+  // T2 · place one object, in the Advanced workspace. The clock includes finding it.
   start = await now();
+  await page.goto(`/studio/${sceneId}?workspace=advanced`);
+  await page.getByText('Object drawing tools', { exact: true }).click();
   await page.getByRole('toolbar', { name: 'Blockout tools' }).getByRole('button', { name: /^volume/i }).click();
   await page.getByRole('button', { name: 'Place volume' }).click();
-  const objects = async () => ((await (await context.request.get(`/api/scenes/${sceneId}`)).json()).objects as { name: string; visible: boolean }[]);
-  await expect.poll(async () => (await objects()).length).toBe(1);
+  await expect.poll(async () => (await objects()).length).toBe(sample.length + 1);
+  const placed = (await objects()).find((o) => !sample.some((was) => was.id === o.id))!;
   tasks.push({ id: 'T2-place', status: 'success', help: 'none', startMs: start, endMs: await now() });
 
-  // T3 · make a change and take it back. Record which reversal routes exist; the outcome is the scene state.
+  // T3 · widen Opening B, then take it back with the scene's own undo.
   start = await now();
-  const before = (await objects())[0];
+  const widthOfB = async () => (await objects()).find((o) => o.name === 'Opening B')!.size.width;
+  await page.getByRole('treeitem', { name: /Opening B/ }).click();
+  const width = page.getByLabel('Width', { exact: true }).first();
+  await width.fill('2.2');
+  await width.press('Enter');
+  await expect.poll(widthOfB).toBe(2.2);
+  await width.blur();
   await page.locator('body').press('ControlOrMeta+z');
-  await page.waitForTimeout(800);
-  observations.keyboardUndoRemovesPlacedObject = (await objects()).length === 0;
-  if(observations.keyboardUndoRemovesPlacedObject){
-    // Continue the remaining tasks with the same object after a real scene
-    // undo; preserve the observation rather than silently re-creating it.
-    await page.locator('body').press('ControlOrMeta+Shift+z');
-    await expect.poll(async()=>(await objects()).length).toBe(1);
-  }
-  await page.getByRole('button', { name: 'Open commands ⌘K' }).click();
-  await page.getByPlaceholder('Find a command').fill('undo');
-  observations.undoCommands = await page.getByRole('option').allInnerTexts().catch(() => []);
-  await page.keyboard.press('Escape');
-  // The reversible edit the product does offer: rename in the Inspector, then rename back.
-  const name = page.getByLabel('Name', { exact: true });
-  await name.fill('Plinth');
-  await name.press('Tab');
-  await expect.poll(async () => (await objects())[0]?.name).toBe('Plinth');
-  await name.fill(before.name);
-  await name.press('Tab');
-  await expect.poll(async () => (await objects())[0]?.name).toBe(before.name);
-  tasks.push({ id: 'T3-undo', status: 'success', help: 'none', startMs: start, endMs: await now(), wrongTurns: observations.keyboardUndoRemovesPlacedObject ? [] : [{ route: '/studio/:id', recovered: 'self' }] });
+  await expect.poll(widthOfB).toBe(2);
+  expect((await objects()).some((o) => o.id === placed.id)).toBe(true);
+  tasks.push({ id: 'T3-undo', status: 'success', help: 'none', startMs: start, endMs: await now() });
 
   // T4 · leave and come back: the object is still there after a fresh load.
   start = await now();
   await page.goto('/dashboard');
-  await expect(brief).toBeEnabled();
-  await page.goto(`/studio/${sceneId}`);
-  await expect(page.getByTestId('blockout-empty')).toHaveCount(0);
-  await expect(page.getByRole('treeitem', { name: new RegExp(before.name) }).first()).toBeVisible();
+  await page.getByTestId('resume').getByRole('link', { name: /^Resume/ }).click();
+  await expect(page).toHaveURL(new RegExp(`/studio/${sceneId}`));
+  await expect(page.getByRole('treeitem', { name: new RegExp(placed.name) }).first()).toBeVisible();
   tasks.push({ id: 'T4-save-reopen', status: 'success', help: 'none', startMs: start, endMs: await now(), perf: { load: 'repeat', sampleId: 'dry-run-studio-repeat' } });
 
   // T5 · find a tool by what it does, through Commands.
@@ -172,6 +142,7 @@ test('one complete synthetic journey and one blocked journey, scored as a dry ru
   // T8, T9 · say the price of the paid path, then leave it without paying.
   start = await now();
   await page.goto('/dashboard');
+  await openBrief(page);
   await briefDestinationKnown(page);
   await brief.fill('Gallery room with three plinths and a projection wall');
   await brief.press('ControlOrMeta+Enter');
@@ -210,19 +181,14 @@ test('one complete synthetic journey and one blocked journey, scored as a dry ru
   const commit = (() => { try { return execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { return '0000000'; } })();
   const session = (slot: string, code: string, label: string, t: Record<string, unknown>[]) => ({
     slot, attempt: 1, pairingCode: code, eligibility: { firstTime: true, screenerVersion: 'S1' },
-    device: { class: 'desktop', label }, sampleFixture: 'empty-scene', spend: { checked: true, unintendedCredits: 0 }, tasks: t,
+    device: { class: 'desktop', label }, sampleFixture: HARBOUR_LIGHT_VERSION, spend: { checked: true, unintendedCredits: 0 }, tasks: t,
   });
-  // P2 is the blocked journey: a person who tries only the header entry, where #353 stops them. Nothing after it is known.
-  const p2 = observations.headerEntryBlocked
-    ? tasks.map((t) => (t.id === 'T1-first-scene' ? { id: t.id, status: 'blocked', blocker: '#353', help: 'none' } : { id: t.id, status: 'not-reached', help: 'none' }))
-    : tasks.map((t) => (t.id === 'T1-first-scene' ? { id: t.id, status: 'success', help: 'none', startMs: start0, endMs: headerEnd } : t));
-  const record = { schema: SCHEMA, kind: 'synthetic', build: { commit, ref: 'main' }, cohort: 'dry-run', origin: new URL(baseURL!).hostname === '127.0.0.1' || new URL(baseURL!).hostname === 'localhost' ? 'loopback' : 'other', observations, sessions: [session('P1', 'DRYA', 'D1', tasks), session('P2', 'DRYB', 'D1', p2)] };
+  const record = { schema: SCHEMA, kind: 'synthetic', build: { commit, ref: 'main' }, cohort: 'dry-run', origin: new URL(baseURL!).hostname === '127.0.0.1' || new URL(baseURL!).hostname === 'localhost' ? 'loopback' : 'other', observations, sessions: [session('P1', 'DRYA', 'D1', tasks)] };
   const { errors: invalid } = validate(record);
   expect(invalid).toEqual([]);
   const out = score(record);
   expect(out.status).toBe('dry-run');
-  expect(out.participants.map((p: { slot: string; complete: boolean | null }) => [p.slot, p.complete])).toEqual([['P1', true], ['P2', observations.headerEntryBlocked ? false : true]]);
-  if (observations.headerEntryBlocked) expect(out.tasks.find((t: { id: string }) => t.id === 'T1-first-scene').blockers).toEqual(['#353']);
+  expect(out.participants.map((p: { slot: string; complete: boolean | null }) => [p.slot, p.complete])).toEqual([['P1', true]]);
   await mkdir('test-results/study', { recursive: true });
   await writeFile('test-results/study/dry-run.json', JSON.stringify(record, null, 2));
   await writeFile('test-results/study/dry-run-score.json', JSON.stringify(out, null, 2));

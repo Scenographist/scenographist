@@ -59,9 +59,9 @@ export const LEDGER_PROBLEMS = ['invalid-record', 'duplicate-record', 'verified-
 const SHA1 = /^[0-9a-f]{40}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const FINGERPRINT = /^f_[0-9a-f]{32}$/;
-const ASSERTION = /^a_[0-9a-f]{32}$/;
+export const ASSERTION = /^a_[0-9a-f]{32}$/;
 const REPOSITORY = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
-const FILE = /^(?!.*\/\/)(?!.*(?:^|\/)\.\.?(?:\/|$))[A-Za-z0-9_][A-Za-z0-9_./-]{0,254}\.test\.(?:ts|tsx|mjs|cjs|js)$/;
+export const FILE = /^(?!.*\/\/)(?!.*(?:^|\/)\.\.?(?:\/|$))[A-Za-z0-9_][A-Za-z0-9_./-]{0,254}\.test\.(?:ts|tsx|mjs|cjs|js)$/;
 const SUITES = ['worker', 'client'];
 const MAX_FINGERPRINTS = 10_000;
 

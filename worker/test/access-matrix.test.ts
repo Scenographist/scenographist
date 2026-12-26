@@ -116,6 +116,7 @@ const ACCESS: Record<string, Access> = {
   "POST /api/assets": "session",
   "PUT /api/worlds/scans/upload": "session",
   "GET /api/tokens": "session",
+  "GET /api/deleted": "session",
   "POST /api/tokens": "session",
   "GET /api/live-links": "session",
   "GET /api/live-links/proposals": "session",
@@ -198,6 +199,7 @@ const ACCESS: Record<string, Access> = {
   "PUT /api/scenes/:id": "owner",
   "DELETE /api/scenes/:id": "owner",
   "GET /api/scenes/:id/live": "owner",
+  "GET /api/scenes/:id/brief": "owner",
   "GET /api/scenes/:id/ops": "owner",
   "POST /api/scenes/:id/ops": "owner",
   "GET /api/scenes/:id/takes": "owner",
@@ -258,6 +260,9 @@ const ACCESS: Record<string, Access> = {
   "PUT /api/scenes/:id/viewpoints": "owner",
   "GET /api/takes/:id": "owner",
   "PATCH /api/takes/:id": "owner",
+  "PATCH /api/scenes/:id": "owner",
+  "POST /api/deleted/projects/:id/restore": "owner",
+  "POST /api/deleted/scenes/:id/restore": "owner",
   "POST /api/takes/:id/restore": "owner",
   "POST /api/takes/:id/branch": "owner",
   "POST /api/takes/:id/approve": "owner",
@@ -500,6 +505,7 @@ function ownerPath(route: string, f: Ids): string {
   };
   if (special[route]) return special[route];
   const first: [string, string][] = [
+    ["/api/deleted/projects/", f.project], ["/api/deleted/scenes/", f.scene],
     ["/api/projects/", f.project], ["/api/scenes/", f.scene], ["/api/scene-creations/", f.creation], ["/api/takes/", f.take], ["/api/tasks/", f.task],
     ["/api/sprints/", f.sprint], ["/api/tokens/", f.token], ["/api/live-links/proposals/", "prop-a"],
     ["/api/breakdowns/", f.breakdown], ["/api/commands/", f.command], ["/api/exports/", f.pkg],
@@ -531,6 +537,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
       } },
     },
     "PATCH /api/chats/:chatId": { title: "changed" },
+    "PATCH /api/scenes/:id": { title: "changed" },
     "POST /api/chats/:chatId/messages": { content: "changed" },
     "PATCH /api/tasks/:id": { title: "changed" },
     "PUT /api/tasks/:id/active-sprint": { sprintId: f.sprint },
@@ -952,6 +959,63 @@ describe("a review link", () => {
       expect(await leaks(res), path).toEqual([]);
     }
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM review_comments").first("n")).toBe(comments);
+  });
+});
+
+/** Recently deleted (#353): hidden from everyone, its owner included, until it is restored. */
+const KEPT = ["projects", "scenes", "takes", "review_links", "review_comments", "project_chats", "chat_messages", "breakdowns", "tasks"];
+describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => `/api/scenes/${a.scene}`]] as const)("a deleted %s", (kind, path) => {
+  // Records that belong to the account, not to the project or scene, and the way back.
+  const apart = (route: string) => /\/api\/(tasks|sprints|tokens|assets|deleted)\//.test(route) ||
+    // The fixture's receipt is for another scene of the same project.
+    (kind === "scene" && /\/api\/(projects|chats|breakdowns|scene-creations)\//.test(route));
+  it("answers its owner as unknown on every route, link and token, shows in no list, and comes back whole", async () => {
+    const reads = routesOf("owner").filter((r) => r.startsWith("GET ") && !apart(r) && !r.endsWith("/live"));
+    const statuses = async () => Promise.all(reads.map(async (r) => `${r}: ${(await send(...ownerRequest(r, a), alice)).status}`));
+    const before = await statuses();
+    const rows = (await stored()).rows;
+    expect((await send(path(), { method: "DELETE", headers: { Origin: TEST_ORIGIN } }, alice)).status).toBe(204);
+
+    const hidden = await stored(), wrong: string[] = [];
+    for (const route of routesOf("owner").filter((r) => !apart(r))) {
+      const res = await send(...ownerRequest(route, a), alice);
+      const status = res.status, text = await res.text();
+      // A creation receipt is the account's own. "Not found" there means nothing was saved, which
+      // would be untrue (#543), so it says deleted, and nothing else.
+      if (route === "GET /api/scene-creations/:id" && status === 200 && text === '{"state":"deleted"}') continue;
+      if (status !== 404 || text.includes(MARK)) wrong.push(`${route}: ${status} ${text.slice(0, 120)}`);
+    }
+    // What belongs to the account still answers, without naming what is deleted. A token names its
+    // scene still, so that it can be recognised and revoked.
+    for (const route of routesOf("session").filter((r) => r.startsWith("GET ") && !["GET /api/deleted", "GET /api/tokens"].includes(r))) {
+      const res = await send(`${split(route).path}?sceneId=${a.scene}&scene=${a.scene}${kind === "project" ? `&projectId=${a.project}` : ""}`, {}, alice);
+      const text = await res.text();
+      const named = [a.scene, ...(kind === "project" ? [a.project] : [])].filter((id) => text.includes(id));
+      if (named.length || res.status >= 500) wrong.push(`${route}: ${res.status} names ${named.join(", ")}: ${text.slice(0, 300)}`);
+    }
+    for (const p of [`/api/review/${a.linkToken}`, `/api/review/${a.linkToken}/comments`]) {
+      const res = await send(p);
+      if (res.status < 400 || (await res.text()).includes(MARK)) wrong.push(`${p}: ${res.status}`);
+    }
+    const mcp = await send("/api/mcp", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${a.secret}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_scene", arguments: { sceneId: a.scene } } }) });
+    if ((await mcp.text()).includes(MARK)) wrong.push(`mcp: ${mcp.status}`);
+    expect(wrong).toEqual([]);
+    const after = await stored();
+    expect(after.objects).toEqual(hidden.objects);
+    for (const table of KEPT) expect(after.rows[table], table).toEqual(hidden.rows[table]);
+
+    expect(await (await send("/api/deleted", {}, bob)).json()).toMatchObject({ items: [] });
+    expect((await send(`/api/deleted/${kind}s/${kind === "project" ? a.project : a.scene}/restore`, json("POST", {}), bob)).status).toBe(404);
+    expect(await (await send("/api/deleted", {}, alice)).json()).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ kind, id: kind === "project" ? a.project : a.scene })]) });
+    for (let twice = 0; twice < 2; twice++)
+      expect((await send(`/api/deleted/${kind}s/${kind === "project" ? a.project : a.scene}/restore`, json("POST", {}), alice)).status).toBe(204);
+    expect(await statuses()).toEqual(before);
+    const back = (await stored()).rows;
+    // Queued work was stopped; everything else is as it was.
+    for (const table of KEPT)
+      expect(back[table], table).toEqual(rows[table]);
+    expect((await send(`/api/review/${a.linkToken}`)).status).toBe(200);
   });
 });
 

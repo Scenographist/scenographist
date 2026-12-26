@@ -3,6 +3,8 @@
 // was learned.
 import assert from 'node:assert/strict';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -89,7 +91,8 @@ function fixture(t) {
   const roots = [];
   const withdraw = (admission) => authority().revoke(admission.id, recordDigest(admission), { by: reviewer, reason: 'incorrect', at: '2026-12-20T12:00:00Z', ...signer });
   const publicKeys = () => keys;
-  return { publicKeys, authority, base, dir, file, checkpoint, open, learn, evidence, withdraw, repaired, revokeKey: () => { keys = registry('revoked'); } };
+  const anonymous = (digest) => qualified.set(digest, { verifier: 'regression-local', sourceTasks: [] });
+  return { anonymous, publicKeys, authority, base, dir, file, checkpoint, open, learn, evidence, withdraw, repaired, revokeKey: () => { keys = registry('revoked'); } };
 }
 
 test('a restart keeps the promoted knowledge, the learner level and the receipts already used', (t) => {
@@ -160,7 +163,9 @@ test('an older copy, a missing file and an edited file are refused, never read a
   edited.state.promotions = [];
   writeFileSync(f.file, JSON.stringify(edited));
   rejects(() => f.open().active(), 'invalid-state');
-  edited.digest = recordDigest(edited.state);
+  // As the file is read: the growing parts are lists of pairs there, and plain objects under the digest.
+  const { store } = edited.state;
+  edited.digest = recordDigest({ ...edited.state, store: { ...store, ...Object.fromEntries(['generations', 'claims', 'revoked'].map((name) => [name, Object.fromEntries(store[name])])) } });
   writeFileSync(f.file, JSON.stringify(edited));
   rejects(() => f.open().active(), 'store-restored');
   rmSync(f.file);
@@ -286,4 +291,71 @@ test('with the learning loop: installed knowledge stays readable after a restart
   start().rollback(parent.digest);
   assert.equal(f.open().active().digest, parent.digest, 'the rollback went through the file');
   assert.equal(start().read('evaluation', after), null, 'and nothing is installed any more');
+});
+
+test('expired knowledge does not come back with a restart or a restored backup', (t) => {
+  const f = fixture(t);
+  const at = (time) => f.open({ limits: { maxAgeDays: 30 }, clock: () => Date.parse(time) });
+  const { generation, parent, entry } = f.learn('c');
+  assert.equal(at('2027-01-10T00:00:00Z').active().digest, generation.digest);
+  const backup = at('2027-01-10T00:00:00Z').backup();
+  rmSync(f.file);
+  at('2027-02-10T00:00:00Z').restore(backup);
+  assert.equal(at('2027-02-10T00:00:00Z').approved(), null);
+  assert.deepEqual(at('2027-02-10T00:00:00Z').standing().map((row) => [row.id, row.state]), [[entry.id, 'expired']]);
+  assert.equal(at('2027-02-10T00:00:00Z').active().digest, parent.digest);
+  assert.equal(at('2027-01-10T00:00:00Z').active().digest, parent.digest, 'and a clock put back does not return it');
+  rejects(() => at('2027-02-10T00:00:00Z').restore(backup), 'older-backup');
+});
+
+test('a limit once set cannot be forgotten at the next start, and a proof without an author can be kept', (t) => {
+  const f = fixture(t);
+  const at = (limits) => f.open({ limits, clock: () => Date.parse('2027-01-10T00:00:00Z') });
+  const { receipt, admission } = f.repaired('c');
+  f.anonymous(receipt.digest);
+  assert.equal(at({ maxAgeDays: 30 }).admit(receipt, admission.id).ok, true);
+  assert.throws(() => at({}).active(), /give it again/);
+  assert.equal(at({ maxAgeDays: 60 }).standing()[0].state, 'proposed');
+  assert.equal(at({ maxAgeDays: 1 }).standing()[0].state, 'expired');
+  assert.equal(at({ maxAgeDays: 60 }).standing()[0].state, 'expired', 'a longer limit renews nothing');
+});
+
+test('a memory with more than a thousand generations and claims still opens', (t) => {
+  const f = fixture(t);
+  const { generation, parent } = f.learn('c');
+  const doc = JSON.parse(f.open().backup());
+  // Reading allows an object 1,000 keys, which daily use would pass.
+  for (let i = 0; i < 1_200; i++) doc.state.store.claims.push([String(i).padStart(64, '0'), String(i).padStart(64, 'a')]);
+  const plain = { ...doc.state, store: { ...doc.state.store, ...Object.fromEntries(['generations', 'claims', 'revoked'].map((name) => [name, Object.fromEntries(doc.state.store[name])])) } };
+  doc.digest = recordDigest(plain);
+  writeFileSync(f.file, JSON.stringify(doc));
+  writeFileSync(f.checkpoint, JSON.stringify({ ...JSON.parse(readFileSync(f.checkpoint, 'utf8')), digest: doc.digest }));
+  assert.equal(f.open().active().digest, generation.digest);
+  assert.equal(f.open().rollback(parent.digest).ok, true);
+  assert.equal(f.open().restore(f.open().backup()).active, parent.digest);
+});
+
+test('a file written before the growing parts were lists still opens, and a damaged list is refused by name', (t) => {
+  const f = fixture(t);
+  const { generation } = f.learn('c');
+  const doc = JSON.parse(f.open().backup());
+  const names = ['generations', 'claims', 'revoked'];
+  const old = { ...doc, state: { ...doc.state, store: { ...doc.state.store, ...Object.fromEntries(names.map((name) => [name, Object.fromEntries(doc.state.store[name])])) } } };
+  const bytes = Buffer.from(JSON.stringify(old));
+  writeFileSync(f.file, bytes);
+  assert.equal(f.open().active().digest, generation.digest);
+  assert.equal(f.open().restore(bytes).active, generation.digest, 'an old backup too');
+  for (const claims of [[1], [['a']], null, 'x']) {
+    writeFileSync(f.file, JSON.stringify({ ...doc, state: { ...doc.state, store: { ...doc.state.store, claims } } }));
+    rejects(() => f.open().active(), 'invalid-state');
+  }
+});
+
+test('a short wait for another process is not an error', async (t) => {
+  const f = fixture(t);
+  const lock = join(f.file, '..', 'memory.lock');
+  mkdirSync(lock);
+  const freed = once(spawn('sh', ['-c', 'sleep 0.3; rmdir "$1"', 'sh', lock]), 'exit');
+  assert.equal(f.open().active().round, 0);
+  await freed;
 });

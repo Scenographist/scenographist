@@ -93,6 +93,21 @@ test('an open pull request that carries the change is named, and is not a loss',
   assert.deepEqual([result.rows[0].state, result.rows[0].carriers, lost(result).length], ['open', [9], 0]);
 });
 
+test('an open pull request that is not in the clone is named, so a false loss is not taken for a real one', async (t) => {
+  const { dir, git, merge, pull, state, head } = stack(t);
+  const p = pull(merge('second')); git('switch', '-q', 'main');
+  const open = [{ number: 7, head: { sha: 'a'.repeat(40) } }, { number: 8, head: { sha: head } }];
+  assert.deepEqual((await state(p, open)).unread, [7]);
+  const result = await state(p, open.slice(0, 1));
+  assert.equal(result.rows[0].state, 'missing');
+  assert.equal(lost(result).length, 1, 'not reading a branch never makes a loss safe');
+  const file = join(dir, 'pulls.json'); writeFileSync(file, JSON.stringify({ default_branch: 'main', merged: [p], open: open.slice(0, 1) }));
+  const none = join(dir, 'none.json'); writeFileSync(none, '[]');
+  const run = spawnSync(process.execPath, [SCRIPT, 'report', file, '--ref', 'main', '--decisions', none], { cwd: dir, encoding: 'utf8' });
+  assert.match(run.stdout, /look lost: #7\. Run `git fetch origin`/);
+  assert.equal(run.status, 1);
+});
+
 test('a squash and a rebase into the base branch are measured whole, not by their last commit', async (t) => {
   for (const way of ['squash', 'rebase']) await t.test(way, async (t) => {
     const { git, commit, pull, state } = stack(t);
