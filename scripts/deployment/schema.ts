@@ -34,9 +34,13 @@ export const migrationsIn = (root: string): Migration[] => readdirSync(join(root
   .map(name => ({ name, sql: readFileSync(join(root, MIGRATIONS_DIR, name), "utf8") }));
 
 /** SQL without comments or layout, so that only its meaning is compared. Quoted text is kept as it is. */
-export const plainSql = (sql: string) => sql
-  .replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|--[^\n]*|\/\*[\s\S]*?\*\/|\s+/g, part => /^['"`]/.test(part) ? part : " ")
-  .replace(/ +/g, " ").replace(/ ?([(),]) ?/g, "$1").trim();
+export function plainSql(sql: string): string {
+  const quoted = /'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`/;
+  // Comments first, read together with quoted text: either can hold the other's marks.
+  const bare = sql.replace(new RegExp(`${quoted.source}|--[^\\n]*|/\\*[\\s\\S]*?\\*/|\\s+`, "g"), part => /^['"`]/.test(part) ? part : " ");
+  return bare.split(new RegExp(`(${quoted.source})`)).map((part, i) =>
+    i % 2 ? part : part.replace(/ +/g, " ").replace(/ ?([(),]) ?/g, "$1")).join("").trim();
+}
 
 /** Every object by "type name", with its plain SQL. */
 export const schemaOf = (rows: readonly SchemaRow[]) =>
@@ -70,14 +74,24 @@ export function breaksPrevious(before: Database, after: Database): string[] {
   const columns = (db: Database, table: string) => new Map(db.prepare(`PRAGMA table_xinfo("${table}")`).all().map(c => [c.name as string, c]));
   const links = (db: Database, table: string) => db.prepare(`PRAGMA foreign_key_list("${table}")`).all().map(k => ({ from: k.from as string, key: `${k.from}>${k.table}.${k.to}:${k.on_delete}` }));
   const uniques = (db: Database, table: string) => db.prepare(`PRAGMA index_list("${table}")`).all().filter(i => i.unique).map(i => {
-    const on = db.prepare(`PRAGMA index_info("${i.name}")`).all().map(c => c.name ?? "(expression)").join(", ");
+    const parts = db.prepare(`PRAGMA index_xinfo("${i.name}")`).all().filter(c => c.key);
+    const on = parts.map(c => c.name ?? "(expression)").join(", ");
     // A partial index refuses fewer rows, so its condition is part of what it is.
-    const sql = objects(db).find(o => o.name === i.name)?.sql ?? "";
-    return { name: i.name as string, on, key: `${on}|${/\bWHERE\b(.*)$/is.exec(plainSql(sql))?.[1] ?? ""}` };
+    const sql = plainSql(objects(db).find(o => o.name === i.name)?.sql ?? "");
+    // An expression has no name to compare, so its text is; otherwise UNIQUE and CREATE UNIQUE INDEX are the same rule.
+    const rule = parts.some(c => c.name === null) ? sql.slice(sql.indexOf("(")) : parts.map(c => `${c.name} ${c.coll}`).join();
+    return { name: i.name as string, on, key: `${rule}|${/\bWHERE\b(.*)$/is.exec(sql)?.[1] ?? ""}` };
   });
   const old = objects(before), now = objects(after);
   for (const o of old)
     if ((o.type === "table" || o.type === "view") && !now.some(n => n.type === o.type && n.name === o.name)) problems.push(`${o.type} ${o.name} is gone`);
+    else if (o.type === "view" && plainSql(now.find(n => n.type === "view" && n.name === o.name)!.sql!) !== plainSql(o.sql!)) problems.push(`view ${o.name} changes`);
+  // Once such a row exists, the previous Worker can no longer delete the row it points to.
+  const known = new Set(old.filter(o => o.type === "table").map(o => o.name));
+  for (const { name: table } of now.filter(o => o.type === "table"))
+    for (const k of after.prepare(`PRAGMA foreign_key_list("${table}")`).all())
+      if (known.has(k.table) && /^(NO ACTION|RESTRICT)$/i.test(k.on_delete) && !(known.has(table) && columns(before, table).has(k.from)))
+        problems.push(`${table}.${k.from} can stop the previous Worker deleting from ${k.table}`);
   for (const { name: table, sql } of old.filter(o => o.type === "table" && now.some(n => n.type === "table" && n.name === o.name))) {
     const was = columns(before, table), is = columns(after, table);
     for (const [name, c] of was) {
@@ -86,6 +100,7 @@ export function breaksPrevious(before: Database, after: Database): string[] {
       if (String(n.type).toUpperCase() !== String(c.type).toUpperCase()) problems.push(`${table}.${name} changes type from ${c.type || "none"} to ${n.type || "none"}`);
       if (n.notnull && !c.notnull) problems.push(`${table}.${name} no longer accepts an empty value`);
       if (c.dflt_value !== null && n.dflt_value === null) problems.push(`${table}.${name} loses its default`);
+      if (n.hidden && !c.hidden) problems.push(`${table}.${name} becomes computed and refuses a written value`);
       if (!!n.pk !== !!c.pk) problems.push(`${table}.${name} joins or leaves the primary key`);
     }
     for (const [name, n] of is)
@@ -95,11 +110,14 @@ export function breaksPrevious(before: Database, after: Database): string[] {
       if (!oldChecks.includes(check) && [...was.keys()].some(c => new RegExp(`\\b${c}\\b`, "i").test(check))) problems.push(`${table} checks more than before: ${check}`);
     const oldLinks = new Set(links(before, table).map(l => l.key));
     for (const l of links(after, table)) if (was.has(l.from) && !oldLinks.has(l.key)) problems.push(`${table}.${l.from} has a new or changed reference`);
-    const oldUniques = new Set(uniques(before, table).map(u => u.key));
-    for (const u of uniques(after, table)) if (!oldUniques.has(u.key)) problems.push(`${table} refuses repeated values of ${u.on}`);
+    const hadUniques = uniques(before, table), hasUniques = uniques(after, table);
+    for (const u of hasUniques) if (!hadUniques.some(h => h.key === u.key)) problems.push(`${table} refuses repeated values of ${u.on}`);
+    // ON CONFLICT(columns) is an error without exactly this rule.
+    for (const u of hadUniques) if (!hasUniques.some(h => h.key === u.key)) problems.push(`${table} no longer has its unique rule on ${u.on}`);
     const triggers = (rows: SchemaRow[]) => new Map(rows.filter(o => o.type === "trigger" && o.tbl_name === table).map(o => [o.name, plainSql(o.sql!)]));
-    const oldTriggers = triggers(old);
-    for (const [name, body] of triggers(now)) if (oldTriggers.get(name) !== body) problems.push(`${table} has a new or changed trigger, ${name}`);
+    const oldTriggers = triggers(old), newTriggers = triggers(now);
+    for (const name of oldTriggers.keys()) if (!newTriggers.has(name)) problems.push(`${table} loses its trigger ${name}`);
+    for (const [name, body] of newTriggers) if (oldTriggers.get(name) !== body) problems.push(`${table} has a new or changed trigger, ${name}`);
   }
   return problems;
 }
