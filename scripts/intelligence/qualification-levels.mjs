@@ -43,7 +43,7 @@ export function validateLevels(doc) {
       if (!closed(row, ['id', 'text', 'measure', 'software', 'blockedBy', 'openQuestions', 'proposal', 'answer', 'softwareState', 'external']) || !row.id.startsWith(`${level.id}-`) || seen.has(row.id) || !row.text || ![row.software, row.blockedBy, row.openQuestions].every(texts)) { out.push(`${row?.id}: fields`); continue; }
       seen.add(row.id);
       if (!Object.hasOwn(MEASURES, m?.kind) || !closed(m, MEASURES[m.kind]) || !m.metric ||
-        (m.kind === 'ratio' && m.min !== null && !(m.min > 0 && m.min <= 1 && Number.isInteger(Number((m.min * 10_000).toFixed(6))))) || (m.kind === 'count' && !whole(m.min, 1)) ||
+        (m.kind === 'ratio' && m.min !== null && !(m.min >= 0.0001 && m.min <= 1 && Number.isInteger(Number((m.min * 10_000).toFixed(6))))) || (m.kind === 'count' && !whole(m.min, 1)) ||
         ('minTrials' in m && m.minTrials !== null && !whole(m.minTrials, 1))) out.push(`${row.id}: measure`);
       else if (!STATES.includes(row.softwareState) || !(row.external === null || (typeof row.external === 'string' && row.external))) out.push(`${row.id}: state`);
       else if (row.openQuestions.length ? !closed(row.proposal, PROPOSAL) || !texts(Object.values(row.proposal)) : row.proposal !== null) out.push(`${row.id}: a proposal belongs to an open question, and is complete`);

@@ -97,7 +97,7 @@ test('a broken document or stray receipt is refused', () => {
   assert.match(problems((d) => { d.levels[3].requirements[0].answer = { text: 'x', source: 'y' }; }), /settles the question/, 'not while it is open');
   assert.match(problems((d) => { d.levels[0].requirements[1].answer.source = ''; }), /names its source/);
   assert.ok(change((d) => { d.levels[3].requirements[0].measure.min = 90; }));
-  for (const min of [0.00001, 0.85001]) assert.match(problems((d) => { d.levels[2].requirements.find((row) => row.id === 'L2-routine').measure.min = min; }), /L2-routine: (measure|a proposal)/, 'finer than the comparison');
+  for (const min of [1e-11, 0.00001, 0.85001]) assert.match(problems((d) => { d.levels[2].requirements.find((row) => row.id === 'L2-routine').measure.min = min; }), /L2-routine: (measure|a proposal)/, 'finer than the comparison');
   assert.ok(change((d) => { d.levels[1].requirements[0].id = 'L2-x'; }));
   assert.throws(() => run(doc, [{ requirement: 'L9' }]), /names no requirement/);
   assert.throws(() => assess(doc, { receipts: [receipt(rows[0])] }), /exact commit/);
