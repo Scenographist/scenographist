@@ -16,6 +16,7 @@
  * when a bound cut it short. Samples are opaque row ids or job/package ids:
  * never a key, prompt, title or user id.
  */
+import { ALL_USERS } from "../../lib/storage-keys";
 import type { Env } from "../../env";
 import { HELD, HELD_AFTER_SECONDS } from "../workspace-credits";
 
@@ -183,7 +184,7 @@ export async function recoveryReport(env: Env, options: ConsistencyOptions = {})
   let cursor: string | undefined;
   let truncated = false;
   do {
-    const page = await env.BUCKET.list({ prefix: "users/", cursor, limit: Math.min(1000, listLimit - listed) });
+    const page = await env.BUCKET.list({ prefix: ALL_USERS, cursor, limit: Math.min(1000, listLimit - listed) });
     for (const object of page.objects) {
       const owner = ownerOfKey(object.key);
       if (owner) owned.set(object.key, owner);

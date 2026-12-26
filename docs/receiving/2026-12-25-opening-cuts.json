@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "fixture": "museum-full-second-revision/1",
+  "baseline": "a182cc46 with #894 (9672bb44) and #1001",
+  "scope": "synthetic-local-unreleased",
+  "checker": "scripts/receiving/geometry/revision_check.py",
+  "tools": {
+    "openusd": "26.11",
+    "ifcopenshell": "0.9.0.post1",
+    "ezdxf": "1.4.5",
+    "blender": "5.3.1",
+    "godot": "4.7.2-stable (nixpkgs build, not the official binary)",
+    "gltf-validator": "2.0.0-dev.3.10"
+  },
+  "revisions": {
+    "A": {
+      "apertureM": 2.0,
+      "expectedM3": 0.3,
+      "measuredM3": {
+        "engine/scene.glb": 0.3,
+        "previs/scene.usda": 0.3,
+        "stage/layout.dxf": 0.3,
+        "bim/scene.dxf": 0.3,
+        "bim/scene.ifc": 0.3
+      },
+      "closed": true,
+      "blenderM3": 0.3,
+      "khronosErrorsAndWarnings": 0,
+      "packageSha256": {
+        "engine": "5aec9e8c96a19180d053f525122fe377e8d0bbc3c179c1b01f58325f6c731a6f",
+        "previs": "61afb5a8156619f14aab78f0123b7e1d3f82fe7aa08aa69a5ba0bb9c74ce4ef0",
+        "stage": "6bd9874a267d2f8f1466269d6d2c58a16c4a765f595a34a8b3c559f8d8fbb085",
+        "bim": "7daced85a9ba0ce10cbb109db00a926fbecee3963be760a929a7f28c23421298"
+      }
+    },
+    "B": {
+      "apertureM": 2.2,
+      "expectedM3": 0.27,
+      "measuredM3": {
+        "engine/scene.glb": 0.27,
+        "previs/scene.usda": 0.27,
+        "stage/layout.dxf": 0.27,
+        "bim/scene.dxf": 0.27,
+        "bim/scene.ifc": 0.27
+      },
+      "closed": true,
+      "blenderM3": 0.27,
+      "khronosErrorsAndWarnings": 0,
+      "packageSha256": {
+        "engine": "d4c42e41288fdcfb36afc0942a2b9e3fd4335c101721b70f11649359d3af4861",
+        "previs": "28e29d8b45925bdfa97273cd5f9584ed52b32941dd902d8a2d3f92d5bd989050",
+        "stage": "72182c177e9afb8d4ac6382717e134de16e8773a717a30ed338c0adb184d1678",
+        "bim": "5af7b54d2502a2c6034cd23fa485920da570551449f4bef117f9e29654d55973"
+      }
+    }
+  },
+  "before": "The same B frame was a closed 0.600 m3 box in the GLB and both DXF files, and a Cube in OpenUSD. Only IFC had the opening.",
+  "negativeControl": "B checked against a 2.0 m aperture: all five files reported wrong.",
+  "notRun": [
+    "Unity",
+    "Unreal Engine",
+    "Revit, Archicad or another BIM application",
+    "AutoCAD or Vectorworks",
+    "a film previs application",
+    "any physical venue"
+  ]
+}

@@ -1,0 +1,138 @@
+{
+  "about": "SQL that changes a table with a user_id without naming the user (#1372). scripts/ci/tenant-writes.test.mjs fails on one that is not here. Prefer adding the owner to the statement.",
+  "writes": [
+    {
+      "file": "worker/auth/bearer.ts",
+      "why": "The id is of the token that was just looked up by its secret.",
+      "statements": [
+        "UPDATE api_tokens SET last_used_at = ? WHERE id = ?"
+      ]
+    },
+    {
+      "file": "worker/auth/session.ts",
+      "why": "The id is the digest of the session's own secret, which only its holder has.",
+      "statements": [
+        "DELETE FROM sessions WHERE id = ?",
+        "DELETE FROM sessions WHERE id = ?"
+      ]
+    },
+    {
+      "file": "worker/routes/exports.ts",
+      "why": "The route read the package with its owner first (ownedPackage).",
+      "statements": [
+        "UPDATE export_packages SET status = 'failed', error = ?, cancelled_at = ?, updated_at = ? WHERE id = ? AND status IN ('queued','running') AND cancelled_at IS NULL"
+      ]
+    },
+    {
+      "file": "worker/routes/messages.ts",
+      "why": "The route read the chat and its project with their owner first.",
+      "statements": [
+        "UPDATE project_chats SET updated_at = ? WHERE id = ?",
+        "UPDATE projects SET status = 'active', last_message = ?, updated_at = ? WHERE id = ?"
+      ]
+    },
+    {
+      "file": "worker/routes/review.ts",
+      "why": "The link was read by its owner or by its own secret token, and a comment is matched to that link.",
+      "statements": [
+        "UPDATE review_links SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?",
+        "UPDATE review_links SET visit_count = visit_count + 1, last_opened_at = ? WHERE id = ?",
+        "UPDATE review_comments SET resolved_at = COALESCE(resolved_at, ?) WHERE id = ? AND link_id = ? AND parent_id IS NULL",
+        "UPDATE review_comments SET resolved_at = NULL WHERE id = ? AND link_id = ? AND parent_id IS NULL"
+      ]
+    },
+    {
+      "file": "worker/services/breakdown.ts",
+      "why": "The shared guard inserted here ends in 'WHERE id=? AND user_id=?'.",
+      "statements": [
+        "UPDATE breakdowns SET status='failed', error=?, updated_at=? ${guard}",
+        "UPDATE breakdowns SET status='confirmed', updated_at=? ${guard}",
+        "UPDATE breakdowns SET status='draft', scene_id=NULL, updated_at=? ${guard}"
+      ]
+    },
+    {
+      "file": "worker/services/buildsheet/sheet.ts",
+      "why": "The piece was read or made for its owner in the same call.",
+      "statements": [
+        "UPDATE build_pieces SET template=?, params=?, source_text=?, fidelity=?, updated_at=? WHERE id=?"
+      ]
+    },
+    {
+      "file": "worker/services/deletions.ts",
+      "why": "The hourly sweep runs over every account on purpose and takes no input.",
+      "statements": [
+        "UPDATE projects SET deleted_at = NULL WHERE deleted_at IS NOT NULL AND (${later(\"updated_at\", \"deleted_at\")} OR EXISTS (SELECT 1 FROM scenes s WHERE s.project_id = projects.id AND ${later(\"s.updated_at\", \"projects.deleted_at\")}))",
+        "UPDATE scenes SET deleted_at = NULL, deleted_with_project = 0 WHERE deleted_with_project = 1 AND (SELECT p.deleted_at FROM projects p WHERE p.id = scenes.project_id) IS NULL",
+        "UPDATE scenes SET deleted_at = NULL WHERE deleted_with_project = 0 AND deleted_at IS NOT NULL AND ${later(\"updated_at\", \"deleted_at\")}"
+      ]
+    },
+    {
+      "file": "worker/services/export/dispatch.ts",
+      "why": "Bookkeeping of the queue, by package id. It holds counts and states only, and every route that passes an id read the package with its owner first.",
+      "statements": [
+        "UPDATE export_dispatches SET state = 'abandoned', updated_at = ? WHERE package_id = ? AND state = 'pending'",
+        "UPDATE export_dispatches SET sent = MAX(sent, ?), updated_at = ? WHERE package_id = ?",
+        "UPDATE export_dispatches SET state = 'dispatched', last_error = NULL, updated_at = ? WHERE package_id = ? AND state = 'pending'",
+        "UPDATE export_dispatches SET attempts = attempts + 1, last_error = ?, updated_at = ? WHERE package_id = ?",
+        "UPDATE export_dispatches SET state = 'abandoned', updated_at = ? WHERE package_id = ? AND state = 'pending'",
+        "UPDATE export_dispatches SET updated_at = ? WHERE package_id = ? AND state = 'pending'"
+      ]
+    },
+    {
+      "file": "worker/services/export/handler.ts",
+      "why": "The queue consumer has only the package id. It reads the owner from the package row itself.",
+      "statements": [
+        "UPDATE export_packages SET status = 'running', updated_at = ? WHERE id = ? AND status = 'queued' AND cancelled_at IS NULL",
+        "UPDATE export_packages SET status = ?, error = ?, updated_at = ? WHERE id = ? AND status IN ('queued','running') AND cancelled_at IS NULL"
+      ]
+    },
+    {
+      "file": "worker/services/mcp/proposals.ts",
+      "why": "The same call claimed the proposal with its owner first.",
+      "statements": [
+        "UPDATE mcp_proposals SET command_id = ? WHERE id = ?",
+        "UPDATE mcp_proposals SET status = 'pending', decided_at = NULL WHERE id = ?"
+      ]
+    },
+    {
+      "file": "worker/services/mcp/server.ts",
+      "why": "The token id is the caller's own, from the bearer check.",
+      "statements": [
+        "UPDATE scene_links SET conflicts = ? WHERE token_id = ? AND scene_id = ?"
+      ]
+    },
+    {
+      "file": "worker/services/oauth.ts",
+      "why": "Codes are matched by the digest of their secret, and grants by the id stored with that code or refresh token.",
+      "statements": [
+        "UPDATE api_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ? RETURNING user_id",
+        "UPDATE oauth_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL",
+        "UPDATE oauth_codes SET token_id = ? WHERE code_hash = ?",
+        "UPDATE api_tokens SET token_hash = ?, expires_at = ?, access = ? WHERE id = ? AND revoked_at IS NULL"
+      ]
+    },
+    {
+      "file": "worker/services/password-recovery.ts",
+      "why": "The id is the digest of a new secret; the other statement removes every expired link on purpose.",
+      "statements": [
+        "DELETE FROM password_resets WHERE created_at <= ?",
+        "DELETE FROM password_resets WHERE id = ?"
+      ]
+    },
+    {
+      "file": "worker/services/sceneCommands.ts",
+      "why": "The same call made the command with its owner.",
+      "statements": [
+        "UPDATE scene_commands SET credits_charged = credits_charged + ? WHERE id = ?",
+        "UPDATE scene_commands SET take_id = ? WHERE id = ?"
+      ]
+    },
+    {
+      "file": "worker/services/takes.ts",
+      "why": "The same call made the take with its owner.",
+      "statements": [
+        "UPDATE takes SET name = ? WHERE id = ?"
+      ]
+    }
+  ]
+}

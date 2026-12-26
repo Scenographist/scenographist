@@ -190,6 +190,11 @@ describe("readiness readback across Stage and Experience packs (#140)", () => {
         expect(b.bin, key).toEqual(a.bin);
       }
       else if (path.endsWith(".mvr")) expect(gsd(imperial), key).toBe(gsd(metric));
+      else if (path === "package-info.json") {
+        // It also states the units of the drawings, and the digest of a snapshot that holds the preference.
+        const info = (b: Uint8Array) => { const i = JSON.parse(text(b)); return { ...i, source: { ...i.source, sceneRevision: 0, snapshotSha256: "" }, files: i.files.filter((f: { path: string }) => EXCHANGE.test(f.path)) }; };
+        expect(info(imperial), key).toEqual(info(metric));
+      }
       else expect(strip(text(imperial)), key).toBe(strip(text(metric)));
     }
   }, 20_000); // Writes and reads back whole packages (~2.3 s locally); CI runners have exceeded the 5 s default.
@@ -213,8 +218,9 @@ describe("readiness readback across Stage and Experience packs (#140)", () => {
     expect(spotOf(nested.files.get("stage/rig.mvr")!)).toEqual(parseMatrix(mvrMatrix(spot, truss)));
     expect(spotOf(flat.files.get("stage/rig.mvr")!)).toEqual(parseMatrix(mvrMatrix(spot)));
     expect(spotOf(flat.files.get("stage/rig.mvr")!)).not.toEqual(spotOf(nested.files.get("stage/rig.mvr")!));
-    // The option changes the rig only: every other file in the two packages is identical.
-    for (const [path, bytes] of nested.files) if (path !== "stage/rig.mvr") expect(flat.files.get(path), path).toEqual(bytes);
+    // The option changes the rig only, and the package details that name it: every other file is identical.
+    expect(JSON.parse(text(flat.files.get("package-info.json")!)).package.settings).toEqual({ mvrHierarchy: "flat" });
+    for (const [path, bytes] of nested.files) if (path !== "stage/rig.mvr" && path !== "package-info.json") expect(flat.files.get(path), path).toEqual(bytes);
   });
 
   it("reports Experience files pending before writing, ready after, and expired once the stored file is gone", async () => {
