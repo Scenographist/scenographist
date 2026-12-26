@@ -309,8 +309,9 @@ the dress job row whose `r2_key` or `output_keys` holds the object's asset.
 
 Objects drawn are visible objects excluding part nodes and splat worlds. IFC4
 reconstructs supported authored boxes and ramp/stair/stepped-platform profiles;
-other bodies remain explicitly labelled bounding-box proxies. Products retain
-generic `IfcBuildingElementProxy` BIM classes and source provenance. Native named
+other bodies remain explicitly labelled bounding-box proxies. Authored walls are
+`IfcWall`, cut by their through-openings (writer profile 2); other products retain
+generic `IfcBuildingElementProxy` BIM classes. All keep source provenance. Native named
 material associations and `bim/schedule-map.json` link finishes and CSV records to
 source/IFC IDs without changing metre schedule columns. Full names remain in
 IfcText/descriptions; bounded native material labels are explained in warnings.
@@ -319,7 +320,9 @@ remain relative to the storey. No MVD certification or professional application
 import compatibility is asserted. See [the IFC geometry contract and independent
 readback evidence](s08-ifc-geometry.md).
 
-DXF still uses box 3DFACE entities on `EXACT` and `VISUAL_ONLY` layers. CAD/BIM
+DXF still uses 3DFACE entities on `EXACT` and `VISUAL_ONLY` layers, as boxes. A wall has its
+openings cut out, and those openings are not drawn; USD does the same with a closed mesh. The plan
+names any opening that is not cut. Packages queued before this keep whole walls. CAD/BIM
 files are Z up: scene `(x,y,z)` maps to `(x,-z,y)`; lengths remain metres. Generated
 visual-only geometry is never promoted to dimensionally verified engineering
 geometry. Export planning and the IFC properties preserve these limitations.

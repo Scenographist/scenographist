@@ -45,6 +45,8 @@ export const exportColliders = (scene: Scene, cutDoors = false): Collider[] =>
   colliders(scene.objects.filter((o) => o.kind !== "world"), cutDoors);
 /** From writer profile 2 a door cuts its wall (#377); earlier frozen packages keep whole walls. */
 export const cutsDoors = (profile: number | undefined) => (profile ?? 0) >= 2;
+/** From writer profile 3 a window cuts the wall in scene.glb too (#543); its collision stays closed. */
+export const cutsWindows = (profile: number | undefined) => (profile ?? 0) >= 3;
 
 export function collisionFidelity(scene: Scene): Fidelity {
   return exportColliders(scene).some((c) => c.visualOnly) ? "visual_only" : "exact";

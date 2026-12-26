@@ -16,7 +16,7 @@ import type { Scene, SceneObject } from "../../../shared/scene";
 import { registerFileContributor, type PlannedFile, type ExportContext, type PackKind, type Fidelity } from "./registry";
 import { drawnObjects, fidelityOf } from "./geometry";
 import { writeLayoutGlb } from "./glb";
-import { doorCuts } from "../../../shared/lens/games/doorways";
+import { doorCuts, openingCuts } from "../../../shared/lens/games/doorways";
 import { ENGINE_TARGETS, engineProfile, visualNames, type EngineTarget } from "./engine-profile";
 import { fileStem } from "./paths";
 import {
@@ -33,10 +33,10 @@ import {
   writeRootUsda,
 } from "./usda";
 import { writeIfc, writeIfcScheduleMap } from "./ifc";
-import type { IfcSite } from "./ifc-site";
+import { cutsOpenings, ifcBodies, type IfcOptions } from "./ifc-site";
 import { ifcFidelity } from './ifc-geometry';
 import { writeDxf } from "./dxf";
-import { collisionFidelity, cutsDoors, exportColliders, nodeNames, writeCollisionGlb } from "./collision";
+import { collisionFidelity, cutsDoors, cutsWindows, exportColliders, nodeNames, writeCollisionGlb } from "./collision";
 import { provenanceMark } from "../../../shared/export/drawing";
 import { archPlanPdf, filmPlanPdf, shotListPdf, stagePlanPdf, stageSectionPdf } from "../../../shared/export/plans";
 import { mvrPatchCsv, rigMvr, type MvrHierarchy } from "../../../shared/export/mvr";
@@ -59,7 +59,7 @@ type FileSpec = {
   write: (scene: Scene, extra: unknown) => Uint8Array | string;
   /** Planned size when write is not deterministic (default: write and measure). */
   size?: (scene: Scene, extra: unknown) => number;
-  fidelity?: (scene: Scene) => Fidelity;
+  fidelity?: (scene: Scene, extra?: unknown) => Fidelity;
 };
 
 /** A contributor whose files are pure functions of the scene. */
@@ -75,7 +75,7 @@ function pure(id: string, packs: PackKind[], files: FileSpec[], load?: (ctx: Exp
           path: f.path,
           writer: id,
           estimatedBytes: f.size ? f.size(scene, extra) : size(f.write(scene, extra)),
-          fidelity: (f.fidelity ?? ((s: Scene) => fidelityOf(drawnObjects(s))))(scene),
+          fidelity: (f.fidelity ?? ((s: Scene) => fidelityOf(drawnObjects(s))))(scene, extra),
         })),
     write: async (path, scene, extra) => {
       const file = files.find((f) => f.path === path);
@@ -172,11 +172,13 @@ function copies(
 const fixedTime = "2000-01-01T00:00:00.000Z";
 
 // ---- Previs: USD layers on the shared writer (#15), PDFs, world plate ----
-const usdLook = (extra: unknown) => extra === "look-v1";
-const loadUsdProfile = async (ctx: ExportContext) => packOptions(ctx.options).usdProfile;
+/** Packages queued before #543's profile drew every wall whole outside the engine and IFC files. */
+const cutsWalls = (options?: Record<string, unknown>) => options?.openingWriterProfile === 1;
+const usdLook = (extra: unknown) => (extra as { look?: string } | undefined)?.look === "look-v1";
+const loadUsdProfile = async (ctx: ExportContext) => ({ look: packOptions(ctx.options).usdProfile, cut: cutsWalls(ctx.options) });
 pure("usd-previs", ["previs"], [
   { path: "previs/scene.usda", write: (scene, extra) => writeRootUsda(scene, usdLook(extra)), fidelity: (s) => fidelityOfMark(layerMarks.root(s)) },
-  { path: "previs/layout.usda", write: (scene, extra) => writeLayoutUsda(scene, usdLook(extra)), fidelity: (s) => fidelityOfMark(layerMarks.layout(s)) },
+  { path: "previs/layout.usda", write: (scene, extra) => writeLayoutUsda(scene, usdLook(extra), (extra as { cut?: boolean } | undefined)?.cut), fidelity: (s) => fidelityOfMark(layerMarks.layout(s)) },
   { path: "previs/looks.usda", when: (_, extra) => usdLook(extra), write: writeLooksUsda, fidelity: () => "visual_only" },
   {
     path: "previs/assets.usda",
@@ -277,16 +279,19 @@ pure(
   ],
   async (ctx) => ({ hierarchy: packOptions(ctx.options).mvrHierarchy }),
 );
-pure("dxf-stage", ["stage"], [{ path: "stage/layout.dxf", write: writeDxf }]);
+pure("dxf-stage", ["stage"], [{ path: "stage/layout.dxf", write: (scene, extra) => writeDxf(scene, extra === true) }], async (ctx) => cutsWalls(ctx.options));
 
 // ---- BIM ----
-pure("dxf-bim", ["bim"], [{ path: "bim/scene.dxf", write: writeDxf }]);
+const ifcOptions = (extra: unknown) => (extra ?? {}) as IfcOptions;
+const ifcProfile = (options?: Record<string, unknown>) => (options?.ifcWriterProfile === 2 ? 2 : undefined);
+pure("dxf-bim", ["bim"], [{ path: "bim/scene.dxf", write: (scene, extra) => writeDxf(scene, extra === true) }], async (ctx) => cutsWalls(ctx.options));
 pure("ifc", ["bim"], [
-  { path: "bim/scene.ifc", write: (s, extra) => writeIfc(s, fixedTime, extra as IfcSite | undefined), fidelity: ifcFidelity },
-  { path: "bim/site-datum.json", when: (_, extra) => extra !== undefined, fidelity: () => "exact",
+  { path: "bim/scene.ifc", write: (s, extra) => writeIfc(s, fixedTime, ifcOptions(extra).site, ifcOptions(extra).profile),
+    fidelity: (s, extra) => cutsOpenings(ifcOptions(extra).profile) ? ifcFidelity(s, ifcBodies(s, ifcOptions(extra)).geometries) : ifcFidelity(s) },
+  { path: "bim/site-datum.json", when: (_, extra) => !!ifcOptions(extra).site, fidelity: () => "exact",
     write: (s, extra) => JSON.stringify({ format: "scenographist.ifc-site/1", sceneId: s.id, revision: s.revision,
-      localFrame: "metres_z_up_right_handed", site: extra, evidence: "authored_datum" }, null, 2) },
-], async ctx => packOptions(ctx.options).ifcSite);
+      localFrame: "metres_z_up_right_handed", site: ifcOptions(extra).site, evidence: "authored_datum" }, null, 2) },
+], async ctx => ({ site: packOptions(ctx.options).ifcSite, profile: ifcProfile(ctx.options) }));
 
 /** Schedule CSV with the Architecture lens grouping (#18). */
 export const SCHEDULE_HEADER = scheduleCsv([]).split(",");
@@ -302,16 +307,16 @@ pure("schedule", ["bim"], [
   },
   {
     path:'bim/schedule-map.json',
-    write:writeIfcScheduleMap,
+    write:(s,extra)=>writeIfcScheduleMap(s,extra as number|undefined),
     fidelity:s=>scheduleRows(drawnObjects(s)).every(r=>r.provenance.every(p=>p==='exact'))?'exact':'visual_only',
   },
-]);
+], async ctx => ifcProfile(ctx.options));
 
 // ---- Engine ----
 pure("glb-engine", ["engine"], [{
   path: "engine/scene.glb", write: (scene, extra) => {
     const profile = (extra as { profile?: number } | null)?.profile;
-    return writeLayoutGlb(scene, profile !== undefined, cutsDoors(profile));
+    return writeLayoutGlb(scene, profile !== undefined, cutsWindows(profile) ? "openings" : cutsDoors(profile));
   },
 }], async (ctx) => ({ profile: writerProfile(ctx) }));
 pure("engine-collision", ["engine"], [
@@ -337,7 +342,7 @@ function engineTarget(ctx: ExportContext): EngineTarget {
 }
 function writerProfile(ctx: ExportContext) {
   const profile = ctx.options?.engineWriterProfile;
-  if (profile !== undefined && profile !== 1 && profile !== 2) throw new Error("Unsupported frozen engine writer profile");
+  if (profile !== undefined && profile !== 1 && profile !== 2 && profile !== 3) throw new Error("Unsupported frozen engine writer profile");
   return profile;
 }
 const ENGINE_NOTES: Record<EngineTarget, string> = {
@@ -366,7 +371,10 @@ pure(
         const solid = new Map(list.map((c) => [c.objectId, c]));
         const nodes = new Map<string, string[]>();
         nodeNames(list, target, profile !== undefined).forEach((name, i) => nodes.set(list[i].objectId, [...(nodes.get(list[i].objectId) ?? []), name]));
-        const doors = cutsDoors(profile) ? doorCuts(scene.objects).doors : null;
+        const doors = cutsWindows(profile) ? openingCuts(scene.objects).doors : cutsDoors(profile) ? doorCuts(scene.objects).doors : null;
+        // Windows are holes to look through; the collision file keeps the wall closed there.
+        const walkable = cutsWindows(profile) ? doorCuts(scene.objects).doors : null, closed = new Map<string, string[]>();
+        if (walkable) doors!.forEach((wall, id) => { if (!walkable.has(id)) closed.set(wall, [...(closed.get(wall) ?? []), id]); });
         const renderNames = profile !== undefined ? visualNames(scene) : null;
         return JSON.stringify(
           {
@@ -404,7 +412,7 @@ pure(
                 lods: verifiedLodKeys(lods,o).map((_, i) => lodPath(o.id, i + 1)),
                 ...(doors?.has(o.id) ? { opensWall: doors.get(o.id) } : {}),
                 collision: c
-                  ? { node: nodes.get(c.objectId)![0], ...(nodes.get(c.objectId)!.length > 1 ? { nodes: nodes.get(c.objectId) } : {}), shape: c.shape, fidelity: c.visualOnly ? "visual_only" : "exact" }
+                  ? { node: nodes.get(c.objectId)![0], ...(nodes.get(c.objectId)!.length > 1 ? { nodes: nodes.get(c.objectId) } : {}), shape: c.shape, fidelity: c.visualOnly ? "visual_only" : "exact", ...(closed.has(o.id) ? { closedOpenings: closed.get(o.id) } : {}) }
                   : null,
               };
             }),
