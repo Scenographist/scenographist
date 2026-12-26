@@ -2,7 +2,8 @@
 
 **Status: prepared, not run.** Every step that deploys, writes or rolls back needs the
 owner's approval and a named person. Run it on an isolated preview first, then on
-production. General rules are in [deployment.md](deployment.md).
+production. General rules are in [deployment.md](deployment.md). For the first production
+release, start with [first-release-evidence.md](first-release-evidence.md).
 
 The site is two deployments: Pages serves the front end and passes `/api` to the Worker.
 They go out one after the other, so **for a few minutes the old front end talks to the new
