@@ -26,7 +26,8 @@ import {
 import { MANIFEST_PATH, sha256 } from "./history";
 import { verifyRemote } from "./remote";
 import { argumentsFor, render } from "./cli";
-import { plan, operationEnvironment } from "./operate";
+import { plan } from "./operate";
+import { operationEnvironment } from "./wrangler";
 import { smoke } from "./smoke";
 import { localConfiguration } from "./local";
 import { priceTable } from "../../worker/services/pricing";
@@ -430,9 +431,10 @@ test("deploy never applies D1 migrations; they are a separate, earlier migrate s
   const args = ["--target", "preview", "--intent", "intent.json", "--online"];
   const deploy = plan("deploy", args, f.root).commands.map((c) => c.args.join(" "));
   assert(deploy.every((line) => !/\bmigrations\b/.test(line)));
-  const migrate = plan("migrate", args, f.root).commands.map((c) => c.args.join(" "));
-  assert.equal(migrate.length, 1);
-  assert.match(migrate[0], /\bd1 migrations apply DB --remote\b/);
+  // migrate.ts applies them, to the same named target (applied.test.ts).
+  const migrate = plan("migrate", args, f.root);
+  assert.deepEqual(migrate.commands, []);
+  assert.deepEqual(migrate.where.slice(-3), ["--env", "preview", "--remote"]);
 });
 test("every migration a feature doc says to apply before its Worker is in the deployment order", () => {
   // docs/deployment.md is what the operator reads before `migrate` and

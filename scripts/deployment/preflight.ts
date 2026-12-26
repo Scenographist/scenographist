@@ -86,6 +86,8 @@ export interface Report {
   remote: "not-checked" | "verified" | "incomplete";
   findings: Finding[];
   migrationDigest?: string;
+  /** What the target database has applied; only after every other remote check passed. */
+  applied?: { applied: number; pending: string[]; schemaSha256: string };
 }
 export interface Inspection {
   report: Report;
