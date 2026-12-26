@@ -17,7 +17,7 @@ export const projectFilePrefix = (userId: string, projectId: string) =>
 /** The small picture of a file, outside the Files prefix so no listing counts it as a file. */
 export const projectThumbnailKey = (userId: string, projectId: string, fileId: string) =>
   `${projectThumbnailPrefix(userId, projectId)}${fileId}`;
-const projectThumbnailPrefix = (userId: string, projectId: string) => `users/${userId}/projects/${projectId}/thumbs/`;
+const projectThumbnailPrefix = (userId: string, projectId: string) => `${userRoot(userId)}projects/${projectId}/thumbs/`;
 
 /** A project file that may be used now, or null when it is absent or its check was withdrawn (#363). */
 export async function usableProjectFile(env: Env, userId: string, projectId: string, fileId: string): Promise<R2Object | null> {

@@ -7,6 +7,7 @@ import type { Env } from "../env";
 import { MAX_RESOURCE_PAGE, RESOURCE_KINDS, type ProjectResource, type ResourceKind } from "../../shared/project-resources";
 import { liveScene } from "../db/deleted";
 import { badRequest } from "../lib/errors";
+import { ownsKey, userRoot } from "../lib/storage-keys";
 import { PROJECT_FILE_SOURCE } from "./file-scan";
 import { reconcileProjectFiles } from "./project-file-index";
 
@@ -30,7 +31,7 @@ const PARTS: Record<ResourceKind, string> = {
   // Project files a brief used are already listed as files.
   reference: `SELECT 'reference', r.value, 'Reference image', 'reference', NULL, NULL, NULL, NULL, 'ready', MIN(b.created_at), NULL, r.value
     FROM breakdowns b, json_each(b.reference_keys) r WHERE b.project_id = ?1 AND b.user_id = ?2 AND r.value NOT LIKE '%/files/%'
-      AND substr(r.value, 1, length(?2) + 7) = 'users/' || ?2 || '/' GROUP BY r.value`,
+      AND substr(r.value, 1, (SELECT length(root) FROM account)) = (SELECT root FROM account) GROUP BY r.value`,
   generated: `SELECT 'generated', j.id, substr(j.prompt, 1, 120), 'generated', NULL, NULL, NULL, NULL,
       CASE WHEN j.status = 'succeeded' THEN 'ready' WHEN j.status IN ('failed','cancelled') THEN 'failed' ELSE 'working' END, j.created_at, j.thumbnail_key, j.r2_key
     FROM generation_jobs j WHERE j.project_id = ?1 AND j.user_id = ?2 AND ${liveScene("j.scene_id")}`,
@@ -42,7 +43,7 @@ const PARTS: Record<ResourceKind, string> = {
     WHERE s.project_id = ?1 AND t.user_id = ?2 AND s.deleted_at IS NULL`,
 };
 
-const asset = (userId: string, key: string | null) => (key?.startsWith(`users/${userId}/`) ? `/api/assets/${key}` : null);
+const asset = (userId: string, key: string | null) => (key && ownsKey(userId, key) ? `/api/assets/${key}` : null);
 
 function toResource(projectId: string, userId: string, row: Row): ProjectResource {
   const ready = row.state === "ready", file = `/api/projects/${projectId}/files/${row.id}`;
@@ -76,10 +77,10 @@ export async function listProjectResources(
   const parts = query.kind ? [PARTS[query.kind as ResourceKind]] : RESOURCE_KINDS.map((kind) => PARTS[kind]);
   const columns = "kind, id, name, origin, type, size, digest, version, state, at, thumb, locator";
   const { results } = await env.DB.prepare(`
-    WITH everything(${columns}) AS (${parts.join("\nUNION ALL\n")})
+    WITH account(root) AS (SELECT ?6), everything(${columns}) AS (${parts.join("\nUNION ALL\n")})
     SELECT * FROM everything WHERE ?3 IS NULL OR at < ?3 OR (at = ?3 AND kind || ':' || id > ?4)
     ORDER BY at DESC, kind || ':' || id LIMIT ?5
-  `).bind(projectId, userId, after?.[0] ?? null, after?.[1] ?? null, limit + 1).all<Row>();
+  `).bind(projectId, userId, after?.[0] ?? null, after?.[1] ?? null, limit + 1, userRoot(userId)).all<Row>();
   const rows = results.slice(0, limit), last = rows.at(-1);
   return {
     resources: rows.map((row) => toResource(projectId, userId, row)),

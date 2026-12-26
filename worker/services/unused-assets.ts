@@ -9,6 +9,7 @@
  */
 import type { Env } from "../env";
 import type { FileReference } from "../../shared/files";
+import { userRoot } from "../lib/storage-keys";
 import { findFileReferences } from "./file-references";
 
 const DAY = 86_400_000;
@@ -40,7 +41,7 @@ export async function sweepUnusedAssets(
     // Dated folders only: "users/<id>/2".
     let looked = 0, cursor: string | undefined;
     do {
-      const page = await env.BUCKET.list({ prefix: `users/${id}/2`, cursor });
+      const page = await env.BUCKET.list({ prefix: `${userRoot(id)}2`, cursor });
       for (const object of page.objects) {
         if (looked >= OBJECTS_PER_USER) break;
         if (object.uploaded.getTime() > before || !isUploadedAsset(id, object.key)) continue;

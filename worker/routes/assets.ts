@@ -18,7 +18,7 @@ import { readProjectFileBody } from "../lib/projectFileBody";
 import { projectFileRevoked, refuseUnscannedUpload, requireCleanUpload } from "../services/file-scan";
 import { requireStorageRoom } from "../services/storage-limit";
 import { UPLOAD_TYPES, requireUploadType } from "../lib/uploadContent";
-import { userRoot } from "../lib/storage-keys";
+import { ownsKey, userRoot } from "../lib/storage-keys";
 
 const assets = new Hono<AppEnv>();
 
@@ -129,7 +129,7 @@ assets.get("/api/assets/*", async (c) => {
 assets.delete("/api/assets/*", async (c) => {
   const key = new URL(c.req.url).pathname.replace(/^\/api\/assets\//, "");
   const userId = c.get("userId");
-  if (!key.startsWith(`users/${userId}/`)) throw forbidden("Not your asset");
+  if (!ownsKey(userId, key)) throw forbidden("Not your asset");
   if (!isUploadedAsset(userId, key) || !(await c.env.BUCKET.head(key))) throw notFound("Asset not found");
   const usedBy = await deleteUnusedAsset(c.env, userId, key);
   if (usedBy.length) throw new ApiError(409, "This image is still used, so it was kept.", { reason: "file_in_use", usedBy });
