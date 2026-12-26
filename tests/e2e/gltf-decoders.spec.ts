@@ -176,10 +176,13 @@ test('retains measured boxes for invalid and disguised OBJ GLBs and recovers wit
   expect(errors).toEqual([]);
 });
 
-test('shows a model without its KTX2 textures when the decoder file cannot be fetched', async ({ page, context }) => {
+for (const [file, how] of [['worker', 'cannot be fetched'], ['wasm', 'is answered with the app page']] as const) test(`shows a model without its KTX2 textures when the decoder ${file} ${how}`, async ({ page, context }) => {
   const { scene } = await setup(context, 'small-mesh-ui'), target = await scene('Missing decoder', true);
   let refused = 0;
-  await page.route(/\/basis\.worker-[^/]*\.js$/, (route) => { refused++; return route.abort(); });
+  await page.route(file === 'worker' ? /\/basis\.worker-[^/]*\.js$/ : /\/basis_transcoder-[^/]*\.wasm$/, (route) => {
+    refused++;
+    return file === 'worker' ? route.abort() : route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>App</title>' });
+  });
   const reported: string[] = [];
   page.on('console', (message) => { reported.push(message.text()); });
   await assign(context, target.id, await upload(context, await readFile(new URL('../fixtures/gltf/basis.glb', import.meta.url))));

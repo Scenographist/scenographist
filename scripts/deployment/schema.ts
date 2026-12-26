@@ -35,9 +35,9 @@ export const migrationsIn = (root: string): Migration[] => readdirSync(join(root
 
 /** SQL without comments or layout, so that only its meaning is compared. Quoted text is kept as it is. */
 export function plainSql(sql: string): string {
-  const quoted = /'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`/;
+  const quoted = /'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]/;
   // Comments first, read together with quoted text: either can hold the other's marks.
-  const bare = sql.replace(new RegExp(`${quoted.source}|--[^\\n]*|/\\*[\\s\\S]*?\\*/|\\s+`, "g"), part => /^['"`]/.test(part) ? part : " ");
+  const bare = sql.replace(new RegExp(`${quoted.source}|--[^\\n]*|/\\*[\\s\\S]*?\\*/|\\s+`, "g"), part => /^['"`[]/.test(part) ? part : " ");
   return bare.split(new RegExp(`(${quoted.source})`)).map((part, i) =>
     i % 2 ? part : part.replace(/ +/g, " ").replace(/ ?([(),]) ?/g, "$1")).join("").trim();
 }
@@ -80,18 +80,23 @@ export function breaksPrevious(before: Database, after: Database): string[] {
     const sql = plainSql(objects(db).find(o => o.name === i.name)?.sql ?? "");
     // An expression has no name to compare, so its text is; otherwise UNIQUE and CREATE UNIQUE INDEX are the same rule.
     const rule = parts.some(c => c.name === null) ? sql.slice(sql.indexOf("(")) : parts.map(c => `${c.name} ${c.coll}`).join();
-    return { name: i.name as string, on, key: `${rule}|${/\bWHERE\b(.*)$/is.exec(sql)?.[1] ?? ""}` };
+    return { name: i.name as string, on, columns: parts.map(c => c.name as string | null), key: `${rule}|${/\bWHERE\b(.*)$/is.exec(sql)?.[1] ?? ""}` };
   });
   const old = objects(before), now = objects(after);
   for (const o of old)
     if ((o.type === "table" || o.type === "view") && !now.some(n => n.type === o.type && n.name === o.name)) problems.push(`${o.type} ${o.name} is gone`);
     else if (o.type === "view" && plainSql(now.find(n => n.type === "view" && n.name === o.name)!.sql!) !== plainSql(o.sql!)) problems.push(`view ${o.name} changes`);
   // Once such a row exists, the previous Worker can no longer delete the row it points to.
-  const known = new Set(old.filter(o => o.type === "table").map(o => o.name));
-  for (const { name: table } of now.filter(o => o.type === "table"))
-    for (const k of after.prepare(`PRAGMA foreign_key_list("${table}")`).all())
-      if (known.has(k.table) && /^(NO ACTION|RESTRICT)$/i.test(k.on_delete) && !(known.has(table) && columns(before, table).has(k.from)))
-        problems.push(`${table}.${k.from} can stop the previous Worker deleting from ${k.table}`);
+  const known = new Map(old.filter(o => o.type === "table").map(o => [o.name.toLowerCase(), o.name]));
+  for (const { name: table } of now.filter(o => o.type === "table")) {
+    const is = columns(after, table), was = known.has(table.toLowerCase()) ? columns(before, table) : new Map();
+    for (const k of after.prepare(`PRAGMA foreign_key_list("${table}")`).all()) {
+      const target = known.get(String(k.table).toLowerCase());
+      // SET NULL on a column that must have a value refuses the delete as well.
+      const refuses = /^(NO ACTION|RESTRICT|SET DEFAULT)$/i.test(k.on_delete) || (/^SET NULL$/i.test(k.on_delete) && is.get(k.from)?.notnull);
+      if (target && refuses && !was.has(k.from)) problems.push(`${table}.${k.from} can stop the previous Worker deleting from ${target}`);
+    }
+  }
   for (const { name: table, sql } of old.filter(o => o.type === "table" && now.some(n => n.type === "table" && n.name === o.name))) {
     const was = columns(before, table), is = columns(after, table);
     for (const [name, c] of was) {
@@ -108,10 +113,14 @@ export function breaksPrevious(before: Database, after: Database): string[] {
     const oldChecks = checks(sql!), newSql = now.find(n => n.type === "table" && n.name === table)!.sql!;
     for (const check of checks(newSql))
       if (!oldChecks.includes(check) && [...was.keys()].some(c => new RegExp(`\\b${c}\\b`, "i").test(check))) problems.push(`${table} checks more than before: ${check}`);
-    const oldLinks = new Set(links(before, table).map(l => l.key));
-    for (const l of links(after, table)) if (was.has(l.from) && !oldLinks.has(l.key)) problems.push(`${table}.${l.from} has a new or changed reference`);
+    const oldLinks = links(before, table), newLinks = links(after, table);
+    for (const l of newLinks) if (was.has(l.from) && !oldLinks.some(o => o.key === l.key)) problems.push(`${table}.${l.from} has a new or changed reference`);
+    // The previous Worker may count on a delete reaching these rows.
+    for (const o of oldLinks) if (is.has(o.from) && !newLinks.some(l => l.from === o.from)) problems.push(`${table}.${o.from} loses its reference`);
     const hadUniques = uniques(before, table), hasUniques = uniques(after, table);
-    for (const u of hasUniques) if (!hadUniques.some(h => h.key === u.key)) problems.push(`${table} refuses repeated values of ${u.on}`);
+    // A new column stays empty in the previous Worker's rows, and empty values never repeat.
+    const empty = (name: string | null) => { const c = name === null ? undefined : is.get(name); return !!c && !was.has(name!) && !c.notnull && c.dflt_value === null && !c.hidden; };
+    for (const u of hasUniques) if (!hadUniques.some(h => h.key === u.key) && !u.columns.some(empty)) problems.push(`${table} refuses repeated values of ${u.on}`);
     // ON CONFLICT(columns) is an error without exactly this rule.
     for (const u of hadUniques) if (!hasUniques.some(h => h.key === u.key)) problems.push(`${table} no longer has its unique rule on ${u.on}`);
     const triggers = (rows: SchemaRow[]) => new Map(rows.filter(o => o.type === "trigger" && o.tbl_name === table).map(o => [o.name, plainSql(o.sql!)]));

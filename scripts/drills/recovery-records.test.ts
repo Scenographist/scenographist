@@ -109,6 +109,10 @@ test("a coordinator that lost its number does not pass for an unedited scene", (
   assert.deepEqual(revision({ liveRevisions: {} }), ["the real replaced database, or a complete withdrawal record: scene s is not in that database, and the record has no deletion of it"]);
   const withEntry = (e: WithdrawalEntry) => run(records([...usual, e], { liveRevisions: {} }), {}, undefined, [{ id: "s", revision: 9, editedAt: day(9) }]);
   for (const e of [entry(6, "scene", "s", { projectId: "p" }), entry(6, "project", "p")]) assert.equal(withEntry(e).state, "read");
+  // Nor does an upload back, or a person who says it was kept, explain why it is missing there.
+  assert.equal(withEntry(entry(6, "scene", "s", { projectId: "p", change: "returned" })).state, "held");
+  const kept = run(records([...usual, entry(6, "scene", "s", { projectId: "p", settledAt: null })], { liveRevisions: {} }), {}, { 6: "kept" }, [{ id: "s", revision: 9, editedAt: day(9) }]);
+  assert.match(kept.state === "held" ? kept.missing.join() : "", /^the real replaced database, or a complete withdrawal record/);
 });
 
 test("a person's number is used only when a coordinator lost its own, and never below what is known", () => {

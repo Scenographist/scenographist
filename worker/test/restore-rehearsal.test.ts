@@ -716,8 +716,11 @@ describe("Recently deleted, whose deletions can still be undone", () => {
     const { w, neighbour, scene, run } = await twoAccounts(), before = await everything();
     // Time Travel restores in place, so the copy and the "replaced" database are one. It answers, and has nothing deleted.
     const same = stores({ records: (userId, ids) => readRestoreRecords(env, userId, ids, env.DB) });
-    const need = (project: string, user: string) => `${project}: a person who settled what account ${user} had in Recently deleted: the replaced database shows nothing later than the backup, so it may have been put back in time`;
-    expect(await runRestore({ ...run, recentlyDeletedCheckedBy: undefined }, same)).toEqual({ state: "held", missing: [need(w.project, owner.id), need(scene.projectId, neighbour.id)] });
+    const confirmed = { ...run, recentlyDeletedCheckedBy: undefined, replacedDatabaseCheckedBy: "validator" };
+    const need = (project: string, user: string, why = "shows nothing later than the backup, so it may have been put back in time") => `${project}: a person who settled what account ${user} had in Recently deleted: the replaced database ${why}`;
+    const unconfirmed = "has nobody who confirmed that it was never put back in time";
+    expect(await runRestore({ ...run, recentlyDeletedCheckedBy: undefined }, same)).toEqual({ state: "held", missing: [need(w.project, owner.id, unconfirmed), need(scene.projectId, neighbour.id, unconfirmed)] });
+    expect(await runRestore(confirmed, same)).toEqual({ state: "held", missing: [need(w.project, owner.id), need(scene.projectId, neighbour.id)] });
     // An empty database is no witness either, whoever vouches for it.
     const rest = await readRestoreRecords(env, owner.id, [], env.DB);
     const empty = stores({ records: async (userId, ids) => ({ ...(await readRestoreRecords(env, userId, ids)), liveRevisions: {}, liveNewest: null, recentlyDeleted: [] }) });
@@ -728,6 +731,9 @@ describe("Recently deleted, whose deletions can still be undone", () => {
     expect(Date.parse(rest.liveNewest!)).toBeLessThanOrEqual(Date.parse(run.takenAt));
     await mark("scenes", w.scene, new Date(Date.parse(run.takenAt) + 60_000).toISOString());
     expect(Date.parse((await readRestoreRecords(env, owner.id, [], env.DB)).liveNewest!)).toBeGreaterThan(Date.parse(run.takenAt));
+    // That marking makes the copy look used, so the times alone must not release it.
+    const second = await runRestore({ ...run, recentlyDeletedCheckedBy: { [neighbour.id]: "validator" } }, same);
+    expect(second).toEqual({ state: "held", missing: [need(w.project, owner.id, unconfirmed)] });
   });
 
   it("runner: needs a named person when the replaced database cannot be read", async () => {

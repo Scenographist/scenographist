@@ -9,7 +9,7 @@
  *  5. apply, then read the database again.
  */
 import { createHash } from "node:crypto";
-import { cpSync, createReadStream, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync, chmodSync } from "node:fs";
+import { cpSync, createReadStream, existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync, chmodSync } from "node:fs";
 import { join, relative, isAbsolute, sep } from "node:path";
 import { stringify } from "smol-toml";
 import { compareApplied, readApplied } from "./applied";
@@ -101,7 +101,7 @@ export async function migrate({ root, target, databaseId, backupDir, where, wran
     if ((await wrangler(["d1", "export", "DB", ...where, "--skip-confirmation", "--output", exported])).code || !statSync(exported).size) throw new Error();
     chmodSync(exported, 0o600);
     exportSha256 = await digestOf(exported);
-  } catch { throw new MigrateError("BACKUP_EXPORT"); }
+  } catch { throw new MigrateError("BACKUP_EXPORT", existsSync(exported) ? [exported] : []); }
 
   if (!await dryRun(root, folder, exported)) throw new MigrateError("DRY_RUN", [exported]);
 

@@ -35,7 +35,8 @@ Worker leaves the new schema in place. So for a while the previous Worker runs o
   requiring a value, a new unique index, check, reference or trigger on what the
   previous Worker already writes, dropping one of its unique indexes (`ON CONFLICT`
   needs it) or triggers, changing a view, or a reference to an existing table without
-  `ON DELETE CASCADE` or `SET NULL`, which can stop the previous Worker deleting.
+  `ON DELETE CASCADE` (or `SET NULL` on a column that may be empty), which can stop the
+  previous Worker deleting.
 - **To remove something,** stop using it in one release, and drop it in a later one.
 
 `scripts/deployment/applied.test.ts` checks this for every migration in the register. When a

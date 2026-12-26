@@ -37,7 +37,8 @@ A project or scene in Recently deleted (#353, migration 0041) has no entry in th
 record until it is deleted for good, because the person can still undo it. A backup from before
 the deletion has it live, with its review links and project tokens working.
 
-- **The replaced database can be read** (`LIVE_DB`): the runner names each such item and holds.
+- **The replaced database can be read** (`LIVE_DB`): a person confirms that it was never put
+  back by Time Travel, in `replacedDatabaseCheckedBy`. The runner then names each such item and holds.
   In the closed copy, set its `deleted_at` (for a scene also `deleted_with_project`) to the values
   in the replaced database, then run again. Its owner can still undo the deletion after opening.
 - **It cannot be read:** the runner holds until `recentlyDeletedCheckedBy` names, for each account,

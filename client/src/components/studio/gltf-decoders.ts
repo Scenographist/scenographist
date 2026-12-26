@@ -11,6 +11,8 @@ import basisWasm from "three/examples/jsm/libs/basis/basis_transcoder.wasm?url";
 class FileWorkerKTX2Loader extends KTX2Loader {
   init(): Promise<void> {
     return (this.transcoderPending ??= new FileLoader().setResponseType("arraybuffer").loadAsync(basisWasm).then((binary) => {
+      // A host that answers a missing file with the app's page sends 200. The worker would then never answer.
+      if (new DataView(binary as ArrayBuffer).getUint32(0) !== 0x0061736d) throw new Error("The KTX2 texture decoder is not a WebAssembly file");
       this.transcoderBinary = binary as ArrayBuffer;
       this.workerPool.setWorkerCreator(() => {
         const worker = new Worker(new URL("./basis.worker.ts", import.meta.url), { type: "module" });

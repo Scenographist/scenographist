@@ -43,6 +43,7 @@ test("layout is ignored, and quoted text is not", () => {
   assert.equal(plainSql(same), plainSql("CREATE TABLE t(\n  a TEXT DEFAULT 'p, q', -- it's a note\n  CHECK ( a IN ( 'x' , 'y' ) ) /* \"done\" */\n)"));
   for (const [from, to] of [["'p, q'", "'p,q'"], ["'p, q'", "'p,  q'"], ["'x'", "'x '"], ["'y'", "'y -- z'"]])
     assert.notEqual(plainSql(same), plainSql(same.replace(from, to)), to);
+  assert.notEqual(plainSql("SELECT [a  b], [a--b]"), plainSql("SELECT [a b], [a--b]"));
 });
 
 test("each way of not fitting has its own finding", () => {
@@ -161,7 +162,7 @@ test("local D1 fits the recorded history, and a migration leaves an export and a
 test("a failed export, a failed dry run or a database that moved stops before anything is applied", { timeout: 600_000 }, async () => {
   const db = await database(1), wrangler = db.options.wrangler;
   const attempt = (change: Wrangler) => migrate({ ...db.options, wrangler: change });
-  await assert.rejects(attempt(async args => args[1] === "export" ? { code: 0, stdout: "" } : wrangler(args)), refusal("BACKUP_EXPORT"));
+  await assert.rejects(attempt(async args => args[1] === "export" ? { code: 0, stdout: "" } : wrangler(args)), e => refusal("BACKUP_EXPORT")(e) && (e as MigrateError).kept.length === 1);
   // An export that cannot be restored is no way back.
   await assert.rejects(attempt(async args => {
     if (args[1] !== "export") return wrangler(args);
@@ -196,7 +197,7 @@ test("the export goes only to a private folder outside the repository", () => {
 
 // ---- The previous Worker keeps working ----
 const SAMPLE = `CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT NOT NULL, note TEXT, size INTEGER DEFAULT 1, CHECK (size > 0));
-CREATE TABLE visits (id TEXT PRIMARY KEY, place_id TEXT, day TEXT);
+CREATE TABLE visits (id TEXT PRIMARY KEY, place_id TEXT, day TEXT, owner TEXT REFERENCES places(id) ON DELETE CASCADE);
 CREATE UNIQUE INDEX visits_day ON visits (place_id, day);
 CREATE UNIQUE INDEX visits_lower ON visits (lower(day));
 CREATE VIEW names AS SELECT id, name FROM places;
@@ -212,6 +213,8 @@ test("adding is compatible with the previous Worker", () => {
   assert.deepEqual(breaks(`ALTER TABLE places ADD COLUMN floor INTEGER NOT NULL DEFAULT 0 CHECK (floor >= 0);
     CREATE TABLE doors (id TEXT PRIMARY KEY, place_id TEXT NOT NULL REFERENCES places(id) ON DELETE CASCADE);
     CREATE INDEX places_name ON places (name);
+    ALTER TABLE places ADD COLUMN code TEXT;
+    CREATE UNIQUE INDEX places_code ON places (name, code);
     CREATE UNIQUE INDEX doors_place ON doors (place_id);`), []);
 });
 
@@ -234,6 +237,9 @@ test("each change that breaks the previous Worker is named", () => {
     ["DROP VIEW names; CREATE VIEW names AS SELECT id FROM places", /^view names changes$/],
     ["DROP TRIGGER keep_visits", /^visits loses its trigger keep_visits$/],
     ["CREATE TABLE doors (id TEXT PRIMARY KEY, place_id TEXT REFERENCES places(id))", /^doors\.place_id can stop the previous Worker deleting from places$/],
+    ["CREATE TABLE doors (id TEXT PRIMARY KEY, place_id TEXT NOT NULL REFERENCES Places(id) ON DELETE SET NULL)", /^doors\.place_id can stop the previous Worker deleting from places$/],
+    ["ALTER TABLE visits ADD COLUMN code TEXT NOT NULL DEFAULT 'x'; CREATE UNIQUE INDEX visits_code ON visits (code)", /^visits refuses repeated values of code$/],
+    ["CREATE TABLE next (id TEXT PRIMARY KEY, place_id TEXT, day TEXT, owner TEXT); DROP TABLE visits; ALTER TABLE next RENAME TO visits", /^visits\.owner loses its reference$/],
     ["ALTER TABLE visits ADD COLUMN door TEXT REFERENCES places(id) ON DELETE RESTRICT", /^visits\.door can stop the previous Worker deleting from places$/],
     [rebuilt("id TEXT PRIMARY KEY, name TEXT NOT NULL, note TEXT GENERATED ALWAYS AS (name), size INTEGER DEFAULT 1, CHECK (size > 0)"), /^places\.note becomes computed/],
   ];
