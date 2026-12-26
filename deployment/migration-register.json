@@ -29,19 +29,27 @@
     },
     {
       "number": 47,
-      "name": "0047_credit_reservation_time.sql",
+      "name": "0047_project_media_versions.sql",
+      "pr": 791,
+      "summary": "Adds project_media_versions: one row per scanned upload version.",
+      "workerFirst": "Uploads fail once scanning is on, and the hourly quarantine sweep fails.",
+      "workerRollback": "Safe. The older Worker does not read the table."
+    },
+    {
+      "number": 48,
+      "name": "0048_credit_reservation_time.sql",
       "pr": 943,
       "summary": "Adds created_at and incurred_microcredits to workspace_credit_reservations.",
       "workerFirst": "Every credit reservation fails, so no paid request starts.",
       "workerRollback": "Safe for the schema. The older Worker does not record when a credit was reserved; the ceiling counts those reservations always."
     },
     {
-      "number": 48,
-      "name": "0048_project_media_versions.sql",
-      "pr": 791,
-      "summary": "Adds project_media_versions: one row per scanned upload version.",
-      "workerFirst": "Uploads fail once scanning is on, and the hourly quarantine sweep fails.",
-      "workerRollback": "Safe. The older Worker does not read the table."
+      "number": 63,
+      "name": "0063_project_files.sql",
+      "pr": 1481,
+      "summary": "Adds project_files, the paged list of each project's files, and projects.files_indexed_at.",
+      "workerFirst": "Listing, saving and deleting project files fails.",
+      "workerRollback": "Safe. The older Worker lists the stored files themselves; the hourly recheck repairs the table later."
     }
   ]
 }

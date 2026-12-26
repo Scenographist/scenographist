@@ -142,6 +142,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/jobs/tree": "session",
 
   "GET /api/assets/*": "owner",
+  "DELETE /api/assets/*": "owner",
   "GET /api/projects/:id": "owner",
   "PATCH /api/projects/:id": "owner",
   "DELETE /api/projects/:id": "owner",
@@ -155,6 +156,9 @@ const ACCESS: Record<string, Access> = {
   "POST /api/projects/:id/files": "owner",
   "GET /api/projects/:id/files/:fileId": "owner",
   "DELETE /api/projects/:id/files/:fileId": "owner",
+  "GET /api/projects/:id/files/:fileId/uses": "owner",
+  "PUT /api/projects/:id/files/:fileId/thumbnail": "owner",
+  "GET /api/projects/:id/resources": "owner",
   "GET /api/projects/:id/estimates": "owner",
   "POST /api/projects/:id/estimates": "owner",
   "GET /api/projects/:id/estimates/:estimateId": "owner",
@@ -496,6 +500,7 @@ function ownerPath(route: string, f: Ids): string {
   const { path } = split(route);
   const special: Record<string, string> = {
     "GET /api/assets/*": `/api/assets/${f.asset}`,
+    "DELETE /api/assets/*": `/api/assets/${f.asset}`,
     "GET /api/exports/:id/files/*": `/api/exports/${f.pkg}/files/engine/manifest.json`,
     "GET /api/takes/:id/publication/files/*": f.publicationFile,
     "POST /api/breakdowns/:id/retry": `/api/breakdowns/${f.failedBreakdown}/retry`,
@@ -595,7 +600,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
 function ownerRequest(route: string, f: Ids, revision?: number): [string, RequestInit] {
   const { method } = split(route);
   const path = ownerPath(route, f);
-  if (route === "POST /api/projects/:id/files")
+  if (route === "POST /api/projects/:id/files" || route === "PUT /api/projects/:id/files/:fileId/thumbnail")
     return [path, { method, headers: { "Content-Type": "image/png" }, body: PNG }];
   if (path.endsWith("/live")) return [path, { headers: { Upgrade: "websocket", Origin: TEST_ORIGIN } }];
   if (method === "GET" || method === "HEAD" || method === "DELETE") return [path, { method, headers: { Origin: TEST_ORIGIN } }];
@@ -706,7 +711,7 @@ describe("another signed-in user", () => {
     const wrong: string[] = [];
     for (const route of routesOf("owner")) {
       const res = await send(...ownerRequest(route, a), bob);
-      const expected = route === "GET /api/assets/*" ? 403 : 404;
+      const expected = route.endsWith(" /api/assets/*") ? 403 : 404;
       const status = res.status;
       refusals.set(route, await answer(res.clone()));
       const shown = await leaks(res);

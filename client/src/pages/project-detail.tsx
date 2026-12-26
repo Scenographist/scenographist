@@ -107,6 +107,8 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import { categoryInfo, chatTypeInfo, styleOptions, materialOptions, lightingOptions, cameraOptions, colorPaletteOptions, densityOptions } from "@shared/schema";
 import { Download, Eye, Link as LinkIcon, Copy, Upload } from "lucide-react";
+import { ProjectFilesPanel, projectFilesKey } from "@/components/project/project-files-panel";
+import { PROJECT_FILE_PICKER_ACCEPT, uploadProjectFile } from "@/lib/project-file-upload";
 import type { Project, ProjectChat, ChatMessage as ChatMessageType, ProjectVersion, ProjectCategory, FileAttachment, ChatType, AIOutput, InsertChatMessage } from "@shared/schema";
 
 declare global {
@@ -142,6 +144,8 @@ const chatTypeIcons: Record<ChatType, React.ComponentType<{ className?: string }
 import { useAppContext } from "@/App";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { OutputChoice, OutputConfirm, OutputStatus, outputLabel, isComposerOutput, useOutputGate, type ComposerOutput } from "@/components/project/composer-output";
+
+const MAX_ATTACHMENTS = 10;
 
 export default function ProjectDetail() {
   const [, params] = useRoute("/projects/:id");
@@ -215,9 +219,8 @@ export default function ProjectDetail() {
   // Project subcategory
   const [projectSubcategory, setProjectSubcategory] = useState<string>("");
   
-  // Uploaded files for Resources
-  const [uploadedFiles, setUploadedFiles] = useState<FileAttachment[]>([]);
-  
+  const [attaching, setAttaching] = useState(0);
+
   // Voice recording
   const [isRecording, setIsRecording] = useState(false);
   const recognitionRef = useRef<any>(null);
@@ -318,14 +321,6 @@ export default function ProjectDetail() {
     },
   });
 
-  // Load uploaded files from localStorage on mount
-  useEffect(() => {
-    if (projectId) {
-      const stored = localStorage.getItem(`project_${projectId}_uploaded_files`) || "[]";
-      setUploadedFiles(JSON.parse(stored));
-    }
-  }, [projectId]);
-
   // Initialize edit form when project loads
   useEffect(() => {
     if (project) {
@@ -344,7 +339,8 @@ export default function ProjectDetail() {
 
   useEffect(() => {
     if (pendingMessage && selectedChatId && !createChatMutation.isPending) {
-      sendMessageMutation.mutate({ content: pendingMessage });
+      // The first message of a new conversation carries its attachments too.
+      sendMessageMutation.mutate({ content: pendingMessage, attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined });
       setPendingMessage(null);
     }
   }, [pendingMessage, selectedChatId, createChatMutation.isPending]);
@@ -437,55 +433,29 @@ export default function ProjectDetail() {
     }
   };
 
-  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files;
-    if (!files) return;
-    
-    const maxSize = 50 * 1024 * 1024;
-    const maxFiles = 10;
-    
-    for (let i = 0; i < Math.min(files.length, maxFiles - pendingAttachments.length); i++) {
-      const file = files[i];
-      
-      if (file.size > maxSize) {
-        toast({
-          title: "File too large",
-          description: `${file.name} exceeds the 50MB limit.`,
-          variant: "destructive",
-        });
-        continue;
+  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const chosen = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (!projectId || !chosen.length) return;
+    const room = MAX_ATTACHMENTS - pendingAttachments.length;
+    if (chosen.length > room) toast({ title: `Up to ${MAX_ATTACHMENTS} attachments in one message`, variant: "destructive" });
+    // Uploaded as project files first: a message carries their addresses, never their bytes.
+    for (const file of chosen.slice(0, room)) {
+      setAttaching((n) => n + 1);
+      try {
+        const { file: saved } = await uploadProjectFile(projectId, file, { origin: "chat-attachment" });
+        setPendingAttachments((prev) => prev.some((a) => a.id === saved.id) ? prev : [...prev, {
+          id: saved.id, name: saved.name, size: saved.size, url: saved.url,
+          type: saved.contentType.startsWith("image/") ? "image" : saved.contentType === "application/pdf" ? "pdf"
+            : saved.contentType.startsWith("model/") || /\.(dxf|dwg|obj|step|stp)$/i.test(saved.name) ? "cad" : "other",
+        }]);
+      } catch (error) {
+        toast({ title: `${file.name} was not attached`, description: error instanceof Error ? error.message : "Try again.", variant: "destructive" });
+      } finally {
+        setAttaching((n) => n - 1);
       }
-      
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const base64 = e.target?.result as string;
-        const fileType = file.type.startsWith("image/") ? "image" as const : 
-                        file.name.endsWith(".dxf") || file.name.endsWith(".dwg") || file.name.endsWith(".stl") ? "cad" as const : 
-                        file.type === "application/pdf" ? "pdf" as const : "other" as const;
-        
-        const newAttachment: FileAttachment = {
-          id: `file-${Date.now()}-${i}`,
-          name: file.name,
-          type: fileType,
-          size: file.size,
-          url: base64,
-        };
-        
-        setPendingAttachments(prev => [...prev, newAttachment]);
-        
-        // Also add to uploaded files for Resources section
-        setUploadedFiles(prev => {
-          const updated = [...prev, newAttachment];
-          localStorage.setItem(`project_${projectId}_uploaded_files`, JSON.stringify(updated));
-          return updated;
-        });
-      };
-      reader.readAsDataURL(file);
     }
-    
-    if (event.target) {
-      event.target.value = "";
-    }
+    void queryClient.invalidateQueries({ queryKey: projectFilesKey(projectId) });
   };
   
   const openLightbox = (item: { url: string; name: string; type: string }) => {
@@ -626,7 +596,7 @@ export default function ProjectDetail() {
   };
 
   const sending = sendMessageMutation.isPending || createChatMutation.isPending || pendingMessage !== null;
-  const canSend = gate.ok && !!message.trim() && !sending;
+  const canSend = gate.ok && !!message.trim() && !sending && attaching === 0;
   // The button and Enter share this guard; nothing is sent before the confirmation.
   const handleSubmit = () => {
     if (canSend) setConfirmPrice(gate.credits);
@@ -937,80 +907,7 @@ export default function ProjectDetail() {
                 
                 <Separator />
                 
-                <div className="space-y-2">
-                  <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Human Outputs</h4>
-                  {(() => {
-                    const stored = localStorage.getItem(`project_${projectId}_human_outputs`) || sessionStorage.getItem(`project_${projectId}_human_outputs`) || "[]";
-                    const humanOutputs = JSON.parse(stored) as Array<{ id: string; name: string; type: string; url: string }>;
-                    if (humanOutputs.length === 0) {
-                      return <p className="text-sm text-muted-foreground">No sketches yet</p>;
-                    }
-                    return (
-                      <div className="space-y-1">
-                        {humanOutputs.map((output) => (
-                          <div 
-                            key={output.id}
-                            className="group flex items-center gap-2 px-2 py-1.5 rounded-md hover-elevate cursor-pointer min-w-0"
-                            data-testid={`human-output-${output.id}`}
-                            onClick={() => output.url && openLightbox({ url: output.url, name: output.name, type: output.type })}
-                          >
-                            <PenTool className="h-4 w-4 text-muted-foreground shrink-0" />
-                            <span className="flex-1 text-sm truncate min-w-0">{output.name}</span>
-                            {output.url && (
-                              <Button 
-                                size="icon" 
-                                variant="ghost"
-                                className="h-6 w-6 shrink-0"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleDownload(output.url, output.name);
-                                }}
-                              >
-                                <Download className="h-3 w-3" />
-                              </Button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    );
-                  })()}
-                </div>
-                
-                <Separator />
-                
-                <div className="space-y-2">
-                  <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Uploaded Files</h4>
-                  {uploadedFiles.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">No files uploaded</p>
-                  ) : (
-                    <div className="space-y-1">
-                      {uploadedFiles.map((file) => (
-                        <div 
-                          key={file.id}
-                          className="group flex items-center gap-2 px-2 py-1.5 rounded-md hover-elevate cursor-pointer min-w-0"
-                          data-testid={`uploaded-file-${file.id}`}
-                          onClick={() => file.url && openLightbox({ url: file.url, name: file.name, type: file.type })}
-                        >
-                          <Upload className="h-4 w-4 text-muted-foreground shrink-0" />
-                          <span className="flex-1 text-sm truncate min-w-0">{file.name}</span>
-                          {file.url && (
-                            <Button 
-                              size="icon" 
-                              variant="ghost"
-                              className="h-6 w-6 shrink-0"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleDownload(file.url, file.name);
-                              }}
-                            >
-                              <Download className="h-3 w-3" />
-                            </Button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                <ProjectFilesPanel projectId={project.id} onOpen={openLightbox} />
                 
                 <Separator />
                 
@@ -1117,11 +1014,12 @@ export default function ProjectDetail() {
               ref={fileInputRef}
               className="hidden"
               multiple
-              accept="image/*,.pdf,.dxf,.dwg,.stl,.obj,.step"
+              accept={PROJECT_FILE_PICKER_ACCEPT}
               onChange={handleFileUpload}
               data-testid="input-file-upload"
             />
             <div className="max-w-3xl mx-auto">
+              {attaching > 0 && <p role="status" className="mb-2 px-4 text-xs text-muted-foreground">Uploading {attaching === 1 ? "a file" : `${attaching} files`}…</p>}
               {pendingAttachments.length > 0 && (
                 <div className="mb-2 flex flex-wrap gap-2 px-4">
                   {pendingAttachments.map((attachment) => (

@@ -6,6 +6,7 @@ import { notFound, ApiError } from "../lib/errors";
 import { messageId, now } from "../lib/ids";
 import { parseBody } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
+import { checkedAttachments } from "../services/chat-attachments";
 import { generateChatResponse } from "../services/generation";
 
 const messages = new Hono<AppEnv>();
@@ -73,6 +74,8 @@ messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (
   const { chat, project } = await ownedChat(c.env.DB, c.req.param("chatId"), userId);
   const body = await parseBody(await c.req.json().catch(() => null), messageSchema);
 
+  const attachments = await checkedAttachments(c.env, userId, project.id, body.attachments);
+
   const timestamp = now();
 
   const userMessage = await c.env.DB.prepare(
@@ -86,7 +89,7 @@ messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (
       project.id,
       userId,
       body.content,
-      body.attachments ? JSON.stringify(body.attachments) : null,
+      attachments ? JSON.stringify(attachments) : null,
       timestamp,
     )
     .first<ChatMessageRow>();

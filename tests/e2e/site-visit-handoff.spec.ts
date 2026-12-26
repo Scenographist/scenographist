@@ -115,7 +115,7 @@ async function project(request: APIRequestContext, title: string): Promise<strin
 async function files(request: APIRequestContext, projectId: string) {
   const response = await request.get(`/api/projects/${projectId}/files`);
   expect(response.status()).toBe(200);
-  return await response.json() as { id: string; name: string; url: string; contentType: string }[];
+  return await response.json() as { id: string; name: string; url: string; contentType: string; createdAt: string; origin?: string }[];
 }
 
 async function chooseFilesProject(page: Page, title: string) {
@@ -242,8 +242,9 @@ test('D9 and Generate: markup opens over the photo, saves a PNG to the same proj
   await page.route('**/api/projects/*/chats**', route => route.abort());
   await page.getByTestId('button-generate-image').click();
   await expect(page).toHaveURL(new RegExp(`/projects/${x}$`));
-  const outputs = await page.evaluate(id => localStorage.getItem(`project_${id}_human_outputs`), x);
-  expect(JSON.parse(outputs!)).toEqual([expect.objectContaining({ id: markup.id, url: markup.url })]);
+  // The markup is listed by the server, so another device shows it too (#1084).
+  expect(markup).toMatchObject({ origin: 'markup', sourceFileId: photo.id });
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => /_(human_outputs|uploaded_files)$/.test(key)))).toEqual([]);
   expect((await (await context.request.get('/api/projects')).json() as unknown[]).length).toBe(projectsBefore);
   expect(posts.filter(p => p === 'POST /api/projects')).toEqual([]);
   expect(posts.filter(p => p === `POST /api/projects/${x}/files`)).toHaveLength(1);
@@ -765,9 +766,7 @@ test('D9 save and Generate: source project, failures, retry, double activation a
   await expect(page).toHaveURL(new RegExp(`/projects/${x}$`));
   expect(markupPosts() - beforeGenerate).toBe(1);
   const all = await files(context.request, x);
-  const outputs = JSON.parse((await page.evaluate(id => localStorage.getItem(`project_${id}_human_outputs`), x))!) as { id: string; url: string }[];
-  const latest = outputs[outputs.length - 1];
-  expect(all.map(f => f.id)).toContain(latest.id);
+  const latest = all.filter(f => f.origin === 'markup').sort((m, n) => n.createdAt.localeCompare(m.createdAt))[0];
   const latestPixels = await decodeSaved(page, latest.url, [], [[650, 500], [350, 300]]);
   expect(latestPixels.dark).toEqual([true, true]);
   await expect.poll(() => chats.length).toBeGreaterThan(0);

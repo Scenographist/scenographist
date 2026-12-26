@@ -171,3 +171,31 @@ test('text handed over from Draw or Voice waits in the composer and survives a r
   await expect(message).toHaveValue('');
   expect(sent).toEqual([]);
 });
+
+test('an attachment is saved to the project first, sent as its address, and listed in another browser', async ({ page, browser }) => {
+  const { project, sent } = await open(page);
+  await declareImage(page, () => 2);
+  await page.goto(`/projects/${project.id}`);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  await page.locator('input[type=file]').first().setInputFiles({ name: 'hall-plan.png', mimeType: 'image/png', buffer: png });
+  const list = async () => (await (await page.context().request.get(`/api/projects/${project.id}/files`)).json()) as { id: string; url: string; origin: string; thumbnailUrl?: string }[];
+  await expect.poll(async () => (await list()).length).toBe(1);
+  await expect.poll(async () => (await list())[0].thumbnailUrl).toContain('?variant=thumb');
+  const [file] = await list();
+  expect(file.origin).toBe('chat-attachment');
+  await page.getByRole('textbox', { name: 'Message' }).fill('Describe this plan.');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await page.getByRole('button', { name: 'Use 2 credits' }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(JSON.parse(sent[0]).attachments).toEqual([expect.objectContaining({ id: file.id, url: file.url, name: 'hall-plan.png' })]);
+  expect(sent[0]).not.toContain('data:');
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => /_(human_outputs|uploaded_files)$/.test(key)))).toEqual([]);
+
+  const second = await browser.newContext({ storageState: await page.context().storageState({}) });
+  const other = await second.newPage();
+  await other.goto(`/projects/${project.id}`);
+  await other.getByRole('button', { name: /Composer check/ }).first().click();
+  await other.getByTestId('tab-resources').click();
+  await expect(other.getByTestId(`uploaded-file-${file.id}`)).toBeVisible();
+  await second.close();
+});

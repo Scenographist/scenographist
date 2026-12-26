@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../index";
 import { expireDeleted, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { breakdownRequestFromDraft, type BriefDraft } from "../../shared/brief-draft";
+import { validateBreakdownReferences } from "../services/breakdown-references";
 import cases from "../../evals/breakdown/cases.json";
 
 const png = Uint8Array.from(
@@ -173,7 +174,7 @@ describe("two references reopened after a browser restart", () => {
   it("reports a reference deleted after saving as missing instead of dropping it", async () => {
     const fileId = await uploadFile(pngNamed("doomed"));
     await put(body(0, "mut-file", { references: [{ kind: "file", fileId }] }));
-    expect((await requestAs(owner, `/api/projects/${projectId}/files/${fileId}`, { method: "DELETE" })).status).toBe(204);
+    expect((await requestAs(owner, `/api/projects/${projectId}/files/${fileId}?confirm=used`, { method: "DELETE" })).status).toBe(204);
     const draft = (await get()).draft!;
     expect(draft.references).toEqual([{ ref: { kind: "file", fileId }, status: "missing", key: null }]);
     expect(breakdownRequestFromDraft(draft).referenceKeys).toEqual([]);
@@ -253,7 +254,7 @@ describe("saving a draft that holds a missing reference", () => {
     const fileId = await uploadFile(pngNamed("doomed-later"));
     const first = await put(body(0, "mut-two-refs-held", { references: [{ kind: "asset", key: keep }, { kind: "file", fileId }] }));
     expect(first.status, JSON.stringify(first.body)).toBe(201);
-    await requestAs(owner, `/api/projects/${projectId}/files/${fileId}`, { method: "DELETE" });
+    await requestAs(owner, `/api/projects/${projectId}/files/${fileId}?confirm=used`, { method: "DELETE" });
     const draft = (await get()).draft!;
     const edited = await put(body(draft.version, "mut-edit-brief", { brief: `${BRIEF} Edited.`, references: draft.references.map((r) => r.ref) }));
     expect(edited.status).toBe(200);
@@ -270,7 +271,7 @@ describe("recovering a draft whose reference became unavailable (#134)", () => {
     const fileId = await uploadFile(doomed);
     const refs = [{ kind: "asset", key: keep }, { kind: "file", fileId }];
     expect((await put(body(0, "mut-recover-1", { references: refs, fields: FIELDS, fixedDimensions: DIMS }))).status).toBe(201);
-    expect((await requestAs(owner, `/api/projects/${projectId}/files/${fileId}`, { method: "DELETE" })).status).toBe(204);
+    expect((await requestAs(owner, `/api/projects/${projectId}/files/${fileId}?confirm=used`, { method: "DELETE" })).status).toBe(204);
     return { keep, doomed, fileId, refs };
   }
 
@@ -340,4 +341,18 @@ describe("recovering a draft whose reference became unavailable (#134)", () => {
     projectId = original;
     expect((await get()).draft!.references[1].status).toBe("missing");
   });
+});
+
+it("treats a file whose safety check was withdrawn as missing, and refuses it as a new reference (#363)", async () => {
+  const fileId = await uploadFile(pngNamed("withdrawn"));
+  const ref = { kind: "file", fileId };
+  expect((await put(body(0, "withdrawn-check-1", { references: [ref] }))).status).toBe(201);
+  expect((await get()).draft?.references).toMatchObject([{ status: "ready" }]);
+  await env.DB.prepare(`INSERT INTO project_media_versions (project_id,tenant_id,source_id,revision,digest,byte_length,policy_version,verifier,state,created_at,updated_at)
+    VALUES (?,?,'project-file:synthetic:image/png',?,?,1,'v1','synthetic','revoked',1,1)`).bind(projectId, owner.id, fileId, fileId).run();
+  expect((await get()).draft?.references).toMatchObject([{ status: "missing" }]);
+  // The draft can still be saved with it, as with a deleted file; another project cannot start using it.
+  expect((await put(body(1, "withdrawn-check-2", { references: [ref] }))).status).toBe(200);
+  const key = `users/${owner.id}/projects/${projectId}/files/${fileId}`;
+  await expect(validateBreakdownReferences(env, owner.id, [key])).rejects.toMatchObject({ status: 400 });
 });

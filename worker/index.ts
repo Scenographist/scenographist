@@ -35,6 +35,9 @@ import fleetRoutes from "./routes/fleet";
 import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
+import { sweepQuarantine } from "./services/quarantine-sweep";
+import { sweepUnusedAssets } from "./services/unused-assets";
+import { sweepProjectFileIndex } from "./services/project-file-index";
 import { sweepRevocations } from "./services/withdrawals";
 import projectRoutes from "./routes/projects";
 import projectEstimateRoutes from "./routes/project-estimates";
@@ -256,6 +259,11 @@ export default {
     ctx.waitUntil(pruneTelemetry(env,controller.scheduledTime).catch(()=>{console.warn("Telemetry retention failed");}));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
     ctx.waitUntil(recoverExports(env).catch(()=>{console.warn("Export recovery sweep failed");}));
+    // Private copies of uploads that nothing needs any more (#363).
+    ctx.waitUntil(sweepQuarantine(env,controller.scheduledTime).catch(()=>{console.warn("Quarantine sweep failed");}));
+    // Reference images nothing uses, once a retention is set (#1103), and the file index (#1101).
+    ctx.waitUntil(sweepUnusedAssets(env,controller.scheduledTime).catch(()=>{console.warn("Unused image sweep failed");}));
+    ctx.waitUntil(sweepProjectFileIndex(env,controller.scheduledTime).catch(()=>{console.warn("File index sweep failed");}));
     ctx.waitUntil(sweepRevocations(env,controller.scheduledTime).catch(()=>{console.warn("Withdrawal sweep failed");}));
   },
   /** Queue consumer: 3D generation, and one file per message for exports (#20). */
