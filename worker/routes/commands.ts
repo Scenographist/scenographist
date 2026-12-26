@@ -60,7 +60,7 @@ export function createCommandRoutes(model: CommandModel = defaultCommandModel) {
   commands.post("/api/scenes/:id/commands/propose", async (c) => {
     const input = await parseBody(await c.req.json().catch(() => null), proposeSchema);
     await ownedScene(c.env.DB, c.req.param("id"), c.get("userId"));
-    return c.json(await proposeCommand(c.env, c.get("userId"), c.req.param("id"), input, model));
+    return c.json(await proposeCommand(c.env, c.get("userId"), c.req.param("id"), input, model, c.req.raw.signal));
   });
 
   commands.post("/api/scenes/:id/commands/apply", async (c) => {

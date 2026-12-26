@@ -292,7 +292,15 @@ export interface CommandModelRequest {
   };
   tools: { name: string; description: string; input_schema: Record<string, unknown> }[];
 }
-export type CommandModel = (env: Env, request: CommandModelRequest) => Promise<unknown>;
+/** Who asks, about which revision. `signal` aborts when the person has gone. */
+export interface CommandRun {
+  userId: string;
+  sceneId: string;
+  projectId: string;
+  baseRevision: number;
+  signal?: AbortSignal;
+}
+export type CommandModel = (env: Env, request: CommandModelRequest, run?: CommandRun) => Promise<unknown>;
 
 export const modelOutputSchema = z.object({
   calls: z.array(z.unknown()).max(50),
@@ -333,7 +341,7 @@ export const COMMAND_JSON_SCHEMA = {
   required: ["calls"],
   additionalProperties: false,
 };
-const COMMAND_SYSTEM = `You edit a 3D scene for a set designer by calling tools.
+export const COMMAND_SYSTEM = `You edit a 3D scene for a set designer by calling tools.
 Reply with JSON only: {"calls":[{"tool":name,"input":{...}}],"ambiguity":null}.
 Use only the listed tools and object ids from the scene listing. Lengths are metres,
 rotations degrees. position is the box centre; "height" of an object usually means
@@ -394,6 +402,7 @@ export async function proposeCommand(
   sceneId: string,
   input: { instruction: string; mentions?: string[] },
   model: CommandModel = defaultCommandModel,
+  signal?: AbortSignal,
 ) {
   const scene = await readScene(env, userId, sceneId);
   const mentions = (input.mentions ?? []).filter((id) => scene.objects.some((o) => o.id === id));
@@ -409,7 +418,7 @@ export async function proposeCommand(
         objects: sceneListing(scene.objects),
       },
       tools: modelTools(),
-    });
+    }, { userId, sceneId, projectId: scene.projectId, baseRevision: scene.revision, signal });
   } catch (error) {
     if (error instanceof ApiError) throw error;
     throw serviceUnavailable("The command model is unavailable; try again");
