@@ -185,6 +185,8 @@ const FREE = new Set([
   "POST /api/admin/grants/:userId/revoke",
   "POST /api/admin/credits/settle",
   "POST /api/admin/credits/adjust",
+  "POST /api/admin/users/:userId/plan-overrides",
+  "POST /api/admin/users/:userId/plan-overrides/:overrideId/remove",
   "POST /api/admin/users/:userId/end-access",
   "POST /api/logout",
   // Paying. A plan never stops an account from buying, changing or cancelling one.

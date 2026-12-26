@@ -5,7 +5,7 @@
  */
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ageReservations, fundWallet, json, makeSuperAdmin, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { ageReservations, fundWallet, json, makeSuperAdmin, registerUser, request, requestAs, resetDatabase, type TestUser, setPlanValue } from "./helpers";
 import type { JobTree } from "../../shared/schema";
 import { imageJobId } from "../services/generation-authorization";
 import { priceTable, spendCeiling } from "../services/pricing";
@@ -375,4 +375,21 @@ it("shows credits left reserved by an unknown outcome to their owner and, as a c
   expect(JSON.stringify(report)).not.toContain(user.id);
   // Looking changes nothing.
   expect(await balance()).toEqual({ available: 97 * MICRO, reserved: PRICE * MICRO, spent: 0 });
+});
+
+it("counts an image once however often it is sent, and refuses the one over the daily limit with nothing charged (#1274)", async () => {
+  offer(); await fund(100);
+  const undecide = setPlanValue("concept", "jobs.day", 2);
+  try {
+    const first = confirm();
+    expect((await routes.generate({ confirm: first })).status).toBe(200);
+    expect((await routes.generate({ confirm: first })).status).toBe(409);
+    // Two at once for the last one.
+    const both = await Promise.all([routes.generate({ confirm: confirm() }), routes.generate({ confirm: confirm() })]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 429]);
+    const { details } = (await both.find((r) => r.status === 429)!.json()) as { details: object };
+    expect(details).toMatchObject({ reason: "plan_limit", entitlement: "jobs.day", limit: 2, used: 2, resetsAt: expect.stringMatching(/T00:00:00.000Z$/) });
+    expect(await balance()).toEqual({ available: (100 - 2 * PRICE) * MICRO, reserved: 0, spent: 2 * PRICE * MICRO });
+    expect((await env.DB.prepare("SELECT used FROM usage_counters WHERE user_id = ? ORDER BY entitlement").bind(user.id).all()).results).toEqual([{ used: 2 }, { used: 2 }]);
+  } finally { undecide(); }
 });

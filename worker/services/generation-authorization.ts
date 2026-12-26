@@ -12,7 +12,7 @@
  * The reservation is also the replay record: the same operation id never
  * runs twice, and reusing it for a different request is refused.
  */
-import { accountCeiling, requireEntitlement } from "./entitlements";
+import { accountCeiling, requireEntitlement, takeGeneration } from "./entitlements";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { confirmationSchema, type Confirmation } from "../../shared/confirmation";
 import type { Context } from "hono";
@@ -91,7 +91,8 @@ export async function runConfirmedImage<T>(
   if (!credits) throw capabilityRefused("This has no approved price. Nothing was sent or charged.", capability, "price_missing");
   const ceiling = approvedCeiling();
   if (!ceiling) throw capabilityRefused("This has no approved spend limit. Nothing was sent or charged.", capability, "ceiling_missing");
-  await requireEntitlement(env, userId, "generation.kinds", "image");
+  const account = await requireEntitlement(env, userId, "generation.kinds", "image");
+  for (const key of ["jobs.day", "jobs.period"] as const) await requireEntitlement(env, userId, key, 1);
   const price = { capability, credits };
   if (!confirm) throw new ApiError(409, "Confirm the price first. Nothing was sent or charged.", { ...price, reason: "confirmation_required" });
   if (confirm.credits !== credits)
@@ -135,6 +136,9 @@ export async function runConfirmedImage<T>(
   };
   const record = (files: string[]) => recordImage(env, userId, operation, image, credits, startedAt,
     { asked: !!c.get("imageCall"), known: c.get("imageCall") !== "unknown", outputs: files });
+  // Counted only for a request that will run, so sending the same press again costs nothing.
+  const used = await takeGeneration(env, account);
+  if (used) { await settle(0); throw used; }
   let result: T;
   try {
     result = await work();

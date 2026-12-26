@@ -21,6 +21,7 @@ import {
   usableWebhookSecret,
   tierFromLookupKey,
   type StripeEvent,
+  type StripeSubscription,
 } from "../services/stripe";
 
 import { rateLimit } from "../middleware/rateLimit";
@@ -248,7 +249,10 @@ billing.post("/api/stripe/portal", async (c) => {
   }
 
   const origin = new URL(c.req.url).origin;
-  const session = await createPortalSession(secret, user.stripeCustomerId, `${origin}/projects`);
+  const configuration = c.env.STRIPE_PORTAL_CONFIGURATION?.trim();
+  if (configuration && !/^bpc_[A-Za-z0-9]+$/.test(configuration))
+    throw capabilityRefused("The billing portal is not configured", "billing.portal", "setting_missing");
+  const session = await createPortalSession(secret, user.stripeCustomerId, `${origin}/projects`, configuration);
   return c.json({ url: session.url });
 });
 
@@ -343,11 +347,20 @@ interface EventPlan {
 }
 
 /** What one subscription event says the plan is. */
-interface SubscriptionState {
+interface SubscriptionState extends PlanState {
   subscriptionId: string | null;
+}
+
+interface PlanState {
   tier: Tier;
   status: string | null;
   at: number | null;
+  /** The plan the price is for, also while it is not being paid. */
+  plan: Tier | null;
+  periodStart: number | null;
+  periodEnd: number | null;
+  /** When the subscription will end, 0 when it is not ending, null when the event does not say. */
+  endsAt: number | null;
 }
 
 interface AccountRow {
@@ -356,6 +369,11 @@ interface AccountRow {
   subscription_tier: string;
   subscription_status: string | null;
   subscription_event_at: number | null;
+  plan_period_start: number | null;
+  plan_period_end: number | null;
+  plan_ends_at: number | null;
+  past_due_since: number | null;
+  past_due_tier: string | null;
 }
 
 interface PendingRow {
@@ -364,14 +382,34 @@ interface PendingRow {
   created: number | null;
   tier: Tier;
   status: string | null;
+  plan: Tier | null;
+  period_start: number | null;
+  period_end: number | null;
+  ends_at: number | null;
 }
 
 const ALWAYS: Fragment = { sql: "1", args: [] };
-const ACCOUNT_COLUMNS = "id, stripe_customer_id, subscription_tier, subscription_status, subscription_event_at";
+const ACCOUNT_COLUMNS = "id, stripe_customer_id, subscription_tier, subscription_status, subscription_event_at, plan_period_start, plan_period_end, plan_ends_at, past_due_since, past_due_tier";
 
 /** Only a subscription that is actually paying grants a tier. */
 function tierFor(status: string | null | undefined, lookupKey: string | null | undefined): Tier {
   return status === "active" || status === "trialing" ? tierFromLookupKey(lookupKey) : "concept";
+}
+
+const DATES = ["periodStart", "periodEnd", "endsAt"] as const;
+const seconds = (value: unknown) => (Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : null);
+
+/** The billing period and the end date, wherever this Stripe version puts them. */
+function subscriptionDates(subscription: Partial<StripeSubscription>, ended: boolean) {
+  const item = subscription.items?.data?.[0];
+  const periodEnd = seconds(subscription.current_period_end) ?? seconds(item?.current_period_end);
+  const ends = seconds(subscription.cancel_at) ?? (subscription.cancel_at_period_end ? periodEnd : null);
+  return {
+    plan: item?.price?.lookup_key ? tierFromLookupKey(item.price.lookup_key) : null,
+    periodStart: seconds(subscription.current_period_start) ?? seconds(item?.current_period_start),
+    periodEnd,
+    endsAt: ended ? 0 : ends ?? (subscription.cancel_at_period_end === undefined && subscription.cancel_at === undefined ? null : 0),
+  };
 }
 
 async function planEvent(db: D1Database, event: StripeEvent, readPlan: AuthoritativeReader): Promise<EventPlan> {
@@ -394,8 +432,7 @@ async function planEvent(db: D1Database, event: StripeEvent, readPlan: Authorita
         customer?: string;
         status?: string;
         metadata?: { userId?: string };
-        items?: { data?: Array<{ price?: { lookup_key?: string | null } }> };
-      };
+      } & Partial<StripeSubscription>;
       const deleted = event.type === "customer.subscription.deleted";
       const status = deleted ? "canceled" : (subscription.status ?? null);
       const state: SubscriptionState = {
@@ -404,6 +441,7 @@ async function planEvent(db: D1Database, event: StripeEvent, readPlan: Authorita
         tier: deleted ? "concept" : tierFor(status, subscription.items?.data?.[0]?.price?.lookup_key),
         status,
         at: Number.isSafeInteger(event.created) ? (event.created as number) : null,
+        ...subscriptionDates(subscription, deleted),
       };
       const customer = subscription.customer;
 
@@ -431,9 +469,9 @@ async function planEvent(db: D1Database, event: StripeEvent, readPlan: Authorita
         effects: [
           {
             sql: `INSERT OR IGNORE INTO stripe_pending_events
-                    (event_id, customer_id, subscription_id, created, tier, status, received_at)
-                  SELECT ?, ?, ?, ?, ?, ?, ? WHERE 1`,
-            args: [event.id, customer, state.subscriptionId, state.at, state.tier, state.status, now()],
+                    (event_id, customer_id, subscription_id, created, tier, status, plan, period_start, period_end, ends_at, received_at)
+                  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE 1`,
+            args: [event.id, customer, state.subscriptionId, state.at, state.tier, state.status, state.plan, state.periodStart, state.periodEnd, state.endsAt, now()],
           },
         ],
       };
@@ -470,27 +508,35 @@ async function planAccount(
     watched !== null
       ? (
           await db
-            .prepare("SELECT seq, subscription_id, created, tier, status FROM stripe_pending_events WHERE customer_id = ? ORDER BY seq")
+            .prepare("SELECT seq, subscription_id, created, tier, status, plan, period_start, period_end, ends_at FROM stripe_pending_events WHERE customer_id = ? ORDER BY seq")
             .bind(watched)
             .all<PendingRow>()
         ).results
       : [];
   const lastPending = pending.length ? pending[pending.length - 1].seq : null;
 
-  const stored = { tier: user.subscription_tier, status: user.subscription_status, at: user.subscription_event_at };
+  const stored: PlanState = {
+    tier: user.subscription_tier as Tier, status: user.subscription_status, at: user.subscription_event_at, plan: null,
+    periodStart: user.plan_period_start, periodEnd: user.plan_period_end, endsAt: user.plan_ends_at,
+  };
   const next = await resolveState(
     stored,
-    [...pending.map((row) => ({ subscriptionId: row.subscription_id, tier: row.tier, status: row.status, at: row.created })), ...incoming],
+    [...pending.map((row) => ({ subscriptionId: row.subscription_id, tier: row.tier, status: row.status, at: row.created, plan: row.plan, periodStart: row.period_start, periodEnd: row.period_end, endsAt: row.ends_at })), ...incoming],
     linked,
     readPlan,
   );
 
   const effects: Fragment[] = [];
   if (next) {
+    // The first failed payment starts the grace period; the next one does not restart it.
+    const late = next.status === "past_due";
+    const lateSince = !late ? null : (user.subscription_status === "past_due" ? user.past_due_since : null) ?? next.at;
     effects.push({
       sql: `UPDATE users SET stripe_customer_id = ?, subscription_tier = ?, subscription_status = ?,
-              subscription_event_at = ?, updated_at = ? WHERE id = ?`,
-      args: [linked, next.tier, next.status, next.at, now(), user.id],
+              subscription_event_at = ?, plan_period_start = ?, plan_period_end = ?, plan_ends_at = ?,
+              past_due_since = ?, past_due_tier = ?, updated_at = ? WHERE id = ?`,
+      args: [linked, next.tier, next.status, next.at, next.periodStart, next.periodEnd, next.endsAt,
+        lateSince, late ? next.plan ?? user.past_due_tier : null, now(), user.id],
     });
   } else if (linked !== user.stripe_customer_id) {
     effects.push({
@@ -510,7 +556,7 @@ async function planAccount(
     // another delivery changed either first, write nothing and plan again.
     precondition: {
       sql: `EXISTS (SELECT 1 FROM users WHERE id = ? AND subscription_event_at IS ? AND stripe_customer_id IS ?
-                      AND subscription_tier = ? AND subscription_status IS ?)
+                      AND subscription_tier = ? AND subscription_status IS ? AND plan_period_end IS ? AND plan_ends_at IS ?)
             AND (SELECT MAX(seq) FROM stripe_pending_events WHERE customer_id IS ?) IS ?`,
       args: [
         user.id,
@@ -518,6 +564,8 @@ async function planAccount(
         user.stripe_customer_id,
         user.subscription_tier,
         user.subscription_status,
+        user.plan_period_end,
+        user.plan_ends_at,
         watched,
         lastPending,
       ],
@@ -527,7 +575,7 @@ async function planAccount(
 }
 
 /** Stripe's own account of a customer's plan. */
-type AuthoritativeReader = (customer: string) => Promise<{ tier: Tier; status: string }>;
+type AuthoritativeReader = (customer: string) => Promise<Omit<PlanState, "at">>;
 
 const CUSTOMER_ID = /^cus_[A-Za-z0-9_]+$/;
 
@@ -539,7 +587,7 @@ const CUSTOMER_ID = /^cus_[A-Za-z0-9_]+$/;
  * for the delivery, so re-planning does not read Stripe again.
  */
 function authoritativeReader(stripeKey: string | undefined): AuthoritativeReader {
-  const reads = new Map<string, Promise<{ tier: Tier; status: string }>>();
+  const reads = new Map<string, Promise<Omit<PlanState, "at">>>();
   return (customer) => {
     let read = reads.get(customer);
     if (!read) {
@@ -558,7 +606,7 @@ function authoritativeReader(stripeKey: string | undefined): AuthoritativeReader
           const paying = subscription.status === "active" || subscription.status === "trialing";
           const tier = tierFor(subscription.status, subscription.items?.data?.[0]?.price?.lookup_key);
           const created = Number.isSafeInteger(subscription.created) ? (subscription.created as number) : 0;
-          return { tier, status: subscription.status, paying, created, id: String(subscription.id) };
+          return { tier, status: subscription.status, paying, created, id: String(subscription.id), dates: subscriptionDates(subscription, subscription.status === "canceled") };
         });
         // A total order, so the answer does not depend on the order of the list.
         ranked.sort(
@@ -568,7 +616,7 @@ function authoritativeReader(stripeKey: string | undefined): AuthoritativeReader
             b.created - a.created ||
             (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
         );
-        return { tier: ranked[0].tier, status: ranked[0].status };
+        return { tier: ranked[0].tier, status: ranked[0].status, ...ranked[0].dates };
       })();
       reads.set(customer, read);
     }
@@ -591,14 +639,17 @@ function authoritativeReader(stripeKey: string | undefined): AuthoritativeReader
  * stored one is applied on arrival. Stripe always sends `created`.
  */
 async function resolveState(
-  stored: { tier: string; status: string | null; at: number | null },
+  stored: PlanState,
   candidates: SubscriptionState[],
   customer: string | null,
   readPlan: AuthoritativeReader,
-): Promise<{ tier: Tier; status: string | null; at: number | null } | null> {
+): Promise<PlanState | null> {
   if (!candidates.length) return null;
-  const same = (a: { tier: string; status: string | null }, b: { tier: string; status: string | null }) =>
-    a.tier === b.tier && a.status === b.status;
+  // A date that one of them does not give is no disagreement.
+  const same = (a: PlanState, b: PlanState) =>
+    a.tier === b.tier && a.status === b.status && DATES.every((key) => a[key] === null || b[key] === null || a[key] === b[key]);
+  /** The first, with any date it lacks taken from the second. */
+  const fill = (a: PlanState, b: PlanState): PlanState => ({ ...a, ...Object.fromEntries(DATES.map((key) => [key, a[key] ?? b[key]])) });
 
   let at: number | null;
   if (candidates.some((candidate) => candidate.at === null)) {
@@ -612,8 +663,9 @@ async function resolveState(
     at = newest;
     const agree = contenders.every((candidate) => same(candidate, contenders[0]));
     const tiesStored = stored.at !== null && newest === stored.at;
-    if (agree && !tiesStored) return contenders[0];
-    if (agree && same(contenders[0], stored)) return null;
+    const merged = contenders.reduce<PlanState>(fill, contenders[0]);
+    if (agree && !tiesStored) return merged;
+    if (agree && same(merged, stored)) return DATES.some((key) => stored[key] === null && merged[key] !== null) ? fill(merged, stored) : null;
   }
 
   // Left unclaimed (non-2xx), so the event is retried rather than guessed at.

@@ -4,7 +4,7 @@
  * regenerateObject build on it. The render queue (#14) and the command rail
  * (#11) call these functions.
  */
-import { accountPlan, noRoom, room } from "./entitlements";
+import { accountPlan, countGeneration, GENERATION_LIMITS, noRoom, room } from "./entitlements";
 import type { Env } from "../env";
 import { RECONCILIATION_REQUIRED, type Quality } from "../../shared/dress";
 import type { GenerationMessage, GenerationRequest } from "../queue";
@@ -95,9 +95,9 @@ async function writeJob(
     kind === "segmentation" && input.sceneId && input.objectId
       ? JSON.stringify([input.userId, input.sceneId, input.objectId])
       : null;
-  const account = await accountPlan(env.DB, input.userId), free = room(account, "jobs.open");
+  const account = await accountPlan(env.DB, input.userId), free = room(account, ...GENERATION_LIMITS);
   try {
-    const added = await env.DB.prepare(
+    const [added] = await env.DB.batch([env.DB.prepare(
       `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, refined_prompt,
        provider, scene_id, object_id, quality, cost_credits, candidate_index, batch_id,
        request_json, created_at, updated_at, dedupe_key, retry_of)
@@ -124,9 +124,8 @@ async function writeJob(
         dedupeKey,
         input.retryOf ?? null,
         ...free.args,
-      )
-      .run();
-    if (!added.meta.changes) throw await noRoom(env, account, "jobs.open") ?? new ApiError(500, "The job was not saved");
+      ), ...countGeneration(env.DB, account, jobId)]);
+    if (!added.meta.changes) throw await noRoom(env, account, ...GENERATION_LIMITS) ?? new ApiError(500, "The job was not saved");
   } catch (error) {
     if (input.retryOf) {
       const next = await env.DB.prepare(

@@ -37,6 +37,7 @@ may start. That rule was already enforced, so it is the one decided entry.
 | `generation.kinds`, `generation.quality` | Images, breakdowns, written edits, and every Studio job | When a queued job starts |
 | `jobs.open` | Any job is queued. A run of several is refused whole | In the insert |
 | `jobs.running` | A queued job starts. Over the limit it waits | In the claim |
+| `jobs.day`, `jobs.period` | Any generation is accepted: Studio jobs and images | In the insert |
 | `spending.credits` | Credits are reserved. It can only lower the ceiling for everyone | |
 | `credits.monthly` | A paid invoice arrives ([credit-lifecycle.md](credit-lifecycle.md)) | |
 | `storage.bytes` | A person uploads a file. The lower of the plan and the setting applies | |
@@ -49,7 +50,7 @@ request, the next call by a connected app, and jobs that were already queued. A 
 job that is no longer allowed ends as failed and its credits are returned once.
 
 Not built, so a value for them is refused: assistance model choice, context size, queue
-priority, generations a day or month, seats, history length and support.
+priority, seats, history length and support.
 
 ## The refusal
 
@@ -59,6 +60,9 @@ The same on every route, in `details`:
 { "reason": "plan_limit", "entitlement": "project.count", "plan": "concept",
   "limit": 3, "used": 3, "upgradeTo": "studio", "resetsAt": null }
 ```
+
+- `resetsAt`: when a count per day or period starts again. Null for other limits, and when
+  Stripe has not yet said when the new period ends.
 
 - `reason`: `not_included` (the plan does not have it, 403) or `plan_limit` (it is used
   up: 403, or 429 for jobs and 413 for storage).
@@ -73,4 +77,44 @@ The same on every route, in `details`:
 the limit and the use that the checks read. Show nothing for `"state": "undecided"`.
 `text` is the same line as on the card. Types: `AccountEntitlements` in `shared/plans.ts`.
 
-**Rollback:** revert the pull request. There is no migration.
+## Days and periods (#1274)
+
+- A day is a UTC day. A period is the billing period Stripe reports, or the calendar month
+  in UTC without a subscription. Each has its own row in `usage_counters`, so nothing has to
+  run to reset a count.
+- When a paid period has ended and the renewal event is late, the next period starts at that
+  same second. The event then finds the count already under way.
+- A generation counts when it is accepted, and stays counted if it fails, is cancelled or is
+  deleted. Sending the same confirmed press again does not count twice. Use is counted for
+  everyone, also while no limit is decided.
+- Changing plan starts a new period. Scene breakdowns and written edits are not counted.
+
+## When a payment fails, and when a plan ends (#1278, #1279)
+
+| What happened | Plan |
+| --- | --- |
+| A payment failed (`past_due`) | Ends at once, or after `planRules.graceDays` from the **first** failure once that is decided (#1244) |
+| Paid within those days | Kept, as if nothing happened |
+| `unpaid`, `incomplete`, `paused` or cancelled | Ends at once |
+| Cancelled for the end of the period | Kept until then. `until` has the date. Resuming clears it |
+
+An account over its new limits keeps everything: work opens, exports and can be deleted.
+Only adding more is refused. Nothing is deleted for being over a limit. For how long that
+stays true is an owner decision (#1363).
+
+`STRIPE_PORTAL_CONFIGURATION` (`bpc_...`, optional, not a secret) pins which plan switches
+and proration the billing portal allows. Without it Stripe's default is used.
+
+## Plans given by an operator (#1280)
+
+A super admin can give one account a plan, or one value, for a number of days. It applies
+above the subscription, which keeps changing underneath, and it ends by itself. It gives no
+credits. Every grant, removal and refusal has an audit row, and nobody can change their own.
+
+**It is refused (503) until the owner sets `planRules.overrideMaxDays`** (#1314). Routes:
+[super-admin.md](super-admin.md#plans-given-by-an-operator).
+
+## Applying and undoing
+
+Apply migration 0050 **before** the Worker: without it every plan check fails. Going back to
+the earlier Worker is safe; it does not count use or apply an operator's plans meanwhile.

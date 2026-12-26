@@ -14,7 +14,7 @@
  * what the operator has switched off are checked where they were.
  */
 import {
-  ENTITLEMENTS, ENTITLEMENT_KEYS, FREE_PLAN, PLAN_IDS, PLAN_MATRIX_VERSION, planInfo, planLine, planMatrix, planOf, planRank, valueProblem,
+  ENTITLEMENTS, ENTITLEMENT_KEYS, FREE_PLAN, PLAN_IDS, PLAN_MATRIX_VERSION, planInfo, planLine, planMatrix, planOf, planRank, planRules, valueProblem,
   type AccountEntitlements, type ChoiceKey, type EntitlementDefinition, type EntitlementKey, type LimitKey, type PlanId, type PlanRefusal, type PlanValues,
 } from "../../shared/plans";
 import { liveProject } from "../db/deleted";
@@ -22,18 +22,62 @@ import type { Env } from "../env";
 import { ApiError, unauthorized } from "../lib/errors";
 import { storedBytes } from "./storage-limit";
 
+interface Period { start: number; end: number | null }
 export interface AccountPlan {
   userId: string;
   plan: PlanId;
   source: AccountEntitlements["source"];
+  /** Unix seconds, or null when the plan does not end by itself. */
+  until: number | null;
+  billing: { start: number; end: number } | null;
   values: PlanValues;
+  /** The day and the period that counts are made in now. Unix seconds. */
+  periods: Record<"day" | "period", Period>;
+}
+
+interface PlanRow {
+  tier: string; status: string | null; start: number | null; end: number | null; ends: number | null;
+  late_since: number | null; late_tier: string | null; overrides: string;
+}
+interface Override { plan: string | null; entitlement: string | null; value: string | null; expires: number }
+
+/**
+ * Days are UTC. A paid period is Stripe's. When it has ended and the renewal has
+ * not arrived, the next one starts at the same second, so a late event changes
+ * nothing. Without a subscription it is the calendar month, in UTC.
+ */
+function periodsAt(at: number, billing: AccountPlan["billing"]): AccountPlan["periods"] {
+  const day = at - (at % 86_400), date = new Date(at * 1000);
+  const month = (n: number) => Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + n, 1) / 1000;
+  return {
+    day: { start: day, end: day + 86_400 },
+    period: !billing ? { start: month(0), end: month(1) } : at < billing.end ? billing : { start: billing.end, end: null },
+  };
 }
 
 export async function accountPlan(db: D1Database, userId: string): Promise<AccountPlan> {
-  const row = await db.prepare("SELECT subscription_tier AS tier FROM users WHERE id = ?").bind(userId).first<{ tier: string }>();
+  const at = Math.floor(Date.now() / 1000);
+  const row = await db.prepare(
+    `SELECT subscription_tier AS tier, subscription_status AS status, plan_period_start AS start, plan_period_end AS end, plan_ends_at AS ends,
+       past_due_since AS late_since, past_due_tier AS late_tier,
+       (SELECT json_group_array(json_object('plan', plan, 'entitlement', entitlement, 'value', value, 'expires', expires_at))
+          FROM (SELECT * FROM plan_overrides WHERE user_id = users.id AND removed_at IS NULL AND expires_at > ? ORDER BY created_at, id)) AS overrides
+     FROM users WHERE id = ?`,
+  ).bind(at, userId).first<PlanRow>();
   if (!row) throw unauthorized();
-  const plan = planOf(row.tier);
-  return { userId, plan, source: plan === FREE_PLAN ? "free" : "subscription", values: planMatrix[plan] };
+
+  let plan = planOf(row.tier), source: AccountPlan["source"] = plan === FREE_PLAN ? "free" : "subscription";
+  let until = plan !== FREE_PLAN && row.ends ? row.ends : null;
+  const graceEnds = row.status === "past_due" && row.late_since !== null && planRules.graceDays !== null ? row.late_since + planRules.graceDays * 86_400 : 0;
+  if (at < graceEnds && planRank(planOf(row.late_tier)) > planRank(plan)) { plan = planOf(row.late_tier); source = "grace"; until = graceEnds; }
+  const billing = plan !== FREE_PLAN && row.start !== null && row.end !== null && row.end > row.start ? { start: row.start, end: row.end } : null;
+
+  const overrides = JSON.parse(row.overrides) as Override[];
+  const given = overrides.filter((o) => o.plan !== null).at(-1);
+  if (given) { plan = planOf(given.plan); source = "override"; until = given.expires; }
+  const values = { ...planMatrix[plan] } as Record<string, unknown>;
+  for (const o of overrides) if (o.entitlement !== null && Object.hasOwn(ENTITLEMENTS, o.entitlement)) values[o.entitlement] = JSON.parse(o.value!);
+  return { userId, plan, source, until, billing, values: values as PlanValues, periods: periodsAt(at, billing) };
 }
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
@@ -46,6 +90,17 @@ const IN_USE: Partial<Record<LimitKey, string>> = {
   "token.count": `SELECT COUNT(*) FROM api_tokens WHERE user_id = ? AND oauth_client_id IS NULL AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${NOW})`,
   "review-link.count": `SELECT COUNT(*) FROM review_links WHERE user_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${NOW})`,
 };
+/** Counted per day or period in usage_counters, whether or not the plan sets a limit. */
+const COUNTED = { "jobs.day": "day", "jobs.period": "period" } as const;
+type CountedKey = keyof typeof COUNTED;
+const isCounted = (key: EntitlementKey): key is CountedKey => Object.hasOwn(COUNTED, key);
+const COUNTED_KEYS = Object.keys(COUNTED) as CountedKey[];
+
+const usage = (account: AccountPlan, key: LimitKey): { sql: string; args: unknown[] } => isCounted(key)
+  ? { sql: "SELECT COALESCE(SUM(used), 0) FROM usage_counters WHERE user_id = ? AND entitlement = ? AND period = ?", args: [account.userId, key, account.periods[COUNTED[key]].start] }
+  : { sql: IN_USE[key]!, args: [account.userId] };
+const iso = (seconds: number | null) => (seconds === null ? null : new Date(seconds * 1000).toISOString());
+const resetsAt = (account: AccountPlan, key: EntitlementKey) => (isCounted(key) ? iso(account.periods[COUNTED[key]].end) : null);
 
 /** The limit to apply, or null when the plan sets none. A value that cannot be used allows nothing. */
 export function limitOf(values: PlanValues, key: LimitKey): number | null {
@@ -67,12 +122,12 @@ function upgrade(plan: PlanId, key: EntitlementKey, allows: (values: PlanValues)
   return PLAN_IDS.find((id) => planRank(id) > planRank(plan) && planMatrix[id][key] !== null && allows(planMatrix[id])) ?? null;
 }
 
-const STATUS: Partial<Record<EntitlementKey, 413 | 429>> = { "storage.bytes": 413, "jobs.running": 429, "jobs.open": 429 };
+const STATUS: Partial<Record<EntitlementKey, 413 | 429>> = { "storage.bytes": 413, "jobs.running": 429, "jobs.open": 429, "jobs.day": 429, "jobs.period": 429 };
 
 function refuse(account: AccountPlan, key: EntitlementKey, about: Pick<PlanRefusal, "limit" | "used" | "upgradeTo">): ApiError {
   const def: EntitlementDefinition = ENTITLEMENTS[key], used = about.limit !== null && about.limit > 0;
   const name = planInfo[account.plan].name;
-  const details: PlanRefusal = { reason: used ? "plan_limit" : "not_included", entitlement: key, plan: account.plan, ...about, resetsAt: null };
+  const details: PlanRefusal = { reason: used ? "plan_limit" : "not_included", entitlement: key, plan: account.plan, ...about, resetsAt: used ? resetsAt(account, key) : null };
   return new ApiError(
     used ? STATUS[key] ?? 403 : 403,
     used
@@ -92,8 +147,15 @@ export function limitRefusal(account: AccountPlan, key: LimitKey, used: number, 
   return fits(limit) ? null : refuse(account, key, { limit, used, upgradeTo: upgrade(account.plan, key, (values) => fits(limitOf(values, key))) });
 }
 
-const inUse = async (db: D1Database, userId: string, key: LimitKey) =>
-  (await db.prepare(`SELECT (${IN_USE[key]}) AS n`).bind(userId).first<{ n: number }>())!.n;
+async function inUse(db: D1Database, account: AccountPlan, key: LimitKey) {
+  const { sql, args } = usage(account, key);
+  return (await db.prepare(`SELECT (${sql}) AS n`).bind(...args).first<{ n: number }>())!.n;
+}
+
+/** Null when the plan has room for `more`. */
+async function overLimit(db: D1Database, account: AccountPlan, key: LimitKey, more: number) {
+  return limitOf(account.values, key) === null ? null : limitRefusal(account, key, await inUse(db, account, key), more);
+}
 
 /** `want` is a name for an entitlement that is a list, and how many more for a limit. */
 export async function requireEntitlement(env: Pick<Env, "DB">, userId: string, key: ChoiceKey, want: string): Promise<AccountPlan>;
@@ -102,27 +164,68 @@ export async function requireEntitlement(env: Pick<Env, "DB">, userId: string, k
   const account = await accountPlan(env.DB, userId);
   const refusal = typeof want === "string"
     ? choiceRefusal(account, key as ChoiceKey, want)
-    : limitOf(account.values, key as LimitKey) === null ? null
-      : limitRefusal(account, key as LimitKey, await inUse(env.DB, userId, key as LimitKey), want);
+    : await overLimit(env.DB, account, key as LimitKey, want);
   if (refusal) throw refusal;
   return account;
 }
 
 /** The same check as SQL, for the statement that adds one more. */
-export function room(account: AccountPlan, key: LimitKey): { sql: string; args: unknown[] } {
-  const limit = limitOf(account.values, key);
-  return limit === null ? { sql: "1", args: [] } : { sql: `(${IN_USE[key]}) < ?`, args: [account.userId, limit] };
+export function room(account: AccountPlan, ...keys: LimitKey[]): { sql: string; args: unknown[] } {
+  const parts = keys.flatMap((key) => {
+    const limit = limitOf(account.values, key), { sql, args } = usage(account, key);
+    return limit === null ? [] : [{ sql: `(${sql}) < ?`, args: [...args, limit] }];
+  });
+  return parts.length ? { sql: parts.map((p) => p.sql).join(" AND "), args: parts.flatMap((p) => p.args) } : { sql: "1", args: [] };
 }
 
 /** The refusal for an insert that `room` stopped. */
-export async function noRoom(env: Pick<Env, "DB">, account: AccountPlan, key: LimitKey): Promise<ApiError | null> {
-  return limitOf(account.values, key) === null ? null : limitRefusal(account, key, await inUse(env.DB, account.userId, key));
+export async function noRoom(env: Pick<Env, "DB">, account: AccountPlan, ...keys: LimitKey[]): Promise<ApiError | null> {
+  for (const key of keys) {
+    const refusal = await overLimit(env.DB, account, key, 1);
+    if (refusal) return refusal;
+  }
+  return null;
+}
+
+/** What one more generation needs. */
+export const GENERATION_LIMITS = ["jobs.open", "jobs.day", "jobs.period"] as const;
+/** The oldest use that is kept, in seconds. */
+const KEEP_USE = 400 * 86_400;
+
+/**
+ * Count one generation, in the batch that saves its job. A generation counts when
+ * it is accepted, and stays counted if it fails or is cancelled.
+ */
+export function countGeneration(db: D1Database, account: AccountPlan, jobId: string): D1PreparedStatement[] {
+  return [
+    ...COUNTED_KEYS.map((key) => db.prepare(
+      `INSERT INTO usage_counters (user_id, entitlement, period, used)
+       SELECT ?, ?, ?, 1 WHERE EXISTS (SELECT 1 FROM generation_jobs WHERE id = ? AND user_id = ?)
+       ON CONFLICT (user_id, entitlement, period) DO UPDATE SET used = used + 1`,
+    ).bind(account.userId, key, account.periods[COUNTED[key]].start, jobId, account.userId)),
+    db.prepare("DELETE FROM usage_counters WHERE user_id = ? AND period < ?").bind(account.userId, account.periods.day.start - KEEP_USE),
+  ];
+}
+
+/** Take one generation that has no job row yet, such as an image. All its limits, or none and the refusal. */
+export async function takeGeneration(env: Pick<Env, "DB">, account: AccountPlan): Promise<ApiError | null> {
+  const free = room(account, ...COUNTED_KEYS);
+  const [first] = await env.DB.batch(COUNTED_KEYS.map((key, i) => env.DB.prepare(
+    `INSERT INTO usage_counters (user_id, entitlement, period, used)
+     SELECT ?, ?, ?, 1 WHERE ${i ? "changes() > 0" : free.sql}
+     ON CONFLICT (user_id, entitlement, period) DO UPDATE SET used = used + 1`,
+  ).bind(account.userId, key, account.periods[COUNTED[key]].start, ...(i ? [] : free.args))));
+  return first.meta.changes > 0 ? null : await noRoom(env, account, ...COUNTED_KEYS) ?? new ApiError(409, "Another request took the last one. Try again.");
 }
 
 /** Everything a plan says about starting these jobs. Checked when they are asked for, and the queue checks each again when it starts. */
 export async function requireJobs(env: Pick<Env, "DB">, userId: string, jobs: { kind: string; quality: string | null }[]): Promise<void> {
   if (!jobs.length) return;
-  const account = await requireEntitlement(env, userId, "jobs.open", jobs.length);
+  const account = await accountPlan(env.DB, userId);
+  for (const key of GENERATION_LIMITS) {
+    const refusal = await overLimit(env.DB, account, key, jobs.length);
+    if (refusal) throw refusal;
+  }
   for (const job of jobs) requireJobKind(account, job);
 }
 
@@ -142,9 +245,9 @@ export async function accountCeiling(env: Pick<Env, "DB">, userId: string, platf
 /** What an account has, and how much of it is used: the values the checks above read. */
 export async function accountEntitlements(env: Env, userId: string): Promise<AccountEntitlements> {
   const account = await accountPlan(env.DB, userId);
-  const keys = Object.keys(IN_USE) as LimitKey[];
+  const keys = [...Object.keys(IN_USE), ...COUNTED_KEYS] as LimitKey[], uses = keys.map((key) => usage(account, key));
   const [counts, bytes] = await Promise.all([
-    env.DB.prepare(`SELECT ${keys.map((key, i) => `(${IN_USE[key]}) AS n${i}`).join(", ")}`).bind(...keys.map(() => userId)).first<Record<string, number>>(),
+    env.DB.prepare(`SELECT ${uses.map((use, i) => `(${use.sql}) AS n${i}`).join(", ")}`).bind(...uses.flatMap((use) => use.args)).first<Record<string, number>>(),
     storedBytes(env, userId),
   ]);
   const used: Partial<Record<EntitlementKey, number>> = { "storage.bytes": bytes, ...Object.fromEntries(keys.map((key, i) => [key, counts![`n${i}`]])) };
@@ -153,6 +256,8 @@ export async function accountEntitlements(env: Env, userId: string): Promise<Acc
     plan: account.plan,
     name: planInfo[account.plan].name,
     source: account.source,
+    until: iso(account.until),
+    period: account.billing && { start: iso(account.billing.start)!, end: iso(account.billing.end)! },
     entitlements: ENTITLEMENT_KEYS.map((key) => {
       const def: EntitlementDefinition = ENTITLEMENTS[key], value = account.values[key];
       const decided = value !== null && !valueProblem(key, value);
@@ -161,7 +266,7 @@ export async function accountEntitlements(env: Env, userId: string): Promise<Acc
         limit: decided && !Array.isArray(value) ? (value as number | "unlimited") : null,
         included: !decided || def.type !== "choice" ? null : value === "unlimited" ? Object.keys(def.options) : [...(value as readonly string[])],
         unit: def.type === "limit" ? def.unit : null,
-        used: used[key] ?? null, resetsAt: null, text: planLine(key, value),
+        used: used[key] ?? null, resetsAt: resetsAt(account, key), text: planLine(key, value),
       };
     }),
   };

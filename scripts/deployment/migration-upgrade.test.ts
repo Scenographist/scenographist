@@ -32,6 +32,7 @@ const NEEDS: Record<string, Row> = {
   request_errors: { route: "/api/scenes", status: 500, job_id: "job", export_id: "export" },
   auth_events: { kind: "signin.success.password" },
   telemetry_control: { name: "TELEMETRY" },
+  plan_overrides: { plan: "studio", created_at: 1, expires_at: 2 },
 };
 
 const open = () => { const db = new DatabaseSync(":memory:"); db.exec("PRAGMA foreign_keys = ON"); return db; };

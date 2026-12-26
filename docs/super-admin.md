@@ -195,6 +195,16 @@ Then check the audit trail (`GET /api/admin/audit`) shows exactly one
 If a granted user's Google identity changes, their grant stops matching.
 Revoke it and grant again.
 
+### Plans given by an operator
+
+See [plans.md](plans.md#plans-given-by-an-operator-1280). The user id is as in the audit trail.
+
+- `GET /api/admin/users/{id}/plan` shows the plan, where it comes from, its limits, the use,
+  and the last 50 overrides. No name or address.
+- `POST /api/admin/users/{id}/plan-overrides` `{"plan","days","reason"}` or
+  `{"entitlement","value","days","reason"}` gives one. Refused (503) until a rule is approved.
+- `POST /api/admin/users/{id}/plan-overrides/{overrideId}/remove` `{"reason"}` ends it now.
+
 ### Credits left reserved
 
 When a request stops between reserving credits and settling them, or the image
