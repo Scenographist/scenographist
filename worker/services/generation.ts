@@ -10,7 +10,8 @@
 import { executionRefused, HOSTED_OFF } from "./executionPolicy";
 import type { Context } from "hono";
 import type { AppEnv } from "../env";
-import type { AIOutput, Project } from "@shared/schema";
+import type { AIOutput } from "@shared/schema";
+import { describeApplied, projectPrompt, type AppliedInputs } from "../../shared/project-parameters";
 import { toProject, type ProjectRow } from "../db/rows";
 import { id, now } from "../lib/ids";
 
@@ -34,6 +35,8 @@ export interface GenerationOptions {
   cameraView?: string;
   lightingMood?: string;
   materials?: string[];
+  /** Text added after the request: a project's saved parameters and instructions. */
+  context?: string;
   spatial?: {
     width?: number;
     depth?: number;
@@ -64,7 +67,8 @@ export function buildCombinedPrompt(options: GenerationOptions): string {
     if (dims.length) parts.push(`with dimensions: ${dims.join(", ")}`);
   }
 
-  return `${parts.join(" ")}\n\nUser request: ${options.prompt}`;
+  // The request comes before the context: the image model cuts a long prompt at the end.
+  return `${parts.join(" ")}\n\nUser request: ${options.prompt}${options.context ? `\n\n${options.context}` : ""}`;
 }
 
 /** Options routing Workers AI calls through AI Gateway when one is configured. */
@@ -184,6 +188,8 @@ export async function generateImage(
 export interface ChatResponse {
   content: string;
   outputs: AIOutput[];
+  /** What the image was made from besides the message; null when none was made. */
+  applied: AppliedInputs | null;
 }
 
 /**
@@ -195,22 +201,15 @@ export async function generateChatResponse(
   projectRow: ProjectRow,
   userContent: string,
 ): Promise<ChatResponse> {
-  const project: Project = toProject(projectRow);
+  const project = toProject(projectRow);
+  const { context, applied } = projectPrompt(project);
 
   const result = await generateImage(c, {
     prompt: userContent,
     mode: "Image",
     category: project.category,
-    styles: project.designIntent.styles,
-    colorPalette: project.designIntent.colorPalette,
     budgetLevel: project.designIntent.budgetLevel,
-    lightingMood: project.designIntent.mood,
-    spatial: {
-      width: project.spatialConstraints.width,
-      depth: project.spatialConstraints.depth,
-      height: project.spatialConstraints.height,
-      capacity: project.spatialConstraints.audienceCapacity,
-    },
+    context,
   });
 
   if (!result.success || !result.output) {
@@ -219,21 +218,15 @@ export async function generateChatResponse(
         result.error ??
         "I couldn't generate a render for that just now. Try rephrasing, or try again in a moment.",
       outputs: [],
+      applied: null,
     };
   }
 
   return {
-    content: `I've generated a render from your description. ${describeIntent(project)}`,
+    content: `I've generated a render from your description. ${describeApplied(applied)}`,
     outputs: [result.output],
+    applied,
   };
-}
-
-function describeIntent(project: Project): string {
-  const styles = project.designIntent.styles;
-  if (styles.length) {
-    return `It leans on the ${styles.join(" and ")} direction set for this project.`;
-  }
-  return "Add styles or spatial constraints in the project parameters to steer the next iteration.";
 }
 
 /** Longest prompt the Meshy text-to-3D client sends. */
