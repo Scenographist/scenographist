@@ -309,8 +309,9 @@ the dress job row whose `r2_key` or `output_keys` holds the object's asset.
 
 Objects drawn are visible objects excluding part nodes and splat worlds. IFC4
 reconstructs supported authored boxes and ramp/stair/stepped-platform profiles;
-other bodies remain explicitly labelled bounding-box proxies. Products retain
-generic `IfcBuildingElementProxy` BIM classes and source provenance. Native named
+other bodies remain explicitly labelled bounding-box proxies. Authored walls are
+`IfcWall`, cut by their through-openings (writer profile 2); other products retain
+generic `IfcBuildingElementProxy` BIM classes. All keep source provenance. Native named
 material associations and `bim/schedule-map.json` link finishes and CSV records to
 source/IFC IDs without changing metre schedule columns. Full names remain in
 IfcText/descriptions; bounded native material labels are explained in warnings.
@@ -319,7 +320,9 @@ remain relative to the storey. No MVD certification or professional application
 import compatibility is asserted. See [the IFC geometry contract and independent
 readback evidence](s08-ifc-geometry.md).
 
-DXF still uses box 3DFACE entities on `EXACT` and `VISUAL_ONLY` layers. CAD/BIM
+DXF still uses 3DFACE entities on `EXACT` and `VISUAL_ONLY` layers, as boxes. A wall has its
+openings cut out, and those openings are not drawn; USD does the same with a closed mesh. The plan
+names any opening that is not cut. Packages queued before this keep whole walls. CAD/BIM
 files are Z up: scene `(x,y,z)` maps to `(x,-z,y)`; lengths remain metres. Generated
 visual-only geometry is never promoted to dimensionally verified engineering
 geometry. Export planning and the IFC properties preserve these limitations.
@@ -431,3 +434,18 @@ Never regenerate the expected hashes from changed writers to make tests pass.
 `textureSize` remains an importer limit with an explicit source-texture warning;
 no resize or compression is claimed. Readiness and installer presentation remain
 with S08 #140. This validation requires no provider execution or paid calls.
+
+## Cues and sound sources (`timing/`)
+
+Every pack carries these when the scene has cues or sound sources.
+
+| File | Contents |
+| --- | --- |
+| `timing/timing.json` | The saved score and sound layout, unchanged, with each source's world position |
+| `timing/cue-sheet.csv` | One row for each cue: trigger, timecode, frame, seconds, ticks and 48 kHz sample |
+| `timing/sound-sources.csv` | One row for each source: position, gain, distance settings, and the recording's ID and SHA-256 |
+
+- Recordings are not copied. Send them separately and check each one against its SHA-256.
+- The sample is blank when a cue falls between two samples. Ticks are always exact.
+- The position is blank when a source follows an object that is not in the package.
+- Nothing here plays a cue in the receiving application.

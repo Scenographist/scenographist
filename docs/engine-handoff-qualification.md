@@ -14,9 +14,15 @@ Godot 4.7.2 imported the visual GLB from the Chromium download as three render m
 
 A new Engine export cuts a door out of the wall it belongs to, in both files. In `engine/collision.glb` the wall becomes one box beside each side of the door and one above it, all with the wall's object ID. In `engine/scene.glb` the wall is drawn with the hole, and the door is a node with a name, place and size but no mesh. The manifest lists every collision node of a cut wall in `collision.nodes`, and `opensWall` on the door. Games walk mode, routes and sight lines use the same rule.
 
-A door is an opening of type door. It opens a wall when the wall is its parent, it lies flat in that wall, and some of the wall is left around it. The export plan names any other door that stands in a wall, because the player will be stopped there. A window keeps the wall solid. Packages already queued or frozen with profile 1 keep their original bytes.
+A door is an opening of type door. It opens a wall when the wall is its parent, it lies flat in that wall, and some of the wall is left around it. The export plan names any other door that stands in a wall, because the player will be stopped there. A window keeps the wall solid to a player. Packages already queued or frozen with profile 1 keep their original bytes.
 
 Godot 4.7.2 imported the walkthrough with default settings. The capsule walked through the 1 m door from both sides and stopped at a jamb it overlapped by 0.1 m. With profile 1 the same walks stopped at the wall. [Receipt with digests](receiving/2026-12-23-godot-doorways.json)
+
+### Windows in walls (writer profile 3)
+
+A window that passes right through its wall is now cut out of `engine/scene.glb` too, and becomes a node with no mesh and `opensWall`, like a door. `engine/collision.glb` keeps the wall closed there, so a player sees through and can't pass. The manifest lists those windows in `collision.closedOpenings` on the wall, and the export plan says so. An opening that can't be cut is named in the plan. Packages frozen with profile 1 or 2 keep their bytes.
+
+The other packs follow the same rule for doors and windows: `previs/layout.usda`, `stage/layout.dxf` and `bim/scene.dxf`. [Measurements of revisions A and B](receiving/2026-12-25-opening-cuts.json)
 
 | Profile v2 | Import procedure | Receiver qualification |
 | --- | --- | --- |

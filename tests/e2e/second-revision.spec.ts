@@ -117,7 +117,7 @@ test('Guided aperture revision survives undo, review and four frozen handoffs', 
   const artifacts = [];
   for (const [kind, primary] of Object.entries(paths)) {
     const { id } = await payload<{ id: string }>(await api.post(`/api/scenes/${scene.id}/exports`, {
-      data: { kind, options: { takeId: b.id, ...(kind === 'stage' ? { mvrHierarchy: 'flat' } : {}) } },
+      data: { kind, options: { takeId: b.id, ...(kind === 'stage' ? { mvrHierarchy: 'flat' } : kind === 'engine' ? { target: 'godot4' } : {}) } },
     }), 202);
     await expect.poll(async () => (await payload<{ status: string }>(await api.get('/api/exports/' + id))).status, { timeout: 30_000 }).toBe('succeeded');
     const readiness = await payload<{ source: { take: unknown; revision: number }; warnings: string[] }>(await api.get('/api/exports/' + id + '/readiness'));

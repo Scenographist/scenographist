@@ -6,8 +6,8 @@
  */
 import { surfaceMaterial, linearColor } from "../../../shared/materials";
 import type { Scene, SceneObject } from "../../../shared/scene";
-import { doorCuts, type WallCut } from "../../../shared/lens/games/doorways";
-import { drawnObjects, quaternion, rotationMatrix } from "./geometry";
+import { doorCuts, openingCuts, type WallCut } from "../../../shared/lens/games/doorways";
+import { cutWallFaces, drawnObjects, quaternion, rotationMatrix } from "./geometry";
 import { fileStem } from "./paths";
 import { visualNames } from "./engine-profile";
 
@@ -33,28 +33,11 @@ function unitCube() {
   return { positions, normals, indices };
 }
 
-/** The wall box with its doors cut out, in the unit cube's frame so the node keeps the object's size as its scale. */
-function cutWall({ along, s, y, solid }: WallCut) {
-  const S = s.length - 1, Y = y.length - 1;
-  const u = s.map((v) => v / (s[S] - s[0])), v = y.map((h) => h / (y[Y] - y[0]));
+/** The wall box with its openings cut out, in the unit cube's frame so the node keeps the object's size as its scale. */
+function cutWall(cut: WallCut) {
   const positions: number[] = [], normals: number[] = [];
-  const filled = (i: number, j: number) => i >= 0 && i < S && j >= 0 && j < Y && solid[i][j];
-  // Corners are (along, up, across); a wall along z swaps two axes, which reverses the winding.
-  const face = (corners: number[][], n: number[]) => {
-    const place = ([a, h, c]: number[]) => (along === "x" ? [a, h, c] : [c, h, a]);
-    const c = (along === "x" ? corners : [...corners].reverse()).map(place);
-    for (const k of [0, 1, 2, 0, 2, 3]) positions.push(...c[k]), normals.push(...place(n));
-  };
-  for (let i = 0; i < S; i++) for (let j = 0; j < Y; j++) {
-    if (!solid[i][j]) continue;
-    const [a, b, d, e] = [u[i], u[i + 1], v[j], v[j + 1]], h = 0.5;
-    face([[a, d, h], [b, d, h], [b, e, h], [a, e, h]], [0, 0, 1]);
-    face([[b, d, -h], [a, d, -h], [a, e, -h], [b, e, -h]], [0, 0, -1]);
-    if (!filled(i + 1, j)) face([[b, d, h], [b, d, -h], [b, e, -h], [b, e, h]], [1, 0, 0]);
-    if (!filled(i - 1, j)) face([[a, d, -h], [a, d, h], [a, e, h], [a, e, -h]], [-1, 0, 0]);
-    if (!filled(i, j + 1)) face([[a, e, h], [b, e, h], [b, e, -h], [a, e, -h]], [0, 1, 0]);
-    if (!filled(i, j - 1)) face([[a, d, -h], [b, d, -h], [b, d, h], [a, d, h]], [0, -1, 0]);
-  }
+  for (const { corners, normal } of cutWallFaces(cut))
+    for (const k of [0, 1, 2, 0, 2, 3]) positions.push(...corners[k]), normals.push(...normal);
   return { positions: new Float32Array(positions), normals: new Float32Array(normals) };
 }
 
@@ -65,10 +48,11 @@ function bounds(positions: Float32Array) {
   return { min, max };
 }
 
-export function writeLayoutGlb(scene: Scene, engine = false, cutDoors = false): Uint8Array {
+/** `cut`: nothing, doors only (true) or every opening. A cut wall's collision is a separate file. */
+export function writeLayoutGlb(scene: Scene, engine = false, cut: boolean | "openings" = false): Uint8Array {
   const { positions, normals, indices } = unitCube();
-  const cuts = cutDoors ? doorCuts(scene.objects) : null;
-  const walls = Array.from(cuts?.walls ?? [], ([id, cut]) => ({ id, ...cutWall(cut) }));
+  const cuts = cut ? (cut === "openings" ? openingCuts : doorCuts)(scene.objects) : null;
+  const walls = Array.from(cuts?.walls ?? [], ([id, wall]) => ({ id, ...cutWall(wall) }));
   const cubeBytes = positions.byteLength + normals.byteLength + indices.byteLength;
   const bin = new Uint8Array(cubeBytes + walls.reduce((n, w) => n + w.positions.byteLength * 2, 0));
   bin.set(new Uint8Array(positions.buffer), 0);
@@ -94,7 +78,7 @@ export function writeLayoutGlb(scene: Scene, engine = false, cutDoors = false): 
   const wallMesh = new Map(walls.map((w, i) => [w.id, assigned.length + 2 + i]));
   const nodes: Record<string, unknown>[] = objects.map((o) => ({
       name: names?.get(o.id) ?? o.name,
-      // A door that cuts its wall is the hole itself: a node with a place and size, and nothing drawn.
+      // An opening that cuts its wall is the hole itself: a node with a place and size, and nothing drawn.
       ...(cuts?.doors.has(o.id) ? {} : { mesh: wallMesh.get(o.id) ?? assignedIndex.get(surfaceMaterial(scene,o)?.id??"") ?? (o.provenance === "exact" ? 0 : 1) }),
       translation: [o.position.x, o.position.y, o.position.z],
       rotation: quaternion(rotationMatrix(o.rotation)),

@@ -26,6 +26,9 @@ const WRITER_UNITS: Record<string, string> = {
 };
 /** Writers whose files differ in units (#140 experience packs, #216). */
 const PATH_UNITS: Record<string, string> = {
+  "timing/timing.json": "metres (Y up), decibels and ticks (705,600,000 per second)",
+  "timing/cue-sheet.csv": "seconds, frames and ticks",
+  "timing/sound-sources.csv": "metres (Y up) and decibels",
   "experience/graphics-schedule.csv": "metres and degrees",
   "experience/visitor-route.csv": "metres, square metres and seconds",
   "bim/opening-schedule.csv": "metres and degrees",

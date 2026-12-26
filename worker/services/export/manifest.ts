@@ -12,13 +12,15 @@ import { contributorsFor, type ExportContext, type PackKind, type PlannedFile } 
 import { builtInWriters, EXPORT_TARGETS, type ExportTarget } from "./targets";
 import { drawnObjects } from "./geometry";
 import { ifcWarnings } from "./ifc-geometry";
-import { inspectSiteOpenings } from "./ifc-site";
+import { cutsOpenings, ifcBodies, inspectSiteOpenings, type IfcOptions } from "./ifc-site";
+import { ifcNotice } from "./ifc";
 import { mvrWarnings } from "../../../shared/export/mvr";
 import { timedOmissions } from "../../../shared/export/timed-omissions";
+import { TIMING_WRITER } from "../../../shared/export/timing-files";
 import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schema";
 import { packOptions } from "./options";
-import { cutsDoors } from "./collision";
-import { blockedDoors } from "../../../shared/lens/games/doorways";
+import { cutsDoors, cutsWindows } from "./collision";
+import { blockedDoors, doorCuts, openingCuts, uncutOpenings } from "../../../shared/lens/games/doorways";
 import { fileStem } from "./paths";
 import type { WorldParams } from "../../../shared/world";
 
@@ -74,6 +76,9 @@ export function worldPlacementWarnings(scene: Scene, files: PlannedFile[]): stri
   return out;
 }
 
+const wholeWalls = (list: { name: string }[]) =>
+  `${list.slice(0, 5).map((o) => o.name).join(", ")}${list.length > 5 ? ` and ${list.length - 5} more` : ""}: not cut out, so the wall is written whole there. An opening cuts a wall when the wall is its parent, it lies flat in that wall, a window passes right through it, and some of the wall is left.`;
+
 export function planPackage(
   scene: Scene,
   kind: PackKind,
@@ -100,13 +105,28 @@ export function planPackage(
     const collision = extras["engine-collision"] as { profile?: number } | undefined;
     const blocked = cutsDoors(collision?.profile) ? blockedDoors(scene.objects) : [];
     if (blocked.length) warnings.push(`${blocked.slice(0, 5).map((o) => o.name).join(", ")}${blocked.length > 5 ? ` and ${blocked.length - 5} more` : ""}: the wall stays closed here. A door opens a wall when the wall is its parent, it lies flat in that wall, and some of the wall is left around it.`);
+    if (cutsWindows(collision?.profile)) {
+      const windows = uncutOpenings(scene.objects).filter((o) => !blocked.includes(o));
+      if (windows.length) warnings.push(wholeWalls(windows));
+      const walkable = doorCuts(scene.objects).doors, seen = Array.from(openingCuts(scene.objects).doors.keys()).filter((id) => !walkable.has(id));
+      if (seen.length && files.some((f) => f.writer === "engine-collision"))
+        warnings.push(`${seen.length} ${seen.length === 1 ? "window is" : "windows are"} open in scene.glb and closed in collision.glb, so a player sees through and cannot pass.`);
+    }
     const settings=gamesSettings(scene);
     for(const object of drawnObjects(scene)) if(settings.lods[object.id]?.length && !verifiedLodKeys(settings,object).length)
       warnings.push(`${object.name}: LODs omitted because their source model is unverified or has changed; remake LODs.`);
   }
+  if ((extras["usd-previs"] as { cut?: boolean } | undefined)?.cut || extras["dxf-stage"] === true || extras["dxf-bim"] === true) {
+    const whole = uncutOpenings(scene.objects);
+    if (whole.length) warnings.push(wholeWalls(whole));
+  }
   if (files.some((f) => f.writer === "stage-mvr")) warnings.push(...mvrWarnings(scene));
   warnings.push(...worldPlacementWarnings(scene, files));
-  if(files.some(f=>f.writer==='ifc'))warnings.push(...ifcWarnings(scene, packOptions(options).ifcSite ? inspectSiteOpenings(scene) : undefined));
+  if(files.some(f=>f.writer==='ifc')){
+    const ifc = extras.ifc as IfcOptions | undefined, site = packOptions(options).ifcSite;
+    warnings.push(...ifcWarnings(scene, site ? inspectSiteOpenings(scene) : undefined,
+      cutsOpenings(ifc?.profile) ? { ...ifcBodies(scene, ifc), notice: ifcNotice(ifc!) } : undefined));
+  }
   if(scene.objects.some(o=>effectiveMaterialKey(scene,o)!==null)) warnings.push(SOURCE_MATERIAL_WARNING);
   const blockout = blockoutWarning(scene,kind);
   if (blockout) warnings.push(blockout);
@@ -123,7 +143,7 @@ export function planPackage(
     warnings.push(
       `${boxed.length} generated ${boxed.length === 1 ? "object is" : "objects are"} written as nominal bounding boxes marked visual only; no generated mesh is written`,
     );
-  warnings.push(...timedOmissions(scene));
+  warnings.push(...timedOmissions(scene, files.some((f) => f.writer === TIMING_WRITER)));
   if (!drawnObjects(scene).length) warnings.push("The scene has no visible objects");
   return {
     kind,

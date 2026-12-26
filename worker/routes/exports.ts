@@ -5,6 +5,7 @@
  * final message (resumed by services/export/dispatch.ts after a fault). Packages and files are
  * readable only by their owner (404 otherwise).
  */
+import { hasTiming } from "../../shared/export/timing-files";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv, Env } from "../env";
@@ -79,7 +80,10 @@ async function plan(env: Env, userId: string, sceneId: string, body: z.infer<typ
     try {inspectIfc(exported); if (body.options.ifcSite) inspectSiteOpenings(exported);}catch(error){if(error instanceof IfcValidationError)throw badRequest(error.message);throw error;}
   }
   // Capture the writer profile with the request so a queued legacy package cannot mix revisions after a rollout.
-  const options = body.kind === "engine" && body.options.target ? { ...body.options, engineWriterProfile: 2 } : body.options;
+  const profiled = body.kind === "engine" && body.options.target ? { ...body.options, engineWriterProfile: 3 }
+    : body.kind === "engine" ? body.options
+    : { ...body.options, openingWriterProfile: 1, ...(body.kind === "bim" ? { ifcWriterProfile: 2 } : {}) };
+  const options = hasTiming(exported) && (body.kind !== "engine" || body.options.target) ? { ...profiled, timingWriterProfile: 1 } : profiled;
   const extras = await loadExtras({ env, userId, sceneId, options, scene: exported, take }, body.kind);
   const result = planPackage(exported, body.kind, extras, body.options);
   const extra = optionWarnings(body.kind, body.options, scene, exported);
@@ -92,8 +96,8 @@ async function plan(env: Env, userId: string, sceneId: string, body: z.infer<typ
 const packageStatus = (pkg: { status: string; cancelled_at?: string | null }) =>
   pkg.cancelled_at ? "cancelled" : pkg.status;
 
-function requestedOptions(stored: string) {
-  const { engineWriterProfile: _profile, ...rest } = JSON.parse(stored);
+export function requestedOptions(stored: string) {
+  const { engineWriterProfile: _engine, ifcWriterProfile: _ifc, openingWriterProfile: _opening, timingWriterProfile: _timing, ...rest } = JSON.parse(stored);
   return rest;
 }
 
