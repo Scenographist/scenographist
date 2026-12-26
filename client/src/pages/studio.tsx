@@ -44,7 +44,8 @@ import { ExportDialog } from "@/components/export/ExportDialog";
 import { focusFirstOf } from "@/lib/return-focus";
 import { ViewpointEditor } from "@/components/review/viewpoint-editor";
 import { viewportBridge } from "@/components/studio/viewport-bridge";
-import { RehearsalDock } from "@/components/rehearsal/rehearsal-dock";
+import type { ReviewCueAnchor } from "@shared/playback/review-pin";
+import { RehearsalReview, useFieldComment } from "@/components/review/take-comment";
 import type { JourneyCue } from "@shared/lens/experience/journey-views";
 import type { CameraPose } from "@/components/studio/viewport";
 import { BuildSheet } from "@/components/build-sheet/BuildSheet";
@@ -186,6 +187,7 @@ export default function Studio() {
   const dockBar = useRef<HTMLDivElement>(null), dockContents = useRef<HTMLDivElement>(null);
   const [rehearsalRequested, setRehearsalRequested] = useState(false);
   const [journeyCue, setJourneyCue] = useState<(JourneyCue & { sceneId: string }) | undefined>();
+  const [playbackAt, setPlaybackAt] = useState<ReviewCueAnchor & { sceneId: string }>();
   const openRehearsal = useCallback(() => {
     setDock("Rehearsal");
     showDock();
@@ -193,11 +195,12 @@ export default function Studio() {
   }, [showDock]);
   const openJourneyCue = (cue: JourneyCue) => {
     if (!id) return;
+    setPlaybackAt(undefined);
     setJourneyCue({ ...cue, sceneId: id });
     openRehearsal();
   };
   useEffect(() => {
-    if (dock !== "Rehearsal" || !dockOpen) setJourneyCue(undefined);
+    if (dock !== "Rehearsal" || !dockOpen) { setJourneyCue(undefined); setPlaybackAt(undefined); }
     if (rehearsalRequested && dock === "Rehearsal" && dockOpen) {
       dockContents.current?.focus();
       setRehearsalRequested(false);
@@ -245,6 +248,7 @@ export default function Studio() {
   // #156: Field's measurement and drafts live here, so closing a sheet,
   // rotating or going Back to Studio keeps them. Field shares Guided's Plan/3D.
   const [fieldMeasurement, setFieldMeasurement] = useFieldMeasurement(query.data);
+  const postFieldComment = useFieldComment(id ?? "");
   const [fieldNotes, setFieldNote] = useFieldNotes(id);
   const [fieldReturn, setFieldReturn] = useState(false);
   const fieldNoteTarget = useRef<string | null>(null);
@@ -933,7 +937,7 @@ export default function Studio() {
     <div className={`flex flex-col flex-1 min-h-0 font-mono ${mobile && !fieldMode && !guided ? 'overflow-y-auto' : ''}`}>
       {fieldMode ? <FieldStudio key={scene.id} scene={scene} selected={selected} tool={tool} panel={fieldPanel} onPanelChange={setFieldPanel}
         onSelect={choose} onEdit={edit} onTool={setTool} onExit={() => setFieldMode(false)}
-        onComment={id => { setCommentObjectId(id); setShareOpen(true); }}
+        onComment={id => { setCommentObjectId(id); setShareOpen(true); }} onPost={postFieldComment}
         onTakes={() => setTakesOpen(true)} onShare={openShare} onExport={openExport}
         jobs={objectJobs} disabled={query.pending} assetUrl={resolveAsset}
         history={query} connection={query.connection} refused={query.refused?.message} savedAt={savedAt} take={sourceTake}
@@ -1170,7 +1174,8 @@ export default function Studio() {
                 onDressMode={toDressMode}
               />
             ) : dock === "Rehearsal" ? (
-              <RehearsalDock scene={scene} visitCue={journeyCue?.sceneId === scene.id ? journeyCue : undefined} />
+              <RehearsalReview key={playbackAt?.sceneId === scene.id ? `${playbackAt.takeId}:${playbackAt.tick}:${playbackAt.cueId}` : scene.id} scene={scene}
+                visitCue={journeyCue?.sceneId === scene.id ? journeyCue : undefined} openAt={playbackAt?.sceneId === scene.id ? playbackAt : undefined} />
             ) : dock === "Outputs" ? (
               jobs.error ? (
                 <p role="alert">{serverReason(jobs.error.message)}</p>
@@ -1215,6 +1220,11 @@ export default function Studio() {
         focusReview={linkedReview}
         commentObjectId={fieldMode ? commentObjectId : undefined}
         commentDraft={commentObjectId && fieldNotes[commentObjectId]}
+        onOpenPlayback={(at) => {
+          setShareOpen(false); setCommentObjectId(undefined);
+          setFieldMode(false); applyWorkspace("advanced", null);
+          setPlaybackAt({ ...at, sceneId: scene.id }); openRehearsal();
+        }}
       />
       <ExportDialog
         key={`export-${scene.id}`}

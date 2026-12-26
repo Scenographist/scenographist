@@ -4,7 +4,10 @@
  */
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { addTo, api, keyed, reviewFixture, listen, type ReviewFixture } from "./review-fixture";
+import { PLAYBACK_SETTINGS_KEY } from "../../shared/playback/score";
+import { seconds } from "../../shared/playback/ticks";
+import { threeRoomScore } from "../../tests/fixtures/playback/three-room";
+import { addTo, api, change, keyed, reviewFixture, listen, type ReviewFixture } from "./review-fixture";
 import { json, request, requestAs } from "./helpers";
 
 let f: ReviewFixture;
@@ -102,5 +105,84 @@ describe("the owner answers a reviewer (#1090)", () => {
     const { id } = await f.comment(token);
     expect((await act(id, "replies", { body: "  " })).status).toBe(400);
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM review_comments").first<{ n: number }>())!.n).toBe(1);
+  });
+});
+
+describe("the owner's own comment on a take (#1091)", () => {
+  const pin = { body: "Check the lip", objectId: "a", anchor: { x: 0, y: 1, z: 0 } };
+  const post = (body: unknown, key?: string, takeId = f.take.id, user = f.owner) =>
+    requestAs(user, `/api/takes/${takeId}/review/comments`, keyed(body, key));
+  const mine = async () => (await api(f.owner, `/api/scenes/${f.scene.id}/review`)).threads as any[];
+
+  it("is posted by the account in one request, with no link made", async () => {
+    const res = await post(pin);
+    expect(res.status).toBe(201);
+    expect((await res.json() as any).threads).toMatchObject([{ linkId: null, takeId: f.take.id, byOwner: true, objectId: "a", anchor: pin.anchor, body: "Check the lip", takeName: f.take.name }]);
+    expect(await api(f.owner, `/api/scenes/${f.scene.id}/review-links`)).toEqual([]);
+    expect(await mine()).toHaveLength(1);
+  });
+
+  it("is never shown on a review link of that take, made before or after, by reading, posting or live", async () => {
+    const before = await f.link();
+    const page = await listen(before.token, "Ada");
+    await page.next();
+    try {
+      const { id } = await (await post(pin)).json() as { id: string };
+      await requestAs(f.owner, `/api/scenes/${f.scene.id}/review/threads/${id}/replies`, keyed({ body: "Still to do" }));
+      const after = await f.link();
+      for (const { token } of [before, after]) expect(await threadsOf(token)).toEqual([]);
+      // A reviewer cannot answer or resolve it either.
+      expect((await request(`/api/review/${before.token}/comments`, json("POST", { authorName: "Ada", body: "Hi", parentId: id }))).status).toBe(400);
+      expect((await request(`/api/review/${before.token}/comments/${id}/resolve`, { method: "POST" })).status).toBe(404);
+      await f.comment(before.token);
+      const live = await page.next();
+      expect(live.threads).toHaveLength(1);
+      expect(JSON.stringify(live)).not.toContain("Check the lip");
+      expect((await mine()).map((t) => t.linkId === null)).toEqual([false, true]);
+    } finally { page.ws.close(1000); }
+  });
+
+  it("the owner answers, resolves and reopens it like any thread", async () => {
+    const { id } = await (await post(pin)).json() as { id: string };
+    const act = (action: string, body: unknown = {}) => requestAs(f.owner, `/api/scenes/${f.scene.id}/review/threads/${id}/${action}`, keyed(body, action === "replies" ? "take-reply-1" : undefined));
+    expect((await act("replies", { body: "Done" })).status).toBe(201);
+    expect((await act("replies", { body: "Done" })).status).toBe(200);
+    await act("resolve");
+    expect(await mine()).toMatchObject([{ resolvedAt: expect.any(String), replies: [{ body: "Done", byOwner: true }] }]);
+    await act("reopen");
+    expect(await mine()).toMatchObject([{ resolvedAt: null }]);
+  });
+
+  it("keeps the exact cue and tick of a playback comment, and refuses one the take does not have", async () => {
+    const score = threeRoomScore();
+    await change(f.owner, f.scene.id, [{ type: "set scene setting", key: PLAYBACK_SETTINGS_KEY, value: score }]);
+    const take = await f.saveTake(), cueId = score.cues[0].id, tick = seconds(2);
+    expect((await post({ body: "Too early", playback: { cueId, tick } }, undefined, take.id)).status).toBe(201);
+    expect(await mine()).toMatchObject([{ playback: { takeId: take.id, cueId, tick, frameRate: score.frameRate }, objectId: null }]);
+    expect((await post({ body: "x", playback: { cueId: "cue-none", tick } }, undefined, take.id)).status).toBe(400);
+    expect((await post({ body: "x", playback: { cueId, tick: score.durationTicks + 1 } }, undefined, take.id)).status).toBe(400);
+    expect((await post({ body: "x", playback: { cueId, tick } })).status).toBe(400);
+  });
+
+  it("needs exactly one anchor, on something in the take", async () => {
+    const playback = { cueId: "c", tick: 0 };
+    for (const body of [{ body: "x" }, { body: "x", objectId: "a" }, { body: "x", anchor: pin.anchor }, { ...pin, playback }, { ...pin, objectId: "gone" }, { ...pin, authorName: "Ada" }, { ...pin, body: " " }])
+      expect((await post(body)).status, JSON.stringify(body)).toBe(400);
+    expect(await mine()).toEqual([]);
+  });
+
+  it("posts once for a repeated key and answers 404 to another account", async () => {
+    expect((await post(pin, "take-comment-1")).status).toBe(201);
+    expect((await post(pin, "take-comment-1")).status).toBe(200);
+    expect((await post({ ...pin, body: "Other" }, "take-comment-1")).status).toBe(409);
+    expect((await post(pin, undefined, f.take.id, f.other)).status).toBe(404);
+    expect((await post(pin, undefined, "take-none")).status).toBe(404);
+    expect(await mine()).toHaveLength(1);
+  });
+
+  it("goes with the account", async () => {
+    await post(pin);
+    await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(f.owner.id).run();
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM review_take_comments").first<{ n: number }>())!.n).toBe(0);
   });
 });

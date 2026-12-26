@@ -12,6 +12,7 @@ import { isOwnerSceneMedia } from "../lib/scene-media-access";
  *   GET    /api/scenes/:id/review            decisions and comment threads
  *   POST   /api/scenes/:id/review/threads/:threadId/replies   reply as the owner (#1090)
  *   POST   /api/scenes/:id/review/threads/:threadId/resolve, .../reopen
+ *   POST   /api/takes/:id/review/comments    the owner's own comment on a take (#1091)
  *
  * The dashboard (#13, worker/routes/dashboard.ts) reads the latest decision
  * per scene and the pending-review and unresolved-comment counts from these
@@ -606,6 +607,12 @@ review.get("/api/scenes/:id/review", async (c) => {
  * are not shown to people who only have a link.
  */
 const OWNER_NAME = "Owner";
+const ownerCommentSchema = z
+  .object({ ...commentText.shape, objectId: z.string().max(100).optional(), anchor: vector.optional(), playback: playbackAnchor.optional() })
+  .strict()
+  .refine((v) => (v.objectId ? !!v.anchor && !v.playback : !v.anchor && !!v.playback), {
+    message: "A comment needs objectId and anchor, or playback",
+  });
 
 /** A thread sits on a review link, or on a take with only the owner to read it. */
 type Place = { sceneId: string; takeId: string | null; linkId: string | null };
@@ -679,6 +686,19 @@ for (const [action, set] of [["resolve", "COALESCE(resolved_at, ?)"], ["reopen",
     await showOwnerChange(c, thread);
     return c.json({ threads: await ownerThreads(c.env, c.get("userId"), thread.sceneId) });
   });
+
+/**
+ * #1091: a comment on a saved take, on an object or at a cue. Whether reviewers
+ * should see these is the owner's decision and has not been made, so only the
+ * owner is shown them: they are stored apart from every review link.
+ */
+review.post("/api/takes/:id/review/comments", async (c) => {
+  const take = await takeOf(c.env, c.get("userId"), c.req.param("id"));
+  if (!take) throw notFound("Take not found");
+  await ownedScene(c.env.DB, take.scene_id, c.get("userId"));
+  const body = await parseBody(c, ownerCommentSchema);
+  return saveOwnerComment(c, { sceneId: take.scene_id, takeId: take.id, linkId: null }, { ...body, authorName: OWNER_NAME }, anchorsOn(take, body));
+});
 
 // ---- Anonymous routes (link token) -----------------------------------------
 

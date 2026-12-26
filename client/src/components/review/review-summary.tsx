@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { relativeTime } from "@/lib/relative-time";
+import type { ReviewCueAnchor } from "@shared/playback/review-pin";
 import { iso, OwnerThread, type OwnerThreadData } from "./owner-thread";
 
 interface OwnerReview {
@@ -15,7 +16,7 @@ interface OwnerReview {
  * The owner answers and resolves them here (#1090).
  * The dashboard's "Open review" opens Studio's share sheet on this section.
  */
-export function ReviewSummary({ sceneId, focus }: { sceneId: string; focus?: boolean }) {
+export function ReviewSummary({ sceneId, focus, onOpenPlayback }: { sceneId: string; focus?: boolean; onOpenPlayback?: (at: ReviewCueAnchor) => void }) {
   // Refetch each time the section mounts: the app default (staleTime Infinity)
   // would keep showing decisions from the first open until a reload.
   const review = useQuery<OwnerReview>({ queryKey: [`/api/scenes/${sceneId}/review`], staleTime: 0 });
@@ -77,7 +78,7 @@ export function ReviewSummary({ sceneId, focus }: { sceneId: string; focus?: boo
             <Button size="sm" variant="outline" className="min-h-11" aria-pressed={showResolved} onClick={() => setShowResolved((v) => !v)}>Show resolved</Button>
           )}
           <ul className="divide-y border rounded" aria-label={showResolved ? "All comments" : "Open pins"}>
-            {shown.map((t) => <OwnerThread key={t.id} sceneId={sceneId} thread={t} />)}
+            {shown.map((t) => <OwnerThread key={t.id} sceneId={sceneId} thread={t} onOpenPlayback={onOpenPlayback} />)}
           </ul>
         </>
       )}

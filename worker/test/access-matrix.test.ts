@@ -283,6 +283,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/takes/:id/native-world/v1/cells": "owner",
   "GET /api/takes/:id/native-world/v1/files/:digest": "owner",
   "GET /api/takes/:id/native-cad/step": "owner",
+  "POST /api/takes/:id/review/comments": "owner",
   "GET /api/takes/:id/publication": "owner",
   "POST /api/takes/:id/publication": "owner",
   "GET /api/takes/:id/publication/preview": "owner",
@@ -593,6 +594,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "POST /api/scenes/:id/worlds/scans": { key: `users/${alice.id}/worlds/scans/scan.ply` },
     "POST /api/scenes/:id/review-links": { access: "view" },
     "POST /api/scenes/:id/review/threads/:threadId/replies": { body: "changed" },
+    "POST /api/takes/:id/review/comments": { body: "changed", objectId: "deck", anchor: { x: 0, y: 0, z: 0 } },
     "PUT /api/scenes/:id/viewpoints": { viewpoints: [] },
   };
   if (/workspace-edit\/(apply|cancel|undo)$/.test(route)) return f.edit;

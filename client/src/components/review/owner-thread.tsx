@@ -7,11 +7,15 @@ import { apiRequest } from "@/lib/queryClient";
 import { relativeTime } from "@/lib/relative-time";
 import { serverReason } from "@/lib/request-reason";
 import type { ReviewStopCarry } from "@shared/review-stops";
+import { formatTimecode } from "@shared/playback/authoring";
+import type { ReviewCueAnchor } from "@shared/playback/review-pin";
 import { stopText } from "./stop-comment";
 import { useSubmissionKey } from "./submission-key";
 
 export interface OwnerThreadData {
   id: string;
+  /** Null for the owner's own comment on a take, which no link shows. */
+  linkId?: string | null;
   pinNumber: number | null;
   authorName: string;
   byOwner?: boolean;
@@ -21,6 +25,7 @@ export interface OwnerThreadData {
   outOfDate: boolean;
   takeName: string;
   stop?: ReviewStopCarry | null;
+  playback?: ReviewCueAnchor | null;
   replies: { id: string; authorName?: string; byOwner?: boolean; body?: string }[];
 }
 export const iso = (at: string) => (/^\d{4}-\d{2}-\d{2} \d/.test(at) ? `${at.replace(" ", "T")}Z` : at);
@@ -28,14 +33,14 @@ export const iso = (at: string) => (/^\d{4}-\d{2}-\d{2} \d/.test(at) ? `${at.rep
 export const OwnerMark = () => <StatusLabel>Owner</StatusLabel>;
 
 /** One thread in Studio, where the signed-in owner replies, resolves and reopens (#1090). */
-export function OwnerThread({ sceneId, thread: t }: { sceneId: string; thread: OwnerThreadData }) {
+export function OwnerThread({ sceneId, thread: t, onOpenPlayback }: { sceneId: string; thread: OwnerThreadData; onOpenPlayback?: (at: ReviewCueAnchor) => void }) {
   const client = useQueryClient();
   const field = useId();
   const [reply, setReply] = useState("");
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const submission = useSubmissionKey();
-  const about = t.pinNumber ? `pin ${t.pinNumber}` : `the comment by ${t.authorName}`;
+  const about = t.pinNumber ? `pin ${t.pinNumber}` : t.byOwner ? `your comment “${t.body.slice(0, 40)}”` : `the comment by ${t.authorName}`;
 
   async function send(action: "replies" | "resolve" | "reopen") {
     if (working) return;
@@ -67,10 +72,14 @@ export function OwnerThread({ sceneId, thread: t }: { sceneId: string; thread: O
         {t.replies.length ? ` · ${t.replies.length} ${t.replies.length === 1 ? "reply" : "replies"}` : ""}
         {t.outOfDate && " · Out of date"}
         {t.resolvedAt && " · Resolved"}
+        {t.linkId === null && " · Only you see this"}
       </p>
       {t.replies.filter((r) => r.body).map((r) => (
         <p key={r.id} className="border-l pl-3 break-words"><span className="text-muted-foreground">{r.byOwner ? "You" : r.authorName}: </span>{r.body}</p>
       ))}
+      {t.playback && onOpenPlayback && (
+        <Button size="sm" variant="outline" className="min-h-11" onClick={() => onOpenPlayback(t.playback!)}>Open at {formatTimecode(t.playback.tick, t.playback.frameRate)}</Button>
+      )}
       {t.resolvedAt ? (
         <Button size="sm" variant="outline" className="min-h-11" aria-label={`Reopen ${about}`} aria-disabled={working || undefined} onClick={() => void send("reopen")}>Reopen</Button>
       ) : (

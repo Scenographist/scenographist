@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/sheet";
 import type { Scene } from "@shared/scene";
 import type { Take } from "@shared/takes";
+import type { ReviewCueAnchor } from "@shared/playback/review-pin";
 import { ReviewSummary } from "./review-summary";
 
 export interface ReviewLinkSummary {
@@ -60,6 +61,7 @@ export function ShareSheet({
   focusReview = false,
   commentObjectId,
   commentDraft = "",
+  onOpenPlayback,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -73,6 +75,8 @@ export function ShareSheet({
   commentObjectId?: string;
   /** The Field draft for that object. Its review fills it in from this browser; the link never has it. */
   commentDraft?: string;
+  /** Opens a playback comment at its time (#1091). */
+  onOpenPlayback?: (at: ReviewCueAnchor) => void;
 }) {
   const client = useQueryClient();
   const scenes = useQuery<Scene[]>({
@@ -378,7 +382,7 @@ export function ShareSheet({
         </div>
         {showReview && sceneId && open && (
           <div className="pt-4">
-            <ReviewSummary sceneId={sceneId} focus={focusReview} />
+            <ReviewSummary sceneId={sceneId} focus={focusReview} onOpenPlayback={onOpenPlayback} />
           </div>
         )}
       </SheetContent>

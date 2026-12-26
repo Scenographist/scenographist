@@ -20,11 +20,19 @@ Owner routes use the session cookie (deny-by-default, like every app route):
 | `GET /api/scenes/:id/review` | Decisions and comment threads for the scene, with "out of date" flags. |
 | `POST /api/scenes/:id/review/threads/:threadId/replies` | `{body}`: the owner answers a thread (#1090). Optional `Idempotency-Key`, as for reviewers. |
 | `POST /api/scenes/:id/review/threads/:threadId/resolve`, `/reopen` | Same effect as the reviewer routes. |
+| `POST /api/takes/:id/review/comments` | `{body, objectId, anchor}` or `{body, playback: {cueId, tick}}`: the owner comments on a saved take without a review link (#1091). |
 
 An owner's reply is live on the link's open pages like any other. It carries
 `byOwner: true` and the name "Owner"; the account's name and address are never
 sent to a reviewer. A typed name never sets `byOwner`. The stored
 `author_user_id` is not in any answer.
+
+A comment made on a take belongs to no link, so its thread has `linkId: null`
+and only the owner is shown it. Whether reviewers should see these comments is
+an open owner decision. They are kept in `review_take_comments`, a table of
+their own: `review_comments.link_id` is required, SQLite can only relax that by
+rebuilding the table, and every reviewer read selects by `link_id`. Showing them
+on links later is a change to `threadsForLink`, not to stored data.
 
 The dashboard (#13) reads the review tables directly: `latestReview` on
 `/api/dashboard/scenes` and `reviews` / `comments` on `/api/dashboard/needs-you`.
