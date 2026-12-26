@@ -5,9 +5,11 @@
  * each other. The scanner is a stub.
  */
 import { env } from "cloudflare:test";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../index";
 import type { Env } from "../env";
+import { DELETED_DAYS } from "../../shared/schema";
+import { sweepDeleted } from "../services/deletions";
 import { sweepQuarantine } from "../services/quarantine-sweep";
 import { TEST_ORIGIN, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 
@@ -109,16 +111,32 @@ it("the same file sent several times at once is scanned once, stored once and re
   expect([await history(), await stored("users/")]).toEqual([["withdrawn", "returned"], 1]);
 });
 
-it("a project deleted while its file is being scanned gets no file, no record of a return, and leaves no private copy", async () => {
-  await forgetVerdict();
-  scan = async () => {
+describe("a project deleted while its file is being scanned", () => {
+  const hide = async () => {
     const res = await app.fetch(new Request(`${TEST_ORIGIN}/api/projects/${projectId}`, { method: "DELETE", headers: { Cookie: user.cookie, Origin: TEST_ORIGIN } }), all());
     expect(res.status).toBe(204);
-    return Response.json(clean);
   };
-  expect(await upload()).toBeGreaterThanOrEqual(400);
-  expect([await stored("users/"), await stored("quarantine/")]).toEqual([0, 0]);
-  expect(await history()).toEqual(["withdrawn", "withdrawn"]);
+  const removeForGood = async () =>
+    expect(await sweepDeleted({ ...env, ...all() }, Date.now() + (DELETED_DAYS + 1) * 86_400_000)).toEqual({ deleted: 1, failed: 0 });
+
+  it("for good: gets no file, no record of a return, and leaves no private copy", async () => {
+    await forgetVerdict();
+    scan = async () => { await hide(); await removeForGood(); return Response.json(clean); };
+    expect(await upload()).toBeGreaterThanOrEqual(400);
+    expect([await stored("users/"), await stored("quarantine/")]).toEqual([0, 0]);
+    expect(await history()).toEqual(["withdrawn", "withdrawn"]);
+  });
+
+  it("but still restorable: keeps the file unreadable, and loses it with the project", async () => {
+    await forgetVerdict();
+    scan = async () => { await hide(); return Response.json(clean); };
+    expect(await upload()).toBe(201);
+    expect([await stored("users/"), await stored("quarantine/")]).toEqual([1, 0]);
+    expect((await requestAs(user, `/api/projects/${projectId}/files`)).status).toBe(404);
+    await removeForGood();
+    expect([await stored("users/"), await stored("quarantine/")]).toEqual([0, 0]);
+    expect(await history()).toEqual(["withdrawn", "returned", "withdrawn"]);
+  });
 });
 
 it("another account's upload to this project stops before anything is kept, scanned or recorded", async () => {
