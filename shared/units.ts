@@ -49,13 +49,28 @@ export function formatWorkshopLength(value: number, units: DisplayUnits = 'metri
   if (!Number.isFinite(mm)) return formatLengthIn(value, units, 3);
   return units === 'imperial' ? feetInches(value, 64) : `${mm === 0 && value !== 0 ? decimal(value * 1000, 4) : mm} mm`;
 }
+/** Half a picometre: a difference this small is arithmetic residue, not an edit. */
+export const LENGTH_NOISE_M = 5e-13;
+/** A signed coordinate whose distance from zero is only arithmetic residue
+ * reads as zero. Never use it for a size: a stored size is not zero. */
+export const settleLength = (metres: number) => Math.abs(metres) < LENGTH_NOISE_M ? 0 : metres;
+/** The number to show in a field: the nearest 1e-9 step when the value is only
+ * `noise` away from it, otherwise 15 significant digits. So
+ * 2.9999999999999996 reads 3, and 1/3 keeps its digits. Display only. */
+export function readableNumber(value: number, noise = LENGTH_NOISE_M) {
+  const near = Number(value.toFixed(9));
+  return near !== 0 && Math.abs(near - value) <= noise ? near : Number(value.toPrecision(15));
+}
 /** Editable values retain decimal precision. Display fractions are never
  * parsed back implicitly. At very large magnitudes use explicit metres. */
 export function lengthInput(value: number, units: DisplayUnits = 'metric') {
-  if (units === 'metric') return String(value);
-  const feet = Math.floor(Math.abs(value) / METRES_PER_FOOT);
+  if (units === 'metric') return String(readableNumber(value));
+  // Settle whole and decimal inches first, so 3 ft never reads as 2' 12".
+  const total = Math.abs(value) / METRES_PER_INCH, near = Number(total.toFixed(9));
+  const settled = near !== 0 && Math.abs(near - total) <= LENGTH_NOISE_M / METRES_PER_INCH;
+  const feet = Math.floor(settled ? near / 12 : Math.abs(value) / METRES_PER_FOOT);
   if (!Number.isSafeInteger(feet)) return `${value} m`;
-  const inches = (Math.abs(value) - feet * METRES_PER_FOOT) / METRES_PER_INCH;
+  const inches = settled ? Number((near - feet * 12).toFixed(9)) : (Math.abs(value) - feet * METRES_PER_FOOT) / METRES_PER_INCH;
   return `${value < 0 ? '-' : ''}${feet}' ${Number(inches.toPrecision(15))}"`;
 }
 /** Decimal/scientific or fractional lengths, including 5' 6 1/2", -2 ft,

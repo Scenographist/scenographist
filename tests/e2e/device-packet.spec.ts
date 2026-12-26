@@ -90,7 +90,7 @@ for (const profile of PROFILES) {
       for (let s = 1; s <= profile.cold; s++) {
         // Cold: a fresh persistent profile (empty disk cache), as an operator clears site data.
         const dir = await mkdtemp(join(tmpdir(), 'device-packet-'));
-        const context = await browser.browserType().launchPersistentContext(dir, {
+        const context = await browser.browserType().launchPersistentContext(dir, { bypassCSP: true,
           ...profile.options, baseURL: `http://127.0.0.1:${PROXY}`,
           executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined, args: ['--enable-unsafe-swiftshader'],
         });
@@ -121,7 +121,7 @@ for (const profile of PROFILES) {
     }
 
     // Background watch: the collector must see a CDP freeze/resume and a forced context loss.
-    const context = await browser.newContext({ ...profile.options, baseURL: `http://127.0.0.1:${PROXY}` });
+    const context = await browser.newContext({ bypassCSP: true, ...profile.options, baseURL: `http://127.0.0.1:${PROXY}` });
     const page = await context.newPage();
     await page.goto('/api/health'); await page.addScriptTag({ content: code });
     await page.evaluate((o) => (window as unknown as { SGDevice: { background: (o: unknown) => Promise<unknown> } }).SGDevice.background(o), { route: manifest.routes.venue, editable: 'Stage', email: manifest.account.email, password: manifest.account.password });
@@ -256,7 +256,7 @@ test('a partly recorded run resumes: interrupted sample, tab reload, joined copi
   test.skip(process.env.DEVICE_PACKET !== '1', 'Packet validation: set DEVICE_PACKET=1');
   test.setTimeout(10 * 60_000);
   const code = await collector;
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, baseURL: `http://127.0.0.1:${PROXY}` });
+  const context = await browser.newContext({ bypassCSP: true, viewport: { width: 1440, height: 900 }, baseURL: `http://127.0.0.1:${PROXY}` });
   const page = await context.newPage();
   const sg = () => page.evaluate(() => (window as unknown as SG).SGDevice.results.length);
   await page.goto('/api/health'); await page.addScriptTag({ content: code });

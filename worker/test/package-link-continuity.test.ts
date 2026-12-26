@@ -38,8 +38,9 @@ async function create() {
   expect(res.status).toBe(202);
   const id = ((await res.json()) as { id: string }).id;
   const files = (await env.DB.prepare("SELECT id, path, r2_key, writer FROM export_files WHERE package_id = ? ORDER BY path").bind(id).all<FileRow>()).results;
-  expect(files.map((f) => f.path)).toEqual(["stage/ground-plan.pdf", "stage/layout.dxf", "stage/section.pdf"]);
-  return { id, files };
+  expect(files.map((f) => f.path)).toEqual(["package-info.json", "stage/ground-plan.pdf", "stage/layout.dxf", "stage/section.pdf"]);
+  // The drawings are what these tests write and open; the package details come last.
+  return { id, files: [...files.slice(1), files[0]] };
 }
 const write = async (id: string, files: FileRow[]) => {
   for (const f of files) await handleExportMessage({ kind: "export", packageId: id, fileId: f.id }, env);
@@ -58,7 +59,7 @@ describe("a copied file link explains itself in every package state (#140)", () 
     expect(await open(id, "stage/layout.dxf")).toMatchObject({ status: 404, error: `File not found: stage/layout.dxf in package ${id} is not written yet. Reload the package and try again.` });
     await write(id, files.slice(0, 1));
     expect((await open(id, "stage/ground-plan.pdf")).status).toBe(200);
-    expect(await state(id)).toEqual({ "stage/ground-plan.pdf": "ready", "stage/layout.dxf": "pending", "stage/section.pdf": "pending" });
+    expect(await state(id)).toEqual({ "stage/ground-plan.pdf": "ready", "stage/layout.dxf": "pending", "stage/section.pdf": "pending", "package-info.json": "pending" });
     expect((await requestAs(owner, `/api/exports/${id}/archive`, { method: "HEAD" })).status).toBe(409);
   });
 

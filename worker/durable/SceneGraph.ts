@@ -33,6 +33,7 @@ import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { CAD_KIND, cadApplySchema, type CadApplyReceipt } from "../../shared/native-cad/saved";
 import { prepareCadApply } from "../services/cad-design";
 import { deriveStage, handoffSucceeded } from "../services/stage";
+import { noteSceneEdited } from "../services/withdrawals";
 import { liveScene } from "../db/deleted";
 
 interface Identity {
@@ -82,6 +83,7 @@ interface WorkspaceReceipt {
 }
 
 const WORKSPACE_PREVIEWS = "workspace-edit-previews/v1";
+const REGISTERED = "edited-scene-registered";
 /** Digests of the alternatives this coordinator computed and offered, newest last. */
 const WORKSPACE_OFFERS = "workspace-edit-offers/v1";
 const APPROVAL_TTL = 5 * 60_000;
@@ -134,6 +136,8 @@ export class SceneGraph implements DurableObject {
   }
   private async handle(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    // Internal (#548): asked while restoring, when D1 may not have the scene. No route leads here.
+    if (url.pathname === "/issued-revision") return Response.json({ revision: this.issuedRevision(), registered: await this.registered() });
     const identity = {
       sceneId: request.headers.get("X-Scene-Id")!,
       userId: request.headers.get("X-User-Id")!,
@@ -419,6 +423,20 @@ export class SceneGraph implements DurableObject {
     sql.exec(`INSERT INTO issued_revision VALUES (1, ?)
       ON CONFLICT(id) DO UPDATE SET revision = excluded.revision WHERE excluded.revision > revision`, revision);
   }
+  private issuedRevision(): number | null {
+    const { sql } = this.state.storage;
+    if (!sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'issued_revision'").toArray().length) return null;
+    return sql.exec<{ revision: number }>("SELECT revision FROM issued_revision").toArray()[0]?.revision ?? null;
+  }
+  /** Whether this scene is in the account's list of edited scenes (#548). Remembered here so it is asked once. */
+  private async registered(): Promise<boolean> {
+    return (await this.state.storage.get(REGISTERED)) === true;
+  }
+  /** The list first, the memory second, the number last: an interruption leaves too much evidence, never too little. */
+  private async register(identity: Identity) {
+    if (!(await this.registered()) && await noteSceneEdited(this.env, identity.userId, identity.sceneId))
+      await this.state.storage.put(REGISTERED, true);
+  }
   private async commit(
     identity: Identity,
     scene: Scene,
@@ -576,6 +594,7 @@ export class SceneGraph implements DurableObject {
         break;
       }
     }
+    await this.register(identity);
     this.noteIssued(next.revision);
     // D1 is the recovery source. Snapshot, accepted batch and both retention
     // limits share one transaction. Only then acknowledge or broadcast.

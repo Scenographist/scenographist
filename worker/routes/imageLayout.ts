@@ -45,6 +45,7 @@ import {
   type Scene,
   type SceneViolation,
 } from "../../shared/scene";
+import { userRoot, ownsKey } from "../lib/storage-keys";
 
 export const IMAGE_LAYOUT_KIND = "image_layout";
 
@@ -98,11 +99,11 @@ export async function loadLayoutJob(
 }
 
 /** A stored result that fails the schema fails the job. */
-async function failLayoutJob(env: Env, jobId: string, error: string) {
+async function failLayoutJob(env: Env, userId: string, jobId: string, error: string) {
   await env.DB.prepare(
-    "UPDATE generation_jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ?",
+    "UPDATE generation_jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND user_id = ?",
   )
-    .bind(error, now(), jobId)
+    .bind(error, now(), jobId, userId)
     .run();
   await notifyJob(env, jobId);
 }
@@ -179,7 +180,7 @@ export function createImageLayoutRoutes() {
       const userId = c.get("userId"),
         sceneId = c.req.param("id");
       await ownedScene(c.env.DB, sceneId, userId);
-      if (!input.assetKey.startsWith(`users/${userId}/`) || input.assetKey.includes(".."))
+      if (!ownsKey(userId, input.assetKey))
         throw new ApiError(400, "Image must be one of your uploads");
       const head = await c.env.BUCKET.head(input.assetKey);
       if (!head || !/^image\/(png|jpeg|webp)$/.test(head.httpMetadata?.contentType ?? ""))
@@ -254,10 +255,10 @@ export function createImageLayoutRoutes() {
     if (found.status !== "succeeded")
       return c.json({ jobId, status: found.status, error: found.error, objects: [], notice: IMAGE_LAYOUT_NOTICE });
     const raw = parseLayoutResult(found.result);
-    const keys = raw.ok ? layoutKeysProblem(raw.result, `users/${userId}/layouts/${jobId}/`) : null;
+    const keys = raw.ok ? layoutKeysProblem(raw.result, `${userRoot(userId)}layouts/${jobId}/`) : null;
     const parsed = keys ? { ok: false as const, error: keys } : raw;
     if (!parsed.ok) {
-      await failLayoutJob(c.env, jobId, parsed.error);
+      await failLayoutJob(c.env, userId, jobId, parsed.error);
       return c.json({ jobId, status: "failed", error: parsed.error, objects: [], notice: IMAGE_LAYOUT_NOTICE });
     }
     return c.json({
@@ -304,7 +305,7 @@ export function createImageLayoutRoutes() {
     const found = await job(c.env, userId, sceneId, jobId);
     const parsed = found.status === "succeeded" ? parseLayoutResult(found.result) : null;
     if (!parsed?.ok) throw new ApiError(409, "Layout job has no valid result to apply");
-    const keys = layoutKeysProblem(parsed.result, `users/${userId}/layouts/${jobId}/`);
+    const keys = layoutKeysProblem(parsed.result, `${userRoot(userId)}layouts/${jobId}/`);
     if (keys) throw new ApiError(409, keys);
     // #7 lets a structure-locked scene accept new objects, but a layout from
     // an image proposes set structure (walls, platforms, furniture blocks), so

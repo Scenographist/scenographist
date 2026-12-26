@@ -14,6 +14,7 @@ import { ApiError, notFound } from "../lib/errors";
 import { JOB_STATUSES } from "../../shared/dress";
 import { cancelJob, DEFAULT_CANCEL_REASON } from "../services/jobs";
 import { requiresReconciliation } from "../lib/job-reconciliation";
+import { userRoot } from "../lib/storage-keys";
 
 /** #9's retryJob: new row from request_json, superseded_by on the old row, one queue message. */
 export type RetryJob = (env: Env, userId: string, jobId: string) => Promise<{ id: string }>;
@@ -284,7 +285,7 @@ export function createJobRoutes(services: JobServices = {}) {
           : { label: row.status === "failed" ? "Failed" : row.status === "succeeded" ? "Finished" : "Status", at: row.finished_at ?? (row.status === "succeeded" || row.status === "failed" ? row.updated_at : null), detail: row.status === "failed" ? row.error : row.status },
       ].sort((a, b) => (a.at ?? "9999").localeCompare(b.at ?? "9999")),
       outputs: keys
-        .filter((k) => k.startsWith(`users/${row.user_id}/`))
+        .filter((k) => k.startsWith(userRoot(row.user_id)))
         .map((key) => ({ key, url: `/api/assets/${key}`, provenance })),
       triangles: row.triangle_count ?? null,
       boundingBox:
