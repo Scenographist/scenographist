@@ -76,5 +76,5 @@ it("searches the real catalogue", () => {
   choose("Videos");
   expect(screen.getByTestId("apps-no-match").textContent).toContain("No apps match in Videos.");
   fireEvent.click(screen.getByRole("button", { name: "Show all categories" }));
-  expect(listed()).toHaveLength(7);
+  expect(listed()).toHaveLength(12);
 });

@@ -243,7 +243,7 @@ generation job. Panel: `T` (top bar, command palette), `⇧T` saves a take.
 - `POST /api/commands/:id/undo` — rebuilds the scene before the batch from the latest earlier take plus the operation log, and sends the inverse (position, size, rotation, material, removed/added objects) as one new `rail` batch. A second undo is 409, as is a command whose batch has left the capped log. Credits spent on regenerate rows are not refunded.
 
 Tools (`shared/scene-tools.ts`, lengths in metres, rotations in degrees):
-`move`, `resize`, `rotate`, `set material`, `add` (a grey blockout primitive),
+`move`, `resize`, `rotate`, `set_material`, `add` (a grey blockout primitive),
 `remove` wrap the matching scene operation and are free; `regenerate` starts a
 new candidate for an object (draft or final) and is priced from
 `worker/services/pricing.ts`. Each tool has a strict zod schema and a

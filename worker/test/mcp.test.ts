@@ -1,5 +1,8 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { priceTable } from "../services/pricing";
+import { modelTools } from "../services/sceneCommands";
+import { tokenMaySpend } from "../services/mcp/proposals";
 import app from "../index";
 import {
   registerUser,
@@ -11,7 +14,9 @@ import {
   type TestUser,
 } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
-import { sceneTools } from "../../shared/scene-tools";
+import { z } from "zod";
+import { findTool, parseToolCall, sceneTools } from "../../shared/scene-tools";
+import { toolList } from "../services/mcp/tools";
 import type { SceneLog } from "../../shared/scene";
 
 const truss = primitive("platform", "truss", {
@@ -55,10 +60,17 @@ async function rpc(tok: string, method: string, params?: unknown, envOverride?: 
 async function call(tok: string, name: string, args: Record<string, unknown>) {
   const res = await rpc(tok, "tools/call", { name, arguments: args });
   expect(res.status).toBe(200);
-  return (await res.json()) as {
+  const body = (await res.json()) as {
     result?: { isError?: boolean; structuredContent: Record<string, any> };
     error?: { code: number; message: string };
   };
+  // Every result in this file is checked against the schema the server gives for its tool.
+  const schema = toolList().find((t) => t.name === (findTool(name)?.name ?? name))?.outputSchema;
+  if (body.result && schema) {
+    const checked = z.fromJSONSchema(schema as never).safeParse(body.result.structuredContent);
+    expect(checked.error, `${name} result`).toBeUndefined();
+  }
+  return body;
 }
 const sceneJson = (owner: TestUser, id = sceneId) => getScene(owner, id);
 const count = async (table: string) =>
@@ -132,7 +144,7 @@ describe("MCP protocol", () => {
   it("refuses unsupported HTTP protocol versions before executing scene tools", async () => {
     const before = await sceneJson(user);
     const commands = await count("scene_commands"), takes = await count("takes");
-    for (const version of ["2026-07-28", "2025-11-25", "2024-11-05", "invalid", "", "2025-06-18, 2025-03-26"]) {
+    for (const version of ["2026-07-28", "2024-11-05", "invalid", "", "2025-06-18, 2025-03-26"]) {
       const init = json("POST", { jsonrpc: "2.0", id: 1, method: "tools/call", params: {
         name: "move", arguments: { sceneId, id: "truss", position: { x: 0, y: 7.5, z: 0 } },
       } });
@@ -157,8 +169,8 @@ describe("MCP protocol", () => {
     }
   });
 
-  it("keeps both advertised HTTP revisions and headerless legacy negotiation", async () => {
-    for (const version of ["2025-06-18", "2025-03-26"]) {
+  it("serves every advertised HTTP revision and headerless legacy negotiation", async () => {
+    for (const version of ["2025-11-25", "2025-06-18", "2025-03-26"]) {
       const init = json("POST", { jsonrpc: "2.0", id: 1, method: "ping" });
       const headers = new Headers(init.headers);
       headers.set("MCP-Protocol-Version", version);
@@ -168,7 +180,11 @@ describe("MCP protocol", () => {
     }
     expect((await rpc(token, "ping")).status).toBe(200);
     const init = await rpc(token, "initialize", { protocolVersion: "2026-07-28", capabilities: {}, clientInfo: { name: "newer client", version: "1" } });
-    expect((await init.json()) as any).toMatchObject({ result: { protocolVersion: "2025-06-18" } });
+    expect((await init.json()) as any).toMatchObject({ result: { protocolVersion: "2025-11-25" } });
+    for (const version of ["2025-11-25", "2025-06-18", "2025-03-26"]) {
+      const asked = await rpc(token, "initialize", { protocolVersion: version, capabilities: {}, clientInfo: { name: "client", version: "1" } });
+      expect((await asked.json()) as any).toMatchObject({ result: { protocolVersion: version } });
+    }
   });
 
   it("lists the #11 registry: same names and input schemas, plus sceneId", async () => {
@@ -189,10 +205,61 @@ describe("MCP protocol", () => {
         tool.jsonSchema,
       );
     }
-    expect(byName.get("set material").inputSchema.properties.partId).toEqual({ type: "string", minLength: 1, maxLength: 100 });
+    expect(byName.get("set_material").inputSchema.properties.partId).toEqual({ type: "string", minLength: 1, maxLength: 100 });
     for (const name of ["list_scenes", "get_scene", "get_object", "changes_since", "submit_ops", "apply_proposal"])
       expect(byName.has(name)).toBe(true);
-    expect(byName.size).toBe(sceneTools.length + 6);
+    for (const name of ["list_projects", "list_takes", "get_job"]) expect(byName.has(name)).toBe(true);
+    expect(byName.size).toBe(sceneTools.length + 9);
+  });
+
+  it("gives every tool a safe name, a title, hints and an output schema (#1284)", async () => {
+    const { tools } = ((await (await rpc(token, "tools/list")).json()) as any).result;
+    const reader = (await makeToken(user, "other", { access: "read" })).token;
+    const offeredToReaders = new Set(((await (await rpc(reader, "tools/list")).json()) as any).result.tools.map((t: any) => t.name));
+    for (const tool of tools) {
+      expect(tool.name).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+      expect(tool.title, tool.name).toMatch(/^[A-Z][^_]+$/);
+      expect(tool.outputSchema, tool.name).toMatchObject({ type: "object" });
+      expect(tool.annotations, tool.name).toEqual({
+        readOnlyHint: expect.any(Boolean),
+        destructiveHint: expect.any(Boolean),
+        idempotentHint: expect.any(Boolean),
+        openWorldHint: false,
+      });
+      // The read-only hint is the same promise as the read-only token.
+      expect(tool.annotations.readOnlyHint, tool.name).toBe(offeredToReaders.has(tool.name));
+      if (tool.annotations.readOnlyHint) expect(tool.annotations.destructiveHint, tool.name).toBe(false);
+    }
+    const hints = new Map<string, any>(tools.map((t: any) => [t.name, t.annotations]));
+    for (const name of ["submit_ops", "apply_proposal", "remove", "move", "resize", "rotate", "set_material"])
+      expect(hints.get(name).destructiveHint, name).toBe(true);
+    for (const name of ["add", "regenerate"]) expect(hints.get(name).destructiveHint, name).toBe(false);
+    expect(new Set(tools.map((t: any) => t.name)).size).toBe(tools.length);
+  });
+
+  it("refuses a web page on another site and answers its own (#1284)", async () => {
+    const from = (origin: string) => {
+      const init = json("POST", { jsonrpc: "2.0", id: 1, method: "ping" });
+      const headers = new Headers(init.headers);
+      headers.set("Origin", origin);
+      return requestWithBearer(token, "/api/mcp", { ...init, headers });
+    };
+    expect((await from("https://attacker.example.test")).status).toBe(403);
+    expect((await from("null")).status).toBe(403);
+    expect((await from("https://example.com")).status).toBe(200);
+  });
+
+  it("reports a wrong value as a tool error the assistant can read (#1284)", async () => {
+    for (const [name, args] of [
+      ["get_scene", {}],
+      ["changes_since", { sceneId, since: -1 }],
+      ["submit_ops", { sceneId, baseRevision: 0, calls: [] }],
+      ["apply_proposal", { proposalId: "p", rows: ["1"] }],
+    ] as const) {
+      const body = await call(token, name, args);
+      expect(body.error, name).toBeUndefined();
+      expect(body.result, name).toMatchObject({ isError: true, structuredContent: { details: { status: 400 } } });
+    }
   });
 
   it("answers unknown methods with a JSON-RPC error", async () => {
@@ -253,9 +320,24 @@ describe("MCP scene tools", () => {
   });
 
   it("sets a whole object's material for free", async () => {
-    const body = await call(token, "set material", { sceneId, id: "proscenium", material: "oak" });
+    const body = await call(token, "set_material", { sceneId, id: "proscenium", material: "oak" });
     expect(body.result!.structuredContent.cost).toBe("free");
     expect((await sceneJson(user)).objects.find((o) => o.id === "proscenium")!.material).toBe("oak");
+  });
+
+  it("still takes the old name of set_material, and does not list it (#1284)", async () => {
+    const direct = await call(token, "set material", { sceneId, id: "proscenium", material: "oak" });
+    expect(direct.result!.structuredContent).toMatchObject({ applied: true, rows: [{ tool: "set_material" }] });
+    const batch = await call(token, "submit_ops", {
+      sceneId,
+      baseRevision: (await sceneJson(user)).revision,
+      calls: [{ tool: "set material", input: { id: "proscenium", material: "ash" } }],
+    });
+    expect(batch.result!.structuredContent.applied).toBe(true);
+    expect((await sceneJson(user)).objects.find((o) => o.id === "proscenium")!.material).toBe("ash");
+    const listed = ((await (await rpc(token, "tools/list")).json()) as any).result.tools.map((t: any) => t.name);
+    expect(listed).toContain("set_material");
+    expect(listed).not.toContain("set material");
   });
 
   it("rejects a validator violation or a lock with the validator's reason and leaves the scene unchanged", async () => {
@@ -317,7 +399,7 @@ describe("MCP scene tools", () => {
     const ok = await call(token, "submit_ops", {
       sceneId,
       baseRevision: base,
-      calls: [{ tool: "set material", input: { id: "riser", material: "black serge" } }],
+      calls: [{ tool: "set_material", input: { id: "riser", material: "black serge" } }],
     });
     expect(ok.result!.isError).toBeUndefined();
     expect(ok.result!.structuredContent.applied).toBe(true);
@@ -332,7 +414,7 @@ describe("stale and future revisions (#142)", () => {
     const body = await call(token, "submit_ops", {
       sceneId,
       baseRevision: current + 5,
-      calls: [{ tool: "set material", input: { id: "riser", material: "black serge" } }],
+      calls: [{ tool: "set_material", input: { id: "riser", material: "black serge" } }],
     });
     expect(body.result!.isError).toBe(true);
     expect(body.result!.structuredContent.details).toMatchObject({ status: 409, baseRevision: current + 5, currentRevision: current });
@@ -346,7 +428,7 @@ describe("token access and project scope (#142)", () => {
   it("lets a read token list and read, offers it only read tools and refuses every write", async () => {
     const read = (await makeToken(user, "other", { access: "read", sceneId })).token;
     const listed = (await (await rpc(read, "tools/list")).json()) as { result: { tools: { name: string }[] } };
-    expect(listed.result.tools.map((t) => t.name).sort()).toEqual(["changes_since", "get_object", "get_scene", "list_scenes"]);
+    expect(listed.result.tools.map((t) => t.name).sort()).toEqual(["changes_since", "get_job", "get_object", "get_scene", "list_projects", "list_scenes", "list_takes"]);
     expect((await call(read, "list_scenes", {})).result!.structuredContent.scenes.map((s: any) => s.id)).toEqual([sceneId]);
     const before = await sceneJson(user);
     expect((await call(read, "get_scene", { sceneId })).result!.structuredContent.revision).toBe(before.revision);
@@ -568,25 +650,30 @@ describe("Live link state", () => {
       const body = await (await requestAs(user, `/api/live-links?sceneId=${id}`)).json() as { clients: { kind: string; state: string }[] };
       return body.clients.find(client => client.kind === "unreal");
     };
-    expect(await row(elsewhere)).toMatchObject({ state: "not installed" });
+    expect(await row(elsewhere)).toBeUndefined();
     expect(await row(sceneId)).toMatchObject({ state: "waiting" });
     expect((await call(grant.token, "get_scene", { sceneId })).result?.isError).toBeUndefined();
     expect(await row(sceneId)).toMatchObject({ state: "connected" });
     // A fixture clock boundary: the next HTTP read uses the same grant policy.
     await env.DB.prepare("UPDATE api_tokens SET expires_at = ? WHERE id = ?").bind("2000-01-01T00:00:00.000Z", grant.id).run();
     expect((await rpc(grant.token, "tools/call", { name: "get_scene", arguments: { sceneId } })).status).toBe(401);
-    expect(await row(sceneId)).toMatchObject({ state: "not installed" });
+    expect(await row(sceneId)).toBeUndefined();
     const list = await requestAs(user, "/api/tokens");
     expect(list.headers.get("Cache-Control")).toBe("private, no-store");
     expect(await list.text()).not.toContain(grant.token);
   });
 
-  it("passes through not installed, waiting, connected and out of sync", async () => {
+  it("has one row per connection, passing through waiting, connected and out of sync", async () => {
     const state = async () =>
       ((await (await requestAs(user, `/api/live-links?sceneId=${sceneId}`)).json()) as any).clients as any[];
     let rows = await state();
-    expect(rows.map((r) => r.kind)).toEqual(["blender", "unreal", "unity"]);
-    expect(rows.find((r) => r.kind === "unreal").state).toBe("not installed");
+    expect(rows).toMatchObject([{ kind: "blender", label: "Blender", signIn: false }]);
+    // Two connections of one kind are two rows; the newer kinds are kept as asked.
+    for (const kind of ["claude", "chatgpt", "godot"]) await makeToken(user, kind);
+    expect((await state()).map((r) => r.kind)).toEqual(["godot", "chatgpt", "claude", "blender"]);
+    expect((await env.DB.prepare("SELECT DISTINCT client_kind FROM api_tokens WHERE application IS NOT NULL").all()).results).toEqual([{ client_kind: "other" }]);
+    const listed = (await (await requestAs(user, "/api/tokens")).json()) as any[];
+    expect(listed.map((t) => t.clientKind)).toEqual(["godot", "chatgpt", "claude", "blender"]);
     expect(rows.find((r) => r.kind === "blender").state).toBe("waiting");
     await call(token, "get_scene", { sceneId });
     rows = await state();
@@ -610,5 +697,129 @@ describe("MCP rate limit", () => {
     expect(res.status).toBe(200);
     const noDefault = { ...env, RL_DEFAULT: refused };
     expect((await rpc(token, "ping", undefined, noDefault)).status).toBe(200);
+  });
+});
+
+describe("paid tools a connector can propose (#1288)", () => {
+  const chair = { kind: "volume", name: "Throne", position: { x: -8, y: 1, z: 6 }, size: { width: 1, depth: 1, height: 2 }, prompt: "A carved oak throne" };
+  const revision = async () => (await sceneJson(user)).revision;
+  let maker: string;
+  beforeEach(async () => {
+    (env as { MESHY_API_KEY?: string }).MESHY_API_KEY = "fake";
+    vi.spyOn(env.GENERATION_QUEUE, "send").mockResolvedValue(undefined as never);
+    maker = (await makeToken(user, "other", { scopes: ["generate", "render"] })).token;
+  });
+  const propose = async (tok = maker) => (await call(tok, "generate_object", { sceneId, ...chair })).result!.structuredContent;
+  const approve = (id: string) => requestAs(user, `/api/live-links/proposals/${id}/approve`, json("POST", {}));
+
+  it("generate_object makes a priced proposal: no job, no object, no charge", async () => {
+    const before = await sceneJson(user);
+    const quote = await propose();
+    expect(quote).toMatchObject({ applied: false, cost: { credits: 20 }, rows: [{ tool: "generate_object", objectName: "Throne", cost: { credits: 20 } }] });
+    expect(quote.confirm).toMatch(/may not spend/);
+    expect(await sceneJson(user)).toEqual(before);
+    expect(await count("generation_jobs")).toBe(0);
+    expect(await count("scene_commands")).toBe(0);
+    const tried = await call(maker, "apply_proposal", { proposalId: quote.proposalId });
+    expect(tried.result!.structuredContent.details).toMatchObject({ status: 403, approval: "pending" });
+    expect(await count("generation_jobs")).toBe(0);
+  });
+
+  it("the owner's approval adds the shape as one scene edit and starts one job, as the app does", async () => {
+    const at = await revision();
+    const quote = await propose();
+    const approved = await approve(quote.proposalId);
+    expect(approved.status).toBe(201);
+    expect((await approved.json()) as any).toMatchObject({ command: { creditsCharged: 20 }, jobs: [expect.any(String)] });
+    const scene = await sceneJson(user);
+    // One edit from the connector; saving its take is the second, as in the app.
+    const log = (await (await requestAs(user, `/api/scenes/${sceneId}/ops?since=${at}`)).json()) as SceneLog[];
+    expect(log.map((e) => [e.source, e.ops.map((o) => o.type)])).toEqual([["mcp", ["add"]], ["takes", ["set scene setting"]]]);
+    const throne = scene.objects.find((o) => o.name === "Throne")!;
+    const job = await env.DB.prepare("SELECT * FROM generation_jobs").first<any>();
+    expect(job).toMatchObject({ kind: "object", object_id: throne.id, cost_credits: 20, status: "queued" });
+    expect(job.prompt).toContain("A carved oak throne");
+    expect((await approve(quote.proposalId)).status).toBe(409);
+    expect(await count("generation_jobs")).toBe(1);
+  });
+
+  it("is refused by the same scene rules as an edit, and in submit_ops", async () => {
+    const outside = await call(maker, "generate_object", { sceneId, ...chair, position: { x: 500, y: 1, z: 0 } });
+    expect(outside.result!.structuredContent.details.status).toBe(422);
+    const figure = await call(maker, "generate_object", { sceneId, ...chair, kind: "figure" });
+    expect(figure.result!.structuredContent.details.status).toBe(400);
+    const batch = await call(maker, "submit_ops", { sceneId, baseRevision: await revision(), calls: [{ tool: "generate_object", input: chair }] });
+    expect(batch.result!.structuredContent.details.status).toBe(400);
+    expect(await count("mcp_proposals")).toBe(0);
+  });
+
+  it("a proposal that no longer fits when approved changes nothing", async () => {
+    const quote = await propose();
+    await env.DB.prepare("UPDATE mcp_proposals SET calls = replace(calls, '\"x\":-8', '\"x\":800') WHERE id = ?").bind(quote.proposalId).run();
+    const at = await revision();
+    expect((await approve(quote.proposalId)).status).toBe(422);
+    expect(await revision()).toBe(at);
+    expect(await count("generation_jobs")).toBe(0);
+  });
+
+  it("when the job cannot start, the shape is taken out again and the proposal can be tried again", async () => {
+    const quote = await propose();
+    const prepare = env.DB.prepare.bind(env.DB);
+    const broken = vi.spyOn(env.DB, "prepare").mockImplementation((sql: string) => {
+      if (sql.startsWith("INSERT INTO generation_jobs")) throw new Error("synthetic failure");
+      return prepare(sql);
+    });
+    expect((await approve(quote.proposalId)).status).toBe(500);
+    broken.mockRestore();
+    expect((await sceneJson(user)).objects.some((o) => o.name === "Throne")).toBe(false);
+    expect((await approve(quote.proposalId)).status).toBe(201);
+    expect((await sceneJson(user)).objects.filter((o) => o.name === "Throne")).toHaveLength(1);
+    expect(await count("generation_jobs")).toBe(1);
+  });
+
+  it("a price that rose since the proposal is shown and approved again, never charged unseen", async () => {
+    const quote = await propose();
+    await env.DB.prepare("UPDATE mcp_proposals SET credits = 5, rows = json_set(rows, '$[0].credits', 5) WHERE id = ?").bind(quote.proposalId).run();
+    const first = await approve(quote.proposalId);
+    expect(first.status).toBe(409);
+    expect(((await first.json()) as any).error).toMatch(/price is now 20 credits/);
+    expect(await count("generation_jobs")).toBe(0);
+    const { proposals } = (await (await requestAs(user, "/api/live-links/proposals")).json()) as any;
+    expect(proposals).toMatchObject([{ id: quote.proposalId, credits: 20 }]);
+    expect((await approve(quote.proposalId)).status).toBe(201);
+  });
+
+  it("a sign-in connection can never spend, even if its row says it may", async () => {
+    const { id, token: spender } = await makeToken(user, "other", { allowSpending: true, scopes: ["generate"] });
+    await env.DB.prepare("UPDATE api_tokens SET oauth_client_id = 'https://client.example.test/c.json' WHERE id = ?").bind(id).run();
+    expect(await tokenMaySpend(env, id)).toBe(false);
+    await env.DB.prepare("UPDATE api_tokens SET oauth_client_id = NULL WHERE id = ?").bind(id).run();
+    expect(await tokenMaySpend(env, id)).toBe(true);
+    expect((await propose(spender)).confirm).toMatch(/Call apply_proposal/);
+  });
+
+  it("without a price a tool refuses with the reason; adding a price means wiring the tool", async () => {
+    expect(priceTable.filter((r) => ["scene", "render", "still"].includes(r.kind))).toEqual([]);
+    for (const [name, args] of [["generate_scene", { projectId: "p", prompt: "A harbour at night" }], ["render_still", { sceneId }]] as const) {
+      const { result } = await call(maker, name, args);
+      expect(result!.isError, name).toBe(true);
+      expect(result!.structuredContent.details).toEqual({ status: 503, reason: "price_missing" });
+      expect(result!.structuredContent.error).toMatch(/no price yet/);
+    }
+    expect(await count("mcp_proposals")).toBe(0);
+    expect(await count("generation_jobs")).toBe(0);
+  });
+
+  it("each needs its own permission", async () => {
+    for (const [name, permission] of [["generate_object", "generate"], ["generate_scene", "generate"], ["render_still", "render"]]) {
+      const { result } = await call(token, name, {});
+      expect(result!.structuredContent.details, name).toMatchObject({ status: 403, permission });
+    }
+  });
+
+  it("the command rail is not offered generate_object and discards it", () => {
+    expect(modelTools().map((t) => t.name)).not.toContain("generate_object");
+    expect(parseToolCall({ tool: "generate_object", input: chair })).toBeNull();
+    expect(parseToolCall({ tool: "generate_object", input: chair }, true)).not.toBeNull();
   });
 });

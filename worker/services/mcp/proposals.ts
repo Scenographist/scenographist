@@ -10,14 +10,20 @@
  *
  * Who may make the second step: the token itself only when it was created
  * with "allow spending"; otherwise the signed-in user approves the proposal in
- * the app (Live link tokens panel), and the tool can only read its status.
+ * the app (Live link tokens panel), and the tool can only read its status. A
+ * sign-in connection never can, whatever its row says (#1288).
+ *
+ * The price is the server's price when the proposal is applied. When that is
+ * more than the proposal shows, nothing is applied: the proposal takes the new
+ * price and waits to be approved again, so nobody pays more than they saw.
  */
 import type { Env } from "../../env";
 import { ApiError, badRequest, notFound } from "../../lib/errors";
 import { liveScene } from "../../db/deleted";
 import { id as prefixedId, now } from "../../lib/ids";
-import { applyCommand, type OperationRow } from "../sceneCommands";
-import type { ToolCall } from "../../../shared/scene-tools";
+import { readScene } from "../takes";
+import { applyCommand, planCommands, planContext, type OperationRow } from "../sceneCommands";
+import type { ConnectorCall } from "../../../shared/scene-tools";
 
 export type ProposalStatus = "pending" | "applied" | "rejected";
 export type ProposalRow = Omit<OperationRow, "op" | "kind">;
@@ -27,7 +33,7 @@ export interface Proposal {
   sceneId: string;
   tokenId: string;
   clientKind: string;
-  calls: ToolCall[];
+  calls: ConnectorCall[];
   rows: ProposalRow[];
   credits: number;
   revision: number;
@@ -66,7 +72,7 @@ const toProposal = (r: Row): Proposal => ({
   decidedAt: r.decided_at,
 });
 
-export const mcpInstruction = (clientKind: string, calls: ToolCall[]) =>
+export const mcpInstruction = (clientKind: string, calls: ConnectorCall[]) =>
   `MCP (${clientKind}): ${calls.map((c) => c.tool).join(", ")}`.slice(0, 2000);
 
 export async function createProposal(
@@ -76,7 +82,7 @@ export async function createProposal(
     sceneId: string;
     tokenId: string;
     clientKind: string;
-    calls: ToolCall[];
+    calls: ConnectorCall[];
     rows: ProposalRow[];
     revision: number;
   },
@@ -138,6 +144,28 @@ export async function listProposals(
   return results.map(toProposal);
 }
 
+/** Refuse, and show the new price, when a named row now costs more than the proposal says. */
+async function assertPriceShown(env: Env, userId: string, proposal: Proposal, indexes: number[]) {
+  const scene = await readScene(env, userId, proposal.sceneId);
+  const context = await planContext(env, userId, scene, proposal.calls, "mcp");
+  const { rows: planned } = planCommands(scene, proposal.calls, null, context);
+  const now = new Map(planned.flatMap((r) => (r.kind === "operation" ? [[r.index, r] as const] : [])));
+  // A row the scene refuses today is left to the apply service, which says why.
+  if (!proposal.rows.some((r) => indexes.includes(r.index) && (now.get(r.index)?.credits ?? 0) > r.credits)) return;
+  const rows = proposal.rows.map((r) => {
+    const next = now.get(r.index);
+    return next ? { ...r, credits: next.credits, summary: next.summary } : r;
+  });
+  const credits = rows.reduce((sum, r) => sum + r.credits, 0);
+  await env.DB.prepare("UPDATE mcp_proposals SET rows = ?, credits = ? WHERE id = ? AND user_id = ? AND status = 'pending'")
+    .bind(JSON.stringify(rows), credits, proposal.id, userId)
+    .run();
+  throw new ApiError(409, `The price is now ${credits} credits. Nothing was applied or spent. Check the new price and approve it again.`, {
+    proposalId: proposal.id,
+    credits,
+  });
+}
+
 /**
  * Apply the named rows (indexes into the proposal's calls; all when omitted)
  * through the #11 apply service with source "mcp". The proposal is claimed
@@ -156,6 +184,7 @@ export async function applyProposal(
   if (!indexes.length || indexes.some((i) => !Number.isInteger(i) || i < 0 || i >= proposal.calls.length))
     throw badRequest("rows must name calls of this proposal by index");
   const calls = [...new Set(indexes)].sort((a, b) => a - b).map((i) => proposal.calls[i]);
+  await assertPriceShown(env, userId, proposal, indexes);
   const claim = await env.DB.prepare(
     "UPDATE mcp_proposals SET status = 'applied', decided_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
   )
@@ -194,7 +223,7 @@ export async function rejectProposal(env: Env, userId: string, proposalId: strin
 }
 
 export async function tokenMaySpend(env: Env, tokenId: string) {
-  const row = await env.DB.prepare("SELECT allow_spending FROM api_tokens WHERE id = ?")
+  const row = await env.DB.prepare("SELECT allow_spending FROM api_tokens WHERE id = ? AND oauth_client_id IS NULL")
     .bind(tokenId)
     .first<{ allow_spending: number }>();
   return row?.allow_spending === 1;

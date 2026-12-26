@@ -42,6 +42,14 @@
       "summary": "Adds project_media_versions: one row per scanned upload version.",
       "workerFirst": "Uploads fail once scanning is on, and the hourly quarantine sweep fails.",
       "workerRollback": "Safe. The older Worker does not read the table."
+    },
+    {
+      "number": 62,
+      "name": "0062_connector_scopes.sql",
+      "pr": 1491,
+      "summary": "Connections: extra permissions and the application behind them, plus acknowledgements of published takes.",
+      "workerFirst": "Creating, refreshing and using any connection fails until the migration is applied.",
+      "workerRollback": "Safe. The older Worker reads none of it, so connections only read and edit scenes again."
     }
   ]
 }

@@ -66,7 +66,9 @@ async function snapshot(env: Env, userId: string, sceneId: string, takeId?: stri
   return { scene: (await res.json()) as Scene };
 }
 
-async function plan(env: Env, userId: string, sceneId: string, body: z.infer<typeof exportRequestSchema>) {
+export type ExportRequest = z.infer<typeof exportRequestSchema>;
+/** What a package would hold, without writing anything. */
+export async function planExport(env: Env, userId: string, sceneId: string, body: ExportRequest) {
   await ownedScene(env.DB, sceneId, userId);
   const { scene, take } = await snapshot(env, userId, sceneId, body.options.takeId);
   // The snapshot is stored as read; options are applied again at write time.
@@ -119,31 +121,33 @@ const exportsApp = new Hono<AppEnv>();
 
 exportsApp.post("/api/scenes/:id/exports/plan", async (c) => {
   const body = await parseBody(await c.req.json().catch(() => null), exportRequestSchema);
-  const { plan: result } = await plan(c.env, c.get("userId"), c.req.param("id"), body);
+  const { plan: result } = await planExport(c.env, c.get("userId"), c.req.param("id"), body);
   return c.json(result);
 });
 
-exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c) => {
-  const userId = c.get("userId"),
-    sceneId = c.req.param("id");
-  const body = await parseBody(await c.req.json().catch(() => null), exportRequestSchema);
-  const { scene, take, options, plan: result } = await plan(c.env, userId, sceneId, body);
+/**
+ * Create a package and start writing it. Returns its id at once; the queue
+ * writes the files. The export route and the connector tool (#1287) call this.
+ * `requestKey` is the caller's Idempotency-Key.
+ */
+export async function createExport(env: Env, userId: string, sceneId: string, body: ExportRequest, requestKey?: string) {
+  const { scene, take, options, plan: result } = await planExport(env, userId, sceneId, body);
   // The caller's Idempotency-Key, when sent, names this request (#469): a
   // repeat answers with the package the first attempt created. The key belongs
   // to that request: used again for another scene, kind or options it is
   // refused (409) rather than answered with a package for something else.
-  const key = c.req.header("Idempotency-Key")?.trim();
+  const key = requestKey?.trim();
   if (key !== undefined && (!key || key.length > 200)) throw badRequest("Idempotency-Key must be 1 to 200 characters");
   const replay = async () => {
-    const existing = key ? await packageForRequest(c.env.DB, userId, key) : null;
+    const existing = key ? await packageForRequest(env.DB, userId, key) : null;
     if (existing && (existing.scene_id !== sceneId || existing.kind !== body.kind || JSON.stringify(requestedOptions(existing.options)) !== JSON.stringify(body.options)))
       throw new ApiError(409, "This Idempotency-Key was already used for a different export request");
-    return existing ? c.json({ id: existing.id, status: packageStatus(existing) }, 202) : null;
+    return existing ? { id: existing.id, status: packageStatus(existing) } : null;
   };
   const earlier = await replay();
   if (earlier) return earlier;
   const full = async () =>
-    ((await c.env.DB.prepare(OPEN_EXPORTS).bind(userId, sceneId).first<number>("COUNT(*)")) ?? 0) >= MAX_OPEN_EXPORTS_PER_PROJECT;
+    ((await env.DB.prepare(OPEN_EXPORTS).bind(userId, sceneId).first<number>("COUNT(*)")) ?? 0) >= MAX_OPEN_EXPORTS_PER_PROJECT;
   if (result.files.length && (await full())) throw tooManyExports();
   const packageId = id("exp");
   const prefix = `${userRoot(userId)}exports/${packageId}/`;
@@ -151,11 +155,11 @@ exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c)
   const files = result.files.map((f) => ({ ...f, id: id("expf"), r2Key: prefix + f.path }));
   // Recovery is registered before any row exists, closing the window between
   // the insert and the sends (as generation jobs do).
-  await registerExportRecovery(c.env, packageId);
+  await registerExportRecovery(env, packageId);
   try {
     // One transaction: the package, its file rows and the dispatch intent.
-    await c.env.DB.batch([
-      c.env.DB.prepare(
+    await env.DB.batch([
+      env.DB.prepare(
         "INSERT INTO export_packages (id, user_id, scene_id, kind, options, snapshot, take_source, status, r2_prefix, created_at, updated_at) " +
           // Checked again here: two requests can both pass the check above. With
           // no package row, the file rows fail their foreign key and nothing is written.
@@ -179,11 +183,11 @@ exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c)
         MAX_OPEN_EXPORTS_PER_PROJECT,
       ),
       ...files.map((f) =>
-        c.env.DB.prepare(
+        env.DB.prepare(
           "INSERT INTO export_files (id, package_id, path, writer, size_bytes, fidelity, r2_key, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued')",
         ).bind(f.id, packageId, f.path, f.writer, f.estimatedBytes, f.fidelity, f.r2Key),
       ),
-      dispatchIntent(c.env.DB, { packageId, userId, requestId: key ?? id("expreq"), files: files.length, time }),
+      dispatchIntent(env.DB, { packageId, userId, requestId: key ?? id("expreq"), files: files.length, time }),
     ]);
   } catch (error) {
     // A concurrent request with the same key won the insert.
@@ -197,12 +201,17 @@ exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c)
   // message, without the caller retrying.
   try {
     // A package with no files is already succeeded; the scene is handed off now.
-    if (!files.length) await markHandedOff(c.env, packageId);
-    await dispatchPackage(c.env, packageId);
+    if (!files.length) await markHandedOff(env, packageId);
+    await dispatchPackage(env, packageId);
   } catch (error) {
     console.error(`Export dispatch deferred for ${packageId}:`, error);
   }
-  return c.json({ id: packageId, status: files.length ? "queued" : "succeeded" }, 202);
+  return { id: packageId, status: files.length ? "queued" : "succeeded" };
+}
+
+exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c) => {
+  const body = await parseBody(await c.req.json().catch(() => null), exportRequestSchema);
+  return c.json(await createExport(c.env, c.get("userId"), c.req.param("id"), body, c.req.header("Idempotency-Key")), 202);
 });
 
 /**
@@ -299,7 +308,7 @@ exportsApp.get("/api/scenes/:id/export-history", async (c) => {
   return c.json({ packages, next: rows.length > HISTORY_PAGE ? page[page.length - 1].id : null });
 });
 
-async function ownedPackage(db: D1Database, packageId: string, userId: string) {
+export async function ownedPackage(db: D1Database, packageId: string, userId: string) {
   const row = await db
     .prepare("SELECT * FROM export_packages WHERE id = ? AND user_id = ?")
     .bind(packageId, userId)
@@ -335,16 +344,16 @@ exportsApp.post("/api/exports/:id/cancel", async (c) => {
   return c.json({ id: pkg.id, status: "cancelled" });
 });
 
+/** Application ceiling bounds both streaming work and R2 subrequests. */
+export const MAX_ARCHIVE_FILES = 4096;
 /**
  * Every written file of a succeeded package as one store-only ZIP, streamed
  * from R2 one file at a time with the package paths unchanged (#160).
  */
-/** Application ceiling bounds both streaming work and R2 subrequests. */
-export const MAX_ARCHIVE_FILES = 4096;
-exportsApp.on(["GET", "HEAD"], "/api/exports/:id/archive", async (c) => {
-  const pkg = await ownedPackage(c.env.DB, c.req.param("id"), c.get("userId"));
+export async function packageArchive(env: Env, userId: string, packageId: string, method: string) {
+  const pkg = await ownedPackage(env.DB, packageId, userId);
   if (packageStatus(pkg) !== "succeeded") throw new ApiError(409, "Only a succeeded package can be downloaded as a ZIP");
-  const { results } = await c.env.DB.prepare(
+  const { results } = await env.DB.prepare(
     "SELECT path, r2_key, size_bytes, status FROM export_files WHERE package_id = ? ORDER BY path LIMIT ?",
   )
     .bind(pkg.id, MAX_ARCHIVE_FILES + 1)
@@ -359,7 +368,7 @@ exportsApp.on(["GET", "HEAD"], "/api/exports/:id/archive", async (c) => {
       name: f.path,
       size: f.size_bytes!,
       open: async () => {
-        const object = await c.env.BUCKET.get(f.r2_key);
+        const object = await env.BUCKET.get(f.r2_key);
         if (!object) throw new Error(`${f.path} is no longer stored`);
         if (object.size !== f.size_bytes) {
           await object.body.cancel();
@@ -384,7 +393,7 @@ exportsApp.on(["GET", "HEAD"], "/api/exports/:id/archive", async (c) => {
   headers.set("Cache-Control", "private, no-store");
   // The preflight validates persisted metadata/ownership, not R2 existence.
   // GET validates each object as it streams, with one GET per manifest file.
-  if (c.req.method === "HEAD") return new Response(null, { headers });
+  if (method === "HEAD") return new Response(null, { headers });
   const modified = new Date(pkg.updated_at);
   // A fixed-length stream keeps Content-Length on the streamed response.
   const { readable, writable } = new FixedLengthStream(length);
@@ -392,19 +401,23 @@ exportsApp.on(["GET", "HEAD"], "/api/exports/:id/archive", async (c) => {
     .pipeTo(writable)
     .catch((error) => console.error(`Export ${pkg.id} ZIP failed:`, error));
   return new Response(readable, { headers });
-});
+}
+exportsApp.on(["GET", "HEAD"], "/api/exports/:id/archive", (c) =>
+  packageArchive(c.env, c.get("userId"), c.req.param("id"), c.req.method),
+);
 
-exportsApp.get("/api/exports/:id", async (c) => {
-  const pkg = await ownedPackage(c.env.DB, c.req.param("id"), c.get("userId"));
-  const { results } = await c.env.DB.prepare(
+/** A package with the state of every file: what the Export dialog and the connector tool report. */
+export async function packageView(env: Env, userId: string, packageId: string) {
+  const pkg = await ownedPackage(env.DB, packageId, userId);
+  const { results } = await env.DB.prepare(
     "SELECT path, writer, size_bytes, fidelity, status, error FROM export_files WHERE package_id = ? ORDER BY path",
   )
     .bind(pkg.id)
     .all<{ path: string; writer: string; size_bytes: number | null; fidelity: string; status: string; error: string | null }>();
-  const frozen = await c.env.DB.prepare(`SELECT p.take_source, ${FROZEN} FROM export_packages p ${FROZEN_TAKE} WHERE p.id = ?`)
+  const frozen = await env.DB.prepare(`SELECT p.take_source, ${FROZEN} FROM export_packages p ${FROZEN_TAKE} WHERE p.id = ?`)
     .bind(pkg.id)
     .first<FrozenRow>();
-  return c.json({
+  return {
     id: pkg.id,
     sceneId: pkg.scene_id,
     kind: pkg.kind,
@@ -423,8 +436,9 @@ exportsApp.get("/api/exports/:id", async (c) => {
       error: f.error,
       url: f.status === "succeeded" ? `/api/exports/${pkg.id}/files/${f.path}` : null,
     })),
-  });
-});
+  };
+}
+exportsApp.get("/api/exports/:id", async (c) => c.json(await packageView(c.env, c.get("userId"), c.req.param("id"))));
 
 exportsApp.get("/api/exports/:id/files/*", async (c) => {
   const pkg = await ownedPackage(c.env.DB, c.req.param("id"), c.get("userId"));

@@ -1,23 +1,21 @@
 /**
  * Stateless MCP (Streamable HTTP, JSON responses) over the #11 scene tools.
  *
- * tools/list is the shared/scene-tools.ts registry (each input schema plus a
- * sceneId) and five MCP tools: list_scenes, get_scene, get_object,
- * changes_since and submit_ops, plus apply_proposal for the paid second step.
+ * tools/list comes from ./tools.ts: the shared/scene-tools.ts registry (each
+ * input schema plus a sceneId) and the MCP tools beside it.
  * Every edit goes through applyCommand in worker/services/sceneCommands.ts
  * with source "mcp": the same plan, ownership check, one batch through the
  * scene's Durable Object (#3 log), the same take (createTake, #10) and the same
  * scene_commands row the Console undoes. No operation is reimplemented here,
  * no validator rule is re-checked and no applied operation is stored here.
  */
-import type { Env, Variables } from "../../env";
 import type { Scene, SceneLog } from "../../../shared/scene";
 import {
   callTarget,
   findTool,
-  sceneTools,
+  generateObjectTool,
   toolCallSchema,
-  type SceneTool,
+  type ConnectorCall,
   type ToolCall,
 } from "../../../shared/scene-tools";
 import { sceneRequest } from "../scene";
@@ -38,17 +36,28 @@ import {
   tokenMaySpend,
   type ProposalRow,
 } from "./proposals";
-import { ApiError } from "../../lib/errors";
+import {
+  allows,
+  checkSceneScope,
+  int,
+  invalidInput,
+  OAuthScopeRequired,
+  parseArgs,
+  requireScope,
+  service,
+  str,
+  tokenGrant,
+  ToolError,
+  type Caller,
+} from "./access";
+import { assertPlanAllowsTool } from "./planGate";
+import { toolList, toolNamed } from "./tools";
+import { isWorkspaceTool, runWorkspaceTool } from "./workspaceTools";
 import { id as prefixedId, now } from "../../lib/ids";
 
-export const SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26"];
-export const SERVER_INFO = { name: "scenographist", version: "0.2.0" };
-
-interface Caller {
-  env: Env;
-  userId: string;
-  token: NonNullable<Variables["apiToken"]>;
-}
+/** Newest first: a client that asks for anything else is offered the first. */
+export const SUPPORTED_PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26"];
+export const SERVER_INFO = { name: "scenographist", title: "Scenographist", version: "0.3.0" };
 
 interface RpcRequest {
   jsonrpc: "2.0";
@@ -65,189 +74,6 @@ export class RpcError extends Error {
   ) {
     super(message);
   }
-}
-
-/** The HTTP transport turns a valid OAuth scope refusal into a challenge. */
-export class OAuthWriteScopeRequired extends Error {
-  constructor(readonly requestId: string | number | null) {
-    super("This tool needs the scenes:write scope");
-  }
-}
-
-/** A tool-level failure: returned as a result with isError, per the MCP spec. */
-class ToolError extends Error {
-  constructor(
-    message: string,
-    readonly details?: unknown,
-  ) {
-    super(message);
-  }
-}
-
-const sceneIdJson = { type: "string", minLength: 1, maxLength: 200, description: "Scene id" };
-const sceneArg = { sceneId: sceneIdJson };
-const callJson = {
-  type: "object",
-  properties: {
-    tool: { type: "string", enum: sceneTools.map((t) => t.name) },
-    input: { type: "object", description: "The input of that scene tool, as tools/list gives it (without sceneId)" },
-  },
-  required: ["tool", "input"],
-  additionalProperties: false,
-};
-
-/** A registry tool's MCP input schema: its own JSON Schema plus sceneId. */
-export function sceneToolSchema(tool: SceneTool) {
-  const schema = tool.jsonSchema as { properties: Record<string, unknown>; required: string[] };
-  return {
-    ...tool.jsonSchema,
-    properties: { sceneId: sceneIdJson, ...schema.properties },
-    required: ["sceneId", ...schema.required],
-  };
-}
-
-const mcpTools = [
-  {
-    name: "list_scenes",
-    description: "List the scenes this token can read, with their revisions. Free.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  },
-  {
-    name: "get_scene",
-    description:
-      "Get one scene as JSON: objects with position and size in metres, status, provenance ('exact' or 'visual only') and the scene revision. Free.",
-    inputSchema: { type: "object", properties: sceneArg, required: ["sceneId"], additionalProperties: false },
-  },
-  {
-    name: "get_object",
-    description: "Get one object of a scene. Free.",
-    inputSchema: {
-      type: "object",
-      properties: { ...sceneArg, objectId: { type: "string", minLength: 1, maxLength: 100 } },
-      required: ["sceneId", "objectId"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "changes_since",
-    description:
-      "Batches accepted since a revision, read from the scene log. Returns resync: true when the revision is older than the log; then call get_scene. Free.",
-    inputSchema: {
-      type: "object",
-      properties: { ...sceneArg, since: { type: "integer", minimum: 0 } },
-      required: ["sceneId", "since"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "submit_ops",
-    description:
-      "Submit scene tool calls made against baseRevision, applied as one batch. If an object a call touches changed in the scene since then, nothing is applied and a conflict naming the objects is returned. A batch with a regenerate call is priced and proposed, not applied.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        ...sceneArg,
-        baseRevision: { type: "integer", minimum: 0 },
-        calls: { type: "array", minItems: 1, maxItems: 50, items: callJson },
-      },
-      required: ["sceneId", "baseRevision", "calls"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "apply_proposal",
-    description:
-      "Second step of a paid call: apply the rows of a proposal (indexes; all when omitted) and spend its credits. Only a token created with 'allow spending' may apply; for any other token the user approves the proposal in Scenographist and this returns its status.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        proposalId: { type: "string", minLength: 1, maxLength: 100 },
-        rows: { type: "array", minItems: 1, items: { type: "integer", minimum: 0 } },
-      },
-      required: ["proposalId"],
-      additionalProperties: false,
-    },
-  },
-];
-export const MCP_TOOL_NAMES = mcpTools.map((t) => t.name);
-
-export function toolList() {
-  return [
-    ...mcpTools,
-    ...sceneTools.map((t) => ({
-      name: t.name,
-      description: `${t.description} ${t.spendsCredits ? "Two-step: the first call returns the cost in credits and changes nothing." : "Free."}`,
-      inputSchema: sceneToolSchema(t),
-    })),
-  ];
-}
-
-function str(args: Record<string, unknown>, key: string) {
-  const value = args[key];
-  if (typeof value !== "string" || !value) throw new RpcError(-32602, `${key} must be a non-empty string`);
-  return value;
-}
-function int(args: Record<string, unknown>, key: string) {
-  const value = args[key];
-  if (!Number.isSafeInteger(value) || (value as number) < 0)
-    throw new RpcError(-32602, `${key} must be a non-negative integer`);
-  return value as number;
-}
-
-/** ApiErrors from the services become tool errors carrying the status and the validator's violations. */
-async function service<T>(work: () => Promise<T>): Promise<T> {
-  try {
-    return await work();
-  } catch (e) {
-    if (e instanceof ApiError)
-      throw new ToolError(e.message, {
-        status: e.status,
-        ...(e.details !== undefined ? { violations: e.details } : {}),
-      });
-    throw e;
-  }
-}
-
-/** Tools a read-only token may call (#142). Everything else can change a scene. */
-export const READ_TOOLS: ReadonlySet<string> = new Set(["list_scenes", "get_scene", "get_object", "changes_since"]);
-
-/** What a token may do (#142): read or write, on all scenes, one project or one scene. */
-interface TokenGrant {
-  access: "read" | "write";
-  projectId: string | null;
-}
-const grants = new WeakMap<Caller, Promise<TokenGrant>>();
-/** Read per request from the token row, so a changed grant applies on the next call. */
-function tokenGrant(caller: Caller): Promise<TokenGrant> {
-  let grant = grants.get(caller);
-  if (!grant) {
-    grant = caller.env.DB.prepare(
-      `SELECT access, project_id FROM api_tokens
-       WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`,
-    )
-      .bind(caller.token.id, caller.userId, new Date().toISOString())
-      .first<{ access: string; project_id: string | null }>()
-      .then((row) => {
-        if (!row) throw new ToolError("Connector access ended", { status: 401 });
-        return { access: row.access === "write" ? "write" : "read", projectId: row.project_id };
-      });
-    grants.set(caller, grant);
-  }
-  return grant;
-}
-
-/**
- * A scene-limited token reaches only its scene, a project-limited token only
- * that project's scenes; anything else is 404, like another user's scene.
- */
-async function checkSceneScope(caller: Caller, sceneId: string) {
-  if (caller.token.sceneId && caller.token.sceneId !== sceneId) throw new ToolError("Scene not found", { status: 404 });
-  const { projectId } = await tokenGrant(caller);
-  if (!projectId) return;
-  const inProject = await caller.env.DB.prepare("SELECT 1 AS ok FROM scenes WHERE id = ? AND user_id = ? AND project_id = ?")
-    .bind(sceneId, caller.userId, projectId)
-    .first();
-  if (!inProject) throw new ToolError("Scene not found", { status: 404 });
 }
 
 async function readScene(caller: Caller, sceneId: string): Promise<Scene> {
@@ -329,11 +155,11 @@ const rowView = (r: Omit<OperationRow, "op" | "kind">) => ({
  * "free". A batch with a paid call is planned and priced, stored as a
  * proposal and changes nothing; blocked rows return the validator's reason.
  */
-async function runCalls(caller: Caller, sceneId: string, calls: ToolCall[]) {
+async function runCalls(caller: Caller, sceneId: string, calls: ConnectorCall[]) {
   const scene = await readScene(caller, sceneId);
-  const paid = calls.some((c) => findTool(c.tool)!.spendsCredits);
+  const paid = calls.some((c) => (findTool(c.tool) ?? generateObjectTool).spendsCredits);
   if (paid) {
-    const context = await planContext(caller.env, caller.userId, scene, calls);
+    const context = await planContext(caller.env, caller.userId, scene, calls, "mcp");
     const { rows } = planCommands(scene, calls, null, context);
     const blocked = rows.filter((r): r is BlockedRow => r.kind === "blocked");
     if (blocked.length)
@@ -380,6 +206,18 @@ async function runCalls(caller: Caller, sceneId: string, calls: ToolCall[]) {
   return commandResult(caller, sceneId, result);
 }
 
+/**
+ * Paid work the price table has no row for (#1288). It is refused, never
+ * guessed: no proposal, no job and no charge. When pricing.ts gains a row for
+ * one of these, turn it into a proposal here.
+ */
+const NOT_PRICED = {
+  generate_scene:
+    "Making a whole scene from a prompt has no price yet, so it cannot be proposed. Nothing was made or spent. Use create_scene, then add or generate_object.",
+  render_still: "Rendering a still has no price yet, so it cannot be proposed. Nothing was made or spent.",
+} as const;
+const notPriced = (name: keyof typeof NOT_PRICED) => new ToolError(NOT_PRICED[name], { status: 503, reason: "price_missing" });
+
 async function commandResult(caller: Caller, sceneId: string, result: Awaited<ReturnType<typeof applyCommand>>) {
   const after = await readScene(caller, sceneId);
   await touchLink(caller, sceneId, after.revision);
@@ -402,12 +240,12 @@ async function callTool(
   args: Record<string, unknown>,
   requestId: string | number | null,
 ): Promise<unknown> {
-  if (!MCP_TOOL_NAMES.includes(name) && !findTool(name)) throw new RpcError(-32602, `Unknown tool: ${name}`);
+  const tool = toolNamed(name);
+  if (!tool) throw new RpcError(-32602, `Unknown tool: ${name}`);
   const grant = await tokenGrant(caller);
-  if (grant.access === "read" && !READ_TOOLS.has(name)) {
-    if (caller.token.oauthClientId) throw new OAuthWriteScopeRequired(requestId);
-    throw new ToolError("This token is read-only. Create a write token in Live link to change scenes.", { status: 403 });
-  }
+  requireScope(caller, grant, tool.needs, requestId);
+  await assertPlanAllowsTool(caller, tool.name);
+  if (isWorkspaceTool(name)) return runWorkspaceTool(caller, name, args);
   if (name === "list_scenes") {
     const binds: unknown[] = [caller.userId];
     if (caller.token.sceneId) binds.push(caller.token.sceneId);
@@ -459,7 +297,7 @@ async function callTool(
     const sceneId = str(args, "sceneId");
     const baseRevision = int(args, "baseRevision");
     if (!Array.isArray(args.calls) || !args.calls.length || args.calls.length > 50)
-      throw new RpcError(-32602, "calls must be an array of 1 to 50 scene tool calls");
+      throw invalidInput("calls must be an array of 1 to 50 scene tool calls");
     await checkSceneScope(caller, sceneId);
     const calls = parseCalls(args.calls);
     const scene = await readScene(caller, sceneId);
@@ -497,7 +335,7 @@ async function callTool(
     const proposalId = str(args, "proposalId");
     const rows = args.rows;
     if (rows !== undefined && (!Array.isArray(rows) || rows.some((r) => !Number.isSafeInteger(r) || r < 0)))
-      throw new RpcError(-32602, "rows must be an array of non-negative integers");
+      throw invalidInput("rows must be an array of non-negative integers");
     const proposal = await service(() => getProposal(caller.env, caller.userId, proposalId));
     if (proposal.tokenId !== caller.token.id) throw new ToolError("Proposal not found", { status: 404 });
     await checkSceneScope(caller, proposal.sceneId);
@@ -514,9 +352,12 @@ async function callTool(
     const result = await service(() => applyProposal(caller.env, caller.userId, proposalId, rows as number[] | undefined));
     return { proposalId, ...(await commandResult(caller, proposal.sceneId, result)) };
   }
+  if (name === "generate_scene" || name === "render_still") throw notPriced(name);
   const { sceneId: rawSceneId, ...input } = args;
   const sceneId = str({ sceneId: rawSceneId }, "sceneId");
   await checkSceneScope(caller, sceneId);
+  if (name === generateObjectTool.name)
+    return runCalls(caller, sceneId, [{ tool: "generate_object", input: parseArgs(generateObjectTool.input, input) as Record<string, unknown> }]);
   return runCalls(caller, sceneId, parseCalls([{ tool: name, input }]));
 }
 
@@ -566,7 +407,7 @@ export async function handleRpc(
           capabilities: { tools: { listChanged: false } },
           serverInfo: SERVER_INFO,
           instructions:
-            "Scene tools for Scenographist, the same ones the in-app command rail uses. Lengths are metres, rotations degrees. Read a scene with get_scene; pass its revision as baseRevision to submit_ops for conflict detection. regenerate spends credits and is two-step: the first call returns the cost and changes nothing.",
+            "Scene tools for Scenographist, the same ones the in-app command rail uses. Lengths are metres, rotations degrees. Read a scene with get_scene; pass its revision as baseRevision to submit_ops for conflict detection. regenerate and generate_object spend credits and are two-step: the first call returns the cost and changes nothing.",
         };
         break;
       }
@@ -574,9 +415,9 @@ export async function handleRpc(
         result = {};
         break;
       case "tools/list": {
-        // A read-only token is offered only the tools it may call.
-        const { access } = await tokenGrant(caller);
-        result = { tools: access === "read" ? toolList().filter((t) => READ_TOOLS.has(t.name)) : toolList() };
+        // A connection is offered only the tools it may call.
+        const grant = await tokenGrant(caller);
+        result = { tools: toolList().filter((t) => allows(grant, t.needs)).map(({ needs: _needs, ...listed }) => listed) };
         break;
       }
       case "tools/call": {
@@ -602,7 +443,7 @@ export async function handleRpc(
     return isNotification ? null : { jsonrpc: "2.0", id: req.id, result };
   } catch (e) {
     if (isNotification) return null;
-    if (e instanceof OAuthWriteScopeRequired) throw e;
+    if (e instanceof OAuthScopeRequired) throw e;
     if (e instanceof RpcError)
       return {
         jsonrpc: "2.0",

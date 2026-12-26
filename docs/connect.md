@@ -23,9 +23,33 @@ Every connector in `client/src/components/connect/catalogue.ts` declares one:
 
 A test asserts that no `files` connector is labelled live. A connector is
 marked **Available** only when this build does it. Otherwise it reads **Not
-available yet** with its issue, or, for Blender, Unreal Engine and Unity,
-**Receiving application not verified**. Our MCP side is built, but no bridge
-inside those applications has been verified (see `docs/mcp.md`).
+available yet** with its issue.
+
+## One card per application (#1283)
+
+Claude, ChatGPT, Godot, Blender, Unreal Engine and Unity each have a card. The
+card's state is never typed into the catalogue. `applicationStatus` in
+`shared/connector-applications.ts` reads it from `APPLICATION_RECORDS`, where
+each line names a dated file in `docs/receiving` or `docs/evidence`:
+
+| State | When |
+| --- | --- |
+| Available | The newest record passed and covers the whole run |
+| Partly tested | The newest record passed, but some steps were not done |
+| Last test failed | The newest record failed |
+| Last test is out of date | A weekly check failed, or no pass was recorded for nine days |
+| Not yet opened in … | A 3D application with no record (Unreal Engine and Unity, until #562) |
+| Not tested yet | An assistant with no record |
+
+The weekly Godot job cannot write to the repository, and the app does not ask
+GitHub. Someone must add each pass to `SCHEDULED_CHECKS`; if nobody does, or the
+job fails, the card goes out of date by itself. To say so at once, record the
+failure there.
+
+The assistant cards show the address with a copy button, how to sign in or use
+a token, the permissions, and that a sign-in cannot spend. To test one for
+real, follow [connector-runs.md](connector-runs.md). The order of the cards is
+an owner decision (#1311); today they follow the groups on the page.
 
 ## Connections
 

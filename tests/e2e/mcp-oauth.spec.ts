@@ -66,7 +66,7 @@ test('real OAuth consent confines grants, refuses stale writes, rotates, expires
  const rpc=(token:string,method:string,params:unknown={})=>api.post('/api/mcp',{headers:{Authorization:`Bearer ${token}`,'MCP-Protocol-Version':'2025-06-18'},data:{jsonrpc:'2.0',id:++id,method,params}});
  const call=(token:string,name:string,args:unknown)=>rpc(token,'tools/call',{name,arguments:args});
  const read=await grant('read');
- const tools=await json(await rpc(read.access_token,'tools/list'));expect(tools.result.tools.map((t:{name:string})=>t.name).sort()).toEqual(['changes_since','get_object','get_scene','list_scenes']);
+ const tools=await json(await rpc(read.access_token,'tools/list'));expect(tools.result.tools.map((t:{name:string})=>t.name).sort()).toEqual(['changes_since','get_job','get_object','get_scene','list_projects','list_scenes','list_takes']);
  const scenes=await json(await call(read.access_token,'list_scenes',{}));expect(scenes.result.structuredContent.scenes.map((s:{id:string})=>s.id)).toEqual([scene.id]);
  expect((await json(await call(read.access_token,'get_scene',{sceneId:scene.id}))).result.structuredContent).toEqual(scene);
  const foreign=await json(await call(read.access_token,'get_scene',{sceneId:excluded.id}));expect(foreign.result.isError).toBe(true);expect(foreign.result.structuredContent.details.status).toBe(404);

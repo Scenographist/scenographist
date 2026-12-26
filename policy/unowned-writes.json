@@ -108,7 +108,7 @@
         "UPDATE api_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ? RETURNING user_id",
         "UPDATE oauth_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL",
         "UPDATE oauth_codes SET token_id = ? WHERE code_hash = ?",
-        "UPDATE api_tokens SET token_hash = ?, expires_at = ?, access = ? WHERE id = ? AND revoked_at IS NULL"
+        "UPDATE api_tokens SET token_hash = ?, expires_at = ?, access = ?, scopes = ? WHERE id = ? AND revoked_at IS NULL"
       ]
     },
     {

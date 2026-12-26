@@ -42,20 +42,26 @@ export function exemptFromDefaultLimit(pathname: string) {
   );
 }
 
+/**
+ * Spend one unit of a limiter. A connector tool that starts work spends the
+ * same `user:<id>` budget as the app's route for it (#1287).
+ */
+export async function withinLimit(env: Env, binding: LimiterName, key: string): Promise<boolean> {
+  const limiter = env[binding as keyof Env] as Env["RL_DEFAULT"] | undefined;
+  // Local and test configurations may run without the binding. In production
+  // a missing one is a release mistake: refuse rather than run without a limit.
+  if (!limiter?.limit) {
+    if (env.ENVIRONMENT === "production") {
+      console.error(`Rate limiter ${binding} is not bound`);
+      throw serviceUnavailable("This is not available right now. Please try again later.");
+    }
+    return true;
+  }
+  return (await limiter.limit({ key: `${binding}:${key}` })).success;
+}
+
 export function rateLimit(binding: LimiterName) {
   return createMiddleware<AppEnv>(async (c, next) => {
-    const limiter = c.env[binding as keyof Env] as Env["RL_DEFAULT"] | undefined;
-
-    // Local and test configurations may run without the binding. In production
-    // a missing one is a release mistake: refuse rather than run without a limit.
-    if (!limiter?.limit) {
-      if (c.env.ENVIRONMENT === "production") {
-        console.error(`Rate limiter ${binding} is not bound`);
-        throw serviceUnavailable("This is not available right now. Please try again later.");
-      }
-      return next();
-    }
-
     const userId = c.get("userId");
     const review = c.get("review");
     const ip = c.req.header("cf-connecting-ip") ?? "unknown";
@@ -67,8 +73,7 @@ export function rateLimit(binding: LimiterName) {
         ? `user:${userId}`
         : `ip:${ip}`;
 
-    const { success } = await limiter.limit({ key: `${binding}:${key}` });
-    if (!success) {
+    if (!(await withinLimit(c.env, binding, key))) {
       // Counted by limiter name only (#127); the key never leaves this function.
       recordAuthEvent(c, `rate_limited.${binding}`);
       throw tooManyRequests();

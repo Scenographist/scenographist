@@ -23,7 +23,7 @@ export interface ListedObject {
   rotation: { x: number; y: number; z: number };
   material?: string | null;
 }
-type Call = { tool: "resize" | "move" | "rotate" | "set material"; input: Record<string, unknown> };
+type Call = { tool: "resize" | "move" | "rotate" | "set_material"; input: Record<string, unknown> };
 export type RequestReading =
   | { kind: "none" }
   | { kind: "ask"; about: RequestQuestion }
@@ -295,7 +295,7 @@ export function readRequest(request: string, objects: ListedObject[], selection:
     const found = target(m[1]);
     if (!("object" in found)) return found;
     if (!namesMaterial(m[2], objects)) return { kind: "ask", about: "unknown-material" };
-    return { kind: "edit", call: { tool: "set material", input: { id: found.object.id, material: m[2].toLowerCase() } } };
+    return { kind: "edit", call: { tool: "set_material", input: { id: found.object.id, material: m[2].toLowerCase() } } };
   }
   return { kind: "none" };
 }

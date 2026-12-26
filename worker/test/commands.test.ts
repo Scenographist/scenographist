@@ -126,7 +126,7 @@ describe("propose", () => {
         lower,
         { tool: "resize", input: { id: "platform-a", size: { width: 2, depth: 2, height: 0.8 } } },
         { tool: "rotate", input: { id: "platform-b", rotation: { x: 0, y: 90, z: 0 } } },
-        { tool: "set material", input: { id: "proscenium", material: "oak" } },
+        { tool: "set_material", input: { id: "proscenium", material: "oak" } },
         { tool: "add", input: { kind: "column", name: "Column", position: { x: 9, y: 1.5, z: -6 }, size: { width: 0.4, depth: 0.4, height: 3 } } },
         { tool: "remove", input: { id: "platform-b" } },
         { tool: "regenerate", input: { id: "proscenium", quality: "final" } },
@@ -215,7 +215,7 @@ describe("propose", () => {
 describe("apply and undo", () => {
   it("applies the checked rows as one rail batch, one take, one command row", async () => {
     const takes = await takeCount();
-    const res = await apply([lower, { tool: "set material", input: { id: "proscenium", material: "oak" } }]);
+    const res = await apply([lower, { tool: "set_material", input: { id: "proscenium", material: "oak" } }]);
     expect(res.status).toBe(201);
     const body = (await res.json()) as { command: { id: string; batchRevision: number }; summary: string; takeId: string };
     expect(body.summary).toBe("move Ring truss, height 9.0 m to 7.5 m, free; set material Proscenium frame, material brushed steel to oak, free");
@@ -273,7 +273,7 @@ describe("apply and undo", () => {
       lower,
       { tool: "resize", input: { id: "platform-a", size: { width: 2, depth: 2, height: 0.8 } } },
       { tool: "rotate", input: { id: "platform-b", rotation: { x: 0, y: 90, z: 0 } } },
-      { tool: "set material", input: { id: "proscenium", material: "oak" } },
+      { tool: "set_material", input: { id: "proscenium", material: "oak" } },
       { tool: "add", input: { id: "col", kind: "column", name: "Column", position: { x: 9, y: 1.5, z: -6 }, size: { width: 0.4, depth: 0.4, height: 3 } } },
     ]);
     expect(applied.status).toBe(201);
@@ -399,7 +399,7 @@ describe("one command per operation id, and no undo over later edits (#552)", ()
     ["moved again", [{ type: "move", id: "truss", position: { x: 1, y: 8, z: 0 } }]],
     ["removed", [{ type: "remove", id: "truss" }]],
   ])("refuses undo when the object was %s, names it and keeps the later edit", async (_name, ops) => {
-    const id = await commandOf(await apply([lower, { tool: "set material", input: { id: "proscenium", material: "oak" } }]));
+    const id = await commandOf(await apply([lower, { tool: "set_material", input: { id: "proscenium", material: "oak" } }]));
     await edit(user, scene.id, ops as never);
     const later = await getScene(user, scene.id);
     const res = await undo(id);
@@ -467,7 +467,7 @@ describe("scene tools registry", () => {
     move: { good: [{ id: "a", position: { x: 1, y: 2, z: 3 } }], bad: [{ id: "a" }, { id: "a", position: { x: 1, y: 2 } }, { id: "a", position: { x: 1, y: 2, z: 3 }, extra: 1 }] },
     resize: { good: [{ id: "a", size: { width: 1, depth: 2, height: 3 } }], bad: [{ id: "a", size: { width: 1 } }, { size: { width: 1, depth: 2, height: 3 } }] },
     rotate: { good: [{ id: "a", rotation: { x: 0, y: 90, z: 0 } }], bad: [{ id: "a", rotation: { y: 90 } }] },
-    "set material": { good: [{ id: "a", material: "oak" }, { id: "a", material: null }], bad: [{ id: "a" }, { id: "a", material: 3 }] },
+    set_material: { good: [{ id: "a", material: "oak" }, { id: "a", material: null }], bad: [{ id: "a" }, { id: "a", material: 3 }] },
     add: {
       good: [{ kind: "wall", name: "W", position: { x: 0, y: 1, z: 0 }, size: { width: 1, depth: 1, height: 1 } }],
       bad: [{ kind: "spaceship", name: "W", position: { x: 0, y: 1, z: 0 }, size: { width: 1, depth: 1, height: 1 } }, { kind: "wall", name: "W" }],
