@@ -116,5 +116,5 @@ credits. Every grant, removal and refusal has an audit row, and nobody can chang
 
 ## Applying and undoing
 
-Apply migration 0050 **before** the Worker: without it every plan check fails. Going back to
+Apply migration 0052 **before** the Worker: without it every plan check fails. Going back to
 the earlier Worker is safe; it does not count use or apply an operator's plans meanwhile.

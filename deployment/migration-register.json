@@ -57,8 +57,8 @@
       ]
     },
     {
-      "number": 50,
-      "name": "0050_plan_periods.sql",
+      "number": 52,
+      "name": "0052_plan_periods.sql",
       "pr": 1500,
       "summary": "Adds billing periods and the grace start to users, use per period, and plans given by an operator.",
       "workerFirst": "Every request that checks a plan fails: new projects, jobs, exports, uploads, tokens, and subscription events, which Stripe sends again.",
