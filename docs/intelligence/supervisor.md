@@ -18,7 +18,7 @@
 - **Approved branches only.** A task starts only if its base commit is on a branch the operator listed by full name, such as `refs/remotes/origin/main`. Search and reads are pinned to that commit, so text from an unmerged branch is never evidence. The local clone decides: fetch first.
 - **Knowledge** can be asked for `retrieval` or `repair-guidance`, never training. Learned repairs are read through `LearningLoop`, so an operator's rollback or a revocation takes effect at the next read.
 - **Team limits.** `teamLimits` holds the owner's six limits for a whole run ([team-gate.md](team-gate.md)). Without them no session starts. The budget used so far is kept with the claims, so a restart doesn't reset it. A session that breaks off is charged in full, and so are the tokens of an answer that was cut off.
-- **Another supervisor at work.** A call waits up to two seconds for the claims. If they stay locked, or can't be saved, when an agent finishes, `run` returns `unconfirmed` and keeps finished work in its worktree for a person. That person removes the worktree and the branch before the subtask is tried again.
+- **Another supervisor at work.** A call waits up to two seconds for the claims. If they stay locked, or can't be saved, when an agent finishes, or if no exact patch can be made because Git ignores one of the files, `run` returns `unconfirmed` and keeps finished work in its worktree for a person. That person removes the worktree and the branch before the subtask is tried again.
 - **Restoring**: a store put back to an older copy is refused as `store-restored`.
 
 ## What it does not protect against

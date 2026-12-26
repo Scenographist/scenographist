@@ -12,7 +12,11 @@ The collector supplies a fresh, separate admission snapshot with `epoch` and `re
 - `read(purpose, testedSha)` rechecks decision freshness, key status and epoch. An empty or disabled store returns `null`. Each read requires the expected target revision and an explicit granted purpose.
 - `rollback(digest)` can activate a retained earlier ancestor only after all current checks pass. `rollback(null)` disables use even after revocation. The head remains the most recently installed generation, so rollback does not reopen an old generation number.
 
-The store holds at most four signed packages. A collector lock serializes writers. A staged file is flushed, the authority is checked again, and an atomic rename switches the local state. The containing directory is flushed for durability. A failure before rename leaves prior state intact. A crash after rename or a directory-flush error requires reading the store before retrying.
+The store holds at most four signed packages and 16 MiB. When a new package doesn't fit, the oldest ones are dropped, so there may be fewer to roll back to. A package that doesn't fit on its own is refused as `store-full`.
+
+**A withdrawal counts for the evidence, not only for one approval.** If any approval of the same evidence was revoked, a package that holds that evidence is refused as `revoked-evidence`, as the server does.
+
+ A collector lock serializes writers. A staged file is flushed, the authority is checked again, and an atomic rename switches the local state. The containing directory is flushed for durability. A failure before rename leaves prior state intact. A crash after rename or a directory-flush error requires reading the store before retrying.
 
 ## Checkpoint against a restored store
 
@@ -32,7 +36,7 @@ The checkpoint is one `sceno.intelligence.generation-checkpoint/v1` document. It
 | `checkpoint-inside-store` | The file is in the store directory, where one restore would cover both | Move it |
 | `store-changed` | The state differs from the digest given to `adoptCheckpoint` | Review the state again |
 
-The intent is written before the rename and confirmed after it. After a crash between the two, both the old and the new state are accepted until the next update, which settles it.
+The intent is written before the rename and confirmed after it. After a crash between the two, both the old and the new state are accepted until the next read or update, which settles it.
 
 Limits: without the option nothing changes. The checkpoint does not help if the same copy or the same person restores both places, so keep it where agents and store backups cannot write. It says that the bytes are current, not who wrote them.
 
@@ -40,6 +44,6 @@ Limits: without the option nothing changes. The checkpoint does not help if the 
 
 The collector reports stable refusals for stale epochs or forks, absent or expired approvals, rights escalation, unknown or revoked reviewer keys, invalid signatures, digest mismatches and a busy store. An unavailable authority fails closed. Epoch advancement invalidates every older package for use and rollback. A lower epoch than the installed head or an epoch already observed by the process is refused. A regressing process clock also fails closed. To resume, the reviewer issues the next generation with the current epoch and live admissions, preserving the signed head as predecessor.
 
-After a collector crash, confirm the writer is stopped before removing its empty `generation.lock`; the existing `generations.json` remains the readback source. Staging directories from an interrupted process can then be removed by the local owner. Keep the collector directory and trust callbacks outside the agent's write access. The local history alone cannot show that the store directory was put back to earlier bytes; the checkpoint below covers that. No network transport, live key registry, commissioning or endpoint changes are part of this offline path.
+After a collector crash, confirm the writer is stopped before removing its empty `generation.lock`; the existing `generations.json` remains the readback source. Staging directories from an interrupted process can then be removed by the local owner. Keep the collector directory and trust callbacks outside the agent's write access. The local history alone cannot show that the store directory was put back to earlier bytes; the checkpoint above covers that. No network transport, live key registry, commissioning or endpoint changes are part of this offline path.
 
 Run `node --test scripts/intelligence/admission.test.mjs scripts/intelligence/generation-sync.test.mjs`. The fixtures use fixed test-only keys. The tests cover independent approval, signature aliases, tampered manifest and evidence, purpose escalation, lineage replay, expiry, monotonic revocation, lock contention and rechecking approval at activation.

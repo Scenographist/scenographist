@@ -26,13 +26,13 @@ import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { canonical, digest } from './sealed-eval.mjs';
+import { canonical, digest, samePerson } from './sealed-eval.mjs';
 import { runStrictCommand } from './isolated-command.mjs';
 
 export const SCHEMA = 'sceno.intelligence.controlled-exec/v1';
 export const LIMITS = { file: 1_048_576, path: 512, depth: 32, output: 262_144, patch: 4_194_304, timeoutMs: 600_000, approvalDays: 7, listEntries: 1000 };
 /** Always denied, whatever a policy says: repository internals, CI, secrets and dependency manifests. */
-export const ALWAYS_DENY = ['.git', '.git/**', '.github/**', '**/.env', '**/.env.*', '**/.dev.vars', '**/.dev.vars.*', '**/*.pem', '**/*.key', '**/id_rsa*', 'node_modules/**', '**/node_modules/**', 'package.json', 'package-lock.json', '**/package.json', '**/package-lock.json'];
+export const ALWAYS_DENY = ['**/.git', '**/.git/**', '.github/**', '**/.env', '**/.env.*', '**/.dev.vars', '**/.dev.vars.*', '**/*.pem', '**/*.key', '**/id_rsa*', 'node_modules/**', '**/node_modules/**', 'package.json', 'package-lock.json', '**/package.json', '**/package-lock.json'];
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SHA = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -52,7 +52,7 @@ export function globRe(glob) {
     } else if (c === '*') re += '[^/]*';
     else re += c.replace(/[.+^${}()|[\]\\?]/g, '\\$&');
   }
-  return new RegExp(`^${re}$`);
+  return new RegExp(`^${re}$`, 's');
 }
 const matches = (globs, path) => globs.some((g) => globRe(g).test(path));
 
@@ -177,7 +177,7 @@ export function createBroker({ root, policy, identity, clock = () => new Date().
     },
     run({ command }) {
       const c = policy.commands[command];
-      if (!Object.hasOwn(policy.commands, command) || !c) return { deny: `command ${command} is not in the policy` };
+      if (!Object.hasOwn(policy.commands, command) || !c) return { deny: `command ${brief(command)} is not in the policy` };
       if (!trustedFixtureCommands && (!Array.isArray(publicFiles) || publicFiles.some((path) => check(path, 'read'))))
         return { deny: 'unsafe public command input' };
       const r = trustedFixtureCommands
@@ -187,18 +187,20 @@ export function createBroker({ root, policy, identity, clock = () => new Date().
       return { result: r, args: { command, exitCode: r.exitCode, timedOut: r.timedOut, network: r.network ?? r.isolation.network, outputSha256: sha256(Buffer.concat([Buffer.from(r.stdout), Buffer.from(r.stderr)])) } };
     },
   };
+  /** What the log keeps of something the caller sent: a short text, or only its kind. Anything else could break the log. */
+  const brief = (value) => (typeof value !== 'string' ? `(${typeof value})` : value.length <= LIMITS.path ? value : `${value.slice(0, 64)}... (${value.length} characters)`);
   const SHAPES = { read: ['path'], write: ['path', 'content'], list: ['path'], run: ['command'] };
   return {
     log,
     handle(request) {
       const tool = request?.tool;
       const args = request?.args ?? {};
-      if (!Object.hasOwn(SHAPES, tool)) { audit(String(tool), {}, false, 'unknown tool'); return { allowed: false, reason: 'unknown tool' }; }
+      if (typeof tool !== 'string' || !Object.hasOwn(SHAPES, tool)) { audit(brief(tool), {}, false, 'unknown tool'); return { allowed: false, reason: 'unknown tool' }; }
       const extra = Object.keys(args).filter((k) => !SHAPES[tool].includes(k));
-      if (extra.length) { audit(tool, {}, false, `unexpected arguments: ${extra.join(', ')}`); return { allowed: false, reason: `unexpected arguments: ${extra.join(', ')}` }; }
+      if (extra.length) { const reason = `unexpected arguments: ${brief(extra.join(', '))}`; audit(tool, {}, false, reason); return { allowed: false, reason }; }
       let out;
       try { out = tools[tool](args); } catch (err) { out = { deny: `failed: ${err.code ?? err.message}` }; }
-      const summary = out.args ?? Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'content'));
+      const summary = out.args ?? Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'content').map(([k, value]) => [k, brief(value)]));
       audit(tool, summary, !out.deny, out.deny);
       return out.deny ? { allowed: false, reason: out.deny } : { allowed: true, result: out.result };
     },
@@ -248,9 +250,12 @@ export function worktreeAt(repo, sha, { branch } = {}) {
 
 /** The workspace's exact change from the start SHA as binary-safe patch bytes, and their digest. */
 export function patchOf(workdir, startSha) {
+  // Git leaves ignored files out without a word. The change would then not be the exact one.
+  const ignored = gitOk(workdir, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory']).toString('utf8');
+  if (ignored) throw new Error(`the workspace holds files that git ignores: ${ignored.trim().split('\n').slice(0, 3).join(', ').slice(0, 300)}`);
   gitOk(workdir, ['add', '-A']);
   const bytes = gitOk(workdir, ['diff', '--cached', '--binary', '--full-index', '--no-color', '--no-ext-diff', '--no-renames', startSha]);
-  if (bytes.length === 0) throw new Error('the workspace has no change');
+  if (bytes.length === 0) throw Object.assign(new Error('the workspace has no change'), { code: 'no-change' });
   if (bytes.length > LIMITS.patch) throw new Error('the patch is over the size limit');
   return { bytes, digest: sha256(bytes) };
 }
@@ -288,7 +293,7 @@ export function verifyPatch({ repo, startSha, patch, expectedDigest, producedBy,
   });
   if (!trustedFixture) return refuse('legacy in-worktree verification is limited to trusted fixtures');
   if (!ID.test(producedBy ?? '') || !ID.test(verifiedBy ?? '')) return refuse('producer and verifier identities are required');
-  if (producedBy === verifiedBy) return refuse('the verifier produced this patch; verification must be independent');
+  if (samePerson(producedBy, verifiedBy)) return refuse('the verifier produced this patch; verification must be independent');
   if (!Buffer.isBuffer(patch) || patch.length === 0 || patch.length > LIMITS.patch) return refuse('patch bytes are missing or over the limit');
   if (sha256(patch) !== expectedDigest) return refuse('patch bytes do not match the expected digest');
   const pp = validatePolicy(policy);
@@ -335,7 +340,7 @@ export function verifyPatch({ repo, startSha, patch, expectedDigest, producedBy,
 export function verifySealedPatch({ repo, startSha, patch, expectedDigest, producedBy, verifiedBy, oracle, policy, command, publicFiles }) {
   const schema = 'sceno.intelligence.isolated-verification/v1';
   const refused = (reason) => ({ schema, outcome: 'refused', reason });
-  if (!ID.test(producedBy ?? '') || !ID.test(verifiedBy ?? '') || producedBy === verifiedBy)
+  if (!ID.test(producedBy ?? '') || !ID.test(verifiedBy ?? '') || samePerson(producedBy, verifiedBy))
     return refused('independent producer and verifier are required');
   if (!Buffer.isBuffer(patch) || !patch.length || patch.length > LIMITS.patch || sha256(patch) !== expectedDigest)
     return refused('patch bytes do not match the expected digest or size limit');
@@ -387,13 +392,13 @@ export function submissionRequest({ receipt, approval, trusted, branch, title, n
     receipt.isolation?.filesystem !== 'read-only-projection' || receipt.isolation.network !== 'namespace' ||
     !SHA.test(receipt.startSha ?? '') || !SHA.test(receipt.resultTree ?? '') || !HEX64.test(receipt.patchDigest ?? '') ||
     !['oracleDigest', 'policyDigest', 'outputSha256', 'projectionDigest'].every((key) => HEX64.test(receipt[key] ?? '')) ||
-    !ID.test(receipt.producedBy ?? '') || !ID.test(receipt.verifiedBy ?? '') || receipt.producedBy === receipt.verifiedBy)
+    !ID.test(receipt.producedBy ?? '') || !ID.test(receipt.verifiedBy ?? '') || samePerson(receipt.producedBy, receipt.verifiedBy))
     problems.push('passing independent isolated verification is required');
   const a = approval ?? {};
   const keys = ['schema', 'approver', 'role', 'patchDigest', 'receiptDigest', 'approvedAt', 'expiresAt', 'branch', 'title'];
   if (Object.keys(a).length !== keys.length || !keys.every((k) => Object.hasOwn(a, k)) ||
     a.schema !== 'sceno.intelligence.submission-approval/v2') problems.push('closed approval is required');
-  if (a.role !== 'human' || !ID.test(a.approver ?? '') || a.approver === receipt?.producedBy || a.approver === receipt?.verifiedBy)
+  if (a.role !== 'human' || !ID.test(a.approver ?? '') || samePerson(a.approver, receipt?.producedBy) || samePerson(a.approver, receipt?.verifiedBy))
     problems.push('an independent human approver is required');
   if (!trusted || trusted.approver !== a.approver || trusted.approvalDigest !== digest(a) ||
     !receipt || trusted.receiptDigest !== digest(receipt) || a.receiptDigest !== trusted.receiptDigest)

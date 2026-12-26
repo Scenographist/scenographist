@@ -6,12 +6,12 @@
 //
 //   node scripts/intelligence/runtime-preflight.mjs --weights ./models --runtime /path/to/llama-server
 // Exit 0 when nothing was found, 1 when something was, 2 for unusable input. See docs/intelligence/runtime-verification.md.
-import { accessSync, constants, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { accessSync, constants, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /** Settings that make node or the loader run other code. The launcher clears them for the runtime, not for itself. */
-const INJECTING = /^(LD_|NODE_OPTIONS$|NODE_PATH$|NODE_EXTRA_CA_CERTS$)/;
+const INJECTING = /^(LD_|NODE_OPTIONS$|NODE_PATH$|NODE_EXTRA_CA_CERTS$|OPENSSL_)/;
 const field = (status, name) => new RegExp(`^${name}:\\s*(.*)$`, 'm').exec(status)?.[1].trim().split(/\s+/) ?? [];
 
 /** Every problem in the facts. A fact that could not be read is a problem, never a pass. */
@@ -31,8 +31,31 @@ export function preflight(facts) {
 
 const attempt = (read) => { try { return read(); } catch { return null; } };
 const canWrite = (path) => { try { accessSync(path, constants.W_OK); return true; } catch (error) { if (['EACCES', 'EROFS', 'EPERM'].includes(error.code)) return false; throw error; } };
-/** Write access to the file or its directory, or being its owner, is enough to swap it. */
-const changeable = (path) => { const real = realpathSync(path); return [real, dirname(real)].some((at) => canWrite(at) || lstatSync(at).uid === process.getuid()); };
+/**
+ * Whether this account can change a file, or swap it by way of any directory above it. In a directory such as /tmp,
+ * which everyone may write to and has the sticky bit, only the owner of an entry can move that entry.
+ */
+const swappable = (path) => {
+  const mine = (at) => lstatSync(at).uid === process.getuid();
+  if (canWrite(path) || mine(path)) return true;
+  for (let at = path; at !== dirname(at);) {
+    at = dirname(at);
+    if (mine(at) || (canWrite(at) && !(statSync(at).mode & 0o1000))) return true;
+  }
+  return false;
+};
+/** The same for a path with links in it: whoever can move a link decides what the path means. */
+const changeable = (path) => {
+  let at = resolve(path);
+  for (let step = 0; step < 40; step++) {
+    if (swappable(at)) return true;
+    const parts = at.split(sep);
+    const link = parts.map((_, i) => parts.slice(0, i + 1).join(sep) || sep).find((part) => lstatSync(part).isSymbolicLink());
+    if (!link) return false;
+    at = resolve(dirname(link), readlinkSync(link), relative(link, at));
+  }
+  return true;
+};
 
 /** A file, or everything in a directory. */
 const anyChangeable = (path) => changeable(path) || (lstatSync(realpathSync(path)).isDirectory() && readdirSync(path, { recursive: true }).some((name) => changeable(join(path, name))));

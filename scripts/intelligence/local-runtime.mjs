@@ -98,13 +98,15 @@ export function discoverHardware({ probe = os, gpuCsv = '' } = {}) {
 /**
  * Bytes to hold a model: weights (parameters × bits per weight / 8) plus the KV
  * cache (2 × layers × context × kvHeads × headDim × bytes per element) plus a
- * declared runtime overhead.
+ * declared runtime overhead. A weights file larger than the declared size counts in full.
  */
-export function memoryEstimate({ parameters, quantization, layers, kvHeads, headDim, context, kvBytesPerElement = 2, overheadBytes = 512 * MiB }) {
+export function memoryEstimate({ parameters, quantization, layers, kvHeads, headDim, context, kvBytesPerElement = 2, overheadBytes = 512 * MiB, fileBytes = 0 }) {
   if (!Object.hasOwn(QUANT, quantization)) throw new RangeError(`unknown quantization ${quantization}`);
   for (const [k, v] of Object.entries({ parameters, layers, kvHeads, headDim, context, kvBytesPerElement })) if (!posInt(v)) throw new RangeError(`${k} must be a positive integer`);
   if (!Number.isSafeInteger(overheadBytes) || overheadBytes < 0) throw new RangeError('overheadBytes');
-  const weights = (BigInt(parameters) * BigInt(QUANT[quantization] * 16) + 127n) / 128n;
+  if (!Number.isSafeInteger(fileBytes) || fileBytes < 0) throw new RangeError('fileBytes');
+  const declared = (BigInt(parameters) * BigInt(QUANT[quantization] * 16) + 127n) / 128n;
+  const weights = declared > BigInt(fileBytes) ? declared : BigInt(fileBytes);
   const cache = 2n * BigInt(layers) * BigInt(context) * BigInt(kvHeads) * BigInt(headDim) * BigInt(kvBytesPerElement);
   const total = weights + cache + BigInt(overheadBytes);
   if (total > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError('memory estimate exceeds safe integer precision');
@@ -245,6 +247,17 @@ export function modelProblems(model, info, admitted = null) {
   return admitted ? admitted(model, info) : [`model ${model.id} has no approved generation (SCENO-INT-24); only fixture models can run`];
 }
 
+const validOutput = (out) => typeof out?.text === 'string' && out.text.length <= EVAL_LIMITS.output && Number.isSafeInteger(out.outputTokens) && out.outputTokens >= 0;
+/** One answer, or a refusal when it takes longer than `ms`. The signal ends whatever is left of it. */
+async function withDeadline(produce, ms, message) {
+  const controller = new AbortController();
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => { reject(new RuntimeRefused([message])); controller.abort(); }, ms);
+  });
+  return Promise.race([(async () => produce(controller.signal))(), deadline]).finally(() => { clearTimeout(timer); controller.abort(); });
+}
+
 /** Run one arm using a trusted local fixture adapter. Assistance is controller-owned. */
 export async function runPlan({
   adapter, registry, plan, suite, producedBy, clock = { now: () => performance.now() },
@@ -272,23 +285,10 @@ export async function runPlan({
     for (const task of suite.tasks) {
       const start = clock.now();
       const context = contextForTask?.(task);
-      const controller = new AbortController();
-      let timer;
-      const deadline = new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new RuntimeRefused(['fixture adapter exceeded its wall deadline']));
-          controller.abort();
-        }, plan.budgets.maxWallMs);
-      });
-      const produce = async () => adapter.generate({ prompt: task.prompt, seed: plan.seed, maxTokens: plan.budgets.maxOutputTokens,
-        temperature: 0, assistance: context?.public ?? null, signal: controller.signal });
-      const out = await Promise.race([produce(), deadline]).finally(() => {
-        clearTimeout(timer);
-        controller.abort();
-      });
+      const out = await withDeadline((signal) => adapter.generate({ prompt: task.prompt, seed: plan.seed, maxTokens: plan.budgets.maxOutputTokens,
+        temperature: 0, assistance: context?.public ?? null, signal }), plan.budgets.maxWallMs, 'fixture adapter exceeded its wall deadline');
       const wallMs = Math.round(clock.now() - start);
-      if (typeof out?.text !== 'string' || out.text.length > EVAL_LIMITS.output || !Number.isSafeInteger(out.outputTokens) ||
-        out.outputTokens < 0 || !Number.isSafeInteger(wallMs) || wallMs < 0) throw new RuntimeRefused(['invalid adapter output or clock']);
+      if (!validOutput(out) || !Number.isSafeInteger(wallMs) || wallMs < 0) throw new RuntimeRefused(['invalid adapter output or clock']);
       const toolCalls = context?.toolCalls?.() ?? 0;
       results.push({ taskId: task.id, output: out.text, usage: { outputTokens: out.outputTokens, wallMs, toolCalls } });
     }
@@ -323,9 +323,9 @@ const r3 = (n) => Math.round(n * 1000) / 1000;
 /**
  * Run the benchmark protocol: warmup passes are discarded, then each prompt is
  * generated `repetitions` times. Outputs must repeat exactly at temperature 0;
- * timings are measurements and summarised, never compared for equality.
+ * timings are measurements and summarised, never compared for equality. One answer may take `maxWallMs`.
  */
-export async function runBenchmark({ plan, adapter, registry, suite, hardware, clock = { now: () => performance.now() } }) {
+export async function runBenchmark({ plan, adapter, registry, suite, hardware, clock = { now: () => performance.now() }, maxWallMs = 600_000 }) {
   const problems = [...validateBenchmarkPlan(plan), ...validateRegistry(registry), ...validateSuite(suite)];
   const model = registry.models.find((m) => m.id === plan.modelId);
   const info = adapter.info();
@@ -342,8 +342,9 @@ export async function runBenchmark({ plan, adapter, registry, suite, hardware, c
     for (let rep = -plan.warmup; rep < plan.repetitions; rep++)
       for (const task of suite.tasks) {
         const start = clock.now();
-        const out = await adapter.generate({ prompt: task.prompt, seed: plan.seed, maxTokens: plan.maxTokens, temperature: 0 });
+        const out = await withDeadline((signal) => adapter.generate({ prompt: task.prompt, seed: plan.seed, maxTokens: plan.maxTokens, temperature: 0, signal }), maxWallMs, 'benchmark: an answer exceeded its wall deadline');
         const wallMs = clock.now() - start;
+        if (!validOutput(out) || out.outputTokens > plan.maxTokens) throw new RuntimeRefused(['benchmark: invalid adapter output']);
         if (rep >= 0) samples.push({ rep, taskId: task.id, outputTokens: out.outputTokens, wallMs: r3(wallMs), outputDigest: createHash('sha256').update(out.text).digest('hex') });
       }
   } finally { await adapter.unload(); }
@@ -385,7 +386,7 @@ export async function main(argv) {
       if (!m) { console.error(`no model ${a.model}`); return 2; }
       const context = Number(a.context ?? m.architecture.contextMax);
       if (!posInt(context) || context > m.architecture.contextMax) { console.error(`context must be 1..${m.architecture.contextMax}`); return 2; }
-      const est = memoryEstimate({ parameters: m.parameters, quantization: m.quantization, layers: m.architecture.layers, kvHeads: m.architecture.kvHeads, headDim: m.architecture.headDim, context });
+      const est = memoryEstimate({ parameters: m.parameters, quantization: m.quantization, layers: m.architecture.layers, kvHeads: m.architecture.kvHeads, headDim: m.architecture.headDim, context, fileBytes: m.weights.bytes });
       const fit = fitBudget(est, discoverHardware({ gpuCsv }), { device: a.device ?? 'cpu' });
       console.log(JSON.stringify({ estimate: est, fit }, null, 2));
       return fit.fits ? 0 : 1;

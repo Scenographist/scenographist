@@ -151,8 +151,11 @@ test('anything that differs from what was approved stops it', async (t) => {
   assert.match(await first(), /weights: /);
   const small = { ...hardware, memory: { ...hardware.memory, totalBytes: 1_000 } };
   assert.match(await first({ hardware: small }), /memory/);
+  // The file is what gets loaded, whatever the registry says about the model's size.
+  const large = { ...f.models, models: [{ ...f.entry, weights: { ...f.entry.weights, bytes: 2 ** 45 } }] };
+  assert.match(((await f.open({ registry: large })).blockers()).join(), /memory/);
   const bad = (change) => validateAdmission({ ...f.admission, ...change }).length;
-  for (const change of [{ purpose: 'agent-session' }, { approver: 'operator' }, { expiresAt: '2027-12-25T00:00:00.000Z' }, { extra: 1 }, { runtime: { ...f.admission.runtime, endpoint: 'http://example.com:80' } },
+  for (const change of [{ purpose: 'agent-session' }, { approver: 'operator' }, { approver: 'Operator' }, { expiresAt: '2027-12-25T00:00:00.000Z' }, { extra: 1 }, { runtime: { ...f.admission.runtime, endpoint: 'http://example.com:80' } },
     { runtime: { ...f.admission.runtime, endpoint: 'inproc:x' } }, { license: { ...f.admission.license, reviewedBy: null } }, { model: { id: 'tiny' } },
     { runtime: { ...f.admission.runtime, libraries: { '../x': sha('x') } } }, { runtime: { ...f.admission.runtime, libraries: { 'libllama.so': 'x' } } }]) assert.equal(bad(change), 1, JSON.stringify(change));
 });

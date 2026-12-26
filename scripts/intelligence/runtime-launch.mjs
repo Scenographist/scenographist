@@ -19,6 +19,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { RuntimeRefused } from './local-runtime.mjs';
 import { loopbackAdapter } from './loopback-runtime.mjs';
+import { recordDigest } from './schemas.mjs';
 
 const SETPRIV = '/usr/bin/setpriv';
 const STARTING = 'runtime: it is still starting';
@@ -130,6 +131,8 @@ export function gpuBytes(csv, pid) {
  */
 export async function launchRuntime({ gate, admission, registry, weightsRoot, runtimePath, readyMs = 300_000, gpuEveryMs = 1_000, nvidiaSmi = NVIDIA_SMI }) {
   if (process.platform !== 'linux') refuse('launch: only Linux can show which process answers');
+  // The gate answers for one admission. Another one here would start what nobody approved, under that approval's name.
+  if (gate.digest !== recordDigest(admission)) refuse('admission: not the one the gate checked');
   const blockers = gate.blockers();
   if (blockers.length) throw new RuntimeRefused(blockers);
   if (!existsSync(SETPRIV)) refuse(`launch: ${SETPRIV} is needed, so that the runtime ends when this process does`);

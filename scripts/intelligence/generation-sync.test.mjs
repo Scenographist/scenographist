@@ -26,13 +26,14 @@ function fixture(t) {
   let now = Date.parse('2026-12-20T12:00:00Z');
   let killSwitchEngaged = false;
   let readAuthority = () => store.read();
-  const open = (extra = {}) => new GenerationStore(dir, { ...extra, repository: REPO, maxApprovalAgeMs: 7_200_000, clock: () => now,
+  let maxApprovalAgeMs = 7_200_000;
+  const open = (extra = {}) => new GenerationStore(dir, { ...extra, repository: REPO, maxApprovalAgeMs, clock: () => now,
     readAuthority: () => readAuthority(), controls: () => ({ publicKeys, killSwitchEngaged }) });
   const generations = open();
-  function approved(name) {
+  function approved(name, producer = 'collector-fixture') {
     const evidence = { ...RECORD, artifact: { name } };
     const pending = requestReview({ repository: REPO, testedSha: evidence.testedSha, subject: { kind: 'manifest', digest: recordDigest(evidence) },
-      producer: { role: 'collector', principal: 'collector-fixture' }, at: '2026-12-20T10:00:00Z' });
+      producer: { role: 'collector', principal: producer }, at: '2026-12-20T10:00:00Z' });
     authority.submit(pending);
     const decision = authority.decide(pending.id, recordDigest(pending), { decision: 'approved', reviewer: REVIEWER, rights: RIGHT,
       at: '2026-12-20T11:00:00Z', privateKey, keyId, killSwitchEngaged: false });
@@ -41,7 +42,7 @@ function fixture(t) {
   const build = (entries, options = {}) => signGeneration({ repository: REPO, testedSha: RECORD.testedSha, rights: RIGHT, entries,
     keyId, privateKey, ...options }, { readAuthority, publicKeys, now, maxApprovalAgeMs: 7_200_000, killSwitchEngaged });
   return { dir, publicKeys, open, generations, authority, approved, build, snapshot: () => store.read(), clock: (at) => { now = Date.parse(at); },
-    kill: () => { killSwitchEngaged = true; }, readWith: (fn) => { readAuthority = fn; } };
+    age: (ms) => { maxApprovalAgeMs = ms; }, kill: () => { killSwitchEngaged = true; }, readWith: (fn) => { readAuthority = fn; } };
 }
 
 const reseal = (g) => ({ ...g, signature: { keyId, algorithm: 'Ed25519', value: sign(null, signingBytes(g), privateKey).toString('base64url') } });
@@ -258,4 +259,46 @@ test('an update refused at the last check withdraws its intent', (t) => {
   f.readWith(() => snapshot);
   assert.equal(f.checkpoint.read().pending, null);
   assert.equal(f.readBack(), 2);
+});
+
+test('a withdrawal counts for the evidence, also when somebody else approved it too', (t) => {
+  const f = fixture(t);
+  const a = f.approved('shared');
+  const b = f.approved('shared', 'collector-other');
+  assert.notEqual(a.decision.id, b.decision.id);
+  f.build([b.entry]);
+  f.authority.revoke(a.decision.id, recordDigest(a.decision), { by: REVIEWER, reason: 'security', at: '2026-12-20T12:00:00.000Z', keyId, privateKey });
+  rejects(() => f.build([b.entry]), 'revoked-evidence');
+  f.build([f.approved('another').entry]);
+});
+
+test('large packages push out the oldest ones, and only one that is too large by itself is refused', (t) => {
+  const f = fixture(t);
+  const { entry } = f.approved('large');
+  const first = f.build([entry]);
+  const size = JSON.stringify(first).length;
+  const small = f.open({ maxStoreBytes: Math.round(size * 2.6) });
+  const one = small.install(first);
+  const second = f.build([entry], { predecessor: first.generation });
+  const two = small.install(second);
+  const third = f.build([entry], { predecessor: second.generation });
+  small.install(third);
+  assert.equal(small.read('retrieval', RECORD.testedSha).generation.number, 3);
+  rejects(() => small.rollback(one.digest), 'not-an-ancestor');
+  assert.equal(small.rollback(two.digest), two.digest);
+  rejects(() => f.open({ maxStoreBytes: Math.round(size / 2) }).install(f.build([entry], { predecessor: third.generation })), 'store-full');
+  assert.equal(small.read('retrieval', RECORD.testedSha).generation.number, 2);
+  assert.equal(f.open({ maxStoreBytes: 1 }).rollback(null), null, 'turning it off always works');
+  assert.equal(small.read('retrieval', RECORD.testedSha), null);
+  for (const maxStoreBytes of [0, NaN, 1.5, '9']) rejects(() => f.open({ maxStoreBytes }), 'invalid-policy');
+});
+
+test('an approval counts for as long as the collector allows, and no longer', (t) => {
+  const f = fixture(t);
+  f.generations.install(f.build([f.approved('dated').entry]));
+  f.clock('2026-12-20T12:59:59.999Z');
+  const strict = f.open({}); // its approval is from 11:00 and lasts two hours
+  assert.equal(strict.read('retrieval', RECORD.testedSha).generation.number, 1);
+  f.age(7_199_998);
+  rejects(() => f.open().read('retrieval', RECORD.testedSha), 'approval-expired');
 });
