@@ -25,17 +25,18 @@ npm run migrations:plan -- origin/BRANCH_ONE origin/BRANCH_TWO
 overtakes, or the two swap entries. This is only allowed while neither is on `main`.
 A migration on `main` is never renamed or edited: a database may already have it.
 
-## Order on 25 December 2026
+## Order on 26 December 2026
 
 | Number | Pull request | Worker deployed before it is applied | Going back to the earlier Worker |
 | --- | --- | --- | --- |
-| 0038, 0039 | #960, fleet fixture | Fleet fixture routes fail | Safe |
-| 0040 | #943, reservation time | No credit can be reserved | Safe |
-| 0041 | #965, recently deleted | Project and scene lists fail | **Deleted projects and scenes show again.** Restore or purge them first |
-| 0042 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
-| 0043 | #1065, fleet keys and shares | Fleet fixture routes fail | Safe for the schema; the earlier Worker does not read the new tables |
+| 0041 | on `main`, recently deleted | Lists still work; deleting is refused | **Deleted projects and scenes show again.** Restore or purge them first |
+| 0044, 0045 | #960, fleet fixture | Fleet fixture routes fail | Safe |
+| 0046 | #977, fleet keys and shares | Fleet fixture routes fail | Safe for the schema; the earlier Worker does not read the new tables |
+| 0047 | #943, reservation time | No credit can be reserved | Safe |
+| 0048 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
 
-#977 carries the same two files as #960. The next free number is 0044.
+0038 to 0040, 0042 and 0043 were handed out before 0041 merged. They were never used and stay
+empty. The next free number is 0049.
 
 ## Applying and undoing
 
