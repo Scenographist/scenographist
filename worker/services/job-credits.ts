@@ -1,0 +1,153 @@
+/**
+ * Credits for Studio jobs (#360, #547): objects, worlds and splits.
+ *
+ * A priced job reserves its credits before its row is written, under the job's
+ * own id, and is settled from the row it ends with. Only three endings settle:
+ *
+ *  - it finished and its files are stored: the full price;
+ *  - it provably never reached the provider: nothing;
+ *  - the provider gave its final answer and there is no usable result: nothing,
+ *    but the price counts towards the spend ceiling, as it does for images.
+ *
+ * Any other ending (no final answer, or stopped after the provider accepted it)
+ * leaves the credits reserved. An admin settles those from the provider's own
+ * records (admin/credits.ts). Nothing here releases credits because of their age.
+ */
+import type { Env } from "../env";
+import type { Quality } from "../../shared/dress";
+import { ApiError, capabilityRefused } from "../lib/errors";
+import { requiresReconciliation } from "../lib/job-reconciliation";
+import { approvedCeiling, priceFor, studioJobs } from "./pricing";
+import {
+  HELD_AFTER_SECONDS,
+  reconcileWorkspaceJob,
+  reserveWorkspaceCredits,
+  settleWorkspaceCredits,
+  workspaceCreditBalance,
+  type TerminalEvidence,
+} from "./workspace-credits";
+
+const MICRO = 1_000_000;
+const eventId = (jobId: string) => `${jobId}:end`;
+
+interface Priced { kind: string; provider: string; quality: Quality | null }
+const capability = (job: Priced) => `generation.${job.kind}.${job.provider}`;
+
+/** Whether this job must hold a reservation. Unpriced kinds are refused elsewhere. */
+const charged = (job: Priced) => studioJobs.charge && job.quality !== null;
+
+/** Refuse a priced job while the owner has approved no prices or no spend ceiling. */
+export function requireStudioPrice(job: Priced) {
+  if (job.quality === null) return;
+  const missing = !studioJobs.approved ? "price_missing" : studioJobs.charge && !approvedCeiling() ? "ceiling_missing" : null;
+  if (missing)
+    throw capabilityRefused(
+      `This has no approved ${missing === "price_missing" ? "price" : "spend limit"} yet. Nothing was sent or charged.`,
+      capability(job), missing);
+}
+
+const refused = (status: 402 | 429, reason: string, credits: number) =>
+  new ApiError(status, `${status === 429 ? "The spending limit for this period is reached." : "There are not enough credits for this."} Nothing was sent or charged.`, { reason, credits });
+
+/** Refuse a whole run before its first job when the balance cannot cover it. */
+export async function requireBalance(env: Env, userId: string, jobs: Priced[]) {
+  const credits = jobs.filter(charged).reduce((sum, j) => sum + priceFor(j.kind, j.provider, j.quality!).credits, 0);
+  if (!credits) return;
+  const balance = await workspaceCreditBalance(env.DB, userId);
+  if (!balance) throw refused(402, "unfunded", credits);
+  if (balance.available < credits * MICRO) throw refused(402, "insufficient", credits);
+}
+
+/** Reserve the price under the job's id. Nothing has been written or sent yet. */
+export async function reserveJobCredits(env: Env, userId: string, jobId: string, job: Priced) {
+  if (!charged(job)) return;
+  requireStudioPrice(job);
+  const ceiling = approvedCeiling()!;
+  const { credits } = priceFor(job.kind, job.provider, job.quality!);
+  const status = await reserveWorkspaceCredits(env.DB, userId, jobId, {
+    id: capability(job),
+    version: `${credits}:${job.quality}`,
+    capMicrocredits: credits * MICRO,
+  }, {
+    accountMicrocredits: ceiling.accountCredits * MICRO,
+    totalMicrocredits: ceiling.totalCredits * MICRO,
+    since: Math.floor(Date.now() / 1000) - ceiling.days * 86_400,
+  });
+  if (status === "ceiling") throw refused(429, "spend_ceiling", credits);
+  if (status === "unfunded" || status === "insufficient") throw refused(402, status, credits);
+  // Job ids are new for every job, so anything else means the id was used before.
+  if (status !== "reserved") throw new ApiError(409, "This job already has a reservation. Nothing was sent.");
+}
+
+/** The job's row was never written, so nothing can have been sent for it. */
+export async function releaseUnwrittenJob(env: Env, userId: string, jobId: string, job: Priced) {
+  if (!charged(job)) return;
+  await settleWorkspaceCredits(env.DB, userId, jobId, eventId(jobId), 0)
+    .catch(() => console.error(`Credits of unwritten job ${jobId} are still reserved`));
+}
+
+/** Checked just before submission: a job queued without a reservation is never sent. */
+export async function assertReserved(env: Env, userId: string, jobId: string, job: Priced) {
+  if (!charged(job)) return;
+  const open = await env.DB.prepare(
+    "SELECT 1 FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ? AND settlement_event_id IS NULL",
+  ).bind(userId, jobId).first();
+  if (!open) throw new ApiError(409, "This job has no reserved credits. It was not sent.");
+}
+
+interface Ended {
+  id: string; user_id: string; status: string; status_reason: string | null; error: string | null;
+  provider_job_id: string | null; started_at: string | null; finished_at: string | null;
+  cancellation_disposition: string | null;
+  quote_id: string; quote_version: string; cap_microcredits: number;
+}
+
+/** What the stored row proves. Anything it does not prove is "usage-pending". */
+export function jobEvidence(row: Omit<Ended, "id" | "user_id" | "quote_id" | "quote_version">): TerminalEvidence {
+  const { finished_at: finishedAt, provider_job_id: providerOperationId } = row;
+  if (!finishedAt || requiresReconciliation(row)) return { kind: "usage-pending" };
+  if (row.status === "succeeded" && providerOperationId)
+    return { kind: "accepted", providerOperationId, finishedAt, actualMicrocredits: row.cap_microcredits };
+  if (row.status === "cancelled" && (row.cancellation_disposition === "before-dispatch" || row.cancellation_disposition === "provider-refused"))
+    return { kind: "cancelled-before-start", finishedAt };
+  // A layout or split records its cancel as this failure, whether or not the provider had it.
+  if (row.status !== "failed" || row.error === "Cancelled") return { kind: "usage-pending" };
+  if (providerOperationId) return { kind: "ended-without-result", providerOperationId, finishedAt };
+  return row.started_at ? { kind: "usage-pending" } : { kind: "failed-before-start", finishedAt };
+}
+
+const ENDED = `SELECT g.id, g.user_id, g.status, g.status_reason, g.error, g.provider_job_id, g.started_at, g.finished_at,
+    g.cancellation_disposition, r.quote_id, r.quote_version, r.cap_microcredits
+  FROM workspace_credit_reservations r JOIN generation_jobs g ON g.id = r.job_id AND g.user_id = r.user_id
+  WHERE r.settlement_event_id IS NULL AND g.status NOT IN ('queued','running')`;
+
+const settle = (env: Env, row: Ended) =>
+  reconcileWorkspaceJob(env.DB, row.user_id, row.id, eventId(row.id),
+    { id: row.quote_id, version: row.quote_version, capMicrocredits: row.cap_microcredits }, jobEvidence(row));
+
+/** Settle one job if it has ended. Never throws: the hourly sweep repeats it. */
+export async function settleJobCredits(env: Env, userId: string, jobId: string) {
+  try {
+    const row = await env.DB.prepare(`${ENDED} AND r.user_id = ? AND r.job_id = ?`).bind(userId, jobId).first<Ended>();
+    return row ? await settle(env, row) : null;
+  } catch {
+    console.error(`Credits of job ${jobId} are still reserved; the sweep will settle them`);
+    return null;
+  }
+}
+
+/**
+ * Settle jobs whose own settlement was interrupted. Waits until a job has been
+ * over for a while, because a finished job can still fail while its result is
+ * put in the scene. Unresolved ones stay at the front of the table for good, so
+ * they are left out here and cannot use up the limit.
+ */
+export async function sweepJobCredits(env: Env, nowMs = Date.now(), limit = 200) {
+  const { results } = await env.DB.prepare(
+    `${ENDED} AND g.finished_at <= ? AND g.status_reason IS NOT 'provider-outcome-unknown' AND g.error IS NOT 'Cancelled'
+       AND g.cancellation_disposition IS NOT 'unverified' ORDER BY g.finished_at, g.id LIMIT ?`,
+  ).bind(new Date(nowMs - HELD_AFTER_SECONDS * 1000).toISOString(), limit).all<Ended>();
+  let settled = 0;
+  for (const row of results) if ((await settle(env, row)) === "settled") settled++;
+  return { checked: results.length, settled };
+}

@@ -28,7 +28,7 @@ States are evaluated in this order; the first that applies wins.
 | --- | --- | --- | --- |
 | `disabled` | `terms_blocked`, `terms_unconfirmed`, `not_offered`, `price_missing`, `ceiling_missing` | Off on purpose, the same in every environment. Each is a refusal a route already enforces. | Date the provider register row was checked, else null |
 | `unconfigured` | `setting_missing`, `binding_missing` | A setting (secret or variable) or a binding this environment needs is absent. | null |
-| `disabled` | `runtime_not_permitted`, `model_retired`, `model_not_allowed` | The binding is present, but the runtime policy forbids hosted inference (the #372 draft of 2026-12-12; the local adapter refuses every hosted host), or the model it would be asked for is retired at the catalog or is not on the assistance model list (`assistanceModels.ts`, [assistance-models.md](assistance-models.md)). Checked after the binding, so an absent binding still reads `binding_missing`. The message names the manual path: "You can still write it by hand." | null |
+| `disabled` | `price_missing`, `runtime_not_permitted`, `model_retired`, `model_not_allowed` | `price_missing`: the key is set, but objects and worlds in Studio have no approved price. The others: the binding is present, but the runtime policy forbids hosted inference (the #372 draft of 2026-12-12; the local adapter refuses every hosted host), or the model it would be asked for is retired at the catalog or is not on the assistance model list (`assistanceModels.ts`, [assistance-models.md](assistance-models.md)). Checked after the binding, so an absent binding still reads `binding_missing`. The message names the manual path: "You can still write it by hand." | null |
 | `unavailable` | `provider_failing` | Allowed and configured, but the provider's last 3 finished jobs in the last 30 minutes all failed. Informational: requests are not refused because of it. | Finish time of the first of those failures |
 | `available` | `ok` | | null |
 
@@ -69,7 +69,7 @@ The credits are reserved first. A usable image settles the full price. A failure
 
 **Spend ceiling (#547).** `spendCeiling` in `worker/services/pricing.ts` holds the most credits one account, and all accounts together, may spend in a rolling number of days. It is checked in the statement that reserves the credits, so simultaneous requests cannot pass it together. Unresolved reservations always count, however old, so one that nobody settles uses up part of the ceiling and keeps the admin recovery report at "degraded". A request the model answered counts even when no image could be saved, though the person is not charged. Breakdown and scene-command requests reserve no credits, so the ceiling does not cover them. None is approved, so images stay off even with a price.
 
-3D from a prompt (`mode` 3D or CAD) is refused, and an old job of that kind cannot be retried. Object generation in Studio is unchanged.
+3D from a prompt (`mode` 3D or CAD) is refused, and an old job of that kind cannot be retried. Objects and worlds in Studio are refused with `price_missing` until the owner approves their prices: they are provisional (`studioJobs` in `pricing.ts`). After that they are refused with `ceiling_missing` until a spend ceiling is approved. Each job then reserves its price and counts towards the ceiling ([credit-lifecycle.md](credit-lifecycle.md)).
 
 To offer images, the owner approves a price, adds one `image` / `workersai` row to `worker/services/pricing.ts`, approves a spend ceiling there, and funds balances.
 
