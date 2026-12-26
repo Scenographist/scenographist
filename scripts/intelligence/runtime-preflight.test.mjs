@@ -63,6 +63,14 @@ test('a directory further up that the account can write to counts, and a sticky 
     chownSync(own, 65534, 65534);
     symlinkSync(join(above, 'root'), join(own, 'current'));
     symlinkSync(join(own, 'current'), join(directory, 'latest'));
+    // `..` after a link is the parent of where it leads: here a directory of the account, not the one the path seems to name.
+    mkdirSync(join(own, 'deep'));
+    mkdirSync(join(own, 'bin'));
+    writeFileSync(join(own, 'bin/server'), '');
+    symlinkSync(join(own, 'deep'), join(above, 'root/away'));
+    symlinkSync('../root/bin', join(above, 'root/near'));
+    assert.deepEqual(writable(0o755, `${above}/root/away/../bin/server`), { weights: true, runtime: true });
+    assert.deepEqual(writable(0o755, `${above}/root/near/../bin/server`), { weights: false, runtime: false });
     for (const link of [join(own, 'current'), join(directory, 'latest')]) assert.deepEqual(writable(0o755, join(link, 'bin/server')), { weights: true, runtime: true });
   } finally { rmSync(directory, { recursive: true }); }
 });

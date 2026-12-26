@@ -195,9 +195,14 @@ export class VerifiedMemory {
     // Written down only now, so that a refusal above changes nothing.
     for (const id of old) this.#entries.get(id).expired = true;
     let changed = epoch !== this.#admissionEpoch;
-    for (const [id, { entry }] of this.#entries) {
+    for (const [id, item] of this.#entries) {
+      const { entry } = item;
+      // Asked of every entry: withdrawing one record of a failure may already have withdrawn the claim of another.
+      if (!item.mistaken && this.#admission(item.admissionId)?.revocation?.reason === 'incorrect') {
+        item.mistaken = true;
+        changed = true;
+      }
       if (!isRevoked(this.#store, entry) && !old.has(id) && !this.#eligible(id, 'repair-guidance')) {
-        if (this.#admission(this.#entries.get(id).admissionId)?.revocation?.reason === 'incorrect') this.#entries.get(id).mistaken = true;
         this.#store = revoke(this.#store, entry, this.#store.epoch + 1, 'Admission changed').store;
         changed = true;
       }

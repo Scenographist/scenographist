@@ -13,7 +13,7 @@ import { AdmissionError, effectiveRights } from './admission.mjs';
 import { compareGenerations, routeResearch, validateCurriculum } from './curriculum.mjs';
 import { validateEntry, validateGeneration } from './memory.mjs';
 import { recordDigest, validate } from './schemas.mjs';
-import { contamination, digest as sealedDigest, MIN_LEAK_CHARS, normalise, validateOracle, validateSuite } from './sealed-eval.mjs';
+import { digest as sealedDigest, MIN_LEAK_CHARS, normalise, validateOracle, validateSuite } from './sealed-eval.mjs';
 
 const NAME = 'sceno.intelligence.';
 export const SCHEMAS = { assignment: `${NAME}research-assignment/v1`, finding: `${NAME}research-finding/v1`, verification: `${NAME}finding-verification/v1`, screen: `${NAME}finding-screen/v1`, outcome: `${NAME}research-outcome/v1` };
@@ -123,8 +123,8 @@ const bare = (words) => words.normalize('NFKC').toLowerCase().normalize('NFKD').
 const fold = (words) => [...bare(words)].map((char) => LOOKALIKE.get(char) ?? char).join('').replace(/[i1|]/g, 'l').replace(/0/g, 'o');
 /** How a text is searched: as written, folded, and folded without any spaces, since one can be put inside a word. */
 const FORMS = [(words) => words, fold, (words) => fold(words).replace(/\s+/gu, '')];
-/** Control characters, private and unassigned ones have no business in a finding. */
-const UNPRINTABLE = /[\p{Co}\p{Cn}]|(?![\n\t\r])\p{Cc}/u;
+/** Control characters, private and unassigned ones, and the stand-in for an embedded object, have no business in a finding. */
+const UNPRINTABLE = /[\p{Co}\p{Cn}\uFFFC]|(?![\n\t\r])\p{Cc}/u;
 /** A Latin letter next to one from a script full of look-alikes. The list above can't name them all, so such a word is never clean, even an honest one. */
 const DISGUISED = /\p{Script=Latin}[\p{Script=Cyrillic}\p{Script=Armenian}\p{Script=Cherokee}\p{Script=Coptic}\p{Script=Lisu}]|[\p{Script=Cyrillic}\p{Script=Armenian}\p{Script=Cherokee}\p{Script=Coptic}\p{Script=Lisu}]\p{Script=Latin}/u;
 
@@ -142,14 +142,16 @@ export function screenFinding(finding, { suite, oracle, assignment, screened, by
   need(new Set([...screened, recordDigest(finding)]).size <= assignment.maxFindings, 'too-many-screens');
   const written = strings(finding).join('\n');
   // Both sides take the same form: an answer may itself hold a character that folding changes.
-  const scans = FORMS.map((form) => contamination(suite, { ...oracle, canary: form(oracle.canary), answers: Object.fromEntries(Object.entries(oracle.answers).map(([task, answer]) => [task, Array.isArray(answer) ? answer.map(form) : form(answer)])) },
-    { docs: [{ id: 'finding', text: form(written) }] }));
+  const texts = FORMS.map((form) => normalise(form(written)));
+  const holds = (words) => FORMS.some((form, i) => texts[i].includes(normalise(form(words))));
+  // Measured with its spaces, so that searching without them doesn't make a text too short to look for.
+  const long = (words) => normalise(fold(words)).length >= MIN_LEAK_CHARS;
+  const answers = Object.values(oracle.answers).map((answer) => [answer].flat());
   // Copying a question into the knowledge spoils it as much as copying its answer.
-  const quotes = (form) => suite.tasks.flatMap((task) => [task.id, task.prompt]).map((words) => normalise(form(words))).some((part) => part.length >= MIN_LEAK_CHARS && normalise(form(written)).includes(part));
-  const clean = !UNPRINTABLE.test(written) && !DISGUISED.test(bare(written)) && !FORMS.some(quotes) &&
-    scans.every((found) => !found.canary.includes('corpus doc finding') && !found.leaks.some((leak) => leak.where === 'corpus doc finding'));
+  const hidden = [...answers.flat(), ...suite.tasks.flatMap((task) => [task.id, task.prompt])].filter(long);
+  const clean = !UNPRINTABLE.test(written) && !DISGUISED.test(bare(written)) && ![oracle.canary, ...hidden].some(holds);
   // Answers too short to search for are only counted: naming them would point at the tasks.
-  return { schema: SCHEMAS.screen, finding: recordDigest(finding), suite: sealedDigest(suite), oracle: sealedDigest(oracle), by, at, clean, unchecked: scans[0].unchecked.length };
+  return { schema: SCHEMAS.screen, finding: recordDigest(finding), suite: sealedDigest(suite), oracle: sealedDigest(oracle), by, at, clean, unchecked: answers.filter((parts) => !parts.every(long)).length };
 }
 
 const isVerification = (v) => closed(v, ['schema', 'finding', 'verifier', 'outcome', 'receipt', 'source', 'at']) && v.schema === SCHEMAS.verification && hex(v.finding) && id(v.verifier) && time(v.at) &&

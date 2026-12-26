@@ -6,8 +6,8 @@
 //
 //   node scripts/intelligence/runtime-preflight.mjs --weights ./models --runtime /path/to/llama-server
 // Exit 0 when nothing was found, 1 when something was, 2 for unusable input. See docs/intelligence/runtime-verification.md.
-import { accessSync, constants, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { accessSync, constants, lstatSync, readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /** Settings that make node or the loader run other code. The launcher clears them for the runtime, not for itself. */
@@ -32,33 +32,34 @@ export function preflight(facts) {
 const attempt = (read) => { try { return read(); } catch { return null; } };
 const canWrite = (path) => { try { accessSync(path, constants.W_OK); return true; } catch (error) { if (['EACCES', 'EROFS', 'EPERM'].includes(error.code)) return false; throw error; } };
 /**
- * Whether this account can change a file, or swap it by way of any directory above it. In a directory such as /tmp,
- * which everyone may write to and has the sticky bit, only the owner of an entry can move that entry.
+ * Whether this account can change a file, or swap it by way of a directory or link on the way there. The path is
+ * walked as the system does it, since `..` after a link means the parent of where the link leads. In a directory such
+ * as /tmp, which everyone may write to and has the sticky bit, only the owner of an entry can move that entry.
  */
-const swappable = (path) => {
-  const mine = (at) => lstatSync(at).uid === process.getuid();
-  if (canWrite(path) || mine(path)) return true;
-  for (let at = path; at !== dirname(at);) {
-    at = dirname(at);
-    if (mine(at) || (canWrite(at) && !(statSync(at).mode & 0o1000))) return true;
-  }
-  return false;
-};
-/** The same for a path with links in it: whoever can move a link decides what the path means. */
 const changeable = (path) => {
-  let at = resolve(path);
-  for (let step = 0; step < 40; step++) {
-    if (swappable(at)) return true;
-    const parts = at.split(sep);
-    const link = parts.map((_, i) => parts.slice(0, i + 1).join(sep) || sep).find((part) => lstatSync(part).isSymbolicLink());
-    if (!link) return false;
-    at = resolve(dirname(link), readlinkSync(link), relative(link, at));
+  const mine = (at) => lstatSync(at).uid === process.getuid();
+  const open = (at) => mine(at) || (canWrite(at) && !(statSync(at).mode & 0o1000));
+  const left = (isAbsolute(path) ? path : `${process.cwd()}/${path}`).split('/');
+  let at = '/';
+  let links = 0;
+  statSync(path); // what isn't there can't be judged
+  if (open(at)) return true;
+  while (left.length) {
+    const name = left.shift();
+    if (name === '' || name === '.') continue;
+    if (name === '..') { at = dirname(at); continue; }
+    const next = join(at, name);
+    if (open(next)) return true;
+    if (!lstatSync(next).isSymbolicLink()) { at = next; continue; }
+    if (++links > 40) return true;
+    const target = readlinkSync(next);
+    if (isAbsolute(target)) at = '/';
+    left.unshift(...target.split('/'));
   }
-  return true;
+  return canWrite(at);
 };
-
 /** A file, or everything in a directory. */
-const anyChangeable = (path) => changeable(path) || (lstatSync(realpathSync(path)).isDirectory() && readdirSync(path, { recursive: true }).some((name) => changeable(join(path, name))));
+const anyChangeable = (path) => changeable(path) || (statSync(path).isDirectory() && readdirSync(path, { recursive: true }).some((name) => changeable(`${path}/${name}`)));
 
 /** Processes of this account, without this one and those that started it. */
 function others(uid) {
@@ -79,7 +80,7 @@ export function gather({ weights, runtime, environment = process.env }) {
     others: attempt(() => others(process.getuid())),
     interfaces: attempt(() => readFileSync('/proc/net/dev', 'utf8').split('\n').slice(2).filter(Boolean).map((line) => line.split(':')[0].trim())),
     environment: Object.keys(environment),
-    writable: { weights: attempt(() => anyChangeable(weights)), runtime: attempt(() => [runtime, ...readdirSync(dirname(runtime)).filter((name) => name.includes('.so')).map((name) => join(dirname(runtime), name))].some(changeable)) },
+    writable: { weights: attempt(() => anyChangeable(weights)), runtime: attempt(() => [runtime, ...readdirSync(dirname(runtime)).filter((name) => name.includes('.so')).map((name) => `${dirname(runtime)}/${name}`)].some(changeable)) },
   };
 }
 

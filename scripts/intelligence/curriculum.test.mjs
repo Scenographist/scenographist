@@ -98,6 +98,19 @@ test('gaps: a missing result leaves the level unmeasured and is reported', () =>
   assert.ok(r.problems.some((p) => p.code === 'missing-results'));
 });
 
+test('gaps: leaving out the failures never gives mastery, however many passes remain', () => {
+  const w = world();
+  const failing = row(gaps('g2'), 'openings', 2).failing;
+  assert.ok(failing.length);
+  const results = w.results.filter((x) => !(x.generation === w.g.g2.digest && failing.includes(x.task)));
+  const r = discoverGaps({ curriculum, generation: w.g.g2, approved: w.approved, entries: w.entries, tasks: measurements.tasks, results });
+  const cell = row(r, 'openings', 2);
+  assert.ok(cell.tasks >= curriculum.mastery.minTasks && cell.passRate === 1, 'the rest looks perfect');
+  assert.deepEqual([cell.status, cell.missing], ['unmeasured', failing]);
+  assert.equal(progress({ openings: 1, routes: 1 }, r, curriculum).state.openings, 1);
+  assert.equal(routeResearch(r, curriculum).find((x) => x.capability === 'openings' && x.level === 2).needed, 0, 'the missing results come first');
+});
+
 test('routing: research for open gaps (largest deficit first), fresh tasks for unmeasured, wait for blocked', () => {
   const req = routeResearch(gaps('g2'), curriculum);
   assert.deepEqual(

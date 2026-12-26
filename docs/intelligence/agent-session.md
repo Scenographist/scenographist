@@ -76,9 +76,10 @@ The record holds digests, counts and the outcome. The transcript, with file text
 | `awaiting-review` | The exact patch, its digest and the worktree. The lease is kept for the handoff. |
 | `answered` | Completed without a change |
 | `returned` | Any other ending: a person decides |
+| `unconfirmed` | The claims could not be read or saved, or Git ignores a file next to the change, so no exact patch exists. Finished work stays in `worktree` and a person decides |
 | `discarded` | The lease was lost, or the change reaches outside the subtask |
 
-Except for `awaiting-review`, the lease, worktree and unused branch are given back, so the next attempt can start. If the supervisor is killed midway, the branch and worktree stay: remove them before trying again.
+Except for `awaiting-review`, and `unconfirmed` with finished work, the lease, worktree and unused branch are given back, so the next attempt can start. If the supervisor is killed midway, the branch and worktree stay: remove them before trying again.
 
 ## Limits
 
