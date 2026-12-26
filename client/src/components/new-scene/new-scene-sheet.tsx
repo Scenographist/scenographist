@@ -1060,6 +1060,7 @@ function BreakdownFlow({
             dimensionFields
           )}
           {!fixed && <p className="text-muted-foreground text-xs">Size · {formatLength(24, units)} × {formatLength(18, units)} × {formatLength(12, units)}, or the project venue when it has one.</p>}
+          {discipline === "stage" && <p className="text-muted-foreground text-xs">For a stage, this is the playing area that scenery must fit in. Audience seating and lighting may sit outside it.</p>}
         </>}
         busy={busy}
         error={error}

@@ -69,9 +69,9 @@ test('edits, rejects invalid geometry, synchronises, reopens and exports a scene
   await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
   await numeric(page, 'position x', '999');
   // The rollback is announced over the viewport without opening the Console.
-  await expect(page.getByRole('alert').filter({ hasText: 'Edit rolled back · Grandchild' })).toContainText('Object lies outside the footprint');
+  await expect(page.getByRole('alert').filter({ hasText: 'Edit rolled back · Grandchild' })).toContainText("Object lies outside the playing area's footprint");
   await page.getByRole('button', { name: 'Console', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'Console dock contents' }).getByText(/Object lies outside the footprint/)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Console dock contents' }).getByText(/Object lies outside the playing area's footprint/)).toBeVisible();
   await expect(page.getByLabel('position x', { exact: true })).toHaveValue('5');
   await page.getByLabel('Parent', { exact: true }).selectOption('Root');
   await expect.poll(async () => (await (await context.request.get(`/api/scenes/${scene.id}`)).json() as Scene).objects.find((o) => o.id === 'Grandchild')?.parentId).toBe('Root');

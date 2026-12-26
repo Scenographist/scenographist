@@ -102,7 +102,7 @@ describe("confirmation and the manual-edit checks (#554)", () => {
     const locked = scene(), wide = offset({ distance: { text: "20 m", locale: "en" } });
     locked.objects[0].locked = true;
     expect(resolveMeaning(locked, offset())).toMatchObject({ state: "blocked", reasons: ["crate is locked: move refused"] });
-    expect(resolveMeaning(scene(), wide)).toMatchObject({ state: "blocked", reasons: ["Object lies outside the footprint or height"] });
+    expect(resolveMeaning(scene(), wide)).toMatchObject({ state: "blocked", reasons: [expect.stringContaining("outside the playing area's footprint or height")] });
     const near = scene();
     near.objects.push(obj("post", { position: { x: -0.4, y: 0.5, z: -2 } }));
     expect(resolveMeaning(near, offset())).toMatchObject({ state: "blocked", reasons: ["Sibling objects in the same group overlap"] });
