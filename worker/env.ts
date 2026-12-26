@@ -56,6 +56,8 @@ export interface Env {
 
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
+  /** "on" only after the owner approves real payments. A live key does nothing without it. */
+  STRIPE_LIVE?: string;
 
   /** Third-party text/image-to-3D provider (Meshy). */
   MESHY_API_KEY?: string;
