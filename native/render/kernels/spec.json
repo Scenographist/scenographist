@@ -1,0 +1,91 @@
+{
+  "schema": "scenographist.render-kernels/v1",
+  "statedOn": "2026-12-25",
+  "note": "Written before any candidate ran. Do not change a limit after reading a result; add a new version instead. u = 2^-23, the largest relative error of one correctly rounded float32 operation in WGSL.",
+  "sources": [
+    "WGSL, Floating Point Evaluation (gpuweb/gpuweb main, wgsl/index.bs, sha256 cbe3bf15ba4f7311f9222d8a38a897d28cfb07e4a9108a3cb89910275a5f4e8c)",
+    "Vulkan, Polygon rasterization (KhronosGroup/Vulkan-Docs main, chapters/primsrast.adoc, sha256 cf052e4dc9a0a933c53c49c32dead302f58ba219d1a38d2922498401e9fb9cd7)",
+    "Vulkan, Limits (KhronosGroup/Vulkan-Docs main, chapters/limits.adoc, sha256 ed03a208e5692e9621f4ea457ef4c9ba5605aef59502ad062db346b43baebfb4)"
+  ],
+  "device": { "subPixelPrecisionBits": 8, "why": "Core Vulkan guarantees only 4. The 1/256 px edge band needs 8, so a device that reports fewer gives no GPU evidence." },
+  "dispatch": {
+    "maxInvocationsPerWorkgroup": 128, "maxWorkgroupsPerDispatch": 65535, "maxStorageBindingBytes": 134217728,
+    "why": "The smallest limits any conforming device may report, from the WebGPU limits table (gpuweb/gpuweb main, spec/index.bs, sha256 7462a5c93d245bb0b1d46b9707a853582bba68d2ed31a3da0480a2321ec77b84) and core Vulkan 1.0. One record is one invocation, and invocations share nothing."
+  },
+  "fixtures": { "seed": 446, "inputsSha256": "451b7b71065960e916571579f86aba3a7b185622349510eff47cd60236c09c3d", "expectedSha256": "6f83b3cc0e776650b360653d01649f999434225fe227a3474415638faa496411" },
+  "bands": { "edgePixels": 0.00390625, "texel": 0.00390625, "displayCode": 0.001953125 },
+  "kernels": {
+    "world-to-view": {
+      "params": "camera position, right, up, forward (metres; unit vectors)", "in": "f:world[3]", "out": "f:view[3] = right, up, depth",
+      "range": "coordinates within 1000 m of the origin", "ops": 4,
+      "tolerance": "4u · Σ|d·axis|, d = world − camera",
+      "failure": "Subtract the camera before the dot product. Otherwise a scene far from the origin loses the digits that place it."
+    },
+    "near-clip": {
+      "params": "near (0.001 to 100 m)", "in": "f:3 × (view[3], world[3], uv[2])", "out": "i:count, f:4 × (view[3], world[3], uv[2]), unused vertices 0",
+      "range": "coordinates within 1000 m", "ops": 8,
+      "tolerance": "count exact; each value 8u · (|a| + |b|) of the edge's two ends",
+      "failure": "Depth equal to near is kept. A triangle wholly in front of the plane gives count 0, never a stale vertex."
+    },
+    "perspective-project": {
+      "params": "tan(fov/2), aspect, width, height", "in": "f:view[3]", "out": "f:x, y (pixels), 1/depth",
+      "range": "depth from 0.001 to 2000 m", "ops": 8,
+      "tolerance": "x: 8u · (|sx| + 1) · width; y the same with height; 1/depth: 4u relative. At 4096 px that is 1/256 px inside the frame",
+      "failure": "Runs only after near-clip, so depth is never 0. Results beyond 32,768 px must be clipped to a guard band before coverage."
+    },
+    "coverage": {
+      "params": "none", "in": "f:3 × (x, y), sample x, y", "out": "i:covered, f:barycentric[3], 0 when not covered",
+      "range": "pixels within ±32,768; either winding", "ops": 0,
+      "tolerance": "decision exact when the sample is more than 1/256 px from every edge; barycentrics (1/256 px) · Σ 1/height",
+      "failure": "A triangle without area covers nothing. A sample on an edge shared by two triangles must be covered by at least one of them. The CPU covers it with both, and Vulkan requires exactly one."
+    },
+    "depth-test": {
+      "params": "none", "in": "4 × (f:1/depth, i:id), in draw order, 1/depth 0 = no fragment", "out": "f:stored 1/depth, i:id, -1 = nothing",
+      "range": "1/depth from 0 to 1000", "ops": 0,
+      "tolerance": "exact, bit for bit",
+      "failure": "Compare at float32. Equal depth keeps the earlier draw. A 24-bit or 16-bit depth target fails."
+    },
+    "perspective-correct-interpolation": {
+      "params": "none", "in": "f:barycentric[3], 1/depth[3], 3 × uv[2], 3 × world[3]", "out": "f:uv[2], world[3]",
+      "range": "barycentrics 0 to 1, 1/depth above 0", "ops": 16,
+      "tolerance": "16u · largest |value| at the three corners",
+      "failure": "Linear interpolation in screen space fails."
+    },
+    "texture-nearest": {
+      "params": "width, height, linear RGB texels", "in": "f:u, v", "out": "f:rgb",
+      "range": "any finite u, v; 1 to 4096 texels a side", "ops": 0,
+      "tolerance": "exact, when u and v are more than 1/256 texel from a texel boundary",
+      "failure": "Clamp at the edge, no wrap, no blending, no mipmaps, no second sRGB decode. u = 1 reads the last texel."
+    },
+    "lambert-point-lights": {
+      "params": "camera position, ambient, exposure, lights × (position, linear colour, candela)", "in": "f:albedo[3], world[3], unit normal[3], i:unlit", "out": "f:rgb",
+      "range": "0 to 64 lights, 0 or more candela, light at least 1 mm away or exactly at the point", "ops": 32,
+      "tolerance": "exposure · (4u · ambient · albedo + 32u · Σ albedo · colour · cd / (π d²)); unlit exact",
+      "failure": "A light exactly at the point adds nothing: the device must not divide by zero, because WGSL does not define the result. A light behind the surface adds nothing. Unlit ignores ambient and exposure."
+    },
+    "proxy-hatch": {
+      "params": "none", "in": "f:rgb, sample x, y, i:proxy", "out": "f:rgb",
+      "range": "sample positions 0 to 8192", "ops": 2,
+      "tolerance": "which stripe: exact; colour 2u · (|value| + 1); not a proxy: exact",
+      "failure": "Pixel centres fall exactly on stripe edges (x + y = 6k), and WGSL division may be 2.5 units off. After the division, correct the stripe with the exact remainder."
+    },
+    "sample-accumulate": {
+      "params": "sample count n (1, 4, 9, … 64)", "in": "f:64 × rgb, unused samples 0", "out": "f:rgb",
+      "range": "0 to 65,504 (the half-float limit)", "ops": 0,
+      "tolerance": "(n + 3)u · mean",
+      "failure": "The host supplies the sample offsets (sampleOffsets in raster.ts). The device never generates them. Average in linear light, before display-encode."
+    },
+    "id-pass": {
+      "params": "none", "in": "i:pixel x, y, 2 × (f:3 × (x, y, 1/depth), i:id)", "out": "i:id, -1 = background",
+      "range": "as coverage; ids 0 to 2^31 − 1", "ops": 0,
+      "tolerance": "exact, when the centre is more than 1/256 px from every edge and the two depths differ by more than 32u or the triangles are identical",
+      "failure": "Always samples the pixel centre, whatever the colour pass's offsets. A float target fails: it cannot hold 16,777,217."
+    },
+    "display-encode": {
+      "params": "none", "in": "f:rgb", "out": "i:rgb, 0 to 255",
+      "range": "any finite value", "ops": 0,
+      "tolerance": "exact, except 1 code when the exact value lies within 1/512 code of a rounding boundary",
+      "failure": "Clamp to 0–1 before the curve, encode once, after accumulation. An sRGB render target that encodes again fails."
+    }
+  }
+}

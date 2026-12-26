@@ -1,0 +1,45 @@
+{
+ "measuredAt": "2026-12-25T18:55:39.307Z",
+ "evidence": "cpu fixture, local emulation",
+ "node": "22.23.5",
+ "processors": 4,
+ "recipe": "4 steps of 1000 ms",
+ "rows": [
+  {
+   "cutAt": "inputs-verified",
+   "recipeMsLost": 0,
+   "msUntilRunningAgain": 30158,
+   "attempts": [
+    "expired",
+    "succeeded"
+   ]
+  },
+  {
+   "cutAt": "half",
+   "recipeMsLost": 2154,
+   "msUntilRunningAgain": 28239,
+   "attempts": [
+    "expired",
+    "succeeded"
+   ]
+  },
+  {
+   "cutAt": "outputs-written",
+   "recipeMsLost": 4280,
+   "msUntilRunningAgain": 25991,
+   "attempts": [
+    "expired",
+    "succeeded"
+   ]
+  },
+  {
+   "cutAt": "uploaded",
+   "recipeMsLost": 4182,
+   "msUntilRunningAgain": 26213,
+   "attempts": [
+    "expired",
+    "succeeded"
+   ]
+  }
+ ]
+}

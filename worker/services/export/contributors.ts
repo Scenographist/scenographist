@@ -33,7 +33,7 @@ import {
   writeRootUsda,
 } from "./usda";
 import { writeIfc, writeIfcScheduleMap } from "./ifc";
-import type { IfcSite } from "./ifc-site";
+import { cutsOpenings, ifcBodies, type IfcOptions } from "./ifc-site";
 import { ifcFidelity } from './ifc-geometry';
 import { writeDxf } from "./dxf";
 import { collisionFidelity, cutsDoors, exportColliders, nodeNames, writeCollisionGlb } from "./collision";
@@ -59,7 +59,7 @@ type FileSpec = {
   write: (scene: Scene, extra: unknown) => Uint8Array | string;
   /** Planned size when write is not deterministic (default: write and measure). */
   size?: (scene: Scene, extra: unknown) => number;
-  fidelity?: (scene: Scene) => Fidelity;
+  fidelity?: (scene: Scene, extra?: unknown) => Fidelity;
 };
 
 /** A contributor whose files are pure functions of the scene. */
@@ -75,7 +75,7 @@ function pure(id: string, packs: PackKind[], files: FileSpec[], load?: (ctx: Exp
           path: f.path,
           writer: id,
           estimatedBytes: f.size ? f.size(scene, extra) : size(f.write(scene, extra)),
-          fidelity: (f.fidelity ?? ((s: Scene) => fidelityOf(drawnObjects(s))))(scene),
+          fidelity: (f.fidelity ?? ((s: Scene) => fidelityOf(drawnObjects(s))))(scene, extra),
         })),
     write: async (path, scene, extra) => {
       const file = files.find((f) => f.path === path);
@@ -280,13 +280,16 @@ pure(
 pure("dxf-stage", ["stage"], [{ path: "stage/layout.dxf", write: writeDxf }]);
 
 // ---- BIM ----
+const ifcOptions = (extra: unknown) => (extra ?? {}) as IfcOptions;
+const ifcProfile = (options?: Record<string, unknown>) => (options?.ifcWriterProfile === 2 ? 2 : undefined);
 pure("dxf-bim", ["bim"], [{ path: "bim/scene.dxf", write: writeDxf }]);
 pure("ifc", ["bim"], [
-  { path: "bim/scene.ifc", write: (s, extra) => writeIfc(s, fixedTime, extra as IfcSite | undefined), fidelity: ifcFidelity },
-  { path: "bim/site-datum.json", when: (_, extra) => extra !== undefined, fidelity: () => "exact",
+  { path: "bim/scene.ifc", write: (s, extra) => writeIfc(s, fixedTime, ifcOptions(extra).site, ifcOptions(extra).profile),
+    fidelity: (s, extra) => cutsOpenings(ifcOptions(extra).profile) ? ifcFidelity(s, ifcBodies(s, ifcOptions(extra)).geometries) : ifcFidelity(s) },
+  { path: "bim/site-datum.json", when: (_, extra) => !!ifcOptions(extra).site, fidelity: () => "exact",
     write: (s, extra) => JSON.stringify({ format: "scenographist.ifc-site/1", sceneId: s.id, revision: s.revision,
-      localFrame: "metres_z_up_right_handed", site: extra, evidence: "authored_datum" }, null, 2) },
-], async ctx => packOptions(ctx.options).ifcSite);
+      localFrame: "metres_z_up_right_handed", site: ifcOptions(extra).site, evidence: "authored_datum" }, null, 2) },
+], async ctx => ({ site: packOptions(ctx.options).ifcSite, profile: ifcProfile(ctx.options) }));
 
 /** Schedule CSV with the Architecture lens grouping (#18). */
 export const SCHEDULE_HEADER = scheduleCsv([]).split(",");
@@ -302,10 +305,10 @@ pure("schedule", ["bim"], [
   },
   {
     path:'bim/schedule-map.json',
-    write:writeIfcScheduleMap,
+    write:(s,extra)=>writeIfcScheduleMap(s,extra as number|undefined),
     fidelity:s=>scheduleRows(drawnObjects(s)).every(r=>r.provenance.every(p=>p==='exact'))?'exact':'visual_only',
   },
-]);
+], async ctx => ifcProfile(ctx.options));
 
 // ---- Engine ----
 pure("glb-engine", ["engine"], [{

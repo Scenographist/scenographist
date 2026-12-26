@@ -1,0 +1,79 @@
+{
+  "purpose": "Check that walls in the default BIM file are cut by their openings (#566)",
+  "recipient": "Synthetic receiver run; no project or person",
+  "source": {
+    "scene": "synthetic-voids",
+    "revision": 8,
+    "sceneSha256": "05f62d6e6d88d1ca588e9acef9f0e30d9be71adc34cb5334a86b4eff282e4dd6",
+    "fixture": "tests/fixtures/exports/ifc-voids.ts",
+    "kind": "synthetic scene, not a saved take"
+  },
+  "format": "IFC4",
+  "writer": "Scenographist IFC writer profile 2",
+  "units": "metres, Z up",
+  "receiver": "IfcOpenShell 0.9.0.post1",
+  "files": [
+    {
+      "path": "voids.ifc",
+      "bytes": 23051,
+      "sha256": "667b0e7a3288e857683d1a4e769779ea30e2094c8946fec6b8be21a95131f0b6"
+    }
+  ],
+  "tolerances": {
+    "volume_m3": 1e-06,
+    "position_m": 1e-06
+  },
+  "schemaErrors": 0,
+  "walls": {
+    "wall": {
+      "globalId": "3HEkCVkGiVJ3UUG$vrpfPL",
+      "volume_m3": 4.608,
+      "expected_m3": 4.608,
+      "voids": [
+        "door-opening"
+      ]
+    },
+    "plain": {
+      "globalId": "1GTdgz74uF7SrwDK4imSxT",
+      "volume_m3": 5.4,
+      "expected_m3": 5.4,
+      "voids": []
+    },
+    "turned": {
+      "globalId": "3HSwGHR2IMEY9_4AgId18P",
+      "volume_m3": 4.371,
+      "expected_m3": 4.371,
+      "voids": [
+        "turned-door",
+        "turned-window"
+      ]
+    },
+    "along-z": {
+      "globalId": "2mFG6VfFByhzkfMJMgafOr",
+      "volume_m3": 2.58,
+      "expected_m3": 2.58,
+      "voids": [
+        "z-door"
+      ]
+    },
+    "part-cut": {
+      "globalId": "3JSTPdsYsXV21K4CeGmspH",
+      "volume_m3": 4.77,
+      "expected_m3": 4.77,
+      "voids": [
+        "good-door"
+      ]
+    }
+  },
+  "rejected": [
+    "a missing void relationship",
+    "a shifted opening",
+    "a wall written as a proxy",
+    "an opening written as a proxy"
+  ],
+  "limits": [
+    "No desktop BIM application, surveyor or regulatory reviewer was involved",
+    "No door or window leaf is written",
+    "Rectangular through-openings only; others stay labelled proxies"
+  ]
+}

@@ -58,7 +58,7 @@ it("refuses duplicate replacement ids and oversized replacements without changin
 it("rejects malformed socket JSON and accepts a valid batch on the same connection", async () => {
   const user = await registerUser("socket-json@example.test");
   const scene = await createScene(user);
-  const response = await sceneRequest(env, user.id, scene.id, "/live");
+  const response = await requestAs(user, `/api/scenes/${scene.id}/live`, { headers: { Upgrade: "websocket" } });
   const ws = response.webSocket!;
   ws.accept();
   const nextMessage = () => new Promise<any>((resolve) => ws.addEventListener("message", (e) => resolve(JSON.parse(e.data as string)), { once: true }));

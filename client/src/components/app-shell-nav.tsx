@@ -322,8 +322,10 @@ export function displayNameFor(user: { firstName?: string | null; lastName?: str
   return accountDisplayName(user);
 }
 
-/** No dialog or sheet is open over the page. The command list is one itself and does not count, so its own rows stay available. */
-const noDialogOpen = () => !Array.from(document.querySelectorAll('[role="dialog"]')).some((dialog) => !dialog.querySelector("[cmdk-root]"));
+/** No dialog or sheet is open over the page. The command list is one itself and does not count, so its own rows
+ * stay available; nor does a popover beside its button, such as More, which opens that list at large text. */
+const noDialogOpen = () => !Array.from(document.querySelectorAll('[role="dialog"]'))
+  .some((dialog) => !dialog.querySelector("[cmdk-root]") && !dialog.closest("[data-radix-popper-content-wrapper]"));
 
 /** Destinations that left the rail for More (#149), in the order More lists them. */
 export const MORE_ITEMS = [

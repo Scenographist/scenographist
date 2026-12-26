@@ -23,6 +23,8 @@ export async function sceneRequest(
   source = "client",
   role = "owner",
   commandId?: string,
+  /** For "/live": the session the socket belongs to. */
+  sessionId?: string,
 ) {
   await ownedScene(env.DB, sceneId, userId);
   const response = await env.SCENE_GRAPH.get(
@@ -38,6 +40,7 @@ export async function sceneRequest(
         "X-Scene-Source": source,
         "X-Scene-Role": role,
         ...(commandId ? { "X-Scene-Command": commandId } : {}),
+        ...(sessionId ? { "X-Session-Id": sessionId } : {}),
         ...(path === "/live" ? { Upgrade: "websocket" } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),

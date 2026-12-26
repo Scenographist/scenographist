@@ -101,9 +101,10 @@ test('Connect and back by S, chooser, rail and Back keeps the scene, selection a
       await expect(page.getByTestId('link-workspace-connect')).toHaveAttribute('aria-current', 'page');
       await expect(page.getByTestId('link-workspace-connect')).toContainText('Current');
       await expect(page.getByTestId('link-workspace-review')).toHaveAttribute('href', `/studio/${scene.id}?review=1`);
-      // The menu is on screen a moment before it listens for keys; once it has the focus, it does.
+      // The menu handles Esc from the frame after it takes the focus: one sent in the same frame is ignored.
       const menu = page.getByRole('dialog', { name: 'Workspace', exact: true });
       await expect.poll(() => menu.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+      await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
       await page.keyboard.press('Escape');
       await expect(page.getByRole('navigation', { name: 'Workspaces' })).toHaveCount(0);
     }
@@ -347,8 +348,9 @@ test('a scene name that contains a command\'s word does not take Enter from the 
       const opened = page.getByRole('dialog', { name: dialog, exact: true });
       await expect(opened, `${text} ${how}`).toBeVisible();
       await expect(page).toHaveURL(new RegExp(`/studio/${scene.id}$`));
-      // It is on screen a moment before it listens for keys; once it has the focus, it does.
-      await expect.poll(() => opened.evaluate((el) => el.contains(document.activeElement)), `${text} ${how} has the focus`).toBe(true);
+      // It takes the focus some frames before it handles Esc, while Commands is still closing.
+      // Radix sets this style in the same step in which the dialog becomes the top layer, and then it does.
+      await expect.poll(() => opened.evaluate((el) => el.style.pointerEvents), `${text} ${how} is the top layer`).toBe('auto');
       await page.keyboard.press('Escape');
       await expect(page.getByRole('dialog')).toHaveCount(0);
     }
