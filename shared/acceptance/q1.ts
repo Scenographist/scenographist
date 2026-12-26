@@ -9,6 +9,7 @@
  * receiver pass, and hardware targets without device evidence stay
  * "awaiting-device". Arithmetic is exact (shared/pricing/exact).
  */
+import { deviceNameKind } from "../device-class";
 import { type Exact, div, eq, exact, fromInteger, mul, parseDecimal, sub } from "../pricing/exact";
 
 export const Q1_TARGETS = ["desktop", "cad-installer", "game", "film", "vr", "ar", "sound", "farm"] as const;
@@ -144,7 +145,6 @@ const NEXT: Record<Q1Target, string> = {
 };
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
-const CPU_BACKENDS = ["cpu", "llvmpipe", "swiftshader", "software"];
 
 /** Evaluates one target's records. Every rule names the issue it comes from. */
 export function evaluateTarget(expect: Q1Expectation, target: Q1Target, records: EvidenceRecord[]): Q1Row {
@@ -197,7 +197,7 @@ export function evaluateTarget(expect: Q1Expectation, target: Q1Target, records:
       const at = Date.parse(d.observedAt);
       if (!ISO_TIME.test(d.observedAt) || Number.isNaN(at)) return row("fail", `${r.source.name}: device evidence timestamp ${JSON.stringify(d.observedAt)} is not an ISO time`);
       if (expect.releasedAt && at < Date.parse(expect.releasedAt)) return row("fail", `${r.source.name}: device evidence observed ${d.observedAt}, before release ${expect.release} at ${expect.releasedAt}`);
-      if (target === "farm" && (!d.backend || CPU_BACKENDS.includes(d.backend.toLowerCase())))
+      if (target === "farm" && (!d.backend || deviceNameKind(d.backend, d.id) !== "not-software"))
         return row("awaiting-device", `${r.source.name}: backend ${d.backend ?? "not recorded"} is not GPU evidence for the farm target`);
     }
     if (target === "ar" && !r.calibration) return row("awaiting-device", `${r.source.name}: AR placement has no calibration evidence`);

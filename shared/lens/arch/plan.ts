@@ -12,7 +12,7 @@ import {
   openingType,
 } from "../geometry";
 
-const isWall = (o: SceneObject) =>
+export const isWall = (o: SceneObject) =>
   o.kind === "wall" || /^wall\b/i.test(o.role) || /^wall\b/i.test(o.name);
 const isOpening = (o: SceneObject) => o.kind === "opening";
 /** Rooms are #7 volume objects, or any object whose role starts with "room". */

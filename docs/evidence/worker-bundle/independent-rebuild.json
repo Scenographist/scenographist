@@ -1,0 +1,142 @@
+{
+ "version": 1,
+ "measuredOn": "2026-12-25",
+ "scope": "CPU bundle, one Linux x64 container, local emulation. Not GPU evidence, not run on a rented node, not signed.",
+ "sourceCommit": "59707a4b",
+ "revisionLabel": "independent-check",
+ "tools": {
+  "node": "22.23.5",
+  "tsx": "4.20.5",
+  "esbuild": "0.25.12",
+  "unpack": "GNU tar",
+  "verify": "Python 3 standard library, run with -I"
+ },
+ "builds": [
+  {
+   "name": "A",
+   "source": "the checkout",
+   "mirror": "filled separately",
+   "umask": "022",
+   "timeZone": "UTC",
+   "locale": "C",
+   "sha256": "fa780c2f5aedd46c5aaedad6382313ccb83a1bf3c3dfb6746fd3894f7b9636d8",
+   "bytes": 140440576,
+   "files": 559
+  },
+  {
+   "name": "B",
+   "source": "a copy in another folder, written in reverse order, dated 1999, private modes",
+   "mirror": "filled separately",
+   "umask": "077",
+   "timeZone": "Pacific/Kiritimati",
+   "locale": "C.UTF-8",
+   "sha256": "fa780c2f5aedd46c5aaedad6382313ccb83a1bf3c3dfb6746fd3894f7b9636d8",
+   "bytes": 140440576,
+   "files": 559
+  }
+ ],
+ "identical": true,
+ "alsoIdenticalWithReversedFolderListings": true,
+ "archive": {
+  "entries": 560,
+  "listedInManifest": 559,
+  "unlisted": [
+   "bundle.json"
+  ],
+  "mismatches": 0,
+  "linksOrEscapes": 0,
+  "modes": [
+   "0644",
+   "0755"
+  ],
+  "owner": "0:0",
+  "fileTime": 0,
+  "trailingZeroBytes": 1024
+ },
+ "provenance": {
+  "verifiedAtSource": [
+   {
+    "input": "node-v22.23.5-linux-x64.tar.xz",
+    "sha256": "cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8",
+    "against": "SHASUMS256.txt from nodejs.org; bin/node and LICENSE equal the archive's"
+   },
+   {
+    "input": "SHASUMS256.txt",
+    "against": "its signature by key 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356, taken from the nodejs/release-keys repository. No trust path to that key was checked."
+   },
+   {
+    "input": "npm packages",
+    "against": "tarballs downloaded again from registry.npmjs.org, SHA-512 equal to package-lock.json; every bundled file equals the tarball's",
+    "packages": [
+     "@esbuild/linux-x64@0.25.12",
+     "esbuild@0.25.12",
+     "get-tsconfig@4.8.1",
+     "resolve-pkg-maps@1.0.0",
+     "tsx@4.20.5",
+     "zod@4.6.7"
+    ]
+   }
+  ],
+  "fromTheCheckout": {
+   "files": 237,
+   "against": "equal to the source commit; its history was not reviewed"
+  },
+  "generatedByTheBuild": [
+   "bin/agent",
+   "bundle.json",
+   "components.json",
+   "package.json"
+  ],
+  "notVerified": [
+   "the tsx, esbuild and Node of the building machine",
+   "npm registry signatures and publisher attestations",
+   "that the published binaries match their source code",
+   "downloads other than through the session's TLS-inspecting proxy"
+  ]
+ },
+ "refused": {
+  "beforeUnpacking": [
+   "changed byte",
+   "truncated archive",
+   "truncated archive with its own size stated",
+   "wrong expected digest"
+  ],
+  "atStart": [
+   "changed file",
+   "missing file",
+   "extra file",
+   "link in place of a file",
+   "link in place of a folder",
+   "named pipe",
+   "broken manifest"
+  ],
+  "atEnrolment": [
+   "manifest and file changed together",
+   "withdrawn digest"
+  ]
+ },
+ "notRefused": [
+  "code outside the bundle: a changed tsx cache entry, tsconfig.json in the working folder, NODE_OPTIONS, TSX_TSCONFIG_PATH",
+  "a deleted, linked or reformatted bundle.json, at local start",
+  "a recipe file changed after the agent started",
+  "an isolated recipe reading private files of the agent's user, or connecting to its socket files"
+ ],
+ "afterFixes": {
+  "sourceCommit": "1b1d8562",
+  "revisionLabel": "independent-check",
+  "builds": "two, from separately filled mirrors and separate checkouts, umask 022 and 077, two time zones",
+  "sha256": "e7d7927e9c09c902393d524adbd3de04153fed9e8e05ed45d36c3763aa8a8651",
+  "bytes": 140447232,
+  "files": 560,
+  "identical": true,
+  "nowRefused": [
+   "code outside the bundle through tsx, tsconfig.json or NODE_OPTIONS",
+   "a deleted bundle.json, at local start",
+   "an isolated recipe reading private files of the agent's user, or connecting to its socket files"
+  ],
+  "stillNotRefused": [
+   "a linked or reformatted bundle.json, at local start",
+   "a file changed after the agent started"
+  ]
+ }
+}

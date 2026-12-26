@@ -10,6 +10,7 @@ import { registerUser, requestAs, json, resetDatabase, type TestUser } from "./h
 import type { Breakdown } from "../../shared/breakdown";
 import type { Scene } from "../../shared/scene";
 import { overrideProvider } from "../services/providers";
+import { priceTable } from "../services/pricing";
 import {
   BREAKDOWN_MODEL,
   BREAKDOWN_VISION_MODEL,
@@ -221,4 +222,21 @@ it.each([false, true])("does not let an interrupted model overwrite a recovered 
   const current = await (await call(`/api/breakdowns/${record!.id}`)).json() as Breakdown;
   expect(current.status).toBe("draft");
   expect(current.header.mood).toBe("night");
+});
+
+it("still opens and edits drafts after the model that wrote them has no price (#453)", async () => {
+  const written = (await (await call("/api/breakdowns", json("POST", input()))).json()) as Breakdown;
+  const rows = fixture.rows;
+  const removed = priceTable.splice(0, priceTable.length, ...priceTable.filter(r => r.kind !== "breakdown"));
+  restore.push(() => { priceTable.splice(0, priceTable.length, ...removed); });
+  expect((await call("/api/breakdowns/price")).status).toBe(400);
+  const opened = await call(`/api/breakdowns/${written.id}`);
+  expect(opened.status).toBe(200);
+  expect(await opened.json()).toMatchObject({ rows: written.rows, quotedCredits: 1, price: { state: "unavailable", reason: "price_missing", model: BREAKDOWN_MODEL } });
+  const edited = await call(`/api/breakdowns/${written.id}`, json("PATCH", { rows: [{ ...rows[0], quantity: 3 }] }));
+  expect(edited.status, await edited.clone().text()).toBe(200);
+  // Writing one by hand needs no price either.
+  const manual = await call("/api/breakdowns/manual", json("POST", { projectId, brief, discipline: "stage", rows }));
+  expect(manual.status, await manual.clone().text()).toBe(201);
+  expect(await manual.json()).toMatchObject({ price: { state: "known", credits: 0 } });
 });

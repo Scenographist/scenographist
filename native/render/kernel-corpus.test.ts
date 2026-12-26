@@ -4,6 +4,10 @@ import { test } from 'node:test';
 import { rasterize, type CameraParams } from './raster';
 import type { Vec3 } from './math';
 import type { ResolvedScene, Triangle } from './scene';
+// Suites of this file: CI names each render test file, so they run from here.
+import './kernels/conformance-suite';
+import './kernels/qualify-suite';
+import './testing/take-numbers-suite';
 
 const camera: CameraParams = { id: 'kernel-camera', revision: 1, position: [0, 0, 0], target: [0, 0, -1], verticalFovDeg: 90, near: 0.1 };
 const options = { width: 8, height: 8, samples: 1, seed: 7 };

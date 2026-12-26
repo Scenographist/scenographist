@@ -134,6 +134,46 @@ it("exposes only the signed-in workspace balance and distinguishes an unfunded w
   expect((await app.fetch(new Request("http://localhost/api/billing/credits"), env)).status).toBe(401);
 });
 
+/**
+ * #132, and why closed #757 need not be recovered. Pages offer a paid plan only
+ * while its price is loaded (#870). That is as strict as also asking whether
+ * checkout is ready, because the price list needs the same settings: there is
+ * no setup in which a price loads and checkout is reported as not ready.
+ */
+it.each([
+  ["both", "sk_test_synthetic", "whsec_synthetic", true],
+  ["no webhook secret", "sk_test_synthetic", undefined, false],
+  ["a blank webhook secret", "sk_test_synthetic", " ", false],
+  ["no API key", undefined, "whsec_synthetic", false],
+  ["a blank API key", " ", "whsec_synthetic", false],
+  ["neither", undefined, undefined, false],
+  ["the two swapped", "whsec_synthetic", "sk_test_synthetic", false],
+  ["a publishable key", "pk_test_synthetic", "whsec_synthetic", false],
+  ["a restricted test key", "rk_test_synthetic", "whsec_synthetic", true],
+  ["a live key nobody approved", "sk_live_synthetic", "whsec_synthetic", false],
+  ["a live key and any other word", "sk_live_synthetic", "whsec_synthetic", false, "yes"],
+  ["an approved live key", "sk_live_synthetic", "whsec_synthetic", true, "on"],
+  ["a test key where people pay", "sk_test_synthetic", "whsec_synthetic", false, "on"],
+] as [string, string | undefined, string | undefined, boolean, string?][])("prices, readiness and checkout agree with %s", async (_name, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, ready, STRIPE_LIVE) => {
+  const provider = vi.fn(async (url: string) => Response.json(url.includes("/v1/prices")
+    ? { data: prices } : { id: "cs_test_synthetic", url: "https://checkout.stripe.com/c/pay/synthetic" }));
+  vi.stubGlobal("fetch", provider);
+  await resetDatabase();
+  const user = await registerUser("readiness@example.test");
+  const settings = { ...env, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_LIVE };
+  const call = (path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set("Cookie", user.cookie);
+    return app.fetch(new Request(TEST_ORIGIN + path, { ...init, headers }), settings);
+  };
+  const { capabilities } = (await (await call("/api/capabilities")).json()) as { capabilities: { id: string; state: string }[] };
+  const listed = await call("/api/stripe/products");
+  const checkout = await call("/api/stripe/checkout", json("POST", { priceId: "price_studio_fixture" }));
+  expect([capabilities.find((c) => c.id === "billing.checkout")?.state === "available", listed.status === 200, checkout.status === 200])
+    .toEqual([ready, ready, ready]);
+  if (!ready) expect(provider).not.toHaveBeenCalled();
+});
+
 it("replaces a completed checkout only once this customer's own subscription has ended", async () => {
   await resetDatabase();
   const user = await registerUser("checkout-replace@example.test");
@@ -165,4 +205,69 @@ it("replaces a completed checkout only once this customer's own subscription has
   session = complete; subscription = ended;
   expect(await start()).toBe(200);
   expect(created).toBe(2);
+});
+
+it("says on every device whether a payment is still being confirmed, and only then", async () => {
+  await resetDatabase();
+  const user = await registerUser("checkout-status@example.test");
+  const other = await registerUser("checkout-status-other@example.test");
+  const key = `billing-checkouts/${user.id}`;
+  let session: object = {};
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.startsWith("https://api.stripe.com/v1/prices")) return Response.json({ data: prices });
+    if (url === "https://api.stripe.com/v1/checkout/sessions") return Response.json({ id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/1" });
+    asked.push(`${init?.method ?? "GET"} ${new URL(url).pathname}`);
+    return Response.json(session, { status: "error" in session ? 500 : 200 });
+  }));
+  const read = async (who = user) => {
+    const response = await requestAs(who, "/api/billing/status");
+    expect([response.status, response.headers.get("Cache-Control")]).toEqual([200, "private, no-store"]);
+    return await response.json() as { pendingCheckout: string };
+  };
+  expect(await read()).toEqual({ tier: "concept", status: null, pendingCheckout: "none" });
+  expect((await requestAs(user, "/api/stripe/checkout", json("POST", { priceId: "price_studio_fixture" }))).status).toBe(200);
+  for (const [stripe, expected] of [
+    [{ id: "cs_test_1", status: "open" }, "open"],
+    [{ id: "cs_test_1", status: "complete" }, "confirming"],
+    [{ id: "cs_test_1", status: "expired" }, "none"],
+    [{ id: "cs_test_1", status: null }, "unknown"],
+    [{ id: "cs_test_other", status: "complete" }, "unknown"],
+    [{ error: { message: "synthetic" } }, "unknown"],
+  ] as const) {
+    session = stripe;
+    expect([stripe, (await read()).pendingCheckout]).toEqual([stripe, expected]);
+  }
+  expect(new Set(asked)).toEqual(new Set(["GET /v1/checkout/sessions/cs_test_1"]));
+
+  // The other account learns nothing, and Stripe is not asked for it.
+  session = { id: "cs_test_1", status: "complete" };
+  asked.length = 0;
+  expect(await read(other)).toEqual({ tier: "concept", status: null, pendingCheckout: "none" });
+  // Reading changed nothing: a second purchase of another plan is still refused.
+  expect((await requestAs(user, "/api/stripe/checkout", json("POST", { priceId: "price_production_fixture" }))).status).toBe(409);
+
+  // Once the webhook has recorded a plan since the checkout began, it is over. An older record settles nothing.
+  const began = (await (await env.BUCKET.get(key))!.json<{ expiresAt: number }>()).expiresAt - 3600;
+  const record = (tier: string, status: string, at: number) =>
+    env.DB.prepare("UPDATE users SET subscription_tier = ?, subscription_status = ?, subscription_event_at = ? WHERE id = ?").bind(tier, status, at, user.id).run();
+  expect(asked).toEqual([]);
+  await record("concept", "canceled", began - 1);
+  expect(await read()).toEqual({ tier: "concept", status: "canceled", pendingCheckout: "confirming" });
+  asked.length = 0;
+  await record("studio", "active", began + 5);
+  expect(await read()).toEqual({ tier: "studio", status: "active", pendingCheckout: "none" });
+  await record("concept", "canceled", began + 9);
+  expect(await read()).toEqual({ tier: "concept", status: "canceled", pendingCheckout: "none" });
+  expect(asked).toEqual([]);
+
+  // No page was handed out, another Stripe account's attempt, and a damaged record.
+  await env.DB.prepare("UPDATE users SET subscription_event_at = NULL WHERE id = ?").bind(user.id).run();
+  const stored = await (await env.BUCKET.get(key))!.json<object>();
+  for (const [value, expected] of [[{ ...stored, session: null }, "open"], [{ ...stored, credentialDigest: "x" }, "unknown"], [{ odd: true }, "unknown"]] as const) {
+    await env.BUCKET.put(key, JSON.stringify(value));
+    expect((await read()).pendingCheckout).toBe(expected);
+  }
+  expect(asked).toEqual([]);
+  expect((await app.fetch(new Request("http://localhost/api/billing/status"), env)).status).toBe(401);
 });

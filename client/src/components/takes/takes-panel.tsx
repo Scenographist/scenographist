@@ -23,6 +23,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { serverReason as reasonText } from "@/lib/request-reason";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
+import { postAsset } from "@/lib/post-asset";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -40,6 +41,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Viewport, type ViewportExtras } from "@/components/studio/viewport";
 import { ComponentChanges, useComponentDelta } from "./component-changes";
 import { PublishTake } from "./publish-take";
+import { ReviewReturn } from "./review-return";
 import { FrozenCells } from "./frozen-cells";
 import { SightlineReviewPanel } from "./sightline-review";
 import { StillRequest } from "./still-request";
@@ -183,12 +185,7 @@ function ThumbnailRenderer({ take, scene, onDone }: { take: Take; scene: Scene; 
             canvas.toBlob(async (blob) => {
               try {
                 if (!blob) throw new Error("No image");
-                const res = await fetch("/api/assets", {
-                  method: "POST",
-                  credentials: "include",
-                  headers: { "Content-Type": "image/png" },
-                  body: blob,
-                });
+                const res = await postAsset(blob, "image/png");
                 if (!res.ok) throw new Error(String(res.status));
                 await apiRequest("PATCH", `/api/takes/${take.id}`, {
                   thumbnailKey: (await res.json()).key,
@@ -528,6 +525,7 @@ export function TakesPanel({
     [link, setLink] = useState<{ take: Take; url: string; copied: boolean } | null>(null),
     [rendering, setRendering] = useState<string | null>(null),
     [publishing, setPublishing] = useState<string | null>(null),
+    [reviewing, setReviewing] = useState<string | null>(null),
     [confirming, setConfirming] = useState<{ take: Take; revision: number; changes: string } | null>(null);
   useEffect(() => {
     if (open && initialTakeId) setFocus(initialTakeId);
@@ -696,6 +694,7 @@ export function TakesPanel({
         ...(onExport ? [registerShortcut({ id: "takes-export", label: `Takes: export Take ${focused.number}`, key: "", run: () => exportTake(focused), enabled: idle })] : []),
         registerShortcut({ id: "takes-rename", label: `Takes: rename Take ${focused.number}`, key: "f2", run: () => startRename(focused), enabled: idle }),
         registerShortcut({ id: "takes-link", label: `Takes: copy link to Take ${focused.number}`, key: "l", run: () => void copyLink(focused) }),
+        registerShortcut({ id: "takes-review-return", label: `Takes: review a return for Take ${focused.number}`, key: "", run: () => setReviewing(focused.id), enabled: idle }),
         registerShortcut({ id: "takes-previous", label: "Takes: previous take", key: "arrowup", run: () => moveFocus(-1) }),
         registerShortcut({ id: "takes-next", label: "Takes: next take", key: "arrowdown", run: () => moveFocus(1) }),
       );
@@ -835,7 +834,7 @@ export function TakesPanel({
                   <li
                     key={take.id}
                     style={{ marginLeft: column * 24 }}
-                    className={`border p-2 flex gap-3 ${focused?.id === take.id ? "border-primary" : ""}`}
+                    className={`border p-2 flex flex-wrap gap-3 ${focused?.id === take.id ? "border-primary" : ""}`}
                     onClick={() => setFocus(take.id)}
                   >
                     {take.thumbnailUrl ? (
@@ -953,6 +952,15 @@ export function TakesPanel({
                         >
                           Publish…
                         </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={pending}
+                          aria-expanded={reviewing === take.id}
+                          onClick={() => setReviewing(reviewing === take.id ? null : take.id)}
+                        >
+                          Review return…
+                        </Button>
                       </div>
                       {open && focused?.id === take.id && <NativeTakeTools key={take.id} takeId={take.id} />}
                       {(restoreWhy || approveWhy) && (
@@ -963,6 +971,11 @@ export function TakesPanel({
                       )}
                       {publishing === take.id && <PublishTake take={take} onClose={() => setPublishing(null)} />}
                     </div>
+                    {reviewing === take.id && (
+                      <div className="basis-full min-w-0">
+                        <ReviewReturn take={take} scene={scene} onClose={() => setReviewing(null)} />
+                      </div>
+                    )}
                   </li>
                 );
               })}

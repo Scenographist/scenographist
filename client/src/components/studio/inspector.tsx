@@ -13,6 +13,7 @@ import { serverReason } from "@/lib/request-reason";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { settleLength } from "@shared/units";
 import { describeHistoryOps } from "./scene-history";
+import { envelopeStatus } from "@shared/lens/stage/envelope";
 import { GenerateControls } from "./generate-controls";
 import { blockoutKinds, blockoutSettings } from "@shared/scene";
 import { Switch } from "@/components/ui/switch";
@@ -51,6 +52,7 @@ export function Inspector({
   active?: boolean;
 }) {
   const units = useDisplayUnits();
+  const playingArea = object && envelopeStatus(scene, object, units);
   const history = useQuery<SceneLog[]>({
     queryKey: [`/api/scenes/${scene.id}/ops?since=0&objectId=${object?.id}`],
     enabled: !!object,
@@ -217,6 +219,7 @@ export function Inspector({
           </div>
         </fieldset>
       ))}
+      {playingArea && <p className="text-xs text-muted-foreground" data-testid="playing-area-status">{playingArea}</p>}
       {(() => {
         const Section = inspectorSection(object.kind);
         return Section ? (
@@ -334,7 +337,7 @@ export function SceneSummary({ scene, children }: { scene: Scene; children?: Rea
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
         <dt className="text-muted-foreground">Discipline</dt>
         <dd>{scene.discipline}</dd>
-        <dt className="text-muted-foreground">Bounds</dt>
+        <dt className="text-muted-foreground">{scene.discipline === "stage" ? "Playing area" : "Bounds"}</dt>
         <dd>
           {formatLength(scene.bounds.width)} × {formatLength(scene.bounds.depth)} ×{" "}
           {formatLength(scene.bounds.height)}

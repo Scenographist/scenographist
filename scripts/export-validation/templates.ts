@@ -16,7 +16,7 @@ export function writeTemplateFixtures(out: string) {
   });
   writeFileSync(join(out, "manifest.json"), JSON.stringify({ providerCalls: 0, results }, null, 2));
   writeFileSync(join(out, "validation-contract.json"), JSON.stringify({ contractVersion: 1, fileUnits: "mm",
-    axes: "Piece-local X=scene X, Y=scene Z, Z=scene Y; this axis permutation reverses handedness",
+    axes: "Piece-local X=across, Y=front to back, Z=up",
     source: { kind: "authored-template", dimensionReview: "unreviewed", structuralCertification: false },
     cases: results.map(sample => ({ file: sample.file, name: sample.name, expected: {
       volumeM3: sample.expected.volumeM3, solids: sample.expected.solids, faces: 6 * sample.expected.solids,
