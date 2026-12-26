@@ -3,14 +3,17 @@
  * expands upward into a proposal card. Not a chat: no avatars or bubbles.
  * "@" picks a scene object, "/" lists the command palette's actions from the
  * shortcut registry. Checked rows draw a ghost of their change in the viewport.
+ * The simple Studio has it as a bar under the scene (variant "bar").
  */
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent, type MutableRefObject } from "react";
 import * as THREE from "three";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
-import { serverReason } from "@/lib/request-reason";
+import { errorStatus, serverReason } from "@/lib/request-reason";
+import { nothingFocused } from "@/lib/return-focus";
 import { registerShortcut, useShortcuts } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
+import { cn } from "@/lib/utils";
 import { useCapability } from "@/hooks/use-assistance-availability";
 import { Button } from "@/components/ui/button";
 import { CostLine } from "@/components/ui/cost-line";
@@ -50,7 +53,8 @@ interface ProposeBody {
   mentions: string[];
 }
 export interface Applied {
-  command: { id: string };
+  /** batchRevision is null when only paid work was started: the scene itself did not change. */
+  command: { id: string; batchRevision?: number | null };
   summary: string;
   /** Null when the server is answering a retry whose take was never saved. */
   takeId: string | null;
@@ -61,6 +65,23 @@ interface ApplyBody {
   instruction: string;
   calls: RailCall[];
   guard: { operationId: string; baseRevision: number };
+}
+type Asked = Proposal & { request: ProposeBody };
+/** What the rail holds, kept by the page while another layout is shown. */
+export interface RailMemory {
+  sceneId: string;
+  text: string;
+  mentions: { id: string; name: string }[];
+  proposal: Asked | null;
+  checked: Set<number>;
+  attempt?: { key: string; operationId: string };
+  /** An Apply was sent and no answer to it was seen: it may have been applied. */
+  unanswered: boolean;
+}
+/** What came of the last request, said in the bar's status line. */
+export interface RailOutcome {
+  text: string;
+  actions?: { label: string; run: () => void }[];
 }
 
 const value = (c: RailChange, v: RailChange["before"]) =>
@@ -113,12 +134,21 @@ const mentionQuery = (text: string) => /(?:^|\s)@([^\s@]*)$/.exec(text)?.[1] ?? 
 
 export interface CommandRailHandle {
   focus: () => void;
+  /** False while the layout hides the rail, as during a walk. */
+  reachable: () => boolean;
 }
 interface Props {
   scene: Scene;
   /** The checked rows' ghosts, for the viewport. */
   onGhosts: (extras: ViewportExtras | undefined) => void;
   onApplied: (applied: Applied) => void;
+  /** overlay: over the bottom of the Advanced viewport. bar: in the page flow, under the scene. */
+  variant?: "overlay" | "bar";
+  memory?: MutableRefObject<RailMemory | null>;
+  /** Bar: a hand edit is not saved yet, so what the preview was checked against is about to change. */
+  waiting?: boolean;
+  outcome?: RailOutcome | null;
+  onOutcome?: (outcome: RailOutcome | null) => void;
 }
 
 /** The Studio page stays open from one scene to the next. The rail does not: a
@@ -128,15 +158,23 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
 });
 
 const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
-  { scene, onGhosts, onApplied },
+  { scene, onGhosts, onApplied, variant = "overlay", memory, waiting = false, outcome = null, onOutcome },
   ref,
 ) {
-  const input = useRef<HTMLInputElement>(null);
-  useImperativeHandle(ref, () => ({ focus: () => input.current?.focus() }), []);
-  const [text, setText] = useState(""),
-    [mentions, setMentions] = useState<{ id: string; name: string }[]>([]),
-    [proposal, setProposal] = useState<(Proposal & { request: ProposeBody }) | null>(null),
-    [checked, setChecked] = useState<Set<number>>(new Set()),
+  const bar = variant === "bar", ids = useId();
+  const input = useRef<HTMLInputElement>(null),
+    root = useRef<HTMLElement>(null),
+    status = useRef<HTMLParagraphElement>(null);
+  const reachable = () => !!input.current && !input.current.closest("[hidden]");
+  useImperativeHandle(ref, () => ({ focus: () => input.current?.focus(), reachable }), []);
+  const [kept] = useState(() => (memory?.current?.sceneId === scene.id ? memory.current : null));
+  const [text, setText] = useState(kept?.text ?? ""),
+    [mentions, setMentions] = useState<{ id: string; name: string }[]>(kept?.mentions ?? []),
+    [proposal, setProposal] = useState<Asked | null>(kept?.proposal ?? null),
+    [checked, setChecked] = useState<Set<number>>(kept?.checked ?? new Set()),
+    [unanswered, setUnanswered] = useState(kept?.unanswered ?? false),
+    // The server said the scene had moved on, before this page saw it move.
+    [outdated, setOutdated] = useState(false),
     [error, setError] = useState<string | null>(null),
     [failed, setFailed] = useState<ProposeBody | null>(null),
     [active, setActive] = useState(0),
@@ -147,12 +185,12 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   // Said before anyone types (#1143). Only a hint: the server still decides on Send.
   const written = useCapability("analysis.commands");
   const unavailable = written && written.state !== "available" ? written.message : null;
-  const field = useRef(text);
-  field.current = text;
+  const typedNow = useRef(text);
+  typedNow.current = text;
   // Each propose gets a number; a response for an older number (cancelled with
   // Esc, or overtaken) is ignored.
   const latest = useRef(0);
-  const attempt = useRef<{ key: string; operationId: string }>();
+  const attempt = useRef<{ key: string; operationId: string } | undefined>(kept?.attempt);
   // Requests outlive the rail: an answer for a scene left behind changes nothing here.
   const left = useRef(false);
   useEffect(() => {
@@ -160,17 +198,20 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     return () => { left.current = true; };
   }, []);
 
-  const ghosts = (p: Proposal | null, set: Set<number>) =>
-    onGhosts(p ? railExtras(scene, p.rows.filter((r) => r.kind === "operation" && set.has(r.index))) : undefined);
   const reset = () => {
     latest.current++;
     setProposal(null);
     setChecked(new Set());
     setError(null);
     setFailed(null);
-    onGhosts(undefined);
+    setUnanswered(false);
+    setOutdated(false);
   };
 
+  // Focus goes to what is said when the button that was pressed is gone.
+  const sayResult = () => {
+    if (bar && (nothingFocused() || root.current?.contains(document.activeElement))) status.current?.focus();
+  };
   const propose = useMutation({
     mutationFn: async ({ body }: { body: ProposeBody; seq: number }) =>
       (await (await apiRequest("POST", `/api/scenes/${scene.id}/commands/propose`, body)).json()) as Proposal,
@@ -179,9 +220,9 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
       setProposal({ ...p, request: body });
       setError(null);
       setFailed(null);
-      const free = new Set(p.rows.flatMap((r) => (r.kind === "operation" ? [r.index] : [])));
-      setChecked(free);
-      ghosts(p, free);
+      setUnanswered(false);
+      setOutdated(false);
+      setChecked(new Set(p.rows.flatMap((r) => (r.kind === "operation" ? [r.index] : []))));
     },
     onError: (e: Error, { body, seq }) => {
       if (left.current || seq !== latest.current) return;
@@ -199,7 +240,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
         onApplied(applied);
         reset();
         // What was typed while this was saving is the next command: keep it.
-        if (field.current === typed) {
+        if (typedNow.current === typed) {
+          sayResult();
           setText("");
           setMentions([]);
         }
@@ -210,9 +252,18 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     },
     onError: (e: Error) => {
       if (left.current) return;
+      const reply = errorStatus(e);
+      // Without a real answer the batch may have been saved: only the same operation id can tell.
+      setUnanswered(reply === undefined || reply === 408 || reply >= 500);
+      if (bar && document.activeElement !== input.current) sayResult();
       // Only a stale preview names the revision the scene is at now. Any other
       // 409 is a refusal with its own reason, such as resizing a CAD part.
       if (!/^409:.*"revision":\d/.test(e.message)) return setError(serverReason(e.message));
+      if (bar) {
+        setOutdated(true);
+        void client.invalidateQueries({ queryKey: ["/api/scenes", scene.id], exact: true });
+        return;
+      }
       // The scene moved on. Retry sends the request again for a fresh preview.
       setError("The scene changed since this preview. Nothing was applied");
       setFailed(proposal?.request ?? null);
@@ -223,6 +274,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     // One request at a time: a second submit while planning or applying is ignored.
     if (planning || apply.isPending) return;
     setError(null);
+    onOutcome?.(null);
     propose.mutate({ body, seq: ++latest.current });
   };
   const run = (extra: string[] = []) => {
@@ -265,7 +317,10 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   const selected = operations.filter((r) => checked.has(r.index));
   const choice = rows.find((r): r is Extract<RailRow, { kind: "choice" }> => r.kind === "choice");
   const total = selected.reduce((s, r) => s + r.credits, 0);
-  const canApply = !!proposal && !!selected.length && !apply.isPending && !(!!choice && !operations.length);
+  // The bar says that the scene moved on before anyone presses Apply. Not while an Apply is running
+  // or unanswered: its own revision can arrive here first.
+  const stale = bar && !!proposal && !apply.isPending && !unanswered && (outdated || scene.revision > proposal.revision);
+  const canApply = !!proposal && !!selected.length && !apply.isPending && !(!!choice && !operations.length) && !stale && !(bar && waiting);
   const applySelected = () => {
     if (!proposal || !canApply) return;
     const body = { instruction: proposal.request.instruction, calls: selected.map((r) => r.call) };
@@ -275,6 +330,17 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   };
   const applyRef = useRef(applySelected);
   applyRef.current = applySelected;
+  const draw = useRef(onGhosts);
+  draw.current = onGhosts;
+  useEffect(() => {
+    draw.current(proposal && !stale ? railExtras(scene, operations.filter((r) => checked.has(r.index))) : undefined);
+  }, [proposal, checked, stale]);
+  // The page outlives the rail: outlines left behind would have nothing to explain them.
+  useEffect(() => () => draw.current(undefined), []);
+  // Kept as it changes, not on the way out: the next layout's rail is drawn before this one is cleaned up.
+  useEffect(() => {
+    if (memory) memory.current = { sceneId: scene.id, text, mentions, proposal, checked, attempt: attempt.current, unanswered: unanswered || apply.isPending };
+  }, [memory, scene.id, text, mentions, proposal, checked, unanswered, apply.isPending]);
   // A palette entry while a card is open. ⌘/Ctrl+Enter is taken globally by
   // the New scene sheet, so the rail handles it on its own keydown (below).
   useEffect(() => {
@@ -284,9 +350,272 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
       label: `Command rail: apply selected (${selected.length})`,
       key: "",
       run: () => applyRef.current(),
-      enabled: () => canApply,
+      enabled: () => canApply && reachable(),
     });
   }, [!!proposal, selected.length, canApply]);
+
+  const rowList = (
+    <ul className="divide-y">
+      {rows.map((row, i) =>
+        row.kind === "choice" ? (
+          <li key={`choice-${i}`} className="p-2 space-y-1">
+            <p>“{row.phrase}” matches more than one object. Choose one:</p>
+            <div className="flex gap-2 flex-wrap">
+              {row.candidates.map((c) => (
+                <Button key={c.id} size="sm" variant="outline" disabled={planning} onClick={() => run([c.id])}>
+                  {c.name}
+                </Button>
+              ))}
+            </div>
+          </li>
+        ) : (
+          <li
+            key={row.index}
+            className={`flex items-center gap-2 p-2 ${row.kind === "blocked" ? "opacity-60" : ""}`}
+            data-row-kind={row.kind}
+          >
+            <input
+              type="checkbox"
+              aria-label={`${row.tool} ${row.objectName}`}
+              disabled={row.kind === "blocked"}
+              checked={row.kind === "operation" && checked.has(row.index)}
+              onChange={(e) => {
+                const next = new Set(checked);
+                if (e.target.checked) next.add(row.index);
+                else next.delete(row.index);
+                setChecked(next);
+              }}
+            />
+            <span className="flex-1">
+              <span className="font-semibold">{row.tool}</span> {row.objectName}
+              {row.kind === "operation"
+                ? row.changes.map((c, j) => <span key={j}> · {changeText(c)}</span>)
+                : <span className="block text-destructive">{row.reason}</span>}
+            </span>
+            {row.kind === "operation" && (
+              <span className={row.free ? "text-muted-foreground" : ""}>
+                {row.free ? "free" : `${row.credits} credits`}
+              </span>
+            )}
+          </li>
+        ),
+      )}
+      {!rows.length && <li className="p-2 text-muted-foreground">No operations proposed.</li>}
+    </ul>
+  );
+  const optionList = (
+    <ul
+      role="listbox"
+      id="command-rail-options"
+      // Guided's own object list is called "Scene objects".
+      aria-label={picker.length ? (bar ? "Objects to mention" : "Scene objects") : "Actions"}
+      className="border bg-background/95"
+    >
+      {picker.map((o, i) => (
+        <li key={o.id} role="presentation">
+          <button
+            id={`command-rail-option-${i}`}
+            role="option"
+            aria-selected={i === activeIndex}
+            className={`w-full text-left p-2 hover:bg-muted ${i === activeIndex ? "bg-muted" : ""}`}
+            onClick={() => pickObject(o)}
+          >
+            {o.name} <span className="text-muted-foreground">{o.kind}</span>
+          </button>
+        </li>
+      ))}
+      {slash.map((a, i) => (
+        <li key={a.id} role="presentation">
+          <button
+            id={`command-rail-option-${i}`}
+            role="option"
+            aria-selected={i === activeIndex}
+            className={`w-full text-left p-2 hover:bg-muted flex ${i === activeIndex ? "bg-muted" : ""}`}
+            onClick={() => runAction(a)}
+          >
+            {a.label}
+            {a.key && <kbd className="ml-auto text-muted-foreground">{a.key}</kbd>}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+  const field = (
+    <input
+      ref={input}
+      id={bar ? `${ids}-ask` : undefined}
+      aria-label="Command"
+      aria-describedby={[bar && `${ids}-label`, unavailable && "command-rail-unavailable"].filter(Boolean).join(" ") || undefined}
+      role="combobox"
+      aria-expanded={options > 0}
+      aria-controls={options > 0 ? "command-rail-options" : undefined}
+      aria-autocomplete="list"
+      aria-activedescendant={options > 0 ? `command-rail-option-${activeIndex}` : undefined}
+      value={text}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      onChange={(e) => {
+        setText(e.target.value);
+        setActive(0);
+        setPickerClosed(false);
+      }}
+      onKeyDown={(e) => {
+        if (options > 0 && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+          e.preventDefault();
+          setActive((activeIndex + (e.key === "ArrowDown" ? 1 : options - 1)) % options);
+          return;
+        }
+        if (picker.length > 0 && (e.key === "Enter" || e.key === "Tab") && !(e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          pickObject(picker[activeIndex]);
+          return;
+        }
+        // The bar takes Escape from anywhere inside it (escapeBar).
+        if (e.key === "Escape" && !bar) {
+          // Close an open picker first, then cancel planning, then clear the card.
+          if (options > 0) setPickerClosed(true);
+          else if (planning) cancel();
+          else {
+            reset();
+            input.current?.blur();
+          }
+        }
+      }}
+      placeholder={unavailable ? "Commands unavailable · / action" : "lower the ring truss by 1.5 m · @ object · / action"}
+      className="min-w-24 flex-1 bg-transparent py-2 outline-none"
+    />
+  );
+  const submit = () => {
+    if (!text.startsWith("/")) run();
+    else if (slash[activeIndex]) runAction(slash[activeIndex]);
+  };
+  // One free change needs no list: the status line has all of it. An unchecked row keeps its checkbox.
+  const single = bar && rows.length === 1 && selected.length === 1 && selected[0].free && !proposal?.discarded && !failed;
+  const said = planning ? `Working on “${propose.variables?.body.instruction}”. You can keep editing.`
+    : apply.isPending ? "Applying…"
+    : !proposal ? outcome?.text ?? ""
+    : unanswered ? "No answer came back, so this may already be applied. Press Apply again to find out: it is never applied twice."
+    : stale ? "The scene changed since this preview. Nothing was applied."
+    : !operations.length ? (choice ? "Which one? Nothing has changed yet." : "Nothing here can be applied. Nothing has changed.")
+    : single ? `Preview. Nothing has changed yet. ${selected[0].objectName}: ${selected[0].changes.map(changeText).join(", ")}`
+    : "Preview. Nothing has changed yet.";
+  const reject = () => {
+    reset();
+    onOutcome?.({ text: unanswered ? "Closed. That request may already be applied: check the scene or Takes."
+      : stale || !operations.length ? "Closed. Nothing was applied." : "Rejected. Nothing changed." });
+    sayResult();
+  };
+  const stop = () => {
+    cancel();
+    if (!proposal) onOutcome?.({ text: "Stopped. Your text is kept." });
+    if (document.activeElement !== input.current) sayResult();
+  };
+  const askAgain = (body: ProposeBody) => {
+    send(body);
+    sayResult();
+  };
+  /** The picker, then a running request, then the card. With none of them, Escape is the Studio's. */
+  const escapeBar = (e: KeyboardEvent) => {
+    if (options > 0) setPickerClosed(true);
+    else if (planning) stop();
+    else if (apply.isPending) { /* It cannot be taken back, so the card stays. */ }
+    else if (proposal) reject();
+    else if (error) reset();
+    else return input.current?.blur();
+    e.stopPropagation();
+    e.preventDefault();
+  };
+  const decide = proposal && (
+    <span className="ml-auto flex items-center gap-2">
+      {stale && <Button size="sm" variant="outline" disabled={planning} onClick={() => askAgain(proposal.request)}>Ask again</Button>}
+      <Button size="sm" variant="outline" disabled={apply.isPending} onClick={reject}>{stale || unanswered || !operations.length ? "Close" : "Reject"}</Button>
+      {operations.length > 0 && (
+        <Button size="sm" disabled={!canApply} onClick={applySelected} aria-keyshortcuts="Control+Enter Meta+Enter">
+          {single ? "Apply" : `Apply selected · ${selected.length}`} <kbd className="opacity-70">⌘⏎</kbd>
+        </Button>
+      )}
+    </span>
+  );
+  if (bar) return (
+    <section
+      ref={root}
+      aria-label="Your AI scenographer"
+      data-testid="ask-bar"
+      // Low on purpose: with the size panel open 60% of the window stays clear scene (studio-guided.spec.ts).
+      className="border-t bg-card px-3 py-1 font-mono text-xs [&_button]:min-h-9 touch:[&_button]:min-h-11"
+      onKeyDown={(e) => {
+        // The preview dialog is outside this element, and keeps its own keys.
+        if (!e.currentTarget.contains(e.target as Node)) return;
+        if (e.key === "Escape") return escapeBar(e);
+        if (proposal && (e.metaKey || e.ctrlKey) && e.key === "Enter") {
+          e.preventDefault();
+          applySelected();
+        }
+      }}
+    >
+      {proposal && !single && (
+        <section aria-label="Proposed operations" className="mb-1 flex max-h-[21dvh] min-h-24 flex-col border bg-background">
+          {/* Focusable, so that the keyboard can scroll it when every row is blocked. */}
+          <div tabIndex={0} role="group" aria-label="Proposed rows" className="min-h-0 flex-1 overflow-y-auto">
+            {failed && <p className="px-2 pt-2 text-muted-foreground">Previous proposal · kept for “{proposal.request.instruction}”</p>}
+            {rowList}
+            {proposal.discarded > 0 && (
+              <p className="px-2 text-muted-foreground">{proposal.discarded} call(s) did not match a tool and were dropped.</p>
+            )}
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t px-2 py-0.5">
+            {operations.length > 0 && <span className="text-muted-foreground">{selected.length} of {operations.length} selected</span>}
+            <CostLine amount={total} unit="credits" state="known" />
+            {decide}
+          </div>
+        </section>
+      )}
+      {error && (
+        <div role="alert" className="mb-1 flex flex-wrap items-center gap-2 border border-destructive bg-background px-2 text-destructive">
+          <span className="flex-1">
+            {error}
+            {failed ? ` · Nothing changed. Your text is kept${proposal ? " and the previous proposal is still above" : ""}.` : ""}
+          </span>
+          {failed && <Button size="sm" variant="outline" disabled={planning} onClick={() => askAgain(failed)}>Ask again</Button>}
+          {!proposal && <Button size="sm" variant="ghost" onClick={() => { reset(); input.current?.focus(); }}>Close</Button>}
+        </div>
+      )}
+      <div className={said ? "mb-1 flex flex-wrap items-center gap-2" : undefined}>
+        {/* Always there: a live region added with its text is often not read. */}
+        <p ref={status} role="status" tabIndex={-1} data-testid="ask-status" className={said ? "min-w-0 flex-[1_1_16rem] break-words" : "sr-only"}>{said}</p>
+        {planning ? <Button size="sm" variant="outline" onClick={stop}>Stop</Button>
+          : single ? decide
+          : !proposal && outcome && (<>
+            {outcome.actions?.map((action) => <Button key={action.label} size="sm" variant="outline" onClick={action.run}>{action.label}</Button>)}
+            <Button size="sm" variant="ghost" onClick={() => { onOutcome?.(null); input.current?.focus(); }}>Close</Button>
+          </>)}
+      </div>
+      <div className="relative flex items-center gap-2">
+        {/* Over the scene, not in the flow: each letter typed would resize the canvas. */}
+        <div className="absolute inset-x-0 bottom-full z-30 max-h-[40dvh] overflow-y-auto">
+          {options > 0 && optionList}
+          {unavailable && (
+            <p id="command-rail-unavailable" data-testid="command-rail-unavailable"
+              className={focused && !text && !proposal ? "border bg-background px-2 py-1" : "sr-only"}>
+              {unavailable} Type / for actions.
+            </p>
+          )}
+        </div>
+        <form
+          className="flex min-w-0 flex-1 items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          <label id={`${ids}-label`} htmlFor={`${ids}-ask`} className="shrink-0 text-muted-foreground">Ask your AI scenographer</label>
+          <span className="flex min-w-24 flex-1 border bg-background px-2">{field}</span>
+          <Button type="submit" size="sm" variant="outline" disabled={!text.trim() || planning || apply.isPending}>Ask</Button>
+        </form>
+        <WorkspaceEditDialog key={scene.id} scene={scene} />
+      </div>
+    </section>
+  );
 
   return (
     <div
@@ -306,54 +635,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
           {failed && (
             <p className="px-2 pt-2 text-muted-foreground">Previous proposal · kept for “{proposal.request.instruction}”</p>
           )}
-          <ul className="divide-y">
-            {rows.map((row, i) =>
-              row.kind === "choice" ? (
-                <li key={`choice-${i}`} className="p-2 space-y-1">
-                  <p>“{row.phrase}” matches more than one object. Choose one:</p>
-                  <div className="flex gap-2 flex-wrap">
-                    {row.candidates.map((c) => (
-                      <Button key={c.id} size="sm" variant="outline" disabled={planning} onClick={() => run([c.id])}>
-                        {c.name}
-                      </Button>
-                    ))}
-                  </div>
-                </li>
-              ) : (
-                <li
-                  key={row.index}
-                  className={`flex items-center gap-2 p-2 ${row.kind === "blocked" ? "opacity-60" : ""}`}
-                  data-row-kind={row.kind}
-                >
-                  <input
-                    type="checkbox"
-                    aria-label={`${row.tool} ${row.objectName}`}
-                    disabled={row.kind === "blocked"}
-                    checked={row.kind === "operation" && checked.has(row.index)}
-                    onChange={(e) => {
-                      const next = new Set(checked);
-                      if (e.target.checked) next.add(row.index);
-                      else next.delete(row.index);
-                      setChecked(next);
-                      ghosts(proposal, next);
-                    }}
-                  />
-                  <span className="flex-1">
-                    <span className="font-semibold">{row.tool}</span> {row.objectName}
-                    {row.kind === "operation"
-                      ? row.changes.map((c, j) => <span key={j}> · {changeText(c)}</span>)
-                      : <span className="block text-destructive">{row.reason}</span>}
-                  </span>
-                  {row.kind === "operation" && (
-                    <span className={row.free ? "text-muted-foreground" : ""}>
-                      {row.free ? "free" : `${row.credits} credits`}
-                    </span>
-                  )}
-                </li>
-              ),
-            )}
-            {!rows.length && <li className="p-2 text-muted-foreground">No operations proposed.</li>}
-          </ul>
+          {rowList}
           {proposal.discarded > 0 && (
             <p className="px-2 text-muted-foreground">{proposal.discarded} call(s) did not match a tool and were dropped.</p>
           )}
@@ -393,42 +675,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
           )}
         </div>
       )}
-      {(picker.length > 0 || slash.length > 0) && (
-        <ul
-          role="listbox"
-          id="command-rail-options"
-          aria-label={picker.length ? "Scene objects" : "Actions"}
-          className="border bg-background/95"
-        >
-          {picker.map((o, i) => (
-            <li key={o.id} role="presentation">
-              <button
-                id={`command-rail-option-${i}`}
-                role="option"
-                aria-selected={i === activeIndex}
-                className={`w-full text-left p-2 hover:bg-muted ${i === activeIndex ? "bg-muted" : ""}`}
-                onClick={() => pickObject(o)}
-              >
-                {o.name} <span className="text-muted-foreground">{o.kind}</span>
-              </button>
-            </li>
-          ))}
-          {slash.map((a, i) => (
-            <li key={a.id} role="presentation">
-              <button
-                id={`command-rail-option-${i}`}
-                role="option"
-                aria-selected={i === activeIndex}
-                className={`w-full text-left p-2 hover:bg-muted flex ${i === activeIndex ? "bg-muted" : ""}`}
-                onClick={() => runAction(a)}
-              >
-                {a.label}
-                {a.key && <kbd className="ml-auto text-muted-foreground">{a.key}</kbd>}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {options > 0 && optionList}
       {unavailable && (
         // Seen while an empty field has focus. A line that stayed would cover the cost and Dress
         // on a phone, and one that left as Apply takes the focus would move Apply from under the pointer.
@@ -445,53 +692,11 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
         className="flex min-w-0 flex-1 large-text:basis-72 items-center gap-2 border bg-background/95 px-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (text.startsWith("/")) {
-            if (slash[activeIndex]) runAction(slash[activeIndex]);
-          } else run();
+          submit();
         }}
       >
         <span aria-hidden className="text-muted-foreground">›</span>
-        <input
-          ref={input}
-          aria-label="Command"
-          aria-describedby={unavailable ? "command-rail-unavailable" : undefined}
-          role="combobox"
-          aria-expanded={options > 0}
-          aria-controls={options > 0 ? "command-rail-options" : undefined}
-          aria-autocomplete="list"
-          aria-activedescendant={options > 0 ? `command-rail-option-${activeIndex}` : undefined}
-          value={text}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          onChange={(e) => {
-            setText(e.target.value);
-            setActive(0);
-            setPickerClosed(false);
-          }}
-          onKeyDown={(e) => {
-            if (options > 0 && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-              e.preventDefault();
-              setActive((activeIndex + (e.key === "ArrowDown" ? 1 : options - 1)) % options);
-              return;
-            }
-            if (picker.length > 0 && (e.key === "Enter" || e.key === "Tab") && !(e.metaKey || e.ctrlKey)) {
-              e.preventDefault();
-              pickObject(picker[activeIndex]);
-              return;
-            }
-            if (e.key === "Escape") {
-              // Close an open picker first, then cancel planning, then clear the card.
-              if (options > 0) setPickerClosed(true);
-              else if (planning) cancel();
-              else {
-                reset();
-                input.current?.blur();
-              }
-            }
-          }}
-          placeholder={unavailable ? "Commands unavailable · / action" : "lower the ring truss by 1.5 m · @ object · / action"}
-          className="min-w-24 flex-1 bg-transparent py-2 outline-none"
-        />
+        {field}
         {planning && (
           <span role="status" className="truncate max-w-[50%]">
             Reading “{propose.variables?.body.instruction}”… · Esc cancels

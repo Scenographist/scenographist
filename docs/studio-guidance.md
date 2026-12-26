@@ -26,6 +26,17 @@ score UI/joined acceptance; C1 owns admission/runtime capabilities. Saved scores
 admitted assets and last-valid takes are untouched. No complete joined score
 or render acceptance is claimed.
 
+## Ask under the scene
+
+From 1024 px, Guided has the ask bar under the scene; C goes to it. A preview is
+drawn as dashed outlines and changes nothing until Apply. Show original, at the top
+right of the scene, hides the outlines and sends nothing. Undo reverses the applied
+request. A walk hides the bar and keeps what is in it. The pickers and the reason why
+commands are unavailable lie over the scene, so that typing does not resize it. At
+1440 × 900 the bar at rest is one row, and at least 60% of the window stays clear
+scene, also with the size panel open; an open preview takes more. How requests,
+stale previews and Undo work is in `takes-and-command-rail.md`.
+
 ## The path for a second revision (#543)
 
 A scene with a visitor route, and an earlier take that had one, shows five steps

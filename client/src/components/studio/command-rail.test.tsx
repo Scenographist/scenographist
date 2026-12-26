@@ -4,7 +4,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as THREE from "three";
 import type { Scene, SceneObject } from "@shared/scene";
 import { registerShortcut } from "@/lib/shortcuts";
-import { CommandRail, railExtras, type Proposal } from "./command-rail";
+import { useRef, useState } from "react";
+import { CommandRail, railExtras, type Applied, type Proposal, type RailMemory, type RailOutcome } from "./command-rail";
 import type { ViewportExtras } from "./viewport";
 
 const object = (id: string, name: string, y = 0.5): SceneObject => ({
@@ -472,4 +473,186 @@ it("says before anyone types that commands are unavailable, and still sends what
   cleanup();
   expect(at("available").placeholder).toMatch(/ring truss/);
   expect(screen.queryByTestId("command-rail-unavailable")).toBeNull();
+});
+
+/** One free change: the bar says it in a line, without the list. */
+const one: Proposal = { ...proposal, rows: [proposal.rows[0]] };
+const applyReply = { command: { id: "cmd_1", batchRevision: 4 }, summary: "moved", takeId: "t", takeName: "Lower the truss" };
+
+/** The simple Studio's bar, with the page's part of its state; answers wait for the test. */
+function openBar(memory: { current: RailMemory | null } = { current: null }) {
+  const calls: { url: string; body: { instruction: string; guard?: { operationId: string } } }[] = [];
+  const waiting: ((r: Response) => void)[] = [];
+  vi.stubGlobal("fetch", vi.fn((url: string, init: RequestInit) => {
+    calls.push({ url, body: JSON.parse(String(init.body)) });
+    return new Promise<Response>((resolve) => waiting.push(resolve));
+  }));
+  const answer = async (body: unknown, status = 200) => {
+    await waitFor(() => expect(waiting.length).toBeGreaterThan(0));
+    await act(async () => waiting.shift()!(new Response(JSON.stringify(body), { status })));
+  };
+  const ghosts: (ViewportExtras | undefined)[] = [], applied: Applied[] = [], outside: string[] = [];
+  const client = new QueryClient();
+  let set: (next: { scene?: Scene; saving?: boolean; variant?: "bar" | "overlay" }) => void = () => {};
+  function Page() {
+    const [state, setState] = useState<{ scene: Scene; saving: boolean; variant: "bar" | "overlay" }>({ scene, saving: false, variant: "bar" });
+    const [outcome, setOutcome] = useState<RailOutcome | null>(null), kept = useRef(memory);
+    set = (next) => act(() => setState((now) => ({ ...now, ...next })));
+    // Another element type for each layout, as in Studio: the rail is mounted again.
+    const Layout = state.variant === "bar" ? "main" : "div";
+    return (
+      <Layout onKeyDown={(e) => outside.push(e.key)}>
+        <CommandRail key={state.variant} scene={state.scene} variant={state.variant} memory={kept.current} waiting={state.saving} outcome={outcome} onOutcome={setOutcome}
+          onGhosts={(g) => ghosts.push(g)} onApplied={(a) => { applied.push(a); setOutcome({ text: "Applied." }); }} />
+      </Layout>
+    );
+  }
+  const view = render(<QueryClientProvider client={client}><Page /></QueryClientProvider>);
+  const input = () => screen.getByLabelText("Command") as HTMLInputElement;
+  const ask = async (text: string, reply: Proposal) => {
+    fireEvent.change(input(), { target: { value: text } });
+    fireEvent.submit(input().closest("form")!);
+    await answer(reply);
+  };
+  const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
+  return { ...view, calls, answer, ghosts, applied, outside, input, ask, button, set: (next: Parameters<typeof set>[0]) => set(next), said: () => screen.getByTestId("ask-status").textContent };
+}
+const drawn = (ghosts: (ViewportExtras | undefined)[]) => {
+  const world = new THREE.Scene();
+  ghosts.at(-1)?.({ world } as never);
+  return world.children.length;
+};
+
+it("bar: one free change is one line with Reject and Apply, and says how it ended", async () => {
+  const { ask, button, said, ghosts, calls, answer, applied, input } = openBar();
+  expect(screen.getByRole("region", { name: "Your AI scenographer" })).toBeTruthy();
+  expect(said()).toBe("");
+  await ask("lower the truss", one);
+  expect(screen.queryByRole("region", { name: "Proposed operations" })).toBeNull();
+  expect(said()).toBe("Preview. Nothing has changed yet. Ring truss: height 9.0 m → 7.5 m");
+  expect(drawn(ghosts)).toBe(1);
+  button("Reject").focus();
+  fireEvent.click(button("Reject"));
+  expect(said()).toBe("Rejected. Nothing changed.");
+  expect(document.activeElement).toBe(screen.getByTestId("ask-status"));
+  expect(ghosts.at(-1)).toBeUndefined();
+  expect(calls).toHaveLength(1);
+
+  await ask("lower the truss", one);
+  button(/^Apply/).focus();
+  fireEvent.click(button(/^Apply/));
+  await answer(applyReply);
+  expect(applied).toEqual([applyReply]);
+  expect(said()).toBe("Applied.");
+  expect(document.activeElement).toBe(screen.getByTestId("ask-status"));
+  expect(input().value).toBe("");
+});
+
+it("bar: a paid change keeps its list and its cost beside Apply", async () => {
+  const { ask, button, said } = openBar();
+  await ask("regenerate platform A", { ...proposal, rows: [proposal.rows[1]] });
+  const card = screen.getByRole("region", { name: "Proposed operations" });
+  expect(within(card).getByText("30 credits")).toBeTruthy();
+  expect(within(card).getByText("Estimate · 30 credits")).toBeTruthy();
+  expect(button(/^Apply selected · 1/).disabled).toBe(false);
+  expect(said()).toBe("Preview. Nothing has changed yet.");
+});
+
+it("bar: when the scene moves on the preview is stale, its outlines go, and only Ask again asks", async () => {
+  const { ask, button, said, ghosts, calls, set } = openBar();
+  await ask("lower the truss", one);
+  // A hand edit on its way: what the preview was checked against is about to change.
+  set({ saving: true });
+  expect(button(/^Apply/).disabled).toBe(true);
+  set({ saving: false, scene: { ...scene, revision: 4 } });
+  expect(said()).toBe("The scene changed since this preview. Nothing was applied.");
+  expect(ghosts.at(-1)).toBeUndefined();
+  expect(button(/^Apply/).disabled).toBe(true);
+  fireEvent.keyDown(screen.getByLabelText("Command"), { key: "Enter", ctrlKey: true });
+  expect(calls).toHaveLength(1);
+  fireEvent.click(button("Ask again"));
+  await waitFor(() => expect(calls).toHaveLength(2));
+  expect(calls[1]).toEqual(calls[0]);
+});
+
+it("bar: a preview the server calls stale is stale here too", async () => {
+  const { ask, button, said, answer } = openBar();
+  await ask("lower the truss", one);
+  fireEvent.click(button(/^Apply/));
+  await answer({ error: "The scene changed since this preview.", details: { revision: 4 } }, 409);
+  expect(said()).toBe("The scene changed since this preview. Nothing was applied.");
+  expect(button("Ask again")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("bar: its own change arriving before the reply is not called stale", async () => {
+  const { ask, button, said, set, answer, applied } = openBar();
+  await ask("lower the truss", one);
+  fireEvent.click(button(/^Apply/));
+  await waitFor(() => expect(said()).toBe("Applying…"));
+  set({ scene: { ...scene, revision: 4 } });
+  expect(said()).toBe("Applying…");
+  await answer(applyReply);
+  expect(applied).toHaveLength(1);
+  expect(said()).toBe("Applied.");
+});
+
+it("bar: an Apply with no answer never says that nothing was applied, and repeats the same operation", async () => {
+  const { ask, button, said, set, answer, calls, applied } = openBar();
+  await ask("lower the truss", one);
+  fireEvent.click(button(/^Apply/));
+  await answer({ error: "Bad gateway" }, 502);
+  // It had landed: the scene moves on all the same.
+  set({ scene: { ...scene, revision: 4 } });
+  expect(said()).toContain("this may already be applied");
+  // Also after a visit to another layout.
+  set({ variant: "overlay" });
+  set({ variant: "bar" });
+  expect(said()).toContain("this may already be applied");
+  fireEvent.click(button(/^Apply/));
+  await answer(applyReply);
+  expect(calls[2].body.guard!.operationId).toBe(calls[1].body.guard!.operationId);
+  expect(applied).toHaveLength(1);
+});
+
+it("bar: typed text and the proposal come back in the next layout, only for the same scene, and outlines never outlive the rail", async () => {
+  const memory = { current: null as RailMemory | null };
+  const { ask, ghosts, input, set, said, unmount } = openBar(memory);
+  await ask("lower the truss", one);
+  fireEvent.change(input(), { target: { value: "then raise A" } });
+  set({ variant: "overlay" });
+  expect(input().value).toBe("then raise A");
+  expect(screen.getByRole("region", { name: "Proposed operations" })).toBeTruthy();
+  set({ variant: "bar" });
+  expect(said()).toContain("Ring truss: height 9.0 m → 7.5 m");
+  expect(drawn(ghosts)).toBe(1);
+  unmount();
+  expect(ghosts.at(-1)).toBeUndefined();
+  const again = openBar(memory);
+  expect(again.input().value).toBe("then raise A");
+  again.set({ scene: { ...scene, id: "other" } });
+  expect(again.input().value).toBe("");
+  expect(again.said()).toBe("");
+});
+
+it("bar: Escape closes the picker, then stops the request, then rejects the card, and only then is the Studio's", async () => {
+  const { ask, answer, input, said, outside } = openBar();
+  fireEvent.change(input(), { target: { value: "raise @step" } });
+  // Guided's object list is already called "Scene objects".
+  expect(screen.getByRole("listbox", { name: "Objects to mention" })).toBeTruthy();
+  const escape = () => fireEvent.keyDown(input(), { key: "Escape" });
+  escape();
+  expect(screen.queryByRole("listbox")).toBeNull();
+  fireEvent.submit(input().closest("form")!);
+  await waitFor(() => expect(said()).toBe("Working on “raise @step”. You can keep editing."));
+  escape();
+  await waitFor(() => expect(said()).toBe("Stopped. Your text is kept."));
+  await answer(one);
+  expect(said()).toBe("Stopped. Your text is kept.");
+  await ask("lower the truss", one);
+  escape();
+  expect(said()).toBe("Rejected. Nothing changed.");
+  expect(outside).toEqual([]);
+  escape();
+  expect(outside).toEqual(["Escape"]);
 });

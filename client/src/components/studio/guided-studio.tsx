@@ -31,7 +31,7 @@ import { GuidedPath } from "./guided-path";
 import { contentKey, hasRoute, readPath, writePath, type PathStep } from "./guided-path-model";
 import { hasNativeGeometry } from "./native-starters";
 import { nothingFocused } from "@/lib/return-focus";
-import { Viewport, type CameraPose, type ViewportTool } from "./viewport";
+import { Viewport, type CameraPose, type ViewportExtras, type ViewportTool } from "./viewport";
 import { deferredControls, editable, guidedNextAction, nudge, type GuidedNextAction, type StudioWorkspace } from "./guided-model";
 import { resizeOps } from "@shared/resize";
 import { GuidedName } from "./guided-name";
@@ -39,7 +39,7 @@ import { GuidedObjectList, InSlot, type ObjectListHandle } from "./guided-object
 
 export type GuidedView = "perspective" | "plan";
 
-interface History { refused?: unknown; conflict?: unknown; pending: boolean; canUndo: boolean; canRedo: boolean; undo: () => Promise<void>; redo: () => Promise<void>; unsaved?: string | null }
+interface History { refused?: unknown; conflict?: unknown; pending: boolean; canUndo: boolean; canRedo: boolean; undo: () => Promise<void>; redo: () => Promise<void>; unsaved?: string | null; undoNote?: string; redoNote?: string }
 
 export interface GuidedTools {
   onRehearse: () => void;
@@ -118,7 +118,7 @@ export function WorkspaceSwitch({ value, onChange, guidedRef, advancedRef, class
 export function GuidedStudio({
   scene, selected, tool, mobile, onSelect, setSelected, onEdit, disabled, assetUrl, history,
   connection, refusedMessage, refusedBanner, restored, view, onViewChange, goTo, onCamera, onWorkspace, onNext,
-  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, notice, first, measured = null, onMeasured, savedAt, take,
+  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, notice, first, measured = null, onMeasured, savedAt, take, ask, extras,
 }: {
   scene: Scene;
   selected: string[];
@@ -161,6 +161,10 @@ export function GuidedStudio({
   onMeasured?: (measured: Measured | null) => void;
   /** The first scene's steps (#362). */
   first?: FirstStepsState;
+  /** The ask bar, under the scene. */
+  ask?: ReactNode;
+  /** The open proposal's outlines. */
+  extras?: ViewportExtras;
 }) {
   const units = useDisplayUnits();
   const ids = useId();
@@ -194,6 +198,9 @@ export function GuidedStudio({
     writePath(scene.id, { content, done, last: step }, pathStorage());
   };
   const [viewportNotice, setViewportNotice] = useState(false);
+  // Hides the outlines, and nothing else. Every new preview starts with them drawn.
+  const [original, setOriginal] = useState(false);
+  useEffect(() => { setOriginal(false); }, [extras]);
   // A phone held sideways: the scene is about 140 px high, with width to spare.
   const narrow = useMedia("(max-width: 639px)"), short = useMedia("(max-height: 500px)"), phone = mobile && (narrow || short);
   const tiny = useMedia("(max-height: 640px)");
@@ -513,7 +520,8 @@ export function GuidedStudio({
       className={cn("relative flex min-h-0 flex-1 flex-col", // What the keyboard reaches stays clear of the actions at the bottom.
         scrolls && "overflow-y-auto", scrolls && !short && !walking && "scroll-pb-[132px]")}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || !stepBack()) return;
+        // A dialog opened from here keeps its own Escape.
+        if (event.key !== "Escape" || !event.currentTarget.contains(event.target as Node) || !stepBack()) return;
         event.stopPropagation();
         event.preventDefault();
       }}
@@ -602,6 +610,7 @@ export function GuidedStudio({
             restartFocus={() => list.current?.focusRow() ?? false}
             minimalReadouts
             names={written.names}
+            extras={walking || original ? undefined : extras}
             // On a wide screen the list lies over this corner: the title row has it there.
             caption={mobile ? written.caption : undefined}
             planZoom="controls"
@@ -629,6 +638,13 @@ export function GuidedStudio({
             </Button>
           )}
         </div>}
+        {extras && !walking && (
+          <div className="absolute right-2 top-2 z-20 rounded-md bg-background/90">
+            <Button size="sm" type="button" variant="outline" onClick={() => setOriginal((value) => !value)}>
+              {original ? "Show the change" : "Show original"}
+            </Button>
+          </div>
+        )}
         {!mobile && refusedBanner && <div className="absolute left-0 right-0 top-12 z-30">{refusedBanner}</div>}
         {/* On a phone it lies on the scene, and gives way to the sheet and to what the viewport itself has to say. */}
         {mobile && !panelOpen && !viewportNotice && !(large && walking) && notice && <InSlot slot={folded ? noticeSlot : null}>{notice}</InSlot>}
@@ -792,6 +808,8 @@ export function GuidedStudio({
         roomy={lost && !sideways} large={large} fills={scrolls ? "page" : folded} noted={noted}
         onSelect={selectFromList} onOpen={openFromList} onReveal={revealList} announce={announce} />}
       </div>
+      {/* Kept during a walk, out of sight: what was typed or proposed is there afterwards. */}
+      {ask && <div hidden={walking}>{ask}</div>}
       {mobile && !walking && (
         <nav aria-label="Guided actions" className={cn("shrink-0 gap-1 border-t p-1", scrolls && !short && "sticky bottom-0 z-30 bg-background", large ? "grid grid-cols-6 [&>*:nth-child(1)]:col-span-2 [&>*:nth-child(2)]:col-span-4 [&>*:nth-child(n+3)]:col-span-3 [&_button]:leading-tight" : "grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_minmax(0,1.2fr)]", "[&_button]:min-h-11 [&_button]:w-full [&_button]:min-w-11 [&_button]:whitespace-normal [&_button]:px-2")}>
           <Button ref={adjustButton} size="sm" variant="outline" type="button" disabled={!object} onClick={openPanel}>Adjust</Button>

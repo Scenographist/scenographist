@@ -42,6 +42,27 @@ Apply and undo guards (#552):
   since, or an added object was edited or given children, the whole undo is
   refused with the objects named, and the later edit is kept.
 
+The ask bar and one Undo (Guided, 1024 px and up):
+
+- Guided has the same rail as a bar under the scene. One free change is a single
+  line with Reject and Apply. Several changes, or any paid one, keep the list, with
+  the cost beside Apply. It is not on a phone or a tablet, where Guided has no height
+  for it, nor in Field.
+- The page keeps the typed text, the proposal and the checked rows while the layout
+  changes, in memory and for one scene. A reload loses them.
+- When the scene moves past the revision a preview was checked against, the bar says
+  so, clears the outlines and turns Apply off. Ask again sends the request again;
+  nothing asks by itself, because a request runs a model and is rate limited. Apply
+  is also off while a hand edit is being saved.
+- If no answer came to an Apply, the bar says that it may already be applied. Apply
+  then repeats the same operation id, so it is never applied twice.
+- Undo and ⌘Z have two sources. Applying a request ends the hand-edit steps, so
+  Undo then reverses the request, on the server. Hand edits made after it are undone
+  first. The button's tooltip says which is next. After somebody else's edit, Undo no
+  longer reaches the request; the Console in Advanced still offers it, and the server
+  refuses it if a later edit would be lost. An undone request cannot be redone: ask
+  again. Only the last request is undone this way.
+
 Deliberate differences from the prototype, kept because of existing bindings:
 
 - Restore take stays palette-only: the prototype's ⇧R is Blockout's ramp tool.
@@ -50,7 +71,8 @@ Deliberate differences from the prototype, kept because of existing bindings:
   and ↑ ↓, registered only while the panel shows the tree. Save take keeps ⇧T.
 - ⌘/Ctrl+Enter to apply is handled inside the rail, because the New scene sheet
   registers it globally; the palette lists "Command rail: apply selected".
-- "Undo last command only" is palette-only; ⌘Z is left for the editor's undo.
+- "Undo last command only" is palette-only. ⌘Z reverses a request only while it is
+  the last change made here (see above).
 - Restore makes the saved snapshot the working scene and marks it Current; only
   Branch saves a new take. The panel says so rather than repeating the
   prototype's "restore creates a new take".

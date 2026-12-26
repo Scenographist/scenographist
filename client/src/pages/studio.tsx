@@ -25,11 +25,16 @@ import {
   CommandRail,
   type Applied,
   type CommandRailHandle,
+  type RailMemory,
+  type RailOutcome,
 } from "@/components/studio/command-rail";
+import { useUndoSource } from "@/components/studio/undo-source";
+import { toast } from "@/hooks/use-toast";
 import { SceneBrief } from "@/components/studio/scene-brief";
 import { useBlankOpensInPlan } from "@/components/studio/blank-view";
 import type { ViewportExtras } from "@/components/studio/viewport";
 import { newWorldObject } from "@shared/world";
+import { takesSettings } from "@shared/takes";
 import { StudioOutputs, type OutputRow } from "@/components/studio/outputs";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { registerShortcut } from "@/lib/shortcuts";
@@ -238,8 +243,6 @@ export default function Studio() {
     if(pose.current)setGoTo({...pose.current,key:`layout-${cameraLayout}-${Date.now()}`});
   },[cameraLayout]);
   useStudioGuidanceCommand(guided,changeGuidance,!fieldMode && !!id && !!query.data);
-  const first = useFirstSteps(account?.id, query.data ? id : undefined, { revision: query.data?.revision ?? 0, canUndo: query.canUndo, canRedo: query.canRedo, exporting: exportOpen,
-    guided: guided && !fieldMode, saving: !!query.pending || !!query.unsaved || !!query.conflict || !!query.refused });
   const [fieldPanel, setFieldPanel] = useState<FieldPanel>(null);
   const [commentObjectId, setCommentObjectId] = useState<string>();
   // #156: Field's measurement and drafts live here, so closing a sheet,
@@ -331,13 +334,17 @@ export default function Studio() {
   // Command rail (#11): ghosts for checked rows and Console lines with undo.
   const rail = useRef<CommandRailHandle>(null),
     [ghosts, setGhosts] = useState<ViewportExtras | undefined>(undefined),
-    [railRows, setRailRows] = useState<(ConsoleRow & { commandId?: string })[]>([]),
+    [railRows, setRailRows] = useState<(ConsoleRow & { commandId?: string; applied?: Applied })[]>([]),
     [undone, setUndone] = useState<Set<string>>(new Set()),
-    undoRail = useRef<(commandId: string) => void>(() => {}),
+    [undoing, setUndoing] = useState(false),
+    undoRail = useRef<(commandId: string) => Promise<void>>(async () => {}),
+    // Typed text and the open proposal stay when the layout changes.
+    railMemory = useRef<RailMemory | null>(null),
+    [railOutcome, setRailOutcome] = useState<RailOutcome | null>(null),
     shownScene = useRef(id);
   shownScene.current = id;
-  // Targeted undo of the last rail command, from the palette (palette-only:
-  // ⌘Z is left free for the editor's own undo).
+  // Targeted undo of the last rail command, from the palette. ⌘Z reverses it
+  // too, while it is the last change made here (undo-source.ts).
   const lastRail = [...railRows].reverse().find((r) => r.commandId && !undone.has(r.commandId))?.commandId;
   useEffect(() => {
     if (!lastRail) return;
@@ -345,13 +352,20 @@ export default function Studio() {
       id: "command-rail-undo",
       label: "Command rail: undo last command only",
       key: "",
-      run: () => undoRail.current(lastRail),
+      run: () => void undoRail.current(lastRail),
     });
   }, [lastRail]);
+  // Only paid work leaves the scene as it was: there is nothing for Undo to put back.
+  const applied = [...railRows].reverse().find((r) => r.applied?.command.batchRevision != null)?.applied;
+  const lastCommand = applied && { id: applied.command.id, revision: applied.command.batchRevision!, summary: applied.summary, undone: undone.has(applied.command.id), takeId: applied.takeId };
+  const history = { ...query, ...useUndoSource(query, { revision: query.data?.revision ?? 0, currentTakeId: query.data ? takesSettings(query.data).currentTakeId : null }, lastCommand ?? null, undoing, (commandId) => undoRail.current(commandId)) };
+  const first = useFirstSteps(account?.id, query.data ? id : undefined, { revision: query.data?.revision ?? 0, canUndo: history.canUndo, canRedo: query.canRedo || !!lastCommand?.undone, exporting: exportOpen,
+    guided: guided && !fieldMode, saving: !!query.pending || !!query.unsaved || !!query.conflict || !!query.refused });
   useEffect(() => {
     setRailRows([]);
     setRailTake(null);
     setGhosts(undefined);
+    setRailOutcome(null);
   }, [id]);
   useEffect(
     () =>
@@ -360,6 +374,8 @@ export default function Studio() {
         label: "Command rail",
         key: "c",
         run: () => rail.current?.focus(),
+        // Field, a phone's Guided and a walk have no rail to go to.
+        enabled: () => !!rail.current?.reachable(),
       }),
     [],
   );
@@ -677,10 +693,13 @@ export default function Studio() {
     showDock();
   };
   const selection = scene.objects.filter((o) => selected.includes(o.id));
+  // A phone's and a tablet's Guided have no height for it.
+  const askBar = guided && !fieldMode && !mobile;
   const edit = (ops: SceneOp[]) => {
     // #137: the Guided list marks what this visit changed.
     const ids = ops.flatMap((op) => op.type === "add" ? [op.object.id] : "id" in op ? [op.id] : []);
     if (ids.some((objectId) => !edited.has(objectId))) setEdited((current) => new Set(Array.from(current).concat(ids)));
+    setRailOutcome(null);
     void query.edit(ops);
   };
   const objectJobs = sceneJobs.data?.jobs ?? [];
@@ -735,18 +754,34 @@ export default function Studio() {
   const undoRow = (row: ConsoleRow) => {
     if (shownScene.current === scene.id) setRailRows((rows) => [...rows, row]);
   };
-  const undo = (commandId: string) =>
-    void apiRequest("POST", `/api/commands/${commandId}/undo`, {})
+  const undo = async (commandId: string) => {
+    setUndoing(true);
+    await apiRequest("POST", `/api/commands/${commandId}/undo`, {})
       .then(() => {
         setUndone((set) => new Set(set).add(commandId));
         undoRow({ time: new Date().toISOString(), message: "Undid rail command", failed: false });
+        if (shownScene.current === scene.id) setRailOutcome({ text: "Undone. Only that request was reversed." });
         void client.invalidateQueries({ queryKey: ["/api/scenes", scene.id] });
       })
-      .catch((e: Error) =>
-        undoRow({ time: new Date().toISOString(), message: `Undo failed: ${serverReason(e.message)}`, failed: true }),
-      );
+      .catch((e: Error) => {
+        const message = `Undo failed: ${serverReason(e.message)}`;
+        undoRow({ time: new Date().toISOString(), message, failed: true });
+        if (shownScene.current !== scene.id) return;
+        setRailOutcome({ text: message });
+        // Without the ask bar only the Console would say it, and that is often closed or not there.
+        if (!askBar) toast({ title: "Undo failed", description: serverReason(e.message), variant: "destructive" });
+      })
+      .finally(() => setUndoing(false));
+  };
   undoRail.current = undo;
-  const onApplied = (applied: Applied) =>
+  const openTake = (takeId: string) => {
+    setRailTake(takeId);
+    setTakesOpen(true);
+  };
+  const onApplied = (applied: Applied) => {
+    setRailOutcome(applied.takeId
+      ? { text: `Applied. Saved as a take: “${applied.takeName}”.`, actions: [{ label: "Open", run: () => openTake(applied.takeId!) }, { label: "Share", run: openShare }] }
+      : { text: "Applied." });
     setRailRows((rows) => [
       ...rows.slice(-49),
       {
@@ -754,27 +789,26 @@ export default function Studio() {
         message: ["rail", applied.summary || "applied", applied.takeName].filter(Boolean).join(" · "),
         failed: false,
         commandId: applied.command.id,
+        applied,
         action: {
           label: "undo",
-          run: () => undo(applied.command.id),
+          run: () => void undo(applied.command.id),
           note: "reverts only this command's operations",
         },
         more: applied.takeId
           ? [
               {
                 label: `open ${applied.takeName}`,
-                run: () => {
-                  setRailTake(applied.takeId!);
-                  setTakesOpen(true);
-                },
+                run: () => openTake(applied.takeId!),
               },
             ]
           : [],
       },
     ]);
+  };
   const consoleRows = [
     ...query.entries,
-    ...railRows.map(({ commandId, ...r }) =>
+    ...railRows.map(({ commandId, applied: _, ...r }) =>
       r.action && commandId && undone.has(commandId)
         ? { ...r, action: { ...r.action, label: "undone", disabled: true } }
         : r,
@@ -889,6 +923,7 @@ export default function Studio() {
       <CommandRail
         ref={rail}
         scene={scene}
+        memory={railMemory}
         onGhosts={(g) => setGhosts(() => g)}
         onApplied={onApplied}
       />
@@ -936,7 +971,7 @@ export default function Studio() {
         onComment={id => { setCommentObjectId(id); setShareOpen(true); }}
         onTakes={() => setTakesOpen(true)} onShare={openShare} onExport={openExport}
         jobs={objectJobs} disabled={query.pending} assetUrl={resolveAsset}
-        history={query} connection={query.connection} refused={query.refused?.message} savedAt={savedAt} take={sourceTake}
+        history={history} connection={query.connection} refused={query.refused?.message} savedAt={savedAt} take={sourceTake}
         view={guidedView} onViewChange={changeGuidedView} measurement={fieldMeasurement} onMeasurement={setFieldMeasurement}
         notes={fieldNotes} onNote={setFieldNote} goTo={goTo} onCamera={(p) => (pose.current = p)}
         inspector={<Inspector scene={scene} object={selectedObject} selection={selection} mode={mode} onSelect={setSelected} onEdit={edit} disabled={query.pending} />}
@@ -945,7 +980,7 @@ export default function Studio() {
       {guided ? <GuidedStudio
         scene={scene} selected={selected} tool={tool} mobile={mobile}
         onSelect={choose} setSelected={setSelected} onEdit={edit} disabled={query.pending} assetUrl={resolveAsset}
-        history={query} connection={query.connection} refusedMessage={query.refused?.message} savedAt={savedAt} take={sourceTake}
+        history={history} connection={query.connection} refusedMessage={query.refused?.message} savedAt={savedAt} take={sourceTake}
         refusedBanner={query.refused ? <RefusedEditBanner scene={scene} refused={query.refused}
           onConsole={() => { applyWorkspace("advanced", null); openConsole(); }} onDismiss={query.dismissRefused} /> : undefined}
         view={guidedView} onViewChange={changeGuidedView} goTo={goTo} onCamera={(p) => (pose.current = p)}
@@ -969,10 +1004,16 @@ export default function Studio() {
         fieldDrafts={fieldDrafts}
         measured={fieldMeasurement}
         onMeasured={setFieldMeasurement}
-        notice={guidedReturn && <GuidedReturnNotice scene={scene} selected={selected} tool={tool} back={guidedReturn} canUndo={query.canUndo}
+        notice={guidedReturn && <GuidedReturnNotice scene={scene} selected={selected} tool={tool} back={guidedReturn} canUndo={history.canUndo}
           onDismiss={() => { setGuidedReturn(null); guidedButton.current?.focus({ preventScroll: true }); }} />}
         edited={edited}
         first={first}
+        extras={askBar ? ghosts : undefined}
+        ask={askBar && <CommandRail
+          ref={rail} variant="bar" memory={railMemory} scene={scene}
+          waiting={query.pending || !!query.unsaved} outcome={railOutcome} onOutcome={setRailOutcome}
+          onGhosts={(g) => setGhosts(() => g)} onApplied={onApplied}
+        />}
       /> : <>
       {!short && header}
       <div className={`flex shrink-0 items-center gap-1 border-b ${mobile ? "overflow-x-auto p-1 [&>*]:shrink-0" : "flex-wrap p-2"}`} data-testid="studio-toolbar">
@@ -1004,7 +1045,7 @@ export default function Studio() {
             </kbd>
           </Button>
         ))}
-        <SceneHistoryControls history={query} />
+        <SceneHistoryControls history={history} />
         {id && (query.unsaved || query.connection !== "live") && (
           <span role="status" className="ml-auto text-xs text-muted-foreground">
             {query.unsaved ? "Not saved yet" : query.connection === "connecting" ? "Connecting…" : "Reconnecting · checking for saved changes…"}
