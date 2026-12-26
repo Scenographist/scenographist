@@ -127,7 +127,7 @@ describe('11–20 Outbound lifecycle', () => {
     await assert.rejects(new HttpControlPlane('https://control.example.test', reply({ nodeId: 'n', environment: 'production', pool: 'owned-gpu', credential: 'c-123456', credentialExpiresAt: '' }))
       .enroll({ code: 'x', environment: 'staging', pool: 'owned-gpu', agentVersion: AGENT_VERSION, capabilities: caps }), /another environment or pool/);
     await assert.rejects(new HttpControlPlane('https://control.example.test', reply({ nodeId: 'n', environment: 'staging', pool: 'other', credential: 'c-2', credentialExpiresAt: '' }))
-      .rotate({ nodeId: 'n', environment: 'staging', pool: 'owned-gpu', credential: 'c-1', credentialExpiresAt: '' }), /another node, environment or pool/);
+      .rotate({ nodeId: 'n', environment: 'staging', pool: 'owned-gpu', credential: 'c-1', credentialExpiresAt: '' }, 'c-3'), /another node, environment or pool/);
   });
   it('13: rejects an expired or reused enrollment code', async () => {
     const config = await tempConfig(), mock = new MockControlPlane();

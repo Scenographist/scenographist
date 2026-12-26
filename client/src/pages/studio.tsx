@@ -7,6 +7,7 @@ import { Link, useLocation, useRoute, useSearch } from "wouter";
 import { useAppContext } from "@/App";
 import { TakesPanel } from "@/components/takes/takes-panel";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { exportTakeNext } from "@/components/export/kept-settings";
 import { useScene } from "@/hooks/use-scene";
 import { SceneHistoryControls } from "@/components/studio/scene-history-controls";
 import { Button } from "@/components/ui/button";
@@ -110,6 +111,13 @@ export default function Studio() {
     id = params?.id;
   const query = useScene(id),
     client = useQueryClient();
+  // A scene that never loaded is asked for again on its own. Each try clears query.error,
+  // so the last answer is kept: its page stays, with the focus, until the scene is there.
+  const lastFailure = useRef<{ id: string | undefined; error: Error } | null>(null);
+  if (query.error) lastFailure.current = { id, error: query.error };
+  else if (query.data) lastFailure.current = null;
+  const loadError = query.error ?? (lastFailure.current?.id === id ? lastFailure.current?.error ?? null : null);
+  const [retrying, setRetrying] = useState(false);
   const mobile = useIsMobile(1024),
     // #156: a phone on its side has no height for stacked toolbars.
     short = useWindowUnder("height", 500) && mobile,
@@ -632,7 +640,7 @@ export default function Studio() {
         </div>
       </div>
     );
-  if (query.isLoading)
+  if (query.isLoading && !loadError)
     return (
       <div className="p-8" role="status">
         Loading scene…
@@ -641,10 +649,13 @@ export default function Studio() {
   if (!scene || sceneGone(query.error))
     return (
       <SceneLoadFailed
-        error={query.error}
-        retrying={query.isFetching}
+        error={loadError}
+        retrying={retrying}
         unsaved={!!query.unsaved}
-        onRetry={() => void query.refetch()}
+        onRetry={() => {
+          setRetrying(true);
+          void query.refetch().finally(() => setRetrying(false));
+        }}
         onNewScene={() => openNewScene({ projectId })}
       />
     );
@@ -1188,6 +1199,10 @@ export default function Studio() {
           if (!next) setRailTake(null);
         }}
         initialTakeId={railTake ?? linkedTake}
+        onExport={(takeId) => {
+          exportTakeNext(client, scene.id, takeId);
+          openExport();
+        }}
         onShowObject={(objectId) => { setTakesOpen(false); setRailTake(null); setFieldPanel(null); setIsolated(null); setExplode(0); setSelected([objectId]); setMobilePanel("Viewport"); }}
       />
       <ShareSheet

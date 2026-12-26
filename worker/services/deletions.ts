@@ -34,16 +34,15 @@ const notReady = (): never => {
   throw new ApiError(503, "Deleting is not available yet. Nothing was changed.");
 };
 
+type Where = { project: string } | { scene: string };
 const STOPPED = "Stopped when its scene or project was deleted";
 /**
  * Stop what is still being made, so nothing more is written or charged and a
  * restored scene shows it as cancelled instead of waiting for ever. A render
  * missed here stops by itself: its scene can no longer be read.
  */
-async function stopWork(env: Env, userId: string, where: { project: string } | { scene: string }) {
-  const [id, scenes, jobs] = "project" in where
-    ? [where.project, "SELECT id FROM scenes WHERE project_id = ?1", "(project_id = ?1 OR scene_id IN (SELECT id FROM scenes WHERE project_id = ?1))"]
-    : [where.scene, "SELECT ?1", "scene_id = ?1"];
+async function stopWork(env: Env, userId: string, where: Where) {
+  const [id, scenes] = "project" in where ? [where.project, "SELECT id FROM scenes WHERE project_id = ?1"] : [where.scene, "SELECT ?1"];
   const time = new Date().toISOString();
   await env.DB.batch([
     env.DB.prepare(
@@ -55,6 +54,18 @@ async function stopWork(env: Env, userId: string, where: { project: string } | {
        WHERE user_id = ?2 AND scene_id IN (${scenes}) AND status IN ('queued','running') AND cancelled_at IS NULL`,
     ).bind(id, userId, `${STOPPED}. Files written before that are still available.`, time),
   ]);
+  await stopRenders(env, userId, where);
+}
+
+/**
+ * Run before the scene is hidden too: a World's own state is in the scene, so
+ * cancelling it once the scene cannot be read leaves it "Generating…" after a
+ * restore. The run after hiding catches what started in between.
+ */
+async function stopRenders(env: Env, userId: string, where: Where) {
+  const [id, jobs] = "project" in where
+    ? [where.project, "(project_id = ?1 OR scene_id IN (SELECT id FROM scenes WHERE project_id = ?1))"]
+    : [where.scene, "scene_id = ?1"];
   const { results } = await env.DB.prepare(
     `SELECT id FROM generation_jobs WHERE user_id = ?2 AND ${jobs} AND status IN ('queued','running') LIMIT 200`,
   ).bind(id, userId).all<{ id: string }>();
@@ -71,6 +82,8 @@ async function disconnect(env: Env, sceneIds: string[]) {
 
 export async function deleteScene(env: Env, userId: string, id: string) {
   await ownedScene(env.DB, id, userId);
+  await migrated(() => env.DB.prepare("SELECT deleted_at FROM scenes LIMIT 1").run(), notReady);
+  await stopRenders(env, userId, { scene: id });
   await migrated(() => env.DB.prepare(
     "UPDATE scenes SET deleted_at = ?, deleted_with_project = 0 WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
   ).bind(new Date().toISOString(), id, userId).run(), notReady);
@@ -80,6 +93,8 @@ export async function deleteScene(env: Env, userId: string, id: string) {
 
 export async function deleteProject(env: Env, userId: string, id: string) {
   await ownedProject(env.DB, id, userId);
+  await migrated(() => env.DB.prepare("SELECT deleted_at FROM projects LIMIT 1").run(), notReady);
+  await stopRenders(env, userId, { project: id });
   const at = new Date().toISOString();
   const [, scenes] = await migrated(() => env.DB.batch<{ id: string }>([
     env.DB.prepare("UPDATE projects SET deleted_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL").bind(at, id, userId),

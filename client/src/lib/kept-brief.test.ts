@@ -49,6 +49,16 @@ it("keeps a reference the scene did not receive, and drops one it did", () => {
   expect(readKeptBrief("a")).toBeNull();
 });
 
+it("keeps the details and the saved draft with an edited text, and drops them with a used one", () => {
+  const kept = { ...draft("Used"), fields: { audience: "Families" }, dimensions: { projectId: "p1", dimensions: { width: 12, depth: 8, height: 4 } }, base: { projectId: "p1", version: 4, parts: ["as saved"] } };
+  keepBrief("a", kept);
+  keptBriefSent("a", "Used", "Edited");
+  expect(readKeptBrief("a")).toEqual({ ...kept, brief: "Edited" });
+  // The image stays for another try; what was said about the used text does not.
+  keptBriefUsed("a", "Edited");
+  expect(readKeptBrief("a")).toEqual(draft(""));
+});
+
 it("follows the text that was sent, so using that one clears it also after a reload", () => {
   keepBrief("a", { ...draft("Typed"), references: [] });
   keptBriefSent("a", "Another text", "Edited");
