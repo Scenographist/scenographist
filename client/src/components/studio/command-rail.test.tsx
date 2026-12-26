@@ -379,3 +379,75 @@ it("ambiguous: choosing a candidate re-proposes with that object's id", async ()
   await waitFor(() => expect(calls).toHaveLength(2));
   expect(calls[1].body).toEqual({ instruction: "raise the platform", mentions: ["b"] });
 });
+
+/** The rail with each answer held until the test releases it. */
+function held() {
+  const waiting: { url: string; answer: (body: unknown) => void }[] = [];
+  vi.stubGlobal("fetch", vi.fn((url: string) => new Promise<Response>((resolve) => {
+    waiting.push({ url, answer: (body) => resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } })) });
+  })));
+  const ghosts: (ViewportExtras | undefined)[] = [], applied = vi.fn(), client = new QueryClient();
+  const at = (s: Scene) => (
+    <QueryClientProvider client={client}>
+      <CommandRail scene={s} onGhosts={(g) => ghosts.push(g)} onApplied={applied} />
+    </QueryClientProvider>
+  );
+  const view = render(at(scene));
+  return { waiting, ghosts, applied, open: (s: Scene) => view.rerender(at(s)), input: () => screen.getByLabelText("Command") as HTMLInputElement };
+}
+const other: Scene = { ...scene, id: "other", title: "Another scene" };
+const done = { command: { id: "cmd_1" }, summary: "moved", takeId: "t", takeName: "Take 2" };
+
+it("keeps a command typed while the last one is being applied", async () => {
+  const { waiting, applied, input } = held();
+  fireEvent.change(input(), { target: { value: "lower the ring truss" } });
+  fireEvent.submit(input().closest("form")!);
+  await waitFor(() => expect(waiting).toHaveLength(1));
+  await act(async () => waiting[0].answer(proposal));
+  fireEvent.click(await screen.findByRole("button", { name: /Apply selected/ }));
+  await waitFor(() => expect(waiting).toHaveLength(2));
+  fireEvent.change(input(), { target: { value: "raise platform A" } });
+  // Sent now, its answer would be dropped when the first command lands.
+  fireEvent.submit(input().closest("form")!);
+  expect(waiting).toHaveLength(2);
+  await act(async () => waiting[1].answer(done));
+  await waitFor(() => expect(applied).toHaveBeenCalledOnce());
+  expect(input().value).toBe("raise platform A");
+  fireEvent.submit(input().closest("form")!);
+  await waitFor(() => expect(waiting.map((w) => w.url.split("/").pop())).toEqual(["propose", "apply", "propose"]));
+});
+
+it("never carries a proposal into another scene", async () => {
+  const { waiting, open, input } = held();
+  fireEvent.change(input(), { target: { value: "lower the ring truss" } });
+  fireEvent.submit(input().closest("form")!);
+  await waitFor(() => expect(waiting).toHaveLength(1));
+  await act(async () => waiting[0].answer(proposal));
+  await screen.findByRole("region", { name: "Proposed operations" });
+  open(other);
+  expect(screen.queryByRole("region", { name: "Proposed operations" })).toBeNull();
+  expect(input().value).toBe("");
+});
+
+it("ignores answers for a scene that is no longer open", async () => {
+  const { waiting, ghosts, applied, open, input } = held();
+  fireEvent.change(input(), { target: { value: "lower the ring truss" } });
+  fireEvent.submit(input().closest("form")!);
+  await waitFor(() => expect(waiting).toHaveLength(1));
+  open(other);
+  const drawn = ghosts.length;
+  await act(async () => waiting[0].answer(proposal));
+  await act(async () => {});
+  expect(ghosts).toHaveLength(drawn);
+  open(scene);
+  fireEvent.change(input(), { target: { value: "lower the ring truss" } });
+  fireEvent.submit(input().closest("form")!);
+  await waitFor(() => expect(waiting).toHaveLength(2));
+  await act(async () => waiting[1].answer(proposal));
+  fireEvent.click(await screen.findByRole("button", { name: /Apply selected/ }));
+  await waitFor(() => expect(waiting).toHaveLength(3));
+  open(other);
+  await act(async () => waiting[2].answer(done));
+  await act(async () => {});
+  expect(applied).not.toHaveBeenCalled();
+});

@@ -13,6 +13,7 @@ import { parseJson } from './bounded-input.mjs';
 import { CalculationError, calculate } from './calculators.mjs';
 import { ALWAYS_DENY, createBroker, globRe, SCHEMA as EXEC_SCHEMA } from './controlled-exec.mjs';
 import { endpointProblem, validateRegistry } from './local-runtime.mjs';
+import { redactString } from './redact.mjs';
 import { buildIndex, SearchError, searchFiles } from './repo-search.mjs';
 import { canonicalJson, recordDigest } from './schemas.mjs';
 import { digest, FORBIDDEN_ACTIONS, globMatcher, TOOLS, validateRoles, validateTask } from './specialists.mjs';
@@ -38,7 +39,7 @@ const text = (value, max = 2_000) => typeof value === 'string' && value.trim().l
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
 
 /** What the agent is told. Tool results are quoted data, whatever they say. */
-const INSTRUCTIONS = [
+export const INSTRUCTIONS = [
   'Answer with exactly one JSON object and nothing else.',
   'Use a tool: {"action":"tool","tool":<name>,"args":{...}}.',
   'Finish: {"action":"finish","summary":<text>,"claims":[{"text":<text>,"evidence":[<call id>...],"confidence":"high"|"low"}]}.',
@@ -118,12 +119,21 @@ function searchSymbol(graph, sha, name) {
   return { result: { defined, importedBy: [...new Set(graph.imports.filter((edge) => files.has(edge.to)).map((edge) => edge.from))].sort().slice(0, 100) } };
 }
 
+/** Which files register an API route at the pinned commit, and which tests and client files name it. */
+function searchRoute(apiMap, sha, name) {
+  if (!apiMap) return { deny: 'no API map was supplied; search for text instead' };
+  if (apiMap.commit !== sha) return { deny: 'the API map is for another commit' };
+  const routes = apiMap.routes.filter((route) => name === route.path || name === `${route.method} ${route.path}`).slice(0, 20)
+    .map(({ method, path, file, line, tests, clients }) => ({ method, path, file, line, tests: tests.slice(0, 50), clients: clients.slice(0, 50) }));
+  return { result: { routes } };
+}
+
 /**
  * The tools of one session. A tool is offered only when the role holds it and
  * the task asks for it. Files and commands go through controlled-exec's broker,
  * whose policy names the task's own files, never the role's whole area.
  */
-function toolbox({ root, repo, task, role, commands, publicFiles, trustedFixtureCommands, knowledge, graph, identity, at }) {
+function toolbox({ root, repo, task, role, commands, publicFiles, trustedFixtureCommands, knowledge, graph, apiMap, identity, at }) {
   const offered = Object.keys(TOOLS).filter((tool) => task.actions.includes(tool) && Object.hasOwn(role.tools, tool));
   const patch = offered.includes('propose_patch') ? role.tools.propose_patch : null;
   const tests = offered.includes('run_tests') ? role.tools.run_tests.commands.filter((name) => Object.hasOwn(commands, name)) : [];
@@ -163,7 +173,8 @@ function toolbox({ root, repo, task, role, commands, publicFiles, trustedFixture
           throw error;
         }
       }
-      return { deny: 'search_repo takes one line of text, a question, or symbol' };
+      if (hasOnly(args, ['route']) && text(args.route, 300)) return searchRoute(apiMap, task.baseSha, args.route);
+      return { deny: 'search_repo takes one line of text, a question, symbol or route' };
     },
     /** Rule R-12: the agent reads approved generations and nothing else. The store checks approval, expiry and revocation on every read. */
     read_receipt(args) {
@@ -181,7 +192,9 @@ function toolbox({ root, repo, task, role, commands, publicFiles, trustedFixture
       const passed = ran.result.exitCode === 0;
       if (passed) tested = true;
       const { exitCode, stdout, stderr } = ran.result;
-      return { result: { passed, exitCode, stdout: String(stdout).slice(-4_000), stderr: String(stderr).slice(-4_000) } };
+      // Redacted before it is cut: half a token has no shape to recognise.
+      const shown = (output) => redactString(String(output)).text.slice(-4_000);
+      return { result: { passed, exitCode, stdout: shown(stdout), stderr: shown(stderr) } };
     },
     propose_patch(args) {
       if (!hasOnly(args, ['path', 'content'])) return { deny: 'propose_patch takes path and content' };
@@ -247,7 +260,7 @@ function checkInput({ task, decision, roles, registry, model, adapter, limits, s
  * Trusted inputs, set by the supervisor: `workspace` (a worktree at the task's
  * base commit), `repo`, `commands` (role command -> { argv, timeoutMs }),
  * `knowledge` (() => GenerationStore.read('retrieval', baseSha)), `killSwitch`
- * (() => true while engaged), `graph`, `limits` and `clock`.
+ * (() => true while engaged), `graph`, `apiMap` (api-map.ts), `limits` and `clock`.
  *
  * `record` holds digests, counts and the outcome. `completed` means the agent
  * says it is done and its claims cite this session's results. It is a
@@ -255,7 +268,7 @@ function checkInput({ task, decision, roles, registry, model, adapter, limits, s
  */
 export async function runSession({
   task, decision, roles, registry, model, adapter, workspace, repo, agentId, seed = 0, commands = {}, publicFiles = [], trustedFixtureCommands = false,
-  knowledge = null, graph = null, killSwitch, limits: asked = {}, clock = { now: () => performance.now() },
+  knowledge = null, graph = null, apiMap = null, killSwitch, limits: asked = {}, clock = { now: () => performance.now() },
 }) {
   const limits = { ...DEFAULTS, ...asked };
   const problems = checkInput({ task, decision, roles, registry, model, adapter, limits, seed, agentId, commands });
@@ -284,7 +297,7 @@ export async function runSession({
   const elapsed = () => Math.max(0, Math.round(clock.now() - started));
   const { name, version } = adapter.info();
   runtime = { name, version };
-  const tools = toolbox({ root: workspace, repo, task, role, commands, publicFiles, trustedFixtureCommands, knowledge, graph, identity: agentId, at: () => `+${elapsed()}ms` });
+  const tools = toolbox({ root: workspace, repo, task, role, commands, publicFiles, trustedFixtureCommands, knowledge, graph, apiMap, identity: agentId, at: () => `+${elapsed()}ms` });
   audit = tools.audit;
   const brief = {
     instructions: INSTRUCTIONS,
@@ -312,10 +325,13 @@ export async function runSession({
       const prompt = canonicalJson({ ...brief, remaining: { turns: limits.turns - usage.turns, toolCalls: limits.toolCalls - usage.toolCalls }, transcript });
       if (Buffer.byteLength(prompt) > limits.promptBytes) return finish('budget-exhausted', 'prompt-bytes');
       const turn = ++usage.turns;
+      usage.outputTokens += maxTokens; // held until the count is known: an answer that is cut off was paid for too
 
       const answer = await generate(adapter, { prompt, seed, maxTokens }, left);
       if (answer.stop) return finish(...answer.stop);
-      usage.outputTokens += answer.outputTokens;
+      usage.outputTokens += answer.outputTokens - maxTokens;
+      // The switch may have been engaged while the model was answering: that answer must not run a tool or count as finished.
+      if (engaged()) return finish('escalated', 'kill-switch');
       if (usage.outputTokens > limits.outputTokens) return finish('budget-exhausted', 'output-tokens');
       if (elapsed() > limits.wallMs) return finish('budget-exhausted', 'wall-time');
 
@@ -339,8 +355,9 @@ export async function runSession({
         const claims = action.claims.map((claim) => ({ textDigest: digest(claim.text), evidence: claim.evidence, confidence: claim.confidence }));
         // Low confidence hands the work to a person. High confidence proves nothing and is only recorded.
         if (claims.some((claim) => claim.confidence === 'low')) return finish('escalated', 'low-confidence', { claims });
-        // An approval withdrawn while the agent worked takes its claims with it.
-        const records = action.claims.flatMap((claim) => claim.evidence).map((id) => calls.get(id).record).filter(Boolean);
+        // An approval withdrawn while the agent worked takes the whole answer with it. Every record it read counts,
+        // cited or not: otherwise leaving out the citation would be enough to keep work based on it.
+        const records = [...calls.values()].map((call) => call.record).filter(Boolean);
         if (records.length) {
           const approved = approvedRecords(knowledge);
           if (approved.deny || !records.every((id) => approved.has(id))) return finish('escalated', 'evidence-withdrawn', { claims });

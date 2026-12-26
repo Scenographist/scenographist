@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { AppEnv } from "../env";
 import { badRequest, notFound, capabilityRefused, ApiError } from "../lib/errors";
 import { now } from "../lib/ids";
+import { liveJob } from "../db/deleted";
 import { parseBody, ownedProject, createVersion } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
 import { assertProvider } from "../services/providers";
@@ -168,7 +169,7 @@ generation.get("/api/generate/jobs", async (c) => {
     scoped
       ? `SELECT j.id, j.mode, j.status, j.r2_key, j.error, j.created_at, j.scene_id, s.title AS scene_title${reasons ? ", j.status_reason" : ""}
          FROM generation_jobs j LEFT JOIN scenes s ON s.id = j.scene_id AND s.user_id = j.user_id
-         WHERE j.user_id = ? ORDER BY j.created_at DESC LIMIT 50`
+         WHERE j.user_id = ? AND ${liveJob("j")} ORDER BY j.created_at DESC LIMIT 50`
       : "SELECT id, mode, status, r2_key, error, created_at FROM generation_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 50",
   )
     .bind(c.get("userId"))

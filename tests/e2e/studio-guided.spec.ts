@@ -90,7 +90,7 @@ test('a new user opens Orbital Opera in Guided with most of the screen for the s
   await expect(page.getByRole('button', { name: 'Scene', exact: true })).toHaveCount(0);
   await expect(page.locator('[data-testid="guided-scene"] canvas')).toHaveCount(1);
   await expect(page.getByTestId('guided-save-state')).toHaveText(/All changes saved/);
-  await expect(guided.getByRole('button', { name: 'Export handoff' })).toBeVisible();
+  await expect(guided.getByRole('button', { name: 'Walk the stage' })).toBeVisible();
   const empty = await unobstructedScene(page);
   expect(empty, 'unselected, no sheet open').toBeGreaterThanOrEqual(0.6);
   await test.info().attach('guided-1440', { body: await page.screenshot(), contentType: 'image/png' });
@@ -262,6 +262,8 @@ test('the camera a person moved is kept through Plan and 3D and through Guided a
     await page.waitForTimeout(800);
     await page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Guided' }).click();
     await expect(page.getByRole('region', { name: 'Guided Studio' })).toBeVisible();
+    // The note on return is a strip above the scene; without it the scene has its size back.
+    await page.getByTestId('guided-return-notice').getByRole('button', { name: 'Dismiss' }).click();
     await same(left, `Guided, Advanced and back keeps the camera (round ${round})`);
   }
 });

@@ -3,7 +3,7 @@ import type { RestoreRecords } from "../../shared/withdrawal-history";
 import { COVERAGE_OBJECT, witnessObject } from "../durable/WithdrawalLog";
 
 /**
- * An account's Recently deleted (#353). `deleted_at` comes with a later migration. Until
+ * An account's Recently deleted (#353). `deleted_at` comes with migration 0041. Until
  * then the inner name is no column of the table, SQLite takes the outer NULL, and nothing
  * is deleted: one text works on both schemas.
  */

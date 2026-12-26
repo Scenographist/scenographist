@@ -14,6 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import { json, registerUser, request, requestAs, requestWithBearer, resetDatabase, type TestUser } from "./helpers";
 import { createScene, getScene, primitive } from "./scene-fixtures";
 import { sceneRequest } from "../services/scene";
+import { sweepDeleted } from "../services/deletions";
+import { DELETED_DAYS } from "../../shared/schema";
 import { insertJob } from "../services/jobs";
 import { registerAdapter, type PollResult, type TaskState } from "../services/adapters";
 import { handleQueueBatch, type GenerationMessage, type QueueBody } from "../queue";
@@ -180,6 +182,8 @@ async function liveOn(w: World) {
   expect((await saveDraft(owner, w.project, 1, "Later words")).status).toBe(200);
   expect((await requestAs(owner, `/api/projects/${w.project}/files/${w.deletedFile}`, { method: "DELETE" })).status).toBe(204);
   expect((await requestAs(owner, `/api/scenes/${w.doomedScene}`, { method: "DELETE" })).status).toBe(204);
+  // Hidden for 30 days first (#353). It is deleted for good, and recorded, by the hourly sweep after that.
+  expect(await sweepDeleted(env, Date.now() + (DELETED_DAYS + 1) * 86_400_000)).toEqual({ deleted: 1, failed: 0 });
   expect((await requestAs(owner, `/api/review-links/${w.revokedLink.id}`, { method: "DELETE" })).status).toBe(204);
   expect((await requestAs(owner, `/api/tokens/${w.revokedToken.id}`, { method: "DELETE" })).status).toBe(204);
   for (const path of [`chats/${w.chat}`, `tasks/${w.task}`])
@@ -668,11 +672,6 @@ it("runner: does not treat credits as restored; a named person must have checked
 });
 
 describe("Recently deleted, whose deletions can still be undone", () => {
-  // Migration 0041 of #965, which is not on this branch.
-  const columns = ["projects.deleted_at TEXT", "scenes.deleted_at TEXT", "scenes.deleted_with_project INTEGER NOT NULL DEFAULT 0"].map(c => c.split("."));
-  const later = "julianday(updated_at) > julianday(deleted_at) + 1.0 / 1440";
-  beforeEach(async () => { for (const [table, column] of columns) await env.DB.prepare(`ALTER TABLE ${table} ADD COLUMN ${column}`).run(); });
-  afterEach(async () => { for (const [table, column] of columns) await env.DB.prepare(`ALTER TABLE ${table} DROP COLUMN ${column.split(" ")[0]}`).run(); });
   const mark = (table: string, id: string, at: string) => env.DB.prepare(`UPDATE ${table} SET deleted_at = ? WHERE id = ?`).bind(at, id).run();
   const since = (records: Awaited<ReturnType<typeof readRestoreRecords>>, recentlyDeleted: string[] | null) => ({ ...records, recentlyDeleted });
 
@@ -683,11 +682,14 @@ describe("Recently deleted, whose deletions can still be undone", () => {
     expect((await readRestoreRecords(env, owner.id, [], env.DB)).recentlyDeleted).toEqual([`scene ${w.scene}`]);
     expect((await readRestoreRecords(env, neighbour.id, [], env.DB)).recentlyDeleted).toEqual([`project ${scene.projectId}`]);
     expect((await readRestoreRecords(env, owner.id, [])).recentlyDeleted).toBeNull();
-    for (const [table, column] of columns) await env.DB.prepare(`ALTER TABLE ${table} DROP COLUMN ${column.split(" ")[0]}`).run();
+    const columns = ["projects deleted_at TEXT", "scenes deleted_at TEXT"].map(c => c.split(" "));
+    const run = (queries: string[]) => env.DB.batch(queries.map(q => env.DB.prepare(q)));
+    await run(columns.flatMap(([table, name]) => [`DROP INDEX ${table}_deleted`, `ALTER TABLE ${table} DROP COLUMN ${name}`]));
     try {
       expect((await readRestoreRecords(env, owner.id, [], env.DB)).recentlyDeleted).toEqual([]);
     } finally {
-      for (const [table, column] of columns) await env.DB.prepare(`ALTER TABLE ${table} ADD COLUMN ${column}`).run();
+      await run(columns.flatMap(([table, name, type]) => [`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`,
+        `CREATE INDEX ${table}_deleted ON ${table}(${name}) WHERE ${name} IS NOT NULL`]));
     }
   });
 
@@ -705,10 +707,10 @@ describe("Recently deleted, whose deletions can still be undone", () => {
     await mark("projects", scene.projectId, at);
     // The runner is used well after the deletion.
     expect(await runRestore({ ...run, now: Date.now() + 3_600_000 }, live)).toMatchObject({ state: "ready-to-open", sceneRevisions: { [w.scene]: 13 } });
-    const kept = async (table: string) => (await env.DB.prepare(`SELECT id, ${later} AS worked_on FROM ${table} WHERE deleted_at IS NOT NULL`).all()).results;
-    expect(await kept("projects")).toEqual([{ id: scene.projectId, worked_on: 0 }]);
-    // #965's hourly sweep brings back what was saved after its deletion. Renumbering is not that.
-    expect(await kept("scenes")).toEqual([{ id: w.scene, worked_on: 0 }]);
+    // The hourly sweep brings back what was saved after its deletion. Renumbering is not that.
+    expect(await sweepDeleted(env, Date.now())).toEqual({ deleted: 0, failed: 0 });
+    expect((await readRestoreRecords(env, owner.id, [], env.DB)).recentlyDeleted).toEqual([`scene ${w.scene}`]);
+    expect((await readRestoreRecords(env, neighbour.id, [], env.DB)).recentlyDeleted).toEqual([`project ${scene.projectId}`]);
   });
 
   it("runner: needs a named person when the replaced database cannot be read", async () => {

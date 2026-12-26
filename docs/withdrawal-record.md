@@ -15,13 +15,23 @@ two times. No names, text or file bytes. A file's id is the SHA-256 of its bytes
 
 | Kind | Recorded when |
 | --- | --- |
-| `project` | A project is deleted. Its entry covers its scenes and files. |
-| `scene`, `file`, `chat`, `task` | One is deleted on its own. |
+| `project` | A project is deleted for good. Its entry covers its scenes and files. |
+| `scene` | One is deleted for good on its own. |
+| `file`, `chat`, `task` | One is deleted on its own. |
 | `review-link`, `api-token`, `admin-grant` | Access is revoked, including a connected app's grant ended for any reason. |
+
+A project or scene in Recently deleted (#353) has no entry yet: it gets one when the
+hourly sweep deletes it for good, after 30 days. A backup from before it was deleted
+brings it back as live, and its review links and project tokens work again until it is
+deleted again. Someone has to check for this before the site reopens.
 
 The **last** entry for a target decides. The same file uploaded again to the same
 project adds a `returned` entry, so a restore must not remove it. It is confirmed only once
 the file is stored.
+
+Deleting a project or scene first hides it for 30 days
+([Recently deleted](recently-deleted.md)). It is recorded when the hourly job deletes it
+for good, and never if it is restored.
 
 ## Rules
 
@@ -64,6 +74,8 @@ recorded stays. Do not remove the class: that deletes the record.
 
 ## Limits
 
+- A backup from before a project or scene was hidden brings it back as a live one if it is
+  restored within those 30 days. Its owner can delete it again.
 - It does not know about anything removed before it was on.
 - Turning it off and on again between two hourly jobs leaves a gap that `coverage` does
   not show. Write down such a change.

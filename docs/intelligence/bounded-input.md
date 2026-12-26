@@ -112,7 +112,7 @@ The kinds, in the order they are applied:
 
 | Kind | Shape |
 | --- | --- |
-| `private-key` | a PEM `-----BEGIN … PRIVATE KEY-----` block (up to 16 KiB; without an END line, the 16 KiB after BEGIN) |
+| `private-key` | a PEM `-----BEGIN … PRIVATE KEY-----` block (without an END line, everything after BEGIN) |
 | `github-token` | `ghp_ gho_ ghu_ ghs_ ghr_`, `github_pat_` |
 | `aws-access-key` | `AKIA ASIA AGPA AIDA AROA ANPA ANVA AIPA` + 16 |
 | `slack-token` | `xoxa- xoxb- xoxp- xoxo- xoxs- xoxr- xapp-` |
@@ -123,19 +123,26 @@ The kinds, in the order they are applied:
 | `cloudflare-token` | `cfut_ cfat_ cfk_` + 20 or more with a digit among them |
 | `google-api-key` | `AIza` + 35 |
 | `npm-token` | `npm_` + 36 |
-| `jwt` | three base64url parts, the first two starting `eyJ` |
-| `cookie-header` | the `name=value` pairs after `Cookie:`, `Set-Cookie:` or `HTTP_COOKIE=`, to the closing quote if quoted, otherwise to the end of the line |
+| `app-token` | this app's own `sgt_ sgo_ sgr_` + 20 or more |
+| `jwt` | `eyJ` + 16 or more, with the parts that follow it after a `.` |
+| `cookie-header` | the `name=value` pairs after `Cookie:`, `Set-Cookie:` or `HTTP_COOKIE=`, to the closing quote if quoted, otherwise to the end of the line and of any folded lines after it |
 | `url-signature` | the value of `sig`, `signature`, `X-Amz-Signature` or `X-Goog-Signature` in a URL query, also where the `&`, `?` or `=` is written `\u0026`, `%26`, `%3F` or `%3D` |
 | `authorization-header` | the value after `Authorization:` / `Proxy-Authorization:` with `Bearer`, `Basic`, `Token` or `Digest` (the header name is kept) |
-| `bearer-token` | the value after a bare `Bearer`: 20 characters or more with a digit among them |
-| `url-credentials` | the `user:password` before `@` in a URL (the scheme and host are kept) |
-| `assignment` | the value in `…password=`, `…secret:`, `…token=`, `…api_key=`, `…access_key=`, `…private_key=`, `…client_secret=`, `…credential=` (4 characters or more). A quoted value is taken to its closing quote, or to the end of the line without one. A bare value is taken to the next space, also past a `,`, `;`, `&` or quote inside it. A `,`, `;` or `&` ends it only when a space, the end, a quote, a backslash or another `name=` or `name:` follows; a quote ends it only when a space, the end or closing punctuation follows |
+| `authorization-value` | any other `Authorization:` value with a digit in it (Digest, AWS4, a custom scheme or none), to the closing quote or the end of the line |
+| `bearer-token` | the value after a bare `Bearer`: 20 characters or more with a digit among them. The space may be written `%20`, `+` or `\n` |
+| `url-credentials` | the `user:password` in a URL, to the last `@` before a space or quote (the scheme and host are kept) |
+| `assignment` | the value in `…password=`, `…secret:`, `…token=`, `…api_key=`, `…access_key=`, `…private_key=`, `…signing_key=`, `…encryption_key=`, `…client_secret=`, `…credential=` (4 characters or more). A quoted value is taken to its closing quote, or to the end of the line without one. A bare value is taken to the next space, also past a `,`, `;`, `&` or quote inside it. A `,`, `;` or `&` ends it only when a space, the end, a quote, a backslash or another `name=` or `name:` follows; a quote ends it only when a space, the end or closing punctuation follows |
+| `multiline-assignment` | the same names, with a quoted value that runs over several lines, or a YAML `\|` or `>` block |
+| `encoded-assignment` | the same names and `passphrase`, `passcode`, with a quote or separator that is percent-encoded, an HTML entity, a `\u` escape or escaped more than once; in backticks; or after `=>` or `:=`. Also `pass=`, `auth=` and `session_id=` when the value has a digit |
+| `flag-value` | the value after `--password` and the other names when it has a digit, and the password in `-u user:password` |
 | `email` | an e-mail address |
-| `sensitive-field` | the whole value, of any type (string, number, boolean, array or object), of a key whose last words name a credential: `password`, `passwd`, `passphrase`, `pass`, `pwd`, `secret`, `secretKey`, `token`, `auth`, `apiKey`/`api_key`, `accessKey`, `authorization`, `cookie`, `privateKey`, `credential(s)`, `sessionId`, and the plurals of `password`, `passphrase`, `apiKey`, `accessKey`, `privateKey`, `secretKey` and `sessionId`. `null` and `''` are kept. `tokenCount`, `token_count`, `tokens`, `passwordPolicy` and `author` are not matched |
+| `sensitive-field` | the whole value, of any type (string, number, boolean, array or object), of a key whose last words name a credential: `password`, `passwd`, `passphrase`, `pass`, `pwd`, `secret`, `secretKey`, `token`, `auth`, `apiKey`/`api_key`, `accessKey`, `authorization`, `cookie`, `privateKey`, `signingKey`, `encryptionKey`, `credential(s)`, `sessionId`, and the plurals of `password`, `passphrase`, `apiKey`, `accessKey`, `privateKey`, `signingKey`, `encryptionKey`, `secretKey`, `cookie` and `sessionId`. `null` and `''` are kept, and so is `true` or `false` under a key named exactly `pass`, which is a test result. `tokenCount`, `token_count`, `tokens`, `passwordPolicy` and `author` are not matched |
 
-A shape is found beside an underscore too (`PREFIX_ghp_…`), but not inside a longer word (`task-…`).
+A shape is found beside an underscore too (`PREFIX_ghp_…`), but not inside a longer word (`task-…`). An escape that is written out is not part of a word: a credential right after `\n`, `\t`, `\u001b[31m`, `[31m`, `[K`, `%20`, `%2520`, `%5Cn` or `%1B%5B31m` is found, by the shapes above and by the `Cookie`, `Authorization`, `Bearer`, flag and assignment rules (tested). So a word that starts with `sk-` right after such characters goes too: `C:\ask-the-question-about-things-here` loses all but its first letter. Before 26 December 2026 it was not, so a store written earlier may hold one: recheck it or collect again.
 
-Keys are redacted as well as values. A value counts as already redacted only if it is exactly one mark followed by a delimiter or the end of the string. A value that merely starts with a mark, such as `[REDACTED:x]hunter22`, is redacted again (tested; this closed a bypass found during development). Redaction is deterministic and idempotent. Every pattern has a bounded quantifier, and the worst-case strings at the 256 KiB limit run well under a second each (tested).
+Keys are redacted as well as values. A value counts as already redacted only if it is exactly one mark followed by a delimiter or the end of the string. A value that merely starts with a mark, such as `[REDACTED:x]hunter22`, is redacted again (tested; this closed a bypass found during development). Redaction is deterministic and idempotent. No pattern caps a secret's length, and the worst-case strings at the 256 KiB limit run well under a second each (tested).
+
+**Not recognised, so not redacted** (tested, so that this list stays true): a value under a neutral name, also when the credential's name is itself a value (`{"name":"PASSWORD","value":"…"}`, `["--password","…"]`); `the password is …` in a sentence; `mysql -p…`; base64 or another encoding of a whole assignment; an OAuth `?code=`; a value shorter than 4 characters; a `Cookie:` with no `name=` in it; a percent-encoded `Authorization:` header other than `Bearer`; a token right after another terminal code whose escape character is gone (`[2J`). After `password=abcd,` a following `name=value` is read as the next setting, so a password that itself contains `,name=` keeps that tail. For these, refuse the text or keep it out: raw logs are not an input (#584).
 
 ## Failure handling
 

@@ -6,6 +6,7 @@
  * outside the bounds are refused, overlaps are flagged (Apply of an
  * overlapping pair is refused by the scene's validator as one batch).
  */
+import type { JobStatus } from "../../shared/dress";
 import {
   applyOps,
   validateScene,
@@ -24,7 +25,8 @@ export interface LayoutJob {
   id: string;
   userId: string;
   sceneId: string;
-  status: "queued" | "running" | "succeeded" | "failed";
+  status: JobStatus;
+  /** Why it failed, or why it stopped (#159). */
   error: string | null;
   /** Raw stored result (parsed again on every read). */
   result: unknown;

@@ -6,12 +6,16 @@ import { Search } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 
+/** Set by CommandDialog for the list it holds. */
+const ShouldFilter = React.createContext<boolean | undefined>(undefined)
+
 const Command = React.forwardRef<
   React.ElementRef<typeof CommandPrimitive>,
   React.ComponentPropsWithoutRef<typeof CommandPrimitive>
 >(({ className, ...props }, ref) => (
   <CommandPrimitive
     ref={ref}
+    shouldFilter={React.useContext(ShouldFilter)}
     className={cn(
       "flex h-full w-full flex-col overflow-hidden rounded-md bg-popover text-popover-foreground",
       className
@@ -21,9 +25,11 @@ const Command = React.forwardRef<
 ))
 Command.displayName = CommandPrimitive.displayName
 
-const CommandDialog = ({ children, title = "Commands", ...props }: DialogProps & { title?: string }) => {
+/** `shouldFilter={false}`: the caller finds and orders the rows itself. */
+const CommandDialog = ({ children, title = "Commands", shouldFilter, ...props }: DialogProps & { title?: string; shouldFilter?: boolean }) => {
   return (
     <Dialog {...props}>
+      <ShouldFilter.Provider value={shouldFilter}>
       <DialogContent className="overflow-hidden p-0 shadow-lg">
         <DialogTitle className="sr-only">{title}</DialogTitle>
         <DialogDescription className="sr-only">Find a registered command and its keyboard shortcut.</DialogDescription>
@@ -31,6 +37,7 @@ const CommandDialog = ({ children, title = "Commands", ...props }: DialogProps &
           {children}
         </Command>
       </DialogContent>
+      </ShouldFilter.Provider>
     </Dialog>
   )
 }
