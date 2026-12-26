@@ -224,7 +224,7 @@ test('a trusted run with a bound manifest is verified', async () => {
   assert.equal(a.artifact.zipSha256, sha256(bytes));
   assert.deepEqual(
     a.members.map((m) => [m.path, m.stored]),
-    [['events.jsonl', true], ['logs/run.txt', true], ['manifest.json', true], ['report.json', true], ['tools/postinstall.mjs', false]],
+    [['events.jsonl', true], ['logs/run.txt', false], ['manifest.json', true], ['report.json', true], ['tools/postinstall.mjs', false]],
   );
 });
 
@@ -251,7 +251,7 @@ test('the persisted files are redacted and carry no secret', async () => {
     assert.deepEqual(writeCollection(out, c), [join(RUN_ID, '1', '_run.json'), join(RUN_ID, '1', NAME)]);
     const base = join(out, RUN_ID, '1', NAME);
     const files = allFiles(join(out, RUN_ID)).map((f) => f.slice(join(out, RUN_ID, '1').length + 1)).sort();
-    assert.deepEqual(files, ['_run.json', ...['files/events.jsonl', 'files/logs/run.txt', 'files/manifest.json', 'files/report.json', 'record.json'].map((f) => join(NAME, f))]);
+    assert.deepEqual(files, ['_run.json', ...['files/events.jsonl', 'files/manifest.json', 'files/report.json', 'record.json'].map((f) => join(NAME, f))]);
     // Each stored file carries the digest of what was written, not of the original.
     for (const m of c.artifacts[0].members.filter((x) => x.stored)) {
       assert.equal(sha256(readFileSync(join(base, 'files', m.path))), m.storedSha256, m.path);
@@ -264,7 +264,6 @@ test('the persisted files are redacted and carry no secret', async () => {
       assert.equal(statSync(f).mode & 0o077, 0, 'owner-only');
     }
     assert.match(readFileSync(join(base, 'files/events.jsonl'), 'utf8'), /\[REDACTED:github-token\]/);
-    assert.match(readFileSync(join(base, 'files/logs/run.txt'), 'utf8'), /\[REDACTED:aws-access-key\]/);
     assert.match(readFileSync(join(base, 'files/report.json'), 'utf8'), /"api_key":"\[REDACTED:/);
     const record = JSON.parse(readFileSync(join(base, 'record.json'), 'utf8'));
     assert.deepEqual(record, JSON.parse(JSON.stringify(recordOf(c, c.artifacts[0]))));
@@ -534,19 +533,33 @@ test('CI24-6: traversal, symlinks, executables and bombs in the zip are refused'
 
 // ---------------------------------------------------------------- CI24 8: secrets
 
-test('an empty text member is stored, with its digest', async () => {
+test('an empty text member is recorded with its digest, not stored', async () => {
   const bytes = zip([{ path: 'empty.txt', data: Buffer.alloc(0) }]);
   const c = await collectRun(transportFor(fakeApi({ artifacts: [{ bytes }] })), request());
   const empty = sha256(Buffer.alloc(0));
-  assert.deepEqual(c.artifacts[0].members, [{ path: 'empty.txt', size: 0, sha256: empty, stored: true, storedSha256: empty }]);
-  assert.deepEqual(c.artifacts[0].files, [{ path: 'empty.txt', text: '' }]);
+  assert.deepEqual(c.artifacts[0].members, [{ path: 'empty.txt', size: 0, sha256: empty, stored: false, refused: 'raw-text' }]);
+  assert.deepEqual(c.artifacts[0].files, []);
+});
+
+test('CI24-8: log text is never stored, in a text file or inside JSON', () => {
+  const secret = 'the password is correct horse';
+  for (const path of ['run.txt', 'run.log', 'a/RUN.LOG']) assert.deepEqual(storable(path, Buffer.from(secret)), { refused: 'raw-text' }, path);
+  const log = `step 1\n${secret}`;
+  for (const value of [log, { a: [{ stdout: log }] }]) {
+    assert.deepEqual(storable('r.json', Buffer.from(JSON.stringify(value))), { refused: 'raw-text' });
+    assert.deepEqual(storable('r.jsonl', Buffer.from(`{"ok":1}\n${JSON.stringify({ value })}\n`)), { refused: 'raw-text' });
+  }
+  // As a key, or with another line break, the parser or the same rule refuses it.
+  for (const value of [{ [log]: 1 }, `step 1\r${secret}`, `step 1\u2028${secret}`]) assert.ok(storable('r.json', Buffer.from(JSON.stringify(value))).refused);
+  assert.equal(storable('r.json', Buffer.from('{\n  "title": "one line",\n  "n": null\n}\n')).text, '{"title":"one line","n":null}\n');
+  assert.equal(storable('r.jsonl', Buffer.from('{"a":1}\n{"a":2}\n')).text, '{"a":1}\n{"a":2}\n');
 });
 
 test('CI24-8: members that cannot be redacted safely are not stored', async () => {
   assert.equal(storable('a.png', Buffer.from([0x89, 0x50])), null);
   assert.deepEqual(storable('bad.jsonl', Buffer.from('{"a":1}\n\n')), { refused: 'blank-line' });
   assert.deepEqual(storable('bad.json', Buffer.from('{"a":1,"a":2}')), { refused: 'duplicate-key' });
-  assert.deepEqual(storable('bad.txt', Buffer.from([0xff])), { refused: 'invalid-utf8' });
+  assert.deepEqual(storable('bad.json', Buffer.from([0xff])), { refused: 'invalid-utf8' });
   const { text } = storable('k.json', Buffer.from(JSON.stringify({ password: { nested: true }, note: GH_TOKEN })));
   assert.ok(!text.includes(GH_TOKEN) && !text.includes('nested'));
   const bad = zip([{ path: 'bad.json', data: Buffer.from('{"a":1,"a":2}') }]);
@@ -915,7 +928,7 @@ test('a secret in an artifact or member name is not kept, in the record or as a 
   const api = fakeApi({ artifacts: [{ bytes }, { name: `run-${GH_TOKEN}`, bytes }] });
   const c = await collectRun(transportFor(api), request(expectFor(manifest)));
   assert.deepEqual(c.artifacts.map((a) => [a.artifact.name, a.outcome, a.problems]), [[NAME, 'verified', []], [null, 'refused', ['secret-in-name']]]);
-  assert.deepEqual(c.artifacts[0].members.filter((m) => m.refused).map((m) => [m.path, m.stored, m.refused]), [['redacted-name-2', false, 'secret-in-name']]);
+  assert.deepEqual(c.artifacts[0].members.filter((m) => m.refused === 'secret-in-name').map((m) => [m.path, m.stored]), [['redacted-name-2', false]]);
   const dir = tmp();
   try {
     writeCollection(dir, c);
