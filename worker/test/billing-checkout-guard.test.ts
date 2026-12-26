@@ -173,3 +173,36 @@ it.each([
     .toEqual([ready, ready, ready]);
   if (!ready) expect(provider).not.toHaveBeenCalled();
 });
+
+it("replaces a completed checkout only once this customer's own subscription has ended", async () => {
+  await resetDatabase();
+  const user = await registerUser("checkout-replace@example.test");
+  await env.DB.prepare("UPDATE users SET stripe_customer_id = 'cus_own' WHERE id = ?").bind(user.id).run();
+  let created = 0, session: object = {}, subscription: object = {};
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.startsWith("https://api.stripe.com/v1/prices")) return Response.json({ data: prices });
+    if (url === "https://api.stripe.com/v1/checkout/sessions") return Response.json({ id: `cs_test_${++created}`, url: `https://checkout.stripe.com/c/pay/${created}` });
+    return Response.json(url.includes("/subscriptions/") ? subscription : session);
+  }));
+  const start = async () => (await requestAs(user, "/api/stripe/checkout", json("POST", { priceId: "price_studio_fixture" }))).status;
+  expect(await start()).toBe(200);
+  const key = `billing-checkouts/${user.id}`;
+  const stored = await (await env.BUCKET.get(key))!.json<object>();
+  await env.BUCKET.put(key, JSON.stringify({ ...stored, expiresAt: Math.floor(Date.now() / 1000) - 1 }));
+  const complete = { id: "cs_test_1", status: "complete", customer: "cus_own", subscription: "sub_1" };
+  const ended = { id: "sub_1", customer: "cus_own", status: "canceled" };
+  for (const [checkout, sub] of [
+    [{ ...complete, status: "open" }, ended],
+    [{ ...complete, customer: "cus_other" }, ended],
+    [complete, { ...ended, status: "active" }],
+    [complete, { ...ended, status: "past_due" }],
+    [complete, { ...ended, customer: "cus_other" }],
+  ]) {
+    session = checkout; subscription = sub;
+    expect([checkout, sub, await start()]).toEqual([checkout, sub, 409]);
+  }
+  expect(created).toBe(1);
+  session = complete; subscription = ended;
+  expect(await start()).toBe(200);
+  expect(created).toBe(2);
+});
