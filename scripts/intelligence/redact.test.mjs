@@ -405,11 +405,21 @@ test('worst-case strings at the 256 KiB string limit are scanned in linear time'
     '&signature=aaaaaaa'.repeat(Math.floor(n / 18)),
     ...['a://b:c', 'a://', 'eyJ.', 'a.', '%25', 'password="\n', 'password: |\n a\n', 'password%22', 'password=\`', '--password ', '-u a:', 'authorization: a', 'pass=', 'a_', '\\\\', 'Cookie: a=b;\n ', '\\n', '\\u001b[', '[1;', '[31m', '%2525', '%255C', '%1B%5B', '\\nauthorization:' + '\\'.repeat(16), '\\n--password '].map((s) => s.repeat(Math.floor(n / s.length))),
   ];
-  for (const s of inputs) {
+  const time = (s) => {
     const started = performance.now();
     redactString(s);
-    const ms = performance.now() - started;
-    assert.ok(ms < 1000, `${ms.toFixed(0)} ms for ${s.slice(0, 12)}…`);
+    return performance.now() - started;
+  };
+  for (const s of inputs) {
+    const ms = time(s);
+    if (ms < 1000) continue;
+    // A slow machine is over a second too. There, the time itself must be
+    // linear: a quarter of the text takes a quarter of the time, where a
+    // quadratic scan takes a sixteenth.
+    const quarter = s.slice(0, s.length / 4);
+    const full = Math.min(ms, time(s), time(s));
+    const part = Math.min(time(quarter), time(quarter), time(quarter));
+    assert.ok(full < 8 * part, `${full.toFixed(0)} ms for ${s.slice(0, 12)}…, ${part.toFixed(0)} ms for a quarter of it`);
   }
 });
 
