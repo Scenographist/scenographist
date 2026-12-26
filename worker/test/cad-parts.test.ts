@@ -43,7 +43,7 @@ it('requires scene ownership and exports custom STEP without changing the scene 
  expect((await requestAs(other,`${path}/preview`,json('POST',data))).status).toBe(404);
  const preview=await requestAs(user,`${path}/preview`,json('POST',data));expect(preview.status).toBe(200);
  expect(await preview.json()).toMatchObject({volumeM3:.4,fidelity:'unreviewed',execution:{providerCalls:0,costCredits:0,appliedToScene:false}});
- const output=await requestAs(user,`${path}/step`,json('POST',data));expect(output.status).toBe(200);expect(output.headers.get('Content-Type')).toContain('model/step');const text=await output.text();expect(text).toContain('Restricted custom');expect(text).not.toContain('exact template');
+ const output=await requestAs(user,`${path}/step`,json('POST',data));expect(output.status).toBe(200);expect(output.headers.get('Content-Type')).toContain('model/step');const text=await output.text();expect(text).toContain('Restricted custom');expect(text).toContain('X=x Y=-z Z=y');expect(text).not.toContain('exact template');
  expect((await env.DB.prepare('SELECT COUNT(*) n FROM generation_jobs').first<{n:number}>())!.n).toBe(0);
  const unchanged=await requestAs(user,`/api/scenes/${scene.id}`);expect((await unchanged.json() as {objects:unknown[]}).objects).toHaveLength(0);
  expect((await requestAs(user,`${path}/preview`,json('POST',{description:'a certified freeform stair'}))).status).toBe(400);

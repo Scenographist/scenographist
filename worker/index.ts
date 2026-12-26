@@ -1,6 +1,7 @@
 import { API_BUILD_HEADER } from "../shared/release";
 import "../shared/registrations";
 import { createBreakdownRoutes } from "./routes/breakdown";
+import { schemaState } from "./services/schema-version";
 import type { BreakdownModel } from "./services/breakdown";
 import sceneRoutes from "./routes/scenes";
 import deletedRoutes from "./routes/deleted";
@@ -13,7 +14,7 @@ import { priceFor } from "./services/pricing";
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import type { AppEnv } from "./env";
-import { onError } from "./lib/errors";
+import { onError, unauthorized } from "./lib/errors";
 import { requireAuth } from "./middleware/auth";
 import { requireShownAccount } from "./lib/shown-account";
 import { rateLimit, exemptFromDefaultLimit } from "./middleware/rateLimit";
@@ -55,6 +56,10 @@ import type { CommandModel } from "./services/sceneCommands";
 import { handleQueueBatch, type QueueBody } from "./queue";
 import type { Env } from "./env";
 import { apiRelease, servingApiBuild } from "./lib/release";
+import { READINESS_HEADER, checkReadiness, readinessSecret, secretMatches } from "./services/readiness";
+
+/** Pictures, video and PDFs still open in a tab; scripts, forms and frames do not work. */
+const API_POLICY = "script-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /**
  * jobServices: retry and estimate for the render queue.
@@ -68,10 +73,19 @@ export function createApp(
   const app = new Hono<AppEnv>();
 
   /**
-   * Security headers on every response. Hono's built-in covers what the old
-   * Express middleware set by hand (nosniff, frame-deny, referrer policy) and
-   * adds a CSP.
+   * Security headers on every response of the Worker. Hono's built-in covers
+   * what the old Express middleware set by hand (nosniff, frame-deny, referrer
+   * policy). The app's pages are static files that never get here: theirs are
+   * in client/public/_headers (#1266).
    */
+  app.use("*", async (c, next) => {
+    await next();
+    // Nothing the API returns, uploaded files included, may run as a page of this
+    // origin. The OAuth consent page sets its own policy and keeps it.
+    if (c.res.status !== 101 && !c.res.headers.has("Content-Security-Policy"))
+      c.header("Content-Security-Policy", API_POLICY);
+  });
+
   app.use("*", async (c, next) => {
     // A DO 101 has immutable headers; security headers apply to HTTP, not upgrades.
     if (
@@ -79,12 +93,15 @@ export function createApp(
       c.req.header("Upgrade")?.toLowerCase() === "websocket"
     )
       return next();
-    return secureHeaders({
+    await secureHeaders({
       xFrameOptions: "DENY",
       xContentTypeOptions: "nosniff",
       referrerPolicy: "strict-origin-when-cross-origin",
       permissionsPolicy: { geolocation: [], microphone: [], camera: [] },
     })(c, next);
+    // API responses carry customer data, review links and handoff files:
+    // search engines must not list them or follow links found in them.
+    if (c.req.path.startsWith("/api/")) c.res.headers.set("X-Robots-Tag", "noindex, nofollow");
   });
 
   /**
@@ -131,13 +148,32 @@ export function createApp(
     return next();
   });
   app.get("/api/release", c => { c.header("Cache-Control","no-store"); return c.json(apiRelease(c.env)); });
-  app.get("/api/health", (c) => {
+  app.get("/api/health", async (c) => {
     c.header("Cache-Control", "no-store");
     return c.json({
       status: "ok",
       environment: c.env.ENVIRONMENT,
+      schema: await schemaState(c.env.DB),
       timestamp: new Date().toISOString(),
     });
+  });
+
+  /**
+   * Deep readiness (PRD8): asks the database, storage and queue, where
+   * /api/health above only says the Worker answers. For an operator's probe,
+   * not the public: without READINESS_SECRET set it does not exist (404), and
+   * with it set the caller must send the same value in X-Readiness-Secret.
+   */
+  app.get("/api/ready", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const secret = readinessSecret(c.env);
+    if (!secret) return c.json({ error: "Not found" }, 404);
+    if (!(await secretMatches(c.req.header(READINESS_HEADER), secret))) throw unauthorized();
+    const report = await checkReadiness(c.env);
+    return c.json(
+      { ...report, environment: c.env.ENVIRONMENT, timestamp: new Date().toISOString() },
+      report.status === "ok" ? 200 : 503,
+    );
   });
 
   // #132: what this environment can do, for anyone (no setting names or values).

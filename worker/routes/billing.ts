@@ -1,6 +1,7 @@
 import { heldReservations, workspaceCreditBalance } from "../services/workspace-credits";
 import { isMonthlyPlanPrice, paidPlan } from "../../shared/billing-sale";
-import { startBillingCheckout } from "../services/billing-checkout";
+import { pendingCheckout, startBillingCheckout } from "../services/billing-checkout";
+import type { BillingStatus } from "../../shared/billing-status";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
@@ -12,6 +13,9 @@ import {
   listPrices,
   listCustomerSubscriptions,
   verifyWebhookSignature,
+  unusableCheckoutSettings,
+  usableStripeKey,
+  usableWebhookSecret,
   tierFromLookupKey,
   type StripeEvent,
 } from "../services/stripe";
@@ -19,14 +23,16 @@ import {
 const billing = new Hono<AppEnv>();
 
 function requireStripe(secret: string | undefined): string {
-  if (!secret?.trim()) throw capabilityRefused("Billing is not configured", "billing.checkout", "setting_missing");
-  return secret;
+  if (!usableStripeKey(secret)) throw capabilityRefused("Billing is not configured", "billing.checkout", "setting_missing");
+  return secret!.trim();
 }
 
 function checkoutSecret(env: AppEnv["Bindings"]) {
   const key = requireStripe(env.STRIPE_SECRET_KEY);
-  if (!env.STRIPE_WEBHOOK_SECRET?.trim())
+  if (!usableWebhookSecret(env.STRIPE_WEBHOOK_SECRET))
     throw capabilityRefused("Payment confirmation is not configured", "billing.checkout", "setting_missing");
+  if (unusableCheckoutSettings(env).length)
+    throw capabilityRefused("Billing is not configured", "billing.checkout", "setting_missing");
   return key;
 }
 
@@ -36,6 +42,20 @@ billing.get("/api/billing/credits", async c => {
   return c.json(balance
     ? { status: "funded", unit: "microcredits", ...balance, held: await heldReservations(c.env.DB, c.get("userId")) }
     : { status: "unfunded", unit: "microcredits", available: null, reserved: null, spent: null });
+});
+
+/** The recorded plan, and whether a payment still waits for the webhook, the same on every device. */
+billing.get("/api/billing/status", async (c) => {
+  c.header("Cache-Control", "private, no-store");
+  const userId = c.get("userId");
+  const row = (await c.env.DB.prepare("SELECT subscription_tier, subscription_status, subscription_event_at FROM users WHERE id = ?")
+    .bind(userId)
+    .first<Pick<AccountRow, "subscription_tier" | "subscription_status" | "subscription_event_at">>())!;
+  return c.json({
+    tier: row.subscription_tier,
+    status: row.subscription_status,
+    pendingCheckout: await pendingCheckout(c.env.BUCKET, c.env.STRIPE_SECRET_KEY, { userId, recordedAt: row.subscription_event_at }),
+  } satisfies BillingStatus);
 });
 
 billing.get("/api/stripe/prices", async (c) => {
@@ -175,8 +195,8 @@ billing.post("/api/stripe/portal", async (c) => {
  * is a duplicate and has no effect.
  */
 billing.post("/api/stripe/webhook", async (c) => {
-  const secret = c.env.STRIPE_WEBHOOK_SECRET;
-  if (!secret?.trim()) throw capabilityRefused("Billing is not configured", "billing.webhook", "setting_missing");
+  const secret = c.env.STRIPE_WEBHOOK_SECRET?.trim();
+  if (!secret || !usableWebhookSecret(secret)) throw capabilityRefused("Billing is not configured", "billing.webhook", "setting_missing");
 
   const signature = c.req.header("stripe-signature");
   if (!signature) throw badRequest("Missing stripe-signature header");

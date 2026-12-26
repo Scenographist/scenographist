@@ -115,6 +115,51 @@
           "since": "2026-12-08"
         },
         {
+          "id": "analysis.commands",
+          "area": "analysis",
+          "label": "Editing by written command",
+          "state": "disabled",
+          "reason": "runtime_not_permitted",
+          "message": "Editing by written command does not run here. You can still change objects directly.",
+          "since": null
+        },
+        {
+          "id": "inference.first-party",
+          "area": "first-party",
+          "label": "Running our own models",
+          "state": "disabled",
+          "reason": "no_machine",
+          "message": "Running our own models needs a machine we run, and none is ready here.",
+          "since": null
+        },
+        {
+          "id": "render.still",
+          "area": "first-party",
+          "label": "Rendering a still",
+          "state": "disabled",
+          "reason": "no_machine",
+          "message": "Rendering a still needs a machine we run, and none is ready here. You can still frame the shot in the manual preview.",
+          "since": null
+        },
+        {
+          "id": "render.sequence",
+          "area": "first-party",
+          "label": "Rendering a sequence",
+          "state": "disabled",
+          "reason": "no_machine",
+          "message": "Rendering a sequence needs a machine we run, and none is ready here.",
+          "since": null
+        },
+        {
+          "id": "render.machine",
+          "area": "first-party",
+          "label": "A render machine",
+          "state": "disabled",
+          "reason": "no_machine",
+          "message": "No render machine is ready here.",
+          "since": null
+        },
+        {
           "id": "sign-in.google",
           "area": "sign-in",
           "label": "Google sign-in",
@@ -257,6 +302,51 @@
           "since": "2026-12-08"
         },
         {
+          "id": "analysis.commands",
+          "area": "analysis",
+          "label": "Editing by written command",
+          "state": "disabled",
+          "reason": "runtime_not_permitted",
+          "message": "Editing by written command does not run here. You can still change objects directly.",
+          "since": null
+        },
+        {
+          "id": "inference.first-party",
+          "area": "first-party",
+          "label": "Running our own models",
+          "state": "disabled",
+          "reason": "no_machine",
+          "message": "Running our own models needs a machine we run, and none is ready here.",
+          "since": null
+        },
+        {
+          "id": "render.still",
+          "area": "first-party",
+          "label": "Rendering a still",
+          "state": "disabled",
+          "reason": "no_machine",
+          "message": "Rendering a still needs a machine we run, and none is ready here. You can still frame the shot in the manual preview.",
+          "since": null
+        },
+        {
+          "id": "render.sequence",
+          "area": "first-party",
+          "label": "Rendering a sequence",
+          "state": "disabled",
+          "reason": "no_machine",
+          "message": "Rendering a sequence needs a machine we run, and none is ready here.",
+          "since": null
+        },
+        {
+          "id": "render.machine",
+          "area": "first-party",
+          "label": "A render machine",
+          "state": "disabled",
+          "reason": "no_machine",
+          "message": "No render machine is ready here.",
+          "since": null
+        },
+        {
           "id": "sign-in.google",
           "area": "sign-in",
           "label": "Google sign-in",
@@ -397,6 +487,51 @@
           "reason": "terms_unconfirmed",
           "message": "Reading reference images is not offered yet.",
           "since": "2026-12-08"
+        },
+        {
+          "id": "analysis.commands",
+          "area": "analysis",
+          "label": "Editing by written command",
+          "state": "disabled",
+          "reason": "runtime_not_permitted",
+          "message": "Editing by written command does not run here. You can still change objects directly.",
+          "since": null
+        },
+        {
+          "id": "inference.first-party",
+          "area": "first-party",
+          "label": "Running our own models",
+          "state": "disabled",
+          "reason": "no_machine",
+          "message": "Running our own models needs a machine we run, and none is ready here.",
+          "since": null
+        },
+        {
+          "id": "render.still",
+          "area": "first-party",
+          "label": "Rendering a still",
+          "state": "disabled",
+          "reason": "no_machine",
+          "message": "Rendering a still needs a machine we run, and none is ready here. You can still frame the shot in the manual preview.",
+          "since": null
+        },
+        {
+          "id": "render.sequence",
+          "area": "first-party",
+          "label": "Rendering a sequence",
+          "state": "disabled",
+          "reason": "no_machine",
+          "message": "Rendering a sequence needs a machine we run, and none is ready here.",
+          "since": null
+        },
+        {
+          "id": "render.machine",
+          "area": "first-party",
+          "label": "A render machine",
+          "state": "disabled",
+          "reason": "no_machine",
+          "message": "No render machine is ready here.",
+          "since": null
         },
         {
           "id": "sign-in.google",

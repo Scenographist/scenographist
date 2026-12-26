@@ -20,7 +20,8 @@ import {
   sha256Hex,
   type BuildManifest,
 } from "./build-manifest";
-import { SMOKE_MESSAGES, SmokeError, browserHydration, browserHydrationFor, parseSmokeArgs, smoke, type SmokeCode } from "./smoke";
+import { pageHeaders } from "./page-headers";
+import { PAGE_HEADERS, SMOKE_MESSAGES, SmokeError, browserHydration, browserHydrationFor, parseSmokeArgs, smoke, type SmokeCode } from "./smoke";
 
 const APP = 'document.getElementById("root").appendChild(document.createElement("main"));\n';
 const OLD_APP = 'document.getElementById("root").appendChild(document.createElement("aside"));\n';
@@ -43,6 +44,7 @@ const FRONT_RELEASE = {...releaseBuild("frontend","a".repeat(40),"2026-12-15T00:
 const API_RELEASE = releaseBuild("api","b".repeat(40),"2026-12-15T00:00:00.000Z");
 
 interface Deployment {
+  schema?: string;
   environment: string;
   projectsStatus: number;
   stamps?: Record<string, string>;
@@ -50,6 +52,8 @@ interface Deployment {
   shell: string;
   /** Static files by path: [content type, body]. */
   files: Record<string, [string, string]>;
+  /** Sent with the shell. */
+  headers: Record<string, string>;
 }
 const correct = (code = APP): Deployment => {
   const manifest = manifestFor(EXPECTED.buildId, EXPECTED.entry, code);
@@ -57,6 +61,7 @@ const correct = (code = APP): Deployment => {
     environment: "production",
     projectsStatus: 401,
     shell: shellFor(manifest.entry, manifest.buildId),
+    headers: pageHeaders(),
     files: {
       "/release.json": ["application/json", JSON.stringify({contract:RELEASE_CONTRACT,release:FRONT_RELEASE})],
       "/api/release": ["application/json", JSON.stringify({contract:RELEASE_CONTRACT,release:API_RELEASE})],
@@ -82,11 +87,12 @@ before(async () => {
       res.end(body);
     };
     if (path === "/api/health")
-      return send(200, "application/json", JSON.stringify({ status: "ok", environment: deployment.environment, timestamp: "2026-12-13T00:00:00.000Z" }));
+      return send(200, "application/json", JSON.stringify({ status: "ok", environment: deployment.environment, schema: deployment.schema, timestamp: "2026-12-13T00:00:00.000Z" }));
     const file = deployment.files[path];
     if (file) return send(200, file[0], file[1]);
     if (path.startsWith("/api/"))
       return send(deployment.projectsStatus, "application/json", JSON.stringify({ error: "Authentication required" }));
+    for (const [name, value] of Object.entries(deployment.headers)) res.setHeader(name, value);
     return send(200, "text/html; charset=utf-8", deployment.shell);
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -122,6 +128,7 @@ test("a correct deployment passes, with GET requests only", async () => {
     health: true,
     unauthorized: true,
     spa: true,
+    pageHeaders: Object.fromEntries(PAGE_HEADERS.map((name) => [name, pageHeaders()[name]])),
     buildId: true,
     asset: true,
     deepLink: true,
@@ -129,6 +136,17 @@ test("a correct deployment passes, with GET requests only", async () => {
   });
   assert.equal(methods.length, 9);
   assert(methods.every((m) => m === "GET"));
+});
+
+test("negative control: a page without its security headers fails as SMOKE_PAGE_HEADERS", async () => {
+  await failsWith(run({ ...correct(), headers: {} }), "SMOKE_PAGE_HEADERS");
+  for (const name of PAGE_HEADERS) {
+    const { [name]: _, ...rest } = pageHeaders();
+    await failsWith(run({ ...correct(), headers: rest }), "SMOKE_PAGE_HEADERS");
+  }
+  // A policy is there, but others may frame the page.
+  const policy = pageHeaders()["Content-Security-Policy"].replace("frame-ancestors 'self'", "frame-ancestors *");
+  await failsWith(run({ ...correct(), headers: { ...pageHeaders(), "Content-Security-Policy": policy } }), "SMOKE_PAGE_HEADERS");
 });
 
 test("negative control: a maintenance page at the root fails as SMOKE_SHELL", async () => {
@@ -202,6 +220,11 @@ test("negative control: the wrong build id fails as SMOKE_BUILD_ID", async () =>
 test("negative control: the wrong environment fails as SMOKE_ENVIRONMENT", async () => {
   await failsWith(run({ ...correct(), environment: "development" }), "SMOKE_ENVIRONMENT");
   await failsWith(run(correct(), "preview"), "SMOKE_ENVIRONMENT");
+});
+
+test("a database without this Worker's migrations fails as SMOKE_SCHEMA, and an earlier Worker's silence does not", async () => {
+  await failsWith(run({ ...correct(), schema: "behind" }), "SMOKE_SCHEMA");
+  for (const schema of ["current", "unknown", undefined]) assert.equal((await run({ ...correct(), schema })).health, true);
 });
 
 test("each negative control has its own message", () => {

@@ -1,7 +1,8 @@
 # Studio acceptance packet (#134, #135, #136, #138, #47, #158)
 
 For the owner. Put together on 25 December 2026. It says what is ready to accept,
-what only you can decide, and what nobody has tested yet. It closes nothing.
+what only you can decide, and what nobody has tested yet. It closes nothing. The test and
+speed numbers are from 25 December, before the merge.
 
 ## The live site is not this product yet
 
@@ -64,8 +65,7 @@ heads above, so the results stand.
 
 Known gaps: a brief typed inside the New scene sheet is lost on reload, and reference
 images do not go into an empty scene. Both are said in the interface or the pull request.
-Images uploaded inside Studio do not have the account check yet: after such a switch, the
-file would be stored in account B.
+Images uploaded inside Studio have the same account check.
 
 ## Screen sizes
 
@@ -134,15 +134,9 @@ out of the start is still out. Part of the saving from #947 (178 kB) is spent, n
 - A real on-screen keyboard or a spoken screen reader.
 - A headset or AR device (#384, #385), rehearsal participants (#386), listening (#387), designers' scores (#416).
 
-## Merge order
+## Merged, not live
 
-1. #915, #941, then #951.
-2. #973, #926, #972. #972 and #973 meet in a few lines of `dashboard.tsx`; keep both sides.
-3. #791, then #960, then #965. Their migrations are 0038, 0039 and 0040, and 0041.
-   #943 comes after them and takes 0042 (it now contains #979). If #943 merges first, #960
-   and #965 must be renumbered above it.
-
-#965 and #972 both change `app-shell-nav.tsx`, `dashboard.tsx`, `worker/routes/scenes.ts`
-and `scene-creation.ts`. The second to merge must also add the two "is it deleted?"
-conditions, `liveScene('s.id')` and `liveProject('s.project_id')`, to `sceneBrief`.
-Otherwise the brief of a deleted scene can still be read by its owner.
+All seven pull requests reached main on 26 December through #1059, which has its own test
+results and release steps. Apply migration 0041 before or with the Worker: until then,
+deleting a project or scene is refused. The walkthroughs are in
+`studio-acceptance-walkthroughs.md`.

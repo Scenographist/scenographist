@@ -1,4 +1,5 @@
 import { test, afterEach } from "node:test";
+import { pageHeaders } from "./page-headers";
 import assert from "node:assert/strict";
 import {
   mkdtempSync,
@@ -25,7 +26,8 @@ import {
 import { MANIFEST_PATH, sha256 } from "./history";
 import { verifyRemote } from "./remote";
 import { argumentsFor, render } from "./cli";
-import { plan, operationEnvironment } from "./operate";
+import { plan } from "./operate";
+import { operationEnvironment } from "./wrangler";
 import { smoke } from "./smoke";
 import { localConfiguration } from "./local";
 import { priceTable } from "../../worker/services/pricing";
@@ -317,6 +319,17 @@ test("the optional super admin bootstrap secret is a known name and never a plai
     parseSecretNames([{ name: "SUPER_ADMIN_BOOTSTRAP_SHA256", type: "secret_text" }]),
     ["SUPER_ADMIN_BOOTSTRAP_SHA256"],
   );
+  // The rotation window secret must not make the preflight refuse the account.
+  assert(
+    !codes({
+      ...f.options,
+      secretNames: ["SESSION_SECRET", "SESSION_SECRET_PREVIOUS"],
+    }).includes("SECRET_METADATA"),
+  );
+  assert.deepEqual(
+    parseSecretNames([{ name: "SESSION_SECRET_PREVIOUS", type: "secret_text" }]),
+    ["SESSION_SECRET_PREVIOUS"],
+  );
   f.env.vars = { ...f.env.vars, SUPER_ADMIN_BOOTSTRAP_SHA256: "0".repeat(64) };
   f.save();
   assert(codes(f.options).includes("SECRET_IN_CONFIG"));
@@ -418,9 +431,10 @@ test("deploy never applies D1 migrations; they are a separate, earlier migrate s
   const args = ["--target", "preview", "--intent", "intent.json", "--online"];
   const deploy = plan("deploy", args, f.root).commands.map((c) => c.args.join(" "));
   assert(deploy.every((line) => !/\bmigrations\b/.test(line)));
-  const migrate = plan("migrate", args, f.root).commands.map((c) => c.args.join(" "));
-  assert.equal(migrate.length, 1);
-  assert.match(migrate[0], /\bd1 migrations apply DB --remote\b/);
+  // migrate.ts applies them, to the same named target (applied.test.ts).
+  const migrate = plan("migrate", args, f.root);
+  assert.deepEqual(migrate.commands, []);
+  assert.deepEqual(migrate.where.slice(-3), ["--env", "preview", "--remote"]);
 });
 test("every migration a feature doc says to apply before its Worker is in the deployment order", () => {
   // docs/deployment.md is what the operator reads before `migrate` and
@@ -441,6 +455,23 @@ test("every migration a feature doc says to apply before its Worker is in the de
   }
   assert(required.has("0025_export_dispatch.sql"), "the doc scan found nothing");
   for (const migration of required) assert(order.includes(`\`${migration}\``), `${migration} is missing from docs/deployment.md`);
+});
+test("the SESSION_SECRET rotation steps say where the old value has to come from", () => {
+  // Cloudflare stores Worker secrets write-only, so step 1 (copy the current
+  // value into SESSION_SECRET_PREVIOUS) only works for an owner who already
+  // holds that value. The section has to say so before the steps, and say
+  // what happens otherwise, or the reader skips to step 2 and breaks every
+  // token that is already out.
+  const text = readFileSync(join(project, "docs", "deployment.md"), "utf8");
+  const start = text.indexOf("\n## Rotating SESSION_SECRET\n");
+  assert(start >= 0, "docs/deployment.md has no rotation section");
+  const section = text.slice(start + 1, text.indexOf("\n## ", start + 1));
+  const firstStep = section.indexOf("\n1. ");
+  assert(firstStep >= 0, "the rotation section has no numbered steps");
+  const before = section.slice(0, firstStep).replace(/\s+/g, " ");
+  assert.match(before, /Cloudflare cannot show/, "say that the stored value cannot be read back");
+  assert.match(before, /your own secret store/, "say where the old value must come from");
+  assert.match(before, /do not have it/i, "say what to do without the old value");
 });
 function fakeApi(
   f: ReturnType<typeof fixture>,
@@ -600,7 +631,7 @@ test("runtime smoke uses only public GETs and verifies denial, environment and S
             ? new Response(code, { headers: { "Content-Type": "text/javascript" } })
             : new Response(
                 `<!doctype html><head><meta name="scenographist-build" content="${build.buildId}"></head><div id="root"></div><script type="module" src="${build.entry}"></script>`,
-                { headers: { "Content-Type": "text/html" } },
+                { headers: { "Content-Type": "text/html", ...pageHeaders() } },
               );
   }) as typeof fetch;
   const result = await smoke("http://127.0.0.1:4180", "production", request, { build, hydrate: null });
@@ -609,7 +640,7 @@ test("runtime smoke uses only public GETs and verifies denial, environment and S
     { health: true, unauthorized: true, spa: true },
   );
   assert.equal(result.releasePair?.state,"unknown");
-  assert.deepEqual(result, { releasePair:result.releasePair, health: true, unauthorized: true, spa: true, buildId: true, asset: true, deepLink: true, hydration: "not-run" });
+  assert.deepEqual(result, { releasePair:result.releasePair, pageHeaders:result.pageHeaders, health: true, unauthorized: true, spa: true, buildId: true, asset: true, deepLink: true, hydration: "not-run" });
   assert(methods.every((m) => m === "GET"));
   await assert.rejects(smoke("https://token@host.test", "production", request, { build, hydrate: null }), /Invalid smoke origin/);
 });

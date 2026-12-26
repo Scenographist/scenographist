@@ -100,6 +100,7 @@ import { DeleteConversation, lastUsed, type OpenConversation } from "@/component
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
+import { useCheckoutConfirming } from "@/hooks/use-checkout-confirming";
 import { planAction, planActionMessage, runPlanAction, type BillingUser, type PlanAction } from "@/lib/plan-checkout";
 import { usePlanPrices } from "@/components/billing/plan-prices";
 import { ApiResponseError, apiRequest, queryClient } from "@/lib/queryClient";
@@ -301,6 +302,7 @@ export default function ProjectDetail() {
   });
 
   const { user: billingUser } = useAuth();
+  const confirming = useCheckoutConfirming(billingUser as BillingUser | null | undefined);
   const { products: stripeProducts } = usePlanPrices();
 
   // Checkout for a free user, the billing portal for a paid subscriber.
@@ -1285,6 +1287,7 @@ export default function ProjectDetail() {
                                   (billingUser ?? null) as BillingUser | null,
                                   "production",
                                   stripeProducts,
+                                  confirming,
                                 );
                                 const message = planActionMessage(action, "Production");
                                 if (message) {

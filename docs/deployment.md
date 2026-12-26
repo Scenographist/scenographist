@@ -18,13 +18,26 @@ Start an owner-reviewed intent from [intent.example.json](../deployment/intent.e
 
 Exit codes: **0** means local configuration passed, or selected remote metadata checks passed; **1** means blocked/invalid; **2** means configuration passed but remote readiness was not checked. JSON contains stable codes, fields and messages, never input values, secret values, raw API/parser errors or unrelated resource names. Migration content is represented by a SHA-256 digest. Unknown/malformed configuration is rejected against the installed Wrangler schema before project checks.
 
-`--online` requires `CLOUDFLARE_API_TOKEN` through a protected environment/key store, never an argument or committed file. Use account-scoped read access for Worker settings/secret **names**, D1, R2, Queues, Workers domains/subdomain and optional AI Gateway metadata. No inference or POST/PUT/PATCH/DELETE request exists in the online checker. Failed/unauthorized/incomplete inventories do not establish absence. API reads have per-request and overall time/JSON/page budgets. It verifies resources and deployed binding identities, not SQL migration application, actual GPU access, performance, provider quality or complete disaster recovery.
+`--online` requires `CLOUDFLARE_API_TOKEN` through a protected environment/key store, never an argument or committed file. Use account-scoped read access for Worker settings/secret **names**, D1, R2, Queues, Workers domains/subdomain and optional AI Gateway metadata. No inference or PUT/PATCH/DELETE request exists in the online checker. The one thing it sends besides GET is a fixed SELECT on the database's schema and its list of applied migrations, through `wrangler d1 execute`; it reads no table that holds people's data. Failed/unauthorized/incomplete inventories do not establish absence. API reads have per-request and overall time/JSON/page budgets. It verifies resources and deployed binding identities, not actual GPU access, performance, provider quality or complete disaster recovery.
 
 `--secret-names PATH` accepts a JSON array of known names or Wrangler's `{name,type}` records. It never accepts values. Online checks use actual API secret metadata plus keys in the planned protected upload; a stale names-only file cannot establish live presence. For an owner-authorized initial deployment, the intent must explicitly set `newWorker:true`; `--secrets-file PATH` must name a protected JSON object containing the actual nonempty secret strings. The tool retains only their names for reporting, and passes the **file path**, not values, to Wrangler. It never expands dotenv interpolation. Initial Worker absence is then a visible warning, not proof that a Worker exists. Existing Worker binding mismatches remain blocking; deliberate resource migrations need a separately reviewed transition rather than a force override. Clear `newWorker` after bootstrap and verify again.
 
 Use `--capabilities breakdown,vision,world,sam3d,segmentation,cad,meshy,tripo` to require particular features. Unconfigured optional features remain visible warnings, not advertised capabilities. Configured provider credentials/AI bindings must have register clearance and relevant prices. Tripo object use does not invent a segmentation product price. Historical runtime `shipped` exceptions do not constitute deployment clearance. Zoo is explicitly unavailable as an executable text-to-CAD provider; local strict parametric STEP is a separate implementation. No register/price row is changed by preflight. Public metadata is not live inference acceptance.
 
 OAuth id/secret and Stripe API/webhook pairs are checked. `PUBLIC_ORIGIN` is required remotely and cannot contain credentials, path, query or reserved/local hostnames. AI Gateway is optional; a supplied id needs an AI binding and account metadata verification. Review its logging/cache/data policy separately. Namespace IDs are separated within this config; confirm account-wide quota namespace ownership before adopting the suggested numeric values.
+
+## Security headers
+
+Pages and API answers get their headers in two places, because pages are static files that never reach the Worker (#1266):
+
+| Served | Set in | What it does |
+| --- | --- | --- |
+| The app shell and static pages | `client/public/_headers` | Only the app's own scripts run, no other site can frame it, and it connects only to its own origin |
+| API answers, uploaded and generated files included | `worker/index.ts` | No script, form or frame works in them. The OAuth consent page keeps its own stricter policy |
+
+- **Adding something from another host** (a script, font, map or analytics service) is blocked until `_headers` allows it. The browser tests run with these headers, so they show it first.
+- **`eval` stays off.** The KTX2 texture transcoder needs it, so its worker (`basis.worker.ts`) has a rule of its own.
+- **The release smoke test** reads the headers the host really sends, prints them, and stops with `SMOKE_PAGE_HEADERS` if one is missing. The first release after this change must therefore include the front end.
 
 ## Local development
 
@@ -82,12 +95,13 @@ Use `--secrets-file` only for an explicitly reviewed secret change/initial Worke
 { "contract": "scenographist.build/v1", "buildId": "46a6b9d02d1de601", "entry": "/assets/index-….js", "entrySha256": "<64 hex>" }
 ```
 
-The id is `SCENOGRAPHIST_BUILD_ID` when set at build time (1-64 letters, digits, `.`, `_`, `-`; for example a commit), otherwise 16 hex characters derived from the shell and the entry digest. `/api/health` is unchanged: the Worker and its assets are one deployed version, so the static file identifies the deployment. The file holds no secret.
+The id is `SCENOGRAPHIST_BUILD_ID` when set at build time (1-64 letters, digits, `.`, `_`, `-`; for example a commit), otherwise 16 hex characters derived from the shell and the entry digest. `/api/health` does not name the build: the Worker and its assets are one deployed version, so the static file identifies the deployment. The file holds no secret.
 
 | Check, in order | Failure code |
 | --- | --- |
 | `/api/health` answers 200 with `status: "ok"` | `SMOKE_HEALTH` |
 | health reports the expected environment | `SMOKE_ENVIRONMENT` |
+| health does not report `schema: "behind"`, meaning the database lacks a migration this Worker was built with | `SMOKE_SCHEMA` |
 | anonymous `/api/projects` is 401 | `SMOKE_ANONYMOUS_API` |
 | the root is the application shell (mount element and one module script, HTML comments ignored), not a maintenance or placeholder page | `SMOKE_SHELL` |
 | `/build.json` and the shell both name the expected build id | `SMOKE_BUILD_ID` |
@@ -101,6 +115,18 @@ Each failure prints `ERROR <code>: <fixed message>` and exits 1; URLs, response 
 The static checks read the HTML with patterns, not a browser. A page that keeps a `#root` and the module script but replaces its content from another script passes them; only the browser step can see that, which is why it is the default and runs in CI. Scripts other than the entry are not rejected, because a host may add its own to the HTML.
 
 `scripts/deployment/smoke.test.ts` (in `npm run test:deployment`) runs the smoke against a local stub server: a correct deployment passes, and a maintenance page at the root, a stale bundle, a broken script, the wrong build id and the wrong environment each fail with their own code. The five real-browser cases (hydrates; throws; mounts nothing; renders then throws; hidden `#root`) run when `SCENOGRAPHIST_SMOKE_HYDRATE=1` or `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` names a Chromium, and are skipped otherwise. `scripts/deployment/ci-smoke.ts` runs the same smoke against the compiled local Worker; it is static-only unless `SCENOGRAPHIST_SMOKE_HYDRATE=1`, and says which. The `deployment-preflight` CI job installs Chromium and sets `SCENOGRAPHIST_SMOKE_HYDRATE=1`, so there the browser cases cannot be skipped and the compiled Worker's deep link must hydrate.
+
+### Deep readiness check
+
+`/api/health` says only that the Worker answers. `GET /api/ready` asks what a request depends on: one fixed database query, a storage listing of at most one object, and whether the queue is bound (nothing is sent to it). Each check has a 2 second limit.
+
+- It is closed by default. Until `READINESS_SECRET` is set with `wrangler secret put READINESS_SECRET` (32 characters or more, random), it answers 404.
+- The caller sends the same value in the `X-Readiness-Secret` header. A missing or wrong value is a 401. The value is never accepted in the address.
+- All ok is a 200; any failure is a 503. Both carry `status`, `environment`, `timestamp` and `checks.database`, `checks.storage`, `checks.queue`, each with `status` (`ok` or `failed`) and `durationMs`. No error text, resource name or setting is included.
+- It spends the ordinary request limit, so probe it about once a minute, not faster.
+- Like `/api/health`, it is not counted in request telemetry, including refused calls. A 503 here is the probe's report, not a request error, so watch the probe's own result.
+
+Setting the secret is an owner step and has not been done in any environment. Nothing calls this endpoint yet: the outside probe and status page are separate work. The runtime smoke above does not use it.
 
 ### Sketch and Speak accessibility readback
 
@@ -135,6 +161,8 @@ rollout or establish account readiness.
 
 Local migrations use `--local`; every remote command must name the binding/config/environment/account. Compare the reviewed migration digest and full filenames with the target's actual `d1_migrations` history. Two historical files have numeric prefix `0004`; fresh local application includes both, but renaming either could replay already-applied SQL. The preflight reports that collision as a warning, requires both filenames to remain, and rejects any new duplicate number. Never mark unknown remote history applied or renumber it without reconciliation.
 
+Before writing a migration, take its number from the register: [migration-register.md](migration-register.md). It also says what breaks when a Worker is deployed before its migration, and which migrations cannot be undone.
+
 ### History preservation (#485, #486)
 
 Applied history is immutable. The preflight compares the candidate tree with two independent bases and reports each kind of change as its own error:
@@ -161,12 +189,34 @@ Applied history is immutable. The preflight compares the candidate tree with two
 
 `MIGRATION_ORDER` (a new file numbered below the newest earlier one) goes beyond what #485 asked for; it stays an error pending the issue owner's confirmation.
 
-Limits: the comparison runs from the pull request's own copy of `scripts/deployment/` and `.github/workflows/ci.yml`, so a change that edits the check or its CI step needs the same review as a change to history. Neither base is the target's applied history; that reconciliation stays a manual step before a remote migration, as described above. The deployment test suite also runs a local Wrangler state witness for #486. It starts the shipped v1/v2 SQLite operations with disposable classes, writes two distinct records, stops the runtime and restarts the same local storage after adding a test-only migration. Both exact records survive and the new namespace starts empty. This verifies an append and restart in local emulation. Target-side migration application and the target’s recorded history still need operator reconciliation before release.
+Limits: the comparison runs from the pull request's own copy of `scripts/deployment/` and `.github/workflows/ci.yml`, so a change that edits the check or its CI step needs the same review as a change to history. Neither base is the target's applied history: the online preflight compares that separately, [below](#what-the-target-has-applied-1320). The deployment test suite also runs a local Wrangler state witness for #486. It starts the shipped v1/v2 SQLite operations with disposable classes, writes two distinct records, stops the runtime and restarts the same local storage after adding a test-only migration. Both exact records survive and the new namespace starts empty. This verifies an append and restart in local emulation.
+
+### What the target has applied (#1320)
+
+With `--online`, once every other remote check has passed, the preflight reads the target database and compares it with this checkout. D1 keeps the **name** of each migration it applied, not its bytes, so the schema itself is compared too: it must be exactly what the applied files produce.
+
+| Finding | Meaning |
+| --- | --- |
+| `APPLIED_PENDING` (warning) | Migrations are waiting. `npm run deploy` refuses until they are applied. |
+| `APPLIED_UNKNOWN` | The database has a migration this checkout does not. Use the checkout that made it. |
+| `APPLIED_ORDER` | A later migration is applied and an earlier one is not. |
+| `APPLIED_TWICE` / `APPLIED_UNLISTED` | The list names a migration twice / there are tables and no list. |
+| `APPLIED_SCHEMA` | The names fit and the schema does not: a file was edited after it was applied, or someone changed the schema by hand. |
+| `APPLIED_READ` | The database could not be read. This blocks; it is never skipped. |
+
+`npm run db:migrate:remote` then makes going back possible before it changes anything, and stops at the first step that fails:
+
+1. It exports the database to `--backup-dir`: an existing folder outside the repository that only you can open. **The export holds private data.** Requests to the database wait while it runs.
+2. It restores that export into a local copy, applies the pending migrations to the copy, checks the schema and references, and deletes the copy.
+3. It takes a Time Travel bookmark and writes it beside the export, with the digests and the pending names.
+4. It checks that nobody migrated the database meanwhile, applies the migrations, and reads the database again.
+
+To undo it, read [Database backup and restoration](#database-backup-and-restoration) first: going back to the bookmark also undoes everything people did since.
 
 For a fresh authorized environment, prepare its resources/intent/session key first. Apply the schema through the explicit-target entrypoint, then list pending migrations and inspect required tables before bootstrap. The initializer is still gated by target/resource preflight. Do not seed development users into preview/production.
 
 ```sh
-npm run db:migrate:remote -- --target preview --intent deployment/preview.local.json --secrets-file deployment/preview.secrets.json --online
+npm run db:migrate:remote -- --target preview --intent deployment/preview.local.json --secrets-file deployment/preview.secrets.json --online --backup-dir /PRIVATE/BACKUP/FOLDER
 npx wrangler d1 migrations list DB --remote --env preview --config wrangler.toml
 npx wrangler d1 execute DB --remote --env preview --config wrangler.toml --command "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
 ```
@@ -179,7 +229,7 @@ Remote initialization/migration is a write operation and was not run here. Exist
 
 ## Database backup and restoration
 
-Use a protected backup directory, access-limited token and the exact account/environment. D1 SQL exports contain private user/project/session data. Keep them encrypted and outside Git/CI artifacts. Record a Time Travel bookmark immediately before an authorized migration, and export in D1-compatible format:
+Use a protected backup directory, access-limited token and the exact account/environment. D1 SQL exports contain private user/project/session data. Keep them encrypted and outside Git/CI artifacts. `npm run db:migrate:remote` takes a bookmark and an export by itself ([above](#what-the-target-has-applied-1320)). By hand:
 
 ```sh
 npx wrangler d1 time-travel info DB --env production --config wrangler.toml --json
@@ -225,6 +275,8 @@ The owner must obtain both gated checkpoint permissions, use an authorized Linux
 
 ## Rollback
 
+The step-by-step check and the table of what can be undone: [deployed-release-acceptance.md](deployed-release-acceptance.md).
+
 Record the previous known-good version before any change. Confirm code compatibility with current D1/DO schema, queued jobs and static assets. Rollback restores Worker code/routing, not connected data. Do not combine code rollback with an unreviewed database rewind. Use the exact selected target and reviewed version:
 
 ```sh
@@ -233,6 +285,32 @@ npx wrangler rollback OWNER_REVIEWED_VERSION --env production --config wrangler.
 ```
 
 These are owner operations. Verify the target, preserve the incident/change record and repeat smoke/queue/data acceptance. If an old version cannot understand current schema or assets, use a reviewed forward fix. GPU worker rollback is separate: pin the previous reviewed image digest/model manifest/contract and reconcile any in-flight RunPod task before re-enabling it. Neither the preflight nor CI performs rollback.
+
+## Rotating SESSION_SECRET
+
+`SESSION_SECRET` signs two kinds of short-lived token: the 12-hour grant a reviewer gets after unlocking a password-protected review link, and the 2-hour file addresses given to a GPU host for one job. Sign-ins are not affected; they are database sessions. Review links themselves are stored as hashes and do not depend on this secret.
+
+The Worker signs new tokens with `SESSION_SECRET` only. When `SESSION_SECRET_PREVIOUS` is also set, it still accepts tokens signed with that older value.
+
+Before you start, you need the old value in hand. Cloudflare cannot show a stored secret: neither `wrangler` nor the dashboard reads one back. Step 1 therefore takes the old value from your own secret store. If you do not have it there, a rotation that breaks nothing is not possible; do not start at step 2 expecting a window. Use the leak path at the end of this section instead, and expect its cost: reviewers of password-protected links enter the password again, and GPU jobs in flight are retried.
+
+To rotate without breaking tokens that are already out:
+
+1. Set `SESSION_SECRET_PREVIOUS` to the value currently in `SESSION_SECRET`, copied from your own secret store.
+2. Set `SESSION_SECRET` to a new random value (at least 32 random bytes, for example `openssl rand -hex 32`). From now on everything new is signed with it.
+3. Wait at least 12 hours, the longest life of any token signed with the old value.
+4. Delete `SESSION_SECRET_PREVIOUS`. Tokens signed with the old value are refused from this point.
+
+```sh
+npx wrangler secret put SESSION_SECRET_PREVIOUS --env production --config wrangler.toml
+npx wrangler secret put SESSION_SECRET --env production --config wrangler.toml
+# at least 12 hours later
+npx wrangler secret delete SESSION_SECRET_PREVIOUS --env production --config wrangler.toml
+```
+
+These are owner operations. Enter values at the prompt, never as shell arguments, and keep them out of `wrangler.toml`, tickets and chat. Do steps 1 and 2 in that order: between them both names hold the same value, which is harmless. Rehearse on preview first.
+
+If the old value has leaked, or you do not hold a copy of it, skip the window: set the new `SESSION_SECRET` and make sure `SESSION_SECRET_PREVIOUS` is not set. Reviewers of password-protected links enter the password again, and a GPU job in flight fails its file transfer and must be retried.
 
 ## Owner readiness checklist
 

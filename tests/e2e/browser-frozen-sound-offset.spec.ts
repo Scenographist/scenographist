@@ -2,6 +2,8 @@ import { expect, test } from "@playwright/test";
 import { build } from "esbuild";
 import type { browserFrozenOffset } from "../fixtures/sound/browser-frozen-offset";
 
+// The page only holds the test's own code, which is written into it: the app's content policy forbids that (#1266).
+test.use({ bypassCSP: true });
 test("reopening a frozen stereo cue retains its gain, channel order and 480-sample reference delay after seek", async ({ page, browser }, info) => {
   const bundle = await build({
     entryPoints: ["tests/fixtures/sound/browser-frozen-offset.ts"], bundle: true, write: false,

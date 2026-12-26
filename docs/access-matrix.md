@@ -9,7 +9,7 @@ that file; this page explains it and says what it does not prove.
 | Class | Who is answered |
 | --- | --- |
 | `public` | Anyone: sign-in, health, public prices, OAuth discovery |
-| `own-credential` | No session; the handler checks a signature, OAuth code or fleet node key itself |
+| `own-credential` | No session; the handler checks a signature, OAuth code, fleet node key or the readiness check's shared secret itself |
 | `link-token` | The holder of a live review link |
 | `bearer` | The holder of an API token, on `/api/mcp` only |
 | `signed-url` | The holder of a signed file URL, on `/api/host-files/` only |
@@ -44,6 +44,20 @@ that file; this page explains it and says what it does not prove.
 "No owner data" means the answer holds none of the owner's marker text, account
 id, email, API token, review token or storage prefix.
 
+## Beyond routes (#1372)
+
+| Where | Check | Test |
+| --- | --- | --- |
+| Queue messages | A message that names another user's job, scene, object or file is dropped before any provider call or write. A replayed one changes nothing | `queue-tenancy.test.ts` |
+| Storage keys | Every key starts in `worker/lib/storage-keys.ts`. A key written by hand fails CI | `scripts/ci/tenant-writes.test.mjs` |
+| Database changes | An update or delete on a table with a `user_id` names the user, or is listed with its reason in `policy/unowned-writes.json` | `scripts/ci/tenant-writes.test.mjs` |
+| Planted marker | Two users do the same work: every model, provider, package kind, publication, review link and list. Neither one's marker, id or email is in the other's answers, stored files and rows, queue messages or model input | `tenant-marker.test.ts` |
+
+The two scans read source text. They do not follow a key or a statement that is built in
+another file under a new prefix or name. The marker test does not read text inside a
+compressed PDF, and does not yet run against the shared context builder (#1377), which
+does not exist.
+
 ## Not covered
 
 - **Editor, reviewer-member and removed-member roles.** The product has no shared
@@ -61,7 +75,8 @@ id, email, API token, review token or storage prefix.
 ## Run it
 
 ```bash
-npx vitest run worker/test/access-matrix.test.ts
+npx vitest run worker/test/access-matrix.test.ts worker/test/queue-tenancy.test.ts worker/test/tenant-marker.test.ts
+node --test scripts/ci/tenant-writes.test.mjs
 ```
 
 It makes no network request: `fetch` is replaced with one that fails, and queue
@@ -70,5 +85,5 @@ sends more requests a minute than they allow; they have their own tests.
 
 ## Rollback
 
-Test and documentation only. Reverting the commit removes both and changes no
-behaviour.
+The access matrix is test and documentation only. Reverting #1372 also removes the check
+that a queue message fits its stored job; stored files keep the same names either way.

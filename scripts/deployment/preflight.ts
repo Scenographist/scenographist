@@ -86,6 +86,8 @@ export interface Report {
   remote: "not-checked" | "verified" | "incomplete";
   findings: Finding[];
   migrationDigest?: string;
+  /** What the target database has applied; only after every other remote check passed. */
+  applied?: { applied: number; pending: string[]; schemaSha256: string };
 }
 export interface Inspection {
   report: Report;
@@ -96,6 +98,7 @@ export interface Inspection {
 }
 export const SECRET_NAMES = [
   "SESSION_SECRET",
+  "SESSION_SECRET_PREVIOUS",
   "GOOGLE_CLIENT_SECRET",
   "X_CLIENT_SECRET",
   "STRIPE_SECRET_KEY",
@@ -106,6 +109,8 @@ export const SECRET_NAMES = [
   "SAM3D_API_KEY",
   // Optional (#126): hash of the first operator's address; see docs/super-admin.md.
   "SUPER_ADMIN_BOOTSTRAP_SHA256",
+  // Optional (PRD8): shared secret for the deep readiness check, GET /api/ready.
+  "READINESS_SECRET",
   "GOOGLE_CLIENT_ID",
   "X_CLIENT_ID",
 ] as const;

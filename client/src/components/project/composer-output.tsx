@@ -42,7 +42,7 @@ export function outputGate(output: ComposerOutput, inventory: Inventory | undefi
   if (!inventory) return { ok: false, reason: "Checking availability…" };
   const list = inventory.contract === "scenographist.capabilities/v1" && Array.isArray(inventory.capabilities) ? inventory.capabilities : [];
   const image = list.find((c) => c?.id === "generation.image");
-  if (!image) return { ok: false, reason: "Image generation from a message has no approved price." };
+  if (!image) return { ok: false, reason: "Image generation from a message is not offered yet." };
   if (image.state !== "available") return { ok: false, reason: image.message || "Image generation is not available." };
   if (typeof image.credits !== "number" || !Number.isInteger(image.credits) || image.credits < 0)
     return { ok: false, reason: "Image generation from a message has no approved price." };
