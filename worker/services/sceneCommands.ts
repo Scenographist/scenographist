@@ -6,6 +6,7 @@
  * to the scene's Durable Object as one batch with source "rail". Undo reads
  * the #3 log; no operation or inverse is stored here.
  */
+import { requireEntitlement } from "./entitlements";
 import { z } from "zod";
 import type { Env } from "../env";
 import { ApiError, badRequest, notFound, serviceUnavailable } from "../lib/errors";
@@ -398,6 +399,7 @@ export async function proposeCommand(
 ) {
   const scene = await readScene(env, userId, sceneId);
   const mentions = (input.mentions ?? []).filter((id) => scene.objects.some((o) => o.id === id));
+  await requireEntitlement(env, userId, "generation.kinds", "commands");
   let raw: unknown;
   try {
     raw = await model(env, {

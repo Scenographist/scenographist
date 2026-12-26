@@ -9,6 +9,7 @@
  * An event that should add credits but does not add up (another amount, another
  * customer, no such pack) adds none and is logged for an operator.
  */
+import { paidPlan, planMatrix } from "../../shared/plans";
 import type { StripeEvent } from "./stripe";
 import { creditPolicy, expiryOf, wholeCredits, type CreditPack } from "./credit-policy";
 import { creditEntry, type Fragment } from "./credit-ledger";
@@ -65,7 +66,7 @@ function invoiceLine(invoice: Json) {
     const line = object(raw);
     const proration = line.proration === true || object(object(line.parent).subscription_item_details).proration === true;
     const key = text(object(line.price).lookup_key);
-    if (!proration && (key === "studio" || key === "production")) return { tier: key, periodEnd: integer(object(line.period).end) } as const;
+    if (!proration && paidPlan(key)) return { tier: key, periodEnd: integer(object(line.period).end) } as const;
   }
   return null;
 }
@@ -86,8 +87,8 @@ async function monthly(db: D1Database, event: StripeEvent): Promise<CreditPlan> 
   if (!id || amount === null || amount < 0 || !currency || invoice.status !== "paid") return alert("a paid invoice could not be read", event);
   const line = invoiceLine(invoice);
   if (!line) return alert("a paid subscription invoice names no known plan", event);
-  const credits = policy[line.tier];
-  if (credits === null) return NOTHING;
+  const credits = planMatrix[line.tier]["credits.monthly"];
+  if (credits === null || credits === 0) return NOTHING;
   const at = integer(event.created) ?? Math.floor(Date.now() / 1000);
   const expiresAt = expiryOf(policy.lifetime, at, line.periodEnd);
   if (!wholeCredits(credits) || expiresAt === undefined) return alert("the approved monthly credits are not usable", event);

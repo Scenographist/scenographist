@@ -127,6 +127,7 @@ const ACCESS: Record<string, Access> = {
   "POST /api/tokens": "session",
   "GET /api/live-links": "session",
   "GET /api/live-links/proposals": "session",
+  "GET /api/account/entitlements": "session",
   "GET /api/billing/credits": "session",
   "GET /api/billing/credits/history": "session",
   "GET /api/billing/credits/top-ups": "session",

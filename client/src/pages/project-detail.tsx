@@ -105,6 +105,7 @@ import { planAction, planActionMessage, runPlanAction, type BillingUser, type Pl
 import { usePlanPrices } from "@/components/billing/plan-prices";
 import { ApiResponseError, apiRequest, queryClient } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
+import { planLines } from "@shared/plans";
 import { categoryInfo, chatTypeInfo, styleOptions, materialOptions, lightingOptions, cameraOptions, colorPaletteOptions, densityOptions } from "@shared/schema";
 import { Download, Eye, Link as LinkIcon, Copy, Upload } from "lucide-react";
 import type { Project, ProjectChat, ChatMessage as ChatMessageType, ProjectVersion, ProjectCategory, FileAttachment, ChatType, AIOutput, InsertChatMessage } from "@shared/schema";
@@ -1274,7 +1275,7 @@ export default function ProjectDetail() {
                               <Users className="h-4 w-4" />
                               <div>
                                 <p className="text-sm font-medium">Production</p>
-                                <p className="text-xs text-muted-foreground">Unlock all capabilities</p>
+                                <p className="text-xs text-muted-foreground">{planLines("production").map((line) => line.text).join(", ")}</p>
                               </div>
                             </div>
                             <Button 

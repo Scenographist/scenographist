@@ -1,4 +1,5 @@
 import type { Env } from '../env';
+import { noRoom, requireEntitlement, room } from './entitlements';
 import { NO_BRIEF_TEXT, sampleContent, type CreationOutcome, type SceneBrief, type SceneCreation } from '../../shared/scene-creation';
 import type { Scene } from '../../shared/scene';
 import { defaultTakeCamera } from '../../shared/takes';
@@ -41,6 +42,10 @@ export async function createFreeScene(env: Env, userId: string, input: SceneCrea
     if (withoutBrief(receipt.request).rest !== asked.rest) throw changed();
   }
   if (!receipt.completed) {
+    const making = input.project.kind === 'new';
+    if (making) await requireEntitlement(env, userId, 'project.modes', 'concept');
+    const account = making ? await requireEntitlement(env, userId, 'project.count', 1) : null;
+    const free = account ? room(account, 'project.count') : { sql: '1', args: [] };
     const scene: Scene = { id: receipt.scene_id, projectId: receipt.project_id, title: input.title,
       discipline: input.discipline, bounds: input.bounds, objects: content.objects, revision: 0,
       settings: { ...content.settings, takes: { currentTakeId: receipt.take_id, approvedTakeId: null, camera: defaultTakeCamera(input.bounds) } } };
@@ -49,17 +54,20 @@ export async function createFreeScene(env: Env, userId: string, input: SceneCrea
     const pending = 'SELECT 1 FROM scene_creations WHERE user_id=? AND request_id=? AND completed=0';
     const statements: D1PreparedStatement[] = [];
     if (input.project.kind === 'new') statements.push(env.DB.prepare(`INSERT INTO projects(id,user_id,title,category,chat_type,status,design_intent,spatial_constraints,created_at,updated_at)
-      SELECT ?,?,?,?,'concept','draft',?,?,?,? WHERE EXISTS (${pending})`)
+      SELECT ?,?,?,?,'concept','draft',?,?,?,? WHERE EXISTS (${pending}) AND ${free.sql}`)
       .bind(receipt.project_id, userId, input.project.title, input.project.category,
-        JSON.stringify({styles:[],mood:'',colorPalette:'',budgetLevel:'medium'}), '{}', receipt.created_at, receipt.created_at, userId, input.requestId));
+        JSON.stringify({styles:[],mood:'',colorPalette:'',budgetLevel:'medium'}), '{}', receipt.created_at, receipt.created_at, userId, input.requestId, ...free.args));
     statements.push(env.DB.prepare(`INSERT INTO scenes(id,user_id,project_id,title,discipline,bounds,graph,revision,created_at,updated_at)
       SELECT ?,?,p.id,?,?,?,?,0,?,? FROM projects p WHERE p.id=? AND ${liveProject('p.id')} AND EXISTS (${pending})`)
       .bind(scene.id,userId,scene.title,scene.discipline,JSON.stringify(scene.bounds),JSON.stringify(scene),receipt.created_at,receipt.created_at,scene.projectId,userId,input.requestId));
     statements.push(env.DB.prepare(`INSERT INTO takes(id,scene_id,user_id,number,name,summary,snapshot,scene_revision,created_at)
       SELECT ?,?,?,1,'Take 1','first take',?,0,? WHERE EXISTS (${pending})`)
       .bind(receipt.take_id,scene.id,userId,JSON.stringify(scene),receipt.created_at,userId,input.requestId));
-    statements.push(env.DB.prepare('UPDATE scene_creations SET completed=1, request=? WHERE user_id=? AND request_id=? AND completed=0').bind(encoded,userId,input.requestId));
+    statements.push(env.DB.prepare('UPDATE scene_creations SET completed=1, request=? WHERE user_id=? AND request_id=? AND completed=0 AND EXISTS (SELECT 1 FROM scenes WHERE id=?)').bind(encoded,userId,input.requestId,scene.id));
     await env.DB.batch(statements);
+    // Another request may have taken the last project meanwhile. Nothing was written, so a retry can still finish.
+    const refusal = account && !(await env.DB.prepare('SELECT 1 FROM scenes WHERE id=?').bind(scene.id).first()) && await noRoom(env, account, 'project.count');
+    if (refusal) throw refusal;
   }
   const row = await env.DB.prepare(`SELECT * FROM scenes WHERE id=? AND user_id=? AND ${liveScene('scenes.id')}`).bind(receipt.scene_id,userId).first<SceneRow>();
   if (!row) throw new ApiError(409, 'This creation completed, but its scene was deleted; start a new scene');

@@ -46,6 +46,7 @@ import type { CameraParams } from "../../shared/lens/film/schema";
 import { generateToken, hashToken } from "../auth/session";
 import { hashPassword, verifyPassword } from "../lib/password";
 import { ApiError, badRequest, forbidden, notFound } from "../lib/errors";
+import { noRoom, requireEntitlement, room } from "../services/entitlements";
 import { rateLimit } from "../middleware/rateLimit";
 import { id as newId } from "../lib/ids";
 import { linkState, type ReviewLinkRow } from "../review/auth";
@@ -432,15 +433,17 @@ review.post("/api/scenes/:id/review-links", async (c) => {
     take = await latestTake(c.env, userId, row.id);
   }
   const chosen = take!;
+  const account = await requireEntitlement(c.env, userId, "review-link.count", 1);
+  const free = room(account, "review-link.count");
   const token = generateToken();
   const linkId = newId("rvw");
   const expiresAt = body.expiresInHours
     ? new Date(Date.now() + body.expiresInHours * 3600_000).toISOString()
     : null;
-  await c.env.DB.prepare(
+  const added = await c.env.DB.prepare(
     `INSERT INTO review_links (id, user_id, scene_id, take_id, take_name, scene_revision,
        token_hash, access, expires_at, password_hash, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${free.sql}`,
   )
     .bind(
       linkId,
@@ -454,8 +457,10 @@ review.post("/api/scenes/:id/review-links", async (c) => {
       expiresAt,
       body.password ? await hashPassword(body.password) : null,
       new Date().toISOString(),
+      ...free.args,
     )
     .run();
+  if (!added.meta.changes) throw await noRoom(c.env, account, "review-link.count") ?? new ApiError(500, "The review link was not made");
   const link = await c.env.DB.prepare("SELECT * FROM review_links WHERE id = ?")
     .bind(linkId)
     .first<ReviewLinkRow>();

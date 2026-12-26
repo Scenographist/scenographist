@@ -1,3 +1,4 @@
+import { planInfo, type PaidPlan } from "@shared/plans";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -166,7 +167,7 @@ function PolygonBackground() {
 }
 
 /** The page to open after signing in; a deep link shows this form at its own address. */
-function currentReturn(plan: "studio" | "production" | null): SignInReturn | null {
+function currentReturn(plan: PaidPlan | null): SignInReturn | null {
   const { pathname, search } = window.location;
   if (pathname !== "/login") return isAppPage(pathname) ? { next: "page", path: pathname } : null;
   const to = signInReturn(search);
@@ -211,7 +212,7 @@ export default function LoginPage({ resetToken = null, onResetEnd }: { resetToke
   });
   const planNote = planIntent && (
     <p className="text-xs text-muted-foreground mt-2" role="status" data-testid="text-plan-intent">
-      Sign in or create an account to continue to {planIntent === "studio" ? "Studio" : "Production"} checkout.{" "}
+      Sign in or create an account to continue to {planInfo[planIntent].name} checkout.{" "}
       <button
         type="button"
         className="underline underline-offset-2 hover:text-foreground"

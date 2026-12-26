@@ -13,6 +13,7 @@
  * leaves the credits reserved. An admin settles those from the provider's own
  * records (admin/credits.ts). Nothing here releases credits because of their age.
  */
+import { accountCeiling, requireJobs } from "./entitlements";
 import type { Env } from "../env";
 import type { Quality } from "../../shared/dress";
 import { ApiError, capabilityRefused } from "../lib/errors";
@@ -72,7 +73,7 @@ async function reserveJobCredits(env: Env, userId: string, jobId: string, job: P
     version: `${credits}:${job.quality}:${digest}`,
     capMicrocredits: credits * MICRO,
   }, {
-    accountMicrocredits: ceiling.accountCredits * MICRO,
+    accountMicrocredits: await accountCeiling(env, userId, ceiling.accountCredits) * MICRO,
     totalMicrocredits: ceiling.totalCredits * MICRO,
     since: Math.floor(Date.now() / 1000) - ceiling.days * 86_400,
   });
@@ -118,7 +119,10 @@ export async function confirmedRun<T>(
   replay: (jobIds: string[]) => Promise<T>,
 ): Promise<T> {
   const paid = jobs.filter(charged);
-  if (!paid.length) return work(null);
+  if (!paid.length) {
+    await requireJobs(env, userId, jobs);
+    return work(null);
+  }
   paid.forEach(requireStudioPrice);
   const credits = paid.reduce((sum, job) => sum + priceOf(job), 0);
   if (!confirm) throw new ApiError(409, "Confirm the price first. Nothing was sent or charged.", { reason: "confirmation_required", credits });
@@ -144,6 +148,7 @@ export async function confirmedRun<T>(
   if (confirm.credits !== credits)
     throw new ApiError(409, "The price changed. Check it and confirm again. Nothing was sent or charged.", { reason: "price_changed", credits });
 
+  await requireJobs(env, userId, jobs);
   await requireBalance(env, userId, paid);
   const release = async (ids: string[]) => {
     for (const id of ids) {

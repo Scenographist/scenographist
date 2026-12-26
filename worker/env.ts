@@ -7,6 +7,7 @@
  * is set via `wrangler secret put` and arrives here as a plain string; it is
  * never checked into wrangler.toml.
  */
+import type { PlanId } from "../shared/plans";
 
 /** Cloudflare's rate limiter binding shape (not yet in @cloudflare/workers-types). */
 export interface RateLimiter {
@@ -173,7 +174,7 @@ export interface SessionUser {
   firstName: string | null;
   lastName: string | null;
   profileImageUrl: string | null;
-  subscriptionTier: "concept" | "studio" | "production";
+  subscriptionTier: PlanId;
   /** Stripe subscription status as last recorded by the webhook (null before any subscription). */
   subscriptionStatus: string | null;
   stripeCustomerId: string | null;

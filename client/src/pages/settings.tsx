@@ -40,6 +40,7 @@ import { useToast } from "@/hooks/use-toast";
 import { creditAmount } from "@/lib/credits";
 import { useAuth } from "@/hooks/use-auth";
 import { useCheckoutConfirming } from "@/hooks/use-checkout-confirming";
+import { PLAN_IDS, planInfo, planLines } from "@shared/plans";
 import { PlanPricesNotice, usePlanPrices } from "@/components/billing/plan-prices";
 import { useShortcut } from "@/lib/shortcuts";
 import {
@@ -93,46 +94,9 @@ function WorkspaceCredits() {
   </section>;
 }
 
-const plans: Array<{ id: PlanTier; name: string; description: string; icon: typeof Sparkles; features: string[]; popular?: boolean }> = [
-  {
-    id: "concept",
-    name: "Concept",
-    description: "For exploring and experimenting",
-    icon: Sparkles,
-    features: [
-      "Manual scene editing",
-      "Generation subject to workspace availability",
-      "Limited CAD exports",
-      "Community support",
-    ],
-  },
-  {
-    id: "studio",
-    name: "Studio",
-    description: "For professional designers",
-    icon: Box,
-    features: [
-      "High-fidelity images",
-      "SD video where available",
-      "Full CAD export suite",
-      "Priority support",
-      "Advanced rendering",
-    ],
-    popular: true,
-  },
-  {
-    id: "production",
-    name: "Production",
-    description: "For teams and studios",
-    icon: Users,
-    features: [
-      "Everything in Studio",
-      "Team collaboration",
-      "Custom integrations",
-      "Dedicated support",
-    ],
-  },
-];
+const planIcons: Record<PlanTier, typeof Sparkles> = { concept: Sparkles, studio: Box, production: Users };
+/** Names and lines come from the values the server enforces. A plan with nothing decided shows no promise. */
+const plans = PLAN_IDS.map((id) => ({ id, ...planInfo[id], icon: planIcons[id], features: planLines(id) }));
 
 
 /** 44 px on phones, the compact size from 640 px. */
@@ -289,7 +253,7 @@ export default function SettingsPage() {
                       }`}
                       data-testid={`plan-card-${plan.id}`}
                     >
-                      {plan.popular && (
+                      {plan.highlighted && (
                         <Badge className="absolute -top-2 right-4" data-testid="badge-popular">
                           Popular
                         </Badge>
@@ -331,10 +295,10 @@ export default function SettingsPage() {
                         </Button>
                       </div>
                       <div className="mt-4 grid sm:grid-cols-2 gap-2">
-                        {plan.features.map((feature, idx) => (
-                          <div key={idx} className="flex items-center gap-2 text-sm text-muted-foreground">
+                        {plan.features.map((feature) => (
+                          <div key={feature.key} className="flex items-center gap-2 text-sm text-muted-foreground">
                             <Check className="h-3 w-3 text-primary" />
-                            {feature}
+                            {feature.text}
                           </div>
                         ))}
                       </div>

@@ -6,6 +6,7 @@
  * shared/schema.ts, so every read goes through a mapper here rather than
  * leaking column names into API responses.
  */
+import { planOf } from "../../shared/plans";
 import type {
   Project,
   ProjectChat,
@@ -64,7 +65,7 @@ export function toSessionUser(row: UserRow): SessionUser {
     firstName: row.first_name,
     lastName: row.last_name,
     profileImageUrl: row.profile_image_url,
-    subscriptionTier: (row.subscription_tier as SessionUser["subscriptionTier"]) ?? "concept",
+    subscriptionTier: planOf(row.subscription_tier),
     stripeCustomerId: row.stripe_customer_id,
     subscriptionStatus: row.subscription_status ?? null,
     createdAt: row.created_at,

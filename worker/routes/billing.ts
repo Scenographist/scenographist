@@ -1,6 +1,7 @@
 import { heldReservations } from "../services/workspace-credits";
 import { creditAccount, creditHistory } from "../services/credit-ledger";
-import { isMonthlyPlanPrice, paidPlan } from "../../shared/billing-sale";
+import { isMonthlyPlanPrice } from "../../shared/billing-sale";
+import { paidPlan, planRank, type PlanId } from "../../shared/plans";
 import { pendingCheckout, startBillingCheckout } from "../services/billing-checkout";
 import type { BillingStatus } from "../../shared/billing-status";
 import { Hono } from "hono";
@@ -325,7 +326,7 @@ export const STRIPE_EVENT_RETENTION_DAYS = 30;
 
 const WEBHOOK_PLAN_ATTEMPTS = 4;
 
-type Tier = "concept" | "studio" | "production";
+type Tier = PlanId;
 
 interface Fragment {
   sql: string;
@@ -529,7 +530,6 @@ async function planAccount(
 type AuthoritativeReader = (customer: string) => Promise<{ tier: Tier; status: string }>;
 
 const CUSTOMER_ID = /^cus_[A-Za-z0-9_]+$/;
-const TIER_RANK: Record<Tier, number> = { concept: 0, studio: 1, production: 2 };
 
 /**
  * Read a customer's plan from all of their subscriptions, not only the one an
@@ -564,7 +564,7 @@ function authoritativeReader(stripeKey: string | undefined): AuthoritativeReader
         ranked.sort(
           (a, b) =>
             Number(b.paying) - Number(a.paying) ||
-            TIER_RANK[b.tier] - TIER_RANK[a.tier] ||
+            planRank(b.tier) - planRank(a.tier) ||
             b.created - a.created ||
             (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
         );

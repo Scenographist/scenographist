@@ -7,6 +7,7 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../index";
 import { creditAccount, creditHistory, reconcileCredits } from "../services/credit-ledger";
+import { planMatrix } from "../../shared/plans";
 import { creditPolicy } from "../services/credit-policy";
 import { listPrices } from "../services/stripe";
 import { reserveWorkspaceCredits, settleWorkspaceCredits } from "../services/workspace-credits";
@@ -41,18 +42,23 @@ const spend = async (credits: number) => {
 };
 const logged = () => errors.mock.calls.map((call: unknown[]) => String(call[0]));
 
+const monthly = (studio: number | null, production: number | null) => {
+  planMatrix.studio["credits.monthly"] = studio; planMatrix.production["credits.monthly"] = production;
+};
+
 beforeEach(async () => {
   await resetDatabase();
   user = await registerUser("stripe-credits@example.test");
   errors = vi.spyOn(console, "error").mockImplementation(() => {});
-  creditPolicy.monthly = { studio: 100, production: 400, lifetime: "period" };
+  creditPolicy.monthly = { lifetime: "period" };
+  monthly(100, 400);
   creditPolicy.topUps = {
     packs: [{ id: "ten", credits: 10, amount: 1000, currency: "eur", priceId: "price_ten" }, { id: "old", credits: 5, amount: 400, currency: "eur", priceId: "price_old", retired: true }],
     lifetime: "never", perDay: 2, maxBalanceCredits: 25,
   };
 });
 afterEach(async () => {
-  creditPolicy.monthly = null; creditPolicy.topUps = null;
+  creditPolicy.monthly = null; creditPolicy.topUps = null; monthly(null, null);
   vi.restoreAllMocks(); vi.unstubAllGlobals();
   expect((await reconcileCredits(env.DB)).differences).toEqual([]);
 });
@@ -71,7 +77,8 @@ describe("a plan's monthly credits", () => {
   it("are not granted until the owner approves an amount", async () => {
     creditPolicy.monthly = null;
     expect(await send(invoice("in_1"))).toBe(200);
-    creditPolicy.monthly = { studio: null, production: 400, lifetime: "period" };
+    creditPolicy.monthly = { lifetime: "period" };
+    monthly(null, 400);
     expect(await send(invoice("in_2"))).toBe(200);
     expect(await account()).toBeNull();
   });

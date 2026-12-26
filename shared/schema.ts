@@ -1,28 +1,15 @@
 import { z } from "zod";
+import { PROJECT_MODES, planInfo, type ProjectMode } from "./plans";
 
 export * from "./models/auth";
 
-export type ChatType = "concept" | "studio" | "production";
+/** How a project is set up, not what the account subscribes to (plans.ts). */
+export type ChatType = ProjectMode;
 export type ProjectCategory = "set-design" | "stage-design" | "film-scenography" | "interior-design" | "architecture-concept";
 export type ProjectStatus = "draft" | "active" | "completed";
 
-export const chatTypeInfo: Record<ChatType, { name: string; description: string; features: string[] }> = {
-  concept: {
-    name: "Concept",
-    description: "Manual scene editing and limited CAD",
-    features: ["Manual scene editing", "Generation subject to workspace availability", "Limited CAD import"],
-  },
-  studio: {
-    name: "Studio",
-    description: "High-fidelity images, SD video and full CAD",
-    features: ["High-fidelity images", "SD video where available", "Full CAD import/export"],
-  },
-  production: {
-    name: "Production",
-    description: "Team collaboration, rendering and custom features",
-    features: ["Rendering where available", "Team collaboration", "Custom features", "Priority support"],
-  },
-};
+/** Only the name: what a plan includes is in plans.ts. */
+export const chatTypeInfo = Object.fromEntries(PROJECT_MODES.map((mode) => [mode, { name: planInfo[mode].name }])) as Record<ChatType, { name: string }>;
 
 export const categoryInfo: Record<ProjectCategory, { name: string; icon: string }> = {
   "set-design": { name: "Set Design", icon: "Clapperboard" },
@@ -211,7 +198,7 @@ export interface ProjectVersion {
 export const insertProjectSchema = z.object({
   title: z.string().min(1, "Title is required"),
   category: z.enum(["set-design", "stage-design", "film-scenography", "interior-design", "architecture-concept"]),
-  chatType: z.enum(["concept", "studio", "production"]),
+  chatType: z.enum(PROJECT_MODES),
   designIntent: z.object({
     styles: z.array(z.string()).default([]),
     mood: z.string().default(""),

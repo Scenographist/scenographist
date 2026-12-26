@@ -5,6 +5,7 @@
  * final message (resumed by services/export/dispatch.ts after a fault). Packages and files are
  * readable only by their owner (404 otherwise).
  */
+import { requireEntitlement } from "../services/entitlements";
 import { hasTiming } from "../../shared/export/timing-files";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -142,6 +143,7 @@ exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c)
   };
   const earlier = await replay();
   if (earlier) return earlier;
+  await requireEntitlement(c.env, userId, "export.kinds", body.kind);
   const full = async () =>
     ((await c.env.DB.prepare(OPEN_EXPORTS).bind(userId, sceneId).first<number>("COUNT(*)")) ?? 0) >= MAX_OPEN_EXPORTS_PER_PROJECT;
   if (result.files.length && (await full())) throw tooManyExports();

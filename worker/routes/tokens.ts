@@ -3,6 +3,7 @@
  * only: they are not under /api/mcp, so a bearer token gets 401 here, cannot
  * mint another token and cannot approve its own paid proposal.
  */
+import { noRoom, requireEntitlement, room } from "../services/entitlements";
 import { recordRevoked } from "../services/withdrawals";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -99,6 +100,9 @@ tokens.post("/api/tokens", async (c) => {
   }
   // Spending is a write; a read token cannot confirm paid calls.
   if (body.access === "read" && body.allowSpending) throw badRequest("A read-only token cannot spend credits");
+  await requireEntitlement(c.env, userId, "connector.kinds", body.clientKind);
+  const account = await requireEntitlement(c.env, userId, "token.count", 1);
+  const free = room(account, "token.count");
   const secret = `sgt_${randomToken()}`;
   const createdAt = now();
   const row: TokenRow = {
@@ -116,7 +120,7 @@ tokens.post("/api/tokens", async (c) => {
   };
   // Ending all of a person's access must not leave a token made at that moment.
   const inserted = await c.env.DB.prepare(
-    "INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, scene_id, project_id, access, allow_spending, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)",
+    `INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, scene_id, project_id, access, allow_spending, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?) AND ${free.sql}`,
   )
     .bind(
       row.id,
@@ -132,9 +136,10 @@ tokens.post("/api/tokens", async (c) => {
       row.expires_at,
       await currentSessionId(c),
       userId,
+      ...free.args,
     )
     .run();
-  if (!inserted.meta.changes) throw unauthorized();
+  if (!inserted.meta.changes) throw await noRoom(c.env, account, "token.count") ?? unauthorized();
   // The secret is returned once; only its hash is stored.
   c.header("Cache-Control", "private, no-store");
   return c.json({ ...toToken(row), token: secret }, 201);

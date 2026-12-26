@@ -9,12 +9,13 @@
  * both in Stripe (see the deployment handoff).
  */
 import { isMonthlyPlanPrice } from "@shared/billing-sale";
+import { paidPlan, planOf, type PaidPlan, type PlanId } from "@shared/plans";
 import type { BillingStatus } from "@shared/billing-status";
 import { apiRequest } from "@/lib/queryClient";
 import { formatStripeUnitAmount } from "@/lib/stripe-amount";
 
-export type PlanTier = "concept" | "studio" | "production";
-export type PaidTier = Exclude<PlanTier, "concept">;
+export type PlanTier = PlanId;
+export type PaidTier = PaidPlan;
 
 /** One product from GET /api/stripe/products. */
 export interface StripeProduct {
@@ -45,14 +46,11 @@ export interface BillingUser {
 /** Statuses in which a subscription still exists and can bill (mirrors the server's checkout guard). */
 const LIVE_STATUSES = new Set(["active", "trialing", "past_due", "unpaid", "incomplete", "paused"]);
 
-export function isPaidTier(value: unknown): value is PaidTier {
-  return value === "studio" || value === "production";
-}
+export const isPaidTier = paidPlan;
 
 /** The plan the server has recorded for this user; anything else is the free tier. */
 export function currentTier(user: BillingUser | null | undefined): PlanTier {
-  const tier = user?.subscriptionTier;
-  return isPaidTier(tier) ? tier : "concept";
+  return planOf(user?.subscriptionTier);
 }
 
 /** The active product for a tier, by its metadata. */

@@ -5,19 +5,18 @@ import {
   FOOTER_LINKS,
   HERO,
   HERO_INTERVAL_MS,
-  PLAN_TIERS,
   POINTS,
   SHOWCASE,
   SHOWCASE_HEADING,
-  type PlanTier,
   type ShowcaseItem,
 } from "./landing-content";
 
+import { PLAN_IDS, planInfo, type PlanId } from "@shared/plans";
 import { PlanPricesNotice, usePlanPrices } from "@/components/billing/plan-prices";
 import { planPriceText, productForTier, type StripeProduct } from "@/lib/plan-checkout";
 
 export interface PlanCard {
-  tier: PlanTier;
+  tier: PlanId;
   name: string;
   highlighted: boolean;
   /** Formatted monthly price or "Free", or null when Stripe has no usable monthly price. */
@@ -31,7 +30,8 @@ export interface PlanCard {
  * card reads "Price unavailable" rather than showing a made-up figure.
  */
 export function plansFromProducts(products: StripeProduct[]): PlanCard[] {
-  return PLAN_TIERS.map(({ tier, name, highlighted }) => {
+  return PLAN_IDS.map((tier) => {
+    const { name, highlighted } = planInfo[tier];
     const product = productForTier(products, tier);
     // Only a price checkout can sell: flat monthly, with the tier as lookup key.
     const price = planPriceText(products, tier);
