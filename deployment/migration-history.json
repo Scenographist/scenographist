@@ -164,6 +164,10 @@
     {
       "name": "0050_service_operations.sql",
       "sha256": "8be223c51ab4d8702798d4b2e96423e3abc12eb12f4e9d345a0b195c8706d2b3"
+    },
+    {
+      "name": "0051_service_switches.sql",
+      "sha256": "8a4d511795d814c19a822f0119ac418878aa9fa95051c8551d3b9bd07f8f8323"
     }
   ],
   "durableObjects": [

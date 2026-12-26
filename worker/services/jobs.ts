@@ -4,6 +4,7 @@
  * regenerateObject build on it. The render queue (#14) and the command rail
  * (#11) call these functions.
  */
+import { assertGeneration } from "./switches";
 import type { Env } from "../env";
 import { RECONCILIATION_REQUIRED, type Quality } from "../../shared/dress";
 import type { GenerationMessage, GenerationRequest } from "../queue";
@@ -51,6 +52,7 @@ export function quoteJob(env: Env, request: GenerationRequest) {
 
 export async function insertJob(env: Env, input: JobInput) {
   const { kind, provider, cost } = quoteJob(env, input.request);
+  await assertGeneration(env, input.userId, provider);
   const jobId = id("job"),
     time = now();
   // Register durable recovery before INSERT, closing the insert-to-send

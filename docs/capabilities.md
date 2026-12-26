@@ -31,6 +31,7 @@ States are evaluated in this order; the first that applies wins.
 | `disabled` | `runtime_not_permitted`, `model_retired`, `model_not_allowed` | The binding is present, but the runtime policy forbids hosted inference (the #372 draft of 2026-12-12; the local adapter refuses every hosted host), or the model it would be asked for is retired at the catalog or is not on the assistance model list (`assistanceModels.ts`, [assistance-models.md](assistance-models.md)). Checked after the binding, so an absent binding still reads `binding_missing`. The message names the manual path: "You can still write it by hand." | null |
 | `disabled` | `no_machine` | It runs only on a machine Scenographist operates, and none is ready. Checked after the first-party policy and before the other reasons. Expected until machines are approved, so it never degrades the admin section. | null |
 | `unavailable` | `provider_failing` | Allowed and configured, but the provider's last 3 finished jobs in the last 30 minutes all failed. Informational: requests are not refused because of it. | Finish time of the first of those failures |
+| `disabled` | `paused` | An operator paused it ([super-admin.md](super-admin.md#pause-switches-and-read-only-mode-1329)). It replaces only `available` and `provider_failing`; a pause for one plan or account shows only to them. | When it was paused |
 | `available` | `ok` | | null |
 
 ## Sources

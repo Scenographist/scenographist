@@ -13,6 +13,9 @@ import { decodeCursor, listAudit } from "../services/admin/audit";
 import { endUserAccess, grantAdmin, listGrants, revokeAdmin } from "../services/admin/grants";
 import { buildOverview, findIncident } from "../services/admin/overview";
 import { NOTICE_AREA_MAX, NOTICE_BODY_MAX, NOTICE_SEVERITIES } from "../../shared/service-notice";
+import { readSwitches, setSwitch, switchProblem } from "../services/switches";
+import { isProviderId } from "../services/providers";
+import { SWITCHES, SWITCH_PLANS, SWITCH_REASON_MAX } from "../../shared/service-switch";
 import { endNotice, listNotices, postNotice } from "../services/admin/notices";
 import { findPrivateShape, privateShapeMessage } from "../../shared/admin";
 import { recoverySection } from "../services/recovery/consistency";
@@ -152,5 +155,28 @@ admin.post("/api/admin/notices", async (c) => {
 
 admin.post("/api/admin/notices/:id/end", async (c) =>
   c.json({ notice: await endNotice(c.env, actorOf(c), c.req.param("id")) }));
+
+const switchSchema = z
+  .object({
+    name: z.string().refine((n) => Object.hasOwn(SWITCHES, n) || (n.startsWith("generation.") && isProviderId(n.slice(11))), "Unknown switch"),
+    scope: z.string().refine((s) => s === "all" || SWITCH_PLANS.some((p) => s === `plan:${p}`) || /^account:[A-Za-z0-9_-]{1,64}$/.test(s), "Choose everyone, a plan or an account id"),
+    /** null removes the switch, so the next wider one applies. */
+    paused: z.boolean().nullable(),
+    reason: noticeText("The reason", SWITCH_REASON_MAX).nullish(),
+  })
+  .strict();
+
+admin.get("/api/admin/switches", async (c) => c.json({ switches: await readSwitches(c.env) }));
+
+admin.post("/api/admin/switches", async (c) => {
+  const parsed = switchSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
+  const { name, scope, paused, reason = null } = parsed.data;
+  const problem = switchProblem(name, scope);
+  if (problem) throw badRequest(problem);
+  if (scope.startsWith("account:") && paused !== null &&
+    !(await c.env.DB.prepare("SELECT 1 FROM users WHERE id = ?").bind(scope.slice(8)).first())) throw notFound("No account has this id");
+  return c.json({ switches: await setSwitch(c.env, actorOf(c), { name, scope, paused, reason }) });
+});
 
 export default admin;

@@ -33,6 +33,7 @@ import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { CAD_KIND, cadApplySchema, type CadApplyReceipt } from "../../shared/native-cad/saved";
 import { prepareCadApply } from "../services/cad-design";
 import { deriveStage, handoffSucceeded } from "../services/stage";
+import { assertRunning, readSwitches } from "../services/switches";
 import { noteSceneEdited } from "../services/withdrawals";
 import { liveScene } from "../db/deleted";
 
@@ -665,6 +666,8 @@ export class SceneGraph implements DurableObject {
           new TextEncoder().encode(message).length > MAX_SCENE_BYTES * 2
         )
           throw new ApiError(413, "Operation batch too large");
+        // A socket opened before a pause does not pass the request gate again (#1329).
+        assertRunning(await readSwitches(this.env), "changes");
         const response = await this.commit(
           identity,
           await this.load(identity),

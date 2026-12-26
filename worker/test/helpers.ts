@@ -52,6 +52,7 @@ export async function resetDatabase(): Promise<void> {
   await env.DB.prepare("DELETE FROM scheduled_runs WHERE task <> '*'").run();
   const tables = [
     "service_notices",
+    "service_switches",
     "request_rollups",
     "request_errors",
     "auth_events",

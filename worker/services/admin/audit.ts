@@ -16,6 +16,7 @@ export type AuditAction =
   | "admin.denied"
   | "notice.post"
   | "notice.end"
+  | "switch.set"
   | `fleet.${FleetAction}`;
 
 export interface AuditInput {

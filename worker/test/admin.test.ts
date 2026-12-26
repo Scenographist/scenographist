@@ -53,6 +53,8 @@ const ADMIN_ROUTES: { method: "GET" | "POST"; path: string; body?: unknown }[] =
   { method: "POST", path: "/api/admin/grants/someone/revoke", body: { reason: "test" } },
   { method: "POST", path: "/api/admin/users/someone/end-access", body: { reason: "test" } },
   { method: "GET", path: "/api/admin/notices" },
+  { method: "GET", path: "/api/admin/switches" },
+  { method: "POST", path: "/api/admin/switches", body: { name: "checkout", scope: "all", paused: true } },
   { method: "POST", path: "/api/admin/notices", body: { severity: "info", area: "Exports", body: "test" } },
   { method: "POST", path: "/api/admin/notices/some-id/end", body: {} },
   { method: "GET", path: "/api/admin" },
