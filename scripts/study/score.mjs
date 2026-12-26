@@ -63,7 +63,7 @@ export function validate(record) {
     need(s.eligibility?.firstTime === true && s.eligibility?.screenerVersion, `${at}: eligibility.firstTime must be true, with the screener version`);
     need(/^[A-Z2-9]{4,6}$/.test(s.pairingCode ?? ''), `${at}: pairingCode must be the 4–6 character card code (no names)`);
     need(DEVICE_CLASSES.includes(s.device?.class) && /^D\d+$/.test(s.device?.label ?? ''), `${at}: device.class (phone, tablet, desktop) and device.label (D1, D2…) are required`);
-    need(typeof s.sampleFixture === 'string' && s.sampleFixture !== '', `${at}: sampleFixture must be the sample scene digest, or "empty-scene" when none is used`);
+    need(typeof s.sampleFixture === 'string' && s.sampleFixture !== '', `${at}: sampleFixture must name the sample and its version (such as "harbour-light/1"), or "empty-scene" when none is used`);
     if (s.attempt > 1) need(typeof s.previousAttempt === 'number' && s.previousAttempt === s.attempt - 1, `${at}: a retest names previousAttempt (${s.attempt - 1}); earlier attempts are never overwritten`);
     const key = `${s.slot}#${s.attempt}`;
     if (seen.has(key)) errors.push(`${at}: duplicate session row (one row per slot and attempt)`);
@@ -112,6 +112,9 @@ export function validate(record) {
     else if (typeof v === 'string' && EMAIL.test(v)) errors.push(`privacy: ${path} contains an email address`);
   };
   walk(record, 'record');
+  // Different starting content is a different study: such sessions are never pooled into one cohort.
+  const fixtures = [...new Set(firstAttempts(record).map((s) => s.sampleFixture).filter(Boolean))];
+  need(fixtures.length <= 1, `first sessions used different samples (${fixtures.join(', ')}): record each sample as its own cohort`);
   const n = new Set(firstAttempts(record).map((s) => s.slot)).size;
   if (n < COHORT_SIZE) warnings.push(`${n} of ${COHORT_SIZE} first sessions recorded: the cohort cannot pass until all five are in`);
   return { errors, warnings };

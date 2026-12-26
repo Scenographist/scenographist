@@ -289,6 +289,10 @@ export function restoreLocalBackup(input: {
     const db = restored;
     assertDatabase(db);
     const refs = references(db);
+    // The current ledger must know every decision batch that the backup holds. One that doesn't is older, or another database.
+    const known = input.currentRevocations.prepare("SELECT 1 FROM ingestion_batches WHERE kind = 'admission' AND batch_id = ?");
+    const held = db.prepare("SELECT batch_id FROM ingestion_batches WHERE kind = 'admission'").all() as { batch_id: string }[];
+    if (held.some((batch) => !known.get(batch.batch_id))) throw new Error('current revocation ledger is older than the backup');
     const recovered = new Map<string, Uint8Array>();
     let previous = '';
     let total = 0;

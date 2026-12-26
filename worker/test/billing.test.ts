@@ -159,6 +159,12 @@ describe("stripe webhook", () => {
     expect(res.status).toBe(400);
   });
 
+  it("rejects a valid signature with a timestamp in the future", async () => {
+    const payload = JSON.stringify({ id: "evt_1", type: "customer.subscription.updated" });
+    const early = Math.floor(Date.now() / 1000) + 3600;
+    expect((await webhook(payload, await stripeSignature(payload, early))).status).toBe(400);
+  });
+
   it("upgrades a user's tier from a signed subscription event", async () => {
     const alice = await registerUser("alice@example.com");
 

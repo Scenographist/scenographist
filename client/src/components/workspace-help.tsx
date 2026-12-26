@@ -4,13 +4,15 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Button } from '@/components/ui/button';
 import { useShortcut } from '@/lib/shortcuts';
 import { openNewScene } from '@/components/new-scene/new-scene-sheet';
+import { SAMPLE } from '@/components/new-scene/creation-panel';
+import { FREE_SAMPLES } from '@shared/scene-creation';
 import { THREE_ROOM_BRIEF } from '@shared/deterministic-breakdown';
 
-export const WORKSPACE_HELP_VERSION='workspace-tools/v1';
+export const WORKSPACE_HELP_VERSION='workspace-tools/v2';
 export const WORKSPACE_TOOLS=[
   ['Studio','An existing or new scene','Place and edit dimensioned proxy objects; save takes and review links','Manual placement, editing, saving and viewing use 0 credits. Available actions depend on the selected discipline.'],
-  ['Draw','A blank canvas or a project photograph','Keyboard/pointer markup; download or save a flattened image','Drawing is free. Generate is separate, requires an available recipe and an approved server quote.'],
-  ['Voice','Typed scene brief; microphone optional','Editable text sent into the same New scene flow','Typing works after microphone denial. Manual breakdown is free; hosted assistance is unavailable.'],
+  ['New scene: Speak and Sketch','A brief you type or speak, and a sketch you draw on the board','Editable text in the brief, and the sketch as one of its reference images','Speaking and sketching are free and create nothing by themselves. Typing works when the microphone is refused. No model reads a reference image at present.'],
+  ['Mark up a photo','A project photograph, opened from Files','Keyboard/pointer markup; download or save a flattened image','Drawing is free. Generate is separate, requires an available recipe and an approved server quote.'],
   ['Files','An explicitly selected project and your uploads','Project-owned file list and downloads','No model analysis. Storage is measured per project; account-wide limits are not claimed.'],
   ['Tasks','A title and optional owned project','Saved task on Kanban','Free. Sprint creation is unavailable; Scrum explains its prerequisite and returns to Kanban.'],
   ['Apps / Connect','An available connector and its authorized scope','Connection setup and permitted exchanges','Availability depends on configuration and authorization. Opening Apps starts no job; exported files remain one-way unless a live connector explicitly supports an exchange.'],
@@ -22,12 +24,17 @@ export const WORKSPACE_TOOLS=[
 export function WorkspaceHelpContent({onLeave}:{onLeave?:()=>void}){
   return <>
         <section className="space-y-2" aria-label="Free sample workflow">
-          <h2 className="font-serif text-xl">Plan a three-room exhibition · sample v1</h2>
-          <p className="text-sm">Open the sample, choose its project, then Parse explicit dimensions. Review every row and room, Preview and Draft blockout. The boxes are proxies; their supplied sizes are not surveyed geometry.</p>
-          <p className="text-sm">In Studio edit an opening and use Experience / Exhibition planning to draw a quiet route. Rehearse visible cues only when a playback score is saved. Save a take before sharing or handing off its frozen revision. Undo uses the existing editor history.</p>
-          <Button onClick={()=>{onLeave?.();openNewScene({newProject:{title:'Three-room exhibition',category:'stage-design'},brief:THREE_ROOM_BRIEF});}}>Open free three-room sample</Button>
+          <h2 className="font-serif text-xl">{FREE_SAMPLES[SAMPLE].label} · free sample</h2>
+          <p className="text-sm">Open the sample and choose its project. The scene is your own copy: {FREE_SAMPLES[SAMPLE].summary}, with a measured opening between each pair of rooms. Its sizes are authored for the sample, not surveyed.</p>
+          <p className="text-sm">In Studio widen Opening B to 2.20 m, then undo it. Rehearse plays the sample's three silent light cues. Experience / Exhibition planning holds its route. Save a take before sharing or handing off its frozen revision.</p>
+          <Button onClick={()=>{onLeave?.();openNewScene({start:SAMPLE});}}>Open the free sample</Button>
           <Link href="/guides" className="block underline underline-offset-4" onClick={() => onLeave?.()}>Read the exhibition revision guide</Link>
-          <p className="text-xs text-muted-foreground">Synthetic inputs only. Optional photos are references, not extracted measurements. No generation, upload or credits are requested by opening this sample.</p>
+          <p className="text-xs text-muted-foreground">Synthetic inputs only. No generation, upload or credits are requested by opening this sample.</p>
+        </section>
+        <section className="space-y-2" aria-label="Three-room recipe">
+          <h2 className="font-serif text-xl">Three-room recipe · explicit dimensions</h2>
+          <p className="text-sm">Open the recipe, choose its project, then Parse explicit dimensions. Review every row and room, Preview and Draft blockout. The boxes are proxies; their supplied sizes are not surveyed geometry. Optional photos are references, not extracted measurements. Free · 0 credits.</p>
+          <Button variant="outline" onClick={()=>{onLeave?.();openNewScene({newProject:{title:'Three-room exhibition',category:'stage-design'},brief:THREE_ROOM_BRIEF});}}>Open the three-room recipe</Button>
         </section>
         <dl className="text-sm space-y-4">{WORKSPACE_TOOLS.map(([name,inputs,outputs,availability])=><div key={name}>
           <dt className="font-semibold">{name}</dt><dd>Inputs: {inputs}. Outputs: {outputs}. {availability}</dd>
@@ -37,7 +44,7 @@ export function WorkspaceHelpContent({onLeave}:{onLeave?:()=>void}){
 export function WorkspaceHelp(){
   const [open,setOpen]=useState(false);
   const show=useCallback(()=>setOpen(true),[]);
-  useShortcut({id:'workspace-tool-help',key:'',label:'Help: workspace tools and free three-room sample',run:show});
+  useShortcut({id:'workspace-tool-help',key:'',label:'Help: workspace tools and free sample',run:show});
   // Commands already exposes Help. A duplicate header button widens the
   // mobile layout at enlarged text and breaks touch coordinates on rotation.
   return <>

@@ -40,6 +40,30 @@ it("re-renders Inspector readouts in feet and inches when the scene switches to 
   expect(screen.queryByText("1.0 m")).toBeNull();
 });
 
+it.each([["an object", object, 1], ["a wall", { ...object, kind: "wall" }, 2]] as const)("keeps the base of %s in place from every Height box", (_name, object, count) => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("[]")));
+  const onEdit = vi.fn();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Inspector scene={scene} object={object} onEdit={onEdit} disabled={false} />
+    </QueryClientProvider>,
+  );
+  const boxes = screen.getAllByLabelText(/height/i).filter((el) => el.tagName === "INPUT");
+  expect(boxes).toHaveLength(count);
+  for (const box of boxes) {
+    onEdit.mockClear();
+    fireEvent.change(box, { target: { value: "3" } });
+    fireEvent.blur(box);
+    expect(onEdit).toHaveBeenCalledTimes(1);
+    const ops = onEdit.mock.calls[0][0];
+    expect(ops).toHaveLength(2);
+    expect(ops).toEqual(expect.arrayContaining([
+      { type: "resize", id: "box", size: { width: 1, height: 3, depth: 1 } },
+      { type: "move", id: "box", position: { x: 0, y: 1.5, z: 0 } },
+    ]));
+  }
+});
+
 it('never writes back rounded display text through repeated switches, blurs or rerenders', () => {
   const commit = vi.fn(), value = -Math.PI / 7;
   const ui = render(<LengthInput aria-label="Signed position" value={value} onCommit={commit} />);

@@ -1,6 +1,6 @@
 # Spatial meaning (#554)
 
-`shared/spatial-meaning.ts` records what a spatial instruction meant: the original words and their language, the parsed length in metres, the direction and whose direction it is, the uncertainty, and whether the designer confirmed it. The Studio edit proposal uses its length reader. The rest is pure code with no route, screen or saved data yet.
+`shared/spatial-meaning.ts` records what a spatial instruction meant: the original words and their language, the parsed length in metres, the direction and whose direction it is, the uncertainty, and whether the designer confirmed it. The Studio edit proposal uses its length reader and its directions. Nothing here is saved with the scene except as that proposal's log entry.
 
 ## Whose left
 

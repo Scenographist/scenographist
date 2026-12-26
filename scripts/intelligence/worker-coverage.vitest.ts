@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { TestModule } from "vitest/node";
 import base from "../../vitest.config";
-import { inScope } from "./source-coverage-scope";
+import { inScope, ranTests } from "./source-coverage-scope";
 import { instrument } from "./worker-coverage";
 
 const root = resolve(import.meta.dirname, "../.."), out = process.env.SOURCE_COVERAGE_OUT;
@@ -24,7 +24,7 @@ export default {
     reporters: [{
       onTestRunEnd(modules: readonly TestModule[], errors: readonly unknown[]) {
         writeFileSync(join(out, "runs.json"), JSON.stringify(modules.map((m) => ({
-          id: m.relativeModuleId, passed: m.ok() && !errors.length, tests: [...m.children.allTests()].length, counters: (m.meta() as any).counters ?? null,
+          id: m.relativeModuleId, passed: m.ok() && !errors.length, tests: ranTests(m.children.allTests()), counters: (m.meta() as any).counters ?? null,
         }))), { flag: "wx" });
       },
     }],

@@ -127,6 +127,20 @@ test('compare refuses mixed plans or a repeated arm', () => {
   const b = score({ suite: x.suite, oracle: x.oracle, plan: x.plan, run: x.baseline, scorer: 'scorer-independent-1' });
   refused(() => compare(x.plan, [b, b]), /scored twice/);
   refused(() => compare({ ...x.plan, seed: 7 }, [b]), /different plan/);
+  refused(() => compare(x.plan, [{ ...b, passed: b.passed + 1 }]), /does not add up/);
+  refused(() => compare(x.plan, [{ ...b, total: b.total + 1 }]), /does not add up/);
+  refused(() => compare(x.plan, [{ ...b, scoredBy: b.producedBy.toUpperCase() }]), /its own runner/);
+});
+
+test('an answer in a document id is a leak, a blank answer is none, and capitals do not make another scorer', () => {
+  const x = f();
+  const [task] = x.suite.tasks;
+  const oracle = { ...x.oracle, answers: { ...x.oracle.answers, [task.id]: 'birch-plywood-18mm' } };
+  const corpus = { schema: x.suite.schema, kind: 'corpus', docs: [{ id: 'Birch-plywood-18mm', text: 'Stock.' }] };
+  assert.deepEqual(contamination(x.suite, oracle, corpus).leaks, [{ taskId: task.id, where: 'corpus id Birch-plywood-18mm' }]);
+  assert.deepEqual(contamination({ ...x.suite, id: 'Birch-plywood-18mm', tasks: [{ ...task, id: 'birch-plywood-18mm' }] }, { ...oracle, answers: { t: 'birch-plywood-18mm' } }).leaks.map((leak) => leak.where), ['suite id', 'task id birch-plywood-18mm']);
+  for (const t of x.suite.tasks) assert.equal(validateOracle({ ...x.oracle, answers: { ...x.oracle.answers, [t.id]: t.oracle === 'set' ? ['a', '  '] : '  ' } }, x.suite).length, 1, t.oracle);
+  refused(() => score({ suite: x.suite, oracle: x.oracle, plan: x.plan, run: x.baseline, scorer: x.baseline.producedBy.toUpperCase() }), /independent/);
 });
 
 test('CLI exit codes: clean 0, contaminated or refused 1, unusable 2', () => {

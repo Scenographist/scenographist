@@ -257,3 +257,23 @@ first photo and experiential fields, restarts the browser and explicitly resumes
 It then retries the missing photo and confirms two ready references on the server.
 The saved-draft disclosure shows source roles, confirmations, scale gaps and any
 conflicting values. Visual region selection and review controls remain separate.
+
+### Reopening and resolving a draft in the dashboard
+
+The dashboard compares the whole draft before applying a loaded version. It
+checks the brief, discipline, ordered references, fixed dimensions and optional
+fields. If someone edits the current brief while a read is in flight, those
+edits stay in the form. A different saved version offers **Use saved version**
+or **Save my edits over saved draft**. The second action uses the displayed
+version for compare-and-set. If another edit wins before it saves, the dashboard
+keeps the local content and offers the newer version.
+
+This device keeps only the brief and the references of an unsent brief. A form
+that has not been on a saved version yet therefore resumes without asking when
+everything in it is also in the saved draft; its empty fields are not a change.
+
+The disclosure shows one next question, led by an unacknowledged save or a
+version choice. An unavailable reference stays listed with its state and can be
+replaced using the attachment controls. An interrupted upload without a receipt
+still needs to be selected again. Saving and resuming use the draft API. Starting
+breakdown is a separate action.

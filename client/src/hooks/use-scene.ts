@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getQueryFn } from "@/lib/queryClient";
 import { errorStatus } from "@/lib/request-reason";
+import { savedKey, type SavedEdit } from "@/components/studio/saved-time";
 import { sceneOutboxes } from "@/lib/scene-outbox";
+import { SCENE_HAS_BRIEF_HEADER } from "@shared/scene-creation";
 import {
   applyOps,
   type Scene,
@@ -20,7 +22,9 @@ export function applyBroadcast(scene: Scene, event: SceneLog): Scene | null {
       object.provenance = event.provenance[object.id];
   return next;
 }
-const readSnapshot = getQueryFn({ on401: "throw" });
+/** Whether the scene has a brief to read, as its last snapshot said (#362). Not under
+ * "/api/scenes": it is never fetched, and refreshing a scene's lists must not try. */
+export const sceneHasBriefKey = (id: string) => ["scene-has-brief", id];
 export { serverReason } from "@/lib/request-reason";
 export type { RefusedEdit } from "@/lib/scene-outbox";
 
@@ -37,7 +41,10 @@ export function useScene(id: string | undefined) {
         // A reconnect read can start before a socket edit and finish after it.
         // Revision order, not network completion order, decides which document
         // wins, and an edit that is not saved yet stays on top.
-        return outbox.read(await readSnapshot(context) as Scene);
+        return outbox.read(await getQueryFn<Scene>({
+          on401: "throw",
+          onResponse: (res) => client.setQueryData<boolean>(sceneHasBriefKey(id!), res.headers.get(SCENE_HAS_BRIEF_HEADER) === "1"),
+        })(context));
       } catch (error) {
         // The status bar offers sign-in once the account check says so too.
         if (errorStatus(error) === 401 && !client.getQueryState(["/api/auth/user"])?.error)
@@ -93,7 +100,14 @@ export function useScene(id: string | undefined) {
             });
             return;
           }
+          // Renamed in another tab: the document and its revision are as they were.
+          if (event.type === "title") {
+            void client.invalidateQueries({ queryKey: ["/api/scenes", id], exact: true });
+            return;
+          }
           if (!event.revision) return;
+          // Also for an edit made here: the server says when it was saved.
+          if (typeof event.time === "string") client.setQueryData<SavedEdit | null>(savedKey(id), (was) => (was && was.revision > event.revision ? was : { revision: event.revision, time: event.time }));
           if (outbox.busy) return;
           client.setQueryData<Scene>(["/api/scenes", id], (current) => {
             if (!current) return current;
@@ -108,8 +122,10 @@ export function useScene(id: string | undefined) {
           void client.invalidateQueries({ queryKey: ["/api/scenes", id] });
         }
       };
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         if (closed) return;
+        // Deleted in another tab: read it, so this one says so instead of reconnecting for ever.
+        if (event?.reason === "Scene deleted") void client.invalidateQueries({ queryKey: ["/api/scenes", id], exact: true });
         setConnection("reconnecting");
         timer = setTimeout(connect, Math.min(1500 * 2 ** retries++, 15000));
       };
