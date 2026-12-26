@@ -10,6 +10,8 @@
 import type { Env } from "../../env";
 import { ApiError, notFound } from "../../lib/errors";
 import { now, secureId } from "../../lib/ids";
+import { creditEntry, openCaps } from "../credit-ledger";
+import { creditPolicy } from "../credit-policy";
 import { HELD, HELD_AFTER_SECONDS } from "../workspace-credits";
 import { conditionalAuditStatement, writeAudit } from "./audit";
 import { ACTOR_AUTHORIZED, actorAuthorized, actorRevoked, type Actor } from "./grants";
@@ -87,4 +89,51 @@ export async function settleHeldCredits(
   if (found.settlement_event_id !== null) throw new ApiError(409, "This reservation is already settled");
   if (!found.quote_id.startsWith(FIXED_PRICE)) throw new ApiError(409, "This reservation has no fixed price, so it cannot be settled here");
   throw new ApiError(409, "This request may still be running. Try again later");
+}
+
+const MICRO = 1_000_000;
+
+/**
+ * Add credits to an account, or take unused ones back (#1078). The operation id
+ * makes a double press one adjustment. Never one's own account, never more than
+ * the approved amount, and never below what the account has left.
+ */
+export async function adjustCredits(
+  env: Env,
+  actor: Actor,
+  input: { userId: string; credits: number; operationId: string; reason: string },
+) {
+  const limit = creditPolicy.adjustmentLimitCredits;
+  if (limit === null) throw new ApiError(503, "No adjustment limit is approved, so credits cannot be adjusted yet");
+  if (Math.abs(input.credits) > limit) throw new ApiError(409, `One adjustment can move at most ${limit} credits`);
+  const microcredits = input.credits * MICRO;
+  const sourceId = `adjustment:${input.operationId}`;
+  const audit = {
+    actorUserId: actor.userId, action: "admin.adjust-credits" as const, target: `${input.userId} ${input.credits}`,
+    reason: input.reason, correlationId: actor.correlationId,
+  };
+  const entry = creditEntry({ userId: input.userId, kind: "adjustment", microcredits, sourceId, actorUserId: actor.userId, reason: input.reason });
+  // One batch: no adjustment without its audit row.
+  const [written] = await env.DB.batch([
+    env.DB.prepare(`${entry.sql} AND u.id <> ? AND ${ACTOR_AUTHORIZED}
+      AND (? > 0 OR EXISTS (SELECT 1 FROM workspace_credit_wallets w WHERE w.user_id = u.id
+        AND w.funded_microcredits - w.settled_microcredits - ${openCaps("w.user_id")} + ? >= 0))`)
+      .bind(...entry.args, actor.userId, actor.userId, actor.googleSub, microcredits, microcredits),
+    conditionalAuditStatement(env.DB, { ...audit, outcome: "success" }, "changes() > 0"),
+  ]);
+  const result = { userId: input.userId, credits: input.credits };
+  if (written.meta.changes > 0) return { ...result, repeated: false };
+
+  const [authorized, saved, target] = await Promise.all([
+    actorAuthorized(env, actor),
+    env.DB.prepare("SELECT user_id, microcredits FROM credit_ledger WHERE source_id = ?").bind(sourceId).first<{ user_id: string; microcredits: number }>(),
+    env.DB.prepare("SELECT 1 AS ok FROM users WHERE id = ?").bind(input.userId).first(),
+  ]);
+  if (authorized && saved?.user_id === input.userId && saved.microcredits === microcredits) return { ...result, repeated: true };
+  await writeAudit(env, { ...audit, target: target ? audit.target : "(unknown user)", outcome: "refused" });
+  if (!authorized) throw actorRevoked();
+  if (!target) throw notFound("User not found");
+  if (input.userId === actor.userId) throw new ApiError(409, "Another admin must adjust your own credits");
+  if (saved) throw new ApiError(409, "This adjustment id was already used for something else");
+  throw new ApiError(409, "The account does not have that many unused credits");
 }

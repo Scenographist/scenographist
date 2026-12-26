@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, expect, it, vi } from "vitest";
 import app from "../index";
-import { json, registerUser, requestAs, resetDatabase, TEST_ORIGIN } from "./helpers";
+import { fundWallet, json, registerUser, requestAs, resetDatabase, TEST_ORIGIN } from "./helpers";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -124,12 +124,13 @@ it("exposes only the signed-in workspace balance and distinguishes an unfunded w
   await resetDatabase();
   const funded = await registerUser("workspace-funded@example.test");
   const other = await registerUser("workspace-unfunded@example.test");
-  await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, ?)").bind(funded.id, 10000000).run();
+  await fundWallet(funded.id, 10000000);
   const { reserveWorkspaceCredits } = await import("../services/workspace-credits");
   expect(await reserveWorkspaceCredits(env.DB, funded.id, "fixture-job", { id: "quote", version: "fixture-v1", capMicrocredits: 2500000 })).toBe("reserved");
   const balance = await requestAs(funded, "/api/billing/credits");
   expect(balance.headers.get("Cache-Control")).toBe("private, no-store");
-  expect(await balance.json()).toEqual({ status: "funded", unit: "microcredits", available: 7500000, reserved: 2500000, spent: 0, held: { count: 0, items: [] } });
+  expect(await balance.json()).toEqual({ status: "funded", unit: "microcredits", available: 7500000, reserved: 2500000, spent: 0, debt: 0, frozen: false,
+    lots: [{ origin: "adjustment", remaining: 10000000, expiresAt: null }], held: { count: 0, items: [] } });
   expect(await (await requestAs(other, "/api/billing/credits")).json()).toEqual({ status: "unfunded", unit: "microcredits", available: null, reserved: null, spent: null });
   expect((await app.fetch(new Request("http://localhost/api/billing/credits"), env)).status).toBe(401);
 });

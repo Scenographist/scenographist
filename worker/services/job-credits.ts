@@ -20,6 +20,8 @@ import { requiresReconciliation } from "../lib/job-reconciliation";
 import { approvedCeiling, priceFor, studioJobs } from "./pricing";
 import {
   HELD_AFTER_SECONDS,
+  cannotPay,
+  isCannotPay,
   reconcileWorkspaceJob,
   reserveWorkspaceCredits,
   settleWorkspaceCredits,
@@ -47,7 +49,7 @@ export function requireStudioPrice(job: Priced) {
 }
 
 const refused = (status: 402 | 429, reason: string, credits: number) =>
-  new ApiError(status, `${status === 429 ? "The spending limit for this period is reached." : "There are not enough credits for this."} Nothing was sent or charged.`, { reason, credits });
+  new ApiError(status, `${status === 429 ? "The spending limit for this period is reached." : cannotPay(reason)} Nothing was sent or charged.`, { reason, credits });
 
 /** Refuse a whole run before its first job when the balance cannot cover it. */
 export async function requireBalance(env: Env, userId: string, jobs: Priced[]) {
@@ -74,7 +76,7 @@ export async function reserveJobCredits(env: Env, userId: string, jobId: string,
     since: Math.floor(Date.now() / 1000) - ceiling.days * 86_400,
   });
   if (status === "ceiling") throw refused(429, "spend_ceiling", credits);
-  if (status === "unfunded" || status === "insufficient") throw refused(402, status, credits);
+  if (isCannotPay(status)) throw refused(402, status, credits);
   // Job ids are new for every job, so anything else means the id was used before.
   if (status !== "reserved") throw new ApiError(409, "This job already has a reservation. Nothing was sent.");
 }
