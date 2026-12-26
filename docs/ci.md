@@ -371,10 +371,12 @@ each major tag is a lightweight tag on the same commit as the release named:
 `.github/workflows/dependency-review.yml` runs
 `actions/dependency-review-action` on every pull request and fails on a newly
 added or changed dependency with a known vulnerability of severity low or
-above. It is a separate workflow, not in `ci-gate`'s `needs`, so it is advisory
+above. `fail-on-scopes` covers development packages too: the action's default is
+runtime only, and on 26 December 2026 it passed `minimist` 1.2.5 (critical) as a
+development dependency in the rehearsal #1076, which `npm-audit` refused. It is a separate workflow, not in `ci-gate`'s `needs`, so it is advisory
 until the owner requires it. It needs the repository's dependency graph; where
 that is off or not licensed, the job fails with the action's own message.
-`scripts/ci/action-pins.test.mjs` holds the `fail-on-severity: low` setting.
+`scripts/ci/action-pins.test.mjs` holds both settings.
 
 ## Script lint (#467)
 
