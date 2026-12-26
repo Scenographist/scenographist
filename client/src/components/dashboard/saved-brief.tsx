@@ -187,10 +187,12 @@ export function SavedBrief({ projectId, projectName, content, base, onDetails, o
     setKnown(draft);
     onBase(baseOf(draft));
     setResume(null);
-    setStatus(result.kind === "saved" && result.replayed ? "Earlier save recovered. Save again to keep any newer edits."
-      : !sameContent(now, request.form) ? "Draft saved. Save again to keep your newer edits."
-      : fill.length ? "Draft saved. Details and dimensions this form did not have are kept from the saved draft."
-      : "Draft saved.");
+    const replayed = result.kind === "saved" && result.replayed;
+    setStatus([
+      replayed ? "Earlier save recovered." : "Draft saved.",
+      fill.length && "Details and dimensions this form did not have are kept from the saved draft.",
+      replayed ? "Save again to keep any newer edits." : !sameContent(now, request.form) && "Save again to keep your newer edits.",
+    ].filter(Boolean).join(" "));
   }
   const unavailable = known?.references.find(({ ref, status }) =>
     status === "missing" && content.references.some(candidate => referenceId(candidate) === referenceId(ref)));

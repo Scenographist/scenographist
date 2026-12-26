@@ -315,7 +315,7 @@ it("a retry that was lost on the way does not claim the newer text, nor bring ba
   vi.stubGlobal("fetch", online);
   await press("Retry draft save");
   expect(api.stored!.brief).toBe("Mine");
-  expect(screen.getByText("Draft saved. Save again to keep your newer edits.")).toBeTruthy();
+  expect(screen.getByText("Draft saved. Details and dimensions this form did not have are kept from the saved draft. Save again to keep your newer edits.")).toBeTruthy();
   expect(content()).toMatchObject({ brief: "Mine and more", fields: { audience: "", access: "Step-free" } });
 });
 

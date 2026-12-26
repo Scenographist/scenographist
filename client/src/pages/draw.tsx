@@ -168,7 +168,8 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
   const [strokeWidth, setStrokeWidth] = useState(3);
   const [actions, setActions] = useState<DrawAction[]>([]);
   const onDrawn = sketch?.onDrawn, drawn = actions.length > 0;
-  useLayoutEffect(() => { onDrawn?.(drawn); }, [drawn, onDrawn]);
+  // A board that is gone holds nothing, however it went.
+  useLayoutEffect(() => { onDrawn?.(drawn); return () => onDrawn?.(false); }, [drawn, onDrawn]);
   const [redoStack, setRedoStack] = useState<DrawAction[]>([]);
   const [canvasSize, setCanvasSize] = useState(drawingSize);
   const [isGenerating, setIsGenerating] = useState(false);

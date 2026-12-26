@@ -204,7 +204,7 @@ Physical keyboards and spoken AT belong to #147.
 - `client/src/lib/brief-draft-client.test.ts`.
 - `tests/e2e/brief-draft-recovery.spec.ts`: the merged typed client, bundled
   unchanged into real Chromium pages, against the disposable local Worker, D1
-  and R2. Six cases, among them:
+  and R2. Seven cases, among them:
   - a restart in the middle of a two-image draft with every optional field;
   - empty fields compared byte for byte with the body today's New scene sheet
     sends (the request is intercepted, so no model call);
@@ -271,8 +271,10 @@ keeps the local content and offers the newer version.
 This device keeps the whole form of an unsent brief, with the saved draft it
 belongs to (`client/src/lib/kept-brief.ts`), once it holds text, a reference or a
 detail. Leaving Scenes or reloading then loses none of it, and the next save is
-an edit of that version. From the first press of **Save draft** a brief stays
-with that project; before that it follows the most recent one. An uploaded
+an edit of that version. Until a project is
+picked, a draft is resumed or **Save draft** is pressed, a brief follows the most
+recent project; from then on it stays with its own. It belongs to one draft at a
+time: saved in another project, it no longer continues the first one. An uploaded
 picture goes with the text to another project; a project's own file does not.
 
 **Save draft** sends the form as it is at the press. The version decides: the

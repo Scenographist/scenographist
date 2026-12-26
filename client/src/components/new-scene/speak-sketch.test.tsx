@@ -4,6 +4,9 @@ import { openNewScene } from "./new-scene-sheet";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { queryClient } from "@/lib/queryClient";
 import App from "@/App";
+import DrawPage from "@/pages/draw";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { SceneHistoryControls } from "@/components/studio/scene-history-controls";
 
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -45,6 +48,9 @@ const answer = (name: string) => fireEvent.click(within(ask()!).getByRole("butto
 async function draw(beside?: React.ReactNode) {
   history.replaceState(null, "", "/draw");
   render(<>{beside}<App /></>);
+  await stroke();
+}
+async function stroke() {
   const canvas = await screen.findByTestId("canvas-drawing", {}, { timeout: 15_000 });
   // The board listens for a stroke once it knows its size.
   await waitFor(() => {
@@ -100,6 +106,29 @@ it("keeps the drawing when New scene is asked for again, and does not undo a sce
   const sheet = await screen.findByRole("dialog", { name: "New scene" });
   fireEvent.keyDown(within(sheet).getByRole("button", { name: "Use sample" }), { key: "z", ctrlKey: true });
   expect(undo).not.toHaveBeenCalled();
+}, 30_000);
+
+it("a sketch that finishes uploading after its sheet is gone does not let the next drawing go without asking", async () => {
+  await draw();
+  fireEvent.click(use());
+  await waitFor(() => expect(use().textContent).toBe("Adding…"));
+  // Another account signs in: its sheet is a new one.
+  act(() => { queryClient.setQueryData(["/api/auth/user"], { id: "user-next", email: "next@example.test", subscriptionTier: "concept" }); });
+  await waitFor(() => expect(screen.queryByTestId("brief-sketch")).toBeNull());
+  act(() => openNewScene({ brief: "", sketch: true }));
+  await stroke();
+  await act(async () => finishUpload(true));
+  fireEvent.click(screen.getByTestId("button-cancel-sketch"));
+  expect(ask()).toBeTruthy();
+}, 30_000);
+
+it("a board that goes away without being closed by hand no longer counts as an open drawing", async () => {
+  const onDrawn = vi.fn();
+  const board = render(<QueryClientProvider client={queryClient}><TooltipProvider><DrawPage sketch={{ onDrawn, onCancel: () => {}, onUse: async () => {} }} /></TooltipProvider></QueryClientProvider>);
+  await stroke();
+  expect(onDrawn).toHaveBeenLastCalledWith(true);
+  board.unmount();
+  expect(onDrawn).toHaveBeenLastCalledWith(false);
 }, 30_000);
 
 it("offers Speak and Sketch in Commands opened from More, the way in at large text", async () => {

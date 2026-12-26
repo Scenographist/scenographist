@@ -249,8 +249,8 @@ function BreakdownFlow({
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; drawn.current = false; };
-  }, [drawn]);
+    return () => { mounted.current = false; };
+  }, []);
   const {pendingCreation,setPendingCreation,isCreationPending,clearCreation,isCreationOwner,settleCreation,recoveredCreation,refusedCreations,refuseCreation,openedCreation,beginAttempt,attemptsOf}=useFreeSceneRecovery();
   useCreationSheetOpen();
   // #543: a request found unconfirmed when the sheet opens is looked up once;
@@ -921,7 +921,7 @@ function BreakdownFlow({
   const closeBoard = () => { boardsLeft.current += 1; drawn.current = false; setDiscarding(false); setSketching(false); };
   const leaveBoard = () => (drawn.current ? setDiscarding(true) : closeBoard());
   const addSketch = async (file: File) => {
-    const board = boardsLeft.current, wanted = () => boardsLeft.current === board;
+    const board = boardsLeft.current, wanted = () => mounted.current && boardsLeft.current === board;
     if (await upload([file], wanted) && wanted()) closeBoard();
   };
   // The first reply of a creation this sheet just sent is still due: the brief stays on screen meanwhile.
