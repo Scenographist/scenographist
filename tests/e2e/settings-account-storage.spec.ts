@@ -34,7 +34,7 @@ async function project(page: Page) {
 async function accountInMore(page: Page, text: string) {
   // On phones More also holds New scene, and its name says so.
   const phone = page.viewportSize()!.width < 768;
-  const more = page.getByRole('button', { name: `More: ${phone ? 'new scene, ' : ''}apps, draw, voice, jobs, account`, exact: true });
+  const more = page.getByRole('button', { name: `More: ${phone ? 'new scene, ' : ''}apps, jobs, files, account`, exact: true });
   await more.click();
   await expect(page.getByTestId('more-account')).toContainText(text);
   // The shell holds the account only here now, so a long name must truncate
@@ -131,7 +131,7 @@ test('signing out and into another account shows only the new one everywhere', a
   await fixtureOwner(context, 'switch-first');
   const first = await settingsShows();
   await page.goto('/projects'); // Settings is a dialog over the page
-  await page.getByRole('button', { name: 'More: apps, draw, voice, jobs, account', exact: true }).click();
+  await page.getByRole('button', { name: 'More: apps, jobs, files, account', exact: true }).click();
   await page.getByTestId('menu-signout').click();
   await expect(page).toHaveURL(/\/$/);
   await page.goto('/settings');

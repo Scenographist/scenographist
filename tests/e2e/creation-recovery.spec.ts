@@ -129,10 +129,10 @@ test('a request that never reached the server: the first-run view says so after 
   expect(after.projects).toHaveLength(1);
   expect(after.scenes.map((s) => s.title)).toEqual(['Synthetic unsent']);
 
-  // The Resume card draws the sample's three rooms inside the footprint.
+  // The Resume card draws the sample inside the footprint: rooms, walls, openings and light bars.
   await page.goto('/dashboard');
   await expect(notice(page)).toHaveCount(0);
-  await expect(page.getByTestId('resume-preview').locator('polygon')).toHaveCount(3);
+  await expect(page.getByTestId('resume-preview').locator('polygon')).toHaveCount(10);
 });
 
 test('while the answer cannot be read the scene stays not confirmed; Start a different scene loses and duplicates nothing', async ({ page, context }) => {

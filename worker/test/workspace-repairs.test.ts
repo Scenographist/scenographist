@@ -88,10 +88,78 @@ describe("alternatives to a blocked edit", () => {
   it("says so when the current value is already the closest", () => {
     expect(workspaceHelp(scene([box("a", 0, 0, 1)], [wide("a", 1)]), width("80 cm"))).toEqual({ state: "keep-current", current: 1 });
   });
-  it("does not offer a value another scene check refuses", () => {
-    // 7 m is free of b but overlaps c; 1 m overlaps d.
+  it("measures a height from the base, which stays where it is", () => {
+    const height = (text: string, mode: "delta" | "absolute" = "absolute"): WorkspaceAction => ({ kind: "resize", axis: "height", mode, target: "a", quantity: quantity(text) });
+    const on = (floor: number, tall = 1, rules: unknown[] = [], others: Scene["objects"] = []) =>
+      scene([{ ...box("a", 0), position: { x: 0, y: floor + tall / 2, z: 0 }, size: { width: 1, height: tall, depth: 1 } }, ...others], rules);
+    // The venue is 12 m high.
+    expect(workspaceHelp(on(0), height("2 m"))).toBeNull();
+    expect(offered(on(0), height("13 m"))).toEqual([12]);
+    expect(offered(on(3), height("20 m", "delta"))).toEqual([9]);
+    expect(workspaceHelp(on(3, 9), height("10 m"))).toEqual({ state: "keep-current", current: 9 });
+    expect(workspaceHelp(on(-0.5), height("2 m"))).toEqual({ state: "no-room" });
+    // b hangs at 5 m and must stay 3 m from the centre of a, so a may be up to 4 m tall, or 16 m, which does not fit.
+    const under = on(0, 1, [apart("clear", "a", "b", 3)], [{ ...box("b", 0), position: { x: 0, y: 5, z: 0 }, size: { width: 1, height: 0.2, depth: 1 } }]);
+    expect(offered(under, height("4.3 m"))).toEqual([4]);
+    for (let cm = 5; cm <= 1200; cm += 5) if (cm !== 100)
+      expect(workspacePlan(under, height(`${cm} cm`)).state, `${cm} cm`).toBe(cm <= 400 ? "ready" : "blocked");
+  });
+  it("goes on past an object in the way to the closest value that is free", () => {
+    // 7 m is free of b but overlaps c, and past c is 8.2 m; 1 m overlaps d, and past d is -0.2 m.
     const crowded = scene([box("a", -9), box("b", 4), box("c", 7.2), box("d", 0.8)], [apart("clear", "a", "b", 3)]);
-    expect(workspaceHelp(crowded, moveX("4 m"))).toEqual({ state: "other-checks", messages: ["Sibling objects in the same group overlap"] });
+    expect(offered(crowded, moveX("4 m"))).toEqual([-0.2, 8.2].sort((x, y) => Math.abs(x - 4) - Math.abs(y - 4)));
+    // Two in a row on one side, and nothing required.
+    expect(offered(scene([box("a", -9), box("b", 0), box("c", 1.4)], []), moveX("0.1 m"))).toEqual([-1, 2.4]);
+  });
+  it("proves that every value is blocked, and names what is in the way", () => {
+    // 6 m wide, and a 5 m box fills all but half a metre on each side.
+    const full = scene([{ ...box("a", 0), position: { x: 0, y: 5, z: 0 } }, box("b", 0, 0, 5)], [], 6);
+    const down: WorkspaceAction = { kind: "position", axis: "y", target: "a", quantity: quantity("1 m") };
+    expect(offered(full, down)).toEqual([2]);
+    full.objects[0] = { ...full.objects[0], position: { x: 0, y: 1, z: 5 } };
+    expect(workspaceHelp(full, { kind: "position", axis: "z", target: "a", quantity: quantity("0 m") })).toMatchObject({ state: "alternatives" });
+    const stuck = scene([{ ...box("a", 0, 5) }, box("b", 0, 0, 5)], [], 6);
+    stuck.objects[1].size.depth = 18;
+    expect(workspaceHelp(stuck, moveX("1 m"))).toEqual({ state: "in-the-way", objects: ["b"], requirements: [] });
+  });
+  it("stops at another check it cannot search past, and says which", () => {
+    const stair = scene([{ ...primitive("stair", "a", { position: { x: 0, y: 0.5, z: 0 }, size: { width: 1, height: 1, depth: 2 } }), params: { riser: 0.2, going: 0.4 }, provenance: "exact" as const }], []);
+    const help = workspaceHelp(stair, { kind: "resize", axis: "height", mode: "absolute", target: "a", quantity: quantity("2 m") });
+    expect(help).toMatchObject({ state: "other-checks", messages: [expect.stringContaining("steps at a")] });
+  });
+  it("does not search a direction, or the height of a leaning object under requirements", () => {
+    const leaning = scene([{ ...box("a", 0), position: { x: 0, y: 3, z: 0 }, rotation: { x: 0, y: 0, z: 30 } }, box("b", 4)], [apart("clear", "a", "b", 4.1)]);
+    expect(workspaceHelp(leaning, { kind: "resize", axis: "height", mode: "absolute", target: "a", quantity: quantity("30 m") })).toEqual({ state: "not-searched" });
+  });
+  it("agrees with trying every 5 cm in random crowded scenes", () => {
+    let seed = 7;
+    const next = () => (seed = (seed * 48271) % 2147483647) / 2147483647, cm = (from: number, to: number) => Math.round((from + next() * (to - from)) * 20) / 20;
+    const seen: Record<string, number> = {};
+    for (let round = 0; round < 120; round++) {
+      // Side by side with gaps, some too narrow for a 1 m box; they never overlap each other.
+      const others: Scene["objects"] = [];
+      for (let edge = cm(-4, -2); others.length < 4;) {
+        const wide = cm(0.5, 1.5);
+        if (edge + wide > 4) break;
+        others.push(box(`o${others.length}`, edge + wide / 2, cm(-0.4, 0.4), wide));
+        edge = edge + wide + cm(0, 1.6);
+      }
+      const rules = round % 3 ? [apart("clear", "a", "o0", cm(0.5, 3))] : [];
+      const s = scene([box("a", 0, round % 2 ? 0 : 0.5), ...others], rules, 8);
+      const action = (value: number): WorkspaceAction => round % 4 < 2 ? moveX(`${value} m`) : width(`${value} m`);
+      const passes = (value: number) => workspacePlan(s, action(value)).state === "ready";
+      const grid = Array.from({ length: 161 }, (_, i) => Math.round((round % 4 < 2 ? i * 5 - 400 : i * 5 + 5)) / 100).filter(passes);
+      const asked = round % 4 < 2 ? cm(-3, 3) : cm(1.1, 6), help = workspaceHelp(s, action(asked));
+      if (!help) continue;
+      seen[help.state] = (seen[help.state] ?? 0) + 1;
+      if (help.state === "alternatives") {
+        const near = Math.min(...help.alternatives.map(a => Math.abs(a.after - asked)));
+        for (const a of help.alternatives) expect(passes(a.after), JSON.stringify([round, a.after])).toBe(true);
+        if (grid.length) expect(near, `round ${round}`).toBeLessThanOrEqual(Math.min(...grid.map(v => Math.abs(v - asked))) + 0.0011);
+      } else if (help.state === "in-the-way" || help.state === "conflict") expect(grid, `round ${round}`).toEqual([]);
+    }
+    expect(seen.alternatives).toBeGreaterThan(30);
+    expect(seen["in-the-way"]).toBeGreaterThan(10);
   });
   it("keeps locked, unmeasurable and malformed cases apart", () => {
     const locked = structuredClone(pair);

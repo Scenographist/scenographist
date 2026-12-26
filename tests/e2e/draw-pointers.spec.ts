@@ -33,7 +33,7 @@ async function openDraw(page: Page, width: number) {
   await page.goto("/draw");
   await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
   await expect(page.getByTestId("canvas-drawing")).toBeVisible();
-  await expect(page.getByTestId("button-generate-vector")).toBeDisabled();
+  await expect(page.getByTestId("button-use-sketch")).toBeDisabled();
   await page.evaluate(() => {
     const canvas = document.querySelector("canvas")!;
     (window as any).drawEvents = [];
@@ -256,11 +256,11 @@ for (const width of [320, 390]) {
   });
 
   for (const input of ["touch", "pen", "mouse"] as const) {
-    test(`Draw ${input} enables Generate Vector and retains the same stroke on rotation at ${width}px`, async ({ page }) => {
+    test(`Draw ${input} enables Add to brief and retains the same stroke on rotation at ${width}px`, async ({ page }) => {
       await openDraw(page, width);
       const cdp = await page.context().newCDPSession(page);
       await stroke(page, cdp, input);
-      await expect(page.getByTestId("button-generate-vector")).toBeEnabled();
+      await expect(page.getByTestId("button-use-sketch")).toBeEnabled();
       expect((await pixels(page)).ink).toBeGreaterThan(100);
       await expectFits(page);
       // Check the intended buffer point, not just a nonempty canvas. CSS size and DPR differ.
@@ -279,10 +279,10 @@ for (const width of [320, 390]) {
       await expectFits(page);
       await expectSameGeometry(page, before);
       await tapControl(page, cdp, "button-undo");
-      await expect(page.getByTestId("button-generate-vector")).toBeDisabled();
+      await expect(page.getByTestId("button-use-sketch")).toBeDisabled();
       expect((await pixels(page)).ink).toBe(0);
       await tapControl(page, cdp, "button-redo");
-      await expect(page.getByTestId("button-generate-vector")).toBeEnabled();
+      await expect(page.getByTestId("button-use-sketch")).toBeEnabled();
     });
   }
 
@@ -322,10 +322,10 @@ for (const width of [320, 390]) {
     await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [primary, { ...palm, x: palm.x - 10, id: 1, force: .5 }] });
     // CDP touchMove supplies the remaining active contacts; touchEnd ends the sequence.
     await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [primary] });
-    await expect(page.getByTestId("button-generate-vector")).toBeDisabled();
+    await expect(page.getByTestId("button-use-sketch")).toBeDisabled();
     for (const p of points.slice(2)) await pointer(cdp, "touch", "move", p);
     await pointer(cdp, "touch", "up", points.at(-1)!);
-    await expect(page.getByTestId("button-generate-vector")).toBeEnabled();
+    await expect(page.getByTestId("button-use-sketch")).toBeEnabled();
     const result = await pixels(page);
     expect(result.bounds[1]).toBeGreaterThan(100); // No stroke to the secondary contact at 5% height.
     expect(await page.evaluate(() => (window as any).drawEvents.filter((e: any) => e.type === "pointerdown" && e.trusted).length)).toBe(2);
@@ -341,7 +341,7 @@ for (const width of [320, 390]) {
     for (const p of points.slice(1)) await pointer(cdp, "touch", "move", p);
     expect((await pixels(page)).ink).toBeGreaterThan(0);
     await pointer(cdp, "touch", "cancel", points.at(-1)!);
-    await expect(page.getByTestId("button-generate-vector")).toBeDisabled();
+    await expect(page.getByTestId("button-use-sketch")).toBeDisabled();
     expect((await pixels(page)).ink).toBe(0);
     await expect(page.getByTestId("button-undo")).toBeDisabled();
     await stroke(page, cdp, "pen");
@@ -357,7 +357,7 @@ for (const width of [320, 390]) {
     await pointer(cdp, "mouse", "move", points[5]);
     await pointer(cdp, "mouse", "up", points[5]);
     expect((await pixels(page)).ink).toBe(0);
-    await expect(page.getByTestId("button-generate-vector")).toBeDisabled();
+    await expect(page.getByTestId("button-use-sketch")).toBeDisabled();
     await tapControl(page, cdp, "button-redo");
     expect(await pixels(page)).toEqual(completed);
     // A resize during a live gesture cancels only the draft, never the committed stroke.
@@ -403,5 +403,5 @@ test("Draw retains shape and eraser history through display resizing", async ({ 
   await expect(page.getByTestId("button-redo")).toBeDisabled();
   await tapControl(page, cdp, "button-tool-select");
   await stroke(page, cdp, "mouse");
-  await expect(page.getByTestId("button-generate-vector")).toBeDisabled();
+  await expect(page.getByTestId("button-use-sketch")).toBeDisabled();
 });

@@ -248,7 +248,8 @@ test('phone 390 × 844 with touch and reduced motion: the list under the model, 
     const notice = page.getByTestId('viewport-context-lost');
     await expect(notice).toContainText('3D paused');
     await row('Bench 3').tap();
-    await expect(row('Bench 3')).toHaveAttribute('aria-selected', 'true');
+    // Its sheet lies over the list now; the row under it is the selected one.
+    await expect(page.locator('[data-object-list-row="bench-3"]')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('outline-plan').locator('[data-outline="bench-3"]')).toHaveAttribute('data-selected', 'true');
     const depth = page.getByRole('complementary', { name: 'Bench 3 size and position' }).getByLabel('Depth', { exact: true });
     await depth.fill('0.6');
