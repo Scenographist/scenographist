@@ -42,6 +42,14 @@
       "summary": "Adds project_media_versions: one row per scanned upload version.",
       "workerFirst": "Uploads fail once scanning is on, and the hourly quarantine sweep fails.",
       "workerRollback": "Safe. The older Worker does not read the table."
+    },
+    {
+      "number": 64,
+      "name": "0064_connector_connections.sql",
+      "pr": 0,
+      "summary": "Speckle import: connections, open previews and receipts.",
+      "workerFirst": "The Speckle routes fail once switched on, and the hourly preview sweep logs a warning. Nothing else reads it.",
+      "workerRollback": "Safe. The older Worker does not read the tables. Imported scenes need the Worker that knows their element kind to be edited."
     }
   ]
 }

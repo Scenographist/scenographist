@@ -23,6 +23,9 @@ import exportRoutes from "./routes/exports";
 import exportReadinessRoutes from "./routes/export-readiness";
 import exportReceiptRoutes from "./routes/export-receipts";
 import tokenRoutes from "./routes/tokens";
+import { createConnectionRoutes, type SpeckleClientFor } from "./routes/connections";
+import { sweepPreviews } from "./services/speckle-store";
+import { speckleClient } from "./services/speckle-client";
 import mcpRoutes from "./routes/mcp";
 import oauthRoutes from "./routes/oauth";
 import cadPartRoutes from "./routes/cad-parts";
@@ -63,11 +66,13 @@ const API_POLICY = "script-src 'none'; base-uri 'none'; form-action 'none'; fram
 /**
  * jobServices: retry and estimate for the render queue.
  * commandModel: the command-rail planner; tests inject a canned model.
+ * speckle: the reader for one Speckle connection; tests inject a fake.
  */
 export function createApp(
   breakdownModel?: BreakdownModel,
   jobServices: JobServices = {},
   commandModel?: CommandModel,
+  speckle: SpeckleClientFor = speckleClient,
 ) {
   const app = new Hono<AppEnv>();
 
@@ -204,6 +209,7 @@ export function createApp(
   app.route("/", exportReadinessRoutes);
   app.route("/", exportReceiptRoutes);
   app.route("/", tokenRoutes);
+  app.route("/", createConnectionRoutes(speckle));
   app.route("/", mcpRoutes);
   app.route("/", oauthRoutes);
   app.route("/", buildSheetRoutes);
@@ -256,6 +262,7 @@ export default {
     ctx.waitUntil(pruneTelemetry(env,controller.scheduledTime).catch(()=>{console.warn("Telemetry retention failed");}));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
     ctx.waitUntil(recoverExports(env).catch(()=>{console.warn("Export recovery sweep failed");}));
+    ctx.waitUntil(sweepPreviews(env,controller.scheduledTime).catch(()=>{console.warn("Import preview sweep failed");}));
     ctx.waitUntil(sweepRevocations(env,controller.scheduledTime).catch(()=>{console.warn("Withdrawal sweep failed");}));
   },
   /** Queue consumer: 3D generation, and one file per message for exports (#20). */

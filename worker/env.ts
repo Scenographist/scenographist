@@ -3,7 +3,7 @@
  *
  * Anything secret (SESSION_SECRET, GOOGLE_CLIENT_SECRET, STRIPE_*, MESHY_API_KEY,
  * TRIPO_API_KEY, WORLDLABS_API_KEY, SAM3D_API_KEY, SUPER_ADMIN_BOOTSTRAP_SHA256,
- * READINESS_SECRET)
+ * READINESS_SECRET, CONNECTOR_TOKEN_KEY)
  * is set via `wrangler secret put` and arrives here as a plain string; it is
  * never checked into wrangler.toml.
  */
@@ -106,6 +106,13 @@ export interface Env {
    * hosted provider. Unset keeps today's behaviour. See services/executionPolicy.ts.
    */
   EXECUTION_POLICY?: string;
+
+  /** Speckle import (#1124): "on" only after the owner gates in docs/speckle-import.md. */
+  SPECKLE_IMPORT_ENABLED?: string;
+  /** Speckle servers that may be read, by exact host name, separated by commas (#1125). Unset: none. */
+  SPECKLE_ALLOWED_HOSTS?: string;
+  /** Secret: 32 random bytes in base64. Encrypts connection tokens (#1125). Unset: no token can be stored. */
+  CONNECTOR_TOKEN_KEY?: string;
 
   /** Most bytes one account may store (#580). Unset means no limit. See services/storage-limit.ts. */
   ACCOUNT_STORAGE_LIMIT_BYTES?: string;

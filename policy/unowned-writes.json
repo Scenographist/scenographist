@@ -128,6 +128,13 @@
       ]
     },
     {
+      "file": "worker/services/speckle-store.ts",
+      "why": "The hourly sweep removes every account's expired previews.",
+      "statements": [
+        "DELETE FROM connector_previews WHERE expires_at <= ?"
+      ]
+    },
+    {
       "file": "worker/services/takes.ts",
       "why": "The same call made the take with its owner.",
       "statements": [

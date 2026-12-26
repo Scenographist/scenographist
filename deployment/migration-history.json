@@ -160,6 +160,10 @@
     {
       "name": "0046_fleet_keys_and_shares.sql",
       "sha256": "29f9512dabd3ab6f5f3bdcec9319d08ccf1760873d50a07d7d298a05f1dd9f4a"
+    },
+    {
+      "name": "0064_connector_connections.sql",
+      "sha256": "eb666f4f4bcf11c0bfb092817dca668ef42bdc3bcf260b773b5a0717fd90e7a8"
     }
   ],
   "durableObjects": [

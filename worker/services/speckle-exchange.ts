@@ -1,8 +1,8 @@
 /**
  * Speckle import (#143): the integration seam between the version-pinned
  * adapter (speckle-import.ts) and the Connect v1 exchange rules (#141/#217).
- * Still no route and no live client. A route, once the owner gates are met,
- * only has to supply these three stores and call startPreview/finishPreview.
+ * routes/connections.ts calls startPreview/finishPreview with the D1 stores of
+ * speckle-store.ts.
  *
  *  - PreviewStore: holds the server-side plan. A preview is taken once; the
  *    client only ever names its previewId.
@@ -24,7 +24,7 @@
  */
 import { CONNECT_CONTRACT, lastSuccessfulExchange, type Connection, type ExchangeReceipt, type ImportPreview } from "../../shared/connect-contract";
 import type { Scene, SceneOp } from "../../shared/scene";
-import { appliedVersion } from "../../shared/speckle-mapping";
+import { appliedVersion, SPECKLE_SCENE_SOURCE } from "../../shared/speckle-mapping";
 import {
   applySpeckleImport,
   previewSpeckleImport,
@@ -56,8 +56,7 @@ export interface ExchangeDeps {
   ids: () => string;
   now?: () => Date;
 }
-/** The scene log source for imported changes. */
-export const SPECKLE_SCENE_SOURCE = "connect:speckle";
+export { SPECKLE_SCENE_SOURCE };
 
 type Ctx = Omit<PreviewContext, "scene" | "projectOwnerId" | "previewId" | "now">;
 const notFound = { ok: false as const, status: 404, reason: "not_owner" as const, error: "not_owner" as const };
@@ -67,7 +66,7 @@ export async function startPreview(
   sceneId: string,
   selection: SpeckleSelection,
   ctx: Ctx,
-): Promise<{ ok: true; preview: ImportPreview } | (Refusal & { receipt: ExchangeReceipt | null })> {
+): Promise<{ ok: true; preview: ImportPreview; skipped: ImportPlan["skipped"] } | (Refusal & { receipt: ExchangeReceipt | null })> {
   const now = deps.now?.() ?? new Date();
   const owned = await deps.scenes.read(sceneId, ctx.userId);
   if (!owned) return { ...notFound, receipt: null };
@@ -81,7 +80,7 @@ export async function startPreview(
     return { ...r, receipt };
   }
   await deps.previews.put(r.plan);
-  return { ok: true, preview: r.preview };
+  return { ok: true, preview: r.preview, skipped: r.plan.skipped };
 }
 
 export type FinishResult =

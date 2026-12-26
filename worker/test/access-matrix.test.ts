@@ -122,6 +122,8 @@ const ACCESS: Record<string, Access> = {
   "GET /api/deleted": "session",
   "POST /api/tokens": "session",
   "GET /api/live-links": "session",
+  "GET /api/connections": "session",
+  "POST /api/connections": "session",
   "GET /api/live-links/proposals": "session",
   "GET /api/billing/credits": "session",
   "GET /api/billing/status": "session",
@@ -173,6 +175,9 @@ const ACCESS: Record<string, Access> = {
   "PUT /api/tasks/:id/active-sprint": "owner",
   "GET /api/sprints/:id": "owner",
   "DELETE /api/tokens/:id": "owner",
+  "DELETE /api/connections/:id": "owner",
+  "POST /api/connections/:id/previews": "owner",
+  "POST /api/connections/:id/previews/:previewId/decision": "owner",
   "POST /api/live-links/proposals/:id/approve": "owner",
   "POST /api/live-links/proposals/:id/reject": "owner",
   "GET /api/breakdowns/:id": "owner",
@@ -309,6 +314,9 @@ const unlimited = Object.create(env, {
       (name) => [name, { value: undefined }],
     ),
   ),
+  // Off by default (#1124), when these routes answer nobody.
+  SPECKLE_IMPORT_ENABLED: { value: "on" },
+  SPECKLE_ALLOWED_HOSTS: { value: "speckle.example.test" },
 }) as typeof env;
 async function send(path: string, init: RequestInit = {}, user?: TestUser) {
   const headers = new Headers(init.headers);
@@ -474,6 +482,12 @@ async function ownerFixture(user: TestUser) {
        VALUES ('prop-b', ?, ?, ?, 'blender', '[]', '[]', 0, 1)`,
     ).bind(user.id, scene.id, token.id),
   ]);
+  const connection = (await ok<{ connectionId: string }>(await send("/api/connections", json("POST", {
+    connector: "speckle", label: MARK, host: "speckle.example.test", sceneId: scene.id,
+  }), user), "connection")).connectionId;
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO connector_previews (id, user_id, connection_id, scene_id, plan, expires_at) VALUES ('preview-a', ?, ?, ?, '{}', '2999-01-01')").bind(user.id, connection, scene.id),
+  ]);
   const revision = (await getScene(user, scene.id)).revision;
   const edit1 = await ok<{ id: string; digest: string }>(
     await send(`/api/scenes/${scene.id}/workspace-edit/preview`, json("POST", { baseRevision: revision, action: widen }), user), "edit preview");
@@ -482,7 +496,7 @@ async function ownerFixture(user: TestUser) {
     requestId: creation, project: { kind: "existing", id: project }, title: MARK, discipline: "stage",
   }), user), "creation receipt");
   return {
-    creation,
+    creation, connection,
     edit: { id: edit1.id, digest: edit1.digest, quotedCredits: 0 }, publicationFile: publication.files[0].url, dimension: sheet.dimensions[0].key,
     project, estimate: estimateId, scene: scene.id, take, take2, cadObject, chat, task, sprint: "sprint-a", token: token.id, secret: token.token,
     file: file.id, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
@@ -512,7 +526,7 @@ function ownerPath(route: string, f: Ids): string {
   const first: [string, string][] = [
     ["/api/deleted/projects/", f.project], ["/api/deleted/scenes/", f.scene],
     ["/api/projects/", f.project], ["/api/scenes/", f.scene], ["/api/scene-creations/", f.creation], ["/api/takes/", f.take], ["/api/tasks/", f.task],
-    ["/api/sprints/", f.sprint], ["/api/tokens/", f.token], ["/api/live-links/proposals/", "prop-a"],
+    ["/api/sprints/", f.sprint], ["/api/tokens/", f.token], ["/api/live-links/proposals/", "prop-a"], ["/api/connections/", f.connection],
     ["/api/breakdowns/", f.breakdown], ["/api/commands/", f.command], ["/api/exports/", f.pkg],
     ["/api/generate/jobs/", "job-done"], ["/api/jobs/", "job-done"], ["/api/review-links/", f.link], ["/api/chats/", f.chat],
   ];
@@ -522,13 +536,17 @@ function ownerPath(route: string, f: Ids): string {
     .replace(/:(id|sceneId|chatId)\b/, id)
     .replace(":sequence", "1").replace(":fileId", f.file).replace(":objectId", "deck").replace(":worldId", "deck")
     .replace(":jobId", "job-layout").replace(":other", f.take2).replace(":digest", f.nativeFile)
-    .replace(":estimateId", f.estimate).replace(":format", "csv");
+    .replace(":previewId", "preview-a").replace(":estimateId", f.estimate).replace(":format", "csv");
 }
 
 /** A body the route accepts, so a refusal is not a validation error. */
 function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
   const bodies: Record<string, unknown> = {
     "PATCH /api/projects/:id": { title: "changed" },
+    "POST /api/connections/:id/previews": {
+      sceneId: f.scene, projectId: "a1b2c3d4e5", modelId: "0f1e2d3c4b", versionId: "1111aaaa01", originOffset: { x: 0, y: 0, z: 0 },
+    },
+    "POST /api/connections/:id/previews/:previewId/decision": { decision: "decline" },
     "POST /api/projects/:id/chats": { title: "changed" },
     "POST /api/projects/:id/versions": { description: "changed" },
     "POST /api/projects/:id/scenes": { title: "changed" },
@@ -972,6 +990,8 @@ const KEPT = ["projects", "scenes", "takes", "review_links", "review_comments", 
 describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => `/api/scenes/${a.scene}`]] as const)("a deleted %s", (kind, path) => {
   // Records that belong to the account, not to the project or scene, and the way back.
   const apart = (route: string) => /\/api\/(tasks|sprints|tokens|assets|deleted)\//.test(route) ||
+    // Like a token, a connection can always be taken back.
+    route === "DELETE /api/connections/:id" ||
     // The fixture's receipt is for another scene of the same project.
     (kind === "scene" && /\/api\/(projects|chats|breakdowns|scene-creations)\//.test(route));
   it("answers its owner as unknown on every route, link and token, shows in no list, and comes back whole", async () => {
@@ -990,9 +1010,9 @@ describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => 
       if (route === "GET /api/scene-creations/:id" && status === 200 && text === '{"state":"deleted"}') continue;
       if (status !== 404 || text.includes(MARK)) wrong.push(`${route}: ${status} ${text.slice(0, 120)}`);
     }
-    // What belongs to the account still answers, without naming what is deleted. A token names its
-    // scene still, so that it can be recognised and revoked.
-    for (const route of routesOf("session").filter((r) => r.startsWith("GET ") && !["GET /api/deleted", "GET /api/tokens"].includes(r))) {
+    // What belongs to the account still answers, without naming what is deleted. A token or a connection
+    // names its scene still, so that it can be recognised and revoked.
+    for (const route of routesOf("session").filter((r) => r.startsWith("GET ") && !["GET /api/deleted", "GET /api/tokens", "GET /api/connections"].includes(r))) {
       const res = await send(`${split(route).path}?sceneId=${a.scene}&scene=${a.scene}${kind === "project" ? `&projectId=${a.project}` : ""}`, {}, alice);
       const text = await res.text();
       const named = [a.scene, ...(kind === "project" ? [a.project] : [])].filter((id) => text.includes(id));

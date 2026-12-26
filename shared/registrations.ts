@@ -11,3 +11,5 @@ import "./lens/experience/registration";
 import "./playback/registration";
 import "./native/registration";
 import "./sound/registration";
+// Stays registered when Speckle import is off, or a scene holding an import could not be edited (#1124).
+import "./speckle-mapping";
