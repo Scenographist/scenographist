@@ -239,6 +239,8 @@ export async function importSelectedFile(
 
   const file = await input.client.getFile(fileId, input.signal).catch(() => null);
   if (!file || file.id !== fileId) return refuse("source_unavailable", 502);
+  // Without either, two contents would share one version id and a later change would look unchanged.
+  if (!file.headRevisionId && !file.version) return refuse("source_unavailable", 502);
   const source = sourceFor(file);
   const receipt = (over: Partial<ExchangeReceipt>): ExchangeReceipt => ({
     contract: CONNECT_CONTRACT,
