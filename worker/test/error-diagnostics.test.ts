@@ -113,6 +113,11 @@ describe("describeError", () => {
     [`Unexpected token 'h', "{"a": "hunter2"}" is not valid JSON`, "hunter2"],
     ['Unexpected identifier "hunter2x"', "hunter2"],
     ['sent Bearer "abcdefghijklmnop"', "abcdefgh"],
+    ["sent Bearer <abcdefghijklmnop>", "abcdefgh"],
+    ["sent Bearer+abcdefghijklmnop", "abcdefgh"],
+    ["user_session=abc123def", "abc123"],
+    ['{"session-id":"abc123def"}', "abc123"],
+    ['Unterminated string "hunter2x', "hunter2"],
     ["sent Bearer%20abcdefghijklmnop", "abcdefgh"],
     ['{"session":"abc123def"}', "abc123"],
     ['{"sessionId":"abc123def"}', "abc123"],
@@ -141,6 +146,15 @@ describe("describeError", () => {
       "D1_ERROR: UNIQUE constraint failed: export_packages.request_id at recoverPendingExportDispatches",
       "job 7f9c2ba4-e88f-4277-8c1b-3f2a7d5e9b10 timed out after 30000 ms",
     ]) expect(safeText(text, 500)).toBe(text);
+    expect(safeText('Unexpected number of rows for "scenes": expected 1, got 0', 500)).toBe('Unexpected number of rows for "scenes": expected 1, got 0');
+    // V8 shortens a long excerpt; the stack below it must stay.
+    for (const text of ["<!DOCTYPE html><html><body>hunter2 hunter2 hunter2</body></html>", '{"a":hunter2 and much more text than V8 repeats}', "hunter2"]) {
+      let error: unknown;
+      try { JSON.parse(text); } catch (e) { error = e; }
+      const logged = describeError(error);
+      expect(JSON.stringify(logged)).not.toContain("hunter2");
+      expect(logged.stack).toMatch(/ is not valid JSON\n\s+at /);
+    }
     expect(safeText(`Provider "meshy" returned 502 for job 12: Unexpected token '<', "<html>" is not valid JSON`, 500))
       .toMatch(/^Provider "meshy" returned 502 for job 12: Unexpected token '<', /);
   });

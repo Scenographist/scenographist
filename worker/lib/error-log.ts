@@ -19,12 +19,16 @@ export const ERROR_LOG_LIMITS = { name: 80, message: 500, stack: 2_000, stackLin
 
 const LOG_ONLY: [RegExp, string][] = [
   // JSON.parse quotes the text it could not read, quotes and all. The end may have been cut off.
-  [/(\bUnexpected (?:token|identifier|string|number|keyword|end|non-whitespace)[^"\n]{0,60})"[\s\S]*?(?:" is not valid JSON|$)/g, `$1${REDACTED}`],
-  [/"[^"]*" is not valid JSON/g, `${REDACTED} is not valid JSON`],
+  // The excerpt may hold quotes, and V8 ends a long one with "... is not valid JSON".
+  [/(\bUnexpected (?:token|non-whitespace|end|number|string)\b[^"\n]{0,60})(?:\.{3})?"[\s\S]{0,400}?"(?:\.{3})? is not valid JSON/g, `$1${REDACTED} is not valid JSON`],
+  [/"[^"\n]*"(?:\.{3})? is not valid JSON/g, `${REDACTED} is not valid JSON`],
+  // The end was cut off, so nothing after the opening quote is known to be safe on that line.
+  [/(\bUnexpected token\b[^"\n]{0,60}(?:\.{3})?")(?!\[redacted)[^"\n]*$/gm, `$1${REDACTED}`],
+  [/(\b(?:Unexpected identifier|Unterminated string)\b[^"'\n]{0,20}["'])[^"'\n]*/g, `$1${REDACTED}`],
   // Whatever follows the scheme, even a token without a digit.
-  [/\b(bearer|basic)(?:\s|%20|["'\\:=])+[A-Za-z0-9._~+/=%-]{8,}/gi, `$1 ${REDACTED}`],
+  [/\b(bearer|basic)(?:\s|%20|["'\\:=+<])+[A-Za-z0-9._~+/=%-]{8,}/gi, `$1 ${REDACTED}`],
   // Names too ordinary for the shared redactor.
-  [/\b(session(?:_?id)?|sid|pass(?:phrase|code)?|pwd|pin|otp)(["'\\]*\s*[:=]\s*["'\\]*)[^\s"'\\,;}&]+/gi, `$1$2${REDACTED}`],
+  [/(?<![A-Za-z0-9])((?:user[_-]?)?session(?:[_-]?id)?|sid|pass(?:phrase|code)?|pwd|pin|otp)(["'\\]*\s*[:=]\s*["'\\]*)[^\s"'\\,;}&]+/gi, `$1$2${REDACTED}`],
   // Padded base64, before its parts are taken for words.
   [/[A-Za-z0-9+/]{27,}={1,2}/g, REDACTED],
   // This app's session, review and reset tokens: 43 base64url characters, no prefix. Shorter ones only when they look random.
