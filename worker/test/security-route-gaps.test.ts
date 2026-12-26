@@ -120,7 +120,8 @@ describe("X sign-in", () => {
   it("is refused while X sign-in has only half its settings", async () => {
     delete settings.X_CLIENT_SECRET;
     const outbound = provider();
-    expect((await callback("?code=c&state=s", "oauth_state=s; oauth_verifier=v")).status).toBe(503);
+    const res = await callback("?code=c&state=s", "oauth_state=s; oauth_verifier=v");
+    expect([res.status, res.headers.get("Location")]).toEqual([302, "/login?error=twitter_unavailable"]);
     expect(outbound).not.toHaveBeenCalled();
   });
 });
@@ -138,6 +139,32 @@ describe("OAuth state", () => {
       expect(cookiesOf(res), "no session").toBe("");
     }
     expect(outbound).not.toHaveBeenCalled();
+    expect(await users()).toEqual([]);
+  });
+
+  it.each(["google", "twitter"])("brings a cancelled or broken %s sign-in back to the form, never to JSON (#1120)", async (provider) => {
+    for (const name of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "X_CLIENT_ID", "X_CLIENT_SECRET"] as const) settings[name] = "synthetic";
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const outbound = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("synthetic network failure"));
+    const visit = async (query: (state: string) => string) => {
+      const started = await request(`/api/auth/${provider}`, { redirect: "manual" });
+      const state = new URL(started.headers.get("Location")!).searchParams.get("state")!;
+      const res = await request(`/api/auth/${provider}/callback?${query(state)}`, { redirect: "manual", headers: { Cookie: cookiesOf(started) } });
+      expect([res.status, res.headers.get("Content-Type"), await res.text()]).toEqual([302, null, ""]);
+      expect(cookiesOf(res), "no session, and the state is used up").toBe("");
+      return res.headers.get("Location");
+    };
+    expect(await visit((state) => `error=access_denied&state=${state}`)).toBe(`/login?error=${provider}_cancelled`);
+    expect(await visit((state) => `error=server_error&state=${state}`)).toBe(`/login?error=${provider}_failed`);
+    // Not from a sign-in this browser started, so nothing it says is repeated.
+    expect(await visit((state) => `error=access_denied&state=${state}x`)).toBe(`/login?error=${provider}_failed`);
+    expect(outbound).not.toHaveBeenCalled();
+    expect(await visit((state) => `code=c&state=${state}`)).toBe(`/login?error=${provider}_failed`);
+    expect(outbound).toHaveBeenCalledOnce();
+    expect(logged).toHaveBeenCalled();
+    // A provider that answers with a page instead of JSON.
+    outbound.mockImplementation(async () => new Response("<html>", { status: 200 }));
+    expect(await visit((state) => `code=c&state=${state}`)).toBe(`/login?error=${provider}_failed`);
     expect(await users()).toEqual([]);
   });
 
