@@ -38,6 +38,7 @@ import { PlanCheckoutRunner } from "@/components/billing/plan-checkout-runner";
 import { ErrorBoundary, lazyRoute } from "@/components/error-boundary";
 import { NoIndex } from "@/components/no-index";
 import { useAuth } from "@/hooks/use-auth";
+import { useLiveFeed } from "@/hooks/use-live-feed";
 import { isSuperAdmin } from "@/components/admin/api";
 
 const Studio = lazyRoute(() => import("@/pages/studio"));
@@ -180,6 +181,7 @@ function AuthenticatedApp() {
   );
   // Palette-only, and only for operators; the server still decides access.
   const { user } = useAuth();
+  useLiveFeed(user?.id);
   const operator = isSuperAdmin(user);
   useEffect(() => {
     if (!operator) return;

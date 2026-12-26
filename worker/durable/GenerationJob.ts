@@ -12,6 +12,7 @@
  * One object per job (named by job id), so two pollers for the same job cannot
  * run concurrently.
  */
+import { publishChange } from "../services/feed";
 import type { Env } from "../env";
 import type { GenerationMessage } from "../queue";
 import { SubmissionUnknown } from "../lib/providerHttp";
@@ -774,13 +775,14 @@ export class GenerationJob implements DurableObject {
       .catch((e) => console.error(`Job ${job.jobId} failure hook failed:`, e));
   }
 
-  /** Tell open editors of the job's scene; never fails the job. */
+  /** Tell the owner's open pages and the editors of the job's scene; never fails the job. */
   private async notify(
     job: JobState,
     status: string,
     progress: number,
     error?: string,
   ) {
+    await publishChange(this.env, job.userId, { topic: "job", id: job.jobId, status, progress, sceneId: job.sceneId });
     if (!job.sceneId) return;
     try {
       await this.env.SCENE_GRAPH.get(

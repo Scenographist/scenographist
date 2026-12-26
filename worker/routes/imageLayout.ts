@@ -8,6 +8,7 @@
  * 503 "not configured" before any row is written. A finished job stores its
  * layout result as JSON in R2 and lists the key in output_keys.
  */
+import { publishJob } from "../services/feed";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -104,6 +105,7 @@ async function failLayoutJob(env: Env, userId: string, jobId: string, error: str
   )
     .bind(error, now(), jobId, userId)
     .run();
+  await publishJob(env, userId, jobId);
 }
 
 async function snapshot(env: Env, userId: string, id: string) {
@@ -288,6 +290,7 @@ export function createImageLayoutRoutes() {
     await c.env.GENERATION_JOB.get(c.env.GENERATION_JOB.idFromName(jobId))
       .fetch("https://do/cancel", { method: "POST" })
       .catch((e) => console.error(`Cancel of ${jobId} not delivered:`, e));
+    await publishJob(c.env, userId, jobId);
     return c.json({ cancelled: true });
   });
 

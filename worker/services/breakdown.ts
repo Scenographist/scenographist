@@ -1,3 +1,4 @@
+import { publishChange } from "./feed";
 import { liveScene } from "../db/deleted";
 import { briefLengthRefusal } from "../../shared/brief-policy";
 import {
@@ -344,12 +345,13 @@ export async function runBreakdown(
       )
       .run();
     if (!accepted.meta.changes) throw new ApiError(409, "The breakdown run changed; its late response was discarded");
+    await publishChange(env, record.user_id, { topic: "breakdown", id, status: "draft" });
   } catch (error) {
     const failure =
       error instanceof ApiError
         ? error
         : new ApiError(502, "Could not validate the model breakdown");
-    await env.DB.prepare(
+    const failed = await env.DB.prepare(
       "UPDATE breakdowns SET status='failed',duration_ms=?,error=?,updated_at=? WHERE id=? AND user_id=? AND status='working' AND updated_at=?",
     )
       .bind(
@@ -361,6 +363,7 @@ export async function runBreakdown(
         record.updated_at,
       )
       .run();
+    if (failed.meta.changes) await publishChange(env, record.user_id, { topic: "breakdown", id, status: "failed" });
     // A refusal by the model list or runtime policy keeps its capability and reason next to the run id.
     const refused = failure.details as { capability?: string; reason?: string } | undefined;
     throw new ApiError(failure.status, failure.message, {

@@ -48,6 +48,7 @@ import dressRoutes from "./routes/dress";
 import takeRoutes from "./routes/takes";
 import publicationRoutes from "./routes/publications";
 import { createCommandRoutes } from "./routes/commands";
+import live from "./routes/live";
 import worldRoutes from "./routes/worlds";
 import { createPartRoutes } from "./routes/parts";
 import hostFileRoutes from "./routes/hostFiles";
@@ -214,6 +215,7 @@ export function createApp(
   app.route("/", takeRoutes);
   app.route("/", publicationRoutes);
   app.route("/", createCommandRoutes(commandModel));
+  app.route("/", live);
   app.route("/", worldRoutes);
   app.route("/", hostFileRoutes);
 
@@ -247,6 +249,7 @@ const app = createApp(undefined, jobServices);
 export { SceneGraph } from "./durable/SceneGraph";
 export { GenerationJob } from "./durable/GenerationJob";
 export { WithdrawalLog } from "./durable/WithdrawalLog";
+export { UserFeed } from "./durable/UserFeed";
 
 export default {
   fetch: app.fetch,

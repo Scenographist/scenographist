@@ -1,3 +1,5 @@
+import { useLive } from "@/hooks/use-live-feed";
+import { pollEvery } from "@/lib/live-feed";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Scene } from "@shared/scene";
@@ -210,12 +212,13 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
       setView("package");
     },
   });
+  useLive();
   const status = useQuery<PackageStatus>({
     queryKey: ["/api/exports", packageId],
     enabled: open && !!packageId,
     refetchInterval: (q) => {
       const s = q.state.data?.status;
-      return s === "succeeded" || s === "failed" || s === "cancelled" ? false : 1500;
+      return s === "succeeded" || s === "failed" || s === "cancelled" ? false : pollEvery(1500);
     },
   });
   // Receipts exist only for whole packages of a saved take, so nothing else asks for them.

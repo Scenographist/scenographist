@@ -5,6 +5,7 @@
  * final message (resumed by services/export/dispatch.ts after a fault). Packages and files are
  * readable only by their owner (404 otherwise).
  */
+import { publishExport } from "../services/feed";
 import { hasTiming } from "../../shared/export/timing-files";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -332,6 +333,7 @@ exportsApp.post("/api/exports/:id/cancel", async (c) => {
     const again = await ownedPackage(c.env.DB, pkg.id, c.get("userId"));
     if (!again.cancelled_at) throw new ApiError(409, `The package has already ${again.status}`);
   }
+  await publishExport(c.env, pkg.id);
   return c.json({ id: pkg.id, status: "cancelled" });
 });
 
