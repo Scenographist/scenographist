@@ -110,6 +110,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/projects": "session",
   "POST /api/projects": "session",
   "POST /api/scenes/create": "session",
+  "GET /api/scene-creations/:id": "owner",
   "GET /api/tasks": "session",
   "POST /api/tasks": "session",
   "GET /api/sprints": "session",
@@ -467,7 +468,12 @@ async function ownerFixture(user: TestUser) {
   const revision = (await getScene(user, scene.id)).revision;
   const edit1 = await ok<{ id: string; digest: string }>(
     await send(`/api/scenes/${scene.id}/workspace-edit/preview`, json("POST", { baseRevision: revision, action: widen }), user), "edit preview");
+  const creation = crypto.randomUUID();
+  await ok(await send("/api/scenes/create", json("POST", {
+    requestId: creation, project: { kind: "existing", id: project }, title: MARK, discipline: "stage",
+  }), user), "creation receipt");
   return {
+    creation,
     edit: { id: edit1.id, digest: edit1.digest, quotedCredits: 0 }, publicationFile: publication.files[0].url, dimension: sheet.dimensions[0].key,
     project, estimate: estimateId, scene: scene.id, take, take2, cadObject, chat, task, sprint: "sprint-a", token: token.id, secret: token.token,
     file: file.id, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
@@ -495,7 +501,7 @@ function ownerPath(route: string, f: Ids): string {
   };
   if (special[route]) return special[route];
   const first: [string, string][] = [
-    ["/api/projects/", f.project], ["/api/scenes/", f.scene], ["/api/takes/", f.take], ["/api/tasks/", f.task],
+    ["/api/projects/", f.project], ["/api/scenes/", f.scene], ["/api/scene-creations/", f.creation], ["/api/takes/", f.take], ["/api/tasks/", f.task],
     ["/api/sprints/", f.sprint], ["/api/tokens/", f.token], ["/api/live-links/proposals/", "prop-a"],
     ["/api/breakdowns/", f.breakdown], ["/api/commands/", f.command], ["/api/exports/", f.pkg],
     ["/api/generate/jobs/", "job-done"], ["/api/jobs/", "job-done"], ["/api/review-links/", f.link], ["/api/chats/", f.chat],

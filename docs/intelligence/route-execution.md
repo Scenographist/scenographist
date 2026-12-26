@@ -6,10 +6,11 @@ and notes each request that reaches a route's own handler.
 
 ```bash
 node --import tsx scripts/intelligence/route-execution.ts --out routes.json
-node --import tsx scripts/intelligence/route-execution.ts --verify routes.json
+node --import tsx scripts/intelligence/route-execution.ts --verify routes.json --commit "$(git rev-parse HEAD)"
 ```
 
 Run it from a clean checkout. It needs no network and takes about 8 minutes on four cores.
+`--commit` makes `--verify` refuse a stale report, one of any other commit.
 Exit 0: every Worker test file ran and passed. 1: written, but partial. 2: refused, nothing written.
 
 ## What counts
@@ -26,7 +27,7 @@ Exit 0: every Worker test file ran and passed. 1: written, but partial. 2: refus
 - **Passing tests only.** Events from setup, from failed or skipped tests, or from an app a test built
   with other routes are discarded, and the number is reported.
 - **Repeats add nothing.** Each test file appears once per route and state, however many requests it makes.
-- **Missing evidence shows.** A test file that did not run, had no tests, failed or left no record makes the
+- **Missing evidence shows.** A test file that did not run, had no tests or only skipped ones, failed or left no record makes the
   report partial and is named. So does an unhandled error.
 
 ## Result at `0ac75045` (23 December 2026)

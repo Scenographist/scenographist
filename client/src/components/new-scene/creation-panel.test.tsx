@@ -119,6 +119,9 @@ it("a double submit sends one request, and Cancel before creating writes nothing
   fireEvent.submit(form);
   fireEvent.submit(form);
   await waitFor(() => expect(writes).toEqual(["POST /api/scenes/create"]));
+  // #543: a request on its way is busy, not unconfirmed.
+  expect(screen.queryByTestId("creation-interrupted")).toBeNull();
+  expect(screen.getByRole("button", { name: /^Creating/ })).toHaveProperty("disabled", true);
   await act(async () => { release(created()); });
   await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
   expect(writes).toEqual(["POST /api/scenes/create"]);
@@ -161,6 +164,30 @@ it("a refused sample (does not fit) keeps the form and stores no retry", async (
   expect(within(kept).getByRole("radio", { name: /Try a sample/ })).toHaveProperty("checked", true);
   expect(screen.queryByTestId("creation-interrupted")).toBeNull();
   expect(sessionStorage.getItem("free-scene-creation:creator")).toBeNull();
+});
+
+it("each refusal brings its alert into view and gives focus back to Create; a field being typed in keeps it (#543)", async () => {
+  const shown = vi.fn();
+  Element.prototype.scrollIntoView = function () { shown(this); };
+  try {
+    setup(projects, () => Response.json({ error: "The scene was refused" }, { status: 422 }));
+    act(() => openNewScene());
+    const panel = await screen.findByTestId("creation-panel");
+    await waitFor(() => expect(within(panel).getByTestId("creation-destination").textContent).toBe("Mirror pavilion"));
+    const create = () => screen.getByRole("button", { name: /^Create scene/ });
+    for (const n of [1, 2]) {
+      create().focus();
+      fireEvent.click(create());
+      await waitFor(() => expect(shown).toHaveBeenCalledTimes(n));
+      expect(shown).toHaveBeenLastCalledWith(screen.getByRole("alert"));
+      expect(document.activeElement).toBe(create());
+    }
+    // Focus the person has moved is left where it is.
+    screen.getByLabelText("Scene name").focus();
+    fireEvent.change(screen.getByLabelText("Scene name"), { target: { value: "Scene 2" } });
+    expect(document.activeElement).toBe(screen.getByLabelText("Scene name"));
+    expect(shown).toHaveBeenCalledTimes(2);
+  } finally { delete (Element.prototype as Partial<Element>).scrollIntoView; }
 });
 
 it("a 5xx reply may follow a commit, so it reads as not confirmed and keeps Retry once", async () => {

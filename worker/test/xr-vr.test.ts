@@ -165,6 +165,38 @@ describe('#384 VR session recovery and evidence (mocked XR, no device)', () => {
     expect(pb.events.filter((e: PlaybackEvent) => e.type === 'cue' && e.cueId === 'cue-c-enter')).toHaveLength(1);
   });
 
+  it('aims at a stop, open floor or nothing, from where the viewer now stands', async () => {
+    const xr = new MockXr();
+    const vr = new VrController(xrWorldFromSnapshot('take-a', threeRoomScene()), { xr });
+    const down = (forward: number) => vec(0, -1.2, -forward);
+    expect(vr.aim(vec(0, 1.2, 0), down(2))).toBeNull(); // not in VR
+    await vr.enter('standing', { stopId: 'stop-b' }); // at x = 0, facing +x
+    xr.last.frame(0, pose(0, 1.7, 0));
+    const open = vr.aim(vec(0, 1.2, 0), down(2))!;
+    expect([round(open.x, 6), round(open.z, 6), open.stop]).toEqual([2, 0, null]);
+    expect(vr.aim(vec(0, 1.2, 0), down(8.4))).toMatchObject({ x: 8, stop: { id: 'stop-c' } }); // near a stop snaps to it
+    expect(vr.aim(vec(0, 1.2, 0), down(4))).toBeNull(); // between rooms
+    expect(vr.aim(vec(0, 1.2, 0), vec(0, 0, -1))).toBeNull(); // level
+    xr.last.frame(11, null);
+    expect(vr.aim(vec(0, 1.2, 0), down(2))).toBeNull(); // tracking lost
+  });
+
+  it('draws the take before saying it is in VR, and ends the session when it cannot', async () => {
+    const xr = new MockXr(), focus = vi.fn(), seen: unknown[] = [];
+    const vr: VrController = new VrController(world(), { xr, focusDesktop: focus, present: async (session, space, kind) => { seen.push([session === xr.last, !!space, kind, vr.state]); } });
+    expect(await vr.enter('standing')).toBe(true);
+    expect(seen).toEqual([[true, true, 'local-floor', 'requesting']]);
+    await vr.exit();
+    const broken = new VrController(world(), { xr, focusDesktop: focus, present: async () => { throw new Error('no context'); } });
+    expect(await broken.enter('standing')).toBe(false);
+    expect(broken.state).toBe('desktop');
+    expect(broken.attachedListeners).toBe(0);
+    expect(xr.last.ended).toBe(true);
+    expect(xr.last.listenerCount).toBe(0);
+    expect(broken.events.at(-1)).toEqual({ type: 'entry-failed', message: 'The headset view could not be drawn; the desktop review is unchanged' });
+    expect(focus).toHaveBeenCalledTimes(2);
+  });
+
   it('measures simulated frame intervals and counts dropped frames', async () => {
     const xr = new MockXr({ hz: 90 });
     const vr = new VrController(world(), { xr });
