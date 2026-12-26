@@ -34,9 +34,11 @@ A migration on `main` is never renamed or edited: a database may already have it
 | 0046 | #977, fleet keys and shares | Fleet fixture routes fail | Safe for the schema; the earlier Worker does not read the new tables |
 | 0047 | #943, reservation time | No credit can be reserved | Safe |
 | 0048 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
+| 0057 | owner review comments (#1090, #1091) | The owner's review and take list fail; review links still work | Safe; the owner's comments on takes are kept but not shown |
+| 0058 | notices (#1093) | Notices are not stored; reviews and jobs still work | Safe |
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. They were never used and stay
-empty. The next free number is 0049.
+empty. 0049 to 0056 were skipped here for other open work. The next free number is 0059.
 
 ## Applying and undoing
 
