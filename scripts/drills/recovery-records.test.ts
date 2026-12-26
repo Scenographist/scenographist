@@ -4,7 +4,7 @@ import type { RestoreRecords, WithdrawalEntry } from "../../shared/withdrawal-hi
 import { prepareIsolatedRestore } from "./recovery-fence";
 import { planReopen, reopenProblems, type RestoredState } from "./recovery-reopen";
 import { readdirSync, readFileSync } from "node:fs";
-import { fromRecords, type Decisions, type RestorePoint } from "./recovery-records";
+import { fromRecords, type Decisions, type HighestRevisions, type RestorePoint } from "./recovery-records";
 
 const day = (n: number) => new Date(Date.UTC(2026, 5, n)).toISOString();
 const entry = (sequence: number, kind: WithdrawalEntry["kind"], id: string, more: Partial<WithdrawalEntry> = {}): WithdrawalEntry =>
@@ -15,11 +15,11 @@ const backup = { projectId: "p", revision: 9, sceneDigest: "b".repeat(64), histo
 const point: RestorePoint = { userId: "u", takenAt: day(10), closedAt: day(20), revisionsKeptSince: day(1) };
 const records = (entries: WithdrawalEntry[], more: Partial<RestoreRecords> = {}): RestoreRecords => ({
   readAt: day(21), history: { entries, prunedThrough: 3, through: 3 + entries.length },
-  coverage: { since: day(2), last: day(20) }, issuedRevisions: { s: 12 }, ...more,
+  coverage: { since: day(2), last: day(20) }, witnessedThrough: null, issuedRevisions: { s: 12 }, editedScenes: ["s"], registeredScenes: ["s"], liveRevisions: null, recentlyDeleted: null, ...more,
 });
 const usual = [entry(4, "file", "a", { projectId: "p" }), entry(5, "review-link", "l")];
-const scenes = [{ id: "s", revision: 9 }];
-const run = (r = records(usual), p: Partial<RestorePoint> = {}, decisions?: Decisions, restored = scenes) => fromRecords(backup, { ...point, ...p }, r, restored, decisions);
+const scenes = [{ id: "s", revision: 9, editedAt: day(9) as string | null }];
+const run = (r = records(usual), p: Partial<RestorePoint> = {}, decisions?: Decisions, restored = scenes, highest?: HighestRevisions) => fromRecords(backup, { ...point, ...p }, r, restored, decisions, highest);
 const missing = (...args: Parameters<typeof run>) => { const out = run(...args); return out.state === "held" ? out.missing : []; };
 function verified(entries: WithdrawalEntry[], decisions?: Decisions) {
   const out = run(records(entries), {}, decisions);
@@ -76,17 +76,51 @@ test("an unconfirmed deletion waits for a person, and the answer is followed", (
   assert.deepEqual(missing(records([open[0], entry(5, "file", "a", { projectId: "p", change: "returned" })])), []);
 });
 
-test("takes the highest revision from the coordinator, or from a backup newer than the release", () => {
-  const revision = (issued: Record<string, number | null>) => {
-    const out = run(records(usual, { issuedRevisions: issued }));
-    return out.state === "read" ? out.sceneRevisions : out.missing;
-  };
-  assert.deepEqual(revision({ s: 12 }), { s: 12 });
-  assert.deepEqual(revision({ s: null }), { s: 9 });
-  assert.deepEqual(revision({ s: 9 }), { s: 9 });
-  assert.deepEqual(revision({ s: 8 }), ["the highest revision of scene s: its coordinator says 8, below the backup's 9"]);
-  assert.deepEqual(revision({}), ["an answer from the coordinator of scene s"]);
+/** What each witness says about scene s, which the backup has at 9. */
+function revision(more: Partial<RestoreRecords>, highest?: HighestRevisions, editedAt: string | null = day(9)) {
+  const out = run(records(usual, more), {}, undefined, [{ id: "s", revision: 9, editedAt }], highest);
+  return out.state === "read" ? out.sceneRevisions.s : out.missing;
+}
+const never = { issuedRevisions: { s: null }, editedScenes: [], registeredScenes: [] };
+
+test("takes the highest revision from the coordinator, or from the backup when nothing was edited since recording began", () => {
+  assert.equal(revision({}), 12);
+  assert.equal(revision({ issuedRevisions: { s: 9 } }), 9);
+  // Never edited, or last edited before recording began.
+  assert.equal(revision(never, undefined, null), 9);
+  assert.equal(revision(never, undefined, day(1)), 9);
+  assert.deepEqual(revision({ issuedRevisions: {} }), ["an answer from the coordinator of scene s"]);
   assert.deepEqual(missing(undefined, { revisionsKeptSince: day(11) }), ["a backup taken after the highest revision was kept"]);
+});
+
+test("a coordinator that lost its number does not pass for an unedited scene", () => {
+  const lost = "the highest revision of scene s: it was edited while recording was on, and its coordinator has no number";
+  assert.deepEqual(revision({ issuedRevisions: { s: null }, registeredScenes: [] }), [lost]);
+  // An interrupted first edit leaves the same evidence, and is held the same way.
+  assert.deepEqual(revision({ issuedRevisions: { s: null } }, undefined, null), [lost]);
+  assert.deepEqual(revision({ issuedRevisions: { s: 8 } }), ["the highest revision of scene s: its coordinator says 8, below the backup's 9"]);
+  // The replaced database, while it can be read, is one more witness.
+  assert.deepEqual(revision({ issuedRevisions: { s: 10 }, liveRevisions: { s: 12 } }),
+    ["the highest revision of scene s: its coordinator says 10, below the replaced database's 12"]);
+  assert.deepEqual(revision({ ...never, liveRevisions: { s: 12 } }, undefined, null),
+    ["the highest revision of scene s: the replaced database has 12, and its coordinator has no number"]);
+  assert.equal(revision({ liveRevisions: { s: 12 } }), 12);
+  assert.equal(revision({ liveRevisions: {} }), 12);
+});
+
+test("a person's number is used only when a coordinator lost its own, and never below what is known", () => {
+  const lost = { issuedRevisions: { s: null }, registeredScenes: [], liveRevisions: { s: 11 } };
+  assert.equal(revision(lost, { s: 11 }), 11);
+  assert.equal(revision(lost, { s: 40 }), 40);
+  for (const s of [10, 11.5, Number.NaN, -1]) assert.equal(typeof revision(lost, { s }), "object", String(s));
+  assert.equal(revision({}, { s: 40 }), 12);
+});
+
+test("a withdrawal record that lost its list is held, whatever a person says about the scene", () => {
+  const by = (who: string) => [`a complete withdrawal record: ${who} shows scene s was edited while recording was on, and the record does not`];
+  assert.deepEqual(revision({ editedScenes: [] }, { s: 40 }), by("its coordinator"));
+  // Both lost: the backup's own history still shows the edit.
+  assert.deepEqual(revision(never, { s: 40 }), by("the backup"));
 });
 
 test("stays closed while admin access that was revoked works again", () => {
@@ -112,4 +146,11 @@ test("no Worker code can put a live record or coordinator back to an earlier tim
   const files = readdirSync("worker", { recursive: true, encoding: "utf8" }).filter(f => f.endsWith(".ts") && !f.startsWith("test"));
   assert(files.length > 50);
   for (const f of files) assert.doesNotMatch(readFileSync(`worker/${f}`, "utf8"), /RestoreBookmark|getBookmarkForTime/, f);
+});
+
+test("holds when the record is shorter than its witness saw, or its reader is too old to say", () => {
+  assert.deepEqual(missing(records(usual, { witnessedThrough: 5 })), []);
+  assert.deepEqual(missing(records(usual, { witnessedThrough: 4 })), []);
+  assert.deepEqual(missing(records(usual, { witnessedThrough: 7 })), ["a complete withdrawal record: it ends at entry 5, and its witness saw entry 7"]);
+  assert.equal(missing(records(usual, { witnessedThrough: undefined } as never)).length, 1);
 });

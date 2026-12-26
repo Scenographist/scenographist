@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 import { ApiError } from "../lib/errors";
-import { COVERAGE_GAP_DAYS, COVERAGE_OBJECT } from "../durable/WithdrawalLog";
+import { COVERAGE_GAP_DAYS, COVERAGE_OBJECT, witnessObject } from "../durable/WithdrawalLog";
 import type { WithdrawalTarget } from "../../shared/withdrawal-history";
 
 /** The withdrawal record (#548). Nothing is recorded unless WITHDRAWAL_RECORD is "on". */
@@ -10,6 +10,15 @@ type LogEnv = Omit<WithdrawalEnv, "DB">;
 const recording = (env: LogEnv) => env.WITHDRAWAL_RECORD === "on";
 const log = (env: LogEnv, name: string) => env.WITHDRAWAL_LOG.get(env.WITHDRAWAL_LOG.idFromName(name));
 
+/** Best effort: a witness that is behind can only miss a rewind, never report a false one. */
+async function witness(env: LogEnv, userId: string, sequence: number): Promise<void> {
+  try {
+    await log(env, witnessObject(userId)).witness(sequence);
+  } catch (e) {
+    console.error("Withdrawal not witnessed", e);
+  }
+}
+
 /** The change happened. If this fails the entry stays unconfirmed for a person to read. */
 async function confirm(env: LogEnv, userId: string, sequence: number): Promise<void> {
   try {
@@ -17,6 +26,7 @@ async function confirm(env: LogEnv, userId: string, sequence: number): Promise<v
   } catch (e) {
     console.error("Withdrawal not confirmed", e);
   }
+  await witness(env, userId, sequence);
 }
 
 /**
@@ -49,7 +59,7 @@ export async function withdraw<T>(env: LogEnv, userId: string, target: Withdrawa
 export async function recordRevoked(env: LogEnv, userId: string, target: WithdrawalTarget): Promise<void> {
   if (!recording(env)) return;
   try {
-    await log(env, userId).withdrawn([target]);
+    await witness(env, userId, await log(env, userId).withdrawn([target]));
   } catch (e) {
     console.error("Revocation not recorded yet", e);
   }
@@ -72,6 +82,22 @@ export async function storeFile<T>(env: LogEnv, userId: string, projectId: strin
   const stored = await store();
   if (sequence !== null) await confirm(env, userId, sequence);
   return stored;
+}
+
+/**
+ * Before a scene's first edit since recording began. False when recording is
+ * off. If it cannot be noted the edit is refused: letting it through would make
+ * a coordinator that later loses its data look like a scene nobody edited.
+ */
+export async function noteSceneEdited(env: LogEnv, userId: string, sceneId: string): Promise<boolean> {
+  if (!recording(env)) return false;
+  try {
+    await log(env, userId).sceneEdited(sceneId);
+    return true;
+  } catch (e) {
+    console.error("Withdrawal record unavailable", e);
+    throw new ApiError(503, "This change could not be saved right now. Nothing was changed; try again.");
+  }
 }
 
 const SWEEP_LIMIT = 1000;
@@ -98,6 +124,6 @@ export async function sweepRevocations(env: WithdrawalEnv, nowMs: number): Promi
   if (results.length > SWEEP_LIMIT) throw new Error("Too many recent revocations for one sweep");
   const byUser = new Map<string, WithdrawalTarget[]>();
   for (const { kind, id, user_id } of results) byUser.set(user_id, [...(byUser.get(user_id) ?? []), { kind, id }]);
-  for (const [userId, targets] of byUser) await log(env, userId).withdrawn(targets);
+  for (const [userId, targets] of byUser) await witness(env, userId, await log(env, userId).withdrawn(targets));
   await coverage.cover(true, at);
 }

@@ -37,7 +37,8 @@ Everything happens while the restored copy is closed to people, tools and queues
 
 | What | What the plan does |
 | --- | --- |
-| Scenes | Numbered one above the highest revision ever issued. The Worker's normal 409 then refuses every older editor. Content is unchanged. |
+| Scenes | Numbered one above the highest revision ever issued. The Worker's normal 409 then refuses every older editor. Content and the time of the last edit are unchanged. |
+| Projects and scenes in Recently deleted | Nothing. The runner holds until the copy has them there too: [restore-maintenance.md](restore-maintenance.md#recently-deleted). |
 | Brief draft | The same, by draft version. A draft discarded since the backup stays discarded. |
 | Deleted files, scenes, chats and tasks | Removed again, unless the file was uploaded again later. Any object the manifest does not list is removed too. |
 | Revoked review links and tokens | Revoked again. |
@@ -88,19 +89,17 @@ hand. It also deletes a chat and a task, and deletes a file and uploads it again
 | Tabletop: operator unavailable, credentials replaced | **Not run.** Needs people; script below. The offline check only shows that a missing or doubled role holds the restore. |
 | Rollback floor and owner per store | **Not assigned.** The owner fills in the table below. |
 | Browser editor rejoining after a restore | **Not run here.** The server's refusal and an open socket are covered. |
-| Credit wallet reservations (#360) | **Not covered.** No wallet is funded. Recorded job cost is checked. |
+| Credits (#360) | **Not restored.** The runner holds until a named person has compared each account that has a wallet with the provider's and Stripe's records. No wallet is funded today. |
+| One account put back into the live database | **Not built.** One account can be reopened from an isolated copy that holds only that account; moving it into the live database is not covered. |
 
 ## Known gaps
 
-- **A coordinator that lost everything looks like a scene never edited** since the release:
-  both have no number, and the backup's revision is used. A number below the backup's
-  holds the restore. That also happens to a scene edited while the Worker was rolled back,
-  until its next edit.
-- **No tool runs this against a real environment yet.** `readRestoreRecords` has to run
-  in a Worker bound to the live objects, and no route calls it. A separate maintenance
-  Worker with `script_name` bindings could. That needs an owner's approval.
-- **One project at a time.** After restoring a whole database, every account and project
-  in it needs its own plan before anything opens.
+- **A lost record cannot be repaired.** If an account's withdrawal record lost its data, that
+  account stays held, also for later backups. A person has to rebuild what was deleted.
+- **A coordinator put back in time to a number at or above the backup's** is noticed only while
+  the database being replaced can still be read.
+- **No tool runs this against a real environment yet.** The reader and the runner exist and are
+  switched off: [restore-maintenance.md](restore-maintenance.md).
 - **The brief draft's highest version, and jobs proven never sent,** are still supplied by
   hand. The draft is in R2, so read it before restoring R2.
 - **D1 Time Travel restores the whole database in place**, not one project, and does
@@ -109,6 +108,8 @@ hand. It also deletes a chat and a task, and deletes a file and uploads it again
 - **A password reset after the backup is undone.** The old password works again, even if
   it was stolen. Nothing outside the database records a reset, so decide before opening
   whether everyone must choose a new one.
+- **What was in Recently deleted is known only from the database being replaced.** If it cannot be
+  read, a named person settles it for each account.
 - **Subscriptions and Stripe events** go back with D1 and must be reconciled with Stripe.
 - **Runs started after the backup** have no restored row, so their cost is missing
   from usage figures. Take it from the provider's own records.
@@ -120,8 +121,9 @@ hand. It also deletes a chat and a task, and deletes a file and uploads it again
   revokes it, because the database requires one. Other accounts need their own plan.
 - **A record that was put back in time** is noticed when it has had no hourly run since
   closing, is shorter than at the backup, or a coordinator is below the restored scene.
-  One account's record rewound on its own to just after the backup is not noticed. Nothing
-  in the Worker can do that, and a test keeps it so.
+  One account's record rewound on its own, even to just after the backup, is shorter than its
+  witness: a second object per account that holds the highest entry seen. If both are rewound
+  together it is not noticed. Nothing in the Worker can rewind either, and a test keeps it so.
 
 ## Highest revision
 
@@ -132,9 +134,7 @@ Each scene's coordinator keeps the highest revision the scene may have used, in 
   nothing changes. If the edit then fails, the number is one too high, which is safe.
 - It never goes down, and it stays after the scene is deleted for good. Only that number stays.
   While a scene is in [Recently deleted](recently-deleted.md), all of it is kept.
-- **A scene with no number has not been edited or deleted since this was released.** Its
-  revision in any backup taken after the release is right. For an older backup, hold the
-  restore.
+- For a backup older than this release, hold the restore.
 - A restore must ask the live coordinator. A
   [database export](https://developers.cloudflare.com/durable-objects/observability/export-database/)
   can miss the latest writes.
@@ -142,6 +142,31 @@ Each scene's coordinator keeps the highest revision the scene may have used, in 
 - Rolling the Worker back is safe for scenes, but edits and deletions made meanwhile are
   not noted, and a deletion removes the number. After rolling forward, count the release
   date from then.
+
+## No number: never edited, or lost?
+
+Both look the same from the coordinator. So the account's withdrawal record keeps a second
+fact: which scenes were edited while recording was on (`edited_scenes`, ids and one time).
+
+- **Order:** the record first, then the coordinator remembers it did so, then the number, then
+  the edit. An interruption leaves too much evidence, never too little.
+- It is asked once per scene. If the record cannot be reached, that first edit gets a 503 and
+  is not saved. Later edits do not depend on it.
+- A scene edited before recording was on is added at its next edit. Until then its backup has
+  its highest revision, because the backup must be newer than `coverage.since`.
+
+| Coordinator | Record has the scene | Other evidence | Result |
+| --- | --- | --- | --- |
+| Number at or above every other | either | none against it | Use the number |
+| No number | no | no edit since recording began | Never edited: use the backup's |
+| No number | yes | | **Held.** Lost, or its first edit was interrupted |
+| Number below the backup or the replaced database | either | | **Held.** Lost data or put back in time |
+| Remembers registering | no | | **Held.** The record lost data |
+| Any | no | the backup has an edit made since recording began | **Held.** The record lost data |
+
+A person can answer the first two held cases with the highest revision from another source,
+such as `scene_operations` in the replaced database. It cannot be below any number already
+known. The last two have no such answer: a record that lost this list may have lost deletions.
 
 ## Tabletop script
 

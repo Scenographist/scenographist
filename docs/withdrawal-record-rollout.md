@@ -45,7 +45,7 @@ Write down the time of stages 2 and 5. A restore can only use a backup taken aft
 ## What to watch after stages 2 and 5
 
 - **503 on deletions or on re-uploading a deleted file.** The record could not be reached,
-  so nothing was deleted. A few are harmless; if they continue, set recording to `"off"`.
+  so nothing was deleted. The same for the first edit of a scene. A few are harmless; if they continue, set recording to `"off"`.
 - **`Revocation not recorded yet` in the logs.** The revocation itself worked. The hourly
   run records it.
 - **`coverage.last` older than two hours.** The hourly run is failing. After two days
