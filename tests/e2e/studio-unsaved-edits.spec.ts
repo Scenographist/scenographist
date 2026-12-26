@@ -286,3 +286,46 @@ test('a scene that cannot be loaded says why in plain words', async ({ page, con
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Unsaved edits', exact: true })).toBeVisible();
 });
+
+// Studio asks again by itself: when the live connection opens, and every five seconds without one.
+for (const live of ['opens late', 'never opens']) test(`the page of a scene that cannot be loaded stays put when the live connection ${live}`, async ({ page, context }) => {
+  await fixtureOwner(context, 'unsaved-replies');
+  const scene = await create(context);
+  let asked = 0, failing = true;
+  await page.routeWebSocket(/\/live$/, async (ws) => {
+    if (live === 'never opens') return void ws.close();
+    await expect.poll(() => asked).toBe(1);
+    await page.getByRole('button', { name: 'New empty scene' }).and(page.locator(':focus')).waitFor();
+    ws.connectToServer();
+  });
+  await page.route(`**/api/scenes/${scene.id}`, async (route) => {
+    asked++;
+    if (!failing) return route.continue();
+    // Long enough to see what the page shows meanwhile.
+    if (asked > 1) await new Promise((done) => setTimeout(done, 500));
+    await route.fulfill({ status: 503, json: { detail: 'synthetic' } });
+  });
+  await page.goto(`/studio/${scene.id}`);
+  const heading = page.getByRole('heading', { name: 'Scene could not be opened' }), other = page.getByRole('button', { name: 'New empty scene' });
+  await expect(heading).toBeVisible();
+  await page.evaluate(() => {
+    const w = window as unknown as { blinks: number };w.blinks = 0;
+    new MutationObserver(() => { if (document.body.innerText.includes('Loading scene')) w.blinks++; }).observe(document.body, { subtree: true, childList: true });
+  });
+  await other.focus();
+  const again = page.waitForResponse((r) => r.url().endsWith(`/api/scenes/${scene.id}`), { timeout: 15_000 });
+  await again;
+  await expect(heading).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { blinks: number }).blinks), 'times the page was replaced').toBe(0);
+  await expect(other).toBeFocused();
+
+  // Retry says so while it asks, and the scene opens once it can be read.
+  const retry = page.getByRole('button', { name: 'Retry', exact: true });
+  await retry.click();
+  await expect(page.getByRole('button', { name: 'Retrying…' })).toBeDisabled();
+  await expect(retry).toBeEnabled();
+  failing = false;
+  await retry.click();
+  await expect(heading).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Unsaved edits', exact: true })).toBeVisible();
+});
