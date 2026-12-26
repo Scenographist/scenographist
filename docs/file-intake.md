@@ -30,6 +30,8 @@ With scanning on, `POST /api/projects/:id/files` and the Drive import keep the f
 - **Rejected:** 422, and the file is never listed or served. Sending it again does not scan it again.
 - **No scanner, an outage, a timeout or an unclear answer:** 503, and nothing is added. Sending the same file again retries, up to three times in all. After that it stays refused, even if the cause was a short outage, until `FILE_SCANNER_ID` changes.
 - **`POST /api/assets`** belongs to no project, so it is scanned in memory and stored only after a clean answer. Nothing is kept otherwise, and tries are not counted.
+- **Chat attachments** and sketches saved to a project use `POST /api/projects/:id/files`, so they are held and scanned like any project file. A message can only attach a file of its own project ([project-files.md](project-files.md)).
+- **Small pictures** (`PUT /api/projects/:id/files/:fileId/thumbnail`, at most 64 KB) are scanned in memory too, and are stored only for a file that may be opened.
 - **Splat scans** can be 100 MB, too large to hold in memory, so they answer 503 while scanning is on.
 - **Withdrawing a check** (`revokeProjectFile`) stops the project file from being opened, used as a reference or added again. The owner can still see its name and delete it. No screen or route withdraws one yet. Copies already downloaded cannot be recalled.
 - **Not covered:** files stored earlier, generated files and files from rendering hosts are not scanned.
