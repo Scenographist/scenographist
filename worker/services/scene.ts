@@ -51,6 +51,14 @@ export async function sceneRequest(
     ? response
     : new Response(response.body, response);
 }
+/** Tell the owner's open editors of a scene. The change it is about is already stored, so this never fails it. */
+export async function tellOwners(env: Env, userId: string, sceneId: string, event: { type: string }) {
+  try {
+    await sceneRequest(env, userId, sceneId, "/notify", "POST", event);
+  } catch (e) {
+    console.error("Open editors were not told", e);
+  }
+}
 export function writeScene(
   env: Env,
   userId: string,

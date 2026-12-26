@@ -362,7 +362,7 @@ export interface SceneReviewStatus {
   /** Open pins whose object changed in the latest take. */
   outOfDatePins: number;
 }
-export type NeedsYouKind = "failed_job" | "review" | "comment" | "decision";
+export type NeedsYouKind = "failed_job" | "review" | "comment" | "decision" | "proposal";
 /** Where an item's action leads: Open queue, Open review or Open in Studio. */
 export type NeedsYouTarget = "queue" | "review" | "studio";
 export interface NeedsYouItem {
@@ -397,6 +397,8 @@ export interface NeedsYou {
    * Absent from older servers.
    */
   decisions?: NeedsYouCount | null;
+  /** Paid changes a connected app proposed, waiting for approval (#1094). Absent from older servers. */
+  proposals?: NeedsYouCount | null;
   /**
    * One entry per counted thing, newest first (#163), at most itemLimit per
    * kind. Absent from older servers.

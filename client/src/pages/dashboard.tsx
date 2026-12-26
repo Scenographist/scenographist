@@ -547,6 +547,8 @@ export function NeedsYouStrip({ data, error }: { data?: NeedsYou; error: Error |
         {entry("Jobs failed", data?.failedJobs.count, data?.failedJobs.scenes, data && data.failedJobs.scenes.length > 1 ? "/queue?status=failed" : null)}
         {data && data.decisions !== undefined &&
           entry("Decisions to act on", data.decisions?.count ?? null, data.decisions?.scenes, null)}
+        {data && data.proposals !== undefined &&
+          entry("Proposals to approve", data.proposals?.count ?? null, data.proposals?.scenes, null)}
       </div>
       {data?.items && <NeedsYouList items={data.items} truncated={truncatedKinds(data)} />}
     </section>
@@ -563,12 +565,14 @@ const kindLabel: Record<NeedsYouItem["kind"], string> = {
   review: "Awaiting decision",
   comment: "Comment",
   decision: "Decision",
+  proposal: "Proposal",
 };
 const truncatedLabel: Record<NeedsYouItem["kind"], string> = {
   failed_job: "failed jobs",
   review: "review links awaiting a decision",
   comment: "unresolved comments",
   decision: "decisions",
+  proposal: "proposals",
 };
 /** A kind whose items the server capped: how many came back of how many. */
 export interface TruncatedKind {
@@ -584,6 +588,7 @@ export function truncatedKinds(data: NeedsYou): TruncatedKind[] {
     ["review", data.reviews],
     ["comment", data.comments],
     ["decision", data.decisions],
+    ["proposal", data.proposals],
   ];
   return kinds
     .filter(([, c]) => c?.truncated)

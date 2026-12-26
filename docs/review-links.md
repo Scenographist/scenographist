@@ -212,6 +212,12 @@ Studio edits stops with `ViewpointEditor`
 
 ## Presence
 
+The owner's open Studio is told as well (#1094): `{type: "review", change}` after
+each comment, resolve, reopen or decision, and `{type: "review-presence",
+reviewers}` when a reviewer joins, leaves or changes their name. Studio then reads
+its own lists again. These, job progress and proposals go to owner sockets only;
+a reviewer's socket gets only its own link's comments, decisions and presence.
+
 The scene's Durable Object accepts reviewer sockets with role `reviewer`
 (at most 12 per link; the 13th is refused with 503 and a stated reason).
 Reviewers send `{type:"presence", name?, camera?:{position,target}}`; the object

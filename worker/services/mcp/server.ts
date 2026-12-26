@@ -505,6 +505,8 @@ async function callTool(
       return { applied: true, proposalId, status: "applied", commandId: proposal.commandId };
     if (proposal.status === "rejected")
       throw new ToolError("The user rejected this proposal; nothing was applied", { status: 409, proposal: "rejected" });
+    if (proposal.expiredReason)
+      throw new ToolError(`${proposal.expiredReason} Nothing was applied.`, { status: 409, proposal: "expired" });
     if (!(await tokenMaySpend(caller.env, caller.token.id)))
       throw new ToolError("Waiting for the user to approve this proposal in Scenographist; this token may not spend credits", {
         status: 403,

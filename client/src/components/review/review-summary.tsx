@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { relativeTime } from "@/lib/relative-time";
 import type { ReviewCueAnchor } from "@shared/playback/review-pin";
+import { sceneReviewersKey, type SceneReviewer } from "@/hooks/use-scene";
 import { iso, OwnerThread, type OwnerThreadData } from "./owner-thread";
 
 interface OwnerReview {
@@ -20,6 +21,7 @@ export function ReviewSummary({ sceneId, focus, onOpenPlayback }: { sceneId: str
   // Refetch each time the section mounts: the app default (staleTime Infinity)
   // would keep showing decisions from the first open until a reload.
   const review = useQuery<OwnerReview>({ queryKey: [`/api/scenes/${sceneId}/review`], staleTime: 0 });
+  const { data: present = [] } = useQuery<SceneReviewer[]>({ queryKey: sceneReviewersKey(sceneId), enabled: false });
   const heading = useRef<HTMLHeadingElement>(null),
     focused = useRef(false);
   useEffect(() => {
@@ -39,6 +41,7 @@ export function ReviewSummary({ sceneId, focus, onOpenPlayback }: { sceneId: str
       <h3 id="owner-review-title" ref={heading} tabIndex={-1} className="text-sm font-medium outline-none">
         Review
       </h3>
+      {present.length > 0 && <p className="text-xs text-muted-foreground" data-testid="reviewers-present">Reviewing now: {present.map((r) => r.name).join(", ")}</p>}
       {review.isLoading && <p className="text-sm text-muted-foreground">Loading review…</p>}
       {review.error && (
         <p role="alert" className="text-sm">

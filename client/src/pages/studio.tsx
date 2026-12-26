@@ -45,6 +45,7 @@ import { focusFirstOf } from "@/lib/return-focus";
 import { ViewpointEditor } from "@/components/review/viewpoint-editor";
 import { viewportBridge } from "@/components/studio/viewport-bridge";
 import type { ReviewCueAnchor } from "@shared/playback/review-pin";
+import { McpProposalsList } from "@/components/live-link/mcp-proposals";
 import { RehearsalReview, useFieldComment } from "@/components/review/take-comment";
 import type { JourneyCue } from "@shared/lens/experience/journey-views";
 import type { CameraPose } from "@/components/studio/viewport";
@@ -1191,6 +1192,7 @@ export default function Studio() {
         )}
       </div>
       </>}</>}
+      <McpProposalsList sceneId={scene.id} className="max-h-[40dvh] shrink-0 overflow-auto border-t p-3" />
       <EditConflictBanner scene={scene} conflict={query.conflict} busy={query.pending || !!query.unsaved}
         onSave={() => void query.resolveConflict()} onKeep={query.dismissConflict} />
       {/* Keyed: a pending restore, a new link or a package belongs to one scene. */}

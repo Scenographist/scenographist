@@ -43,7 +43,7 @@ import { isTick } from "../../shared/playback/ticks";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv, Env, ReviewContext } from "../env";
-import { ownedScene } from "../services/scene";
+import { ownedScene, tellOwners } from "../services/scene";
 import { createTake } from "../services/takes";
 import { cameraOptics, cameraRay } from "../../shared/lens/film/optics";
 import type { CameraParams } from "../../shared/lens/film/schema";
@@ -633,7 +633,7 @@ async function ownedThread(c: Context<AppEnv>): Promise<Place & { threadId: stri
 
 /** Show a change: reviewers on the thread's link, if it has one, get their list as they do from each other. */
 async function showOwnerChange(c: Context<AppEnv>, place: Place) {
-  if (!place.linkId) return;
+  if (!place.linkId) return tellOwners(c.env, c.get("userId"), place.sceneId, { type: "review" });
   const link = await c.env.DB.prepare("SELECT * FROM review_links WHERE id = ?").bind(place.linkId).first<ReviewLinkRow>();
   if (link)
     await broadcast(c.env, { sceneId: place.sceneId, ownerId: c.get("userId"), linkId: link.id }, { type: "comments", threads: await threadsForLink(c.env, link) });

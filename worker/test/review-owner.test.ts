@@ -7,8 +7,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PLAYBACK_SETTINGS_KEY } from "../../shared/playback/score";
 import { seconds } from "../../shared/playback/ticks";
 import { threeRoomScore } from "../../tests/fixtures/playback/three-room";
-import { addTo, api, change, keyed, reviewFixture, listen, type ReviewFixture } from "./review-fixture";
+import { addTo, api, change, keyed, reviewFixture, listen, studio, type ReviewFixture } from "./review-fixture";
 import { json, request, requestAs } from "./helpers";
+import { tellOwners } from "../services/scene";
 import { listTakes } from "../services/takes";
 
 let f: ReviewFixture;
@@ -237,5 +238,60 @@ describe("what reviewers said, on each take (#1092)", () => {
     expect(decisions.every((d) => d === "approved")).toBe(true);
     expect(before).toBeGreaterThan(0);
     expect(await count()).toBe(before);
+  });
+});
+
+describe("the owner's open Studio (#1094)", () => {
+  it("hears of a reviewer's comment, reply, resolve and decision, and can read them at once", async () => {
+    const { token } = await f.link();
+    const editor = await studio(f.owner, f.scene.id);
+    try {
+      const { id } = await f.comment(token);
+      expect(await editor.next()).toEqual({ type: "review", change: "comments" });
+      expect((await api(f.owner, `/api/scenes/${f.scene.id}/review`)).threads).toMatchObject([{ id, body: "Lower the truss" }]);
+      await request(`/api/review/${token}/comments`, json("POST", { authorName: "Ada", body: "And the drape", parentId: id }));
+      expect(await editor.next()).toEqual({ type: "review", change: "comments" });
+      await request(`/api/review/${token}/comments/${id}/resolve`, { method: "POST" });
+      expect(await editor.next()).toEqual({ type: "review", change: "comments" });
+      await f.decide(token);
+      expect(await editor.next()).toEqual({ type: "review", change: "decision" });
+      // The owner's own comment on a take reaches their other tabs.
+      await requestAs(f.owner, `/api/takes/${f.take.id}/review/comments`, json("POST", { body: "Mine", objectId: "a", anchor: { x: 0, y: 0, z: 0 } }));
+      expect(await editor.next()).toEqual({ type: "review" });
+    } finally { editor.ws.close(1000); }
+  });
+
+  it("knows who is reviewing: on opening, joining, renaming and leaving, but not on every camera move", async () => {
+    const { token, link } = await f.link();
+    const ada = await listen(token, "Ada");
+    const { self } = await ada.next();
+    const editor = await studio(f.owner, f.scene.id);
+    const presence = (...names: string[]) => ({ type: "review-presence", reviewers: names.map((name) => ({ sid: expect.any(String), linkId: link.id, name })) });
+    try {
+      expect(await editor.next()).toEqual({ type: "review-presence", reviewers: [{ sid: self, linkId: link.id, name: "Ada" }] });
+      const bo = await listen(token, "Bo");
+      expect(await editor.next()).toEqual(presence("Ada", "Bo"));
+      bo.ws.send(JSON.stringify({ type: "presence", camera: { position: { x: 1, y: 2, z: 3 }, target: { x: 0, y: 0, z: 0 } } }));
+      bo.ws.send(JSON.stringify({ type: "presence", name: "Bea" }));
+      expect(await editor.next()).toEqual(presence("Ada", "Bea"));
+      bo.ws.close(1000);
+      expect(await editor.next()).toEqual(presence("Ada"));
+    } finally { editor.ws.close(1000); ada.ws.close(1000); }
+  });
+
+  it("never passes an owner's event to a reviewer", async () => {
+    const { token } = await f.link();
+    const page = await listen(token, "Ada");
+    await page.next();
+    const editor = await studio(f.owner, f.scene.id);
+    await editor.next();
+    try {
+      for (const type of ["proposal", "job", "review"]) await tellOwners(env, f.owner.id, f.scene.id, { type });
+      expect([await editor.next(), await editor.next(), await editor.next()]).toEqual([{ type: "proposal" }, { type: "job" }, { type: "review" }]);
+      // The next thing the reviewer hears is the comment, and nothing came before it.
+      await f.comment(token);
+      expect(await page.next()).toMatchObject({ type: "comments" });
+      expect(page.inbox).toEqual([]);
+    } finally { editor.ws.close(1000); page.ws.close(1000); }
   });
 });

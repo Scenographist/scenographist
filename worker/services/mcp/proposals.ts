@@ -16,11 +16,29 @@ import type { Env } from "../../env";
 import { ApiError, badRequest, notFound } from "../../lib/errors";
 import { liveScene } from "../../db/deleted";
 import { id as prefixedId, now } from "../../lib/ids";
+import { tellOwners } from "../scene";
 import { applyCommand, type OperationRow } from "../sceneCommands";
 import type { ToolCall } from "../../../shared/scene-tools";
 
-export type ProposalStatus = "pending" | "applied" | "rejected";
+type StoredStatus = "pending" | "applied" | "rejected";
+export type ProposalStatus = StoredStatus | "expired";
 export type ProposalRow = Omit<OperationRow, "op" | "kind">;
+
+/** A proposal nobody answered in this many days can no longer be approved (#1094). */
+export const PROPOSAL_DAYS = 7;
+/**
+ * Why a pending proposal is no longer good, or NULL. It is worked out when read,
+ * so nothing has to run on time for an old one to be refused.
+ */
+export const expiredWhy = (p: string) => `CASE
+  WHEN ${p}.status <> 'pending' THEN NULL
+  WHEN NOT EXISTS (SELECT 1 FROM api_tokens t WHERE t.id = ${p}.token_id AND t.revoked_at IS NULL) THEN 'disconnected'
+  WHEN unixepoch(${p}.created_at) <= unixepoch('now', '-${PROPOSAL_DAYS} days') THEN 'old' END`;
+const EXPIRED = {
+  old: `This proposal expired. It waited more than ${PROPOSAL_DAYS} days. Ask the app to propose it again.`,
+  disconnected: "This proposal expired. The app that made it is no longer connected.",
+};
+const FIELDS = `mcp_proposals.*, ${expiredWhy("mcp_proposals")} AS expired`;
 
 export interface Proposal {
   id: string;
@@ -32,6 +50,8 @@ export interface Proposal {
   credits: number;
   revision: number;
   status: ProposalStatus;
+  /** Why it expired, in words to show; null otherwise. */
+  expiredReason: string | null;
   commandId: string | null;
   createdAt: string;
   decidedAt: string | null;
@@ -46,10 +66,11 @@ interface Row {
   rows: string;
   credits: number;
   revision: number;
-  status: ProposalStatus;
+  status: StoredStatus;
   command_id: string | null;
   created_at: string;
   decided_at: string | null;
+  expired?: keyof typeof EXPIRED | null;
 }
 const toProposal = (r: Row): Proposal => ({
   id: r.id,
@@ -60,7 +81,8 @@ const toProposal = (r: Row): Proposal => ({
   rows: JSON.parse(r.rows),
   credits: r.credits,
   revision: r.revision,
-  status: r.status,
+  status: r.expired ? "expired" : r.status,
+  expiredReason: r.expired ? EXPIRED[r.expired] : null,
   commandId: r.command_id,
   createdAt: r.created_at,
   decidedAt: r.decided_at,
@@ -112,28 +134,26 @@ export async function createProposal(
       row.created_at,
     )
     .run();
+  await tellOwners(env, input.userId, input.sceneId, { type: "proposal" });
   return toProposal(row);
 }
 
 export async function getProposal(env: Env, userId: string, proposalId: string) {
-  const row = await env.DB.prepare(`SELECT * FROM mcp_proposals WHERE id = ? AND user_id = ? AND ${liveScene("mcp_proposals.scene_id")}`)
+  const row = await env.DB.prepare(`SELECT ${FIELDS} FROM mcp_proposals WHERE id = ? AND user_id = ? AND ${liveScene("mcp_proposals.scene_id")}`)
     .bind(proposalId, userId)
     .first<Row>();
   if (!row) throw notFound("Proposal not found");
   return toProposal(row);
 }
 
-export async function listProposals(
-  env: Env,
-  userId: string,
-  sceneId: string | null,
-  status: ProposalStatus = "pending",
-) {
+/** Proposals waiting for an answer, and for a while those that expired without one, with the reason. */
+export async function listProposals(env: Env, userId: string, sceneId: string | null) {
   const { results } = await env.DB.prepare(
-    `SELECT * FROM mcp_proposals WHERE user_id = ? AND status = ? AND ${liveScene("mcp_proposals.scene_id")} ${sceneId ? "AND scene_id = ?" : ""}
+    `SELECT ${FIELDS} FROM mcp_proposals WHERE user_id = ? AND status = 'pending' AND ${liveScene("mcp_proposals.scene_id")}
+        AND unixepoch(created_at) > unixepoch('now', '-${2 * PROPOSAL_DAYS} days') ${sceneId ? "AND scene_id = ?" : ""}
       ORDER BY created_at DESC LIMIT 50`,
   )
-    .bind(...[userId, status, ...(sceneId ? [sceneId] : [])])
+    .bind(...[userId, ...(sceneId ? [sceneId] : [])])
     .all<Row>();
   return results.map(toProposal);
 }
@@ -150,6 +170,7 @@ export async function applyProposal(
   rows?: number[],
 ) {
   const proposal = await getProposal(env, userId, proposalId);
+  if (proposal.expiredReason) throw new ApiError(409, proposal.expiredReason);
   if (proposal.status !== "pending")
     throw new ApiError(409, `Proposal was already ${proposal.status}`);
   const indexes = rows ?? proposal.calls.map((_, i) => i);
@@ -157,11 +178,11 @@ export async function applyProposal(
     throw badRequest("rows must name calls of this proposal by index");
   const calls = [...new Set(indexes)].sort((a, b) => a - b).map((i) => proposal.calls[i]);
   const claim = await env.DB.prepare(
-    "UPDATE mcp_proposals SET status = 'applied', decided_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
+    `UPDATE mcp_proposals SET status = 'applied', decided_at = ? WHERE id = ? AND user_id = ? AND status = 'pending' AND ${expiredWhy("mcp_proposals")} IS NULL`,
   )
     .bind(now(), proposalId, userId)
     .run();
-  if (!claim.meta.changes) throw new ApiError(409, "Proposal was already decided");
+  if (!claim.meta.changes) throw new ApiError(409, "Proposal was already decided or has expired");
   try {
     const result = await applyCommand(
       env,
@@ -173,6 +194,7 @@ export async function applyProposal(
     await env.DB.prepare("UPDATE mcp_proposals SET command_id = ? WHERE id = ?")
       .bind(result.command.id, proposalId)
       .run();
+    await tellOwners(env, userId, proposal.sceneId, { type: "proposal" });
     return result;
   } catch (error) {
     await env.DB.prepare("UPDATE mcp_proposals SET status = 'pending', decided_at = NULL WHERE id = ?")
@@ -190,7 +212,9 @@ export async function rejectProposal(env: Env, userId: string, proposalId: strin
     .bind(now(), proposalId, userId)
     .run();
   if (!result.meta.changes) throw new ApiError(409, "Proposal was already decided");
-  return getProposal(env, userId, proposalId);
+  const proposal = await getProposal(env, userId, proposalId);
+  await tellOwners(env, userId, proposal.sceneId, { type: "proposal" });
+  return proposal;
 }
 
 export async function tokenMaySpend(env: Env, tokenId: string) {

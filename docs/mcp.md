@@ -115,6 +115,17 @@ Either way the apply goes through `applyCommand` with source `mcp`, so the job
 starts through the #9 jobs service (`newCandidate`) and the credits charged
 are the server's price at apply time. A proposal applies once (409 after).
 
+A pending proposal expires after 7 days (`PROPOSAL_DAYS`), or when the token
+that made it is revoked (#1094). It is then refused with 409 and the reason, by
+the app and by `apply_proposal`. Expiry is worked out when the row is read, and
+again in the statement that claims it, so no scheduled job is needed. The
+stored status stays `pending`. An expired one is listed with its
+`expiredReason` until it is 14 days old or dismissed with `/reject`.
+
+The scene's open Studio is told of each new, applied or rejected proposal with
+`{type: "proposal"}` and shows the list. `/api/dashboard/needs-you` counts those
+that can still be approved in `proposals`.
+
 When `since` is older than the capped log (100 entries / 1 MB), `changes_since`
 returns `{ resync: true }`: re-read the scene with `get_scene`.
 
@@ -139,7 +150,7 @@ Session-cookie routes only (a bearer token cannot mint another token):
     and Scenes (All my scenes / one project).
 - `GET /api/tokens` lists tokens (no secret).
 - `DELETE /api/tokens/:id` revokes.
-- `GET /api/live-links/proposals?sceneId=` lists pending paid proposals;
+- `GET /api/live-links/proposals?sceneId=` lists pending and recently expired proposals;
   `POST /api/live-links/proposals/:id/approve` and `/reject` decide them.
 
 A bearer token is accepted on `/api/mcp` only; sent anywhere else it gets 401.

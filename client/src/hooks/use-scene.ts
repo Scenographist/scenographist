@@ -25,6 +25,9 @@ export function applyBroadcast(scene: Scene, event: SceneLog): Scene | null {
 /** Whether the scene has a brief to read, as its last snapshot said (#362). Not under
  * "/api/scenes": it is never fetched, and refreshing a scene's lists must not try. */
 export const sceneHasBriefKey = (id: string) => ["scene-has-brief", id];
+/** Reviewers with a review page open now (#1094). Told by the socket, never fetched. */
+export interface SceneReviewer { sid: string; linkId: string; name: string }
+export const sceneReviewersKey = (id: string) => ["scene-reviewers", id];
 export { serverReason } from "@/lib/request-reason";
 export type { RefusedEdit } from "@/lib/scene-outbox";
 
@@ -86,6 +89,8 @@ export function useScene(id: string | undefined) {
         setConnection("live");
         void outbox.retry();
         void client.invalidateQueries({ queryKey: ["/api/scenes", id] });
+        // Events sent while this was closed are gone; what they were about is stored.
+        void client.invalidateQueries({ predicate: (q) => /^\/api\/(notifications$|live-links\/proposals)/.test(String(q.queryKey[0])) || q.queryKey[0] === `/api/scenes/${id}/review` || q.queryKey[0] === `/api/scenes/${id}/takes` });
       };
       ws.onmessage = (e) => {
         try {
@@ -98,6 +103,17 @@ export function useScene(id: string | undefined) {
                 (q.queryKey[0] === "/api/notifications" || q.queryKey[0].startsWith(`/api/scenes/${id}/`)) &&
                 !q.queryKey[0].includes("/ops"),
             });
+            return;
+          }
+          // #1094: what reviewers and connected apps did, for the owner alone.
+          if (event.type === "review" || event.type === "proposal") {
+            const paths = event.type === "review" ? [`/api/scenes/${id}/review`, `/api/scenes/${id}/takes`, "/api/notifications"] : ["/api/live-links/proposals"];
+            void client.invalidateQueries({ predicate: (q) => paths.some((path) => String(q.queryKey[0]).split("?")[0] === path) });
+            void client.invalidateQueries({ queryKey: ["/api/dashboard/needs-you"] });
+            return;
+          }
+          if (event.type === "review-presence") {
+            client.setQueryData(sceneReviewersKey(id), (event as unknown as { reviewers: SceneReviewer[] }).reviewers);
             return;
           }
           // Renamed in another tab: the document and its revision are as they were.
@@ -123,6 +139,7 @@ export function useScene(id: string | undefined) {
         }
       };
       ws.onclose = (event) => {
+        client.setQueryData(sceneReviewersKey(id), []);
         if (closed) return;
         // Deleted in another tab: read it, so this one says so instead of reconnecting for ever.
         if (event?.reason === "Scene deleted") void client.invalidateQueries({ queryKey: ["/api/scenes", id], exact: true });

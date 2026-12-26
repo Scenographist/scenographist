@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../index";
+import { studio } from "./review-fixture";
 import {
   registerUser,
   requestAs,
@@ -538,6 +539,51 @@ describe("paid tools are two-step", () => {
     const again = await call(spender.token, "apply_proposal", { proposalId: quote.proposalId });
     expect(again.result!.structuredContent).toMatchObject({ applied: true, status: "applied" });
     expect(await count("generation_jobs")).toBe(1);
+  });
+
+  it("reaches the owner's open Studio and dashboard count until it is answered (#1094)", async () => {
+    const editor = await studio(user, sceneId);
+    const waiting = async () => (await (await requestAs(user, "/api/dashboard/needs-you")).json()) as any;
+    try {
+      const id = (await call(token, "regenerate", { sceneId, id: "proscenium" })).result!.structuredContent.proposalId;
+      expect(await editor.next()).toEqual({ type: "proposal" });
+      const needs = await waiting();
+      expect(needs.proposals).toMatchObject({ count: 1, scenes: [{ sceneId, count: 1 }] });
+      expect(needs.items).toMatchObject([{ id: `proposal:${id}`, kind: "proposal", text: "A change from blender needs approval · 20 credits", href: `/studio/${sceneId}` }]);
+      expect(((await (await requestAs(other, "/api/dashboard/needs-you")).json()) as any).proposals.count).toBe(0);
+      await requestAs(user, `/api/live-links/proposals/${id}/reject`, json("POST", {}));
+      expect(await editor.next()).toEqual({ type: "proposal" });
+      expect((await waiting()).proposals.count).toBe(0);
+    } finally { editor.ws.close(1000); }
+  });
+
+  it.each([
+    ["it waited more than 7 days", "It waited more than 7 days.", (id: string) => env.DB.prepare("UPDATE mcp_proposals SET created_at = ? WHERE id = ?").bind(new Date(Date.now() - 7 * 86_400_000 - 1000).toISOString(), id).run()],
+    ["its app was disconnected", "The app that made it is no longer connected.", () => env.DB.prepare("UPDATE api_tokens SET revoked_at = ?").bind(new Date().toISOString()).run()],
+  ])("cannot be approved once expired because %s, says why, and can be dismissed (#1094)", async (_name, reason, expire) => {
+    const spender = await makeToken(user, "other", { allowSpending: true });
+    const id = (await call(spender.token, "regenerate", { sceneId, id: "proscenium" })).result!.structuredContent.proposalId;
+    const listed = async () => ((await (await requestAs(user, `/api/live-links/proposals?sceneId=${sceneId}`)).json()) as any).proposals;
+    expect(await listed()).toMatchObject([{ id, status: "pending", expiredReason: null }]);
+    await expire(id);
+    expect(await listed()).toMatchObject([{ id, status: "expired", expiredReason: expect.stringContaining(reason) }]);
+    expect(((await (await requestAs(user, "/api/dashboard/needs-you")).json()) as any).proposals.count).toBe(0);
+    const refused = await requestAs(user, `/api/live-links/proposals/${id}/approve`, json("POST", {}));
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as any).error).toContain(reason);
+    if (reason.startsWith("It waited")) {
+      const tool = await call(spender.token, "apply_proposal", { proposalId: id });
+      expect(tool.result!.structuredContent.details).toMatchObject({ status: 409, proposal: "expired" });
+    }
+    expect(await count("generation_jobs")).toBe(0);
+    expect((await requestAs(user, `/api/live-links/proposals/${id}/reject`, json("POST", {}))).status).toBe(200);
+    expect(await listed()).toEqual([]);
+  });
+
+  it("a proposal just inside its 7 days still applies (#1094)", async () => {
+    const id = (await call(token, "regenerate", { sceneId, id: "proscenium" })).result!.structuredContent.proposalId;
+    await env.DB.prepare("UPDATE mcp_proposals SET created_at = ? WHERE id = ?").bind(new Date(Date.now() - 7 * 86_400_000 + 60_000).toISOString(), id).run();
+    expect((await requestAs(user, `/api/live-links/proposals/${id}/approve`, json("POST", {}))).status).toBe(201);
   });
 
   it("a rejected proposal never applies", async () => {
