@@ -1,0 +1,33 @@
+import { expect, test } from '@playwright/test';
+
+// #1266: the pages are static files, so their headers come from client/public/_headers.
+test('the app shell, a deep link and a static page carry the security headers, and other sites cannot frame them', async ({ page, request, baseURL }) => {
+  for (const path of ['/', '/studio/scene-that-is-not-there', '/tos.html']) {
+    const headers = (await request.get(path)).headers();
+    expect(headers['content-security-policy'], path).toMatch(/script-src 'self' 'wasm-unsafe-eval';.*frame-ancestors 'none'/);
+    expect(headers['content-security-policy'], path).not.toMatch(/'unsafe-eval'|script-src[^;]*'unsafe-inline'/);
+    expect([headers['x-frame-options'], headers['x-content-type-options'], headers['referrer-policy']], path).toEqual(['DENY', 'nosniff', 'strict-origin-when-cross-origin']);
+    expect(headers['strict-transport-security'], path).toMatch(/^max-age=\d{7,}/);
+  }
+  // Another site. "localhost" is a different origin from 127.0.0.1.
+  const outside = `http://localhost:${new URL(baseURL!).port}/outside`;
+  await page.route(outside, (route) => route.fulfill({ contentType: 'text/html', body: `<iframe src="${baseURL}/login"></iframe>` }));
+  await page.goto(outside);
+  // The browser shows its own error page in the frame instead of ours.
+  await expect.poll(() => page.frames()[1]?.url()).toBe('chrome-error://chromewebdata/');
+});
+
+test('a script written into the page does not run, and the page itself violates nothing', async ({ page }) => {
+  const violations: string[] = [];
+  page.on('console', (m) => { if (/Content Security Policy/.test(m.text())) violations.push(m.text()); });
+  await page.goto('/login');
+  await expect(page.getByRole('button', { name: 'Continue with Email' })).toBeVisible();
+  expect(violations).toEqual([]);
+  await page.evaluate(() => {
+    const script = document.createElement('script');
+    script.textContent = 'window.injected = true';
+    document.body.append(script);
+  });
+  await expect.poll(() => violations.length).toBeGreaterThan(0);
+  expect(await page.evaluate(() => 'injected' in window)).toBe(false);
+});
