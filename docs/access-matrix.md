@@ -10,7 +10,7 @@ that file; this page explains it and says what it does not prove.
 | --- | --- |
 | `public` | Anyone: sign-in, health, public prices, OAuth discovery |
 | `own-credential` | No session; the handler checks a signature, OAuth code, fleet node key or the readiness check's shared secret itself |
-| `link-token` | The holder of a live review link |
+| `link-token` | The holder of a live review link, or of a live [package link](package-links.md) while those are turned on |
 | `bearer` | The holder of an API token, on `/api/mcp` only |
 | `signed-url` | The holder of a signed file URL, on `/api/host-files/` only |
 | `runner-key` | The registered package checker, on `/api/validation-runner/` only, for a package whose owner asked for a check |

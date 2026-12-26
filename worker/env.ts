@@ -119,6 +119,12 @@ export interface Env {
    */
   EXPORT_VALIDATION_SECRET?: string;
 
+  /**
+   * "on" lets an owner make links that open a package without an account
+   * (#1096). Unset until the owner decides whether that is allowed (#1136).
+   */
+  PACKAGE_SHARING?: string;
+
   /** Kill switch (#127): "off" stops request telemetry writes without a deploy. */
   TELEMETRY?: string;
 

@@ -94,13 +94,13 @@ then on gets a date. Older packages never do.
   `expired`, and `held`.
 - The hourly job removes the files of a package past its date. The package stays in the
   list with its date, and its downloads answer 404. Running the job again changes nothing.
-- A package with a receipt that nobody revoked is held: it does not expire. Whether that
+- A package with a receipt that nobody revoked, or with an open [link](package-links.md), is held: it does not expire. Whether that
   is the right rule is an owner decision too.
 - A package of a scene in Recently deleted is left alone until the scene is restored or
   deleted for good.
 
 `DELETE /api/exports/:id` removes a finished package with its files and receipts. If a
-receipt is still current it answers 409 with `reason: "package_in_use"`, and only
+receipt is still current, or a link is still open, it answers 409 with `reason: "package_in_use"`, and only
 `?confirm=true` deletes it. A package that is still being written has to be cancelled
 first. The deletion is noted in the [withdrawal record](withdrawal-record.md) when that is on.
 

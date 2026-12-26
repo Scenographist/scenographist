@@ -28,6 +28,7 @@ import { ownedTake } from "../services/takes";
 import { exportScene, optionWarnings, packOptionFields } from "../services/export/options";
 import { packageValidation } from "../services/export/validation";
 import type { PackageRow } from "../services/export/receipts";
+import type { Digests } from "../services/export/digests";
 import { zipSize, zipStream, ZipTooLargeError, ZipEntryNameError, type ZipEntry } from "../lib/zip";
 import { CANCELLED_FILE, CANCELLED_PACKAGE } from "../services/export/handler";
 import { expiredMessage, expiryStatements, packageExpiry, type LifetimeRow } from "../services/export/lifetime";
@@ -345,7 +346,15 @@ exportsApp.on(["GET", "HEAD"], "/api/exports/:id/archive", async (c) => {
   if (packageStatus(pkg) !== "succeeded") throw new ApiError(409, "Only a succeeded package can be downloaded as a ZIP");
   const expiry = await packageExpiry(c.env, pkg);
   if (expiry.expired) throw new ApiError(409, expiredMessage(expiry));
-  const { results } = await c.env.DB.prepare(
+  return (await packageArchive(c.env, pkg))(c.req.method === "HEAD");
+});
+
+/**
+ * A finished package as a ZIP: checks its stored rows, then answers a function
+ * that sends it. With `digests`, each file has to be the upload they were read from.
+ */
+export async function packageArchive(env: Env, pkg: { id: string; kind: string; updated_at: string }, digests?: Digests) {
+  const { results } = await env.DB.prepare(
     "SELECT path, r2_key, size_bytes, status FROM export_files WHERE package_id = ? ORDER BY path LIMIT ?",
   )
     .bind(pkg.id, MAX_ARCHIVE_FILES + 1)
@@ -360,9 +369,9 @@ exportsApp.on(["GET", "HEAD"], "/api/exports/:id/archive", async (c) => {
       name: f.path,
       size: f.size_bytes!,
       open: async () => {
-        const object = await c.env.BUCKET.get(f.r2_key);
+        const object = await env.BUCKET.get(f.r2_key);
         if (!object) throw new Error(`${f.path} is no longer stored`);
-        if (object.size !== f.size_bytes) {
+        if (object.size !== f.size_bytes || (digests && object.version !== digests.get(f.path)?.version)) {
           await object.body.cancel();
           throw new Error(`${f.path} no longer matches the manifest size`);
         }
@@ -385,15 +394,17 @@ exportsApp.on(["GET", "HEAD"], "/api/exports/:id/archive", async (c) => {
   headers.set("Cache-Control", "private, no-store");
   // The preflight validates persisted metadata/ownership, not R2 existence.
   // GET validates each object as it streams, with one GET per manifest file.
-  if (c.req.method === "HEAD") return new Response(null, { headers });
-  const modified = new Date(pkg.updated_at);
-  // A fixed-length stream keeps Content-Length on the streamed response.
-  const { readable, writable } = new FixedLengthStream(length);
-  zipStream(entries, isNaN(modified.getTime()) ? new Date(0) : modified)
-    .pipeTo(writable)
-    .catch((error) => console.error(`Export ${pkg.id} ZIP failed:`, error));
-  return new Response(readable, { headers });
-});
+  return (headOnly = false) => {
+    if (headOnly) return new Response(null, { headers });
+    const modified = new Date(pkg.updated_at);
+    // A fixed-length stream keeps Content-Length on the streamed response.
+    const { readable, writable } = new FixedLengthStream(length);
+    zipStream(entries, isNaN(modified.getTime()) ? new Date(0) : modified)
+      .pipeTo(writable)
+      .catch((error) => console.error(`Export ${pkg.id} ZIP failed:`, error));
+    return new Response(readable, { headers });
+  };
+}
 
 exportsApp.get("/api/exports/:id", async (c) => {
   const pkg = await ownedPackage(c.env.DB, c.req.param("id"), c.get("userId"));

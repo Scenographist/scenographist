@@ -24,6 +24,7 @@ import { keepSettings, keptSettings } from "./kept-settings";
 import { ReceivingFiles } from "./receiving-files";
 import { PackageReceipts } from "./package-receipts";
 import { recordedStates, usePackageReceipts, type ReceiptsRead } from "./receipt-data";
+import { PackageLinks } from "./package-links";
 import { PackageValidation, validatedState } from "./package-validation";
 import { DeletePackage, expiryText } from "./package-lifetime";
 import { PackageReadinessPanel, isReadiness, sourceLabel } from "./package-readiness";
@@ -761,6 +762,9 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                 {packageId && status.data?.status === "succeeded" && <PackageValidation packageId={packageId} />}
                 {packageId && status.data?.status === "succeeded" && status.data.source && (
                   <PackageReceipts key={packageId} packageId={packageId} take={status.data.source.take} receipts={receipts} />
+                )}
+                {packageId && status.data?.status === "succeeded" && !status.data.expiry?.expired && (
+                  <PackageLinks key={`links-${packageId}`} packageId={packageId} receipt={receipts.issued?.receipts.filter((r) => !r.revoked).at(-1)?.sequence ?? null} />
                 )}
                 {packageKind === "engine" && status.data?.status === "succeeded" && status.data.files.length > 0 && (
                   <p className="rounded-sm border px-3 py-2 text-xs" data-testid="export-collision-delivery">

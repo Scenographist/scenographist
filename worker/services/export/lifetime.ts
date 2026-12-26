@@ -6,7 +6,7 @@
  * whole number of days counts as unset, so a typing mistake deletes nothing.
  * It dates packages made while it is set, never older ones.
  *
- * A package with a receipt that has not been revoked is held: somebody was
+ * A package with an open link, or with a receipt that has not been revoked, is held: somebody was
  * told these exact files exist. It does not expire, and deleting it needs an
  * explicit confirmation.
  */
@@ -57,14 +57,16 @@ async function remove(env: Env, keys: string[]) {
 }
 const receiptsFolder = (pkg: Pick<LifetimeRow, "r2_prefix">) => `${pkg.r2_prefix}receipts/`;
 
-export interface PackageHolds { receipts: number }
-/** What makes a package worth keeping: receipts nobody revoked. */
+export interface PackageHolds { receipts: number; links: number }
+/** What makes a package worth keeping: receipts nobody revoked, and links that still open it. */
 export async function packageHolds(env: Env, pkg: LifetimeRow): Promise<PackageHolds> {
   const names = (await keysUnder(env, receiptsFolder(pkg))).map((k) => k.slice(receiptsFolder(pkg).length));
   const revoked = new Set(names.flatMap((n) => /^(\d{6})\/revoked\.json$/.exec(n)?.[1] ?? []));
-  return { receipts: names.filter((n) => /^\d{6}\.json$/.test(n) && !revoked.has(n.slice(0, 6))).length };
+  const links = await env.DB.prepare("SELECT COUNT(*) AS n FROM package_share_grants WHERE package_id = ? AND revoked_at IS NULL AND expires_at > ?")
+    .bind(pkg.id, new Date().toISOString()).first<number>("n");
+  return { receipts: names.filter((n) => /^\d{6}\.json$/.test(n) && !revoked.has(n.slice(0, 6))).length, links: links ?? 0 };
 }
-const held = (holds: PackageHolds) => holds.receipts > 0;
+const held = (holds: PackageHolds) => holds.receipts + holds.links > 0;
 
 export interface PackageExpiry {
   /** The date it was given, or null when it is kept for ever. */
@@ -107,8 +109,9 @@ export async function deletePackage(env: Env, userId: string, packageId: string,
       .catch((error) => console.error(`Export ${pkg.id}: could not check for late files:`, error));
   });
 }
-function holdMessage({ receipts }: PackageHolds) {
-  return `This package has ${receipts} ${receipts === 1 ? "receipt that is" : "receipts that are"} still current. Deleting it removes them too. Confirm to delete it.`;
+function holdMessage({ receipts, links }: PackageHolds) {
+  const parts = [receipts && `${receipts} current ${receipts === 1 ? "receipt" : "receipts"}`, links && `${links} open ${links === 1 ? "link" : "links"}`].filter(Boolean);
+  return `This package has ${parts.join(" and ")}. Deleting it removes them too. Confirm to delete it.`;
 }
 
 /**

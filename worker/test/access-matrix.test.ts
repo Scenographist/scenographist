@@ -184,6 +184,14 @@ const ACCESS: Record<string, Access> = {
   "GET /api/exports/:id": "owner",
   "GET /api/exports/:id/readiness": "owner",
   "GET /api/exports/:id/archive": "owner",
+  "GET /api/exports/:id/links": "owner",
+  "POST /api/exports/:id/links": "owner",
+  "GET /api/exports/:id/links/:linkId": "owner",
+  "DELETE /api/exports/:id/links/:linkId": "owner",
+  "GET /api/package-links/:token": "link-token",
+  "POST /api/package-links/:token/unlock": "link-token",
+  "GET /api/package-links/:token/archive": "link-token",
+  "GET /api/package-links/:token/files/*": "link-token",
   "GET /api/exports/:id/validation": "owner",
   "POST /api/exports/:id/validation": "owner",
   "GET /api/exports/:id/validation/:result": "owner",
@@ -317,6 +325,7 @@ const unlimited = Object.create(env, {
       (name) => [name, { value: undefined }],
     ),
   ),
+  PACKAGE_SHARING: { value: "on" },
   EXPORT_VALIDATION_SECRET: { value: "synthetic-checker-secret-0123456789" },
 }) as typeof env;
 async function send(path: string, init: RequestInit = {}, user?: TestUser) {
@@ -455,6 +464,7 @@ async function ownerFixture(user: TestUser) {
   await runQueue();
   await ok(await send(`/api/exports/${pkg}/receipts`, json("POST", { recipient: MARK, purpose: "Review" }), user), "receipt");
   await ok(await send(`/api/exports/${pkg}/validation`, { method: "POST" }, user), "validation request");
+  const packageLink = (await ok<{ link: { id: string } }>(await send(`/api/exports/${pkg}/links`, json("POST", { expiresInHours: 1, recipient: MARK }), user), "package link")).link.id;
   const forRunner = await packageForRunner(env, pkg), checked = forRunner.files[0].path;
   const validation = (await recordValidation(env, pkg, {
     path: checked, sha256: forRunner.digests.get(checked)!.sha256, packageSha256: forRunner.packageSha256, tool: MARK, toolVersion: "1",
@@ -497,7 +507,7 @@ async function ownerFixture(user: TestUser) {
     requestId: creation, project: { kind: "existing", id: project }, title: MARK, discipline: "stage",
   }), user), "creation receipt");
   return {
-    creation, validation,
+    creation, validation, packageLink,
     edit: { id: edit1.id, digest: edit1.digest, quotedCredits: 0 }, publicationFile: publication.files[0].url, dimension: sheet.dimensions[0].key,
     project, estimate: estimateId, scene: scene.id, take, take2, cadObject, chat, task, sprint: "sprint-a", token: token.id, secret: token.token,
     file: file.id, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
@@ -535,7 +545,7 @@ function ownerPath(route: string, f: Ids): string {
   if (!id) throw new Error(`No fixture for ${route}`);
   return path
     .replace(/:(id|sceneId|chatId)\b/, id)
-    .replace(":sequence", "1").replace(":result", f.validation).replace(":fileId", f.file).replace(":objectId", "deck").replace(":worldId", "deck")
+    .replace(":sequence", "1").replace(":result", f.validation).replace(":linkId", f.packageLink).replace(":fileId", f.file).replace(":objectId", "deck").replace(":worldId", "deck")
     .replace(":jobId", "job-layout").replace(":other", f.take2).replace(":digest", f.nativeFile)
     .replace(":estimateId", f.estimate).replace(":format", "csv");
 }
@@ -592,6 +602,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     },
     "POST /api/scenes/:id/exports/plan": { kind: "engine", options: { target: "ue5" } },
     "POST /api/scenes/:id/exports": { kind: "engine", options: { target: "ue5" } },
+    "POST /api/exports/:id/links": { expiresInHours: 1 },
     "POST /api/exports/:id/receipts": { recipient: "changed", purpose: "Review" },
     "POST /api/exports/:id/receipts/:sequence/claims": {
       aspect: "geometry", files: ["engine/scene.glb"], receiver: { application: "Godot", version: "4.7.2", environment: "Linux" },

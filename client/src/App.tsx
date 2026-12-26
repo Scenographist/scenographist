@@ -52,6 +52,7 @@ const HelpPage = lazyRoute(() => import("@/pages/help"));
 const GuidesPage = lazy(() => import("@/pages/guides"));
 const QueuePausePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/queue-pause-prototype")) : null;
 const ReviewPage = lazyRoute(() => import("@/pages/review"));
+const PackagePage = lazyRoute(() => import("@/pages/package"));
 // Operations console (#129): loaded only when /admin is opened.
 const AdminPage = lazy(() => import("@/pages/admin"));
 
@@ -307,6 +308,19 @@ function AppContent() {
           <ReviewPage token={decodeURIComponent(review[1])} />
         </Suspense>
         <Toaster />
+      </ErrorBoundary>
+    );
+  }
+
+  // #1096: a recipient's link to one package.
+  const shared = /^\/package\/([^/]+)\/?$/.exec(location);
+  if (shared) {
+    return (
+      <ErrorBoundary>
+        <NoIndex />
+        <Suspense fallback={<p role="status" className="p-8 text-muted-foreground">Opening the package…</p>}>
+          <PackagePage token={decodeURIComponent(shared[1])} />
+        </Suspense>
       </ErrorBoundary>
     );
   }

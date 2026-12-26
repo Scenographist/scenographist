@@ -7,7 +7,7 @@ import type { Env } from "../env";
  * Holds ids and times only. See docs/withdrawal-record.md.
  */
 export const WITHDRAWAL_KINDS = [
-  "project", "scene", "file", "chat", "task", "review-link", "api-token", "admin-grant", "export-package",
+  "project", "scene", "file", "chat", "task", "review-link", "api-token", "admin-grant", "export-package", "package-link",
 ] as const;
 
 export interface WithdrawalTarget {

@@ -48,7 +48,7 @@ describe("deleting", () => {
     const id = await f.pack();
     await f.receipt(id);
     const res = await del(id);
-    expect([res.status, await res.json()]).toMatchObject([409, { details: { reason: "package_in_use", receipts: 1 } }]);
+    expect([res.status, await res.json()]).toMatchObject([409, { details: { reason: "package_in_use", receipts: 1, links: 0 } }]);
     expect(await f.stored(id)).toContain("receipts/000001.json");
     await f.post(`/api/exports/${id}/receipts/1/revoke`, { reason: "Wrong version" });
     expect((await del(id)).status).toBe(204);

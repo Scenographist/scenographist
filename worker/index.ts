@@ -22,6 +22,7 @@ import reviewRoutes from "./routes/review";
 import exportRoutes from "./routes/exports";
 import exportReadinessRoutes from "./routes/export-readiness";
 import exportReceiptRoutes from "./routes/export-receipts";
+import packageLinkRoutes from "./routes/package-links";
 import exportValidationRoutes from "./routes/export-validation";
 import exportLifetimeRoutes from "./routes/export-lifetime";
 import tokenRoutes from "./routes/tokens";
@@ -196,6 +197,7 @@ export function createApp(
   app.route("/", exportReceiptRoutes);
   app.route("/", exportLifetimeRoutes);
   app.route("/", exportValidationRoutes);
+  app.route("/", packageLinkRoutes);
   app.route("/", tokenRoutes);
   app.route("/", mcpRoutes);
   app.route("/", oauthRoutes);

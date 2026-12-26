@@ -21,7 +21,7 @@ export const MAX_RECEIPT_BYTES = 256 * 1024 * 1024;
 export const MAX_FILES = 512, MAX_RECEIPTS = 200;
 const READ_WHOLE = 16 * 1024 * 1024;
 
-export type PackageRow = LifetimeRow & { user_id: string; scene_id: string; kind: string; options: string; snapshot: string; status: string; cancelled_at: string | null; take_source?: string | null };
+export type PackageRow = LifetimeRow & { user_id: string; scene_id: string; kind: string; options: string; snapshot: string; status: string; cancelled_at: string | null; updated_at: string; take_source?: string | null };
 export type FileRow = DigestRow & { path: string; writer: string; fidelity: string; status: string; size_bytes: number | null };
 
 export async function packageFiles(env: Env, packageId: string) {
