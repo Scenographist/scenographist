@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "after": 41,
+  "allocations": [
+    {
+      "number": 44,
+      "name": "0044_fleet_control.sql",
+      "pr": 960,
+      "summary": "Fleet fixture: approved bundles, device classes, limits.",
+      "workerFirst": "Fleet fixture routes fail. Nothing else reads it.",
+      "workerRollback": "Safe. Fails to apply if two fixture jobs of one tenant share a request id."
+    },
+    {
+      "number": 45,
+      "name": "0045_fleet_receipts.sql",
+      "pr": 960,
+      "summary": "Fleet fixture: node receipts and clean-up events.",
+      "workerFirst": "Fleet fixture routes fail. Nothing else reads it.",
+      "workerRollback": "Safe. The older Worker does not read it."
+    },
+    {
+      "number": 46,
+      "name": "0046_fleet_keys_and_shares.sql",
+      "pr": 977,
+      "summary": "Fleet fixture: release signatures, revoked keys and node sharing. Needs the tables of 0044.",
+      "workerFirst": "Fleet fixture routes fail. Nothing else reads it.",
+      "workerRollback": "Safe for the schema. The older Worker does not read the new tables."
+    },
+    {
+      "number": 47,
+      "name": "0047_credit_reservation_time.sql",
+      "pr": 943,
+      "summary": "Adds created_at and incurred_microcredits to workspace_credit_reservations.",
+      "workerFirst": "Every credit reservation fails, so no paid request starts.",
+      "workerRollback": "Safe for the schema. The older Worker does not record when a credit was reserved; the ceiling counts those reservations always."
+    },
+    {
+      "number": 48,
+      "name": "0048_project_media_versions.sql",
+      "pr": 791,
+      "summary": "Adds project_media_versions: one row per scanned upload version.",
+      "workerFirst": "Uploads fail once scanning is on, and the hourly quarantine sweep fails.",
+      "workerRollback": "Safe. The older Worker does not read the table."
+    }
+  ]
+}
