@@ -10,6 +10,7 @@
  * Provider image IDs, accounts and credentials are deliberately absent: the
  * operator keeps them in the private run template (operator.ts).
  */
+import { deviceNameKind } from '../../shared/device-class';
 import type { Capabilities } from '../agent/protocol';
 import { digestOf } from './canonical';
 
@@ -89,7 +90,7 @@ export function readinessFor(manifest: BuildManifest) {
     else {
       const b = caps.backend.value;
       if (b.name !== manifest.backend.name) reasons.push(`selected backend ${b.name} is not the image's ${manifest.backend.name}`);
-      const selectedGpu = b.device.toLowerCase() !== 'cpu';
+      const selectedGpu = deviceNameKind(b.name, b.device) === 'not-software';
       if (manifest.backend.device === 'gpu' && !selectedGpu) reasons.push(`GPU advertised but backend selected device ${b.device}`);
       if (!b.selfCheck.passed) reasons.push(`backend self-check failed: ${b.selfCheck.detail}`);
     }

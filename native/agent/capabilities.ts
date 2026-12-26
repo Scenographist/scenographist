@@ -1,9 +1,11 @@
 /** Capability report with injectable probes (#388). Missing data is reported as unavailable, never guessed. */
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { readdir, readFile } from 'node:fs/promises';
+import { lstat, readdir, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { buildBundle, bundleProblems, type BundleManifest } from '../cloud/bundle';
+import { sha256 } from '../cloud/canonical';
 import type { AgentConfig } from './config';
 import { AGENT_VERSION } from './config';
 import type { BackendInfo, Capabilities, GpuInfo, Probed } from './protocol';
@@ -40,17 +42,46 @@ export function nvidiaSmiProbe(run: (file: string, args: string[]) => Promise<st
   };
 }
 
-/** sha256 over "relative-path NUL file-sha256 LF" for every installed source file, sorted. Tests are excluded. */
-export async function installedDigest(root = AGENT_ROOT): Promise<Probed<string>> {
+/**
+ * A bundle's own digest, worked out again from the files on disk: the value that was reviewed, signed and approved.
+ * A changed, missing or added file gives no digest at all, so the node cannot enrol.
+ */
+export async function bundleDigest(root: string): Promise<Probed<string>> {
+  try {
+    const manifest = JSON.parse(await readFile(path.join(root, 'bundle.json'), 'utf8')) as BundleManifest;
+    const problems = bundleProblems(manifest);
+    if (problems.length) throw new Error(problems[0]);
+    const missing = new Map(manifest.files.map(f => [f.path, f])), contents = new Map<string, Uint8Array>();
+    for (const entry of await readdir(root, { withFileTypes: true, recursive: true })) {
+      const file = path.relative(root, path.join(entry.parentPath, entry.name));
+      if (entry.isDirectory() || file === 'bundle.json') continue;
+      const expected = entry.isFile() ? missing.get(file) : undefined;
+      if (!expected) throw new Error(`${file} is not part of the bundle`);
+      const bytes = await readFile(path.join(root, file));
+      if (sha256(bytes) !== expected.sha256) throw new Error(`${file} was changed`);
+      contents.set(expected.sha256, bytes);
+      missing.delete(file);
+    }
+    if (missing.size) throw new Error(`${[...missing.keys()][0]} is missing`);
+    const bundle = await buildBundle(manifest, async digest => contents.get(digest) ?? null);
+    return { state: 'available', value: `sha256:${bundle.sha256}` };
+  } catch (e) { return { state: 'unavailable', reason: `Installed bundle: ${(e as Error).message}` }; }
+}
+
+/** An installed bundle's digest. For a source checkout: sha256 over "relative-path NUL file-sha256 LF" for every installed source file, sorted. Tests are excluded. The install is
+ *  `native/` and the `shared/` code it imports; packages in node_modules are covered by the worker bundle's digest instead. */
+export async function installedDigest(only?: string): Promise<Probed<string>> {
+  if (!only && await lstat(path.join(path.dirname(AGENT_ROOT), 'bundle.json')).catch(() => null)) return bundleDigest(path.dirname(AGENT_ROOT));
+  const root = only ?? path.dirname(AGENT_ROOT), folders = only ? [only] : [AGENT_ROOT, path.join(root, 'shared')];
   const files: string[] = [];
   const walk = async (dir: string): Promise<void> => {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) await walk(full);
-      else if (entry.isFile() && /\.(ts|json)$/.test(entry.name) && !/\.test\.ts$/.test(entry.name)) files.push(full);
+      else if (entry.isFile() && /\.(ts|mjs|sh|json)$/.test(entry.name) && !/\.test\.ts$/.test(entry.name)) files.push(full);
     }
   };
-  try { await walk(root); } catch (e) { return { state: 'unavailable', reason: `Install root unreadable: ${(e as Error).message}` }; }
+  try { for (const folder of folders) await walk(folder); } catch (e) { return { state: 'unavailable', reason: `Install root unreadable: ${(e as Error).message}` }; }
   if (!files.length) return { state: 'unavailable', reason: 'No installed files found' };
   const hash = createHash('sha256');
   for (const file of files.map(f => path.relative(root, f).split(path.sep).join('/')).sort())

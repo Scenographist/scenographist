@@ -8,13 +8,13 @@ import { authenticateFleetNode, enrollFleetNode, FRESHNESS_MS, fleetOverview, he
 import { json, makeSuperAdmin, registerUser, request, requestAs, resetDatabase } from "./helpers";
 
 const prefix = "/api/fleet/v1";
-const fixtureSlots = [{ id: "slot-0", deviceId: "gpu-0", vramBytes: 16 * 1024 ** 3, runtimeDigests: ["a".repeat(64)], recipeDigests: ["b".repeat(64)] }];
+const fixtureSlots = [{ id: "slot-0", deviceId: "gpu-0", deviceClass: "gpu" as const, vramBytes: 16 * 1024 ** 3, runtimeDigests: ["a".repeat(64)], recipeDigests: ["b".repeat(64)] }];
 const announce = { sequence: 1, agentBuild: "fixture-1", slots: fixtureSlots };
 async function grant(pool: string, expires = Date.now() + 60_000, environment = "test") {
   const code = generateToken();
   await env.DB.prepare("INSERT INTO fleet_enrollment_grants (digest, environment, pool_id, expires_ms) VALUES (?, ?, ?, ?)")
     .bind(await hashToken(code), environment, pool, expires).run();
-  return { code, environment, pool, name: "Repeated Host", agentBuild: "fixture-1" };
+  return { code, environment, pool, name: "Repeated Host", agentBuild: "fixture-1", runtimeSha256: "a".repeat(64) };
 }
 function nodeRequest(action: string, credential: string, data: unknown) {
   const init = json("POST", data);
@@ -27,6 +27,7 @@ beforeEach(async () => {
     env.DB.prepare("DELETE FROM fleet_nodes"),
     env.DB.prepare("DELETE FROM fleet_enrollment_grants"),
     env.DB.prepare("DELETE FROM fleet_pools"),
+    env.DB.prepare("INSERT OR REPLACE INTO fleet_releases VALUES ('test',?,'approved'),('elsewhere',?,'approved')").bind("a".repeat(64), "a".repeat(64)),
     env.DB.prepare("INSERT INTO fleet_pools (environment,id,site_class) VALUES ('test','studio','studio'),('test','dedicated','dedicated'),('elsewhere','studio','studio')"),
   ]);
 });
