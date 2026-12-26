@@ -145,7 +145,7 @@ test('a hidden answer or the canary is refused, without saying which', () => {
   const answer = 'shared/playback/ticks.ts';
   const hidden = [{ statement: `See ${answer}` }, { statement: `x ${oracle.canary}` }, { rights: { ...rights, basis: `Read. ${answer}` } }, { rights: { ...rights, basis: oracle.canary } },
     { value: answer }, { source: { ...make().source, locator: answer } }, { statement: 'shared/play\u200bback/ticks.ts' }, { statement: 'shared/playback/\uff54icks.ts' },
-    ...['sh\u0430red/playb\u0430ck/ticks.ts', 'shared/play\u3164back/ticks.ts', 'shared/play\u034fback/ticks.ts', 'shared/play\ufe0fback/ticks.ts', 'shared/play\u2800back/ticks.ts', 'sh\u00e1red/playback/ticks.ts', 'shared\u2215playback/ticks.ts', 'an \u0561nswer in disguise: sh\u0561red', 'shared/pIayback/t1cks.ts', 'shared/play\u200aback/ticks.ts', 'shared/play\nback/ticks.ts', 'sh\u1d00red/playback/ticks.ts', 'a control \u0001 character', 'a private \ue000 one', oracle.canary.replace('-', ' -')].map((statement) => ({ statement })), { statement: `It asks: ${suite.tasks[0].prompt}` }];
+    ...['sh\u0430red/playb\u0430ck/ticks.ts', 'shared/play\u3164back/ticks.ts', 'shared/play\u034fback/ticks.ts', 'shared/play\ufe0fback/ticks.ts', 'shared/play\u2800back/ticks.ts', 'sh\u00e1red/playback/ticks.ts', 'shared\u2215playback/ticks.ts', 'an \u0561nswer in disguise: sh\u0561red', 'shared/pIayback/t1cks.ts', 'shared/play\u200aback/ticks.ts', 'shared/play\nback/ticks.ts', 'sh\u1d00red/playback/ticks.ts', 'a control \u0001 character', 'a private \ue000 one', 'shared/play\ufffcback/ticks.ts', oracle.canary.replace('-', ' -')].map((statement) => ({ statement })), { statement: `It asks: ${suite.tasks[0].prompt}` }];
   for (const over of hidden) {
     const finding = make(over);
     const screen = screened(finding);
@@ -157,6 +157,15 @@ test('a hidden answer or the canary is refused, without saying which', () => {
   const area = { ...oracle, answers: { ...oracle.answers, [Object.keys(oracle.answers).find((task) => typeof oracle.answers[task] === 'string')]: 'at least 12.5 m\u00b2 per seat' } };
   for (const statement of ['It is at least 12.5 m\u00b2 per seat', 'It is at least 12.5 m\u00b2 per\u200b seat', 'at least 12.5 m2 per seat']) assert.equal(screened(make({ statement }), 'evaluator-a', { oracle: area }).clean, false, statement);
   for (const statement of ['Ширина двери, width 1200 mm', '10 \u03bcm and \u0394x', 'Türöffnung, 幅1200mm']) assert.equal(screened(make({ statement })).clean, true, statement);
+  // Twelve characters with its spaces, ten without.
+  const short = { ...oracle, answers: { ...area.answers, [Object.keys(area.answers).find((task) => area.answers[task].startsWith?.('at least'))]: 'door 1200 mm' } };
+  for (const statement of ['It is door 1200 mm.', 'It is door 1200mm.', 'It is do\u200aor 1200 mm.', 'It is d\uff10or 1200 mm.']) assert.equal(screened(make({ statement }), 'evaluator-a', { oracle: short }).clean, false, statement);
+  assert.equal(screened(make({ statement: 'It is door 1100 mm.' }), 'evaluator-a', { oracle: short }).clean, true);
+  // Scripts whose vowel signs are left out of the search, and an answer of which nothing is left.
+  const task = Object.keys(oracle.answers).find((name) => typeof oracle.answers[name] === 'string');
+  const having = (answer) => ({ oracle: { ...oracle, answers: { ...oracle.answers, [task]: answer } } });
+  for (const answer of ['\u0926\u0930\u0935\u093e\u091c\u093c\u093e 1200', '\u0e1b\u0e23\u0e30\u0e15\u0e39\u0e17\u0e35\u0e48 12 \u0e21', 'door 1200 \u339c']) assert.equal(screened(make({ statement: `It is ${answer}.` }), 'evaluator-a', having(answer)).clean, false, answer);
+  assert.equal(screened(make(), 'evaluator-a', having('\u200b'.repeat(12))).clean, true);
   const finding = make();
   assert.deepEqual(judge(finding, { suite: hash(8) }).needs, ['screen'], 'a new suite needs a new check');
   assert.deepEqual(judge(finding, { oracle: hash(8) }).needs, ['screen'], 'and so does a corrected answer');

@@ -61,4 +61,4 @@ A saved state from another repository or baseline, or one that no longer passes 
 node --test scripts/intelligence/memory-store.test.mjs scripts/intelligence/verified-memory.test.mjs
 ```
 
-To remove it, revert the commit. Nothing else imports the module.
+To remove it, revert the commit. Nothing else imports the module. Older code may refuse a file that newer code has written (`invalid-state`), so keep a copy from before the change.

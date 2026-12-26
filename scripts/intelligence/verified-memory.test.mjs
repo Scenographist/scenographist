@@ -325,6 +325,22 @@ test('an expired failure still blocks the same patch from being promoted as a su
   assert.equal(memory.promote(next, evidence('promotion', [next, root])).code, 'conflicting-knowledge');
 });
 
+for (const together of [true, false]) test(`two mistaken failures of one patch, withdrawn ${together ? 'together' : 'one by one'}, no longer block its repair`, () => {
+  const { memory, authority, qualification, candidate, evidence } = fixture();
+  const failures = [qualification({ status: 'rejected' }), qualification({ status: 'rejected', reason: 'second run', at: '2026-12-20T11:00:00Z', recordedAt: '2026-12-20T10:30:00Z' })];
+  const later = qualification();
+  for (const { receipt, admission } of failures) assert.equal(memory.admit(receipt, admission.id).ok, true);
+  const { entry } = memory.admit(later.receipt, later.admission.id);
+  const root = memory.active();
+  const next = candidate(root, [entry]);
+  const withdraw = ({ admission }) => authority.revoke(admission.id, recordDigest(admission), { by: reviewer, reason: 'incorrect', at: '2026-12-26T00:00:00Z', keyId: reviewer.principal, privateKey: reviewerKey });
+  withdraw(failures[0]);
+  if (!together) assert.equal(memory.promote(next, evidence('promotion', [next, root])).code, 'conflicting-knowledge', 'the other one still stands');
+  withdraw(failures[1]);
+  memory.active();
+  assert.equal(memory.promote(next, evidence('promotion', [next, root])).ok, true);
+});
+
 for (const [reason, code] of [['incorrect', undefined], ['rights-withdrawn', 'conflicting-knowledge'], ['superseded', 'conflicting-knowledge']]) test(`a failure withdrawn as ${reason} ${code ? 'still blocks' : 'no longer blocks'} the repair of the same patch`, () => {
   const { memory, authority, qualification, candidate, evidence } = fixture();
   const [failed, later] = [qualification({ status: 'rejected' }), qualification()];
