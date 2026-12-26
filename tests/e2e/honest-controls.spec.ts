@@ -111,7 +111,8 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.getByRole('button', { name: 'List view' }).click();
     const rows = page.getByTestId(/^file-row-/);
     const order = () => rows.evaluateAll(list => list.map(r => (r as HTMLElement).dataset.testid!.slice(-1)).join(''));
-    expect(await order()).toBe('231');
+    // The list is read once it has loaded.
+    await expect.poll(order).toBe('231');
     const sort = page.getByRole('combobox', { name: /^Sort:/ });
     await sort.click();
     await page.getByRole('option', { name: 'Size, largest first' }).click();
