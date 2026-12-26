@@ -23,6 +23,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { serverReason as reasonText } from "@/lib/request-reason";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
+import { postAsset } from "@/lib/post-asset";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -183,12 +184,7 @@ function ThumbnailRenderer({ take, scene, onDone }: { take: Take; scene: Scene; 
             canvas.toBlob(async (blob) => {
               try {
                 if (!blob) throw new Error("No image");
-                const res = await fetch("/api/assets", {
-                  method: "POST",
-                  credentials: "include",
-                  headers: { "Content-Type": "image/png" },
-                  body: blob,
-                });
+                const res = await postAsset(blob, "image/png");
                 if (!res.ok) throw new Error(String(res.status));
                 await apiRequest("PATCH", `/api/takes/${take.id}`, {
                   thumbnailKey: (await res.json()).key,

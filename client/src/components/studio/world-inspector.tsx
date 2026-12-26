@@ -31,6 +31,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
+import { postAsset } from "@/lib/post-asset";
 
 interface Estimate {
   unit: string;
@@ -153,10 +154,7 @@ export function WorldInspector({
     setMessage("");
     setReferenceKey(null);
     try {
-      const res = await fetch("/api/assets", {
-        method: "POST", credentials: "include",
-        headers: { "Content-Type": file.type }, body: file,
-      });
+      const res = await postAsset(file, file.type);
       if (!res.ok) throw await uploadFailure(res);
       const body = await res.json() as { key?: unknown };
       if (typeof body.key !== "string" || !body.key) throw new Error("Upload returned no asset key; retry the image");
