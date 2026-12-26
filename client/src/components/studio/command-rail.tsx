@@ -11,6 +11,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import { registerShortcut, useShortcuts } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
+import { useCapability } from "@/hooks/use-assistance-availability";
 import { Button } from "@/components/ui/button";
 import { CostLine } from "@/components/ui/cost-line";
 import { objectBox, type Scene, type SceneOp } from "@shared/scene";
@@ -139,9 +140,13 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     [error, setError] = useState<string | null>(null),
     [failed, setFailed] = useState<ProposeBody | null>(null),
     [active, setActive] = useState(0),
-    [pickerClosed, setPickerClosed] = useState(false);
+    [pickerClosed, setPickerClosed] = useState(false),
+    [focused, setFocused] = useState(false);
   const client = useQueryClient();
   const actions = useShortcuts();
+  // Said before anyone types (#1143). Only a hint: the server still decides on Send.
+  const written = useCapability("analysis.commands");
+  const unavailable = written && written.state !== "available" ? written.message : null;
   const field = useRef(text);
   field.current = text;
   // Each propose gets a number; a response for an older number (cancelled with
@@ -424,6 +429,17 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
           ))}
         </ul>
       )}
+      {unavailable && (
+        // Seen while an empty field has focus. A line that stayed would cover the cost and Dress
+        // on a phone, and one that left as Apply takes the focus would move Apply from under the pointer.
+        <p
+          id="command-rail-unavailable"
+          data-testid="command-rail-unavailable"
+          className={focused && !text && !proposal ? "border bg-background/95 px-2 py-1" : "sr-only"}
+        >
+          {unavailable} Type / for actions.
+        </p>
+      )}
       <div className="flex items-center gap-1 large-text:flex-wrap">
       <form
         className="flex min-w-0 flex-1 large-text:basis-72 items-center gap-2 border bg-background/95 px-2"
@@ -438,12 +454,15 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
         <input
           ref={input}
           aria-label="Command"
+          aria-describedby={unavailable ? "command-rail-unavailable" : undefined}
           role="combobox"
           aria-expanded={options > 0}
           aria-controls={options > 0 ? "command-rail-options" : undefined}
           aria-autocomplete="list"
           aria-activedescendant={options > 0 ? `command-rail-option-${activeIndex}` : undefined}
           value={text}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           onChange={(e) => {
             setText(e.target.value);
             setActive(0);
@@ -470,7 +489,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
               }
             }
           }}
-          placeholder="lower the ring truss by 1.5 m · @ object · / action"
+          placeholder={unavailable ? "Commands unavailable · / action" : "lower the ring truss by 1.5 m · @ object · / action"}
           className="min-w-24 flex-1 bg-transparent py-2 outline-none"
         />
         {planning && (

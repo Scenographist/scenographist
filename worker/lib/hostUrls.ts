@@ -10,6 +10,7 @@
  * rotation does not strand a GPU job that is already running.
  */
 import { sameBytes, secretList, type VerifySecrets } from "./signingSecrets";
+import { userRoot } from "./storage-keys";
 
 const PURPOSE = "host-files:v1:";
 /** Long enough for a queued GPU job and its uploads; short enough to be useless after. */
@@ -88,11 +89,11 @@ export async function verifyHostGrant(
     if (
       grant.m === "GET" &&
       (typeof grant.k !== "string" ||
-        !grant.k.startsWith(`users/${grant.u}/`) ||
+        !grant.k.startsWith(userRoot(grant.u)) ||
         grant.k.includes(".."))
     )
       return null;
-    if (grant.m === "PUT" && grant.p !== `users/${grant.u}/layouts/${grant.j}/`)
+    if (grant.m === "PUT" && grant.p !== `${userRoot(grant.u)}layouts/${grant.j}/`)
       return null;
     if (grant.m === "GET" && typeof grant.k === "string") return grant;
     if (
@@ -120,7 +121,7 @@ export async function hostAccess(
     );
   if (
     !match ||
-    !input.imageKey.startsWith(`users/${match[1]}/`) ||
+    !input.imageKey.startsWith(userRoot(match[1])) ||
     input.imageKey.includes("..")
   )
     throw new Error("Invalid host asset scope");

@@ -1,3 +1,4 @@
+import { ownsKey } from "../lib/storage-keys";
 /**
  * World asset inventory for the World API retirement (#1111). The API ends on
  * 8 January 2027 and the provider's hosted asset links end on 28 February 2027,
@@ -137,7 +138,7 @@ function hostOf(value: string): string | null {
 /** One reference, judged against the owner's own folder in the bucket. */
 export function placeAsset(role: AssetRole, value: string, ownerId: string): AssetReference {
   if (LINK.test(value) || value.startsWith("//")) return { role, place: "provider", key: null, host: hostOf(value.startsWith("//") ? `https:${value}` : value) };
-  if (value.startsWith(`users/${ownerId}/`) && !value.includes("..")) return { role, place: "first-party", key: value, host: null };
+  if (ownsKey(ownerId, value)) return { role, place: "first-party", key: value, host: null };
   return { role, place: "unrecognised", key: null, host: null };
 }
 

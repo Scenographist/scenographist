@@ -2,6 +2,8 @@ import {test,expect} from '@playwright/test';
 import {build} from 'esbuild';
 import type {browserSchedulerFixture} from '../fixtures/sound/browser-scheduler';
 type Receipt=Awaited<ReturnType<typeof browserSchedulerFixture>>;
+// The page only holds the test's own code, which is written into it: the app's content policy forbids that (#1266).
+test.use({ bypassCSP: true });
 test('native sources cancel a queued one-shot, pause without drift and rejoin at exact sample offsets after seeks',async({page,browser},info)=>{
   const bundle=await build({entryPoints:['tests/fixtures/sound/browser-scheduler.ts'],bundle:true,write:false,format:'iife',globalName:'NativeSchedulerFixture',platform:'browser'});
   await page.goto('/');await page.setContent('<button type="button">Render synthetic transport</button>');await page.addScriptTag({content:bundle.outputFiles[0].text});
