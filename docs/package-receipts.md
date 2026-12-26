@@ -47,6 +47,18 @@ A separate check is a result a registered tool sent, with the tool's name and ve
 - `summary.state` is `validated` only when every required file passed. Required files are those in `requires` on the current receipt, or every file when it names none. One failed file makes it `failed`. Some files passed is `partial`. No result is `not-yet`.
 - `summary` is also `validation` in the package status and in readiness.
 
+### The GLB checker (#1100)
+
+`scripts/export-validation/run-glb.mjs` checks every GLB of one package with the Khronos glTF Validator and sends the results. Ask for the check in the app first, then:
+
+```sh
+EXPORT_VALIDATION_SECRET=… node scripts/export-validation/run-glb.mjs https://ADDRESS PACKAGE_ID
+```
+
+It expects no errors against the glTF 2.0 specification, and records how many it found and the validator's version. Warnings are listed in the report and do not fail a file. If a file cannot be read, or the validator stops early, it sends nothing and exits with 2, so the package stays not yet checked.
+
+Nothing runs it on a schedule. Where it runs, and what that may cost, is an owner decision. It checks GLB files only: IFC, MVR, USD and drawings have no checker yet, so a package holding those is `partial` unless its receipt's `requires` names only the GLB files.
+
 ## Checking a delivery offline
 
 Send the receipt digest by a different route from the package. Save the `receipt` object as `receipt.json`, then:
