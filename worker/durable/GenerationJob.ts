@@ -29,6 +29,7 @@ import { executionRefused, HOSTED_OFF_RUNNING } from "../services/executionPolic
 import { priceFor } from "../services/pricing";
 import { copyProviderAsset } from "../lib/providerAsset";
 import { assertJobSource } from "../services/jobSource";
+import { userRoot } from "../lib/storage-keys";
 import {
   abandonExportPackage,
   recoverExportPackage,
@@ -377,9 +378,9 @@ export class GenerationJob implements DurableObject {
       job.taskId = result.next.taskId;
       job.stage = result.next.stage;
       await this.env.DB.prepare(
-        "UPDATE generation_jobs SET provider_job_id = ?, updated_at = ? WHERE id = ?",
+        "UPDATE generation_jobs SET provider_job_id = ?, updated_at = ? WHERE id = ? AND user_id = ?",
       )
-        .bind(job.taskId, new Date().toISOString(), job.jobId)
+        .bind(job.taskId, new Date().toISOString(), job.jobId, job.userId)
         .run();
     }
     const progress =
@@ -389,9 +390,9 @@ export class GenerationJob implements DurableObject {
     if (progress !== job.progress) {
       job.progress = progress;
       await this.env.DB.prepare(
-        "UPDATE generation_jobs SET progress = ?, updated_at = ? WHERE id = ?",
+        "UPDATE generation_jobs SET progress = ?, updated_at = ? WHERE id = ? AND user_id = ?",
       )
-        .bind(progress, new Date().toISOString(), job.jobId)
+        .bind(progress, new Date().toISOString(), job.jobId, job.userId)
         .run();
       await this.notify(job, "running", progress);
     }
@@ -614,7 +615,7 @@ export class GenerationJob implements DurableObject {
         userId: job.userId,
         jobId: job.jobId,
         objectId: job.objectId,
-      }) ?? `users/${job.userId}/models/${job.jobId}`;
+      }) ?? `${userRoot(job.userId)}models/${job.jobId}`;
     const stored: StoredOutputs = {
       keys: [],
       byRole: {},
@@ -721,7 +722,7 @@ export class GenerationJob implements DurableObject {
       }
       const time = new Date().toISOString();
       const settled = await this.env.DB.prepare(
-        "UPDATE generation_jobs SET status = 'succeeded', r2_key = ?, output_keys = ?, thumbnail_key = ?, progress = 100, finished_at = ?, updated_at = ? WHERE id = ? AND status IN ('queued','running')",
+        "UPDATE generation_jobs SET status = 'succeeded', r2_key = ?, output_keys = ?, thumbnail_key = ?, progress = 100, finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('queued','running')",
       )
         .bind(
           stored.primary,
@@ -730,6 +731,7 @@ export class GenerationJob implements DurableObject {
           time,
           time,
           job.jobId,
+          job.userId,
         )
         .run();
       if (!settled.meta.changes) {

@@ -1,12 +1,13 @@
 import { hashToken } from "../auth/session";
 import type { Env } from "../env";
 import { verifyProjectMedia, type FileVerifier, type MediaScope, type MediaVersion, type Verification } from "./project-media-policy";
+import { quarantineKey } from "../lib/storage-keys";
 
 type Intake = MediaScope & Pick<MediaVersion, "sourceId" | "revision">;
 
 const stageKey = async (version: MediaVersion) => {
   const { tenantId, projectId, sourceId, revision, digest } = version;
-  return `quarantine/project-media/${await hashToken(JSON.stringify([tenantId, projectId, sourceId, revision, digest]))}`;
+  return quarantineKey(await hashToken(JSON.stringify([tenantId, projectId, sourceId, revision, digest])));
 };
 
 /** All callers must resolve scope while authenticated. No delivery route accepts this location. */

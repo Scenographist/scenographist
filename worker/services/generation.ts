@@ -13,6 +13,7 @@ import type { AppEnv } from "../env";
 import type { AIOutput, Project } from "@shared/schema";
 import { toProject, type ProjectRow } from "../db/rows";
 import { id, now } from "../lib/ids";
+import { userRoot } from "../lib/storage-keys";
 
 const TEXT_MODEL = "@cf/meta/llama-3.1-8b-instruct";
 const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
@@ -116,7 +117,7 @@ export async function storeAsset(
   extension: string,
 ): Promise<StoredAsset> {
   const userId = c.get("userId");
-  const key = `users/${userId}/${new Date().toISOString().slice(0, 10)}/${id("asset")}.${extension}`;
+  const key = `${userRoot(userId)}${new Date().toISOString().slice(0, 10)}/${id("asset")}.${extension}`;
 
   await c.env.BUCKET.put(key, body, {
     httpMetadata: { contentType, cacheControl: "public, max-age=31536000, immutable" },
