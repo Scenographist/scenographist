@@ -39,6 +39,7 @@ import { useTheme } from "@/components/theme-provider";
 import { useToast } from "@/hooks/use-toast";
 import { creditAmount } from "@/lib/credits";
 import { useAuth } from "@/hooks/use-auth";
+import { useCheckoutConfirming } from "@/hooks/use-checkout-confirming";
 import { PlanPricesNotice, usePlanPrices } from "@/components/billing/plan-prices";
 import { useShortcut } from "@/lib/shortcuts";
 import {
@@ -188,6 +189,7 @@ export default function SettingsPage() {
   const { user, isLoading: authLoading } = useAuth();
   const billingUser = (user ?? null) as BillingUser | null;
   const currentPlan = currentTier(billingUser);
+  const confirming = useCheckoutConfirming(billingUser);
   const products = usePlanPrices();
   const stripeProducts = products.products;
   const planMutation = useMutation({
@@ -243,7 +245,7 @@ export default function SettingsPage() {
   };
   const handleUpgradePlan = (planId: PlanTier) => {
     const plan = plans.find((p) => p.id === planId)!;
-    const action = planAction(billingUser, planId, stripeProducts);
+    const action = planAction(billingUser, planId, stripeProducts, confirming);
     const message = planActionMessage(action, plan.name);
     if (message) {
       toast({ title: `${plan.name} plan`, description: message });
@@ -272,7 +274,7 @@ export default function SettingsPage() {
                 {plans.map((plan) => {
                   const Icon = plan.icon;
                   const isCurrentPlan = plan.id === currentPlan;
-                  const action = planAction(billingUser, plan.id, stripeProducts);
+                  const action = planAction(billingUser, plan.id, stripeProducts, confirming);
                   const label = planButton(plan.id, action);
                   return (
                     <div

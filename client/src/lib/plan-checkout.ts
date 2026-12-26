@@ -9,6 +9,7 @@
  * both in Stripe (see the deployment handoff).
  */
 import { isMonthlyPlanPrice } from "@shared/billing-sale";
+import type { BillingStatus } from "@shared/billing-status";
 import { apiRequest } from "@/lib/queryClient";
 import { formatStripeUnitAmount } from "@/lib/stripe-amount";
 
@@ -110,14 +111,28 @@ export type PlanAction =
   /** A checkout just finished and Stripe has not confirmed it yet. */
   | { kind: "pending" };
 
-export function planAction(user: BillingUser | null | undefined, tier: PlanTier, products: StripeProduct[]): PlanAction {
+/**
+ * Whether a payment waits for Stripe's confirmation. The server's word counts on every
+ * device; this browser's own note only fills in while the server cannot say.
+ */
+export function isConfirming(status: Partial<BillingStatus> | null | undefined): boolean {
+  const known = status?.pendingCheckout;
+  return known && known !== "unknown" ? known === "confirming" : isCheckoutPending();
+}
+
+export function planAction(
+  user: BillingUser | null | undefined,
+  tier: PlanTier,
+  products: StripeProduct[],
+  confirming = isCheckoutPending(),
+): PlanAction {
   const current = currentTier(user);
   if (tier === current) return { kind: "current" };
   if (current !== "concept") return { kind: "portal" };
   // Recorded as free, but a subscription still exists (a payment problem or
   // one not yet confirmed): fix it in the portal rather than buy a second.
   if (user?.subscriptionStatus && LIVE_STATUSES.has(user.subscriptionStatus)) return { kind: "portal" };
-  if (isCheckoutPending()) return { kind: "pending" };
+  if (confirming) return { kind: "pending" };
   // A free user choosing Concept is already on it (handled above).
   const price = priceForTier(products, tier);
   // Never sell a price the pages cannot show.

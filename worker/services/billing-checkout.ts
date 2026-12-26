@@ -2,6 +2,7 @@ import { z } from "zod";
 import { hashToken } from "../auth/session";
 import type { Env } from "../env";
 import { ApiError } from "../lib/errors";
+import type { PendingCheckout } from "../../shared/billing-status";
 import { createCheckoutSession, getCheckoutSession, getSubscription } from "./stripe";
 
 const CHECKOUT_LIFETIME_SECONDS = 60 * 60;
@@ -91,4 +92,33 @@ export async function startBillingCheckout(
     if (!winner?.success || winner.data.id !== id || winner.data.session?.id !== session.id) throw unreadable();
   }
   return session.url;
+}
+
+/**
+ * Where the account's last checkout stands (#1082). Reads only.
+ *
+ * The stored attempt begins when Checkout is opened, not when it is paid, so only Stripe's
+ * word that it is complete counts as "confirming". `recordedAt` is the last plan change the
+ * webhook stored: one made since the attempt began has already settled it.
+ */
+export async function pendingCheckout(
+  bucket: Env["BUCKET"],
+  secret: string | undefined,
+  account: { userId: string; recordedAt: number | null },
+): Promise<PendingCheckout> {
+  const object = await bucket.get(`billing-checkouts/${account.userId}`);
+  if (!object) return "none";
+  const attempt = attemptSchema.safeParse(await object.json().catch(() => null));
+  if (!attempt.success) return "unknown";
+  if (account.recordedAt !== null && account.recordedAt >= attempt.data.expiresAt - CHECKOUT_LIFETIME_SECONDS) return "none";
+  // No page was ever handed out, so nothing can have been paid.
+  if (!attempt.data.session) return "open";
+  if (!secret?.trim() || attempt.data.credentialDigest !== await hashToken(secret)) return "unknown";
+  try {
+    const remote = await getCheckoutSession(secret, attempt.data.session.id);
+    if (remote.id !== attempt.data.session.id) return "unknown";
+    return remote.status === "complete" ? "confirming" : remote.status === "open" ? "open" : remote.status === "expired" ? "none" : "unknown";
+  } catch {
+    return "unknown";
+  }
 }
