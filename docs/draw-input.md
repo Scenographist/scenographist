@@ -4,6 +4,9 @@ The board is no longer a destination. A blank board opens inside New scene from
 **Sketch** and returns one reference image to the brief with **Add to brief**;
 `/draw` without a photo opens New scene with the board ready. Marking up a
 project photo still opens the board on its own page from that photo.
+In New scene, Cancel and Escape ask before they discard a drawing, and asking for
+New scene again keeps it. While a sketch is being added the board takes no
+changes, and one discarded meanwhile stays out of the brief.
 
 Draw accepts one primary mouse, pen or touch contact at a time and captures its
 pointer until completion. Pointer IDs isolate additional contacts. Tool, colour

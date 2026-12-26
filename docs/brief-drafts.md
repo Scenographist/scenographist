@@ -268,9 +268,22 @@ or **Save my edits over saved draft**. The second action uses the displayed
 version for compare-and-set. If another edit wins before it saves, the dashboard
 keeps the local content and offers the newer version.
 
-This device keeps only the brief and the references of an unsent brief. A form
-that has not been on a saved version yet therefore resumes without asking when
-everything in it is also in the saved draft; its empty fields are not a change.
+This device keeps the whole form of an unsent brief, with the saved draft it
+belongs to (`client/src/lib/kept-brief.ts`), once it holds text, a reference or a
+detail. Leaving Scenes or reloading then loses none of it, and the next save is
+an edit of that version. From the first press of **Save draft** a brief stays
+with that project; before that it follows the most recent one. An uploaded
+picture goes with the text to another project; a project's own file does not.
+
+**Save draft** sends the form as it is at the press. The version decides: the
+server refuses it when there is a draft this form is not on, and the dashboard
+asks, unless that draft already says the same. Resuming does not ask when
+nothing would be lost: the form is empty, or each part is as in the draft or as
+it was when this form took it. **Save my edits over saved draft** sends the
+form as it shows. Details and fixed dimensions that only the draft has are kept,
+shown in the form and named in the status; one emptied here is removed. The disclosure shows fixed dimensions and can remove them. A reply
+that arrives after the text was cleared or went into a scene changes nothing in
+the next text. A save does not replace another tab's newer text on this device.
 
 The disclosure shows one next question, led by an unacknowledged save or a
 version choice. An unavailable reference stays listed with its state and can be
