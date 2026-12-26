@@ -6,10 +6,11 @@ and notes each request that reaches a route's own handler.
 
 ```bash
 node --import tsx scripts/intelligence/route-execution.ts --out routes.json
-node --import tsx scripts/intelligence/route-execution.ts --verify routes.json
+node --import tsx scripts/intelligence/route-execution.ts --verify routes.json --commit "$(git rev-parse HEAD)"
 ```
 
 Run it from a clean checkout. It needs no network and takes about 8 minutes on four cores.
+`--commit` makes `--verify` refuse a stale report, one of any other commit.
 Exit 0: every Worker test file ran and passed. 1: written, but partial. 2: refused, nothing written.
 
 ## What counts

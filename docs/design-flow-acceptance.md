@@ -91,7 +91,7 @@ IDs only: rewording a description never changes coverage or a private row.
   expired tokens and unsupported receiving applications are explicit.
 - #151–#155: reproduce the exact drawing-buffer, cancelled-pointer, resize,
   upload/retry, sidebar header, selected-filter and coordinate hit-area cases
-  from the mobile audit. The drawing stroke that enables Generate Vector must
+  from the mobile audit. The drawing stroke that enables Add to brief must
   also survive rotation and Undo/Redo. Display-unit preferences preserve metres.
 
 ## Evidence limits and consumer status

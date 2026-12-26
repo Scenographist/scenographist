@@ -25,13 +25,16 @@ for (const [width,height] of [[320,844],[390,844],[844,390]]) {
       if(route.request().method()!=='GET') throw new Error('No API writes in Draw target fixture');
       return route.fulfill({json:p==='/api/auth/user'?{id:'draw-target',firstName:'Fixture',email:'fixture@example.test'}:[]});
     });
+    // The board is part of New scene now (#155): the old address opens it there, over the brief.
     await page.goto('/draw');
     const canvas=page.getByTestId('canvas-drawing');
     await expect(canvas).toBeVisible();
+    // It slides in, and a stroke begun while it still moves is cancelled: draw once it is at rest.
+    await expect.poll(()=>page.getByTestId('brief-sketch').evaluate(el=>el.getAnimations({subtree:true}).every(a=>a.playState==='finished'))).toBe(true);
     const b=(await canvas.boundingBox())!;
     await page.mouse.move(b.x+b.width*.2,b.y+b.height*.2);
     await page.mouse.down(); await page.mouse.move(b.x+b.width*.8,b.y+b.height*.8,{steps:8}); await page.mouse.up();
-    await expect(page.getByTestId('button-generate-vector')).toBeEnabled();
+    await expect(page.getByTestId('button-use-sketch')).toBeEnabled();
     const cdp=await context.newCDPSession(page), rail=page.getByTestId('draw-tool-rail');
     const buttons=rail.getByRole('button');
     expect(await buttons.count()).toBe(12);
@@ -52,7 +55,7 @@ for (const [width,height] of [[320,844],[390,844],[844,390]]) {
       await cdp.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
       expect(await rail.evaluate(el=>el.scrollTop)).toBeGreaterThan(before);
     }
-    for(const id of ['button-generate-vector','button-generate-image']) await hit(page,cdp,page.getByTestId(id));
+    for(const id of ['button-cancel-sketch','button-use-sketch']) await hit(page,cdp,page.getByTestId(id));
     await page.getByTestId('button-color-picker').tap();
     const colours=page.locator('button[data-testid^="button-color-"]:not([data-testid="button-color-picker"])');
     expect(await colours.count()).toBe(10);
@@ -68,10 +71,10 @@ for (const [width,height] of [[320,844],[390,844],[844,390]]) {
     expect((await new AxeBuilder({page}).withRules(['target-size']).analyze()).violations).toEqual([]);
     await page.keyboard.press('Escape');
     await page.getByTestId('button-undo').tap();
-    await expect(page.getByTestId('button-generate-vector')).toBeDisabled();
+    await expect(page.getByTestId('button-use-sketch')).toBeDisabled();
     await hit(page,cdp,page.getByTestId('button-redo'));
     await page.getByTestId('button-redo').tap();
-    await expect(page.getByTestId('button-generate-vector')).toBeEnabled();
+    await expect(page.getByTestId('button-use-sketch')).toBeEnabled();
     expect((await new AxeBuilder({page}).withRules(['target-size']).analyze()).violations).toEqual([]);
   });
 }

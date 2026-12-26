@@ -89,8 +89,8 @@ export async function loadLayoutJob(
     id: row.id,
     userId: row.user_id,
     sceneId: row.scene_id,
-    status: row.status as LayoutJob["status"],
-    error: row.error,
+    status: row.status,
+    error: row.error ?? row.status_reason ?? null,
     result,
     scale: request.request?.scale,
   };

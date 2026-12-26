@@ -376,6 +376,18 @@ describe("refused requests", () => {
     expect((await rpc(access_token, "tools/list")).status).toBe(401);
   });
 
+  it("refuses a code presented with another of the client's redirect URIs", async () => {
+    const { verifier, challenge } = await pkce();
+    const res = await consent(user, authorizeQuery(challenge), { decision: "allow" });
+    const code = new URL(res.headers.get("Location")!).searchParams.get("code")!;
+    const base = { grant_type: "authorization_code", code, client_id: CLIENT, code_verifier: verifier, resource: RESOURCE };
+    const moved = await tokenRequest({ ...base, redirect_uri: "http://127.0.0.1:33419/callback" });
+    expect(moved.status).toBe(400);
+    expect(await moved.json()).toMatchObject({ error: "invalid_grant" });
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM api_tokens").first("n")).toBe(0);
+    expect((await tokenRequest({ ...base, redirect_uri: REDIRECT })).status).toBe(200);
+  });
+
   it("refuses an expired code", async () => {
     const { verifier, challenge } = await pkce();
     const query = authorizeQuery(challenge);
@@ -418,6 +430,15 @@ describe("lifecycle", () => {
     const after = await tokenRequest({ grant_type: "refresh_token", refresh_token: next.refresh_token, client_id: CLIENT });
     expect(await after.json()).toMatchObject({ error: "invalid_grant" });
     expect((await auditRows()).map((r) => r.reason)).toContain("refresh_reused");
+  });
+
+  it("refuses an expired refresh token and issues nothing for it", async () => {
+    const t = await connect();
+    await env.DB.prepare("UPDATE oauth_refresh_tokens SET expires_at = ?").bind(new Date(Date.now() - 1000).toISOString()).run();
+    const late = await tokenRequest({ grant_type: "refresh_token", refresh_token: t.refresh_token, client_id: CLIENT, resource: RESOURCE });
+    expect(late.status).toBe(400);
+    expect(await late.json()).toMatchObject({ error: "invalid_grant" });
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM oauth_refresh_tokens").first("n")).toBe(1);
   });
 
   it("never widens scope on refresh and refuses another client's refresh token", async () => {

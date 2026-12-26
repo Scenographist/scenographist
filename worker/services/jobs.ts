@@ -12,7 +12,7 @@ import { id, now } from "../lib/ids";
 import { ApiError, notFound } from "../lib/errors";
 import { requiresReconciliation } from "../lib/job-reconciliation";
 import { assertProvider, isProviderId, type ProviderId } from "./providers";
-import { requireAdapter } from "./adapters";
+import { findAdapter, requireAdapter } from "./adapters";
 import { priceFor } from "./pricing";
 
 export interface JobInput {
@@ -158,8 +158,11 @@ export async function retryJob(env: Env, userId: string, jobId: string) {
   if (old.superseded_by) throw new ApiError(409, "Job was already retried");
   if (old.status === "queued" || old.status === "running")
     throw new ApiError(409, "Job is still running");
-  // #159: only an interrupted job is retried among the stopped statuses.
-  if (old.status === "blocked" || old.status === "cancelled")
+  // #159: only a failed or interrupted job is retried. A finished one would be
+  // paid for twice, and the layout and split routes store a cancel as a failure.
+  if (old.status === "failed" && old.error === "Cancelled")
+    throw new ApiError(409, "A cancelled job cannot be retried");
+  if (old.status !== "failed" && old.status !== "interrupted")
     throw new ApiError(409, `A ${old.status} job cannot be retried`);
   if (!old.request_json) throw new ApiError(409, "Job cannot be retried");
   const request = JSON.parse(old.request_json) as GenerationRequest;
@@ -229,6 +232,14 @@ export async function cancelJob(
   await env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(jobId))
     .fetch("https://do/cancel", { method: "POST" })
     .catch((e) => console.error(`Cancel of ${jobId} not delivered:`, e));
+  // A world shows its run's state in the scene; without this it stays "Generating".
+  if (row.provider)
+    await findAdapter(row.kind, row.provider)
+      ?.failed?.(env, {
+        jobId, userId, kind: row.kind, provider: row.provider, sceneId: row.scene_id, objectId: row.object_id,
+        taskId: row.provider_job_id ?? "", stage: "cancelled", quality: null, attempts: 0,
+      }, reason)
+      .catch((e) => console.error(`Scene update after cancel of ${jobId} failed:`, e));
   return getJob(env, userId, jobId);
 }
 

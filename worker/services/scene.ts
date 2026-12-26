@@ -1,11 +1,12 @@
 import type { Env } from "../env";
 import type { SceneBatch, SceneOrigin } from "../../shared/scene";
 import { notFound } from "../lib/errors";
+import { liveScene, seesDeleted } from "../db/deleted";
 import { type SceneRow } from "../db/rows";
 
 export async function ownedScene(db: D1Database, id: string, userId: string) {
   const row = await db
-    .prepare("SELECT * FROM scenes WHERE id = ? AND user_id = ?")
+    .prepare(`SELECT * FROM scenes WHERE id = ? AND user_id = ?${seesDeleted(db) ? "" : ` AND ${liveScene("scenes.id")}`}`)
     .bind(id, userId)
     .first<SceneRow>();
   if (!row) throw notFound("Scene not found");

@@ -65,8 +65,10 @@ type Confirm =
   | null;
 type Filters = { scene: string; status: string; provider: string; kind: string };
 const noFilters: Filters = { scene: "", status: "", provider: "", kind: "" };
+/** Layouts and splits store their owner's cancel as this failure. */
+const cancelledAsFailed = (j: JobChild) => j.status === "failed" && j.error === "Cancelled";
 /** What the API retries: a failed or interrupted job that no newer job has replaced; never blocked or cancelled (#159). */
-const retryable = (j: JobChild) => (j.status === "failed" || j.status === "interrupted") && !j.superseded && !j.reconciliationRequired;
+const retryable = (j: JobChild) => (j.status === "failed" || j.status === "interrupted") && !cancelledAsFailed(j) && !j.superseded && !j.reconciliationRequired;
 const sceneKey = (g: JobSceneGroup) => g.sceneId ?? "none";
 /** Sum of retry estimates, or null when any job has no estimate. */
 const sumCosts = (jobs: JobChild[]) =>
@@ -319,6 +321,8 @@ function JobPanel({
             <Button size="sm" variant="outline" onClick={() => onRetry(job)} aria-keyshortcuts="R">
               Retry <kbd className="ml-2 text-[10px] text-muted-foreground">R</kbd>
             </Button>
+          ) : job && cancelledAsFailed(job) ? (
+            <p className="text-xs text-muted-foreground">A cancelled job cannot be retried.</p>
           ) : status === "failed" || status === "interrupted" ? (
             <p className="text-xs text-muted-foreground">
               {job?.superseded ? "Already replaced by a newer job." : "Retry from the tree view, where the queue knows whether this job is retryable."}
@@ -710,7 +714,7 @@ export default function RenderQueue() {
   return (
     <div className="flex-1 overflow-auto">
       <div className="max-w-6xl mx-auto p-4 md:p-8 space-y-4">
-        <header className="flex items-center justify-between">
+        <header className="flex items-center justify-between large-text:flex-wrap">
           <h1 className="font-serif text-3xl">Render queue</h1>
           <div className="flex gap-1 items-center" role="group" aria-label="View">
             <Button size="sm" variant={view === "tree" ? "secondary" : "ghost"} aria-pressed={view === "tree"} onClick={() => setView("tree")}>Tree</Button>
@@ -730,7 +734,7 @@ export default function RenderQueue() {
             </Button>
           )}
           {view === "tree" && (
-            <span className="ml-auto flex items-center gap-2">
+            <span className="ml-auto flex items-center gap-2 large-text:flex-wrap">
               <Button variant="outline" size="sm" disabled={!eligible.length} onClick={retryAll} aria-keyshortcuts="Shift+R" aria-describedby="retry-all-why">
                 Retry all eligible · {eligible.length} <kbd className="ml-2 text-[10px] text-muted-foreground">⇧R</kbd>
               </Button>

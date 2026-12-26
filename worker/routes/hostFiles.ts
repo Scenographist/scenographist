@@ -14,6 +14,7 @@ import { ApiError } from "../lib/errors";
 import { verifyHostGrant, type HostGrant } from "../lib/hostUrls";
 import type { Env } from "../env";
 import { hostAssetBody } from "../lib/hostAsset";
+import { liveScene } from "../db/deleted";
 
 export const MAX_HOST_UPLOAD_BYTES = 100 * 1024 * 1024;
 export const HOST_FILE_NAME = /^[A-Za-z0-9_-]{1,60}\.(glb|ply)$/;
@@ -44,7 +45,7 @@ async function active(env: Env, grant: HostGrant) {
       request?.sceneId &&
       (!row.scene_id ||
         !(await env.DB.prepare(
-          "SELECT id FROM scenes WHERE id = ? AND user_id = ?",
+          `SELECT id FROM scenes WHERE id = ? AND user_id = ? AND ${liveScene("scenes.id")}`,
         )
           .bind(row.scene_id, grant.u)
           .first()))

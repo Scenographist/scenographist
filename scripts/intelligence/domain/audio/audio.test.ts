@@ -81,6 +81,12 @@ for (const [name, [patch, expected]] of Object.entries(mutants))
     assert.deepEqual(validateAudioReceipt(r), []);
   });
 
+test('adversarial product: a listener that never moves fails exactly the impulses heard after the move', () => {
+  const frozen: typeof PRODUCT.renderOffline = (o) => PRODUCT.renderOffline({ ...o, listenerAt: () => o.listenerAt(0) });
+  const failed = buildAudioReceipt({ product: { ...PRODUCT, renderOffline: frozen }, revision: REV }).measurements.filter((m) => m.verdict === 'fail').map((m) => m.id);
+  assert.deepEqual(failed, ['render.amp.44100.12153.left', 'render.amp.48000.13128.left', 'render.amp.96000.25128.left']);
+});
+
 test('adversarial product: a throwing implementation is a recorded failure, not a crash', () => {
   const r = buildAudioReceipt({ product: { ...PRODUCT, tickToSample: () => { throw new TypeError('boom'); } }, revision: REV });
   const m = r.measurements.find((m) => m.id === 'time.anchor.one-second-48k')!;
