@@ -3,12 +3,12 @@
  * also while scanning is off, so switching it off does not strand them.
  *
  * Always removed, an hour after they were written:
- * - a copy whose version is gone, because its project was deleted
+ * - a copy whose version is gone, because its project was deleted for good
  * - a clean project file: it is in the project, or sending it again stores it
  *   from the upload without another scan
  *
  * Refused and unchecked copies wait for QUARANTINE_RETENTION_DAYS, an owner
- * decision. Unset or mistyped, they stay until their project is deleted. A
+ * decision. Unset or mistyped, they stay until their project is deleted for good. A
  * refusal outlives its copy, so the same file stays refused. An upload that was
  * never decided is forgotten with its copy and can start again.
  */

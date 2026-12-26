@@ -146,7 +146,11 @@
       "sha256": "2246a545948ac4608944f22b1dee4b438743b51b93b03b3ef5531da1498634c6"
     },
     {
-      "name": "0042_project_media_versions.sql",
+      "name": "0041_recently_deleted.sql",
+      "sha256": "05135d58112fe2279fd557e99b8cbea714271390ad64bf420012a9a9eed49cb6"
+    },
+    {
+      "name": "0048_project_media_versions.sql",
       "sha256": "c831dfcdf932b5a4f0ae4f65edd240a778fd0ff84fe086871bd280e9158d5baf"
     }
   ],

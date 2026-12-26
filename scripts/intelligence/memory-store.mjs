@@ -16,6 +16,8 @@ import { VerifiedMemory } from './verified-memory.mjs';
 
 export const STATE_SCHEMA = 'sceno.intelligence.verified-memory-state/v1';
 export const CHECKPOINT_SCHEMA = 'sceno.intelligence.verified-memory-checkpoint/v1';
+/** How long to wait for another process, which holds the lock for one step only. */
+const LOCK_WAIT_MS = 2_000;
 const MAX_BYTES = 48 * 1024 * 1024;
 const HEX64 = /^[0-9a-f]{64}$/;
 
@@ -69,12 +71,21 @@ function replace(path, bytes) {
 
 /** A state document whose digest matches. The digest finds damage; the checkpoint finds replacement. */
 function checkedState(doc) {
-  requireThat(doc?.schema === STATE_SCHEMA && Object.keys(doc).length === 3 && doc.digest === recordDigest(doc.state), 'invalid-state');
-  return doc;
+  requireThat(doc?.schema === STATE_SCHEMA && Object.keys(doc).length === 3, 'invalid-state');
+  let state;
+  // Files from before the lists hold plain objects. The digest is over that form, so both are checked alike.
+  try { state = withStore(doc.state, (part) => (Array.isArray(part) ? Object.fromEntries(part) : part)); requireThat(doc.digest === recordDigest(state), 'invalid-state'); } catch { throw new MemoryFileError('invalid-state'); }
+  return { ...doc, state };
 }
+/** These grow with use, and the reader allows an object only 1,000 keys. The file holds them as lists of pairs. */
+const GROWING = ['generations', 'claims', 'revoked'];
+const withStore = (state, change) => ({ ...state, store: { ...state.store, ...Object.fromEntries(GROWING.map((name) => [name, change(state.store[name])])) } });
+const pack = (state) => withStore(state, Object.entries);
 const encode = (state) => {
-  const bytes = Buffer.from(canonicalJson({ schema: STATE_SCHEMA, digest: recordDigest(state), state }));
+  const bytes = Buffer.from(canonicalJson({ schema: STATE_SCHEMA, digest: recordDigest(state), state: pack(state) }));
   requireThat(bytes.length <= MAX_BYTES, 'state-full');
+  // What the reader would refuse must not replace a good file: nothing could be done after that.
+  try { parseJson(decodeUtf8(bytes)); } catch { throw new MemoryFileError('state-unreadable'); }
   return bytes;
 };
 
@@ -86,23 +97,36 @@ export class MemoryFile {
 
   /**
    * `root` is a private directory of the owner's process, `checkpoint` a file
-   * outside it, and `trusted` everything VerifiedMemory's constructor takes.
+   * outside it or an object with read() and write() (checkpoint-client.mjs), and
+   * `trusted` everything VerifiedMemory's constructor takes.
    */
   constructor(root, { checkpoint, ...trusted }) {
     this.#root = realpathSync(root);
     this.#file = join(this.#root, 'memory.json');
-    this.#checkpoint = join(realpathSync(dirname(checkpoint)), checkpoint.split(/[\\/]/).at(-1));
-    // Kept together, one restore would put both back and nothing would be noticed.
-    requireThat(!this.#checkpoint.startsWith(this.#root + sep), 'checkpoint-inside-store');
+    if (typeof checkpoint === 'string') {
+      const path = join(realpathSync(dirname(checkpoint)), checkpoint.split(/[\\/]/).at(-1));
+      // Kept together, one restore would put both back and nothing would be noticed.
+      requireThat(!path.startsWith(this.#root + sep), 'checkpoint-inside-store');
+      this.#checkpoint = { read: () => readJson(path, 'invalid-checkpoint'), write: (mark) => replace(path, canonicalJson(mark)) };
+    } else {
+      requireThat(typeof checkpoint?.read === 'function' && typeof checkpoint.write === 'function', 'invalid-checkpoint');
+      this.#checkpoint = checkpoint;
+    }
     this.#trusted = trusted;
   }
 
   #locked(work) {
     const lock = join(this.#root, 'memory.lock');
-    try {
-      mkdirSync(lock, { mode: 0o700 });
-    } catch (error) {
-      throw error.code === 'EEXIST' ? new MemoryFileError('store-busy') : error;
+    // Every read takes the lock for a moment. Refusing at once would look like withdrawn evidence to a session.
+    for (const until = performance.now() + LOCK_WAIT_MS; ;) {
+      try {
+        mkdirSync(lock, { mode: 0o700 });
+        break;
+      } catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+        requireThat(performance.now() < until, 'store-busy');
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
     try {
       return work();
@@ -112,12 +136,12 @@ export class MemoryFile {
   }
 
   #expected() {
-    const mark = readJson(this.#checkpoint, 'invalid-checkpoint');
+    const mark = this.#checkpoint.read();
     if (mark === null) return null;
     requireThat(mark.schema === CHECKPOINT_SCHEMA && Object.keys(mark).length === 3 && [mark.digest, mark.next].every((d) => d === null || (typeof d === 'string' && HEX64.test(d))), 'invalid-checkpoint');
     return mark;
   }
-  #mark(digest, next) { replace(this.#checkpoint, canonicalJson({ schema: CHECKPOINT_SCHEMA, digest, next })); }
+  #mark(digest, next) { this.#checkpoint.write({ schema: CHECKPOINT_SCHEMA, digest, next }); }
 
   /** The saved state, only if it is the one the checkpoint names. */
   #load() {
@@ -126,14 +150,14 @@ export class MemoryFile {
     const doc = readJson(this.#file, 'invalid-state');
     // A crash between create()'s two steps leaves a checkpoint and no file: nothing was ever stored.
     requireThat(doc, 'no-state');
-    checkedState(doc);
+    const checked = checkedState(doc);
     if (mark.next === null) requireThat(doc.digest === mark.digest, 'store-restored');
     else {
       // The process stopped during a save. The file is whole and holds one side or the other.
       requireThat(doc.digest === mark.digest || doc.digest === mark.next, 'store-restored');
       this.#mark(doc.digest, null);
     }
-    return doc;
+    return checked;
   }
 
   #save(state, before) {
@@ -169,6 +193,7 @@ export class MemoryFile {
   promote(...args) { return this.#run((memory) => memory.promote(...args)); }
   assess(...args) { return this.#run((memory) => memory.assess(...args)); }
   compare(...args) { return this.#run((memory) => memory.compare(...args)); }
+  standing() { return this.#run((memory) => memory.standing()); }
   active() { return this.#run((memory) => memory.active()); }
   approved() { return this.#run((memory) => memory.approved()); }
   /** Supervising operator only, as VerifiedMemory.rollback. */
@@ -176,7 +201,7 @@ export class MemoryFile {
 
   /** The current state as bytes. Take one after each change: only the latest can be restored. */
   backup() {
-    return this.#locked(() => Buffer.from(canonicalJson(this.#load())));
+    return this.#locked(() => encode(this.#load().state));
   }
 
   /**
@@ -194,7 +219,7 @@ export class MemoryFile {
       } catch {
         throw new MemoryFileError('invalid-state');
       }
-      checkedState(doc);
+      doc = checkedState(doc);
       // During an interrupted save the file may already have been replaced, so only its newer side is safe.
       requireThat(doc.digest === (mark.next ?? mark.digest), 'older-backup');
       const memory = new VerifiedMemory({ ...this.#trusted, saved: doc.state });

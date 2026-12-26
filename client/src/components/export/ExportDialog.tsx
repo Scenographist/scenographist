@@ -332,7 +332,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
+      <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto large-text:[&>*]:min-w-0">
         <DialogHeader>
           <DialogTitle>Export</DialogTitle>
           <DialogDescription>
@@ -340,7 +340,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
           </DialogDescription>
         </DialogHeader>
         <Tabs defaultValue="packages">
-          <TabsList>
+          <TabsList className="large-text:h-auto large-text:max-w-full large-text:flex-wrap">
             <TabsTrigger value="packages">Packages</TabsTrigger>
             <TabsTrigger value="live">Live link</TabsTrigger>
           </TabsList>
@@ -349,7 +349,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
               <div className="space-y-3" data-testid="export-setup">
                 <fieldset className="space-y-1.5">
                   <legend className="text-xs text-muted-foreground">Destination</legend>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Destination">
+                  <div className="grid grid-cols-2 gap-2 large-text:max-sm:grid-cols-1 sm:grid-cols-4" role="radiogroup" aria-label="Destination">
                     {DESTINATIONS.map((k) => {
                       const p = PACKS.find((x) => x.kind === k)!;
                       const selected = kind === k;
@@ -368,7 +368,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                           data-testid={`pack-${k}`}
                           onClick={() => setKind(k)}
                           onKeyDown={(e) => moveDestination(e, k)}
-                          className={`flex min-h-11 items-center justify-between gap-2 rounded-sm border px-3 text-left font-mono text-xs sm:min-h-9 ${
+                          className={`flex min-h-11 items-center justify-between gap-2 rounded-sm border px-3 text-left font-mono text-xs sm:min-h-9 large-text:flex-wrap ${
                             selected ? "border-primary bg-primary/10 text-primary" : "hover:bg-accent"
                           }`}
                         >
@@ -846,7 +846,7 @@ function PackOptionsFields({
   onChange: <K extends keyof PackOptions>(key: K, value: PackOptions[K] | undefined) => void;
 }) {
   return (
-    <fieldset className="flex flex-wrap gap-x-4 gap-y-2 text-sm" aria-label="Package options" data-testid="export-options">
+    <fieldset className="flex min-w-0 flex-wrap gap-x-4 gap-y-2 text-sm" aria-label="Package options" data-testid="export-options">
       {keys.map((key) =>
         key === "collision" ? (
           <label key={key} className="flex min-h-11 items-center gap-2 sm:min-h-8">
@@ -859,10 +859,10 @@ function PackOptionsFields({
             Collision meshes
           </label>
         ) : (
-          <label key={key} className="flex items-center gap-2">
+          <label key={key} className="flex max-w-full items-center gap-2 large-text:flex-wrap">
             {OPTION_LABELS[key].label}
             <select
-              className="rounded border bg-background px-2 py-1"
+              className="max-w-full rounded border bg-background px-2 py-1"
               value={value[key] === undefined ? "" : String(value[key])}
               disabled={disabled}
               onChange={(e) => {

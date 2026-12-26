@@ -5,6 +5,8 @@ import app from "../index";
 import type { Env } from "../env";
 import { stagedMediaKey } from "../services/project-quarantine";
 import { stageProjectMediaVersion, verifyProjectMediaVersion } from "../services/project-media-versions";
+import { sweepDeleted } from "../services/deletions";
+import { DELETED_DAYS } from "../../shared/schema";
 import { sweepQuarantine } from "../services/quarantine-sweep";
 import { TEST_ORIGIN, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 
@@ -65,6 +67,9 @@ it("removes every copy with its project, and no other project's", async () => {
   expect([await upload(), await upload(scanning(), other)]).toEqual([422, 422]);
   expect(await copies()).toBe(2);
   expect((await requestAs(user, `/api/projects/${projectId}`, { method: "DELETE" })).status).toBe(204);
+  // It can still be restored (#353), so its refusal and copy stay until it is deleted for good.
+  expect([await copies(), await states()]).toEqual([2, ["rejected", "rejected"]]);
+  expect(await sweepDeleted(env, Date.now() + (DELETED_DAYS + 1) * DAY)).toEqual({ deleted: 1, failed: 0 });
   expect([await copies(), await states()]).toEqual([1, ["rejected"]]);
 });
 
