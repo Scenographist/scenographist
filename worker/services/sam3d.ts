@@ -16,6 +16,7 @@ import {
 } from "../../shared/image-layout";
 import type { ProviderAdapter } from "./adapters";
 import { ApiError } from "../lib/errors";
+import { userRoot } from "../lib/storage-keys";
 
 /** Contract version the handler in gpu/sam3d returns. */
 export const HOST_CONTRACT = 2;
@@ -258,7 +259,7 @@ async function runpod(
 
 /** Folder the host uploads into; also the job's output prefix. */
 export const sam3dPrefix = (job: { userId: string; jobId: string }) =>
-  `users/${job.userId}/layouts/${job.jobId}/`;
+  `${userRoot(job.userId)}layouts/${job.jobId}/`;
 
 export const sam3dLayout: ProviderAdapter = {
   kind: "image_layout",

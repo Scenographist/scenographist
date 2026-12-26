@@ -4,6 +4,7 @@
  * (v' = Rz·Ry·Rx·v), matching objectBox in shared/scene.ts.
  */
 import type { Scene, SceneObject } from "../../../shared/scene";
+import type { WallCut } from "../../../shared/lens/games/doorways";
 import type { Fidelity } from "./registry";
 
 export type Vec3 = [number, number, number];
@@ -97,6 +98,32 @@ export const BOX_FACES: [number, number, number, number][] = [
   [0, 2, 6, 4], // -z
   [1, 5, 7, 3], // +z
 ];
+
+/**
+ * The faces of a wall box with its openings cut out, in the unit cube's frame,
+ * wound outwards. Neighbouring faces share whole edges, so the wall is closed.
+ */
+export function cutWallFaces({ along, s, y, solid }: WallCut): { corners: Vec3[]; normal: Vec3 }[] {
+  const S = s.length - 1, Y = y.length - 1;
+  const u = s.map((v) => v / (s[S] - s[0])), v = y.map((h) => h / (y[Y] - y[0]));
+  const faces: { corners: Vec3[]; normal: Vec3 }[] = [];
+  const filled = (i: number, j: number) => i >= 0 && i < S && j >= 0 && j < Y && solid[i][j];
+  // Corners are (along, up, across); a wall along z swaps two axes, which reverses the winding.
+  const place = ([a, h, c]: number[]): Vec3 => (along === "x" ? [a, h, c] : [c, h, a]);
+  const face = (corners: number[][], n: number[]) =>
+    faces.push({ corners: (along === "x" ? corners : [...corners].reverse()).map(place), normal: place(n) });
+  for (let i = 0; i < S; i++) for (let j = 0; j < Y; j++) {
+    if (!solid[i][j]) continue;
+    const [a, b, d, e] = [u[i], u[i + 1], v[j], v[j + 1]], h = 0.5;
+    face([[a, d, h], [b, d, h], [b, e, h], [a, e, h]], [0, 0, 1]);
+    face([[b, d, -h], [a, d, -h], [a, e, -h], [b, e, -h]], [0, 0, -1]);
+    if (!filled(i + 1, j)) face([[b, d, h], [b, d, -h], [b, e, -h], [b, e, h]], [1, 0, 0]);
+    if (!filled(i - 1, j)) face([[a, d, -h], [a, d, h], [a, e, h], [a, e, -h]], [-1, 0, 0]);
+    if (!filled(i, j + 1)) face([[a, e, h], [b, e, h], [b, e, -h], [a, e, -h]], [0, 1, 0]);
+    if (!filled(i, j - 1)) face([[a, d, -h], [b, d, -h], [b, d, h], [a, d, h]], [0, -1, 0]);
+  }
+  return faces;
+}
 
 /** Scene (Y up) to Z-up CAD/BIM space: (x, y, z) -> (x, -z, y). Proper rotation. */
 export function toZUp(v: Vec3): Vec3 {

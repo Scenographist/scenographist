@@ -1,0 +1,84 @@
+# Migration numbers and order
+
+`deployment/migration-register.json` hands out D1 migration numbers **before** a pull
+request merges. `deployment/migration-history.json` records what has merged. Neither
+says what a deployed database has: read its `d1_migrations` table for that.
+
+## Taking a number
+
+1. Run `npm run migrations:plan`. It prints who holds each number and the next free one.
+2. Add an entry to the register, in the pull request that adds the migration.
+3. Name the file exactly as in the entry, then run `npm run history:record`.
+
+Two branches that take the same number now conflict in the register, instead of one
+failing after the other merges. CI refuses a migration without an entry, one that uses
+another's number, and one that merges before an earlier planned one. Gaps are fine and
+are never filled later.
+
+To check open branches as well:
+
+```bash
+npm run migrations:plan -- origin/BRANCH_ONE origin/BRANCH_TWO
+```
+
+**A pull request that has to go first** takes a new, higher number for the one it
+overtakes, or the two swap entries. This is only allowed while neither is on `main`.
+A migration on `main` is never renamed or edited: a database may already have it.
+
+## The previous Worker must keep working
+
+Migrations are applied before the Worker that needs them, and going back to the previous
+Worker leaves the new schema in place. So for a while the previous Worker runs on it:
+
+- **Allowed:** new tables, new columns that may be empty or have a default, ordinary indexes.
+- **Not allowed:** removing or renaming a table or column, changing a column's type,
+  requiring a value, or a new unique index, check, reference or trigger on what the
+  previous Worker already writes.
+- **To remove something,** stop using it in one release, and drop it in a later one.
+
+`scripts/deployment/applied.test.ts` checks this for every migration in the register. When a
+break is really acceptable, list it in the entry's `breaksPrevious`, word for word, so that
+the reviewer sees it. The check does not see a change of meaning or rewritten data.
+
+## Order on 26 December 2026
+
+| Number | Pull request | Worker deployed before it is applied | Going back to the earlier Worker |
+| --- | --- | --- | --- |
+| 0041 | on `main`, recently deleted | Lists still work; deleting is refused | **Deleted projects and scenes show again.** Restore or purge them first |
+| 0044, 0045 | #960, fleet fixture | Fleet fixture routes fail | Safe |
+| 0046 | #977, fleet keys and shares | Fleet fixture routes fail | Safe for the schema; the earlier Worker does not read the new tables |
+| 0047 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
+| 0048 | #943, reservation time | No credit can be reserved | Safe |
+| 0049 | #1465, credit ledger | Credit history and adjustments fail | Safe |
+
+0038 to 0040, 0042 and 0043 were handed out before 0041 merged. They were never used and stay
+empty. The next free number is 0050.
+
+## Applying and undoing
+
+- **Order:** apply the migrations, then deploy the Worker. `/api/health` answers
+  `schema: "behind"` when the database lacks one the Worker was built with, and the
+  release smoke then fails with `SMOKE_SCHEMA`.
+- **Interrupted:** each file is applied whole or not at all. Run the same command again;
+  it continues with the first file that is missing.
+- **Undoing:** there are no down migrations. Every planned one only adds, so the earlier
+  Worker runs on the new schema, with the exception above. To undo the schema itself,
+  write a new migration.
+- **Restoring:** the migration command records a D1 Time Travel bookmark first ([deployment.md](deployment.md#database-backup-and-restoration)).
+  Going back to it also undoes everything people did since, including deletions and
+  payments. Follow [project-restore-rehearsal.md](project-restore-rehearsal.md), not this page.
+- **Durable Objects** have their own list in `wrangler.toml`. `v3` (`WithdrawalLog`) is
+  one way: once deployed, no earlier version can be deployed again. Fix problems after it
+  with a new version, never a rollback. Its release needs the owner's approval
+  ([withdrawal-record.md](withdrawal-record.md)).
+
+## What is tested
+
+`scripts/deployment/migration-upgrade.test.ts` starts from **every** earlier version with a
+row in every table, applies the rest, and compares: the same schema as a new database, no
+broken reference, and every old value kept. It also stops each file part way and applies
+it again. A new table that cannot be given a row automatically fails until it is listed.
+
+This runs on SQLite, not D1. Applying through Wrangler is covered for two example files in
+`migration-resume.test.ts`, and applying the last real ones, with the export, dry run and
+comparison around it, in `applied.test.ts`. No production or staging database has been read or changed.
