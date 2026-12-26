@@ -3,11 +3,14 @@
  * attempt interrupted by a restart, then pull compatible work with back-off.
  * It never listens on a port; every exchange is a request it initiates.
  */
+import { randomBytes } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { probeCapabilities, type Probes, defaultProbes } from './capabilities';
 import { AGENT_VERSION, claimableMs, type AgentConfig } from './config';
-import { attemptDir, runAttempt, sendFinal } from './execute';
+import { attemptDir, bindingOf, runAttempt, sendFinal } from './execute';
+import { probeIsolation } from './isolation';
+import { needsEnforcedLimits, probeLimits } from './limits';
 import type { Logger } from './log';
 import { ProtocolError, type Assignment, type Capabilities, type ControlPlane, type FinalResult, type NodeIdentity } from './protocol';
 import { RECIPES, type RecipeEntry } from './recipes';
@@ -57,17 +60,33 @@ export class Agent {
   private readonly stop = new AbortController();
   constructor(private readonly o: AgentOptions) {}
 
-  secrets = () => (this.identity ? [this.identity.credential] : []);
+  secrets = () => (this.identity ? [this.identity.credential, ...(this.identity.nextCredential ? [this.identity.nextCredential] : []), ...(this.identity.receiptKey ? [this.identity.receiptKey.privateKey] : [])] : []);
   private now = () => (this.o.now ?? Date.now)();
 
   async start(enrollmentCode?: string) {
     const { config, control } = this.o;
-    this.capabilities = await probeCapabilities(config, this.o.probes ?? defaultProbes, this.o.registry ?? RECIPES);
+    this.capabilities = await probeCapabilities(config, this.o.probes ?? defaultProbes, (this.o.registry ?? RECIPES).filter(r => config.recipeCgroup || !needsEnforcedLimits(r)));
+    const { runtimeDigest } = this.capabilities;
+    if (runtimeDigest.state !== 'available') throw new ProtocolError('rejected', `Not starting: ${runtimeDigest.reason}`);
     if (claimableMs(config, this.now()) <= 0) throw new ProtocolError('rejected', 'Host lifetime has ended: not enrolling or claiming');
     const ready = this.o.readiness?.(this.capabilities);
     if (ready && !ready.ready) {
       this.o.log('error', 'node not ready; not enrolling or claiming', { reasons: ready.reasons });
       throw new ProtocolError('rejected', `Node not ready: ${ready.reasons.join('; ')}`);
+    }
+    if (config.recipeIsolation === 'required') {
+      const { isolated, failures } = await probeIsolation(config);
+      if (!isolated) {
+        this.o.log('error', 'recipes cannot be isolated; not enrolling or claiming', { failures });
+        throw new ProtocolError('rejected', `Recipe isolation failed: ${failures.join('; ')}`);
+      }
+    }
+    if (config.recipeCgroup) {
+      const failures = await probeLimits(config);
+      if (failures.length) {
+        this.o.log('error', 'recipe limits are not enforced; not enrolling or claiming', { failures });
+        throw new ProtocolError('rejected', `Recipe limits failed: ${failures.join('; ')}`);
+      }
     }
     this.identity = await readIdentity(config.identityFile);
     if (this.identity && (this.identity.environment !== config.environment || this.identity.pool !== config.pool)) {
@@ -80,21 +99,41 @@ export class Agent {
       if (!enrollmentCode) throw new ProtocolError('rejected', 'Not enrolled: an enrollment code is required');
       const identity = await control.enroll({ code: enrollmentCode, environment: config.environment, pool: config.pool, agentVersion: AGENT_VERSION, capabilities: this.capabilities });
       if (identity.environment !== config.environment || identity.pool !== config.pool) throw new ProtocolError('rejected', 'Enrollment returned an identity for another environment or pool');
-      this.identity = identity;
-      await writeIdentity(config.identityFile, identity);
-    }
+      await this.keep(identity);
+    } else if (this.identity.nextCredential) await this.rotate(); // An earlier renewal had no answer.
+    const { nodeId } = this.identity!;
     this.state = await readState(config.stateFile);
-    this.state.nodeId = this.identity.nodeId;
-    this.o.log('info', 'agent started', { version: AGENT_VERSION, nodeId: this.identity.nodeId, environment: config.environment, pool: config.pool, mode: config.mode });
+    this.state.nodeId = nodeId;
+    this.o.log('info', 'agent started', { version: AGENT_VERSION, nodeId, environment: config.environment, pool: config.pool, mode: config.mode });
     await this.recover();
   }
 
+  private async keep(identity: NodeIdentity) {
+    const { nextCredential: _used, renewAfter: _old, ...kept } = identity, middle = (this.now() + Date.parse(identity.credentialExpiresAt)) / 2;
+    this.identity = { ...kept, ...(Number.isFinite(middle) ? { renewAfter: new Date(middle).toISOString() } : {}) };
+    await writeIdentity(this.o.config.identityFile, this.identity);
+  }
   async rotate() {
-    const next = await this.o.control.rotate(this.identity!);
-    if (next.nodeId !== this.identity!.nodeId || next.environment !== this.o.config.environment || next.pool !== this.o.config.pool)
+    const current = this.identity!, next = current.nextCredential ?? randomBytes(32).toString('base64url');
+    // On disk first: once the service has it, the old credential no longer works.
+    this.identity = { ...current, nextCredential: next };
+    await writeIdentity(this.o.config.identityFile, this.identity);
+    let renewed: NodeIdentity;
+    try { renewed = await this.o.control.rotate(current, next); }
+    catch (e) {
+      if (!(e instanceof ProtocolError && e.code === 'revoked' && current.nextCredential)) throw e;
+      // The earlier request may have arrived and only its reply been lost.
+      renewed = await this.o.control.rotate({ ...current, credential: next }, next);
+    }
+    if (renewed.nodeId !== current.nodeId || renewed.environment !== this.o.config.environment || renewed.pool !== this.o.config.pool)
       throw new ProtocolError('rejected', 'Rotation returned an identity outside this node, environment or pool');
-    this.identity = next;
-    await writeIdentity(this.o.config.identityFile, next);
+    await this.keep(renewed);
+    this.o.log('info', 'credential renewed', { nodeId: renewed.nodeId });
+  }
+  /** Only between attempts: a renewal ends the credential a running attempt is using. */
+  private renewalDue() {
+    const { nextCredential, renewAfter } = this.identity!;
+    return this.running.size === 0 && (!!nextCredential || (!!renewAfter && this.now() >= Date.parse(renewAfter)));
   }
 
   /** After a restart, resume an attempt only if the control plane confirms it is still ours. */
@@ -118,9 +157,13 @@ export class Agent {
       if (status === 'current') this.recovered.push(this.runOne(active.assignment, active.sequence));
     }
   }
-  /** Outputs were uploaded before the restart: resend the same completion (idempotent), do not render again. */
+  /** Results the service has not answered yet, from attempts that are no longer running. */
+  private async resendWaiting() {
+    for (const active of [...this.state.active]) if (active.final && !this.running.has(active.jobId)) await this.resendFinal(active.final);
+  }
+  /** Outputs were uploaded already: resend the same completion (idempotent), do not render again. */
   private async resendFinal(final: FinalResult) {
-    this.o.log('info', 'resending final result after restart', { jobId: final.jobId, attemptId: final.attemptId });
+    this.o.log('info', 'resending final result', { jobId: final.jobId, attemptId: final.attemptId });
     const result = await sendFinal(final, { control: this.o.control, identity: () => this.identity!, log: this.o.log, retryMs: this.o.retryMs });
     await this.forget(final.attemptId);
     if (result) this.results.push(result);
@@ -163,8 +206,17 @@ export class Agent {
     };
     this.state.active.push(active);
     let finished = false;
-    await this.persist();
     try {
+      try { await this.persist(); }
+      catch (e) {
+        // Work that a restart would forget is given back at once.
+        this.o.log('error', 'state cannot be saved; giving the job back', { jobId: active.jobId, reason: (e as NodeJS.ErrnoException).code ?? 'unknown' });
+        active.final = { jobId: active.jobId, attemptId: active.attemptId, status: 'failed', outputs: [], failure: 'scratch', reason: 'The agent could not save its state' };
+        const refused = await sendFinal(active.final, { control: this.o.control, identity: () => this.identity!, log: this.o.log, retryMs: this.o.retryMs });
+        finished = true;
+        if (refused) this.results.push(refused);
+        return refused;
+      }
       const result = await runAttempt(assignment, {
         control: this.o.control, identity: () => this.identity!, config: this.o.config, log: this.o.log, signal: controller.signal,
         registry: this.o.registry, startSequence, renewEveryMs: this.o.renewEveryMs, retryMs: this.o.retryMs,
@@ -196,12 +248,17 @@ export class Agent {
       if (inflight.size >= this.o.config.slots) { await Promise.race(inflight); continue; }
       if (claimableMs(this.o.config, this.now()) <= 0) { this.drain('host lifetime reached its drain point'); break; }
       let assignment: Assignment | null = null;
-      try { assignment = await this.o.control.claim(this.identity!, this.capabilities!); claims += 1; }
+      try {
+        if (this.renewalDue()) await this.rotate();
+        await this.resendWaiting();
+        assignment = await this.o.control.claim(this.identity!, this.capabilities!);
+        claims += 1;
+      }
       catch (e) {
         if (e instanceof ProtocolError && (e.code === 'revoked' || e.code === 'expired')) { this.halt(`identity ${e.code}`); break; }
         if (e instanceof ProtocolError && e.code === 'boundary') { this.halt(e.message); break; }
         claims += 1;
-        this.o.log('warn', 'claim failed; backing off', { error: (e as Error).message });
+        this.o.log('warn', 'no answer to a claim, renewal or result; backing off', { error: (e as Error).message });
       }
       if (!assignment) {
         delay = nextDelay(delay, backoff.initialMs, backoff.maxMs, this.o.random);
@@ -213,7 +270,7 @@ export class Agent {
       const remaining = claimableMs(this.o.config, this.now());
       if (assignment.limits.wallClockMs > remaining) {
         // Would outlive the VM: refuse now so the scheduler can place it elsewhere, instead of losing it at teardown.
-        const refused: FinalResult = { jobId: assignment.jobId, attemptId: assignment.attemptId, status: 'failed', outputs: [], reason: `refused: wall clock ${assignment.limits.wallClockMs} ms exceeds the host's remaining ${Math.max(0, remaining)} ms` };
+        const refused: FinalResult = { jobId: assignment.jobId, attemptId: assignment.attemptId, status: 'failed', outputs: [], failure: 'refused', ...bindingOf(assignment), reason: `refused: wall clock ${assignment.limits.wallClockMs} ms exceeds the host's remaining ${Math.max(0, remaining)} ms` };
         this.o.log('warn', 'assignment refused: would outlive host', { jobId: assignment.jobId, attemptId: assignment.attemptId });
         const sent = await sendFinal(refused, { control: this.o.control, identity: () => this.identity!, log: this.o.log, retryMs: this.o.retryMs });
         if (sent) this.results.push(sent);

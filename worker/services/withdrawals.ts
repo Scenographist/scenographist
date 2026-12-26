@@ -46,10 +46,10 @@ export async function withdraw<T>(env: LogEnv, userId: string, target: Withdrawa
 }
 
 /** Access that has just been revoked. Never blocks the revocation: the hourly sweep records what this misses. */
-export async function recordRevoked(env: LogEnv, userId: string, target: WithdrawalTarget): Promise<void> {
-  if (!recording(env)) return;
+export async function recordRevoked(env: LogEnv, userId: string, ...targets: WithdrawalTarget[]): Promise<void> {
+  if (!recording(env) || !targets.length) return;
   try {
-    await log(env, userId).withdrawn([target]);
+    await log(env, userId).withdrawn(targets);
   } catch (e) {
     console.error("Revocation not recorded yet", e);
   }

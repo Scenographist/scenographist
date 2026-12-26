@@ -114,7 +114,8 @@ app.post(root, rateLimit("RL_GENERATION"), async (c) => {
   const { pkg, files } = await load(c.env, userId, c.req.param("id"));
   const options = JSON.parse(pkg.options) as Record<string, unknown>, take = parseTakeSource(pkg.take_source);
   if (pkg.cancelled_at || pkg.status !== "succeeded" || !files.length) throw held("the package has not finished writing every file.");
-  if (!take) throw held("it was exported from the live scene. Save a take and export that.");
+  if (!take) throw held(options.takeId ? "this older package did not record its take. Export that take again."
+    : "it was exported from the live scene. Save a take and export that.");
   if (files.length > MAX_FILES) throw new ApiError(413, `A receipt covers at most ${MAX_FILES} files`);
   const unready = files.filter((f) => f.status !== "succeeded");
   if (unready.length) throw held(`${unready[0].path} was not written.`);

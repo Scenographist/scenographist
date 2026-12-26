@@ -249,6 +249,26 @@ describe("Fleet", () => {
     expect(document.activeElement).toBe(refresh);
     expect(adminCalls.filter((call) => call === "/api/admin/overview")).toHaveLength(2);
   });
+
+  it("lists what the clean-up sweep did and a node stopped after failures", async () => {
+    serve((url) => url.pathname === "/api/admin/fleet" ? Response.json({
+      environment: "test", asOf: ago(), partial: false, pools: [],
+      nodes: [{ id: "node-1", pool: "cloud", status: "online", lastSeen: ago(), slots: [], failing: true }],
+      queue: { scope: "local-fixture", queued: 0, oldestWaitMs: null, multipleSlotsRequired: 0 },
+      sweeps: [
+        { at: Date.now(), action: "failed", resourceId: "orphan-disk", kind: "disk", reason: "provider request failed" },
+        { at: Date.now(), action: "blocked", reason: "lease inventory unavailable" },
+      ],
+    }) : overview());
+    const { container } = open("/admin/fleet");
+    const list = await screen.findByRole("list", { name: "Clean-up" }, { timeout: 5_000 });
+    expect(within(list).getAllByRole("listitem").map(item => item.textContent)).toEqual([
+      expect.stringContaining("Could not remove disk orphan-disk · provider request failed"),
+      expect.stringContaining("Clean-up stopped · lease inventory unavailable"),
+    ]);
+    expect(screen.getByText(/no new work after repeated failures/)).toBeTruthy();
+    expect((await axe.run(container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual([]);
+  });
 });
 
 describe("overview", () => {
@@ -1096,6 +1116,9 @@ describe("grants", () => {
     open("/admin/grants");
     fireEvent.click(await screen.findByRole("button", { name: "Revoke access for user-operator-1" }));
     const confirm = screen.getByRole("button", { name: "Confirm revoke" }) as HTMLButtonElement;
+    expect(text(screen.getByTestId("admin-revoke-effect"))).toBe(
+      "This also signs them out everywhere and revokes all their connector and API tokens. Their account stays.",
+    );
     expect(confirm.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Reason for revoking user-operator-1"), { target: { value: "Rotation ended" } });
     fireEvent.click(confirm);

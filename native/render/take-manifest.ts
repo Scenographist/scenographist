@@ -74,7 +74,7 @@ export interface MeshFile { units: 'metres' | 'millimetres'; positions: number[]
 export interface TextureFile { width: number; height: number; rgb: number[] }
 
 export class TakeError extends Error {
-  constructor(readonly code: 'digest' | 'frame' | 'file' | 'missing' | 'reference' | 'proxy' | 'camera' | 'color', message: string, readonly assetId?: string) { super(message); this.name = 'TakeError'; }
+  constructor(readonly code: 'digest' | 'frame' | 'file' | 'missing' | 'reference' | 'proxy' | 'camera' | 'color' | 'number', message: string, readonly assetId?: string) { super(message); this.name = 'TakeError'; }
 }
 
 const byId = <T extends { id: string }>(xs: T[]) => [...xs].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -90,10 +90,31 @@ export const encodeBundle = (b: TakeBundle) => Buffer.from(canonicalJson(b));
 
 export interface VerifiedTake { manifest: TakeManifest; digest: string; files: Map<string, Uint8Array>; meshes: Map<string, MeshFile>; textures: Map<string, TextureFile> }
 
+const finite = (...n: unknown[]) => n.every(Number.isFinite), notNegative = (n: unknown[]) => n.every(x => Number.isFinite(x) && (x as number) >= 0);
+const point = (p: Xyz) => finite(p?.x, p?.y, p?.z);
+/** Numbers no renderer can use. They would give a blank or negative image that looks like a finished one. */
+function checkNumbers(m: TakeManifest, meshes: Map<string, MeshFile>) {
+  const need = (ok: boolean, id: string, what: string) => { if (!ok) throw new TakeError('number', `${id}: ${what}`, id); };
+  for (const c of m.cameras) {
+    need(point(c.position_m) && point(c.target_m) && ['x', 'y', 'z'].some(k => c.position_m[k as keyof Xyz] !== c.target_m[k as keyof Xyz]), c.id, 'the camera needs a position and a different target');
+    need(finite(c.verticalFovDeg) && c.verticalFovDeg > 0 && c.verticalFovDeg < 180, c.id, 'the field of view must be between 0° and 180°');
+    need(finite(c.near_m) && c.near_m > 0, c.id, 'the near plane must be more than 0 m away');
+  }
+  for (const l of m.lights) need(point(l.position_m) && notNegative([l.intensityCd, ...l.colorLinear]), l.id, 'the light needs a position, and an intensity and colour of 0 or more');
+  for (const x of m.materials) need(notNegative(x.baseColorLinear), x.id, 'the colour must be 0 or more');
+  for (const i of m.instances) need(point(i.position_m) && point(i.rotation_deg) && point(i.scale), i.id, 'the position, rotation and scale must be numbers');
+  for (const t of m.tracks ?? []) need(t.keys.every(k => finite(k.value) && (t.param !== 'intensityCd' || k.value >= 0)), t.id, 'every key needs a usable value');
+  for (const [id, d] of Array.from(meshes)) {
+    const corners = d.positions.length / 3;
+    need(Number.isInteger(corners) && d.positions.every(Number.isFinite) && d.uvs.every(Number.isFinite), id, 'every vertex needs three numbers');
+    need(d.indices.length % 3 === 0 && d.indices.every(i => Number.isInteger(i) && i >= 0 && i < corners), id, 'every triangle needs three existing corners');
+  }
+}
+
 /**
  * Verifies a take before anything is prepared: the manifest digest against the
- * one the job pinned, the frame, every file's length and SHA-256, and every
- * cross-reference. Missing or corrupt required inputs name the affected asset.
+ * one the job pinned, the frame, every file's length and SHA-256, every
+ * cross-reference and every number. Missing or corrupt required inputs name the affected asset.
  */
 export function readTake(bundleBytes: Uint8Array, expectedDigest: string): VerifiedTake {
   const bundle = JSON.parse(Buffer.from(bundleBytes).toString('utf8')) as TakeBundle;
@@ -134,6 +155,7 @@ export function readTake(bundleBytes: Uint8Array, expectedDigest: string): Verif
     if (!known) throw new TakeError('reference', `Track ${t.id} targets unknown ${t.target.kind} ${t.target.id}`, t.target.id);
     if (!t.keys.length || t.keys.some((k, i) => !Number.isSafeInteger(k.tick) || k.tick < 0 || (i > 0 && k.tick <= t.keys[i - 1].tick))) throw new TakeError('reference', `Track ${t.id} keys must have increasing whole ticks`, t.id);
   }
+  checkNumbers(m, meshes);
   return { manifest: m, digest, files, meshes, textures };
 }
 
