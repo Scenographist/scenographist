@@ -1,7 +1,7 @@
 # Draw pointer and resize contract (#151)
 
 The board is no longer a destination. A blank board opens inside New scene from
-**Sketch** and returns one reference image to the brief with **Add to brief**;
+**Draw** and returns one reference image to the brief with **Add to brief**;
 `/draw` without a photo opens New scene with the board ready. Marking up a
 project photo still opens the board on its own page from that photo.
 In New scene, Cancel and Escape ask before they discard a drawing, and asking for
