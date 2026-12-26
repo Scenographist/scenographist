@@ -1,0 +1,31 @@
+{
+  "about": "Every page of the app and how its accessibility was checked (#1337). scripts/ci/page-accessibility.test.mjs fails when a route or public page is missing here. tests/e2e/page-accessibility.spec.ts scans the pages that name no other test. screenReader takes the date, the person's role and the device of a real pass; null means there is no record.",
+  "pages": [
+    { "route": "/", "name": "Landing", "who": "visitor", "screenReader": null },
+    { "route": "/login", "name": "Sign in", "who": "visitor", "screenReader": null },
+    { "route": "/guides", "name": "Guides", "who": "visitor", "screenReader": null },
+    { "route": "/about.html", "name": "About", "who": "visitor", "screenReader": null },
+    { "route": "/support.html", "name": "Support", "who": "visitor", "screenReader": null },
+    { "route": "/tos.html", "name": "Terms", "who": "visitor", "screenReader": null },
+    { "route": "/privacy-policy.html", "name": "Privacy", "who": "visitor", "screenReader": null },
+    { "route": "/cookie-policy.html", "name": "Cookies", "who": "visitor", "screenReader": null },
+    { "route": "/dashboard", "name": "Dashboard", "who": "owner", "screenReader": null },
+    { "route": "/projects", "name": "Projects", "who": "owner", "screenReader": null },
+    { "route": "/projects/new", "name": "New scene", "who": "owner", "screenReader": null },
+    { "route": "/projects/:id", "name": "Project", "who": "owner", "screenReader": null },
+    { "route": "/projects/:id/estimates", "name": "Project estimates", "who": "owner", "screenReader": null },
+    { "route": "/recently-deleted", "name": "Recently deleted", "who": "owner", "screenReader": null },
+    { "route": "/queue", "name": "Render queue", "who": "owner", "screenReader": null },
+    { "route": "/apps", "name": "Connect", "who": "owner", "screenReader": null },
+    { "route": "/files", "name": "Files", "who": "owner", "screenReader": null },
+    { "route": "/settings", "name": "Settings", "who": "owner", "screenReader": null },
+    { "route": "/help", "name": "Help", "who": "owner", "screenReader": null },
+    { "route": "/tasks", "name": "Tasks", "who": "owner", "screenReader": null },
+    { "route": "/voice", "name": "New scene, speaking", "who": "owner", "screenReader": null },
+    { "route": "/draw", "name": "New scene, sketching", "who": "owner", "screenReader": null },
+    { "route": "/studio", "name": "Studio without a scene", "who": "owner", "screenReader": null },
+    { "route": "/studio/:id", "name": "Studio", "who": "owner", "test": "tests/e2e/design-accessibility.spec.ts", "screenReader": null },
+    { "route": "/review/:token", "name": "Review link", "who": "reviewer", "test": "tests/e2e/review-journey.spec.ts", "screenReader": null },
+    { "route": "/admin/*?", "name": "Operations", "who": "operator", "test": "tests/e2e/admin-console.spec.ts", "screenReader": null }
+  ]
+}
