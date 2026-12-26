@@ -549,10 +549,12 @@ describe("first-operator bootstrap", () => {
     expect(audit.results[0]).toMatchObject({ actor_user_id: operator.id, target: operator.id, outcome: "success" });
     expect(audit.results[0].correlation_id).toBeTruthy();
 
-    // Three independent sessions: the Google one is an admin, the same
-    // account's password session is not, and neither is a stranger.
+    // The Google session is an admin. The session from before the link has ended
+    // (#1259), and a password session on the same account would not be an admin
+    // either; nor is a stranger.
     expect((await requestAs(operator, "/api/admin/overview")).status).toBe(200);
-    expect((await requestAs(passwordSession, "/api/admin/overview")).status).toBe(403);
+    expect((await requestAs(passwordSession, "/api/admin/overview")).status).toBe(401);
+    expect((await requestAs(await sessionWith(operator, "password", null), "/api/admin/overview")).status).toBe(403);
     expect((await requestAs(await registerUser("ordinary@example.test"), "/api/admin/overview")).status).toBe(403);
 
     // Signing in again does not grant again or audit again.

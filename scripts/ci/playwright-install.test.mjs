@@ -10,7 +10,7 @@ const AZURE = 'http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n';
 const ARCHIVE = 'http://archive.ubuntu.com/ubuntu/\tpriority:2\n';
 
 /** Run the script against a stand-in Playwright. `deps` and `install` are the shell run for its two calls. */
-function run({ deps = 'true', install = 'true', mirrors = AZURE + ARCHIVE, args = ['chromium'], limit = '1' }) {
+function run({ deps = 'true', install = 'true', mirrors = AZURE + ARCHIVE, args = ['chromium'], limit = '1', system = 'Linux' }) {
   const dir = mkdtempSync(join(tmpdir(), 'playwright-install-'));
   const list = join(dir, 'mirrors.txt'), log = join(dir, 'log'), conf = join(dir, 'apt.conf.d'), sources = join(dir, 'sources.list.d');
   if (mirrors !== null) writeFileSync(list, mirrors);
@@ -23,6 +23,7 @@ function run({ deps = 'true', install = 'true', mirrors = AZURE + ARCHIVE, args 
     chmodSync(join(dir, name), 0o755);
   };
   stub('sudo', 'exec "$@"');
+  stub('uname', `echo ${system}`);
   // Each call is logged with apt's mode at that moment.
   stub('playwright', `echo "$* | $(cat '${conf}'/* 2>/dev/null)" >> '${log}'\ncase "$1" in install-deps) ${deps} ;; install) ${install} ;; esac`);
   const result = spawnSync('bash', [script, ...args], {
@@ -62,6 +63,14 @@ test('a failed download still gets the usual install; with no other mirror the l
   }
 });
 
+test('on macOS only the browser is installed, and apt is left alone', () => {
+  const r = run({ system: 'Darwin' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.calls.map((c) => c.trimEnd()), ['install chromium |']);
+  assert.deepEqual(r.sources, ['microsoft-prod.list']);
+  assert.equal(run({ system: 'Darwin', install: 'exit 7' }).status, 7);
+});
+
 test('a failed install fails the job and leaves apt normal', () => {
   const r = run({ install: 'exit 7' });
   assert.equal(r.status, 7);
@@ -80,5 +89,5 @@ test('every workflow installs browsers through this script', () => {
   const dir = new URL('../../.github/workflows/', import.meta.url);
   const text = readdirSync(dir).filter((n) => n.endsWith('.yml')).map((n) => readFileSync(new URL(n, dir), 'utf8')).join('\n');
   assert.doesNotMatch(text, /playwright install/);
-  assert.equal(text.match(/^ *- run: bash scripts\/ci\/playwright-install\.sh (chromium|firefox webkit)$/gm)?.length, 7);
+  assert.equal(text.match(/^ *- run: bash scripts\/ci\/playwright-install\.sh (chromium|firefox webkit)$/gm)?.length, 8);
 });

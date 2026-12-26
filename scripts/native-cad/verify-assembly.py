@@ -14,6 +14,7 @@ import re
 import tempfile
 import zipfile
 
+from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepGProp import BRepGProp
@@ -27,7 +28,7 @@ from OCP.TColStd import TColStd_SequenceOfAsciiString
 from OCP.TDataStd import TDataStd_Name
 from OCP.TDF import TDF_Label, TDF_LabelSequence
 from OCP.TDocStd import TDocStd_Document
-from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID
+from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID, TopAbs_VERTEX
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS
 from OCP.XCAFDoc import XCAFDoc_DocumentTool
@@ -43,11 +44,12 @@ def near(actual, expected, tolerance, message):
 
 
 def rotation(angles):
-    # Independent Rz Ry Rx construction, then conjugation with the Y/Z permutation.
+    # Independent Rz Ry Rx construction, then conjugation with the turn onto Z up, (x, y, z) -> (x, -z, y).
     a, b, c = [math.radians(v) for v in angles]
     ca, sa, cb, sb, cc, sc = math.cos(a), math.sin(a), math.cos(b), math.sin(b), math.cos(c), math.sin(c)
     r = [[cc*cb, cc*sb*sa-sc*ca, cc*sb*ca+sc*sa], [sc*cb, sc*sb*sa+cc*ca, sc*sb*ca-cc*sa], [-sb, cb*sa, cb*ca]]
-    return [[r[i][j] for j in [0, 2, 1]] for i in [0, 2, 1]]
+    turn = [(0, 1), (2, -1), (1, 1)]  # file axis -> (scene axis, sign)
+    return [[s*t*r[i][j] for j, t in turn] for i, s in turn]
 
 
 def transform(matrix, point):
@@ -57,20 +59,20 @@ def transform(matrix, point):
 def expected_solids():
     removed = math.pi*100**2*20
     volume = 500*400*20-removed
-    center = [-removed*50/volume, 10, 0]  # file coordinates before occurrence placement
+    center = [-removed*50/volume, -10, 0]  # file coordinates before occurrence placement
     area = 2*(500*400-math.pi*100**2)+2*(500+400)*20+2*math.pi*100*20
-    a = [x+y for x, y in zip(transform(rotation([15, 25, 35]), center), [1000, 3000, 2000])]
-    local = [x+y for x, y in zip(transform(rotation([20, 30, 40]), center), [250, 1500, 750])]
-    b = [x+y for x, y in zip(transform(rotation([0, 90, 0]), local), [10000, 5000, 0])]
-    return [{"id": "base-instance", "volumeMm3": 600*300*100, "areaMm2": 2*(600*300+600*100+300*100), "centroidMm": [-1000, 2050, 200]},
+    a = [x+y for x, y in zip(transform(rotation([15, 25, 35]), center), [1000, -3000, 2000])]
+    local = [x+y for x, y in zip(transform(rotation([20, 30, 40]), center), [250, -1500, 750])]
+    b = [x+y for x, y in zip(transform(rotation([0, 90, 0]), local), [10000, -5000, 0])]
+    return [{"id": "base-instance", "volumeMm3": 600*300*100, "areaMm2": 2*(600*300+600*100+300*100), "centroidMm": [-1000, -2050, 200]},
             {"id": "panel-a", "volumeMm3": volume, "areaMm2": area, "centroidMm": a},
             {"id": "panel-b", "volumeMm3": volume, "areaMm2": area, "centroidMm": b}]
 
 
 def supplemental(root):
     results = []
-    cases = [("planar-features", .178*1e9, 4.45*1e6, [(.2-.0175-.0027-.0066)/.178*1000, .00875/.178*1000, .0865/.178*1000], []),
-             ("oblique-cylinder", math.pi*120**2*300, 2*math.pi*120*(120+300), [272, 490, 204], [240, 240])]
+    cases = [("planar-features", .178*1e9, 4.45*1e6, [(.2-.0175-.0027-.0066)/.178*1000, -.00875/.178*1000, .0865/.178*1000], []),
+             ("oblique-cylinder", math.pi*120**2*300, 2*math.pi*120*(120+300), [272, -490, 204], [240, 240])]
     for identity, volume, area, center, bore in cases:
         path = root/(identity+".step")
         manifest = json.loads((root/(identity+"-manifest.json")).read_text())
@@ -110,9 +112,32 @@ def supplemental(root):
     return results
 
 
+# The left-hand hook, measured by hand in the file's frame: X along the arm, Z up. The foot points to scene +z,
+# which is file -Y; the pocket, 30 mm deep, opens at the top. Its mirror image has the same volume, area and validity.
+HOOK_CORNERS = {(x, y, z) for x, y in [(0, 0), (0, -400), (1600, -400), (1600, -1000), (2000, -1000), (2000, 0)] for z in (0, 100)} \
+    | {(x, y, z) for x in (200, 400) for y in (-100, -300) for z in (70, 100)}
+
+
+def hand(path):
+    reader = STEPControl_Reader()
+    assert reader.ReadFile(str(path)) == IFSelect_RetDone and reader.TransferRoots() == 1, "hook parse"
+    shape = reader.OneShape()
+    assert BRepCheck_Analyzer(shape).IsValid(), "hook boundary"
+    mass, corners = GProp_GProps(), set()
+    BRepGProp.VolumeProperties_s(shape, mass)
+    near([mass.Mass()], [1.04*.1*1e9-.2*.2*.03*1e9], .001, "hook volume")
+    vertices = TopExp_Explorer(shape, TopAbs_VERTEX)
+    while vertices.More():
+        p = BRep_Tool.Pnt_s(TopoDS.Vertex_s(vertices.Current()))
+        corners.add(tuple(round(c, 6)+0.0 for c in (p.X(), p.Y(), p.Z())))
+        vertices.Next()
+    assert corners == HOOK_CORNERS, "the part has the wrong hand or size"
+    return {"valid": True, "corners": len(corners), "volumeMm3": mass.Mass()}
+
+
 EXPECTED_OCCURRENCES = {"base-instance": ("rig", "base-def"), "panel-a": ("rig", "panel-def"), "rotated-group": ("rig", "rotated-group"), "panel-b": ("rotated-group", "panel-def")}
-PLACEMENTS = {("Rig", "Base"): ([-1000, 2000, 200], [0, 0, 0]), ("Rig", "Panel"): ([1000, 3000, 2000], [15, 25, 35]),
-              ("Rig", "Rotated group"): ([10000, 5000, 0], [0, 90, 0]), ("Rig", "Rotated group", "Panel"): ([250, 1500, 750], [20, 30, 40])}
+PLACEMENTS = {("Rig", "Base"): ([-1000, -2000, 200], [0, 0, 0]), ("Rig", "Panel"): ([1000, -3000, 2000], [15, 25, 35]),
+              ("Rig", "Rotated group"): ([10000, -5000, 0], [0, 90, 0]), ("Rig", "Rotated group", "Panel"): ([250, -1500, 750], [20, 30, 40])}
 
 
 def read_case(path, manifest, recipe_bytes):
@@ -208,7 +233,7 @@ def read_case(path, manifest, recipe_bytes):
     assert len(results) == 3, "three solids"
     near(diameters, [200]*4, 1e-6, "two analytic half-faces per repeated bore")
     return {"stepSha256": sha(data), "valid": True, "partDefinitions": 2, "partOccurrences": 3,
-            "nestedTranslationMm": [250, 1500, 750], "analyticBoreDiametersMm": diameters,
+            "nestedTranslationMm": [250, -1500, 750], "analyticBoreDiametersMm": diameters,
             "solids": results, "sourceRevision": 7}, refs
 
 
@@ -232,7 +257,8 @@ def validate(directory, self_test):
         parent = re.search(r"NEXT_ASSEMBLY_USAGE_OCCURRENCE\('panel-a','Panel','',(#\d+),", source).group(1)
         flattened = re.sub(r"(NEXT_ASSEMBLY_USAGE_OCCURRENCE\('panel-b','Panel','',)#\d+(,)", lambda m: m.group(1)+parent+m.group(2), source)
         mutants = [("wrong units", source.replace('SI_UNIT(.MILLI.,.METRE.)', 'SI_UNIT($,.METRE.)'), "units"),
-                   ("swapped parent axes", source.replace('(250.,1500.,750.)', '(250.,750.,1500.)'), "placement"),
+                   ("swapped parent axes", source.replace('(250.,-1500.,750.)', '(250.,750.,-1500.)'), "placement"),
+                   ("mirrored placement", source.replace('(250.,-1500.,750.)', '(250.,1500.,750.)'), "placement"),
                    ("flattened hierarchy", flattened, "assembly parent identity")]
         with tempfile.TemporaryDirectory(prefix="native-step-controls-") as temp:
             for label, text, reason in mutants:
@@ -248,6 +274,13 @@ def validate(directory, self_test):
                     rejected.append(label)
                 else:
                     raise AssertionError("negative control escaped: "+label)
+        try:
+            hand(root/"handed-hook-writer-1.step")
+        except AssertionError as error:
+            assert "wrong hand" in str(error), error  # and nothing else: it is a valid solid of the right volume
+            rejected.append("mirrored part")
+        else:
+            raise AssertionError("mirror control escaped")
         altered = deepcopy(manifest)
         altered["recipeSha256"] = "0"*64
         try:
@@ -262,7 +295,7 @@ def validate(directory, self_test):
             "tolerances": {"centroidMm": 1e-5, "volumeMm3": .001, "areaMm2": .001, "localTranslationMm": 1e-6, "rotationComponent": 1e-12},
             # The analytic values the readback was held to, for the #589 receipt builder.
             "expectedSolids": expected_solids(),
-            "fixture": baseline, "archiveSha256": sha((root/"native-rig.zip").read_bytes()), "supplemental": supplemental(root), "rejectedMutations": rejected}
+            "fixture": baseline, "archiveSha256": sha((root/"native-rig.zip").read_bytes()), "supplemental": supplemental(root), "handedPart": hand(root/"handed-hook.step"), "rejectedMutations": rejected}
 
 
 if __name__ == "__main__":

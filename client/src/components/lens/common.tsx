@@ -5,6 +5,7 @@ import type { Vec2 } from "@shared/lens/geometry";
 import { footprint } from "@shared/lens/geometry";
 import { LengthInput } from '@/components/ui/length-input';
 import { uploadFailure } from "@/lib/upload-failure";
+import { postAsset } from "@/lib/post-asset";
 import { useDisplayUnits } from '@/lib/units';
 
 /** The current selection in lens drawings: the primary token, as in the outliner (docs/design-system.md). */
@@ -43,13 +44,7 @@ export function setSetting(key: string, value: unknown): SceneOp {
   return { type: "set scene setting", key, value };
 }
 export async function uploadBlob(blob: Blob, type: string, signal?:AbortSignal): Promise<string> {
-  const res = await fetch("/api/assets", {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": type },
-    body: blob,
-    signal,
-  });
+  const res = await postAsset(blob, type, signal);
   if (!res.ok) throw await uploadFailure(res);
   return (await res.json()).key as string;
 }
