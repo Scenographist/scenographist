@@ -36,6 +36,7 @@ import LoginPage from "@/pages/login";
 import LandingPage from "@/pages/landing";
 import { PlanCheckoutRunner } from "@/components/billing/plan-checkout-runner";
 import { ErrorBoundary, lazyRoute } from "@/components/error-boundary";
+import { NoIndex } from "@/components/no-index";
 import { useAuth } from "@/hooks/use-auth";
 import { isSuperAdmin } from "@/components/admin/api";
 
@@ -295,6 +296,7 @@ function AppContent() {
   if (review) {
     return (
       <ErrorBoundary>
+        <NoIndex />
         <Suspense
           fallback={
             <div className="min-h-screen flex items-center justify-center text-muted-foreground">
