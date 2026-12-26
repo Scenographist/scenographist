@@ -21,9 +21,8 @@ digests, analytic properties and declared occurrence hierarchy. Reopening its
 recipe restores those editable native inputs; it does not open a Studio editor.
 
 Positions convert once from metres/Y-up to millimetres/Z-up:
-`P(x,y,z)=(1000x,1000z,1000y)`. Orientation is the full `P R P^-1`, with source
-Euler order Rz Ry Rx. The permutation reflects geometry, so planar loops are
-reoriented with their outward normals. Analytic bores use true CIRCLE edges
+`P(x,y,z)=(1000x,-1000z,1000y)`, the turn IFC, DXF and MVR also use. Orientation is the full
+`P R P^-1`, with source Euler order Rz Ry Rx. Analytic bores use true CIRCLE edges
 and CYLINDRICAL_SURFACE half-faces, never the display polygon. Planar profiles,
 holes and blind pockets use the native connected boundary, not proxy boxes.
 Coordinates and directions retain15 significant digits; the older flat
@@ -36,6 +35,21 @@ missing/duplicate identities, cycles, part-as-parent, empty/disconnected
 groups, unused definitions, a placed root, a zoneless timestamp and topology
 above20000 vertices or32768 triangles. No silent flattening or visual-only
 substitution occurs. There is no new HTTP route or migration.
+
+## Writer 1 wrote mirror images
+
+Until writer 2, `P` swapped Y and Z without the sign. That is a reflection: a left-hand bracket
+came out right-handed. Every solid was still valid and closed, with the right volume and area, and the
+readback expected the same swap, so no check noticed. No turn in a CAD application repairs it.
+
+**Do not fabricate from an earlier STEP package** of a part that differs from its own mirror image.
+Download the take again. The manifest of a corrected package has `"writer":2` and
+`"axes":"X=x,Y=-z,Z=y"`; an earlier one has no `writer`. `GET /api/takes/:id/native-cad/step?writer=1`
+writes the earlier geometry again, to compare with a delivered file.
+
+The stateless `/cad-parts/step` route for V1 parts had the same fault and now negates z too. Build-sheet
+STEP keeps its piece frame (across, front to back, up). Its three templates are the same left and right,
+which a test checks, so none of them can come out mirrored.
 
 ## Independent readback
 
@@ -52,9 +66,9 @@ The Python checker independently derives expected rotations and analytic
 properties from the known synthetic fixture, rather than accepting exporter
 properties as its oracle. ZIP CRC/content and source digests are also checked.
 
-Observed receipt: [independent-step.json](native-cad/2026-12-15-independent-step.json).
+Observed receipt, of writer 1: [independent-step.json](native-cad/2026-12-15-independent-step.json).
 The rig has three solids using two actual XDE part definitions. Two occurrences
-share the human name Panel. The nested translation is exactly(250,1500,750)mm;
+share the human name Panel. The nested translation is exactly(250,-1500,750)mm;
 its rotated group and both mixed rotations pass component tolerance1e-12.
 The offset bore is200mm and includes its internal area. Repeated panel volume
 is3371681.469282mm³ and area385734.517543mm². Base volume18000000mm³,
