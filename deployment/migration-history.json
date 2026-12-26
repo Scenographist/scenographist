@@ -160,6 +160,14 @@
     {
       "name": "0046_fleet_keys_and_shares.sql",
       "sha256": "29f9512dabd3ab6f5f3bdcec9319d08ccf1760873d50a07d7d298a05f1dd9f4a"
+    },
+    {
+      "name": "0057_review_owner_comments.sql",
+      "sha256": "ef6a52808c7a276e3027e42ce3e4e6dad65ea821ce76c2bd07e37a37961c1148"
+    },
+    {
+      "name": "0058_notifications.sql",
+      "sha256": "5244560e15a4ee010c89418ec22c19cd84853e8bf006748fcd1b8f4220737014"
     }
   ],
   "durableObjects": [
