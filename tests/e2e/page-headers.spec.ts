@@ -4,9 +4,9 @@ import { expect, test } from '@playwright/test';
 test('the app shell, a deep link and a static page carry the security headers, and other sites cannot frame them', async ({ page, request, baseURL }) => {
   for (const path of ['/', '/studio/scene-that-is-not-there', '/tos.html']) {
     const headers = (await request.get(path)).headers();
-    expect(headers['content-security-policy'], path).toMatch(/script-src 'self' 'wasm-unsafe-eval';.*frame-ancestors 'none'/);
+    expect(headers['content-security-policy'], path).toMatch(/script-src 'self' 'wasm-unsafe-eval';.*frame-ancestors 'self'/);
     expect(headers['content-security-policy'], path).not.toMatch(/'unsafe-eval'|script-src[^;]*'unsafe-inline'/);
-    expect([headers['x-frame-options'], headers['x-content-type-options'], headers['referrer-policy']], path).toEqual(['DENY', 'nosniff', 'strict-origin-when-cross-origin']);
+    expect([headers['x-frame-options'], headers['x-content-type-options'], headers['referrer-policy']], path).toEqual(['SAMEORIGIN', 'nosniff', 'strict-origin-when-cross-origin']);
     expect(headers['strict-transport-security'], path).toMatch(/^max-age=\d{7,}/);
   }
   // Another site. "localhost" is a different origin from 127.0.0.1.
@@ -15,6 +15,10 @@ test('the app shell, a deep link and a static page carry the security headers, a
   await page.goto(outside);
   // The browser shows its own error page in the frame instead of ours.
   await expect.poll(() => page.frames()[1]?.url()).toBe('chrome-error://chromewebdata/');
+  // The device collector measures the app in a frame on a page of its own origin.
+  await page.goto('/api/health');
+  await page.evaluate(() => { const frame = document.createElement('iframe'); frame.src = '/login'; document.body.append(frame); });
+  await expect(page.frameLocator('iframe').getByRole('button', { name: 'Continue with Email' })).toBeAttached();
 });
 
 test('a script written into the page does not run, and the page itself violates nothing', async ({ page }) => {

@@ -214,7 +214,7 @@ export async function smoke(
   for (const name of PAGE_HEADERS) result.pageHeaders[name] = page.headers.get(name);
   const policy = result.pageHeaders["Content-Security-Policy"] ?? "";
   if (
-    !/(^|;)\s*frame-ancestors 'none'/.test(policy) ||
+    !/(^|;)\s*frame-ancestors '(none|self)'\s*(;|$)/.test(policy) ||
     !/(^|;)\s*script-src 'self'/.test(policy) ||
     result.pageHeaders["X-Content-Type-Options"] !== "nosniff" ||
     !result.pageHeaders["Referrer-Policy"] ||

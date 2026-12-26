@@ -144,7 +144,7 @@ test("negative control: a page without its security headers fails as SMOKE_PAGE_
     await failsWith(run({ ...correct(), headers: rest }), "SMOKE_PAGE_HEADERS");
   }
   // A policy is there, but others may frame the page.
-  const policy = pageHeaders()["Content-Security-Policy"].replace("frame-ancestors 'none'", "frame-ancestors *");
+  const policy = pageHeaders()["Content-Security-Policy"].replace("frame-ancestors 'self'", "frame-ancestors *");
   await failsWith(run({ ...correct(), headers: { ...pageHeaders(), "Content-Security-Policy": policy } }), "SMOKE_PAGE_HEADERS");
 });
 
