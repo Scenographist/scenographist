@@ -212,6 +212,8 @@ test('leaving a board that holds a drawing asks first; an empty one just closes'
   // The next board starts empty and closes without a question.
   await page.getByTestId('button-brief-sketch').click();
   await expect(use).toBeDisabled();
+  // It handles Esc only once it is the top layer; Radix sets this style in the same step.
+  await expect.poll(() => board.evaluate((el) => el.style.pointerEvents)).toBe('auto');
   await page.keyboard.press('Escape');
   await expect(ask).toHaveCount(0);
   await expect(board).toHaveCount(0);
