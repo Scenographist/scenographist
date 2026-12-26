@@ -7,6 +7,7 @@
  * the #3 log; no operation or inverse is stored here.
  */
 import { z } from "zod";
+import { historyPage } from "../db/history";
 import type { Env } from "../env";
 import { ApiError, badRequest, notFound, serviceUnavailable } from "../lib/errors";
 import { id, now, objectId as newObjectId } from "../lib/ids";
@@ -641,6 +642,11 @@ export async function listCommands(env: Env, userId: string, sceneId: string) {
     .bind(sceneId, userId)
     .all<CommandRow>();
   return results.map(toCommand);
+}
+/** Commands of a scene in pages, newest first (#1387). */
+export async function pageCommands(env: Env, userId: string, sceneId: string, page: { limit: number; cursor?: string }) {
+  const { rows, next, total } = await historyPage<CommandRow>(env.DB, "scene_commands", sceneId, userId, page);
+  return { commands: rows.map(toCommand), next, total };
 }
 
 /** Locks only refuse edits; replaying history ignores them. */
