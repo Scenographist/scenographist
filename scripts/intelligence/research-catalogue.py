@@ -11,6 +11,7 @@ import stat
 import sys
 import tempfile
 import zipfile
+import zlib
 
 SCHEMA = "sceno.intelligence.research-crosswalk/v1"
 ARCHIVE_LIMIT = 64 * 1024**2
@@ -109,7 +110,7 @@ def interpret(kind, row):
     return (resource_id if resource_id and RESOURCE.fullmatch(resource_id) else None, evidence_id)
 
 
-def reconcile(directory):
+def reconcile(directory, ids=None):
     files = []
     sources = {}
     records = []
@@ -132,6 +133,8 @@ def reconcile(directory):
                     locator = f"{member_id}:{line}"
                     row = dict(zip(header, cells)) if len(header) == len(cells) and kind != "damaged" else {}
                     resource_id, evidence_id = interpret(kind, row)
+                    if kind == "original" and not resource_id:
+                        raise Refused(f"no catalogue ID in the original row {locator}")
                     item = {"source": member_id, "line": line, "rowDigest": sha(canonical(cells)), "cells": cells,
                             "originalId": cells[0], "resourceId": resource_id, "evidenceId": evidence_id}
                     records.append(item)
@@ -152,6 +155,8 @@ def reconcile(directory):
     originals = {rid for rid, item in entries.items() if item["original"] is not None}
     if not expected <= originals:
         raise Refused("missing original catalogue IDs")
+    if ids is not None and len(originals) != ids:
+        raise Refused(f"{len(originals)} original catalogue IDs, expected {ids}")
 
     for item in records:
         kind = sources[item["source"]]["kind"]
@@ -218,9 +223,10 @@ def main():
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--out", type=Path, help="new private staging report")
     target.add_argument("--verify", type=Path, help="compare a report with a fresh reconciliation")
+    parser.add_argument("--ids", type=int, help="refuse any other number of original catalogue IDs")
     opts = parser.parse_args()
     try:
-        report = reconcile(opts.source)
+        report = reconcile(opts.source, opts.ids)
         canonical_bytes = canonical(report) + b"\n"
         if opts.verify:
             if read_regular(opts.verify, REPORT_LIMIT) != canonical_bytes:
@@ -231,7 +237,7 @@ def main():
     except Refused as error:
         print(f"reconciliation refused: {error}", file=sys.stderr)
         return 2
-    except (OSError, zipfile.BadZipFile, KeyError, RuntimeError, UnicodeError, csv.Error):
+    except (OSError, zipfile.BadZipFile, KeyError, RuntimeError, UnicodeError, csv.Error, zlib.error, EOFError):
         print("reconciliation refused: unavailable or invalid source", file=sys.stderr)
         return 2
     return 0

@@ -1,3 +1,4 @@
+import { liveScene } from "../db/deleted";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
@@ -307,6 +308,10 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
     );
     const current = await readBreakdown(c.env, c.req.param("id"), c.get("userId")),
       userId = c.get("userId");
+    // Deleted but recoverable: the link is still there and the scene cannot be opened until it is restored.
+    if (current.status === "confirmed" && current.sceneId &&
+      !(await c.env.DB.prepare(`SELECT ${liveScene("s.id")} AS live FROM scenes s WHERE s.id = ? AND s.user_id = ?`).bind(current.sceneId, userId).first<number>("live")))
+      throw new ApiError(409, "This breakdown was already confirmed. Its scene is in Recently deleted; restore it there.");
     if (current.status === "confirmed" && current.sceneId)
       return sceneRequest(c.env, userId, current.sceneId, "/snapshot");
     // Its scene was deleted after confirmation (scene_id is cleared). It is never rebuilt.

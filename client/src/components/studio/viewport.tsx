@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import type { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone as cloneModel } from "three/addons/utils/SkeletonUtils.js";
+import { restingHeight } from "@shared/resize";
 import { partOwner, objectParts, partVisible } from "@shared/part-tree";
 import { retainPart, hideAssignedParts } from "./part-mesh";
 import { createModelCache, disposeObject } from "./model-cache";
@@ -17,6 +18,9 @@ import {
   type SceneOp,
 } from "@shared/scene";
 import { surfaceMaterial } from "@shared/materials";
+import { geometryOf } from "./field-notes";
+import { measureEnds, snapPick, type Measured, type MeasuredEnd } from "./measure-model";
+import { freePlaces, nameAndSize, overlaps, shortName, type CanvasName, type Rect } from "./canvas-names";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { blockoutSettings } from "@shared/scene";
 import { planEdges, snapCoordinate } from "@shared/blockout-geometry";
@@ -28,6 +32,7 @@ import "./primitives";
 import { WorldGeneratingStatus } from "./world-status";
 import { modelLoaded, stillWanted, useModelFailureNotice, withFailure, withoutFailure, type ModelFailure } from "./model-failures";
 import { OutlinePlan } from "./outline-plan";
+import { MAX_PLAN_ZOOM, MIN_PLAN_ZOOM, PlanZoomControls, fitZoom, planViews, usePlanZoom, zoomStep } from "./plan-zoom";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Button } from "@/components/ui/button";
 import { canonicalRotation, rotationAngle } from "@/lib/rotation";
@@ -36,6 +41,7 @@ import {
   useViewportBridge,
   viewportBridge,
   type ObjectStats,
+  type ViewOverride,
 } from "./viewport-bridge";
 export type ViewportTool = "select" | "move" | "rotate" | "scale" | "measure";
 export { objectRenderers };
@@ -125,6 +131,8 @@ interface Props {
   cameraPose?: { position: [number, number, number]; target: [number, number, number]; up?: [number, number, number]; fov?: number };
   /** A take preview has its own camera and does not publish to the Studio viewport bridge. */
   isolatedPreview?: boolean;
+  /** A camera local to this viewport. Null keeps the normal orbit. */
+  viewOverride?: ViewOverride | null;
   /** Called once after the first frame with the canvas, for thumbnails. */
   onReady?: (canvas: HTMLCanvasElement) => void;
   /** A loaded model's measured triangles and native box (#9). */
@@ -136,8 +144,12 @@ interface Props {
       bbox: { width: number; depth: number; height: number };
     },
   ) => void;
-  /** Point-to-point measurement in canonical scene metres. */
-  onDistanceMeasured?: (metres: number | null) => void;
+  /** Field (#156): what two picks measured, on which objects; null while a new one is begun. The owner draws it. */
+  onDistanceMeasured?: (measured: Measured | null) => void;
+  /** Another value drops a first pick that has no second yet. */
+  measureRound?: number;
+  /** The owner's line about measuring, in place of this view's own. */
+  measureReadout?: string;
   /** The canvas has no picture: its own alert (no WebGL, or a lost context) shows instead. */
   onUnavailable?: (unavailable: boolean) => void;
   /** Where editing continues while the 3D view is lost (#137, #5 Guided). */
@@ -145,9 +157,22 @@ interface Props {
   /** #137: where focus goes after Restart 3D view (Guided: the selected row in
    * its object list). Returns false to fall back to the viewport itself. */
   restartFocus?: () => boolean;
+  /** The lost or unavailable alert, or the note that 3D is back, is on the canvas: the page keeps its own notes off it (#5). */
+  onNotice?: (showing: boolean) => void;
   /** Guided (#5): no fps/tris or caption lines, and readouts sit clear of the
-   * selection bar along the bottom edge. */
-  minimalReadouts?: boolean;
+   * selection bar along the bottom edge. "scale" (Field, #156) keeps only the
+   * scale bar: its strip already names the selection and its size. */
+  minimalReadouts?: boolean | "scale";
+  /** Names written on the canvas (#5, #543), in the order they are given a place. Already in the lists beside it, so not read out twice. */
+  names?: CanvasName[];
+  /** One line over the scale bar, such as the rooms, routes and stops in plan. */
+  caption?: string;
+  /** Where the "3D paused" notice goes, clear of what the page draws over the
+   * canvas, as inset classes (#137). */
+  noticeInset?: string;
+  /** #156: Plan opens at the zoom and centre it was left at, with its keys.
+   * "controls" also draws the zoom buttons, readout and Fit on the canvas. */
+  planZoom?: "keys" | "controls";
   /** Cap the backing buffer without changing the CSS layout or picking coordinates. */
   maxPixelRatio?: number;
   /** Filled with the drawn scene, for a headset session to draw it too (#384). */
@@ -173,9 +198,12 @@ export function Viewport({
   extras,
   cameraPose,
   isolatedPreview = false,
+  viewOverride,
   onReady,
   onMeasured,
   onDistanceMeasured,
+  measureRound = 0,
+  measureReadout,
   onUnavailable,
   onPick,
   goTo,
@@ -188,7 +216,12 @@ export function Viewport({
   worldLayout,
   contextLostHint = "The outliner and inspector still edit the scene. Your scene is safe.",
   restartFocus,
+  onNotice,
   minimalReadouts = false,
+  names,
+  caption,
+  noticeInset,
+  planZoom,
   maxPixelRatio = 2,
   xrStage,
 }: Props) {
@@ -196,6 +229,8 @@ export function Viewport({
   const host = useRef<HTMLDivElement>(null),
     overlay = useRef<HTMLDivElement>(null),
     dimensions = useRef<HTMLDivElement>(null),
+    nameLayer = useRef<HTMLDivElement>(null),
+    nameRef = useRef<CanvasName[] | undefined>(names),
     rendererRef = useRef<THREE.WebGLRenderer>(),
     modelCache = useRef<ReturnType<typeof createModelCache>>(),
     live = useRef<{
@@ -204,10 +239,11 @@ export function Viewport({
     }>(),
     markerRef = useRef<ViewportMarker[]>([]),
     baseFov = useRef(45),
-    latest = useRef({ onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onDistanceMeasured, onPick, onCamera, onDoubleSelect }),
+    latest = useRef({ onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onDistanceMeasured, onPick, onCamera, onDoubleSelect, viewOverride }),
     cameraState = useRef<{ position: THREE.Vector3; target: THREE.Vector3 }>();
-  latest.current = { onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onDistanceMeasured, onPick, onCamera, onDoubleSelect };
+  latest.current = { onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onDistanceMeasured, onPick, onCamera, onDoubleSelect, viewOverride };
   markerRef.current = markers ?? [];
+  nameRef.current = names;
   const [error, setError] = useState(""),
     [stats, setStats] = useState(""),
     [measurement, setMeasurement] = useState<number | null>(null),
@@ -232,6 +268,12 @@ export function Viewport({
     // scene or view starts from the default pose (#137).
     cameraKey = useRef("");
   const plan = view === "plan";
+  // The first measure pick (#156). It outlives a rebuild of this view, but
+  // not the geometry it was taken on: that would give a wrong distance.
+  const measureStart = useRef<{ key: string; point: MeasuredEnd }>(), measureMark = useRef<THREE.Points>();
+  const measured = tool === "measure";
+  const measureKey = useMemo(() => (measured ? JSON.stringify([scene.id, view, geometryOf(scene)]) : ""), [measured, scene.id, view, scene.objects]);
+  useEffect(() => { measureStart.current = undefined; if (measureMark.current) measureMark.current.visible = false; }, [measured, measureRound]);
   const showsFailures = useModelFailureNotice(assetErrors, isolatedPreview || !onShowObject);
   const unavailable = !!error || contextLost;
   useEffect(() => onUnavailable?.(unavailable), [unavailable, onUnavailable]);
@@ -344,6 +386,17 @@ export function Viewport({
       orbit.target.copy(
         savedPose?.target ?? new THREE.Vector3(0, scene.bounds.height / 4, 0),
       );
+    const kept = plan && planZoom && !cameraState.current ? planViews.get(scene.id) : undefined;
+    if (kept) {
+      camera.position.set(kept.x, camera.position.y, kept.z);
+      orbit.target.set(kept.x, 0, kept.z);
+      camera.zoom = kept.zoom;
+    }
+    if (plan && planZoom) {
+      orbit.minZoom = MIN_PLAN_ZOOM;
+      orbit.maxZoom = MAX_PLAN_ZOOM;
+      orbit.addEventListener("change", () => planViews.set(scene.id, { zoom: camera.zoom, x: orbit.target.x, z: orbit.target.z }));
+    }
     if (cameraPose) orbit.enabled = false;
     camera.updateProjectionMatrix();
     orbit.update();
@@ -398,6 +451,9 @@ export function Viewport({
     });
     const unregisterOrbit = plan || isolatedPreview ? undefined : viewportBridge.registerOrbit(orbitPose);
     let lastPose = 0;
+    // This view's own: by its teardown the props are the next view's, and Plan's
+    // camera, 1 km up, must not become the 3D one.
+    const lastReport = latest.current.onCamera;
     orbit.addEventListener("change", () => {
       const now = performance.now();
       if (!latest.current.onCamera || now - lastPose < 250) return;
@@ -675,7 +731,12 @@ export function Viewport({
           const scale = [group.scale.x, group.scale.y, group.scale.z]
             .sort((a, b) => Math.abs(b - 1) - Math.abs(a - 1))[0];
           group.scale.setScalar(Math.max(0.001, scale));
-        } else group.scale.clampScalar(0.001, Infinity);
+        } else {
+          group.scale.clampScalar(0.001, Infinity);
+          // The base stays where it is, as in the panels (#5).
+          const { size } = chosen[0];
+          group.position.y = restingHeight(chosen[0], { width: size.width * group.scale.x, height: size.height * group.scale.y, depth: size.depth * group.scale.z });
+        }
       });
       // Lens snapping (the games kit grid, #17) on top of free movement.
       if (tool === "move" && viewportBridge.get().snap)
@@ -759,8 +820,16 @@ export function Viewport({
     }
     const ray = new THREE.Raycaster(),
       pointer = new THREE.Vector2();
-    let down: { x: number; y: number } | undefined,
-      first: THREE.Vector3 | undefined;
+    let down: { x: number; y: number } | undefined;
+    if (measureStart.current?.key !== measureKey) measureStart.current = undefined;
+    const begun = measureStart.current?.point;
+    // Where Field's first pick landed, so a snap can be seen before the second.
+    const firstMark = new THREE.Points(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3()]), new THREE.PointsMaterial({ color: 0xe9c97c, size: 9, sizeAttenuation: false, depthTest: false }));
+    firstMark.renderOrder = 12;
+    firstMark.visible = !!begun && !!latest.current.onDistanceMeasured;
+    if (begun) firstMark.position.set(begun.x, begun.y, begun.z);
+    measureMark.current = firstMark;
+    world.add(firstMark);
     const ground = (e: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.set(
@@ -881,19 +950,30 @@ export function Viewport({
             new THREE.Vector3(),
           );
         if (!point) return;
-        if (!first) {
-          first = point.clone();
+        const report = latest.current.onDistanceMeasured;
+        let end: MeasuredEnd = { x: point.x, y: point.y, z: point.z };
+        if (report) {
+          let on: THREE.Object3D | null | undefined = hit?.object;
+          while (on && !on.userData.objectId) on = on.parent;
+          // A finger is wider than a mouse pointer.
+          const pixel = camera instanceof THREE.OrthographicCamera ? (camera.top - camera.bottom) / camera.zoom / rect.height
+            : (2 * camera.position.distanceTo(point) * Math.tan((camera.fov * Math.PI) / 360)) / rect.height;
+          end = snapPick(scene, end, on?.userData.objectId, pixel * (e.pointerType === "touch" ? 24 : 12), plan);
+        }
+        const from = measureStart.current?.point;
+        measureStart.current = from ? undefined : { key: measureKey, point: end };
+        if (report) {
+          firstMark.visible = !from;
+          firstMark.position.set(end.x, end.y, end.z);
+          report(from ? measureEnds(from, end, plan) : null);
+        } else if (!from) {
           setMeasurement(null);
-          latest.current.onDistanceMeasured?.(null);
         } else {
-          setMeasurement(distance(first, point));
-          latest.current.onDistanceMeasured?.(distance(first, point));
-          const line = new THREE.Line(
-            new THREE.BufferGeometry().setFromPoints([first, point]),
+          setMeasurement(distance(from, end));
+          world.add(new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints([from, end].map((p) => new THREE.Vector3(p.x, p.y, p.z))),
             new THREE.LineBasicMaterial({ color: 0xe9c97c }),
-          );
-          world.add(line);
-          first = undefined;
+          ));
         }
         return;
       }
@@ -1006,8 +1086,8 @@ export function Viewport({
       if (b.overlayVersion === seenVersion) return;
       seenVersion = b.overlayVersion;
       clearOverlays();
-      for (const make of Array.from(b.overlays.values())) overlayGroup.add(make(THREE));
-      for(const make of Array.from(b.managedOverlays.values())) {
+      for (const make of cameraPose ? [] : Array.from(b.overlays.values())) overlayGroup.add(make(THREE));
+      for(const make of cameraPose ? [] : Array.from(b.managedOverlays.values())) {
         const mounted=make(THREE,renderer);
         overlayGroup.add(mounted.object);overlayDisposers.set(mounted.object,mounted.dispose);
       }
@@ -1031,15 +1111,19 @@ export function Viewport({
       return renderer.domElement.toDataURL("image/png");
     });
     if (xrStage) xrStage.current = { renderer, world };
+    // Where the camera was before a view that gives it back.
+    let before: { position: THREE.Vector3; quaternion: THREE.Quaternion } | null = null;
     const render = () => {
       if (disposed) return;
       frame = requestAnimationFrame(render);
       // The headset's own frames draw the scene while someone is in VR.
       if (renderer.xr.isPresenting) return;
       if (!isolatedPreview) syncBridge();
-      const view = isolatedPreview ? null : viewportBridge.get().view;
+      // A picture from its own camera (take thumbnails, Compare) is of the take, not of what Studio is showing.
+      const view = isolatedPreview || cameraPose ? null : activeView();
       // Lens view overrides are perspective shots. The plan camera stays orthographic.
       if (view && camera instanceof THREE.PerspectiveCamera) {
+        if (view.restore) before ??= { position: camera.position.clone(), quaternion: camera.quaternion.clone() };
         orbit.enabled = false;
         camera.position.set(view.position.x, view.position.y, view.position.z);
         camera.rotation.set(
@@ -1053,6 +1137,11 @@ export function Viewport({
           camera.updateProjectionMatrix();
         }
       } else {
+        if (before) {
+          camera.position.copy(before.position);
+          camera.quaternion.copy(before.quaternion);
+          before = null;
+        }
         if (!dragging) orbit.enabled = !cameraPose;
         const fov = cameraPose?.fov ?? baseFov.current;
         if (camera instanceof THREE.PerspectiveCamera && camera.fov !== fov) {
@@ -1074,6 +1163,7 @@ export function Viewport({
       renderer.render(world, camera);
       placeMarkers();
       placeDimensions();
+      placeNames();
       if (frames === 0 && last === started) latest.current.onReady?.(renderer.domElement);
       frames++;
       const now = performance.now();
@@ -1095,6 +1185,9 @@ export function Viewport({
         last = now;
       }
     };
+    function activeView() {
+      return latest.current.viewOverride === undefined ? viewportBridge.get().view : latest.current.viewOverride;
+    }
     const projected = new THREE.Vector3();
     function placeMarkers() {
       const layer = overlay.current;
@@ -1138,6 +1231,102 @@ export function Viewport({
         element.textContent = formatLength(size);
       }
     }
+    // Placed again only when the view, the names or the selected object moved.
+    let placed = "", textSize = "", placedNames: CanvasName[] | undefined;
+    const widths = new Map<string, { w: number; h: number }>(), live3 = new THREE.Box3();
+    const sideLabels = () => Array.from(dimensions.current?.querySelectorAll<HTMLElement>("[data-dimension]") ?? []);
+    // What an earlier selection, or names now switched off, had hidden.
+    for (const el of sideLabels()) el.style.visibility = "";
+    function placeNames() {
+      const layer = nameLayer.current, list = nameRef.current;
+      if (!layer || !list) {
+        if (placedNames) { for (const el of sideLabels()) el.style.visibility = ""; placedNames = undefined; placed = ""; }
+        return;
+      }
+      const width = renderer!.domElement.clientWidth, height = renderer!.domElement.clientHeight, box = selectionHelper?.box;
+      // The reader enlarged the text: measured widths are of the old size.
+      const size = getComputedStyle(layer).fontSize;
+      if (size !== textSize) { textSize = size; widths.clear(); placed = ""; }
+      const look = [...camera.matrixWorldInverse.elements, ...camera.projectionMatrix.elements, width, height, ...(box && !box.isEmpty() ? [...box.min.toArray(), ...box.max.toArray()] : [])].map((n) => n.toPrecision(8)).join();
+      if (look === placed && list === placedNames) return;
+      const elements = new Map(Array.from(layer.children, (el) => [(el as HTMLElement).dataset.name, el as HTMLElement]));
+      if (list.some((name) => !elements.has(name.id))) return; // React has not drawn them yet.
+      placed = look; placedNames = list;
+      const onScreen = (p: { x: number; y: number; z: number }) => {
+        projected.set(p.x, p.y, p.z).project(camera);
+        return projected.z > -1 && projected.z < 1 ? { x: ((projected.x + 1) / 2) * width, y: ((1 - projected.y) / 2) * height } : null;
+      };
+      const measure = (el: HTMLElement, text: string) => {
+        if (el.textContent !== text) el.textContent = text;
+        const key = `${el.dataset.kind} ${text}`;
+        let size = widths.get(key);
+        if (!size) { el.style.display = ""; widths.set(key, size = { w: el.offsetWidth, h: el.offsetHeight }); }
+        return size;
+      };
+      const places = (name: CanvasName, { w, h }: { w: number; h: number }): Rect[] => {
+        const at = onScreen(name.at), low = name.below && onScreen(name.below);
+        if (name.kind === "measure") return at ? [[0, -h - 6], [0, 6], [w / 2 + 8, -h / 2], [-w / 2 - 8, -h / 2], [0, -h * 2 - 12]].map(([dx, dy]) => ({ x: at.x - w / 2 + dx, y: at.y + dy, w, h })) : [];
+        if (name.kind === "stop") return at ? [0, 1, -1].map((side) => ({ x: at.x - w / 2 + side * (w + 4), y: at.y - h / 2, w, h })) : [];
+        if (name.kind === "room") {
+          const far = name.far && onScreen(name.far);
+          if (!at || !low || !far) return [];
+          // Its corner out of view, it is named at the edge only while there is that much of the room there.
+          const x = at.x >= 0 ? at.x + 4 : 4, y = at.y >= 0 ? at.y + 4 : 4;
+          if ((at.x < 0 && far.x < x + w) || (at.y < 0 && far.y < y + h)) return [];
+          return [{ x, y, w, h }, { x, y: y + h + 4, w, h }, { x: low.x >= 0 ? low.x + 4 : 4, y: Math.min(height, low.y) - h - 4, w, h }];
+        }
+        if (name.kind === "route") return at ? [{ x: at.x - w / 2, y: at.y + 4, w, h }, { x: at.x - w / 2, y: at.y - h - 4, w, h }] : [];
+        // Moved in from the side when the object itself is in view.
+        const slide = (x: number) => (x >= 0 && x <= width ? Math.max(0, Math.min(width - w, x - w / 2)) : x - w / 2);
+        const above = at && { x: slide(at.x), y: at.y - h - 4, w, h }, under = low && { x: slide(low.x), y: low.y + 4, w, h };
+        return (plan ? [under, above] : [above, under]).filter((p): p is Rect => !!p);
+      };
+      const show = (el: HTMLElement, place: Rect | null) => {
+        el.style.display = place ? "" : "none";
+        if (place) el.style.transform = `translate(${place.x}px, ${place.y}px)`;
+      };
+      const taken: Rect[] = [], rest = list.filter((n) => n.kind !== "selected" && n.kind !== "measure");
+      // What was measured is written before any name.
+      for (const name of list.filter((n) => n.kind === "measure")) {
+        const el = elements.get(name.id)!, place = freePlaces([places(name, measure(el, name.text))], width, height, taken)[0];
+        show(el, place);
+        if (place) taken.push(place);
+      }
+      const chosen = list.filter((n) => n.kind === "selected").map((name): CanvasName => {
+        // Where it is now, also in the middle of a drag.
+        const root = name.objectId && roots.get(name.objectId), object = root && scene.objects.find((o) => o.id === name.objectId);
+        if (!root || !object) return name;
+        const half = new THREE.Vector3(object.size.width, object.size.height, object.size.depth).multiplyScalar(0.5);
+        live3.set(half.clone().negate(), half).applyMatrix4(root.matrixWorld);
+        const x = (live3.min.x + live3.max.x) / 2, z = (live3.min.z + live3.max.z) / 2;
+        return { ...name, at: { x, y: live3.max.y, z }, below: { x, y: live3.min.y, z: live3.max.z } };
+      });
+      const held = [...taken];
+      for (const name of chosen) {
+        const el = elements.get(name.id)!, place = freePlaces([places(name, measure(el, shortName(name.text)))], width, height, taken)[0];
+        show(el, place);
+        if (place) taken.push(place);
+      }
+      // The three measurements, when they can be read apart from each other and the name; otherwise in one line with it.
+      const sides = sideLabels().filter((el) => el.style.display !== "none"), origin = layer.getBoundingClientRect();
+      for (const el of sides) el.style.visibility = "";
+      const inView = (r: Rect) => r.x < width && r.y < height && r.x + r.w > 0 && r.y + r.h > 0;
+      const rects = sides.map((el): Rect => { const r = el.getBoundingClientRect(); return { x: r.x - origin.x, y: r.y - origin.y, w: r.width, h: r.height }; });
+      const seen = rects.filter(inView), clash = seen.some((r, i) => [...taken, ...seen.slice(i + 1)].some((other) => overlaps(r, other)));
+      let joined = false;
+      if (clash && chosen.length === 1 && selected.length === 1 && sides.length === 3) {
+        const name = chosen[0], el = elements.get(name.id)!, place = freePlaces([places(name, measure(el, nameAndSize(name.text, sides.map((side) => side.textContent).join(" × "))))], width, height, held)[0];
+        if (place) { show(el, place); taken.splice(0, taken.length, ...held, place); joined = true; }
+        else measure(el, shortName(name.text));
+      }
+      // No line for them all: as many as can be read.
+      rects.forEach((r, i) => {
+        const hide = joined || (clash && inView(r) && taken.some((other) => overlaps(r, other)));
+        sides[i].style.visibility = hide ? "hidden" : "";
+        if (!hide && inView(r)) taken.push(r);
+      });
+      freePlaces(rest.map((name) => places(name, measure(elements.get(name.id)!, name.text))), width, height, taken).forEach((place, i) => show(elements.get(rest[i].id)!, place));
+    }
     render();
     return () => {
       disposed = true;
@@ -1148,8 +1337,9 @@ export function Viewport({
       ownedPartMaterials.forEach((material) => material.dispose());
       if (!isolatedPreview) viewportBridge.registerCapture(null);
       unregisterOrbit?.();
+      if (before) camera.position.copy(before.position);
       // A lens view override is temporary; keep the orbit the user left.
-      if (isolatedPreview || !viewportBridge.get().view) {
+      if (before || isolatedPreview || !activeView()) {
         cameraState.current = {
           position: camera.position.clone(),
           target: orbit.target.clone(),
@@ -1157,7 +1347,7 @@ export function Viewport({
         } as typeof cameraState.current;
         // The throttled reports can miss the last orbit step; a layout switch
         // (Guided and Advanced, #5) restores the camera from this final pose.
-        latest.current.onCamera?.(orbitPose());
+        lastReport?.(orbitPose());
       }
       if (typeof cleanupExtras === "function") cleanupExtras();
       cancelAnimationFrame(frame);
@@ -1207,20 +1397,49 @@ export function Viewport({
     three.orbit.target.set(goTo.target.x, goTo.target.y, goTo.target.z);
     three.orbit.update();
   }, [goTo?.key]);
+  const zoomPercent = usePlanZoom(scene.id);
+  /** Zoom the Plan about its centre; `fit` also brings the scene back to it. */
+  const zoomPlan = (zoom: (current: number, camera: THREE.OrthographicCamera) => number, fit = false) => {
+    const three = live.current;
+    if (!three || !(three.camera instanceof THREE.OrthographicCamera)) return;
+    const { camera, orbit } = three;
+    camera.zoom = zoom(camera.zoom, camera);
+    if (fit) {
+      camera.position.set(0, camera.position.y, 0);
+      orbit.target.set(0, 0, 0);
+    }
+    camera.updateProjectionMatrix();
+    orbit.update();
+    planViews.set(scene.id, { zoom: camera.zoom, x: orbit.target.x, z: orbit.target.z });
+  };
   const settings = blockoutSettings(scene);
   const bar = metrePixels > 0 ? scaleBarLength(metrePixels) : 0;
   const box = combinedBox(scene.objects.filter((o) => selected.includes(o.id)));
   const bridge = useViewportBridge();
+  const frame = viewOverride === undefined ? bridge.view : viewOverride;
+  useEffect(() => onNotice?.(unavailable || restored), [unavailable, restored, onNotice]);
   return (
-    <div className="relative h-full min-h-[160px] overflow-hidden" role="group" aria-label="Scene viewport" tabIndex={-1}>
-      <div ref={host} className="absolute inset-0" />
-      <div ref={dimensions} className="absolute inset-0 pointer-events-none overflow-hidden">
+    <div className="relative h-full min-h-[160px] overflow-hidden" role="group" aria-label="Scene viewport" tabIndex={-1} data-render-stats={stats || undefined}>
+      {/* A canvas without its context is painted white by some browsers. */}
+      <div ref={host} className={`absolute inset-0 ${contextLost ? "invisible" : ""}`} />
+      <div ref={dimensions} className={`absolute inset-0 pointer-events-none overflow-hidden ${unavailable ? "invisible" : ""}`}>
         {(["width", "depth", "height"] as const).map((axis) => (
           <span key={axis} data-dimension={axis} role="group" aria-label={`Selection ${axis}`}
             className="absolute left-0 top-0 bg-background/80 px-1 text-[11px] font-mono text-emerald-200"
             style={{ display: "none" }} />
         ))}
       </div>
+      {names && (
+        <div ref={nameLayer} aria-hidden data-testid="canvas-names" className={`absolute inset-0 pointer-events-none overflow-hidden font-mono text-[11px] leading-4 ${unavailable ? "invisible" : ""}`}>
+          {names.map((name) => (
+            <span key={name.id} dir="auto" data-name={name.id} data-kind={name.kind} style={{ display: "none" }}
+              // The canvas is dark in both themes, so these are too.
+              className={`absolute left-0 top-0 ${name.kind === "selected" ? "whitespace-nowrap bg-[#0b0f0e]/80 px-1 text-[#53f7cc]" : name.kind === "measure" ? "whitespace-nowrap border border-[#e9c97c] bg-[#0b0f0e]/90 px-1 text-[#e6e9ec]" : name.kind === "stop" ? "min-w-[1.25rem] rounded-full border border-[#e9c97c] bg-[#0b0f0e] px-1 text-center text-[#e6e9ec]" : name.kind === "object" ? "max-w-[14rem] truncate bg-[#0b0f0e]/70 px-1 text-[#a4abb3]" : "max-w-[14rem] truncate bg-[#0b0f0e]/70 px-1 text-[#e6e9ec]"}`}>
+              {name.text}
+            </span>
+          ))}
+        </div>
+      )}
       {markers && markers.length > 0 && (
         <div ref={overlay} className="absolute inset-0 pointer-events-none overflow-hidden">
           {markers.map((m) => (
@@ -1250,14 +1469,14 @@ export function Viewport({
           ))}
         </div>
       )}
-      {!isolatedPreview && bridge.view?.aspect && <FrameGuides aspect={bridge.view.aspect} label={bridge.view.label} />}
-      {!isolatedPreview && bridge.view && !bridge.view.aspect && bridge.view.label && (
-        <p className="absolute top-3 left-3 bg-background/80 px-2 py-1 text-xs font-mono" data-testid="view-label">{bridge.view.label}</p>
+      {!isolatedPreview && frame?.aspect && <FrameGuides aspect={frame.aspect} label={frame.label} />}
+      {!isolatedPreview && frame && !frame.aspect && frame.label && (
+        <p className="absolute top-3 left-3 bg-background/80 px-2 py-1 text-xs font-mono" data-testid="view-label">{frame.label}</p>
       )}
       {error && (
         <p
           role="alert"
-          className="absolute top-4 left-4 right-4 bg-background p-4 border"
+          className={`absolute bg-background p-4 border ${noticeInset ? `h-fit max-h-full overflow-y-auto ${noticeInset}` : "top-4 left-4 right-4"}`}
         >
           {error}
         </p>
@@ -1265,46 +1484,48 @@ export function Viewport({
       {contextLost && !error && (
         <div
           role="alert"
-          className="absolute inset-1 z-10 space-y-2 overflow-y-auto bg-background p-2 border text-xs sm:inset-4 sm:p-4 sm:text-sm"
+          className={`absolute z-10 space-y-2 overflow-y-auto bg-background p-2 border text-xs sm:p-4 sm:text-sm ${noticeInset ?? "inset-1 sm:inset-4"}`}
           data-testid="viewport-context-lost"
         >
-          <p className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <StatusLabel intent="warning"><span aria-hidden>⏸</span>3D paused</StatusLabel>
-            <span className="text-muted-foreground">Graphics context lost</span>
-          </p>
-          <p>The 3D view stopped after a graphics reset.</p>
+            {/* In the first row, so a sheet over the lower half leaves it in reach (#137). */}
+            <button
+              type="button"
+              className="inline-flex min-h-9 max-lg:min-h-11 [@media(pointer:coarse)]:min-h-11 max-w-full items-center justify-center rounded-sm border px-2 py-1 text-xs font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
+              onClick={(event) => {
+                // The recovery control disappears on restart; keep a stable focus
+                // destination so Tab continues through this viewport's controls.
+                if (!restartFocus?.()) event.currentTarget.closest<HTMLElement>('[aria-label="Scene viewport"]')?.focus({ preventScroll: true });
+                setContextLost(false);
+                setRestored(true);
+                setRendererGeneration((generation) => generation + 1);
+              }}
+              data-testid="button-restart-viewport"
+            >
+              Restart 3D view
+            </button>
+          </div>
+          <p><span className="text-muted-foreground">Graphics context lost.</span> The 3D view stopped after a graphics reset.</p>
           <p>{contextLostHint}</p>
-          <button
-            type="button"
-            className="inline-flex min-h-9 max-w-full items-center justify-center rounded-sm border px-2 py-1 text-xs font-medium hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
-            onClick={(event) => {
-              // The recovery control disappears on restart; keep a stable focus
-              // destination so Tab continues through this viewport's controls.
-              if (!restartFocus?.()) event.currentTarget.closest<HTMLElement>('[aria-label="Scene viewport"]')?.focus({ preventScroll: true });
-              setContextLost(false);
-              setRestored(true);
-              setRendererGeneration((generation) => generation + 1);
-            }}
-            data-testid="button-restart-viewport"
-          >
-            Restart 3D view
-          </button>
           <p className="text-muted-foreground">Or wait: 3D returns by itself when the browser allows.</p>
           <OutlinePlan scene={scene} selected={selected} />
         </div>
       )}
       {restored && !contextLost && !error && (
         <RestoredNotice revision={scene.revision} selection={scene.objects.filter((o) => selected.includes(o.id)).map((o) => o.name)}
-          onDismiss={() => setRestored(false)} />
+          below={!!noticeInset} onDismiss={() => setRestored(false)} />
       )}
-      <div className={`absolute ${minimalReadouts ? "bottom-16" : "bottom-3"} left-3 pointer-events-none text-[11px] font-mono text-gray-300 space-y-1`}>
-        {!minimalReadouts && <p>{stats}</p>}
+      <div className={`absolute ${minimalReadouts === true ? "bottom-[64px]" : "bottom-3"} left-3 pointer-events-none text-[11px] font-mono text-gray-300 space-y-1`}>
+        {caption && !unavailable && <p data-testid="canvas-caption">{caption}</p>}
+        {/* The zoom is on the shorter line: on the longer one it wraps in a narrow pane, up into the first-step card. */}
+        {!minimalReadouts && <p>{stats}{plan && planZoom && stats ? ` · ${zoomPercent}%` : ""}</p>}
         {!minimalReadouts && <p>
           {plan
             ? "Plan · 1 m grid, 5 m majors"
             : `Y up · grid spacing ${formatLength(1)} · scale figure ${formatLength(1.75)}`}
         </p>}
-        {plan && bar > 0 && (
+        {plan && bar > 0 && !unavailable && (
           // In the left stack so it cannot collide with the caption when the
           // plan pane is narrow (blockout split view).
           <div role="group" aria-label="Scale bar">
@@ -1315,22 +1536,28 @@ export function Viewport({
             <span>{formatLength(bar)}</span>
           </div>
         )}
-        {box && (
-          <p>
+        {box && minimalReadouts !== "scale" && (
+          // At large text it would cover a phone's scene; the size panel says the same.
+          <p className="large-text:max-md:hidden">
             Selection · W {formatLength(box.max.x - box.min.x)} · D{" "}
             {formatLength(box.max.z - box.min.z)} · H{" "}
             {formatLength(box.max.y - box.min.y)}
           </p>
         )}
         {tool === "scale" && selected.length > 1 && <p>Uniform group scale</p>}
-        {tool === "measure" && !onDistanceMeasured && (
+        {tool === "measure" && (!onDistanceMeasured || measureReadout) && (
           <p>
-            {measurement === null
+            {measureReadout ? measureReadout : measurement === null
               ? "Measure · pick two points"
               : `Distance · ${formatLength(measurement)}`}
           </p>
         )}
       </div>
+      {plan && planZoom && !unavailable && (
+        <PlanZoomControls sceneId={scene.id} hidden={planZoom === "keys"} className="absolute bottom-2 right-2"
+          onStep={(direction) => zoomPlan((zoom) => zoomStep(zoom, direction))}
+          onFit={() => zoomPlan((_, camera) => fitZoom(scene.bounds, { width: camera.right - camera.left, height: camera.top - camera.bottom }), true)} />
+      )}
 
       {plan && scene.discipline === "architecture" && (
         <div
@@ -1491,7 +1718,7 @@ function FrameGuides({ aspect, label }: { aspect: number; label?: string }) {
 }
 
 /** #137: after the 3D view comes back, say once (politely) what was kept. */
-function RestoredNotice({ revision, selection, onDismiss }: { revision: number; selection: string[]; onDismiss: () => void }) {
+function RestoredNotice({ revision, selection, below, onDismiss }: { revision: number; selection: string[]; below: boolean; onDismiss: () => void }) {
   const dismiss = useRef(onDismiss);
   dismiss.current = onDismiss;
   useEffect(() => {
@@ -1500,12 +1727,12 @@ function RestoredNotice({ revision, selection, onDismiss }: { revision: number; 
   }, []);
   return (
     <div role="status" data-testid="viewport-restored"
-      className="absolute right-3 top-3 z-10 max-w-[calc(100%-1.5rem)] space-y-1 rounded-sm border bg-background/95 p-2 text-xs">
+      className={`absolute right-3 ${below ? "top-14" : "top-3"} z-10 max-w-[calc(100%-1.5rem)] space-y-1 rounded-sm border bg-background/95 p-2 text-xs`}>
       <p><span aria-hidden>✓ </span>3D restored. Nothing lost.</p>
       <p className="text-muted-foreground">
         Kept: revision {revision}{selection.length ? ` · selection ${selection.join(", ")}` : ""} · camera · focus
       </p>
-      <button type="button" className="min-h-6 underline" onClick={onDismiss}>Dismiss</button>
+      <button type="button" className="min-h-6 underline max-lg:min-h-11 max-lg:min-w-11 [@media(pointer:coarse)]:min-h-11" onClick={onDismiss}>Dismiss</button>
     </div>
   );
 }

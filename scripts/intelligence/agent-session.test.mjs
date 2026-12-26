@@ -207,6 +207,18 @@ test('a change needs a passing test run after it', async (t) => {
   assert.equal(failed.transcript.find((row) => row.call === 'c2').result.exitCode, 3);
 });
 
+test('test output is redacted before it is cut, on both streams', async (t) => {
+  const f = setup(t);
+  const token = `ghp_${'a1B2'.repeat(9)}`;
+  // The second token begins just before the last 4,000 characters, so a cut made first would leave its tail in clear.
+  const script = `const k = ${JSON.stringify(token)}; process.stdout.write(k + ' plain ' + k + ' ' + '.'.repeat(3980)); process.stderr.write('password=' + 'hunter22' + ' someone@example.test');`;
+  const out = await f.run([use('run_tests', { command: TEST_COMMAND }), { action: 'abstain', reason: 'Stop.' }], { commands: { [TEST_COMMAND]: { argv: [process.execPath, '-e', script], timeoutMs: 20_000 } } });
+  const { stdout, stderr } = out.transcript.find((row) => row.result).result;
+  assert.ok(!stdout.includes('1B2') && stdout.length === 4_000, 'no part of the token');
+  assert.equal(stderr, 'password=[REDACTED:assignment] [REDACTED:email]');
+  assert.ok(!JSON.stringify(out.adapter.prompts).includes('hunter22'));
+});
+
 test('without the trusted-fixture switch, tests run in the strict sandbox or not at all', async (t) => {
   const f = setup(t);
   const script = [use('run_tests', { command: TEST_COMMAND }), { action: 'abstain', reason: 'Stop.' }];

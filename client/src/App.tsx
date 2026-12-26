@@ -2,12 +2,12 @@ import { lazy, Suspense, useEffect } from "react";
 import { useLocation } from "wouter";
 import { registerShortcut } from "@/lib/shortcuts";
 import { hideResetToken, readResetToken } from "@/lib/reset-token";
-import { sceneIdOf, workspaceHref } from "@/lib/workspaces";
+import { workspaceHref } from "@/lib/workspaces";
 import { WorkspaceStatus } from "@/components/app-chrome";
-import { AppBreadcrumb, BackToScenes, MoreMenu, ShellCommands } from "@/components/app-shell-nav";
+import { AppBreadcrumb, BackToScenes, MoreMenu, ShellCommands, useShellLocation } from "@/components/app-shell-nav";
 import { CommandPalette } from "@/components/command-palette";
 import { WorkspaceHelp } from "@/components/workspace-help";
-import { NewSceneSheet, openNewScene } from "@/components/new-scene/new-scene-sheet";
+import { NewSceneSheet, openNewScene, type NewSceneInput } from "@/components/new-scene/new-scene-sheet";
 import { Switch, Route, Redirect, Link } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -24,13 +24,14 @@ import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
 import RenderQueue from "@/pages/render-queue";
 import Projects from "@/pages/projects";
+import RecentlyDeleted from "@/pages/recently-deleted";
+import { ItemDialogs } from "@/components/lists/item-dialogs";
 import ProjectDetail from "@/pages/project-detail";
 import AppsPage from "@/pages/apps";
 import FilesPage from "@/pages/files";
 import SettingsPage from "@/pages/settings";
 import TasksPage from "@/pages/tasks";
-import VoicePage from "@/pages/voice";
-import DrawPage from "@/pages/draw";
+import { photoSource } from "@/lib/photo-source";
 import LoginPage from "@/pages/login";
 import LandingPage from "@/pages/landing";
 import { PlanCheckoutRunner } from "@/components/billing/plan-checkout-runner";
@@ -40,6 +41,8 @@ import { isSuperAdmin } from "@/components/admin/api";
 
 const Studio = lazyRoute(() => import("@/pages/studio"));
 const ProjectEstimates = lazy(() => import("@/pages/project-estimates"));
+// The board loads when it is asked for: from a photo in Files, or from Sketch in New scene.
+const DrawPage = lazy(() => import("@/pages/draw"));
 // Development-only component gallery (#4); tree-shaken from production builds.
 const GalleryPage = import.meta.env.DEV ? lazy(() => import("@/pages/gallery")) : null;
 // Development-only #156 field-mode prototype; not shipped until #158 is signed off.
@@ -55,6 +58,8 @@ interface HeaderActions {
   title?: string;
   onTitleClick?: () => void;
   rightElement?: ReactNode;
+  /** Shown before rightElement; hidden on phones, where the workspace chooser needs the room. */
+  leadingElement?: ReactNode;
 }
 
 interface AppContextType {
@@ -73,12 +78,12 @@ export function useAppContext() {
 
 // /projects/new no longer renders the dashboard form: it opens the New scene
 // flow over the scenes dashboard.
-function NewSceneRoute() {
+function NewSceneRoute({ input }: { input?: NewSceneInput }) {
   useEffect(() => {
     // The sheet mounts after the router; open on the next tick so it is listening.
     // The Redirect below unmounts this route at once, so the timer must not be
     // cleared on unmount, or the sheet never opens.
-    setTimeout(() => openNewScene(), 0);
+    setTimeout(() => openNewScene(input), 0);
   }, []);
   // Replace, so /projects/new leaves no history entry: Back returns to the page
   // the user came from instead of reopening the sheet (or looping on it).
@@ -98,7 +103,8 @@ function Router() {
         </Route>
         <Route path="/dashboard" component={Dashboard} />
         <Route path="/projects" component={Projects} />
-        <Route path="/projects/new" component={NewSceneRoute} />
+        <Route path="/projects/new"><NewSceneRoute /></Route>
+        <Route path="/recently-deleted" component={RecentlyDeleted} />
         <Route path="/queue" component={RenderQueue} />
         <Route path="/projects/:id/estimates">
           <Suspense fallback={<p role="status" className="p-8">Opening project estimates…</p>}><ProjectEstimates /></Suspense>
@@ -133,8 +139,11 @@ function Router() {
           <Suspense fallback={<p role="status" className="p-6 text-sm">Opening help…</p>}><HelpPage /></Suspense>
         </Route>
         <Route path="/tasks" component={TasksPage} />
-        <Route path="/voice" component={VoicePage} />
-        <Route path="/draw" component={DrawPage} />
+        {/* Speaking and sketching a brief are part of New scene now; old links open it there. */}
+        <Route path="/voice"><NewSceneRoute input={{ brief: "", speak: true }} /></Route>
+        <Route path="/draw">{photoSource(window.location.search)
+          ? <Suspense fallback={<p role="status" className="p-6 text-sm">Opening the board…</p>}><DrawPage /></Suspense>
+          : <NewSceneRoute input={{ brief: "", sketch: true }} />}</Route>
         <Route path="/admin/*?">
           <Suspense
             fallback={
@@ -153,10 +162,11 @@ function Router() {
 }
 
 function AuthenticatedApp() {
-  const [location, navigate] = useLocation();
+  const [, navigate] = useLocation();
   // S is the Studio row's key in the workspace chooser, so like that row it
-  // keeps the open scene (#149): from Review on a scene it opens that scene.
-  const sceneId = sceneIdOf(location);
+  // keeps the open scene (#149): from Review on a scene, or from
+  // Connect, it opens that scene.
+  const { sceneId } = useShellLocation();
   useEffect(
     () =>
       registerShortcut({
@@ -182,7 +192,7 @@ function AuthenticatedApp() {
   }, [operator, navigate]);
   const sidebarStyle = {
     // The rail holds only Scenes and the active workspace (#149).
-    "--sidebar-width": "10rem",
+    "--sidebar-width": "min(10rem, 30vw)",
     "--sidebar-width-icon": "3rem",
   };
   const { headerActions } = useAppContext();
@@ -192,7 +202,7 @@ function AuthenticatedApp() {
       <div className="flex h-screen w-full">
         <AppSidebar />
         <div className="flex flex-col flex-1 min-w-0">
-          <header className="flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-4 py-2 border-b shrink-0 h-14">
+          <header className="flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-4 py-2 border-b shrink-0 h-14 large-text:h-auto large-text:lg:flex-wrap">
             <div className="flex items-center gap-2 min-w-0">
               <div className="hidden md:block">
                 <SidebarTrigger data-testid="button-sidebar-toggle-desktop" />
@@ -200,7 +210,9 @@ function AuthenticatedApp() {
               <BackToScenes />
               <AppBreadcrumb
                 scene={
-                  headerActions.title ? (
+                  headerActions.title && !headerActions.onTitleClick ? (
+                    <span className="block min-w-0 max-w-48 xl:max-w-96 truncate" title={headerActions.title} data-testid="breadcrumb-scene">{headerActions.title}</span>
+                  ) : headerActions.title ? (
                     <button
                       type="button"
                       className="min-w-0 max-w-28 sm:max-w-48 truncate text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-sm"
@@ -219,12 +231,13 @@ function AuthenticatedApp() {
                   stays in the top bar beside a page's own actions. Phones have
                   room for one: there a page's actions take its place, and
                   New scene is the first row in More on every page. */}
+              {headerActions.leadingElement}
               {headerActions.rightElement}
               <Button
                 asChild
                 variant="outline"
                 size="default"
-                className={`${headerActions.rightElement ? "hidden md:inline-flex " : ""}gap-2 rounded-md h-11 w-11 md:h-9 md:w-9 lg:w-auto lg:px-3`}
+                className={`${headerActions.rightElement ? "hidden md:inline-flex " : ""}gap-2 rounded-md h-11 w-11 md:h-9 md:w-9 lg:w-auto lg:px-3 large-text:h-auto large-text:min-h-11`}
               >
                 <Link
                   href="/projects/new"
@@ -238,7 +251,7 @@ function AuthenticatedApp() {
                   </span>
                 </Link>
               </Button>
-              <CommandPalette />
+              <CommandPalette className="large-text:max-lg:hidden" />
               <WorkspaceHelp />
               <MoreMenu />
               <ShellCommands />
@@ -247,6 +260,7 @@ function AuthenticatedApp() {
           <main className="flex-1 overflow-hidden flex flex-col">
             <Router />
             <NewSceneSheet />
+            <ItemDialogs />
           </main>
           <WorkspaceStatus />
         </div>

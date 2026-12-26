@@ -59,6 +59,7 @@ export function ShareSheet({
   showReview = false,
   focusReview = false,
   commentObjectId,
+  commentDraft = "",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -70,6 +71,8 @@ export function ShareSheet({
   focusReview?: boolean;
   /** Field mode explicitly creates a comment link to this object in a saved take. */
   commentObjectId?: string;
+  /** The Field draft for that object. Its review fills it in from this browser; the link never has it. */
+  commentDraft?: string;
 }) {
   const client = useQueryClient();
   const scenes = useQuery<Scene[]>({
@@ -204,7 +207,9 @@ export function ShareSheet({
           </SheetDescription>
         </SheetHeader>
         {commentObjectId && <section aria-label="Comment target" className="mt-3 space-y-2 rounded border p-3 text-xs">
-          <p>Comments belong to a saved take. Create a comment link, then open review to pin your comment.</p>
+          <p>Comments belong to a saved take. Create a comment link, then open review to {commentDraft.trim() ? "post your note" : "pin your comment"}.</p>
+          {commentDraft.trim() && <><blockquote className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words border-l-2 pl-2" tabIndex={0} aria-label="Your draft note">{commentDraft.trim()}</blockquote>
+            <p className="text-muted-foreground">Filled in when you open the review in this browser. The link does not contain it.</p></>}
           {commentTake.error ? <p role="alert">Could not verify this take. <Button variant="outline" onClick={() => void commentTake.refetch()}>Retry take</Button></p>
             : commentTarget ? <p>Take {commentTake.data!.number} · revision {commentTake.data!.sceneRevision} · {commentTarget.name} <ProvenanceTag value={commentTarget.provenance} /></p>
               : pickedTake && commentTake.isFetching ? <p role="status">Checking the saved take…</p>

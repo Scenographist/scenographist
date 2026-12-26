@@ -14,6 +14,8 @@ export interface Shortcut {
   /** Screen heading in the ? overlay; derived from the id prefix when omitted. */
   group?: string;
 }
+/** Studio registers it while the open scene has a brief; below 900 px More lists it (#362). */
+export const SCENE_BRIEF_COMMAND = "studio-scene-brief";
 const registry = new Map<string, Shortcut>();
 const listeners = new Set<() => void>();
 let snapshot: Shortcut[] = [];
