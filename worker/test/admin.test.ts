@@ -52,6 +52,9 @@ const ADMIN_ROUTES: { method: "GET" | "POST"; path: string; body?: unknown }[] =
   { method: "POST", path: "/api/admin/grants", body: { userId: "someone", reason: "test" } },
   { method: "POST", path: "/api/admin/grants/someone/revoke", body: { reason: "test" } },
   { method: "POST", path: "/api/admin/users/someone/end-access", body: { reason: "test" } },
+  { method: "GET", path: "/api/admin/notices" },
+  { method: "POST", path: "/api/admin/notices", body: { severity: "info", area: "Exports", body: "test" } },
+  { method: "POST", path: "/api/admin/notices/some-id/end", body: {} },
   { method: "GET", path: "/api/admin" },
   { method: "GET", path: "/api/admin/not-a-route" },
 ];
@@ -957,7 +960,7 @@ type Overview = {
     { status: string; asOf: string; sourceAsOf: string | null; reason: string | null; data?: any }
   >;
 };
-const SECTION_NAMES = ["api", "queue", "providers", "usage", "storage", "exports", "auth", "connectors", "capabilities"];
+const SECTION_NAMES = ["api", "queue", "providers", "usage", "storage", "exports", "auth", "connectors", "capabilities", "schedule"];
 
 /** Strings no admin response may ever contain. */
 const PRIVATE = {

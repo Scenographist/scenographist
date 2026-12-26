@@ -118,11 +118,11 @@ The static checks read the HTML with patterns, not a browser. A page that keeps 
 
 ### Deep readiness check
 
-`/api/health` says only that the Worker answers. `GET /api/ready` asks what a request depends on: one fixed database query, a storage listing of at most one object, and whether the queue is bound (nothing is sent to it). Each check has a 2 second limit.
+`/api/health` says only that the Worker answers. `GET /api/ready` asks what a request depends on: one fixed database query, a storage listing of at most one object, whether the queue is bound (nothing is sent to it), and whether every hourly job has worked in the last 2 hours 10 minutes. Each check has a 2 second limit.
 
 - It is closed by default. Until `READINESS_SECRET` is set with `wrangler secret put READINESS_SECRET` (32 characters or more, random), it answers 404.
 - The caller sends the same value in the `X-Readiness-Secret` header. A missing or wrong value is a 401. The value is never accepted in the address.
-- All ok is a 200; any failure is a 503. Both carry `status`, `environment`, `timestamp` and `checks.database`, `checks.storage`, `checks.queue`, each with `status` (`ok` or `failed`) and `durationMs`. No error text, resource name or setting is included.
+- All ok is a 200; any failure is a 503. Both carry `status`, `environment`, `timestamp` and `checks.database`, `checks.storage`, `checks.queue`, `checks.schedule`, each with `status` (`ok` or `failed`) and `durationMs`. No error text, resource name or setting is included.
 - It spends the ordinary request limit, so probe it about once a minute, not faster.
 - Like `/api/health`, it is not counted in request telemetry, including refused calls. A 503 here is the probe's report, not a request error, so watch the probe's own result.
 

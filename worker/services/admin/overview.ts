@@ -22,6 +22,7 @@
 import type { Env } from "../../env";
 import { ADMIN_CONTRACT_VERSION } from "../../../shared/admin";
 import { adminCapabilitySection } from "../capabilities";
+import { scheduleReport, type TaskReport } from "../schedule";
 import { allAdapters, adapterProblem } from "../adapters";
 import { providers } from "../providers";
 import { liveScene } from "../../db/deleted";
@@ -704,11 +705,28 @@ async function connectorsSection(env: Env, nowMs: number): Promise<Loaded<Connec
 }
 
 /* ---------------------------------------------------------------------------
+ * Hourly jobs (#1323)
+ * ------------------------------------------------------------------------ */
+
+async function scheduleSection(env: Env, nowMs: number): Promise<Loaded<{ tasks: TaskReport[] }>> {
+  const tasks = await scheduleReport(env, nowMs);
+  const late = tasks.filter((t) => t.late).length;
+  const failing = tasks.filter((t) => !t.late && t.lastFailedAt && t.lastFailedAt > (t.lastOkAt ?? "")).length;
+  return {
+    data: { tasks },
+    degraded: late
+      ? `${late} hourly job(s) have not worked for over two hours`
+      : failing ? `${failing} hourly job(s) failed on the last run` : null,
+    sourceAsOf: newestOf(...tasks.flatMap((t) => [t.lastOkAt, t.lastFailedAt])),
+  };
+}
+
+/* ---------------------------------------------------------------------------
  * Overview and incident drill-down
  * ------------------------------------------------------------------------ */
 
 export async function buildOverview(env: Env, nowMs = Date.now()) {
-  const [api, queue, providersStatus, usage, storage, exportsStatus, auth, connectors, capabilities] =
+  const [api, queue, providersStatus, usage, storage, exportsStatus, auth, connectors, capabilities, schedule] =
     await Promise.all([
       section("api", () => apiSection(env, nowMs)),
       section("queue", () => queueSection(env, nowMs)),
@@ -720,6 +738,7 @@ export async function buildOverview(env: Env, nowMs = Date.now()) {
       section("connectors", () => connectorsSection(env, nowMs)),
       // #132 environment readiness: docs/capabilities.md.
       section("capabilities", () => adminCapabilitySection(env, nowMs)),
+      section("schedule", () => scheduleSection(env, nowMs)),
     ]);
   return {
     contractVersion: ADMIN_CONTRACT_VERSION,
@@ -734,6 +753,7 @@ export async function buildOverview(env: Env, nowMs = Date.now()) {
       auth,
       connectors,
       capabilities,
+      schedule,
     },
   };
 }

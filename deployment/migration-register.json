@@ -29,19 +29,35 @@
     },
     {
       "number": 47,
-      "name": "0047_credit_reservation_time.sql",
+      "name": "0047_project_media_versions.sql",
+      "pr": 791,
+      "summary": "Adds project_media_versions: one row per scanned upload version.",
+      "workerFirst": "Uploads fail once scanning is on, and the hourly quarantine sweep fails.",
+      "workerRollback": "Safe. The older Worker does not read the table."
+    },
+    {
+      "number": 48,
+      "name": "0048_credit_reservation_time.sql",
       "pr": 943,
       "summary": "Adds created_at and incurred_microcredits to workspace_credit_reservations.",
       "workerFirst": "Every credit reservation fails, so no paid request starts.",
       "workerRollback": "Safe for the schema. The older Worker does not record when a credit was reserved; the ceiling counts those reservations always."
     },
     {
-      "number": 48,
-      "name": "0048_project_media_versions.sql",
-      "pr": 791,
-      "summary": "Adds project_media_versions: one row per scanned upload version.",
-      "workerFirst": "Uploads fail once scanning is on, and the hourly quarantine sweep fails.",
-      "workerRollback": "Safe. The older Worker does not read the table."
+      "number": 49,
+      "name": "0049_credit_ledger.sql",
+      "pr": 1465,
+      "summary": "Adds the append-only credit ledger with lots, and rebuilds the credit reservation and wallet tables without their link to users.",
+      "workerFirst": "Credit routes and reservations fail.",
+      "workerRollback": "Safe by the author's test: the earlier Worker computes the same balance."
+    },
+    {
+      "number": 50,
+      "name": "0050_service_operations.sql",
+      "pr": 0,
+      "summary": "Adds scheduled_runs (when each hourly job last worked) and service_notices.",
+      "workerFirst": "The hourly jobs still run, but log that their record failed. /api/ready fails, and /api/notices answers 500, which the app ignores.",
+      "workerRollback": "Safe. The older Worker does not read the tables."
     }
   ]
 }
