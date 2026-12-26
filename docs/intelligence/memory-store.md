@@ -41,8 +41,9 @@ The backup holds repair records. Keep it as private as the directory.
 | `no-state`, `invalid-state` | The file is missing, damaged, too large or a link. Restore the latest backup. |
 | `no-checkpoint`, `invalid-checkpoint` | The checkpoint is missing or damaged. Start again. |
 | `checkpoint-inside-store` | Move the checkpoint outside the directory. |
-| `store-busy` | Another process is working, or one crashed. Confirm it has stopped, then remove the empty `memory.lock` directory. |
+| `store-busy` | Another process held the lock for more than two seconds, or one crashed. Confirm it has stopped, then remove the empty `memory.lock` directory. |
 | `state-exists` | `create()` was called on a memory that already exists. |
+| `state-unreadable` | The new state couldn't be read back, so nothing was written. The memory still works. |
 | `state-full` | The state would pass 48 MiB. |
 
 A saved state from another repository or baseline, or one that no longer passes the current checks, throws a `TypeError`.
@@ -60,4 +61,4 @@ A saved state from another repository or baseline, or one that no longer passes 
 node --test scripts/intelligence/memory-store.test.mjs scripts/intelligence/verified-memory.test.mjs
 ```
 
-To remove it, revert the commit. Nothing else imports the module.
+To remove it, revert the commit. Nothing else imports the module. Older code may refuse a file that newer code has written (`invalid-state`), so keep a copy from before the change.

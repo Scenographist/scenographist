@@ -38,6 +38,23 @@ The contract is `sceno.intelligence.local-runtime/v1`, provisional until #583. R
   - A plan for different hardware is refused, so results stay comparable.
   - `evidence` is `fixture` for the fixture model.
 
+## Loopback adapter
+
+`scripts/intelligence/loopback-runtime.mjs` gives `runPlan()` and `runBenchmark()` an adapter for a model server that is already running on this machine:
+
+```js
+loopbackAdapter({ endpoint: 'http://127.0.0.1:8080', name: 'llama.cpp', version: 'b1234' })
+```
+
+It uses the [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) wire format: `GET /health`, then one `POST /completion` per task with streaming and prompt caching off, temperature 0 and the plan's seed. The server's model alias must be the registry id.
+
+- The endpoint must be a loopback IP with a port, or a unix socket. Redirects are refused and proxy settings are not read.
+- An answer is refused if it is not 200 JSON, is over 1 MiB, names another model, or reports a truncated context.
+- Cancelling a run closes the connection. Whether the server then stops generating is up to the server.
+- It starts, installs and downloads nothing. It refuses every non-fixture model unless it is given the check of an approved [model admission](model-admission.md).
+- The operator states the name and version. The protocol does not prove them, and token counts are the server's own. An answer with text but no tokens, or with anything other than token IDs, is refused.
+- Retrieval and tool assistance are refused.
+
 ## Commands
 
 ```bash
@@ -62,13 +79,13 @@ Hand-computed values:
 
 ## Dependencies not yet bound
 
-- **SCENO-INT-24 (#604):** model admission and the approved generation. Until then, real models cannot run.
+- **SCENO-INT-24 (#604):** the approved generation. A real model can be measured under an approved [model admission](model-admission.md); these runs still refuse it.
 - **SCENO-INT-02 (#582):** the local agent identity in the authority matrix. `producedBy` is a plain identifier for now.
 - **#583:** shared schema names.
 
 ## Limitations
 
-- No real runtime adapter (for example a llama.cpp server on loopback) is included. One must implement `info`, `load`, `generate` and `unload`, and it can only run once admission exists.
+- The loopback adapter has only met a test server that answers in the documented shape. It has not met a real llama.cpp server, and it runs no real model until admission exists.
 - The memory estimate is first-order. It ignores activation memory, runtime-specific buffers and fragmentation. The overhead term must be measured per runtime before it is relied on.
 - An adapter's token counts are taken as reported. Only wall time is metered independently.
 - GPU memory is total capacity from the operator's listing, not live free memory.

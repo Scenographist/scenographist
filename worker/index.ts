@@ -4,6 +4,8 @@ import { createBreakdownRoutes } from "./routes/breakdown";
 import { schemaState } from "./services/schema-version";
 import type { BreakdownModel } from "./services/breakdown";
 import sceneRoutes from "./routes/scenes";
+import deletedRoutes from "./routes/deleted";
+import { sweepDeleted } from "./services/deletions";
 import { capabilityInventory, publicInventory } from "./services/capabilities";
 import dashboardRoutes from "./routes/dashboard";
 import { createJobRoutes, type JobServices } from "./routes/jobs";
@@ -14,6 +16,7 @@ import { secureHeaders } from "hono/secure-headers";
 import type { AppEnv } from "./env";
 import { onError } from "./lib/errors";
 import { requireAuth } from "./middleware/auth";
+import { requireShownAccount } from "./lib/shown-account";
 import { rateLimit, exemptFromDefaultLimit } from "./middleware/rateLimit";
 import reviewRoutes from "./routes/review";
 import exportRoutes from "./routes/exports";
@@ -99,6 +102,7 @@ export function createApp(
    * unless someone remembered to add a check, and nobody ever did.
    */
   app.use("/api/*", requireAuth);
+  app.use("/api/*", requireShownAccount);
 
   /**
    * Super admin gate (#126) for the whole /api/admin prefix, so an admin
@@ -143,6 +147,8 @@ export function createApp(
     return c.json(publicInventory(await capabilityInventory(c.env)));
   });
 
+  // First: it answers DELETE for projects and scenes, and hides what is deleted.
+  app.route("/", deletedRoutes);
   app.route("/", createBreakdownRoutes(breakdownModel));
   app.route("/", sceneRoutes);
   app.route("/", createPartRoutes());
@@ -211,6 +217,8 @@ export { WithdrawalLog } from "./durable/WithdrawalLog";
 export default {
   fetch: app.fetch,
   scheduled: (controller: ScheduledController, env: Env, ctx: ExecutionContext) => {
+    // Recently deleted: what is past its 30 days goes for good.
+    ctx.waitUntil(sweepDeleted(env,controller.scheduledTime).catch(()=>{console.warn("Final deletion sweep failed");}));
     ctx.waitUntil(pruneTelemetry(env,controller.scheduledTime).catch(()=>{console.warn("Telemetry retention failed");}));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
     ctx.waitUntil(recoverExports(env).catch(()=>{console.warn("Export recovery sweep failed");}));

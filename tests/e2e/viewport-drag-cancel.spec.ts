@@ -79,6 +79,33 @@ test('a completed gizmo drag commits one move, shown in the inspector and saved'
   await expect.poll(async () => Math.abs(Number(await page.getByLabel('position x', { exact: true }).inputValue()) - x)).toBeLessThan(0.005);
 });
 
+test('dragging the height handle keeps an object on the floor, taller and shorter', async ({ page, context }) => {
+  const scene = await create(context);
+  await open(page, scene);
+  await page.getByRole('button', { name: 'scale R', exact: true }).click();
+  const drag = async (by: number) => {
+    const { position } = target(await saved(context, scene)), before = await rev(context, scene);
+    // The handle sits half a gizmo above the centre; the gizmo keeps its size on screen.
+    const eye = new THREE.Vector3(BOUNDS.width, BOUNDS.height * 1.3, BOUNDS.depth);
+    const reach = eye.distanceTo(new THREE.Vector3(position.x, position.y, position.z)) * 1.9 * Math.tan(Math.PI / 8) / 4;
+    const c = await screenOf(page, { ...position, y: position.y + reach * 0.5 });
+    await page.mouse.move(c.x, c.y);
+    await page.mouse.down();
+    for (let i = 1; i <= 10; i++) await page.mouse.move(c.x, c.y - by * i);
+    await page.mouse.up();
+    await expect.poll(() => rev(context, scene)).toBe(before + 1);
+    return target(await saved(context, scene));
+  };
+  for (const by of [5, -4]) {
+    const old = target(await saved(context, scene)), next = await drag(by);
+    if (by > 0) expect(next.size.height).toBeGreaterThan(old.size.height + 0.2);
+    else expect(next.size.height).toBeLessThan(old.size.height - 0.2);
+    expect(next.position.y - next.size.height / 2).toBeCloseTo(0, 6);
+    expect([next.size.width, next.size.depth, next.position.x, next.position.z]).toEqual([1, 1, 0, 0].map((v) => expect.closeTo(v, 6)));
+    await expect(page.getByLabel('position y', { exact: true })).not.toHaveValue(String(old.position.y));
+  }
+});
+
 for (const type of ['pointercancel', 'lostpointercapture'] as const) {
   test(`a gizmo drag ended by ${type} puts the object back, commits nothing later and frees orbit`, async ({ page, context }) => {
     const scene = await create(context);

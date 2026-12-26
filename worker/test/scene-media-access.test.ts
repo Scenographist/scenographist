@@ -25,6 +25,8 @@ it.each([
   `users/owner/exports/project-1/cad/${sha}.glb`,
   `users/owner/publications/project-1/cad/${sha}.glb`,
   `users/owner/quarantine/project-1/cad/${sha}.glb`,
+  'users/owner/',
+  'users/owner//exports/pack.zip',
 ])('keeps %j private', key => {
   expect(isOwnerSceneMedia('owner', key)).toBe(false);
 });

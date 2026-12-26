@@ -10,7 +10,7 @@
       "pairingCode": "K7QM",
       "eligibility": { "firstTime": true, "screenerVersion": "S1" },
       "device": { "class": "desktop", "label": "D1" },
-      "sampleFixture": "empty-scene",
+      "sampleFixture": "harbour-light/1",
       "spend": { "checked": true, "unintendedCredits": 0 },
       "tasks": [
         { "id": "T1-first-scene", "status": "success", "help": "none", "startMs": 0, "endMs": 61000, "waitMs": 1500,

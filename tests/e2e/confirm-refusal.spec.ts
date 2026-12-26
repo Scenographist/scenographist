@@ -87,7 +87,7 @@ test('a confirm refused because the confirmed scene was deleted reads plainly an
   await draft.focus();
   await page.keyboard.press('Enter');
   const alert = page.getByRole('alert').filter({ hasText: 'already confirmed' });
-  await expect(alert).toHaveText('This breakdown was already confirmed and its scene has since been deleted. It is not rebuilt; start a new breakdown from the brief.');
+  await expect(alert).toHaveText('This breakdown was already confirmed. Its scene is in Recently deleted; restore it there.');
   await expect(alert).not.toContainText('409');
   await expect(alert).not.toContainText('correlationId');
   await expect(draft).toBeEnabled();
@@ -96,7 +96,7 @@ test('a confirm refused because the confirmed scene was deleted reads plainly an
   expect(page.url()).toContain('/dashboard'); // not sent to a Studio route
   // Nothing was rebuilt.
   expect(await (await context.request.get(`/api/projects/${project.id}/scenes`)).json()).toEqual(scenesBefore);
-  expect(await (await context.request.get(`/api/breakdowns/${breakdownId}`)).json()).toMatchObject({ status: 'confirmed', sceneId: null }); // cleared when its scene was deleted
+  expect(await (await context.request.get(`/api/breakdowns/${breakdownId}`)).json()).toMatchObject({ status: 'confirmed', sceneId }); // kept while its scene can be restored
 });
 
 test('a breakdown another session already confirmed opens its stored scene instead of building a second one', async ({ page, context }) => {

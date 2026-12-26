@@ -15,7 +15,7 @@ import { recomputeStage } from "../stage";
 import { exportScene } from "./options";
 import { discardObject, failUnconfirmedStorage } from "./cleanup";
 import { servingApiBuild } from "../../lib/release";
-import { saveLimitations } from "./limitations";
+import { discardLimitationsIfCancelled, saveLimitations } from "./limitations";
 
 export type ExportMessage =
   | { kind: "export"; packageId: string; fileId: string }
@@ -210,7 +210,7 @@ export async function settlePackage(env: Env, packageId: string): Promise<boolea
   const failed = results.filter((f) => f.status === "failed");
   // Before the package reads as finished, so a receipt asked for at once finds them.
   if (!failed.length) await saveLimitations(env, packageId);
-  await env.DB.prepare(
+  const settled = await env.DB.prepare(
     "UPDATE export_packages SET status = ?, error = ?, updated_at = ? WHERE id = ? AND status IN ('queued','running') AND cancelled_at IS NULL",
   )
     .bind(
@@ -222,6 +222,8 @@ export async function settlePackage(env: Env, packageId: string): Promise<boolea
       packageId,
     )
     .run();
+  // Cancelled in the moment between its last file and this update: the limitations just saved go again.
+  if (!failed.length && !settled.meta.changes) await discardLimitationsIfCancelled(env, packageId);
   if (!failed.length) await markHandedOff(env, packageId);
   return true;
 }
