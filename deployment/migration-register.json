@@ -46,7 +46,7 @@
     {
       "number": 59,
       "name": "0059_export_validations.sql",
-      "pr": 0,
+      "pr": 1488,
       "summary": "Adds export_validations, export_validation_requests and cached file digests on export_files.",
       "workerFirst": "Opening a package, its readiness and its receipts fail. Exporting still works.",
       "workerRollback": "Safe. The older Worker does not read the tables or columns."
@@ -54,7 +54,7 @@
     {
       "number": 60,
       "name": "0060_package_lifetime.sql",
-      "pr": 0,
+      "pr": 1488,
       "summary": "Adds expires_at, expired_at and cleared_at to export_packages.",
       "workerFirst": "The list of earlier packages and the recovery report fail, and the hourly expiry job does nothing. Exporting still works while no lifetime is set.",
       "workerRollback": "Safe. The older Worker lists an expired package as one whose files are missing."
@@ -62,7 +62,7 @@
     {
       "number": 61,
       "name": "0061_package_shares.sql",
-      "pr": 0,
+      "pr": 1488,
       "summary": "Adds package links, their downloads, an index of package receipts and claims, and archived estimates.",
       "workerFirst": "Issuing or revoking a receipt, recording a check, deleting a package, package links, the list of who received what, the estimate list and the hourly withdrawal sweep fail.",
       "workerRollback": "Safe for the schema. Package links stop opening, and archived estimates show again."
