@@ -1,6 +1,6 @@
 /**
  * What a connection may be allowed to do beyond reading and editing scenes
- * (#1287). Each is off unless the owner of the account allows it: on the
+ * (#1287, #1288). Each is off unless the owner of the account allows it: on the
  * consent page for a sign-in connection, or in Settings for a token.
  *
  * `scenes:read` and `scenes:write` stay the token's access level.
@@ -15,6 +15,16 @@ export const EXTRA_SCOPES = [
   {
     id: "export",
     label: "Make export packages and download them",
+    needsWrite: false,
+  },
+  {
+    id: "generate",
+    label: "Propose new models that cost credits. You approve each one.",
+    needsWrite: true,
+  },
+  {
+    id: "render",
+    label: "Propose still pictures that cost credits. Not available yet.",
     needsWrite: false,
   },
 ] as const;

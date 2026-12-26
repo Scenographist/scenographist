@@ -156,7 +156,7 @@ describe("discovery", () => {
       expect(await res.json()).toMatchObject({
         resource: RESOURCE,
         authorization_servers: [ORIGIN],
-        scopes_supported: ["scenes:read", "scenes:write", "projects:write", "export"],
+        scopes_supported: ["scenes:read", "scenes:write", "projects:write", "export", "generate", "render"],
         bearer_methods_supported: ["header"],
       });
     }

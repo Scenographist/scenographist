@@ -13,7 +13,9 @@ import type { Scene, SceneLog } from "../../../shared/scene";
 import {
   callTarget,
   findTool,
+  generateObjectTool,
   toolCallSchema,
+  type ConnectorCall,
   type ToolCall,
 } from "../../../shared/scene-tools";
 import { sceneRequest } from "../scene";
@@ -40,6 +42,7 @@ import {
   int,
   invalidInput,
   OAuthScopeRequired,
+  parseArgs,
   requireScope,
   service,
   str,
@@ -152,11 +155,11 @@ const rowView = (r: Omit<OperationRow, "op" | "kind">) => ({
  * "free". A batch with a paid call is planned and priced, stored as a
  * proposal and changes nothing; blocked rows return the validator's reason.
  */
-async function runCalls(caller: Caller, sceneId: string, calls: ToolCall[]) {
+async function runCalls(caller: Caller, sceneId: string, calls: ConnectorCall[]) {
   const scene = await readScene(caller, sceneId);
-  const paid = calls.some((c) => findTool(c.tool)!.spendsCredits);
+  const paid = calls.some((c) => (findTool(c.tool) ?? generateObjectTool).spendsCredits);
   if (paid) {
-    const context = await planContext(caller.env, caller.userId, scene, calls);
+    const context = await planContext(caller.env, caller.userId, scene, calls, "mcp");
     const { rows } = planCommands(scene, calls, null, context);
     const blocked = rows.filter((r): r is BlockedRow => r.kind === "blocked");
     if (blocked.length)
@@ -202,6 +205,18 @@ async function runCalls(caller: Caller, sceneId: string, calls: ToolCall[]) {
   );
   return commandResult(caller, sceneId, result);
 }
+
+/**
+ * Paid work the price table has no row for (#1288). It is refused, never
+ * guessed: no proposal, no job and no charge. When pricing.ts gains a row for
+ * one of these, turn it into a proposal here.
+ */
+const NOT_PRICED = {
+  generate_scene:
+    "Making a whole scene from a prompt has no price yet, so it cannot be proposed. Nothing was made or spent. Use create_scene, then add or generate_object.",
+  render_still: "Rendering a still has no price yet, so it cannot be proposed. Nothing was made or spent.",
+} as const;
+const notPriced = (name: keyof typeof NOT_PRICED) => new ToolError(NOT_PRICED[name], { status: 503, reason: "price_missing" });
 
 async function commandResult(caller: Caller, sceneId: string, result: Awaited<ReturnType<typeof applyCommand>>) {
   const after = await readScene(caller, sceneId);
@@ -337,9 +352,12 @@ async function callTool(
     const result = await service(() => applyProposal(caller.env, caller.userId, proposalId, rows as number[] | undefined));
     return { proposalId, ...(await commandResult(caller, proposal.sceneId, result)) };
   }
+  if (name === "generate_scene" || name === "render_still") throw notPriced(name);
   const { sceneId: rawSceneId, ...input } = args;
   const sceneId = str({ sceneId: rawSceneId }, "sceneId");
   await checkSceneScope(caller, sceneId);
+  if (name === generateObjectTool.name)
+    return runCalls(caller, sceneId, [{ tool: "generate_object", input: parseArgs(generateObjectTool.input, input) as Record<string, unknown> }]);
   return runCalls(caller, sceneId, parseCalls([{ tool: name, input }]));
 }
 
@@ -389,7 +407,7 @@ export async function handleRpc(
           capabilities: { tools: { listChanged: false } },
           serverInfo: SERVER_INFO,
           instructions:
-            "Scene tools for Scenographist, the same ones the in-app command rail uses. Lengths are metres, rotations degrees. Read a scene with get_scene; pass its revision as baseRevision to submit_ops for conflict detection. regenerate spends credits and is two-step: the first call returns the cost and changes nothing.",
+            "Scene tools for Scenographist, the same ones the in-app command rail uses. Lengths are metres, rotations degrees. Read a scene with get_scene; pass its revision as baseRevision to submit_ops for conflict detection. regenerate and generate_object spend credits and are two-step: the first call returns the cost and changes nothing.",
         };
         break;
       }

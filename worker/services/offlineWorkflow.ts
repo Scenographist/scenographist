@@ -10,7 +10,7 @@
 import { z } from "zod";
 import type { Env } from "../env";
 import type { Scene, SceneObject, SceneOp } from "../../shared/scene";
-import { callTarget, findTool, parseToolCall, sceneListing, type SceneToolName, type ToolCall } from "../../shared/scene-tools";
+import { callTarget, findTool, parseToolCall, sceneListing, type SceneToolName } from "../../shared/scene-tools";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { ApiError } from "../lib/errors";
 import { applyCommand, planCommands, type OperationRow, type PlanRow } from "./sceneCommands";
@@ -244,7 +244,7 @@ export async function commitWorkflow(env: Env, userId: string, run: WorkflowRun,
     throw new ApiError(409, "This proposal has no such change to apply");
   if (rows.some((row) => row.credits || !permitted(row.call, new Set([row.objectId]))))
     throw new ApiError(409, "This proposal includes a change that is not allowed here");
-  const calls: ToolCall[] = rows.map((row) => row.call);
+  const calls = rows.map((row) => row.call);
   const applied = await applyCommand(env, userId, inputs.sceneId, {
     instruction: commit.request, calls, guard: { operationId: commit.operationId, baseRevision: inputs.revision },
   });

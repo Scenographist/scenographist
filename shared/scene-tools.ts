@@ -20,7 +20,7 @@ import {
   type SceneOp,
 } from "./scene";
 import { primitiveDefaults, primitiveGroup } from "./blockout-geometry";
-import { qualitySchema } from "./dress";
+import { UNDRESSED_KINDS, qualitySchema } from "./dress";
 
 type JsonSchema = Record<string, unknown>;
 
@@ -232,18 +232,50 @@ export function findTool(name: string): SceneTool | undefined {
   return (sceneTools as readonly SceneTool[]).find((t) => t.name === currentName(name));
 }
 
+const generatedKinds = blockoutKinds.filter((kind) => !UNDRESSED_KINDS.has(kind));
+/**
+ * Scene tools only a connector may call (#1288). They are kept out of
+ * `sceneTools`, so the command rail and its model are never offered them.
+ */
+export const generateObjectTool = tool({
+  name: "generate_object",
+  title: "Propose a new object",
+  description:
+    "Propose a new object: a grey shape of the given kind, box centre and size in metres, and a generated model for it from the prompt. Spends credits, so it only makes a proposal.",
+  input: addInput
+    .extend({ prompt: z.string().min(1).max(2000), quality: qualitySchema.default("draft") })
+    .refine((i) => !UNDRESSED_KINDS.has(i.kind), { path: ["kind"], message: "This kind has no generated model" }),
+  jsonSchema: object(
+    {
+      kind: { type: "string", enum: generatedKinds },
+      name: { type: "string", minLength: 1, maxLength: 200 },
+      position: vectorJson("Box centre in metres"),
+      size: sizeJson,
+      prompt: { type: "string", minLength: 1, maxLength: 2000 },
+      quality: { type: "string", enum: ["draft", "final"] },
+    },
+    ["kind", "name", "position", "size", "prompt"],
+  ),
+  spendsCredits: true,
+  operation: "add",
+  toOp: ({ prompt: _prompt, quality: _quality, ...shape }, newId) => sceneTools.find((t) => t.name === "add")!.toOp!(shape, newId),
+});
+
 /** A tool call as the model, the rail and the MCP server send it. */
 export const toolCallSchema = z
   .object({ tool: z.preprocess(currentName, z.enum(sceneToolNames)), input: z.record(z.string(), z.unknown()) })
   .strict();
 export type ToolCall = z.infer<typeof toolCallSchema>;
+/** A stored connector proposal also holds the connector's own tools. */
+export type ConnectorCall = ToolCall | { tool: "generate_object"; input: Record<string, unknown> };
 
-/** Parse a call against its tool's schema; null when it fails. */
-export function parseToolCall(raw: unknown): { tool: SceneTool; input: Record<string, unknown> } | null {
-  const call = toolCallSchema.safeParse(raw);
-  if (!call.success) return null;
-  const tool = findTool(call.data.tool)!;
-  const input = tool.input.safeParse(call.data.input);
+/** Parse a call against its tool's schema; null when it fails. `connector` also accepts the connector's own tools. */
+export function parseToolCall(raw: unknown, connector = false): { tool: SceneTool; input: Record<string, unknown> } | null {
+  const own = connector && (raw as ConnectorCall | null)?.tool === generateObjectTool.name;
+  const call = own ? null : toolCallSchema.safeParse(raw);
+  if (call && !call.success) return null;
+  const tool: SceneTool = call ? findTool(call.data.tool)! : generateObjectTool;
+  const input = tool.input.safeParse(call ? call.data.input : (raw as ConnectorCall).input);
   if (!input.success) return null;
   const record = z.record(z.string(), z.unknown()).safeParse(input.data);
   return record.success ? { tool, input: record.data } : null;

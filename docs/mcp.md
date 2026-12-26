@@ -138,7 +138,7 @@ the official client library checks results that have `isError` set too. A
 missing or wrong value in a call is a tool error with `status: 400`, so the
 assistant can read it and correct itself.
 
-### Paid calls (regenerate) and who confirms them
+### Paid calls (regenerate, generate_object) and who confirms them
 
 A call list containing `regenerate` is two-step. The first call plans and
 prices it with the #9 price table (`candidateCredits` in `pricing.ts`), stores
@@ -155,9 +155,33 @@ Who may make the second step (decided here):
   optional `{ rows }`) or rejects it. Afterwards `apply_proposal` reports
   `status: "applied"` or a 409 for a rejected proposal.
 
+A sign-in connection can never make the second step (#1288): `tokenMaySpend`
+refuses it even if its row says it may spend.
+
+`generate_object` (#1288, permission `generate`) proposes a grey shape and one
+generated model for it. It is one call, not part of `submit_ops`, and the
+command rail is never offered it. Approving it writes one `add` through the
+revision guard and starts one job through `newCandidate`. If that job cannot
+start, the shape is taken out again and the proposal waits.
+
+`generate_scene` (`generate`) and `render_still` (`render`) are listed but
+always refuse with `status: 503, reason: "price_missing"`: `pricing.ts` has no
+row for either. A test fails when a row is added, so the tool is wired then.
+
+Not in place on this branch, and needed before paid tools are offered widely:
+
+- Jobs record their cost but do not reserve or settle credits when they are
+  created, in the app or here. A connector uses the same path (`insertJob`), so
+  it gains that when the app does (#1079, PR #1061).
+- For the same reason an account without credits is not refused, and there is
+  no upgrade payload.
+- No moderation runs on the prompt (#1256).
+
 Either way the apply goes through `applyCommand` with source `mcp`, so the job
 starts through the #9 jobs service (`newCandidate`) and the credits charged
-are the server's price at apply time. A proposal applies once (409 after).
+are the server's price at apply time. If that is more than the proposal
+shows, nothing is applied (409): the proposal takes the new price and waits for
+approval again. A proposal applies once (409 after).
 
 When `since` is older than the capped log (100 entries / 1 MB), `changes_since`
 returns `{ resync: true }`: re-read the scene with `get_scene`.
@@ -175,9 +199,10 @@ Session-cookie routes only (a bearer token cannot mint another token):
   - `access: "write"` is the default, so tokens created before the migration
     keep exactly what they had.
     - `scopes` (#1287, migration `0062_connector_scopes.sql`) adds
-    `projects:write` and `export`, listed in `shared/connector-scopes.ts`.
+    `projects:write` and `export`, and (#1288) `generate` and `render`, listed
+    in `shared/connector-scopes.ts`.
     None is given unless asked for, and tokens made before have none.
-    `projects:write` needs `access: "write"`. A tool called without its
+    `projects:write` and `generate` need `access: "write"`. A tool called without its
     permission is a 403 tool error whose `details.permission` names it.
   - `projectId` limits the token to that project's scenes (404 elsewhere,
     like another user's scene); `sceneId` still limits it to one scene, and
@@ -229,8 +254,8 @@ The supported flow is the minimum the profile requires:
   gets HTTP 403 with `error="insufficient_scope", scope="scenes:read scenes:write"`.
   Unknown tool names and malformed RPC calls receive protocol errors without a
   scope challenge. Authenticated notifications have no response body or scope challenge.
-  `offline_access` is ignored. `projects:write` and `export` (#1287) are the
-  only others; the consent page shows a box for each one asked for, and the
+  `offline_access` is ignored. `projects:write`, `export`, `generate` and `render`
+  (#1287, #1288) are the only others; the consent page shows a box for each one asked for, and the
   grant holds those left ticked. A refresh can drop a permission, never add
   one. Nothing maps to admin or account routes.
 - **Tokens.** `POST /api/oauth/token` (`authorization_code`, `refresh_token`).

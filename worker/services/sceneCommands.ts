@@ -15,8 +15,9 @@ import { gatewayOptions } from "./generation";
 import { readScene, createTake } from "./takes";
 import { carryMounted } from "../../shared/lens/stage/mounting";
 import { writeScene, sceneRequest } from "./scene";
-import { candidateCredits, candidateProvider, dressableObject, newCandidate } from "./dress";
+import { candidateCredits, candidateProvider, dressableObject, newCandidate, providerFor } from "./dress";
 import { quoteJob } from "./jobs";
+import { priceFor } from "./pricing";
 import {
   applyOps,
   blockoutSettings,
@@ -34,7 +35,7 @@ import {
   parseToolCall,
   sceneListing,
   sceneTools,
-  type ToolCall,
+  type ConnectorCall,
 } from "../../shared/scene-tools";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { UNDRESSED_KINDS, type Quality } from "../../shared/dress";
@@ -50,7 +51,7 @@ export interface Change {
 interface RowBase {
   /** Index of the call in the request; the client sends selected calls back. */
   index: number;
-  call: ToolCall;
+  call: ConnectorCall;
   tool: string;
   objectId: string;
   objectName: string;
@@ -81,6 +82,8 @@ export interface Ambiguity {
 export interface PlanContext {
   /** Credits for a regenerate call on an object at a quality. */
   regenerateCredits: (objectId: string, quality: Quality) => number;
+  /** Credits for the model of an object that is added in the same call (#1288). Set for connector calls only. */
+  generateCredits?: (quality: Quality) => number;
   newId?: () => string;
 }
 
@@ -168,13 +171,13 @@ export function planCommands(
   const newId = context.newId ?? newObjectId;
 
   rawCalls.forEach((raw, index) => {
-    const parsed = parseToolCall(raw);
+    const parsed = parseToolCall(raw, !!context.generateCredits);
     if (!parsed) {
       discarded++;
       return;
     }
     const { tool, input } = parsed;
-    const call: ToolCall = { tool: tool.name as ToolCall["tool"], input };
+    const call = { tool: tool.name, input } as ConnectorCall;
     const target = callTarget(input);
     if (target && ambiguous.has(target)) {
       discarded++;
@@ -260,6 +263,17 @@ export function planCommands(
     }
     const after = next.objects.find((o) => o.id === opId);
     const changes = changesOf(op, object, after);
+    // generate_object: the grey shape, then one job for its model.
+    let credits = 0;
+    if (tool.spendsCredits) {
+      const quality = input.quality as Quality;
+      try {
+        credits = context.generateCredits!(quality);
+      } catch (e) {
+        return blocked(opId, after!.name, null, e instanceof Error ? e.message : "No price");
+      }
+      changes.push({ field: "model", before: "blockout", after: `new ${quality} candidate`, unit: null });
+    }
     const objectName = object?.name ?? after!.name;
     rows.push({
       kind: "operation",
@@ -270,9 +284,9 @@ export function planCommands(
       objectName,
       op,
       changes,
-      credits: 0,
-      free: true,
-      summary: rowSummary({ tool: tool.name, objectName: along ? `${objectName} with ${along} fixture${along === 1 ? "" : "s"}` : objectName, changes, credits: 0 }),
+      credits,
+      free: !tool.spendsCredits,
+      summary: rowSummary({ tool: tool.name, objectName: along ? `${objectName} with ${along} fixture${along === 1 ? "" : "s"}` : objectName, changes, credits }),
     });
   });
   return { rows, discarded };
@@ -365,7 +379,13 @@ export const defaultCommandModel: CommandModel = async (env, request) => {
 /* -------------------------------------------------------------- services */
 
 /** Prices for every regenerate call, looked up before the pure planner runs. */
-export async function planContext(env: Env, userId: string, scene: Scene, calls: unknown[]): Promise<PlanContext> {
+export async function planContext(
+  env: Env,
+  userId: string,
+  scene: Scene,
+  calls: unknown[],
+  source: CommandSource = "rail",
+): Promise<PlanContext> {
   const prices = new Map<string, number>();
   for (const raw of calls) {
     const parsed = parseToolCall(raw);
@@ -385,6 +405,9 @@ export async function planContext(env: Env, userId: string, scene: Scene, calls:
       if (credits === undefined) throw new Error("No price for this generation");
       return credits;
     },
+    ...(source === "mcp"
+      ? { generateCredits: (quality: Quality) => priceFor("object", providerFor(quality), quality).credits }
+      : {}),
   };
 }
 
@@ -474,7 +497,7 @@ export interface CommandGuard {
 }
 export interface CommandInput {
   instruction: string;
-  calls: ToolCall[];
+  calls: ConnectorCall[];
   guard?: CommandGuard;
 }
 
@@ -545,7 +568,7 @@ export async function applyCommand(
     batchRevision = next.revision;
   }
   const resumed = batchRevision !== null;
-  const context = await planContext(env, userId, scene, input.calls);
+  const context = await planContext(env, userId, scene, input.calls, source);
   const { rows, discarded } = planCommands(scene, input.calls, null, context);
   if (discarded) throw badRequest("A selected call does not match its tool");
   const blocked = rows.filter((r): r is BlockedRow => r.kind === "blocked");
@@ -558,14 +581,14 @@ export async function applyCommand(
     );
   const operations = rows.filter((r): r is OperationRow => r.kind === "operation");
   const ops = carryMounted(scene, operations.flatMap((r) => (r.op ? [r.op] : [])));
-  const regenerate = operations.filter((r) => !r.op);
+  const paid = operations.filter((r) => !r.free);
   // Refuse before any write when a provider is not configured.
-  for (const r of regenerate) {
-    const object = dressableObject(scene, r.objectId);
+  for (const r of paid) {
+    if (!r.op) dressableObject(scene, r.objectId);
     const quality = (r.call.input.quality as Quality) ?? "draft";
     quoteJob(env, {
       kind: "object",
-      provider: await candidateProvider(env, userId, scene.id, object.id, quality),
+      provider: await candidateProvider(env, userId, scene.id, r.objectId, quality),
       quality,
     } as never);
   }
@@ -594,18 +617,25 @@ export async function applyCommand(
   if (!recorded.meta.changes) return (await appliedCommand(env, userId, commandId))!;
 
   const jobs = [];
-  for (const r of regenerate) {
-    const object = scene.objects.find((o) => o.id === r.objectId);
-    if (!object) continue;
-    jobs.push(
-      await newCandidate(env, userId, scene, object, {
-        quality: (r.call.input.quality as Quality) ?? "draft",
-        ...(typeof r.call.input.prompt === "string" ? { prompt: r.call.input.prompt } : {}),
-      }),
-    );
-    await env.DB.prepare("UPDATE scene_commands SET credits_charged = credits_charged + ? WHERE id = ?")
-      .bind(jobs[jobs.length - 1].costCredits ?? 0, commandId)
-      .run();
+  try {
+    for (const r of paid) {
+      const object = scene.objects.find((o) => o.id === r.objectId);
+      if (!object) continue;
+      jobs.push(
+        await newCandidate(env, userId, scene, object, {
+          quality: (r.call.input.quality as Quality) ?? "draft",
+          ...(typeof r.call.input.prompt === "string" ? { prompt: r.call.input.prompt } : {}),
+        }),
+      );
+      await env.DB.prepare("UPDATE scene_commands SET credits_charged = credits_charged + ? WHERE id = ?")
+        .bind(jobs[jobs.length - 1].costCredits ?? 0, commandId)
+        .run();
+    }
+  } catch (error) {
+    // A generated object whose job never started would leave a grey shape
+    // nobody asked for, and a second one when the proposal is tried again.
+    if (!jobs.length && paid.some((r) => r.op)) await undoCommand(env, userId, commandId);
+    throw error;
   }
   const summary = operations.map((r) => r.summary).join("; ");
   const take = await createTake(env, userId, sceneId, {

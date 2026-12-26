@@ -1,5 +1,8 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { priceTable } from "../services/pricing";
+import { modelTools } from "../services/sceneCommands";
+import { tokenMaySpend } from "../services/mcp/proposals";
 import app from "../index";
 import {
   registerUser,
@@ -12,7 +15,7 @@ import {
 } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 import { z } from "zod";
-import { findTool, sceneTools } from "../../shared/scene-tools";
+import { findTool, parseToolCall, sceneTools } from "../../shared/scene-tools";
 import { toolList } from "../services/mcp/tools";
 import type { SceneLog } from "../../shared/scene";
 
@@ -689,5 +692,129 @@ describe("MCP rate limit", () => {
     expect(res.status).toBe(200);
     const noDefault = { ...env, RL_DEFAULT: refused };
     expect((await rpc(token, "ping", undefined, noDefault)).status).toBe(200);
+  });
+});
+
+describe("paid tools a connector can propose (#1288)", () => {
+  const chair = { kind: "volume", name: "Throne", position: { x: -8, y: 1, z: 6 }, size: { width: 1, depth: 1, height: 2 }, prompt: "A carved oak throne" };
+  const revision = async () => (await sceneJson(user)).revision;
+  let maker: string;
+  beforeEach(async () => {
+    (env as { MESHY_API_KEY?: string }).MESHY_API_KEY = "fake";
+    vi.spyOn(env.GENERATION_QUEUE, "send").mockResolvedValue(undefined as never);
+    maker = (await makeToken(user, "other", { scopes: ["generate", "render"] })).token;
+  });
+  const propose = async (tok = maker) => (await call(tok, "generate_object", { sceneId, ...chair })).result!.structuredContent;
+  const approve = (id: string) => requestAs(user, `/api/live-links/proposals/${id}/approve`, json("POST", {}));
+
+  it("generate_object makes a priced proposal: no job, no object, no charge", async () => {
+    const before = await sceneJson(user);
+    const quote = await propose();
+    expect(quote).toMatchObject({ applied: false, cost: { credits: 20 }, rows: [{ tool: "generate_object", objectName: "Throne", cost: { credits: 20 } }] });
+    expect(quote.confirm).toMatch(/may not spend/);
+    expect(await sceneJson(user)).toEqual(before);
+    expect(await count("generation_jobs")).toBe(0);
+    expect(await count("scene_commands")).toBe(0);
+    const tried = await call(maker, "apply_proposal", { proposalId: quote.proposalId });
+    expect(tried.result!.structuredContent.details).toMatchObject({ status: 403, approval: "pending" });
+    expect(await count("generation_jobs")).toBe(0);
+  });
+
+  it("the owner's approval adds the shape as one scene edit and starts one job, as the app does", async () => {
+    const at = await revision();
+    const quote = await propose();
+    const approved = await approve(quote.proposalId);
+    expect(approved.status).toBe(201);
+    expect((await approved.json()) as any).toMatchObject({ command: { creditsCharged: 20 }, jobs: [expect.any(String)] });
+    const scene = await sceneJson(user);
+    // One edit from the connector; saving its take is the second, as in the app.
+    const log = (await (await requestAs(user, `/api/scenes/${sceneId}/ops?since=${at}`)).json()) as SceneLog[];
+    expect(log.map((e) => [e.source, e.ops.map((o) => o.type)])).toEqual([["mcp", ["add"]], ["takes", ["set scene setting"]]]);
+    const throne = scene.objects.find((o) => o.name === "Throne")!;
+    const job = await env.DB.prepare("SELECT * FROM generation_jobs").first<any>();
+    expect(job).toMatchObject({ kind: "object", object_id: throne.id, cost_credits: 20, status: "queued" });
+    expect(job.prompt).toContain("A carved oak throne");
+    expect((await approve(quote.proposalId)).status).toBe(409);
+    expect(await count("generation_jobs")).toBe(1);
+  });
+
+  it("is refused by the same scene rules as an edit, and in submit_ops", async () => {
+    const outside = await call(maker, "generate_object", { sceneId, ...chair, position: { x: 500, y: 1, z: 0 } });
+    expect(outside.result!.structuredContent.details.status).toBe(422);
+    const figure = await call(maker, "generate_object", { sceneId, ...chair, kind: "figure" });
+    expect(figure.result!.structuredContent.details.status).toBe(400);
+    const batch = await call(maker, "submit_ops", { sceneId, baseRevision: await revision(), calls: [{ tool: "generate_object", input: chair }] });
+    expect(batch.result!.structuredContent.details.status).toBe(400);
+    expect(await count("mcp_proposals")).toBe(0);
+  });
+
+  it("a proposal that no longer fits when approved changes nothing", async () => {
+    const quote = await propose();
+    await env.DB.prepare("UPDATE mcp_proposals SET calls = replace(calls, '\"x\":-8', '\"x\":800') WHERE id = ?").bind(quote.proposalId).run();
+    const at = await revision();
+    expect((await approve(quote.proposalId)).status).toBe(422);
+    expect(await revision()).toBe(at);
+    expect(await count("generation_jobs")).toBe(0);
+  });
+
+  it("when the job cannot start, the shape is taken out again and the proposal can be tried again", async () => {
+    const quote = await propose();
+    const prepare = env.DB.prepare.bind(env.DB);
+    const broken = vi.spyOn(env.DB, "prepare").mockImplementation((sql: string) => {
+      if (sql.startsWith("INSERT INTO generation_jobs")) throw new Error("synthetic failure");
+      return prepare(sql);
+    });
+    expect((await approve(quote.proposalId)).status).toBe(500);
+    broken.mockRestore();
+    expect((await sceneJson(user)).objects.some((o) => o.name === "Throne")).toBe(false);
+    expect((await approve(quote.proposalId)).status).toBe(201);
+    expect((await sceneJson(user)).objects.filter((o) => o.name === "Throne")).toHaveLength(1);
+    expect(await count("generation_jobs")).toBe(1);
+  });
+
+  it("a price that rose since the proposal is shown and approved again, never charged unseen", async () => {
+    const quote = await propose();
+    await env.DB.prepare("UPDATE mcp_proposals SET credits = 5, rows = json_set(rows, '$[0].credits', 5) WHERE id = ?").bind(quote.proposalId).run();
+    const first = await approve(quote.proposalId);
+    expect(first.status).toBe(409);
+    expect(((await first.json()) as any).error).toMatch(/price is now 20 credits/);
+    expect(await count("generation_jobs")).toBe(0);
+    const { proposals } = (await (await requestAs(user, "/api/live-links/proposals")).json()) as any;
+    expect(proposals).toMatchObject([{ id: quote.proposalId, credits: 20 }]);
+    expect((await approve(quote.proposalId)).status).toBe(201);
+  });
+
+  it("a sign-in connection can never spend, even if its row says it may", async () => {
+    const { id, token: spender } = await makeToken(user, "other", { allowSpending: true, scopes: ["generate"] });
+    await env.DB.prepare("UPDATE api_tokens SET oauth_client_id = 'https://client.example.test/c.json' WHERE id = ?").bind(id).run();
+    expect(await tokenMaySpend(env, id)).toBe(false);
+    await env.DB.prepare("UPDATE api_tokens SET oauth_client_id = NULL WHERE id = ?").bind(id).run();
+    expect(await tokenMaySpend(env, id)).toBe(true);
+    expect((await propose(spender)).confirm).toMatch(/Call apply_proposal/);
+  });
+
+  it("without a price a tool refuses with the reason; adding a price means wiring the tool", async () => {
+    expect(priceTable.filter((r) => ["scene", "render", "still"].includes(r.kind))).toEqual([]);
+    for (const [name, args] of [["generate_scene", { projectId: "p", prompt: "A harbour at night" }], ["render_still", { sceneId }]] as const) {
+      const { result } = await call(maker, name, args);
+      expect(result!.isError, name).toBe(true);
+      expect(result!.structuredContent.details).toEqual({ status: 503, reason: "price_missing" });
+      expect(result!.structuredContent.error).toMatch(/no price yet/);
+    }
+    expect(await count("mcp_proposals")).toBe(0);
+    expect(await count("generation_jobs")).toBe(0);
+  });
+
+  it("each needs its own permission", async () => {
+    for (const [name, permission] of [["generate_object", "generate"], ["generate_scene", "generate"], ["render_still", "render"]]) {
+      const { result } = await call(token, name, {});
+      expect(result!.structuredContent.details, name).toMatchObject({ status: 403, permission });
+    }
+  });
+
+  it("the command rail is not offered generate_object and discards it", () => {
+    expect(modelTools().map((t) => t.name)).not.toContain("generate_object");
+    expect(parseToolCall({ tool: "generate_object", input: chair })).toBeNull();
+    expect(parseToolCall({ tool: "generate_object", input: chair }, true)).not.toBeNull();
   });
 });

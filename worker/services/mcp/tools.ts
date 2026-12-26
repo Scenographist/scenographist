@@ -4,7 +4,7 @@
  * described a second time. server.ts runs the calls.
  */
 import { z } from "zod";
-import { findTool, sceneTools, type SceneTool } from "../../../shared/scene-tools";
+import { findTool, generateObjectTool, sceneTools, type SceneTool } from "../../../shared/scene-tools";
 import type { Needs } from "./access";
 import { workspaceInputs, type WorkspaceTool } from "./workspaceTools";
 
@@ -126,6 +126,16 @@ export function sceneToolSchema(tool: SceneTool) {
 /** Adding only adds; proposing changes nothing yet; a second remove finds nothing. */
 const sceneToolHints = (tool: SceneTool) =>
   tool.spendsCredits || tool.operation === "add" ? ADDS : tool.operation === "remove" ? ONCE : REPLACES;
+
+const registryTool = (t: SceneTool, needs: Needs): McpTool => ({
+  name: t.name,
+  needs,
+  title: t.title,
+  description: `${t.description} ${t.spendsCredits ? "Two-step: the first call returns the cost in credits and changes nothing." : "Free."}`,
+  inputSchema: sceneToolSchema(t),
+  outputSchema: t.spendsCredits ? result(PROPOSED) : result(APPLIED),
+  annotations: sceneToolHints(t),
+});
 
 /** The listed schema is the one the call is checked against. */
 const inputOf = (name: WorkspaceTool): JsonSchema => {
@@ -379,6 +389,30 @@ export const mcpTools: readonly McpTool[] = [
     outputSchema: result(APPLIED, APPLIED_BEFORE),
     annotations: ONCE,
   },
+  registryTool(generateObjectTool, "generate"),
+  {
+    name: "generate_scene",
+    needs: "generate",
+    title: "Propose a new scene",
+    description: "Not available yet: making a whole scene from a prompt has no price. Always refused, and nothing is spent.",
+    inputSchema: {
+      type: "object",
+      properties: { projectId: text, prompt: { type: "string", minLength: 1, maxLength: 2000 } },
+      required: ["projectId", "prompt"],
+      additionalProperties: false,
+    },
+    outputSchema: result(PROPOSED),
+    annotations: ADDS,
+  },
+  {
+    name: "render_still",
+    needs: "render",
+    title: "Propose a still",
+    description: "Not available yet: rendering a still has no price. Always refused, and nothing is spent.",
+    inputSchema: { type: "object", properties: { sceneId: text }, required: ["sceneId"], additionalProperties: false },
+    outputSchema: result(PROPOSED),
+    annotations: ADDS,
+  },
   ...workspaceTools,
 ];
 export const MCP_TOOL_NAMES = mcpTools.map((t) => t.name);
@@ -393,14 +427,6 @@ export function toolNamed(name: string): McpTool | undefined {
 export function toolList(): McpTool[] {
   return [
     ...mcpTools,
-    ...(sceneTools as readonly SceneTool[]).map((t) => ({
-      name: t.name,
-      needs: "write" as const,
-      title: t.title,
-      description: `${t.description} ${t.spendsCredits ? "Two-step: the first call returns the cost in credits and changes nothing." : "Free."}`,
-      inputSchema: sceneToolSchema(t),
-      outputSchema: t.spendsCredits ? result(PROPOSED) : result(APPLIED),
-      annotations: sceneToolHints(t),
-    })),
+    ...(sceneTools as readonly SceneTool[]).map((t) => registryTool(t, "write")),
   ];
 }
