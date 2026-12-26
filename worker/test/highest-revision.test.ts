@@ -2,6 +2,8 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, expect, it } from "vitest";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 import { registerUser, requestAs, resetDatabase } from "./helpers";
+import { DELETED_DAYS } from "../../shared/schema";
+import { sweepDeleted } from "../services/deletions";
 
 // #548: the highest revision a scene has used survives a D1 restore and deletion.
 let user: Awaited<ReturnType<typeof registerUser>>, id: string, start: number, boxes: number;
@@ -21,6 +23,11 @@ const highest = () => inside(({ sql }) =>
 const add = (name: string) => edit(user, id, [{ type: "add",
   object: primitive("box", name, { position: { x: boxes++ * 3 - 6, y: 1, z: 0 } }) }]);
 const stored = async () => (await getScene(user, id)).revision;
+/** Recently deleted (#353) keeps a deleted scene whole for its period; this is the deletion for good that follows. */
+const deleteForGood = async () => {
+  expect((await requestAs(user, `/api/scenes/${id}`, { method: "DELETE" })).status).toBe(204);
+  expect(await sweepDeleted(env, Date.now() + (DELETED_DAYS + 1) * 86_400_000)).toEqual({ deleted: 1, failed: 0 });
+};
 
 it("follows every edit", async () => {
   expect(await highest()).toBe(start);
@@ -64,7 +71,7 @@ it("outlives the scene, and nothing else does", async () => {
   await add("a");
   await add("b");
   expect(await inside((s) => [...s.kv.list()].length)).toBeGreaterThan(0);
-  expect((await requestAs(user, `/api/scenes/${id}`, { method: "DELETE" })).status).toBe(204);
+  await deleteForGood();
   expect(await highest()).toBe(start + 2);
   expect(await inside((s) => [...s.kv.list()])).toEqual([]);
   expect(await inside((s) => s.getAlarm())).toBeNull();
@@ -73,6 +80,16 @@ it("outlives the scene, and nothing else does", async () => {
 it("is taken from the scene when one last edited before this release is deleted", async () => {
   await add("a");
   await inside(({ sql }) => { sql.exec("DROP TABLE issued_revision"); });
-  await requestAs(user, `/api/scenes/${id}`, { method: "DELETE" });
+  await deleteForGood();
   expect(await highest()).toBe(start + 1);
+});
+
+it("stays, with everything else, while the scene is in Recently deleted, and goes on from there when it is restored", async () => {
+  await add("a");
+  expect((await requestAs(user, `/api/scenes/${id}`, { method: "DELETE" })).status).toBe(204);
+  expect(await highest()).toBe(start + 1);
+  expect(await inside((s) => [...s.kv.list()].length)).toBeGreaterThan(0);
+  expect((await requestAs(user, `/api/deleted/scenes/${id}/restore`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status).toBe(204);
+  expect((await add("b")).status).toBe(200);
+  expect([await highest(), await stored()]).toEqual([start + 2, start + 2]);
 });

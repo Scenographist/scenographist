@@ -63,6 +63,27 @@ describe("dashboard routes", () => {
     expect((await summary(a.user))[0].stage).toBe("blockout");
     expect((await summary(b.user)).map((s) => s.id)).toEqual([b.scene.id]);
   });
+  it("gives the newest scene its objects' plan outlines, and no other scene", async () => {
+    const a = await sceneFor("dash-plan@example.test", "stage", { width: 12, depth: 8, height: 6 });
+    expect((await summary(a.user))[0].plan).toEqual([]);
+    expect((await ops(a.user, a.scene, [
+      { type: "add", object: input("small", { size: { width: 1, depth: 1, height: 1 }, position: { x: -3, y: 0.5, z: 2 } }) },
+      { type: "add", object: input("turned", { size: { width: 4, depth: 2, height: 1 }, position: { x: 1, y: 0.5, z: 0 }, rotation: { x: 0, y: 90, z: 0 } }) },
+      { type: "add", object: input("hidden", { visible: false, position: { x: -5, y: 0.5, z: -3 } }) },
+    ])).status).toBe(200);
+    const [row] = await summary(a.user);
+    expect(row.objectCount).toBe(3);
+    expect(row.plan).toHaveLength(2);
+    const span = (points: [number, number][], axis: 0 | 1) => { const v = points.map((p) => p[axis]); return [Math.min(...v), Math.max(...v)]; };
+    // Largest first; a quarter turn swaps its width and depth.
+    expect([span(row.plan![0], 0), span(row.plan![0], 1)]).toEqual([[0, 2], [-2, 2]]);
+    expect([span(row.plan![1], 0), span(row.plan![1], 1)]).toEqual([[-3.5, -2.5], [1.5, 2.5]]);
+    const second = await requestAs(a.user, `/api/projects/${a.scene.projectId}/scenes`, json("POST", { title: "Newer" }));
+    expect(second.status).toBe(201);
+    const rows = await summary(a.user);
+    expect(rows.filter((r) => r.plan)).toHaveLength(1);
+    expect(rows[0].plan).toBeDefined();
+  });
   it("no route lets a client set the stage", async () => {
     const a = await sceneFor("dash-c@example.test", "stage");
     const put = await requestAs(a.user, `/api/scenes/${a.scene.id}`, json("PUT", { baseRevision: a.scene.revision, objects: [], stage: "lit" }));

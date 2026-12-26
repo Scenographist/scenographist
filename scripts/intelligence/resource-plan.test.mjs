@@ -352,6 +352,17 @@ test('the cases the issue names are present with their findings', () => {
   assert.deepEqual(expect('A-19'), ['schema-violation']);
 });
 
+test('deploying a Worker, its crons or the kill switch always needs a step to approve', () => {
+  const check = (ops) => codes(checkPlan(applyOps(plan, ops), contextFor({})));
+  assert.deepEqual(check([{ op: 'remove', path: '/approvals/steps/[first-deploy]' }]), ['approval-step-missing']);
+  const all = ['worker-dlq-metrics', 'worker', 'crons', 'kill-switch'];
+  const part = (value) => [{ op: 'replace', path: '/approvals/steps/[first-deploy]/resources', value }];
+  for (const left of all) assert.deepEqual(check(part(all.filter((id) => id !== left))), ['approval-step-missing'], left);
+  const second = { ...plan.approvals.steps.find((step) => step.id === 'first-deploy'), id: 'second-deploy', resources: all.slice(2) };
+  assert.deepEqual(check([...part(all.slice(0, 2)), { op: 'add', path: '/approvals/steps/-', value: second }]), [], 'two steps may share the work');
+  assert.deepEqual(check([{ op: 'replace', path: '/killSwitch/disables', value: plan.killSwitch.disables.filter((id) => id !== 'local-install') }]), ['kill-switch-incomplete']);
+});
+
 test('checkPlan never throws on malformed input and reports it', () => {
   for (const bad of [null, 1, 'x', [], {}, { secrets: 'x', queues: [null], crons: [1], budget: [], killSwitch: 'x', approvals: { steps: [null] } }]) {
     const result = checkPlan(bad, { production, matrix, exists });

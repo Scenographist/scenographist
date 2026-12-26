@@ -1,8 +1,11 @@
 import { API_BUILD_HEADER } from "../shared/release";
 import "../shared/registrations";
 import { createBreakdownRoutes } from "./routes/breakdown";
+import { schemaState } from "./services/schema-version";
 import type { BreakdownModel } from "./services/breakdown";
 import sceneRoutes from "./routes/scenes";
+import deletedRoutes from "./routes/deleted";
+import { sweepDeleted } from "./services/deletions";
 import { capabilityInventory, publicInventory } from "./services/capabilities";
 import dashboardRoutes from "./routes/dashboard";
 import { createJobRoutes, type JobServices } from "./routes/jobs";
@@ -11,8 +14,9 @@ import { priceFor } from "./services/pricing";
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import type { AppEnv } from "./env";
-import { onError } from "./lib/errors";
+import { onError, unauthorized } from "./lib/errors";
 import { requireAuth } from "./middleware/auth";
+import { requireShownAccount } from "./lib/shown-account";
 import { rateLimit, exemptFromDefaultLimit } from "./middleware/rateLimit";
 import reviewRoutes from "./routes/review";
 import exportRoutes from "./routes/exports";
@@ -31,6 +35,7 @@ import fleetRoutes from "./routes/fleet";
 import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
+import { sweepRevocations } from "./services/withdrawals";
 import projectRoutes from "./routes/projects";
 import projectEstimateRoutes from "./routes/project-estimates";
 import messageRoutes from "./routes/messages";
@@ -50,6 +55,7 @@ import type { CommandModel } from "./services/sceneCommands";
 import { handleQueueBatch, type QueueBody } from "./queue";
 import type { Env } from "./env";
 import { apiRelease, servingApiBuild } from "./lib/release";
+import { READINESS_HEADER, checkReadiness, readinessSecret, secretMatches } from "./services/readiness";
 
 /**
  * jobServices: retry and estimate for the render queue.
@@ -74,12 +80,15 @@ export function createApp(
       c.req.header("Upgrade")?.toLowerCase() === "websocket"
     )
       return next();
-    return secureHeaders({
+    await secureHeaders({
       xFrameOptions: "DENY",
       xContentTypeOptions: "nosniff",
       referrerPolicy: "strict-origin-when-cross-origin",
       permissionsPolicy: { geolocation: [], microphone: [], camera: [] },
     })(c, next);
+    // API responses carry customer data, review links and handoff files:
+    // search engines must not list them or follow links found in them.
+    if (c.req.path.startsWith("/api/")) c.res.headers.set("X-Robots-Tag", "noindex, nofollow");
   });
 
   /**
@@ -97,6 +106,7 @@ export function createApp(
    * unless someone remembered to add a check, and nobody ever did.
    */
   app.use("/api/*", requireAuth);
+  app.use("/api/*", requireShownAccount);
 
   /**
    * Super admin gate (#126) for the whole /api/admin prefix, so an admin
@@ -125,13 +135,32 @@ export function createApp(
     return next();
   });
   app.get("/api/release", c => { c.header("Cache-Control","no-store"); return c.json(apiRelease(c.env)); });
-  app.get("/api/health", (c) => {
+  app.get("/api/health", async (c) => {
     c.header("Cache-Control", "no-store");
     return c.json({
       status: "ok",
       environment: c.env.ENVIRONMENT,
+      schema: await schemaState(c.env.DB),
       timestamp: new Date().toISOString(),
     });
+  });
+
+  /**
+   * Deep readiness (PRD8): asks the database, storage and queue, where
+   * /api/health above only says the Worker answers. For an operator's probe,
+   * not the public: without READINESS_SECRET set it does not exist (404), and
+   * with it set the caller must send the same value in X-Readiness-Secret.
+   */
+  app.get("/api/ready", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const secret = readinessSecret(c.env);
+    if (!secret) return c.json({ error: "Not found" }, 404);
+    if (!(await secretMatches(c.req.header(READINESS_HEADER), secret))) throw unauthorized();
+    const report = await checkReadiness(c.env);
+    return c.json(
+      { ...report, environment: c.env.ENVIRONMENT, timestamp: new Date().toISOString() },
+      report.status === "ok" ? 200 : 503,
+    );
   });
 
   // #132: what this environment can do, for anyone (no setting names or values).
@@ -140,6 +169,8 @@ export function createApp(
     return c.json(publicInventory(await capabilityInventory(c.env)));
   });
 
+  // First: it answers DELETE for projects and scenes, and hides what is deleted.
+  app.route("/", deletedRoutes);
   app.route("/", createBreakdownRoutes(breakdownModel));
   app.route("/", sceneRoutes);
   app.route("/", createPartRoutes());
@@ -203,13 +234,17 @@ const app = createApp(undefined, jobServices);
 
 export { SceneGraph } from "./durable/SceneGraph";
 export { GenerationJob } from "./durable/GenerationJob";
+export { WithdrawalLog } from "./durable/WithdrawalLog";
 
 export default {
   fetch: app.fetch,
   scheduled: (controller: ScheduledController, env: Env, ctx: ExecutionContext) => {
+    // Recently deleted: what is past its 30 days goes for good.
+    ctx.waitUntil(sweepDeleted(env,controller.scheduledTime).catch(()=>{console.warn("Final deletion sweep failed");}));
     ctx.waitUntil(pruneTelemetry(env,controller.scheduledTime).catch(()=>{console.warn("Telemetry retention failed");}));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
     ctx.waitUntil(recoverExports(env).catch(()=>{console.warn("Export recovery sweep failed");}));
+    ctx.waitUntil(sweepRevocations(env,controller.scheduledTime).catch(()=>{console.warn("Withdrawal sweep failed");}));
   },
   /** Queue consumer: 3D generation, and one file per message for exports (#20). */
   queue: (batch: MessageBatch<QueueBody>, env: Env) => handleQueueBatch(batch, env),

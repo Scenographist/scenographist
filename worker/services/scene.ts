@@ -1,11 +1,12 @@
 import type { Env } from "../env";
 import type { SceneBatch, SceneOrigin } from "../../shared/scene";
 import { notFound } from "../lib/errors";
+import { liveScene, seesDeleted } from "../db/deleted";
 import { type SceneRow } from "../db/rows";
 
 export async function ownedScene(db: D1Database, id: string, userId: string) {
   const row = await db
-    .prepare("SELECT * FROM scenes WHERE id = ? AND user_id = ?")
+    .prepare(`SELECT * FROM scenes WHERE id = ? AND user_id = ?${seesDeleted(db) ? "" : ` AND ${liveScene("scenes.id")}`}`)
     .bind(id, userId)
     .first<SceneRow>();
   if (!row) throw notFound("Scene not found");
@@ -22,6 +23,8 @@ export async function sceneRequest(
   source = "client",
   role = "owner",
   commandId?: string,
+  /** For "/live": the session the socket belongs to. */
+  sessionId?: string,
 ) {
   await ownedScene(env.DB, sceneId, userId);
   const response = await env.SCENE_GRAPH.get(
@@ -37,6 +40,7 @@ export async function sceneRequest(
         "X-Scene-Source": source,
         "X-Scene-Role": role,
         ...(commandId ? { "X-Scene-Command": commandId } : {}),
+        ...(sessionId ? { "X-Session-Id": sessionId } : {}),
         ...(path === "/live" ? { Upgrade: "websocket" } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),

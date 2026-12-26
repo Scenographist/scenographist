@@ -232,10 +232,10 @@ test('workflow-lint runs this check and dependabot keeps the pins maintained', (
 test('dependency review is pinned, pull-request only and outside ci-gate', () => {
   const text = readFileSync(join(ROOT, '.github/workflows/dependency-review.yml'), 'utf8');
   assert.match(text, /^on:\n {2}pull_request:\npermissions:\n {2}contents: read$/m);
-  assert.match(text, /^ {6}- uses: actions\/dependency-review-action@[0-9a-f]{40} # v\d+\.\d+\.\d+\n {8}with:\n {10}fail-on-severity: low\n {10}comment-summary-in-pr: never\n$/m);
-  // The threshold matches the blocking audit's (`--audit-level=low`), and nothing softens the step.
+  assert.match(text, /^ {6}- uses: actions\/dependency-review-action@[0-9a-f]{40} # v\d+\.\d+\.\d+\n {8}with:\n {10}fail-on-severity: low\n(?: {10}#.*\n)* {10}fail-on-scopes: runtime, development, unknown\n {10}comment-summary-in-pr: never\n$/m);
+  // The threshold matches the blocking audit's (`--audit-level=low`), the scopes are pinned above, and nothing softens the step.
   assert.equal(text.match(/fail-on-severity:/g).length, 1);
-  for (const key of ['continue-on-error', 'allow-ghsas', 'allow-dependencies-licenses', 'warn-only', 'fail-on-scopes', 'config-file']) assert.ok(!text.includes(key), key);
+  for (const key of ['continue-on-error', 'allow-ghsas', 'allow-dependencies-licenses', 'warn-only', 'config-file']) assert.ok(!text.includes(key), key);
   const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
   assert.ok(!ci.includes('dependency-review'));
 });

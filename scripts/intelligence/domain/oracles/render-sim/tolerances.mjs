@@ -48,4 +48,4 @@ export const TOLERANCES = {
   'collision.ground-height': { unit: 'm', tolerance: 1e-12 },
 };
 
-export const REQUIRED_NOT_RUN = ['gpu-renderer', 'shader-validation', 'physics-integrator', 'physical-device', 'envelope-binding'];
+export const REQUIRED_NOT_RUN = ['gpu-renderer', 'shader-validation', 'physics-integrator', 'physical-device'];

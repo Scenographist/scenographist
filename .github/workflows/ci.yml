@@ -7,7 +7,9 @@ permissions:
   contents: read
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push to a pull request replaces its run. On main the running one
+  # finishes and only the newest waiting one follows, so main gets results.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   # Routing (docs/ci.md): a pull request that changes only Markdown under docs/
   # (outside docs/receiving/ and docs/contracts/) skips the heavy jobs; any
@@ -145,7 +147,7 @@ jobs:
       - run: node --import tsx --test scripts/intelligence/domain/oracles/render-sim/*.test.ts
       # #620 audio interoperability oracles: integer time, offline render and MVR axes; no audio device.
       - run: node --import tsx --test scripts/intelligence/domain/oracles/audio-interop/*.test.ts
-      # #592, #620: build, replay, then write both audio payloads as shared domain-receipt records (#583).
+      # #592, #619, #620: build, replay, then write the audio, render and simulation payloads as shared domain-receipt records (#583).
       - run: |
           sha="$(git rev-parse HEAD)" d=scripts/intelligence/domain
           mkdir -p test-results/domain-payloads
@@ -153,7 +155,9 @@ jobs:
           node --import tsx $d/audio/receipt.ts --verify test-results/domain-payloads/audio.json --sha "$sha"
           node --import tsx $d/oracles/audio-interop/oracle.ts --out test-results/domain-payloads/audio-interop.json
           node --import tsx $d/oracles/audio-interop/oracle.ts --verify test-results/domain-payloads/audio-interop.json --sha "$sha"
-          for p in audio audio-interop; do node scripts/intelligence/domain-envelopes.mjs "test-results/domain-payloads/$p.json" --out test-results/domain-receipts --tested-sha "$sha"; done
+          node --import tsx $d/oracles/render-sim/oracle.ts --out test-results/domain-payloads/render-sim.json
+          node --import tsx $d/oracles/render-sim/oracle.ts --verify test-results/domain-payloads/render-sim.json --sha "$sha"
+          for p in audio audio-interop render-sim; do node scripts/intelligence/domain-envelopes.mjs "test-results/domain-payloads/$p.json" --out test-results/domain-receipts --tested-sha "$sha"; done
       - run: node --import tsx scripts/export-fixtures.ts test-results/export-validation
       - run: node scripts/export-validation/gltf.mjs test-results/export-validation
       # SCENO-INT-10 (#590): one domain receipt per GLB from the report above (not uploaded: the artifact allows *report.json only). Exits non-zero unless every receipt passed.
@@ -303,7 +307,9 @@ jobs:
   studio-e2e:
     runs-on: ubuntu-latest
     needs: [changes, studio-e2e-shard]
-    if: always()
+    # Not always(): that also runs in a replaced run, which must end before the new
+    # one may start. The gate fails if this job was skipped or cancelled.
+    if: ${{ !cancelled() }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -450,7 +456,7 @@ jobs:
   # manifest it carries.
   receiving-blender-artifact:
     needs: receiving-blender
-    if: always() && needs.receiving-blender.result != 'skipped'
+    if: ${{ !cancelled() && needs.receiving-blender.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -572,6 +578,7 @@ jobs:
   # table). Fails on any failure, cancellation, unintended skip, missing job or
   # unknown route. Requiring it is an owner decision.
   ci-gate:
+    # Must stay always(): GitHub counts a skipped required check as passed.
     if: always()
     needs: [changes, npm-audit, workflow-lint, mvr-interop, validate, studio-e2e-shard, device-software, studio-e2e, cad-readback, export-parsers, receiving-blender, receiving-blender-artifact, publication-readback, sam3d-cpu, sam3d-container-check, deployment-preflight]
     runs-on: ubuntu-latest

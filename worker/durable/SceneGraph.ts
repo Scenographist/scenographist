@@ -19,6 +19,7 @@ import {
   validateScene,
   type Scene,
   type SceneLog,
+  type SceneOp,
   type SceneOrigin,
 } from "../../shared/scene";
 import { assertMountsCarried } from "../../shared/lens/stage/mounting";
@@ -27,15 +28,19 @@ import {
   workspacePreviewInput, workspaceApproval, workspacePlan, WORKSPACE_ADAPTER, WORKSPACE_VALIDATOR,
   type WorkspaceAction,
 } from "../../shared/workspace-edit";
+import { workspaceHelp } from "../../shared/workspace-repairs";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { CAD_KIND, cadApplySchema, type CadApplyReceipt } from "../../shared/native-cad/saved";
 import { prepareCadApply } from "../services/cad-design";
 import { deriveStage, handoffSucceeded } from "../services/stage";
+import { liveScene } from "../db/deleted";
 
 interface Identity {
   sceneId: string;
   userId: string;
   role: string;
+  /** Owner sockets: the stored id of the session that opened it. The socket ends with it. */
+  sessionId?: string;
   /** Reviewer sockets (#19): the review link, the typed name and a socket id. */
   linkId?: string;
   /** Persisted with the socket so lease enforcement survives hibernation. */
@@ -71,11 +76,14 @@ interface WorkspaceReceipt {
   revision: number;
   expires: number;
   action: WorkspaceAction;
-  inverse: Extract<ReturnType<typeof workspacePlan>, { state: "ready" }>["inverse"];
-  patch: WorkspaceReceipt["inverse"];
+  /** One operation in receipts saved before a height change also moved the object. */
+  inverse: SceneOp | SceneOp[];
+  patch: SceneOp | SceneOp[];
 }
 
 const WORKSPACE_PREVIEWS = "workspace-edit-previews/v1";
+/** Digests of the alternatives this coordinator computed and offered, newest last. */
+const WORKSPACE_OFFERS = "workspace-edit-offers/v1";
 const APPROVAL_TTL = 5 * 60_000;
 const PREVIEW_RETENTION = 24 * 60 * 60_000;
 
@@ -114,9 +122,10 @@ export class SceneGraph implements DurableObject {
     console.error("Scene write failed", e);
     return Response.json({ error: "Scene write failed" }, { status: 500 });
   }
-  private async load(identity: Identity) {
+  /** `deleted` is for the final deletion alone, which acts on a scene nothing else can read. */
+  private async load(identity: Identity, deleted = false) {
     const row = await this.env.DB.prepare(
-      "SELECT * FROM scenes WHERE id=? AND user_id=?",
+      `SELECT * FROM scenes WHERE id=? AND user_id=?${deleted ? "" : ` AND ${liveScene("scenes.id")}`}`,
     )
       .bind(identity.sceneId, identity.userId)
       .first<SceneRow>();
@@ -142,7 +151,16 @@ export class SceneGraph implements DurableObject {
       identity.name = (request.headers.get("X-Reviewer-Name") ?? "").slice(0, 80) || "Reviewer";
     }
     this.expireReviewers();
-    const scene = await this.load(identity);
+    // Internal: the scene is in Recently deleted, so nobody stays connected to it.
+    if (url.pathname === "/hidden" && request.method === "POST") {
+      for (const ws of this.state.getWebSockets()) {
+        const reviewer = (ws.deserializeAttachment() as Identity | null)?.role === "reviewer";
+        ws.close(reviewer ? 4403 : 1000, reviewer ? "Review link not found" : "Scene deleted");
+      }
+      await this.scheduleReviewExpiry();
+      return new Response(null, { status: 204 });
+    }
+    const scene = await this.load(identity, request.method === "DELETE");
     if (url.pathname === "/live") {
       if (identity.role === "reviewer" && this.reviewExpired(identity))
         throw new ApiError(410, "Review access has expired");
@@ -180,7 +198,11 @@ export class SceneGraph implements DurableObject {
           }),
         );
         this.toLink(identity.linkId, { type: "presence", sid: identity.sid, name: identity.name, camera: null }, pair[1]);
-      } else pair[1].serializeAttachment(identity);
+      } else {
+        identity.sessionId = request.headers.get("X-Session-Id") ?? undefined;
+        if (!identity.sessionId) throw new ApiError(401, "Sign in to open this scene");
+        pair[1].serializeAttachment(identity);
+      }
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
     // Internal (#19): comment rows and decisions go to reviewers on that link.
@@ -199,9 +221,14 @@ export class SceneGraph implements DurableObject {
     if (request.method === "DELETE") {
       // A scene last edited before this record existed gets its number here.
       this.noteIssued(scene.revision);
-      await this.env.DB.prepare("DELETE FROM scenes WHERE id=? AND user_id=?")
-        .bind(identity.sceneId, identity.userId)
-        .run();
+      // The creation receipt outlives its scene so a replay cannot revive it;
+      // the brief it kept (#362) goes with the scene, or neither goes: a retry
+      // after the scene is gone could no longer reach the brief.
+      await this.env.DB.batch([
+        this.env.DB.prepare("DELETE FROM scenes WHERE id=? AND user_id=?").bind(identity.sceneId, identity.userId),
+        this.env.DB.prepare("UPDATE scene_creations SET request=json_remove(request,'$.brief') WHERE user_id=? AND scene_id=? AND json_type(request,'$.brief') IS NOT NULL")
+          .bind(identity.userId, identity.sceneId),
+      ]);
       for (const ws of this.state.getWebSockets())
         ws.close(1000, "Scene deleted");
       await this.state.storage.deleteAlarm();
@@ -211,12 +238,27 @@ export class SceneGraph implements DurableObject {
       return new Response(null, { status: 204 });
     }
     if (url.pathname === "/snapshot") return Response.json(scene);
+    if (url.pathname === "/title" && request.method === "PUT") {
+      // Here, not in the route: an edit being saved writes the title it loaded.
+      // The document does not change, so its revision stays and open editors
+      // keep their unsaved edits.
+      const { title } = (await request.json()) as { title: string };
+      await this.env.DB.prepare("UPDATE scenes SET title=?,updated_at=? WHERE id=? AND user_id=?")
+        .bind(title, new Date().toISOString(), scene.id, identity.userId)
+        .run();
+      // Reviewers see the name frozen in their take.
+      for (const ws of this.state.getWebSockets())
+        if ((ws.deserializeAttachment() as Identity | null)?.role === "owner")
+          try { ws.send(JSON.stringify({ type: "title" })); } catch { /* A closing tab reads it when it opens again. */ }
+      return Response.json({ ...scene, title });
+    }
     if (identity.role === "owner" && request.method === "POST" && url.pathname.startsWith("/workspace-edit/"))
       return this.workspaceEdit(identity, scene, url.pathname.split("/").at(-1), await request.json());
 
     if (url.pathname === "/notify" && request.method === "POST") {
       // Job progress for open editors (#9); no revision, nothing stored.
       const event = JSON.stringify(await request.json());
+      await this.closeEndedSessions();
       for (const ws of this.state.getWebSockets()) {
         try {
           ws.send(event);
@@ -294,18 +336,30 @@ export class SceneGraph implements DurableObject {
     const records = (await this.state.storage.get<WorkspaceReceipt[]>(WORKSPACE_PREVIEWS) ?? [])
       .filter(record => record.expires + PREVIEW_RETENTION > Date.now());
     if (path === "preview") {
-      const { action, baseRevision } = workspacePreviewInput.parse(raw);
+      const input = workspacePreviewInput.parse(raw), { baseRevision } = input;
       if (baseRevision !== scene.revision) throw new ApiError(409, "Scene changed. Recheck the draft against the current revision.");
+      const offers = await this.state.storage.get<string[]>(WORKSPACE_OFFERS) ?? [];
+      const offerDigest = (offered: WorkspaceAction) => sha256Hex(canonicalJson({ revision: scene.revision, action: offered }));
+      // Only a value computed here, for this revision, is recorded as computed.
+      const action = input.action.quantity.evidence === "checked-alternative" && !offers.includes(await offerDigest(input.action))
+        ? { ...input.action, quantity: { ...input.action.quantity, evidence: "designer-supplied" as const } } : input.action;
       const plan = workspacePlan(scene, action);
-      if (plan.state !== "ready") return Response.json({ ...plan, revision: scene.revision, quotedCredits: 0 });
+      if (plan.state !== "ready") {
+        const help = workspaceHelp(scene, action);
+        if (help?.state === "alternatives") {
+          const made = await Promise.all(help.alternatives.map(a => offerDigest(a.action)));
+          await this.state.storage.put(WORKSPACE_OFFERS, [...offers.filter(d => !made.includes(d)), ...made].slice(-32));
+        }
+        return Response.json({ ...plan, revision: scene.revision, quotedCredits: 0, help });
+      }
       const id = crypto.randomUUID();
       const expires = Date.now() + APPROVAL_TTL;
       const snapshot = await sha256Hex(canonicalJson(scene));
       const digest = await sha256Hex(canonicalJson({
         id, sceneId: scene.id, projectId: scene.projectId, revision: scene.revision, snapshot,
-        action, op: plan.op, expires, quotedCredits: 0, adapter: WORKSPACE_ADAPTER, validator: WORKSPACE_VALIDATOR,
+        action, ops: plan.ops, expires, quotedCredits: 0, adapter: WORKSPACE_ADAPTER, validator: WORKSPACE_VALIDATOR,
       }));
-      const receipt = { id, digest, snapshot, revision: scene.revision, expires, action, inverse: plan.inverse, patch: plan.op };
+      const receipt = { id, digest, snapshot, revision: scene.revision, expires, action, inverse: plan.inverse, patch: plan.ops };
       await this.state.storage.put(WORKSPACE_PREVIEWS, [...records.slice(-31), receipt]);
       const { inverse: _inverse, ...preview } = plan;
       return Response.json({ ...preview, id, digest, revision: scene.revision, expires, quotedCredits: 0,
@@ -333,7 +387,7 @@ export class SceneGraph implements DurableObject {
       if (scene.revision >= appliedRevision + 1 && await sourceAt(appliedRevision + 1) === undoSource)
         return Response.json({ scene, revision: appliedRevision + 1, replayed: true });
       if (scene.revision !== appliedRevision) throw new ApiError(409, "A later edit is present. Keep it and use the inspector to compensate.");
-      return this.commitWorkspace(identity, scene, record.inverse, undoSource, record, "undo");
+      return this.commitWorkspace(identity, scene, [record.inverse].flat(), undoSource, record, "undo");
     }
     if (path !== "apply") return new Response(null, { status: 404 });
     if (applied) return Response.json({ scene, revision: appliedRevision, replayed: true });
@@ -342,17 +396,17 @@ export class SceneGraph implements DurableObject {
       throw new ApiError(409, "Scene changed. Recheck the draft against the current revision.");
     const plan = workspacePlan(scene, record.action);
     if (plan.state !== "ready") throw new ApiError(422, "The edit no longer passes validation", plan);
-    if (canonicalJson(plan.op) !== canonicalJson(record.patch))
+    if (canonicalJson(plan.ops) !== canonicalJson([record.patch].flat()))
       throw new ApiError(409, "Preview changed. Recheck before applying.");
-    return this.commitWorkspace(identity, scene, plan.op, appliedSource, record, "apply");
+    return this.commitWorkspace(identity, scene, plan.ops, appliedSource, record, "apply");
   }
   private async commitWorkspace(
-    identity: Identity, scene: Scene, op: WorkspaceReceipt["inverse"], source: string,
+    identity: Identity, scene: Scene, ops: SceneOp[], source: string,
     record: WorkspaceReceipt, phase: "apply" | "undo",
   ) {
     const evidence = { approvalId: record.id, digest: record.digest, action: record.action,
       adapter: WORKSPACE_ADAPTER, validator: WORKSPACE_VALIDATOR, phase };
-    const response = await this.commit(identity, scene, { baseRevision: scene.revision, ops: [op] }, "drawn", source, undefined, evidence);
+    const response = await this.commit(identity, scene, { baseRevision: scene.revision, ops }, "drawn", source, undefined, evidence);
     return Response.json({ scene: await response.json(), revision: scene.revision + 1, replayed: false });
   }
   /**
@@ -564,6 +618,7 @@ export class SceneGraph implements DurableObject {
       console.error("Scene cache write failed", e);
     }
     const event = JSON.stringify(entry);
+    await this.closeEndedSessions();
     // Reviewers look at a frozen take, not the live document.
     for (const ws of this.state.getWebSockets()) {
       if ((ws.deserializeAttachment() as Identity | null)?.role === "reviewer") continue;
@@ -583,6 +638,8 @@ export class SceneGraph implements DurableObject {
         return;
       }
       if (identity.role !== "owner") return;
+      await this.closeEndedSessions();
+      if (ws.readyState !== WebSocket.OPEN) return;
       try {
         if (
           typeof message !== "string" ||
@@ -618,6 +675,29 @@ export class SceneGraph implements DurableObject {
     ws.close(4403, identity.reviewExpiresAt === undefined
       ? "Review access needs authentication; reopen the link"
       : "Review access has expired");
+  }
+  /**
+   * Signing out, a password reset or an operator ends a session in D1 only, so
+   * an open editor is checked before it may write or is told anything. If the
+   * check itself fails the editors are closed too; they reconnect and sign in.
+   */
+  private async closeEndedSessions() {
+    const editors = this.state.getWebSockets().flatMap((ws) => {
+      const identity = ws.deserializeAttachment() as Identity | null;
+      return ws.readyState === WebSocket.OPEN && identity?.role === "owner" ? [{ ws, identity }] : [];
+    });
+    if (!editors.length) return;
+    try {
+      const { results } = await this.env.DB.prepare(
+        "SELECT id, user_id FROM sessions WHERE expires_at > ? AND id IN (SELECT value FROM json_each(?))",
+      ).bind(Math.floor(Date.now() / 1000), JSON.stringify([...new Set(editors.map((e) => e.identity.sessionId ?? ""))]))
+        .all<{ id: string; user_id: string }>();
+      for (const { ws, identity } of editors)
+        if (!results.some((s) => s.id === identity.sessionId && s.user_id === identity.userId)) ws.close(4401, "Signed out");
+    } catch (e) {
+      console.error("Editor sessions could not be checked", e);
+      for (const { ws } of editors) ws.close(1011, "Reconnect");
+    }
   }
   private expireReviewers() {
     for (const ws of this.state.getWebSockets()) {

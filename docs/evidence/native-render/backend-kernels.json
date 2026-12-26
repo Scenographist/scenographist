@@ -1,0 +1,297 @@
+{
+ "schema": "scenographist.backend-kernels-record/v1",
+ "ranOn": "2026-12-25",
+ "evidence": "software-device",
+ "note": "A CPU program that behaves like a GPU. Correct arithmetic only: no speed, and no GPU. Not run in CI.",
+ "libraries": {
+  "libvk_swiftshader.so": "df8a67373ad2d0afbef58ae10896796deb11419e7538cd1d32885eb41d0733b2",
+  "libvulkan.so.1": "620dc6e30d842e4e62b00a01b38a3b084d2b24a41d45b77af42a9b89db9b04cc"
+ },
+ "devices": {
+  "webgpu": {
+   "driver": "SwiftShader driver",
+   "driverInfo": "",
+   "name": "SwiftShader Device (Subzero)",
+   "type": "cpu"
+  },
+  "vulkan": {
+   "apiVersion": "1.3.0",
+   "driverVersion": 20971520,
+   "name": "SwiftShader Device (Subzero)",
+   "subPixelPrecisionBits": 4,
+   "type": "cpu"
+  }
+ },
+ "verdictsOfBothCandidates": [
+  {
+   "kernel": "world-to-view",
+   "name": "random points and cameras near the origin",
+   "pass": true,
+   "records": 256,
+   "scored": 256,
+   "failures": 0,
+   "worst": 0.336,
+   "first": null
+  },
+  {
+   "kernel": "world-to-view",
+   "name": "a stage 1000 m from the origin",
+   "pass": true,
+   "records": 256,
+   "scored": 256,
+   "failures": 0,
+   "worst": 0.204,
+   "first": null
+  },
+  {
+   "kernel": "near-clip",
+   "name": "random triangles across the plane",
+   "pass": true,
+   "records": 256,
+   "scored": 256,
+   "failures": 0,
+   "worst": 0.148,
+   "first": null
+  },
+  {
+   "kernel": "near-clip",
+   "name": "all in front, all behind, one corner on the plane",
+   "pass": true,
+   "records": 5,
+   "scored": 5,
+   "failures": 0,
+   "worst": 0.023,
+   "first": null
+  },
+  {
+   "kernel": "perspective-project",
+   "name": "inside a 4096 × 2304 frame",
+   "pass": true,
+   "records": 256,
+   "scored": 256,
+   "failures": 0,
+   "worst": 0.116,
+   "first": null
+  },
+  {
+   "kernel": "perspective-project",
+   "name": "far outside the frame",
+   "pass": true,
+   "records": 64,
+   "scored": 64,
+   "failures": 0,
+   "worst": 0.123,
+   "first": null
+  },
+  {
+   "kernel": "coverage",
+   "name": "random triangles and samples",
+   "pass": true,
+   "records": 1024,
+   "scored": 1019,
+   "failures": 0,
+   "worst": 0.007,
+   "first": null
+  },
+  {
+   "kernel": "coverage",
+   "name": "no area: a point, a line and a repeated corner",
+   "pass": true,
+   "records": 3,
+   "scored": 3,
+   "failures": 0,
+   "worst": 0,
+   "first": null
+  },
+  {
+   "kernel": "coverage",
+   "name": "shared side",
+   "pass": true,
+   "records": 6,
+   "scored": 0,
+   "failures": 0,
+   "worst": 0,
+   "first": null
+  },
+  {
+   "kernel": "depth-test",
+   "name": "random draws, some equal, some absent",
+   "pass": true,
+   "records": 512,
+   "scored": 512,
+   "failures": 0,
+   "worst": 0,
+   "first": null
+  },
+  {
+   "kernel": "depth-test",
+   "name": "neighbouring float32 depths",
+   "pass": true,
+   "records": 3,
+   "scored": 3,
+   "failures": 0,
+   "worst": 0,
+   "first": null
+  },
+  {
+   "kernel": "perspective-correct-interpolation",
+   "name": "random corners",
+   "pass": true,
+   "records": 256,
+   "scored": 256,
+   "failures": 0,
+   "worst": 0.08,
+   "first": null
+  },
+  {
+   "kernel": "texture-nearest",
+   "name": "7 × 5 texels, inside and outside",
+   "pass": true,
+   "records": 512,
+   "scored": 509,
+   "failures": 0,
+   "worst": 0,
+   "first": null
+  },
+  {
+   "kernel": "texture-nearest",
+   "name": "corners, exact boundaries and far outside",
+   "pass": true,
+   "records": 6,
+   "scored": 6,
+   "failures": 0,
+   "worst": 0,
+   "first": null
+  },
+  {
+   "kernel": "lambert-point-lights",
+   "name": "eight lights",
+   "pass": true,
+   "records": 256,
+   "scored": 256,
+   "failures": 0,
+   "worst": 0.031,
+   "first": null
+  },
+  {
+   "kernel": "lambert-point-lights",
+   "name": "light at the point, behind it, and none lit",
+   "pass": true,
+   "records": 3,
+   "scored": 3,
+   "failures": 0,
+   "worst": 0,
+   "first": null
+  },
+  {
+   "kernel": "lambert-point-lights",
+   "name": "no lights",
+   "pass": true,
+   "records": 1,
+   "scored": 1,
+   "failures": 0,
+   "worst": 0,
+   "first": null
+  },
+  {
+   "kernel": "proxy-hatch",
+   "name": "every stripe edge on pixel centres to 8192",
+   "pass": true,
+   "records": 2730,
+   "scored": 2730,
+   "failures": 0,
+   "worst": 0,
+   "first": null
+  },
+  {
+   "kernel": "proxy-hatch",
+   "name": "jittered samples, half not proxies",
+   "pass": true,
+   "records": 256,
+   "scored": 256,
+   "failures": 0,
+   "worst": 0.124,
+   "first": null
+  },
+  {
+   "kernel": "sample-accumulate",
+   "name": "1 sample",
+   "pass": true,
+   "records": 32,
+   "scored": 32,
+   "failures": 0,
+   "worst": 0,
+   "first": null
+  },
+  {
+   "kernel": "sample-accumulate",
+   "name": "4 samples",
+   "pass": true,
+   "records": 32,
+   "scored": 32,
+   "failures": 0,
+   "worst": 0,
+   "first": null
+  },
+  {
+   "kernel": "sample-accumulate",
+   "name": "16 samples",
+   "pass": true,
+   "records": 32,
+   "scored": 32,
+   "failures": 0,
+   "worst": 0,
+   "first": null
+  },
+  {
+   "kernel": "sample-accumulate",
+   "name": "64 samples",
+   "pass": true,
+   "records": 32,
+   "scored": 32,
+   "failures": 0,
+   "worst": 0,
+   "first": null
+  },
+  {
+   "kernel": "id-pass",
+   "name": "random pairs",
+   "pass": true,
+   "records": 512,
+   "scored": 512,
+   "failures": 0,
+   "worst": 0,
+   "first": null
+  },
+  {
+   "kernel": "id-pass",
+   "name": "tie, large ids and background",
+   "pass": true,
+   "records": 4,
+   "scored": 4,
+   "failures": 0,
+   "worst": 0,
+   "first": null
+  },
+  {
+   "kernel": "display-encode",
+   "name": "every code value and its neighbours",
+   "pass": true,
+   "records": 256,
+   "scored": 256,
+   "failures": 0,
+   "worst": 0,
+   "first": null
+  },
+  {
+   "kernel": "display-encode",
+   "name": "outside the range, and the curve's join",
+   "pass": true,
+   "records": 3,
+   "scored": 3,
+   "failures": 0,
+   "worst": 0,
+   "first": null
+  }
+ ]
+}

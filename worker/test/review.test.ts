@@ -760,7 +760,7 @@ describe("reviewer sockets", () => {
     const a = await connect(first.token, "First"); await a.next();
     const b = await connect(second.token, "Second"); await b.next();
     const u = await connect(unlimited.token, "Unlimited"); await u.next();
-    const editor = (await sceneRequest(env, owner.id, scene.id, "/live")).webSocket!;
+    const editor = (await requestAs(owner, `/api/scenes/${scene.id}/live`, { headers: { Upgrade: "websocket" } })).webSocket!;
     editor.accept();
     const aClosed = new Promise<number>(r => a.ws.addEventListener("close", e => r(e.code), { once: true }));
     const bClosed = new Promise<number>(r => b.ws.addEventListener("close", e => r(e.code), { once: true }));
@@ -799,6 +799,22 @@ describe("reviewer sockets", () => {
       expect(await runDurableObjectAlarm(stub)).toBe(true);
       expect(await closed).toBe(4403);
     } finally { clock.mockRestore(); reviewer.ws.close(1000); }
+  });
+
+  it("keeps an unlocked link open across a SESSION_SECRET rotation only while the previous secret is set", async () => {
+    const protectedLink = await link({ access: "view", password: "door" });
+    const old = await signGrant("the-secret-before-rotation", protectedLink.link.id);
+    const forged = await signGrant("a-secret-never-configured", protectedLink.link.id);
+    const open = async (grant: string) => (await request(`/api/review/${protectedLink.token}`, { headers: { "X-Review-Grant": grant } })).status;
+    const rotating = env as unknown as { SESSION_SECRET_PREVIOUS?: string };
+    expect(await open(old.grant)).toBe(401);
+    rotating.SESSION_SECRET_PREVIOUS = "the-secret-before-rotation";
+    try {
+      expect(await open(old.grant)).toBe(200);
+      expect(await open(forged.grant)).toBe(401);
+      expect(await open((await signGrant(env.SESSION_SECRET, protectedLink.link.id)).grant)).toBe(200);
+    } finally { delete rotating.SESSION_SECRET_PREVIOUS; }
+    expect(await open(old.grant)).toBe(401);
   });
 
   it("refuses outgoing presence to an expired grant while a newer reviewer stays connected", async () => {
@@ -855,7 +871,7 @@ describe("reviewer sockets", () => {
     try {
       const response = await requestAs(owner, action === "revoke" ? `/api/review-links/${expiring.link.id}` : `/api/scenes/${scene.id}`, { method: "DELETE" });
       expect(response.status).toBe(204);
-      expect(await closed).toBe(action === "revoke" ? 4403 : 1000);
+      expect(await closed).toBe(4403);
       expect(await runInDurableObject(stub, (_, state) => state.storage.getAlarm())).toBeNull();
     } finally { reviewer.ws.close(1000); }
   });

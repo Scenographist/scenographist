@@ -104,9 +104,12 @@ npm run build
 SCENOGRAPHIST_SMOKE_PAIRED=1 node --import tsx scripts/deployment/ci-smoke.ts
 ```
 
-This mode uses the compiled Worker, pinned frontend artifact, disposable D1
-restore and a real Chromium deep link. It does not establish that a remote
-preview is using those artifacts. The browser regression tests an unavailable
+This mode serves the pinned frontend through local Pages and uses the checked-in
+Pages Function to reach the compiled Worker through its service binding. Both
+release declarations, the public capability inventory and the Chromium deep
+link are checked at the same Pages origin, with a disposable D1 restore. Remote
+preview acceptance requires a separate readback against the deployed pair.
+The browser regression tests an unavailable
 Studio/Review module and a manual reload. It checks the saved draft's original
 mutation ID after reload, so a retry returns the existing version. Keep a
 previous tab open in the authorized preview rehearsal to verify the same

@@ -46,9 +46,9 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     const project = await createProject(page, `Harbour stage ${width}`);
     const options = page.getByRole('button', { name: 'Project options' });
     await page.goto(`/projects/${project.id}`);
-    // No conversation yet: nothing to delete is offered.
+    // No conversation yet: no conversation to delete is offered.
     await options.click();
-    await expect(page.getByRole('menuitem')).toHaveText(['Manage review links', 'Project estimates']);
+    await expect(page.getByRole('menuitem')).toHaveText(['Manage review links', 'Project estimates', 'Rename project…', 'Delete project…']);
     await page.keyboard.press('Escape');
 
     for (const title of ['First ideas', 'Ring truss']) expect((await context.request.post(`/api/projects/${project.id}/chats`, { data: { title } })).status()).toBe(201);
@@ -57,7 +57,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.reload();
     await expect(page.getByText('Fly the ring truss at six metres')).toBeVisible();
     await options.click();
-    await expect(page.getByRole('menuitem')).toHaveText(['Manage review links', 'Project estimates', 'Delete conversation…']);
+    await expect(page.getByRole('menuitem')).toHaveText(['Manage review links', 'Project estimates', 'Rename project…', 'Delete project…', 'Delete conversation…']);
     await settled(page.getByRole('menu'));
     if (phone) expect(await small(page.getByRole('menu'))).toEqual([]);
     await page.getByTestId('menu-delete').click();
@@ -86,7 +86,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
       await expect(page.getByText(left ? /^Now open: “(First ideas|Ring truss)”, last used/ : 'This project has no other conversation.', { exact: true })).toBeVisible();
     }
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('menuitem')).toHaveText(['Manage review links', 'Project estimates']);
+    await expect(page.getByRole('menuitem')).toHaveText(['Manage review links', 'Project estimates', 'Rename project…', 'Delete project…']);
     await page.keyboard.press('Escape');
 
     await page.getByRole('button', { name: 'Add attachment' }).click();
@@ -94,8 +94,12 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await settled(page.getByRole('menu'));
     if (phone) expect(await small(page.getByRole('menu'))).toEqual([]);
     await expect(page.getByRole('menu')).not.toContainText(/Recent|Shared with me|All Projects/);
-    await page.getByRole('menuitem', { name: /Draw a sketch/ }).click();
-    await expect(page).toHaveURL(/\/draw$/);
+    await page.getByRole('menuitem', { name: /Sketch a reference/ }).click();
+    // Sketching is part of New scene now: the board opens there, over this page and for this project.
+    await expect(page.getByTestId('brief-sketch').getByRole('button', { name: 'Add to brief', exact: true })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/projects/${project.id}$`));
+    await page.getByTestId('brief-sketch').getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'New scene' }).getByRole('combobox', { name: 'Project' })).toHaveValue(project.id);
   });
 
   test(`Files sorts, says the type in words and shows a long name whole at ${width}px`, async ({ page, context }) => {
@@ -111,7 +115,8 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.getByRole('button', { name: 'List view' }).click();
     const rows = page.getByTestId(/^file-row-/);
     const order = () => rows.evaluateAll(list => list.map(r => (r as HTMLElement).dataset.testid!.slice(-1)).join(''));
-    expect(await order()).toBe('231');
+    // The list is read once it has loaded.
+    await expect.poll(order).toBe('231');
     const sort = page.getByRole('combobox', { name: /^Sort:/ });
     await sort.click();
     await page.getByRole('option', { name: 'Size, largest first' }).click();

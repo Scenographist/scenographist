@@ -217,8 +217,8 @@ test('ci.yml: studio-e2e downloads the shard records and runs the reconcile step
   assert.ok(job.includes('run: node scripts/ci/e2e-reconcile.mjs shard-results'));
   assert.ok(job.includes('pattern: studio-e2e-results-*') && job.includes('path: shard-results'));
   for (const line of ['SHARDS: ${{ needs.studio-e2e-shard.result }}', 'CHANGES: ${{ needs.changes.result }}', 'FULL: ${{ needs.changes.outputs.full }}']) assert.ok(job.includes(line), line);
-  // The step must run on every route so the gate always gets a verdict.
-  assert.ok(job.includes('if: always()'));
+  // The step must run on every route, also after a failed shard, so the gate gets a verdict.
+  assert.ok(job.includes('if: ${{ !cancelled() }}'));
   // The shard job uploads the summary that carries the record.
   const shard = jobBlock(ci, 'studio-e2e-shard').map((l) => l.trim());
   assert.ok(shard.includes('name: studio-e2e-results-${{ matrix.shard }}') && shard.includes('path: test-results/public-summary.json'));

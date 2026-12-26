@@ -1,7 +1,7 @@
 /** Executed mock-only comparison for sealed evaluation (#609, #614). */
 import { execFileSync } from 'node:child_process';
 import { checkInstalled, fitBudget, memoryEstimate, runPlan, RuntimeRefused, validateRegistry } from './local-runtime.mjs';
-import { ARMS, compare, contamination, digest, score, validateCorpus, validateOracle, validatePlan, validateSuite } from './sealed-eval.mjs';
+import { ARMS, compare, contamination, digest, samePerson, score, validateCorpus, validateOracle, validatePlan, validateSuite } from './sealed-eval.mjs';
 
 const SCHEMA = 'sceno.intelligence.fixture-evaluation/v1';
 const MAX_PROMPT_CONTEXT = 4_096;
@@ -13,7 +13,7 @@ function pinCommit(root, sha) {
   try {
     const type = execFileSync('git', ['-C', root, '-c', 'protocol.allow=never', 'cat-file', '-t', sha], {
       encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000,
-      env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' },
+      env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent', LANG: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' },
     }).trim();
     if (type !== 'commit') throw new Error('not a commit');
   } catch {
@@ -79,7 +79,7 @@ export function sealFixtureInputs({ suite, plan, corpus, oracle, scorer }) {
 
 function validInputSeal(seal, expectedDigest, suite, plan, corpus, runner) {
   if (!seal || seal.kind !== 'fixture-input-seal' || seal.schema !== SCHEMA || seal.eligible !== true ||
-    !/^[a-z0-9][a-z0-9._:-]{0,127}$/i.test(seal.scorer ?? '') || seal.scorer === runner ||
+    !/^[a-z0-9][a-z0-9._:-]{0,127}$/i.test(seal.scorer ?? '') || samePerson(seal.scorer, runner) ||
     seal.publicDigest !== digest({ suite, plan, corpus })) return false;
   const { digest: declaredDigest, ...body } = seal;
   return declaredDigest === expectedDigest && digest(body) === expectedDigest;
@@ -104,7 +104,7 @@ export async function runFixtureEvaluation({
   const context = input + (4 * MAX_ASSIST_DOCUMENT) + plan.budgets.maxOutputTokens;
   if (!Number.isSafeInteger(context) || context > MAX_PROMPT_CONTEXT || context > model.architecture.contextMax)
     throw new RuntimeRefused(['fixture context exceeds its declared budget']);
-  const estimate = memoryEstimate({ ...model.architecture, context, parameters: model.parameters, quantization: model.quantization });
+  const estimate = memoryEstimate({ ...model.architecture, context, parameters: model.parameters, quantization: model.quantization, fileBytes: model.weights.bytes });
   const budget = fitBudget(estimate, hardware);
   if (!budget.fits) throw new RuntimeRefused(['fixture memory budget exceeded']);
   const pins = experimentPins({ suite, plan, corpus, hardware, registry });
@@ -135,7 +135,7 @@ export function scoreFixtureEvaluation({ suite, plan, corpus, hardware, registry
     digest(body.pins) !== digest(experimentPins({ suite, plan, corpus, hardware, registry })) ||
     !Array.isArray(body.runs) || body.runs.length !== ARMS.length || ARMS.some((arm, i) => body.runs[i]?.arm !== arm))
     throw new RuntimeRefused(['fixture evidence does not match its public commitments']);
-  if (body.runs.some((run) => run.producedBy === scorer)) throw new RuntimeRefused(['scorer must be independent']);
+  if (body.runs.some((run) => samePerson(run.producedBy, scorer))) throw new RuntimeRefused(['scorer must be independent']);
   const seal = sealFixtureInputs({ suite, plan, corpus, oracle, scorer });
   if (!seal.eligible || body.inputSealDigest !== seal.digest) throw new RuntimeRefused(['execution was not released by this private evaluator']);
   const scores = body.runs.map((run) => score({ suite, oracle, plan, run, scorer, corpus: run.arm === 'retrieval' ? corpus : null }));

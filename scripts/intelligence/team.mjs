@@ -58,6 +58,7 @@ export function decompose(task, rolesDoc) {
 
 const matches = (glob, path) => globMatcher(glob)(path);
 
+const isId = (value) => typeof value === 'string' && ID.test(value);
 const safeBranch = (branch) => typeof branch === 'string' && branch.startsWith(BRANCH_PREFIX)
   && branch.length <= 200 && !branch.includes('..')
   && branch.split('/').every((part) => /^[a-z0-9][a-z0-9._-]*$/.test(part) && !part.endsWith('.lock') && !part.endsWith('.'));
@@ -331,11 +332,12 @@ export function acceptDeliverable({ decision, patchText, reviews, challenges, au
   const review = checkReviews(decision, patchText, reviews);
   const authorsMatch = (reviews ?? []).every((item) => item?.authorIdentity === authorIdentity);
   const reasons = [...review.reasons];
+  if (!isId(authorIdentity)) reasons.push(problem('author', 'the author needs a plain name'));
   if (!authorsMatch) reasons.push(problem('wrong-author', 'review does not name the assigned author'));
   const patchDigest = review.patchDigest;
   const valid = [];
   for (const [i, c] of (challenges ?? []).entries()) {
-    if (c?.schema !== CHALLENGE_SCHEMA || !ID.test(c.challengerIdentity ?? '') || !ID.test(c.challengerRole ?? '') || typeof c.reproduced !== 'boolean') { reasons.push(problem('invalid-challenge', `[${i}]`)); continue; }
+    if (c?.schema !== CHALLENGE_SCHEMA || !isId(c.challengerIdentity) || !isId(c.challengerRole) || typeof c.reproduced !== 'boolean') { reasons.push(problem('invalid-challenge', `[${i}]`)); continue; }
     if (c.patchDigest !== patchDigest) { reasons.push(problem('stale-challenge', `[${i}] challenged another patch`)); continue; }
     if (c.challengerRole === decision?.roleId || c.challengerIdentity === authorIdentity) { reasons.push(problem('self-challenge', `[${i}] ${c.challengerIdentity}`)); continue; }
     if (!HEX64.test(c.evidenceDigest ?? '')) { reasons.push(problem('challenge-evidence', `[${i}] needs an evidence digest`)); continue; }

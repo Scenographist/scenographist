@@ -20,8 +20,10 @@ import {
   type TakeDifference,
 } from "@shared/takes";
 import { apiRequest } from "@/lib/queryClient";
+import { serverReason as reasonText } from "@/lib/request-reason";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
+import { postAsset } from "@/lib/post-asset";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -37,7 +39,9 @@ import { Input } from "@/components/ui/input";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Viewport, type ViewportExtras } from "@/components/studio/viewport";
+import { ComponentChanges, useComponentDelta } from "./component-changes";
 import { PublishTake } from "./publish-take";
+import { ReviewReturn } from "./review-return";
 import { FrozenCells } from "./frozen-cells";
 import { SightlineReviewPanel } from "./sightline-review";
 import { StillRequest } from "./still-request";
@@ -181,12 +185,7 @@ function ThumbnailRenderer({ take, scene, onDone }: { take: Take; scene: Scene; 
             canvas.toBlob(async (blob) => {
               try {
                 if (!blob) throw new Error("No image");
-                const res = await fetch("/api/assets", {
-                  method: "POST",
-                  credentials: "include",
-                  headers: { "Content-Type": "image/png" },
-                  body: blob,
-                });
+                const res = await postAsset(blob, "image/png");
                 if (!res.ok) throw new Error(String(res.status));
                 await apiRequest("PATCH", `/api/takes/${take.id}`, {
                   thumbnailKey: (await res.json()).key,
@@ -202,6 +201,18 @@ function ThumbnailRenderer({ take, scene, onDone }: { take: Take; scene: Scene; 
       />
     </div>
   );
+}
+
+/**
+ * Runs once the panel has left the page. Radix returns focus in a timeout set
+ * while it unmounts, so this waits one more: a dialog opened here then
+ * remembers the control that opened the panel, not one that has gone.
+ */
+function AfterClose({ run }: { run: () => void }) {
+  const latest = useRef(run);
+  latest.current = run;
+  useEffect(() => () => void setTimeout(() => setTimeout(() => latest.current())), []);
+  return null;
 }
 
 function Tile({ take, selected, onToggle }: { take: Take; selected?: boolean; onToggle?: () => void }) {
@@ -313,6 +324,7 @@ export function Compare({
   scene,
   takes,
   onPair,
+  onShowObject,
 }: {
   a: Take;
   b: Take;
@@ -320,6 +332,8 @@ export function Compare({
   /** With takes and onPair, Compare shows A and B pickers to change the pair in place. */
   takes?: Take[];
   onPair?: (a: string, b: string) => void;
+  /** Selects a piece in the working scene. */
+  onShowObject?: (objectId: string) => void;
 }) {
   const [mode, setMode] = useState<"wipe" | "overlay">("wipe"),
     [split, setSplit] = useState(50);
@@ -328,6 +342,9 @@ export function Compare({
   const diff = useQuery<{ differences: TakeDifference[] }>({
     queryKey: [`/api/takes/${a.id}/diff/${b.id}`],
   });
+  const components = useComponentDelta(left.data?.snapshot, right.data?.snapshot, a.id, b.id);
+  const sideA = useMemo(() => left.data?.snapshot && { id: a.id, number: a.number, snapshot: left.data.snapshot }, [left.data, a.id, a.number]),
+    sideB = useMemo(() => right.data?.snapshot && { id: b.id, number: b.number, snapshot: right.data.snapshot }, [right.data, b.id, b.number]);
   const camera = takesSettings(scene).camera;
   const box = useRef<HTMLDivElement>(null);
   const extras = useMemo(() => tintExtras(diff.data?.differences ?? []), [diff.data]);
@@ -421,7 +438,11 @@ export function Compare({
         <tbody>
           {differences?.length === 0 && (
             <tr>
-              <td className="text-muted-foreground">No differences.</td>
+              <td className="text-muted-foreground">
+                {components && components.counts.preserved < components.lines.length
+                  ? "Nothing here moved or changed size by 5 cm or more, or was swapped, added or removed. What changed on the pieces is under Components."
+                  : "No differences."}
+              </td>
             </tr>
           )}
           {differences?.map((d, i) => (
@@ -436,6 +457,7 @@ export function Compare({
           ))}
         </tbody>
       </table>
+      <ComponentChanges a={sideA!} b={sideB!} delta={components} scene={scene} onShow={onShowObject} />
       <SightlineReviewPanel a={left.data} b={right.data} />
     </section>
   );
@@ -469,32 +491,29 @@ const noun: Record<ActionKind, string> = {
   rename: "Rename",
 };
 
-/** "422: {"error":"…"}" from apiRequest → the server's reason. */
-export function serverReason(e: Error) {
-  const text = e.message.replace(/^\d{3}:\s*/, "");
-  try {
-    const body = JSON.parse(text) as { error?: unknown };
-    if (typeof body.error === "string" && body.error) return body.error;
-  } catch {
-    // Not JSON: keep the plain text.
-  }
-  return text || "request failed";
-}
+/** The server's reason from an apiRequest error, never raw transport text. */
+export const serverReason = (e: Error) => reasonText(e.message);
 
 export function TakesPanel({
   scene,
   open,
   onOpenChange,
+  onExport,
   initialTakeId,
+  onShowObject,
 }: {
   scene: Scene;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Opens the Export sheet on a take, once this panel has closed and returned focus. */
+  onExport?: (takeId: string) => void;
   initialTakeId?: string | null;
+  /** Selects a piece in the working scene; the panel has closed by then. */
+  onShowObject?: (objectId: string) => void;
 }) {
   const client = useQueryClient();
   const key = [`/api/scenes/${scene.id}/takes`];
-  const list = useQuery<TakeList>({ queryKey: key, enabled: open });
+  const list = useQuery<TakeList>({ queryKey: key, enabled: open, staleTime: 0 });
   const [view, setView] = useState<"tree" | "sheet">("tree"),
     [focus, setFocus] = useState<string | null>(initialTakeId ?? null),
     [picked, setPicked] = useState<string[]>([]),
@@ -506,6 +525,7 @@ export function TakesPanel({
     [link, setLink] = useState<{ take: Take; url: string; copied: boolean } | null>(null),
     [rendering, setRendering] = useState<string | null>(null),
     [publishing, setPublishing] = useState<string | null>(null),
+    [reviewing, setReviewing] = useState<string | null>(null),
     [confirming, setConfirming] = useState<{ take: Take; revision: number; changes: string } | null>(null);
   useEffect(() => {
     if (open && initialTakeId) setFocus(initialTakeId);
@@ -613,6 +633,11 @@ export function TakesPanel({
     if (!name) return setRenameError("A take needs a name.");
     send({ kind: "rename", method: "PATCH", path: `/api/takes/${take.id}`, body: { name }, take });
   };
+  const exporting = useRef<string | null>(null);
+  const exportTake = (take: Take) => {
+    exporting.current = take.id;
+    onOpenChange(false);
+  };
   const copyLink = async (take: Take) => {
     const url = takeLink(scene.id, take.id);
     try {
@@ -666,8 +691,10 @@ export function TakesPanel({
           run: () => takeAction("approve", focused),
           enabled: () => idle() && !why("approve", focused),
         }),
+        ...(onExport ? [registerShortcut({ id: "takes-export", label: `Takes: export Take ${focused.number}`, key: "", run: () => exportTake(focused), enabled: idle })] : []),
         registerShortcut({ id: "takes-rename", label: `Takes: rename Take ${focused.number}`, key: "f2", run: () => startRename(focused), enabled: idle }),
         registerShortcut({ id: "takes-link", label: `Takes: copy link to Take ${focused.number}`, key: "l", run: () => void copyLink(focused) }),
+        registerShortcut({ id: "takes-review-return", label: `Takes: review a return for Take ${focused.number}`, key: "", run: () => setReviewing(focused.id), enabled: idle }),
         registerShortcut({ id: "takes-previous", label: "Takes: previous take", key: "arrowup", run: () => moveFocus(-1) }),
         registerShortcut({ id: "takes-next", label: "Takes: next take", key: "arrowdown", run: () => moveFocus(1) }),
       );
@@ -703,6 +730,13 @@ export function TakesPanel({
           if ((e.target as Partial<HTMLElement> | null)?.closest?.("[data-rename-field]")) e.preventDefault();
         }}
       >
+        <AfterClose
+          run={() => {
+            const id = exporting.current;
+            exporting.current = null;
+            if (id) onExport?.(id);
+          }}
+        />
         <SheetHeader>
           <SheetTitle>Takes</SheetTitle>
         </SheetHeader>
@@ -800,7 +834,7 @@ export function TakesPanel({
                   <li
                     key={take.id}
                     style={{ marginLeft: column * 24 }}
-                    className={`border p-2 flex gap-3 ${focused?.id === take.id ? "border-primary" : ""}`}
+                    className={`border p-2 flex flex-wrap gap-3 ${focused?.id === take.id ? "border-primary" : ""}`}
                     onClick={() => setFocus(take.id)}
                   >
                     {take.thumbnailUrl ? (
@@ -901,6 +935,11 @@ export function TakesPanel({
                         >
                           Approve <kbd className="ml-1 text-muted-foreground">A</kbd>
                         </Button>
+                        {onExport && (
+                          <Button size="sm" variant="ghost" className="min-h-11 sm:min-h-9" disabled={pending} onClick={() => exportTake(take)}>
+                            Export…
+                          </Button>
+                        )}
                         <Button size="sm" variant="ghost" onClick={() => void copyLink(take)}>
                           Copy link <kbd className="ml-1 text-muted-foreground">L</kbd>
                         </Button>
@@ -913,6 +952,15 @@ export function TakesPanel({
                         >
                           Publish…
                         </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={pending}
+                          aria-expanded={reviewing === take.id}
+                          onClick={() => setReviewing(reviewing === take.id ? null : take.id)}
+                        >
+                          Review return…
+                        </Button>
                       </div>
                       {open && focused?.id === take.id && <NativeTakeTools key={take.id} takeId={take.id} />}
                       {(restoreWhy || approveWhy) && (
@@ -923,6 +971,11 @@ export function TakesPanel({
                       )}
                       {publishing === take.id && <PublishTake take={take} onClose={() => setPublishing(null)} />}
                     </div>
+                    {reviewing === take.id && (
+                      <div className="basis-full min-w-0">
+                        <ReviewReturn take={take} scene={scene} onClose={() => setReviewing(null)} />
+                      </div>
+                    )}
                   </li>
                 );
               })}
@@ -980,6 +1033,7 @@ export function TakesPanel({
                 b={pair[1]}
                 scene={scene}
                 takes={takes}
+                onShowObject={onShowObject}
                 onPair={(a, b) => {
                   setComparing([a, b]);
                   setPicked([a, b]);

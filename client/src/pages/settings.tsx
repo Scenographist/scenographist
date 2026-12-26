@@ -37,7 +37,9 @@ import {
 } from "@/components/ui/dialog";
 import { useTheme } from "@/components/theme-provider";
 import { useToast } from "@/hooks/use-toast";
+import { creditAmount } from "@/lib/credits";
 import { useAuth } from "@/hooks/use-auth";
+import { useCheckoutConfirming } from "@/hooks/use-checkout-confirming";
 import { PlanPricesNotice, usePlanPrices } from "@/components/billing/plan-prices";
 import { useShortcut } from "@/lib/shortcuts";
 import {
@@ -69,13 +71,6 @@ interface CreditBalance {
   available: number | null;
   reserved: number | null;
   spent: number | null;
-}
-
-function creditAmount(microcredits: number | null) {
-  if (microcredits === null) return "Unavailable";
-  const digits = String(microcredits).padStart(7, "0");
-  const fraction = digits.slice(-6).replace(/0+$/, "");
-  return `${digits.slice(0, -6)}${fraction ? "." + fraction : ""}`;
 }
 
 function WorkspaceCredits() {
@@ -194,6 +189,7 @@ export default function SettingsPage() {
   const { user, isLoading: authLoading } = useAuth();
   const billingUser = (user ?? null) as BillingUser | null;
   const currentPlan = currentTier(billingUser);
+  const confirming = useCheckoutConfirming(billingUser);
   const products = usePlanPrices();
   const stripeProducts = products.products;
   const planMutation = useMutation({
@@ -249,7 +245,7 @@ export default function SettingsPage() {
   };
   const handleUpgradePlan = (planId: PlanTier) => {
     const plan = plans.find((p) => p.id === planId)!;
-    const action = planAction(billingUser, planId, stripeProducts);
+    const action = planAction(billingUser, planId, stripeProducts, confirming);
     const message = planActionMessage(action, plan.name);
     if (message) {
       toast({ title: `${plan.name} plan`, description: message });
@@ -278,7 +274,7 @@ export default function SettingsPage() {
                 {plans.map((plan) => {
                   const Icon = plan.icon;
                   const isCurrentPlan = plan.id === currentPlan;
-                  const action = planAction(billingUser, plan.id, stripeProducts);
+                  const action = planAction(billingUser, plan.id, stripeProducts, confirming);
                   const label = planButton(plan.id, action);
                   return (
                     <div
@@ -295,11 +291,11 @@ export default function SettingsPage() {
                       )}
                       <div className="flex flex-wrap items-start justify-between gap-4">
                         <div className="flex items-start gap-3">
-                          <div className="rounded-lg bg-muted p-2">
+                          <div className="rounded-lg bg-muted p-2 large-text:max-sm:hidden">
                             <Icon className="h-5 w-5" />
                           </div>
                           <div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 large-text:flex-wrap">
                               <h3 className="font-semibold">{plan.name}</h3>
                               {isCurrentPlan && (
                                 <Badge variant="outline" className="text-xs">
@@ -582,7 +578,7 @@ export default function SettingsPage() {
             </Button>
           </div>
           
-          <ScrollArea className="flex-1 min-h-0 p-4 sm:p-6">
+          <ScrollArea className="flex-1 min-h-0 p-4 sm:p-6 large-text:[&_[data-radix-scroll-area-viewport]>div]:!block large-text:[overflow-wrap:anywhere]">
             {renderTabContent()}
           </ScrollArea>
         </div>

@@ -314,3 +314,10 @@ describe("Split recovery", () => {
     }
   });
 });
+
+it.each(["cancelled", "blocked", "interrupted"] as const)("#159: a %s split says so, with the reason, and can be started again", async (status) => {
+  mount(estimate(), [[{ id: "stopped", status, progress: 0, error: null, reason: "Stopped by the owner" }]]);
+  expect((await screen.findByTestId("split-stopped")).textContent).toBe(`Split ${status}: Stopped by the owner`);
+  expect(screen.queryByRole("button", { name: "Retry split" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Split into parts" })).toBeTruthy();
+});

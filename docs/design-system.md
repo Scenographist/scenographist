@@ -22,8 +22,9 @@ implementation reference; the private design sheet remains a separate artifact.
 
 ## House rules
 
-- **Shell.** Focused shell (#149). The rail keeps only Scenes and the active workspace (the open one, or the returning user's last one). The top bar has a compact breadcrumb (Scenes / scene / workspace chooser), the page's action, Commands (`⌘K`) and More. The chooser lists First project, Experience Studio, Review and installation, Connect and Operations; Operations stays listed with a lock for anyone without the role and is never a link for them. Apps, Draw, Voice, Jobs, Files, Tasks and the account (settings, local clock, sign out) live in More, the one disclosure for secondary controls. On phones, where a page's own actions take New scene's place in the top bar, More starts with a New scene row. On phones Back replaces the rail. G then F, R or C switches workspace, S opens Studio, and every destination is also a palette command. The bottom status bar says the connection state in words. Add nav items only when asked.
+- **Shell.** Focused shell (#149). The rail keeps only Scenes and the active workspace (the open one, or the returning user's last one). The top bar has a compact breadcrumb (Scenes / scene / workspace chooser), the page's action, Commands (`⌘K`) and More. The chooser lists First project, Experience Studio, Review and installation, Connect and Operations; Operations stays listed with a lock for anyone without the role and is never a link for them. Apps, Jobs, Files, Tasks and the account (settings, local clock, sign out) live in More, the one disclosure for secondary controls. On phones, where a page's own actions take New scene's place in the top bar, More starts with a New scene row. On phones Back replaces the rail. G then F, R or C switches workspace, S opens Studio, and every destination is also a palette command. The bottom status bar says the connection state in words. On phones a state that needs attention is one line with the number of changes not saved; it opens the full words and the actions (#543). Add nav items only when asked.
 - **Visual language.** Near-black ground. Mint is used only for the primary action and the current selection. Hairline borders. Radii of 3 to 4 px. The serif is for display lines; the monospace is for all interface text at 11 to 12.5 px.
+- **Switching keeps the scene.** Connect (`/apps`) has no scene in its address, so the shell remembers the tab's open scene (`readOpenScene` in `client/src/lib/workspaces.ts`) and the rail stays the way back to it. Studio goes on with its selection and camera after any other page (`client/src/lib/studio-visit.ts`). Things with names of their own (scene objects, scenes) reach the palette through `registerCommandSource` in `client/src/lib/command-sources.ts`, never as registered commands. Commands lists a name equal to the typed text, then commands with a word that starts with it, then names that contain it, then looser matches, and Enter runs the first row. More loads its counts and balance only when it opens.
 - **Voice.** Short technical labels, real units, no marketing copy, no emoji.
 - **Content.** Real scenography, never placeholder text. The four sample scenes:
   - "Orbital Opera, main stage": stage design, 24.0 m × 18.0 m × 12.0 m
@@ -33,6 +34,7 @@ implementation reference; the private design sheet remains a separate artifact.
 - **Units.** Every length is in metres with one decimal and the unit next to the number, for example `24.0 m`. Use `formatLength` from `client/src/lib/units.ts`. Workshop drawings use `formatMillimetres` from the same file. Do not write another formatter.
 - **Shortcuts.** Every new control has a keyboard shortcut and appears in the command palette. Register it with `registerShortcut` or `useShortcut` from `client/src/lib/shortcuts.ts`. A key with a space is a two-key sequence (`"g f"`: G, then F within 1.5 s); its first key cannot also be a shortcut on its own. Do not add a key handler, palette or overlay of your own. Registering two commands on the same key throws. The `?` overlay groups keyed shortcuts by screen, from the optional `group` field or the id prefix (`studio-…` → Studio); palette-only commands (empty key) appear only in `⌘K`. `reserved` keeps a key from the browser while the shortcut is off (`⌘Z`), except in text fields.
 - **Focus return.** The shared Dialog, Sheet and AlertDialog content return focus themselves (`client/src/lib/return-focus.ts`): to the control that was focused before, through the palette if it was opened from there; with none left, to `<main>`. Ask `nothingFocused()`, not `document.activeElement === document.body`, whether focus is free; a page that takes focus when it loads does so inside `onceFocusReturned()`. Add `onCloseAutoFocus` only when another target is right.
+- **Touch targets.** The Tailwind variant `touch:` (coarse pointer, or under 768 px wide) makes a compact control 44 px, for example `touch:min-h-11`. The shared Sheet and Dialog Close buttons use it, and their headers keep clear of it.
 - **Four states.** Every screen has an empty, working, done and failed state.
 - **Provenance.** Anything produced by a generative model carries a "visual only" tag. Anything dimension-true carries an "exact" tag. Use `ProvenanceTag` from `client/src/components/ui/provenance-tag.tsx`. That file is the only place the label strings are defined. The server derives provenance; the client only displays it. Never describe a generated mesh as to scale or fabrication-ready unless the scene placed it in a measured box.
 - **Cost before spend.** Show the cost before any action that spends credits. Use `CostLine` from `client/src/components/ui/cost-line.tsx`, in its known, estimating or unavailable state. Amounts come from `worker/services/pricing.ts`; the component computes nothing.
@@ -71,6 +73,19 @@ with their SIL Open Font Licenses and source/hash manifest. No external font
 request is needed. The `font-sans` compatibility alias resolves to JetBrains
 Mono, including older chat interfaces; Inter and Source Serif 4 are not loaded.
 Mobile inputs retain the compact interface size and the viewport allows zoom.
+
+### Text size (#137, WCAG 1.4.4)
+
+Write text sizes in px, as the house rule gives them. The build turns every
+`font-size` and `line-height` into rem (`postcss.config.js`), so text follows the
+reader's own size. Spacing steps up to 11 (44 px: padding, gaps, icons, control
+heights) stay in px, so the room goes to the words; larger steps, which are widths
+and offsets, follow the text (`tailwind.config.ts`). At the usual size every value
+is what it was.
+
+From 1.5 times the usual size, `:root` has `data-large-text`. Use the `large-text:`
+variant in classes and `useLargeText()` where the layout itself differs. Heights
+that hold text need `min-h-*` rather than `h-*`.
 
 ## Decisions taken on the open questions in #4
 

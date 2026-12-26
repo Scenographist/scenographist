@@ -110,17 +110,19 @@ ID were registered. Use TeamStore, below, for anything that outlives a process.
 - **Use:** `new TeamStore(directory, { roster, reviewOf, isApproved })`. Call `create()` once per directory. The other methods are TeamCoordinator's, with the same arguments and results.
 - **Every operation** takes a lock, loads the state, decides, saves and only then returns. If the save fails, the call throws and nothing is granted.
 - **A restart keeps** plans, leases, lease epochs, the last clock reading, accepted handoffs, used run IDs, and each used approval with the request it covered. The operation log is not saved.
-- **Several supervisors** on one machine can share the directory. A call made while another holds the lock throws `store-busy` and can be retried.
+- **Several supervisors** on one machine can share the directory. A call made while another holds the lock waits up to two seconds, then throws `store-busy` and can be retried.
 - **The roster is read again** at each operation. An agent that left it, or changed role, loses its lease.
+- **`checkpoint`** is an optional `FileCheckpoint` outside the directory. With it, an older copy put back is refused as `store-restored`; without it, an approval used since that copy could be used again. [supervisor.md](supervisor.md) always sets it. To start using one on an existing directory, retire its runs and create a new one.
 - **`isApproved`** always comes from the store's owner. A registration can't supply its own.
 
 | Code | Meaning and recovery |
 | --- | --- |
 | `no-state` | The file is missing. Restore it from a backup. Calling `create()` starts empty and forgets used approvals, so every run then needs a new run ID. |
 | `invalid-state` | The file is damaged, too large or a link. Recover as for `no-state`. |
-| `store-busy` | Another supervisor is working, or one crashed. After a crash, confirm it has stopped, then remove the empty `team.lock` directory. |
+| `state-unreadable` | The new state couldn't be read back, for example because a path holds an invisible character. Nothing was written. |
+| `store-busy` | Another supervisor held the lock for more than two seconds, or one crashed. After a crash, confirm it has stopped, then remove the empty `team.lock` directory. |
 | `state-full` | The state would pass 8 MiB. Retire finished runs. |
 
 If a call throws after the file was replaced, the decision may already be saved. An approval is then used up without its action being done; ask for a new one.
 
-The directory belongs to the supervisor, out of the agents' reach. The stored digest finds damage. It doesn't stop someone who can write the file, or who puts back an older copy. The lock is for one machine's local disk, not a network drive.
+The directory belongs to the supervisor, out of the agents' reach. The stored digest finds damage. It doesn't stop someone who can write the file. An older copy put back is refused only with a checkpoint. The lock is for one machine's local disk, not a network drive.

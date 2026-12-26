@@ -94,6 +94,12 @@ has been rolled back and any admission had been recorded: that rollback
 deletes the records, so nothing can show that none of them was a revocation.
 There is no tool yet to add the missing rows.
 
+The ledger given as current must also hold every batch of decisions that the
+backup holds. An empty or older database is refused (`current revocation ledger
+is older than the backup`), since it could hide a revocation. **A ledger exactly as old as the backup
+passes, so always give the newest one.** After an older backup went live, a
+newer backup is refused too: use the newest ledger that was kept from before.
+
 ```bash
 node --import tsx --test intelligence-worker/test/rollback.test.ts
 ```

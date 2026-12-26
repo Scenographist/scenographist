@@ -41,8 +41,10 @@ not create a second graph, renderer, object registry or design system.
 - Rotated footprint boxes; tilted objects use conservative world-AABB
   projections. These are plan-box checks, not reconstructed mesh surfaces.
   Hidden objects and world/light/camera/people groups are excluded from static
-  obstacles. Vertical passage clearance, overpasses, obstacle holes and routes
-  around obstacles are not modeled; a projected conflict is a review flag.
+  obstacles. A door at least 2 m high whose parent is the wall is a way through
+  that wall (`docs/free-scene-creation.md`). Any other vertical passage
+  clearance, overpasses, other obstacle holes and routes around obstacles are not
+  modeled; a projected conflict is a review flag.
 - Source-labelled rated power and unknown counts. Manufacturer values and owner
   estimates remain distinct. Unknown power is null, never silently zero; the
   known subtotal is not the complete demand. No diversity, circuit sizing,

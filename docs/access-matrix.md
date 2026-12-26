@@ -9,7 +9,7 @@ that file; this page explains it and says what it does not prove.
 | Class | Who is answered |
 | --- | --- |
 | `public` | Anyone: sign-in, health, public prices, OAuth discovery |
-| `own-credential` | No session; the handler checks a signature, OAuth code or fleet node key itself |
+| `own-credential` | No session; the handler checks a signature, OAuth code, fleet node key or the readiness check's shared secret itself |
 | `link-token` | The holder of a live review link |
 | `bearer` | The holder of an API token, on `/api/mcp` only |
 | `signed-url` | The holder of a signed file URL, on `/api/host-files/` only |
@@ -39,6 +39,7 @@ that file; this page explains it and says what it does not prove.
 | Session end | A cached asset read after logout | 401, not 304 |
 | Review link | Expired or revoked while open | page, comments, asset, cached asset and new comments all refused |
 | Queued work | A scene deleted while its export is queued | no file written; package gone |
+| Recently deleted | The owner's project, then the scene, deleted and restored | the owner gets 404 on every route of it, its review link and API token read nothing, no list names it (the owner's token list still names a token's scene, so it can be revoked); restored, every record is as it was |
 
 "No owner data" means the answer holds none of the owner's marker text, account
 id, email, API token, review token or storage prefix.

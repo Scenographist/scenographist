@@ -93,7 +93,7 @@ const capabilityOf = (curriculum, id) => curriculum.capabilities.find((c) => c.i
 /**
  * Measures every capability level on fresh tasks for one approved generation.
  * Each row: { capability, level, tasks, passed, passRate, lowerBound, status,
- * failing, blockedBy }. status is mastered, unconfirmed, gap or unmeasured.
+ * failing, missing, blockedBy }. status is mastered, unconfirmed, gap or unmeasured.
  * lowerBound is the Wilson 95% lower bound of the pass rate, as routing uses.
  */
 export function discoverGaps({ curriculum, generation, approved, entries, tasks, results }) {
@@ -111,23 +111,28 @@ export function discoverGaps({ curriculum, generation, approved, entries, tasks,
       continue;
     }
     const r = byKey.get(t.id);
-    if (!r) continue; // counted as unmeasured, listed below
     const key = `${t.capability}@${t.level}`;
-    const cell = cells.get(key) ?? { tasks: 0, passed: 0, failing: [] };
-    cell.tasks++;
-    if (r.passed) cell.passed++;
-    else cell.failing.push(t.id);
+    const cell = cells.get(key) ?? { tasks: 0, passed: 0, failing: [], missing: [] };
+    if (!r) cell.missing.push(t.id);
+    else {
+      cell.tasks++;
+      if (r.passed) cell.passed++;
+      else cell.failing.push(t.id);
+    }
     cells.set(key, cell);
   }
   const { threshold, minTasks, minLowerBound } = curriculum.mastery;
   const rows = [];
   for (const cap of [...curriculum.capabilities].sort((a, b) => a.id.localeCompare(b.id)))
     for (let level = 1; level <= cap.levels; level++) {
-      const cell = cells.get(`${cap.id}@${level}`) ?? { tasks: 0, passed: 0, failing: [] };
+      const cell = cells.get(`${cap.id}@${level}`) ?? { tasks: 0, passed: 0, failing: [], missing: [] };
       const passRate = cell.tasks ? round6(cell.passed / cell.tasks) : null;
       const lowerBound = wilsonLower(cell.passed, cell.tasks);
-      const status = cell.tasks < minTasks ? 'unmeasured' : cell.passed / cell.tasks < threshold ? 'gap' : lowerBound < minLowerBound ? 'unconfirmed' : 'mastered';
-      rows.push({ capability: cap.id, level, tasks: cell.tasks, passed: cell.passed, passRate, lowerBound: cell.tasks ? round6(lowerBound) : null, status, failing: cell.failing.sort(), blockedBy: [] });
+      // A result that is left out could be a failure, so it never helps. It hides no gap either: that stands if even
+      // a pass on every missing task would leave the rate too low.
+      const best = (cell.passed + cell.missing.length) / (cell.tasks + cell.missing.length);
+      const status = cell.tasks < minTasks ? 'unmeasured' : best < threshold ? 'gap' : cell.missing.length ? 'unmeasured' : lowerBound < minLowerBound ? 'unconfirmed' : 'mastered';
+      rows.push({ capability: cap.id, level, tasks: cell.tasks, passed: cell.passed, passRate, lowerBound: cell.tasks ? round6(lowerBound) : null, status, failing: cell.failing.sort(), missing: cell.missing.sort(), blockedBy: [] });
     }
   const statusOf = (id, level) => rows.find((r) => r.capability === id && r.level === level)?.status;
   for (const row of rows) {
@@ -136,7 +141,7 @@ export function discoverGaps({ curriculum, generation, approved, entries, tasks,
     const needs = [...(row.level > 1 ? [{ capability: row.capability, level: row.level - 1 }] : []), ...cap.requires];
     row.blockedBy = needs.filter((n) => statusOf(n.capability, n.level) !== 'mastered').map((n) => `${n.capability}@${n.level}`);
   }
-  const missing = fresh.filter((t) => !byKey.has(t.id) && !unknown.includes(t.id)).map((t) => t.id);
+  const missing = rows.flatMap((row) => row.missing);
   if (unknown.length) problems.push(problem('unknown-capability', `tasks outside the curriculum: ${unknown.join(', ')}`));
   if (missing.length) problems.push(problem('missing-results', `no result for ${missing.join(', ')}`));
   return { schema: SCHEMAS.gaps, generation: generation.digest, problems, rows, excluded };
@@ -148,7 +153,8 @@ export function discoverGaps({ curriculum, generation, approved, entries, tasks,
  *               approved sources only, citing the failing tasks.
  *   fresh-tasks an unmeasured or unconfirmed, unblocked level: author fresh
  *               tasks. `needed` is the least that could settle it, if every
- *               one of them passes, or null when no number would.
+ *               one of them passes, or null when no number would. 0 when
+ *               results are missing: get those first.
  *   wait        any level not mastered and blocked by a prerequisite.
  * Mastered levels produce nothing.
  */
@@ -169,7 +175,7 @@ export function routeResearch(report, curriculum) {
         evidence: row.failing,
         allowedSources: [...curriculum.approvedSources].sort(),
       });
-    else requests.push({ schema: SCHEMAS.request, kind: 'fresh-tasks', ...target, needed: tasksNeeded(row, curriculum.mastery) });
+    else requests.push({ schema: SCHEMAS.request, kind: 'fresh-tasks', ...target, needed: row.missing?.length ? 0 : tasksNeeded(row, curriculum.mastery) });
   }
   const order = { research: 0, 'fresh-tasks': 1, wait: 2 };
   return requests.sort(

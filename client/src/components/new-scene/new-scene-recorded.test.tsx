@@ -147,7 +147,8 @@ it("keeps a designer's edit and the verified attribution after closing and re-en
   expect(within(rowOf(5)).getByText("assumed")).toBeTruthy();
   const marked = Array.from(sourcePane().querySelectorAll("[data-source-row]")).map((e) => e.getAttribute("data-source-row"));
   expect(marked).toEqual(["1", "3", "4"]);
-  expect(api.calls.filter((c) => /confirm|\/scenes/.test(c))).toEqual([]);
+  // The names already in use are read (#353); nothing is confirmed or created.
+  expect(api.calls.filter((c) => /confirm|\/scenes/.test(c) && c !== "GET /api/dashboard/scenes")).toEqual([]);
 });
 
 it("moves working to failed through polling without spending a second request", async () => {

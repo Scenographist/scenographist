@@ -1,6 +1,7 @@
-// SCENO-INT-12, -13, -14 and -40 (#592, #593, #594, #620): writes the audio,
-// audio interoperability, MVR and GPU payloads as
-// sceno.intelligence.domain-receipt/v1 records (SCENO-INT-03, #583).
+// SCENO-INT-12, -13, -14, -39 and -40 (#592, #593, #594, #619, #620): writes the
+// audio, audio interoperability, MVR and GPU payloads as
+// sceno.intelligence.domain-receipt/v1 records, and the render and simulation
+// payload as one v2 record per domain (SCENO-INT-03, #583).
 //
 // The payload stays the full account: inputs per case, text answers, findings
 // and everything that was not run. Each record binds it by digest. A record
@@ -36,6 +37,7 @@ import { SCHEMA as AUDIO, validateAudioReceipt } from './domain/audio/validate.m
 import { METRICS } from './domain/gpu/tolerances.mjs';
 import { SCHEMA as GPU, validateGpuVisualReceipt } from './domain/gpu/validate.mjs';
 import { SCHEMA as MVR, validateMvrReceipt } from './domain/mvr/validate.mjs';
+import { SCHEMA as RENDER_SIM, validateOracleReceipt } from './domain/oracles/render-sim/validate.mjs';
 import { SCHEMA as INTEROP, validateAudioOracleReceipt } from './domain/oracles/audio-interop/validate.mjs';
 import { assertValidRecord, recordDigest } from './schemas.mjs';
 
@@ -66,6 +68,8 @@ const UNIT = Object.freeze({
   rad: ['angle', 'rad'],
   Hz: ['frequency', 'Hz'],
   m: ['length', 'm'],
+  px: ['image-distance', 'px'],
+  percent: ['ratio', 'percent'],
 });
 
 /**
@@ -97,6 +101,24 @@ const caseList = (check, referenceRole) => (doc) => ({
   files: [...doc.subject.map((f) => ['subject', f]), ...doc.checker.map((f) => ['checker', f])],
   measurements: doc.measurements.map(caseMeasurement), backend: 'node', driver: null,
 });
+
+/** First segment of a render-sim quantity to its domain. A new one is refused until it is placed here. */
+const RENDER_SIM_DOMAIN = Object.freeze({
+  projection: 'render', coverage: 'render', fill: 'render', depth: 'render', furnace: 'render', radiance: 'render', energy: 'render', colour: 'render',
+  sim: 'simulation', collision: 'simulation',
+});
+
+function renderSimParts(doc) {
+  const cases = { render: [], simulation: [] };
+  for (const m of doc.measurements) cases[RENDER_SIM_DOMAIN[m.quantity.split('.')[0]] ?? refuse('UNKNOWN_DOMAIN', `${m.quantity} is neither rendering nor simulation`)].push(m);
+  // Both, always: a payload without one of them must not read as a finished pair.
+  for (const [domain, list] of Object.entries(cases)) if (!list.length) refuse('MISSING_DOMAIN', `the payload has no ${domain} case`);
+  return Object.entries(cases).map(([domain, measurements]) => ({
+    ...caseList(`${domain}.oracle`, 'render-sim-reference')({ ...doc, measurements }), domain, version: 'v2',
+    // The cases compute on the CPU: never evidence of a GPU.
+    backend: doc.deviceClass,
+  }));
+}
 
 function gpuParts(doc) {
   if (doc.observation !== 'observed') refuse('NOT_A_MEASUREMENT', 'a fixture payload is a rehearsal; only an observed run is recorded');
@@ -149,6 +171,7 @@ function label(text) {
 const KINDS = Object.freeze({
   [AUDIO]: { check: (doc) => validateAudioReceipt(doc), parts: caseList('audio.timing-gain', 'audio-reference') },
   [INTEROP]: { check: (doc) => validateAudioOracleReceipt(doc), parts: caseList('audio.interop-oracle', 'audio-interop-reference') },
+  [RENDER_SIM]: { check: (doc) => validateOracleReceipt(doc), parts: renderSimParts },
   [GPU]: { check: (doc) => validateGpuVisualReceipt(doc), parts: gpuParts },
   [MVR]: { check: (doc, o) => validateMvrReceipt(doc, { root: o.root, archives: o.archives }), parts: mvrParts },
 });
@@ -164,10 +187,13 @@ export function domainEnvelopes(bytes, options) {
   if (typeof measuredAt !== 'string') throw new TypeError('measuredAt is required (UTC time)');
   let doc;
   try { doc = JSON.parse(bytes.toString('utf8')); } catch { refuse('MALFORMED_PAYLOAD', 'the payload is not JSON'); }
-  const kind = Object.hasOwn(KINDS, doc?.schema) ? KINDS[doc.schema] : refuse('UNKNOWN_PAYLOAD', 'no domain of domain-receipt/v1 takes this payload');
+  const kind = Object.hasOwn(KINDS, doc?.schema) ? KINDS[doc.schema] : refuse('UNKNOWN_PAYLOAD', 'no domain of domain-receipt takes this payload');
   const problems = kind.check(doc, { root, archives });
   if (problems.length) refuse('INVALID_PAYLOAD', problems.slice(0, 5).map((p) => `${p.code} ${p.where}`).join('; '));
-  const part = kind.parts(doc, { archives });
+  return [kind.parts(doc, { archives })].flat().flatMap((part) => recordsOf(part, bytes, { testedSha, measuredAt, payloadName, root, repository, run, platformLabel }));
+}
+
+function recordsOf(part, bytes, { testedSha, measuredAt, payloadName, root, repository, run, platformLabel }) {
   if (part.revision !== testedSha) refuse('REVISION_MISMATCH', 'the payload describes another commit');
   if (part.dirtyFiles.length) refuse('DIRTY_PAYLOAD', 'the payload was built from changed files');
 
@@ -194,7 +220,7 @@ export function domainEnvelopes(bytes, options) {
   return Array.from({ length: total }, (_, i) => {
     const measurements = sorted.slice(i * MAX_MEASUREMENTS, (i + 1) * MAX_MEASUREMENTS);
     return assertValidRecord('domain-receipt', {
-      schema: 'sceno.intelligence.domain-receipt/v1', repository, testedSha, run,
+      schema: `sceno.intelligence.domain-receipt/${part.version ?? 'v1'}`, repository, testedSha, run,
       domain: part.domain, check: total === 1 ? part.check : `${part.check}.part-${i + 1}-of-${total}`,
       measuredAt, inputs, oracle,
       // Parser libraries and reference code are not receiving applications.

@@ -55,6 +55,17 @@ export function cameraOptics(p: CameraParams) {
   };
 }
 type Pose = Pick<SceneObject, "position" | "rotation">;
+
+export function cameraView(camera: Pose, params: CameraParams, label: string) {
+  return {
+    position: camera.position,
+    rotation: camera.rotation,
+    fov: cameraOptics(params).vertical,
+    aspect: aspectValue[params.aspect],
+    label,
+  };
+}
+
 /** Unit ray in world space through a frame point u, v in [-1, 1]. */
 export function cameraRay(camera: Pose, p: CameraParams, u: number, v: number) {
   const { gate } = cameraOptics(p);

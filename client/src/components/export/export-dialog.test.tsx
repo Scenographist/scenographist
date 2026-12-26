@@ -115,6 +115,7 @@ it("recovers a failed progress read without creating another package", async () 
   setup((url) => {
     if (url.endsWith("/exports/plan")) return Response.json(stagePlan);
     if (url.endsWith("/exports")) { creates++; return Response.json({ id: "package-1" }); }
+    if (!url.startsWith("/api/exports/")) return new Response("{}", { status: 404 });
     if (reads++ === 0) return Response.json({ error: "Interrupted" }, { status: 503 });
     return Response.json({ id: "package-1", status: "succeeded", files: [], error: null });
   });
@@ -164,6 +165,7 @@ it("shows how many files are written while a package runs, then the written tota
   setup((url) => {
     if (url.endsWith("/exports/plan")) return Response.json(stagePlan);
     if (url.endsWith("/exports")) return Response.json({ id: "package-1" });
+    if (!url.startsWith("/api/exports/")) return new Response("{}", { status: 404 });
     reads++;
     return reads === 1
       ? Response.json({ id: "package-1", status: "running", error: null, files: [file("stage/a.dxf", "succeeded"), file("stage/b.csv", "running"), file("stage/c.pdf", "queued")] })

@@ -22,6 +22,8 @@ import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schem
 import { packOptions } from "./options";
 import { cutsDoors, cutsWindows } from "./collision";
 import { blockedDoors, doorCuts, openingCuts, uncutOpenings } from "../../../shared/lens/games/doorways";
+import { envelopeWarning } from "../../../shared/lens/stage/envelope";
+import { displayUnitsFor } from "../../../shared/units";
 import { fileStem } from "./paths";
 import type { WorldParams } from "../../../shared/world";
 
@@ -117,6 +119,8 @@ export function planPackage(
     for(const object of drawnObjects(scene)) if(settings.lods[object.id]?.length && !verifiedLodKeys(settings,object).length)
       warnings.push(`${object.name}: LODs omitted because their source model is unverified or has changed; remake LODs.`);
   }
+  const outside = kind === "stage" && envelopeWarning(scene, displayUnitsFor(scene));
+  if (outside) warnings.push(outside);
   if ((extras["usd-previs"] as { cut?: boolean } | undefined)?.cut || extras["dxf-stage"] === true || extras["dxf-bim"] === true) {
     const whole = uncutOpenings(scene.objects);
     if (whole.length) warnings.push(wholeWalls(whole));

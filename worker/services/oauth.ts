@@ -25,6 +25,7 @@
  * app-issued tokens. Bearer tokens are only accepted on /api/mcp; they never
  * reach admin or session routes (middleware/auth.ts AUTHENTICATORS).
  */
+import { recordRevoked, type WithdrawalEnv } from "./withdrawals";
 import type { Env } from "../env";
 import { hashToken } from "../auth/session";
 import { codeChallenge, randomToken } from "../auth/oauth";
@@ -420,16 +421,18 @@ async function newRefreshToken(env: Pick<Env, "DB">, tokenId: string): Promise<s
 }
 
 /** Revoke a grant: its access token stops at once and its refresh tokens with it. */
-export async function revokeGrant(env: Pick<Env, "DB">, tokenId: string): Promise<void> {
+export async function revokeGrant(env: WithdrawalEnv, tokenId: string): Promise<void> {
   const at = new Date().toISOString();
-  await env.DB.batch([
-    env.DB.prepare("UPDATE api_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?").bind(at, tokenId),
+  const [revoked] = await env.DB.batch<{ user_id: string }>([
+    env.DB.prepare("UPDATE api_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ? RETURNING user_id").bind(at, tokenId),
     env.DB.prepare("UPDATE oauth_refresh_tokens SET used_at = COALESCE(used_at, ?) WHERE token_id = ?").bind(at, tokenId),
   ]);
+  const userId = revoked.results[0]?.user_id;
+  if (userId) await recordRevoked(env, userId, { kind: "api-token", id: tokenId });
 }
 
 export async function exchangeCode(
-  env: Pick<Env, "DB">,
+  env: WithdrawalEnv,
   input: { code?: string; clientId?: string; redirectUri?: string; verifier?: string; resource?: string },
 ): Promise<TokenResponse & { tokenId: string; userId: string }> {
   if (!input.code || !input.clientId || !input.redirectUri || !input.verifier)
@@ -517,7 +520,7 @@ export async function exchangeCode(
 }
 
 export async function refreshGrant(
-  env: Pick<Env, "DB">,
+  env: WithdrawalEnv,
   input: { refreshToken?: string; clientId?: string; resource?: string; scope?: string },
 ): Promise<TokenResponse & { tokenId: string }> {
   if (!input.refreshToken || !input.clientId)
@@ -604,7 +607,7 @@ export async function refreshGrant(
  * Token revocation (RFC 7009). Either kind of token ends its whole grant.
  * Unknown tokens are not an error, so the response reveals nothing.
  */
-export async function revokeToken(env: Pick<Env, "DB">, token: string | undefined, clientId?: string): Promise<void> {
+export async function revokeToken(env: WithdrawalEnv, token: string | undefined, clientId?: string): Promise<void> {
   if (!token) throw new OAuthError("invalid_request", "token is required");
   const hash = await hashToken(token);
   const grant =

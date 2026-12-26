@@ -79,7 +79,9 @@ test('a lost creation acknowledgement can be recovered after closing and reopeni
   await expect(sheet.getByTestId('creation-interrupted').getByRole('status')).toContainText('Not confirmed · connection lost');
   await page.keyboard.press('Escape');
   await page.getByTestId('button-new-scene-header').click();
-  await sheet.getByRole('button',{name:'Retry once'}).click();
+  // #543: reopening asks the server, which already has the scene, so nothing is sent twice.
+  await expect(sheet.getByTestId('creation-interrupted')).toHaveCount(0);
+  await sheet.getByRole('link',{name:'Open scene'}).click();
   await expect(page).toHaveURL(/\/studio\//);
   const projects = await (await context.request.get('/api/projects')).json();
   expect(projects).toHaveLength(1);
@@ -107,7 +109,8 @@ test('a deleted unacknowledged creation refuses replay and can be explicitly rep
  await sheet.getByRole('button',{name:/^Create project and scene/}).click();await expect(sheet.getByRole('alert')).toContainText('not acknowledged');
  expect((await context.request.delete(`/api/scenes/${original!.id}`)).status()).toBe(204);
  await sheet.getByRole('button',{name:'Retry once'}).click();await expect(sheet.getByRole('alert')).toContainText('deleted');
- await sheet.getByRole('button',{name:'Start a different scene'}).click();
+ // #543: a retry that cannot pass returns to the form instead of offering itself again.
+ await expect(sheet.getByTestId('creation-interrupted')).toHaveCount(0);
  await sheet.getByRole('button',{name:'Change'}).click();
  await expect(sheet.getByRole('combobox',{name:'Project',exact:true}).locator(`option[value="${original!.projectId}"]`)).toBeAttached();
  await sheet.getByRole('combobox',{name:'Project',exact:true}).selectOption(original!.projectId);

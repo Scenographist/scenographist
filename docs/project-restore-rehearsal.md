@@ -76,11 +76,10 @@ Removing any one rule from the plan made the rehearsal fail (11 of 11 tried).
 
 ## Known gaps
 
-- **No withdrawal history is kept outside the database today**, so the plan holds.
-  A real restore would first have to read it from the damaged database. Keeping a
-  record elsewhere is a product decision.
-- **The restore plan does not read the highest revision yet.** Each scene's coordinator
-  now keeps it (below); connecting the two is a later step.
+- **The restore plan reads neither record yet**, so it holds. The
+  [withdrawal record](withdrawal-record.md) keeps deletions outside the database once
+  it is switched on, and each scene's coordinator keeps the highest revision (below).
+  Connecting them is a later step.
 - **D1 Time Travel restores the whole database in place**, not one project, and does
   not touch R2. A deleted file returns only if R2 is also restored from a copy. The
   rehearsal restores both.
@@ -88,8 +87,8 @@ Removing any one rule from the plan made the rehearsal fail (11 of 11 tried).
 - **Runs started after the backup** have no restored row, so their cost is missing
   from usage figures. Take it from the provider's own records.
 - **A review comment, decision or export made after the backup** is lost and is not counted.
-- **An editor's open connection** outlives its deleted session until the Worker restarts.
-  Its old edits are refused, but restart the Worker before opening.
+- **An editor's open connection** ends with its session: it is closed before it can write or be
+  told anything.
 - **Accounts and admin grants** are outside this plan. Check them by hand.
 
 ## Highest revision
@@ -99,7 +98,8 @@ Each scene's coordinator keeps the highest revision the scene may have used, in 
 
 - It is saved **before** the edit reaches D1. If it cannot be saved, the edit fails and
   nothing changes. If the edit then fails, the number is one too high, which is safe.
-- It never goes down, and it stays after the scene is deleted. Only that number stays.
+- It never goes down, and it stays after the scene is deleted for good. Only that number stays.
+  While a scene is in [Recently deleted](recently-deleted.md), all of it is kept.
 - **A scene with no number has not been edited or deleted since this was released.** Its
   revision in any backup taken after the release is right. For an older backup, hold the
   restore.

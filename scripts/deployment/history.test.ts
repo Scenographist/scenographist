@@ -50,7 +50,7 @@ function fixture() {
   mkdirSync(join(root, "worker"));
   writeFileSync(
     join(root, "worker/index.ts"),
-    'export {GenerationJob} from "./g"; export {SceneGraph} from "./s";',
+    'export {GenerationJob} from "./g"; export {SceneGraph} from "./s"; export {WithdrawalLog} from "./w";',
   );
   mkdirSync(join(root, "deployment"));
   const save = () =>
@@ -238,10 +238,10 @@ test("DO: the current history passes, and an appended migration passes once reco
   const f = fixture();
   assert.deepEqual(
     f.config.migrations.map((m: any) => m.tag),
-    ["v1", "v2"],
+    ["v1", "v2", "v3"],
   );
   assert.equal(inspect({ ...f.options, historyBase: f.base }).report.ok, true);
-  f.config.migrations.push({ tag: "v3", new_sqlite_classes: ["Extra"] });
+  f.config.migrations.push({ tag: "v4", new_sqlite_classes: ["Extra"] });
   f.save();
   // Against the base commit an append is fine; the manifest must record it.
   assert.deepEqual(historyErrors({ ...f.options, historyBase: f.base }), [
@@ -259,15 +259,16 @@ const objectAlterations: [string, (m: any[]) => any[], string][] = [
     (m) => [
       { ...m[0], tag: m[1].tag },
       { ...m[1], tag: m[0].tag },
+      ...m.slice(2),
     ],
     "DO_HISTORY_TAG",
   ],
   [
     "changed operation",
-    (m) => [{ ...m[0], new_sqlite_classes: ["Other"] }, m[1]],
+    (m) => [{ ...m[0], new_sqlite_classes: ["Other"] }, ...m.slice(1)],
     "DO_HISTORY_OPERATION",
   ],
-  ["removed migration", (m) => [m[0]], "DO_HISTORY_REMOVED"],
+  ["removed migration", (m) => m.slice(0, -1), "DO_HISTORY_REMOVED"],
 ];
 const objectCodes = objectAlterations.map((a) => a[2]);
 for (const [name, alter, expected] of objectAlterations) {
@@ -347,7 +348,7 @@ test("DO: a base that itself has an environment override keeps that environment'
   // The base commit gave preview one more applied migration than the default.
   f.base.config.env.preview.migrations = [
     ...f.base.config.migrations,
-    { tag: "v3", new_sqlite_classes: ["Extra"] },
+    { tag: "v4", new_sqlite_classes: ["Extra"] },
   ];
   // The candidate drops the override, so preview would lose v3.
   for (const target of ["preview", "local", "production"] as const)

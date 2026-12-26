@@ -28,8 +28,10 @@ import { CostLine } from "@/components/ui/cost-line";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { uploadFailure } from "@/lib/upload-failure";
 import { apiRequest } from "@/lib/queryClient";
+import { serverReason } from "@/lib/request-reason";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
+import { postAsset } from "@/lib/post-asset";
 
 interface Estimate {
   unit: string;
@@ -47,15 +49,7 @@ const SOURCES: { id: WorldSource; label: string }[] = [
 const LIMIT_MB = MAX_SPLAT_BYTES / 1024 / 1024;
 
 /** The readable part of an API error ("503: {json}" → its error text). */
-function errorText(message: string): string {
-  const body = message.replace(/^\d{3}:\s*/, "");
-  try {
-    const parsed = JSON.parse(body) as { error?: unknown };
-    return typeof parsed.error === "string" ? parsed.error : message;
-  } catch {
-    return message;
-  }
-}
+const errorText = serverReason;
 
 /** Common files that are not splats, with the reason and the next step. */
 const NOT_A_SPLAT: { exts: string[]; reason: string }[] = [
@@ -160,16 +154,13 @@ export function WorldInspector({
     setMessage("");
     setReferenceKey(null);
     try {
-      const res = await fetch("/api/assets", {
-        method: "POST", credentials: "include",
-        headers: { "Content-Type": file.type }, body: file,
-      });
+      const res = await postAsset(file, file.type);
       if (!res.ok) throw await uploadFailure(res);
       const body = await res.json() as { key?: unknown };
       if (typeof body.key !== "string" || !body.key) throw new Error("Upload returned no asset key; retry the image");
       setReferenceKey(body.key);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Image upload failed; retry the image");
+      setMessage(error instanceof Error ? serverReason(error.message) : "Image upload failed; retry the image");
     }
   }
 
@@ -292,7 +283,7 @@ export function WorldInspector({
       {params.state === "failed" && (
         <div className="text-xs border border-destructive p-2 space-y-2" data-testid="world-failed">
           <p>Generation failed: {params.error ?? "no reason given"}</p>
-          {latestFailed && (
+          {latestFailed && !latestFailed.reconciliationRequired && (
             <Button size="sm" variant="outline" disabled={disabled || busy || !priceReady} onClick={() => void retry(latestFailed.id)}>
               Retry{!priceVerified ? " · price unavailable" : retryPrice && !estimate.isError ? ` · ${retryPrice.credits} ${estimate.data!.unit}` : " · estimate unavailable"}
             </Button>

@@ -2,7 +2,7 @@
 
 Status: configuration and local engineering checks, not a production deployment. No resources, DNS, paid jobs, GPU hosts or model access were created by this work. The dated [account observation](../deployment/audit-2026-12-08.json) found no identifiable Scenographist resources in the examined connected account. Other names/accounts remain unverified. The checked-in remote environments deliberately retain invalid IDs, an empty public origin and no public route. They cannot pass remote preflight.
 
-The project uses pinned Wrangler 4.171.1, a Worker at `worker/index.ts`, Workers Static Assets, D1, R2, one source Queue plus its DLQ, two SQLite Durable Object classes, and seven rate-limit bindings. The retained Express server is not the deployment target. Existing CI validates code and artifacts; it does not deploy. The deployment CI job has no Cloudflare credentials and runs only tests, dry-run packaging and disposable local services.
+The project uses pinned Wrangler 4.171.1, a Worker at `worker/index.ts`, Workers Static Assets, D1, R2, one source Queue plus its DLQ, three SQLite Durable Object classes, and seven rate-limit bindings. The retained Express server is not the deployment target. Existing CI validates code and artifacts; it does not deploy. The deployment CI job has no Cloudflare credentials and runs only tests, dry-run packaging and disposable local services.
 
 ## Preflight contract
 
@@ -82,12 +82,13 @@ Use `--secrets-file` only for an explicitly reviewed secret change/initial Worke
 { "contract": "scenographist.build/v1", "buildId": "46a6b9d02d1de601", "entry": "/assets/index-….js", "entrySha256": "<64 hex>" }
 ```
 
-The id is `SCENOGRAPHIST_BUILD_ID` when set at build time (1-64 letters, digits, `.`, `_`, `-`; for example a commit), otherwise 16 hex characters derived from the shell and the entry digest. `/api/health` is unchanged: the Worker and its assets are one deployed version, so the static file identifies the deployment. The file holds no secret.
+The id is `SCENOGRAPHIST_BUILD_ID` when set at build time (1-64 letters, digits, `.`, `_`, `-`; for example a commit), otherwise 16 hex characters derived from the shell and the entry digest. `/api/health` does not name the build: the Worker and its assets are one deployed version, so the static file identifies the deployment. The file holds no secret.
 
 | Check, in order | Failure code |
 | --- | --- |
 | `/api/health` answers 200 with `status: "ok"` | `SMOKE_HEALTH` |
 | health reports the expected environment | `SMOKE_ENVIRONMENT` |
+| health does not report `schema: "behind"`, meaning the database lacks a migration this Worker was built with | `SMOKE_SCHEMA` |
 | anonymous `/api/projects` is 401 | `SMOKE_ANONYMOUS_API` |
 | the root is the application shell (mount element and one module script, HTML comments ignored), not a maintenance or placeholder page | `SMOKE_SHELL` |
 | `/build.json` and the shell both name the expected build id | `SMOKE_BUILD_ID` |
@@ -102,7 +103,19 @@ The static checks read the HTML with patterns, not a browser. A page that keeps 
 
 `scripts/deployment/smoke.test.ts` (in `npm run test:deployment`) runs the smoke against a local stub server: a correct deployment passes, and a maintenance page at the root, a stale bundle, a broken script, the wrong build id and the wrong environment each fail with their own code. The five real-browser cases (hydrates; throws; mounts nothing; renders then throws; hidden `#root`) run when `SCENOGRAPHIST_SMOKE_HYDRATE=1` or `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` names a Chromium, and are skipped otherwise. `scripts/deployment/ci-smoke.ts` runs the same smoke against the compiled local Worker; it is static-only unless `SCENOGRAPHIST_SMOKE_HYDRATE=1`, and says which. The `deployment-preflight` CI job installs Chromium and sets `SCENOGRAPHIST_SMOKE_HYDRATE=1`, so there the browser cases cannot be skipped and the compiled Worker's deep link must hydrate.
 
-### Draw and Voice accessibility readback
+### Deep readiness check
+
+`/api/health` says only that the Worker answers. `GET /api/ready` asks what a request depends on: one fixed database query, a storage listing of at most one object, and whether the queue is bound (nothing is sent to it). Each check has a 2 second limit.
+
+- It is closed by default. Until `READINESS_SECRET` is set with `wrangler secret put READINESS_SECRET` (32 characters or more, random), it answers 404.
+- The caller sends the same value in the `X-Readiness-Secret` header. A missing or wrong value is a 401. The value is never accepted in the address.
+- All ok is a 200; any failure is a 503. Both carry `status`, `environment`, `timestamp` and `checks.database`, `checks.storage`, `checks.queue`, each with `status` (`ok` or `failed`) and `durationMs`. No error text, resource name or setting is included.
+- It spends the ordinary request limit, so probe it about once a minute, not faster.
+- Like `/api/health`, it is not counted in request telemetry, including refused calls. A 503 here is the probe's report, not a request error, so watch the probe's own result.
+
+Setting the secret is an owner step and has not been done in any environment. Nothing calls this endpoint yet: the outside probe and status page are separate work. The runtime smoke above does not use it.
+
+### Sketch and Speak accessibility readback
 
 Run the same Chromium check against a served `main` build and the deployed preview to compare their public build IDs and accessibility states. Pass the expected public build ID when it is known.
 
@@ -110,9 +123,9 @@ Run the same Chromium check against a served `main` build and the deployed previ
 node --import tsx scripts/deployment/draw-voice-accessibility.mjs https://OWNER_APPROVED_PREVIEW_ORIGIN EXPECTED_BUILD_ID
 ```
 
-The check verifies the Draw and Voice shells and entry bytes against the public manifest. It reads Chrome's computed accessibility tree at 1440 × 900 and 390 × 844 for the Draw rail and Voice controls, including tool selection and recording state. A synthetic stroke exercises keyboard Undo and Redo. A typed Voice brief is submitted once to a local refusal fixture, which checks that the draft stays editable. Use `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to select an installed Chromium binary.
+Sketching and speaking a brief are part of New scene (#155), and the old `/draw` and `/voice` addresses open it there: `/draw` with the sketch board over the brief, `/voice` on the brief with Speak in focus. The check verifies both shells and entry bytes against the public manifest. It reads Chrome's computed accessibility tree at 1440 × 900 and 390 × 844 for the board's rail and for Speak, Sketch, Use sample and Clear on the brief, including tool selection and the recording state. A synthetic stroke exercises keyboard Undo and Redo, and Add to brief is enabled only while there is a stroke. A brief typed after a recording stays in the field. Use `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to select an installed Chromium binary.
 
-The browser uses a fresh context with synthetic account and microphone fixtures. Application API access is intercepted, including the simulated project request. The JSON report records only release identity and control names and states. It describes the served client with synthetic state. Real account, microphone and assistive-technology acceptance require their own observations.
+The browser uses a fresh context with synthetic account and microphone fixtures. Application API access is intercepted: reads get empty fixtures, and any request that is not a read is stopped and fails the check, because none of these steps may send anything. The JSON report records only release identity and control names and states. It describes the served client with synthetic state. Real account, microphone and assistive-technology acceptance require their own observations.
 
 ## Reviewer connections during rollout
 
@@ -134,6 +147,8 @@ rollout or establish account readiness.
 ## Database initialization and migration history
 
 Local migrations use `--local`; every remote command must name the binding/config/environment/account. Compare the reviewed migration digest and full filenames with the target's actual `d1_migrations` history. Two historical files have numeric prefix `0004`; fresh local application includes both, but renaming either could replay already-applied SQL. The preflight reports that collision as a warning, requires both filenames to remain, and rejects any new duplicate number. Never mark unknown remote history applied or renumber it without reconciliation.
+
+Before writing a migration, take its number from the register: [migration-register.md](migration-register.md). It also says what breaks when a Worker is deployed before its migration, and which migrations cannot be undone.
 
 ### History preservation (#485, #486)
 
@@ -171,9 +186,11 @@ npx wrangler d1 migrations list DB --remote --env preview --config wrangler.toml
 npx wrangler d1 execute DB --remote --env preview --config wrangler.toml --command "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
 ```
 
+**The release that adds `v3` cannot be rolled back past.** Deploy it with `WITHDRAWAL_RECORD = "off"` and turn recording on in a later release; see [withdrawal-record.md](withdrawal-record.md#turning-it-on).
+
 **Order: migrate, then deploy.** `npm run deploy` (`operate.ts deploy`) builds and uploads the Worker only; it never applies D1 migrations, and a deployment preflight test pins that. Run `npm run db:migrate:remote` for the same target first and confirm with `wrangler d1 migrations list` that nothing is pending. In particular, migration `0013_admin.sql` must be applied before a Worker that includes the super admin code (#126 to #128) is deployed: every sign-in writes the session columns it adds, so the new Worker against the old schema fails sign-in. See [super-admin.md](super-admin.md#release-and-rollback). Likewise `0021_review_comment_operations.sql` goes before a Worker with review comment retries (#138): against the old schema, a reviewer's comment sent with an `Idempotency-Key` fails with 500 (comments without the header still work). Rolling that Worker back needs no schema change; see [review-links.md](review-links.md#retrying-a-comment-whose-acknowledgement-was-lost-138). `0022_take_publications.sql` goes before a Worker with take Publish (#316): against the old schema only `/api/takes/:id/publication` fails (500), and nothing else reads the table. Rolling that Worker back needs no schema change; published bytes stay in R2 under `users/{userId}/publications/` and the rows in D1. To withdraw Publish but keep receipts readable, remove only the POST route; see [take-publication.md](take-publication.md#publish-route-316). `0025_export_dispatch.sql` goes before a Worker with export dispatch recovery (#469): against the old schema creating a handoff package fails with 500. Rolling that Worker back needs no schema change; see [handoff-packages.md](handoff-packages.md#dispatch-and-repair-469-470-471). `0026_export_take_source_cleanup.sql` goes before a Worker with take identity and upload cleanup for packages (#488, #489): against the old schema creating a handoff package fails with 500. Rolling that Worker back needs no schema change, but the previous Worker closes open upload-cleanup records without deleting their objects; see [handoff-packages.md](handoff-packages.md#take-identity-and-cancelled-uploads-488-489) before rolling back.
 
-Remote initialization/migration is a write operation and was not run here. Existing resources with unexpected deployed bindings stop the guard; investigate the target rather than bypassing it. D1 schema migration is not a Durable Object migration. Preserve the existing `v1` GenerationJob and `v2` SceneGraph SQLite histories; do not remove/reuse tags or treat a Worker rollback as a DO data reset.
+Remote initialization/migration is a write operation and was not run here. Existing resources with unexpected deployed bindings stop the guard; investigate the target rather than bypassing it. D1 schema migration is not a Durable Object migration. Preserve the existing `v1` GenerationJob, `v2` SceneGraph and `v3` WithdrawalLog SQLite histories; do not remove/reuse tags or treat a Worker rollback as a DO data reset.
 
 ## Database backup and restoration
 
@@ -223,6 +240,8 @@ The owner must obtain both gated checkpoint permissions, use an authorized Linux
 
 ## Rollback
 
+The step-by-step check and the table of what can be undone: [deployed-release-acceptance.md](deployed-release-acceptance.md).
+
 Record the previous known-good version before any change. Confirm code compatibility with current D1/DO schema, queued jobs and static assets. Rollback restores Worker code/routing, not connected data. Do not combine code rollback with an unreviewed database rewind. Use the exact selected target and reviewed version:
 
 ```sh
@@ -231,6 +250,32 @@ npx wrangler rollback OWNER_REVIEWED_VERSION --env production --config wrangler.
 ```
 
 These are owner operations. Verify the target, preserve the incident/change record and repeat smoke/queue/data acceptance. If an old version cannot understand current schema or assets, use a reviewed forward fix. GPU worker rollback is separate: pin the previous reviewed image digest/model manifest/contract and reconcile any in-flight RunPod task before re-enabling it. Neither the preflight nor CI performs rollback.
+
+## Rotating SESSION_SECRET
+
+`SESSION_SECRET` signs two kinds of short-lived token: the 12-hour grant a reviewer gets after unlocking a password-protected review link, and the 2-hour file addresses given to a GPU host for one job. Sign-ins are not affected; they are database sessions. Review links themselves are stored as hashes and do not depend on this secret.
+
+The Worker signs new tokens with `SESSION_SECRET` only. When `SESSION_SECRET_PREVIOUS` is also set, it still accepts tokens signed with that older value.
+
+Before you start, you need the old value in hand. Cloudflare cannot show a stored secret: neither `wrangler` nor the dashboard reads one back. Step 1 therefore takes the old value from your own secret store. If you do not have it there, a rotation that breaks nothing is not possible; do not start at step 2 expecting a window. Use the leak path at the end of this section instead, and expect its cost: reviewers of password-protected links enter the password again, and GPU jobs in flight are retried.
+
+To rotate without breaking tokens that are already out:
+
+1. Set `SESSION_SECRET_PREVIOUS` to the value currently in `SESSION_SECRET`, copied from your own secret store.
+2. Set `SESSION_SECRET` to a new random value (at least 32 random bytes, for example `openssl rand -hex 32`). From now on everything new is signed with it.
+3. Wait at least 12 hours, the longest life of any token signed with the old value.
+4. Delete `SESSION_SECRET_PREVIOUS`. Tokens signed with the old value are refused from this point.
+
+```sh
+npx wrangler secret put SESSION_SECRET_PREVIOUS --env production --config wrangler.toml
+npx wrangler secret put SESSION_SECRET --env production --config wrangler.toml
+# at least 12 hours later
+npx wrangler secret delete SESSION_SECRET_PREVIOUS --env production --config wrangler.toml
+```
+
+These are owner operations. Enter values at the prompt, never as shell arguments, and keep them out of `wrangler.toml`, tickets and chat. Do steps 1 and 2 in that order: between them both names hold the same value, which is harmless. Rehearse on preview first.
+
+If the old value has leaked, or you do not hold a copy of it, skip the window: set the new `SESSION_SECRET` and make sure `SESSION_SECRET_PREVIOUS` is not set. Reviewers of password-protected links enter the password again, and a GPU job in flight fails its file transfer and must be retried.
 
 ## Owner readiness checklist
 

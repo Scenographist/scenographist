@@ -29,11 +29,11 @@
 // Every collected artifact has an idempotent ID (eventId in collector.mjs).
 
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, mkdirSync, openSync, writeFileSync, fsyncSync, closeSync, renameSync, rmSync, rmdirSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, mkdirSync, openSync, writeFileSync, fsyncSync, closeSync, renameSync, rmSync, rmdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BoundedInputError, LIMITS as INPUT_LIMITS, decodeUtf8, parseJson, safePath } from './bounded-input.mjs';
-import { ARTIFACT_NAME, CollectorError, SCHEMA as COLLECTION_SCHEMA, OUTCOMES, collectRun, eventId, writeCollection, isTransient, makeTransport } from './collector.mjs';
+import { ARTIFACT_NAME, CollectorError, SCHEMA as COLLECTION_SCHEMA, OUTCOMES, collectRun, eventId, writeCollection, isTransient, makeTransport, storable, validateCollectionRecord } from './collector.mjs';
 
 export const SCHEMA = 'sceno.intelligence.backfill-checkpoint/v1';
 export const CHECKPOINT_FILE = 'checkpoint.json';
@@ -293,14 +293,31 @@ function readStored(dir, segments, maxBytes) {
   return stat.isFile() && stat.size <= maxBytes ? readFileSync(path) : null;
 }
 
+/** Every path in a directory that is not itself a directory, plus empty directories. Links are listed, not followed. */
+function filesIn(dir, prefix = '') {
+  const names = readdirSync(join(dir, prefix), { withFileTypes: true });
+  if (!names.length && prefix) return [`${prefix}/`];
+  return names.flatMap((e) => (e.isDirectory() ? filesIn(dir, prefix ? `${prefix}/${e.name}` : e.name) : [prefix ? `${prefix}/${e.name}` : e.name]));
+}
+
 /**
  * The stored attempt's run record, when it is this repository, run and
  * attempt and everything it lists is there: each artifact's record.json
  * (except a refused one, which has none) naming the same artifact, run and
  * outcome, and each file that record says was stored, with its digest.
- * Null otherwise, so a partly restored attempt is never taken as collected.
+ * A stored file must also be what today's rules would store: an older collector
+ * kept text files, files of refused artifacts and names with a secret, and
+ * redacted less (#605). So the records must also fit today's schema, and nothing
+ * may be there that they do not list. `problem` is `store-outdated` for
+ * that and `store-mismatch` for anything else, so neither is taken as collected.
  */
 function storedRunRecord(outDir, repository, runId, attempt) {
+  let outdated = false;
+  const r = readRunRecord(outDir, repository, runId, attempt, () => (outdated = true));
+  return r && !outdated ? { record: r } : { problem: r ? 'store-outdated' : 'store-mismatch' };
+}
+
+function readRunRecord(outDir, repository, runId, attempt, onOutdated) {
   try {
     const dir = join(outDir, runId, String(attempt));
     if (!lstatSync(join(outDir, runId)).isDirectory() || !lstatSync(dir).isDirectory()) return null;
@@ -309,6 +326,11 @@ function storedRunRecord(outDir, repository, runId, attempt) {
     const isThis = (r) => r?.schema === COLLECTION_SCHEMA && r.repository === repository && r.run?.id === runId && r.run?.attempt === attempt;
     const r = load('_run.json');
     if (!isThis(r) || !Array.isArray(r.artifacts)) return null;
+    const listed = new Set(['_run.json']);
+    // Records written before #596 have no ID; apart from that they must be valid today.
+    const valid = (kind, record) => validateCollectionRecord(kind, record).length === 0;
+    const withId = (a, name) => (a.id === undefined && typeof name === 'string' ? { ...a, id: eventId(repository, runId, attempt, name) } : a);
+    if (!valid('run', { ...r, artifacts: r.artifacts.map((a) => withId(a, a?.name)) })) onOutdated();
     for (const a of r.artifacts) {
       if (!OUTCOMES.includes(a?.outcome)) return null;
       if (a.outcome === 'refused') continue;
@@ -317,17 +339,48 @@ function storedRunRecord(outDir, repository, runId, attempt) {
       if (a.id !== undefined && a.id !== eventId(repository, runId, attempt, a.name)) return null;
       const rec = load(a.name, 'record.json');
       if (!isThis(rec) || rec.id !== a.id || rec.artifact?.name !== a.name || rec.outcome !== a.outcome || !Array.isArray(rec.members)) return null;
+      if (!valid('artifact', withId(rec, a.name))) onOutdated();
+      listed.add(`${a.name}/record.json`);
       for (const m of rec.members) {
         if (!safePath(m?.path) || typeof m.stored !== 'boolean') return null;
         if (!m.stored) continue;
+        listed.add(`${a.name}/files/${m.path}`);
         const bytes = readStored(dir, [a.name, 'files', ...m.path.split('/')], INPUT_LIMITS.zipEntryBytes);
         if (createHash('sha256').update(bytes).digest('hex') !== m.storedSha256) return null;
+        const now = storable(m.path, bytes);
+        if (now?.text === undefined || !bytes.equals(Buffer.from(now.text, 'utf8'))) onOutdated();
       }
     }
+    if (filesIn(dir).some((path) => !listed.has(path))) onOutdated();
     return r;
   } catch {
     return null;
   }
+}
+
+/**
+ * Checks every attempt in a store against today's rules, also those the
+ * checkpoint calls collected. Reads only. Returns { checked, problems: [{ key, code }] };
+ * an entry that is not a run or an attempt is counted in `unknown`, never named.
+ */
+export function checkStore(outDir, repository) {
+  const problems = [];
+  let checked = 0;
+  let unknown = 0;
+  const own = new Set([CHECKPOINT_FILE, RECHECK_FILE]);
+  for (const run of readdirSync(outDir).sort()) {
+    const stat = lstatSync(join(outDir, run));
+    if (own.has(run) && stat.isFile()) continue;
+    if (!RUN_ID.test(run) || !stat.isDirectory()) { unknown++; continue; }
+    for (const attempt of readdirSync(join(outDir, run)).sort()) {
+      const key = `${run}/${attempt}`;
+      if (!KEY.test(key)) { unknown++; continue; }
+      checked++;
+      const { problem } = storedRunRecord(outDir, repository, run, Number(attempt));
+      if (problem) problems.push({ key, code: problem });
+    }
+  }
+  return { checked, unknown, problems };
 }
 
 /**
@@ -618,14 +671,14 @@ async function collectAttempt({ transport, repository, outDir, runId, attempt, e
   const dir = join(outDir, runId, String(attempt));
   if (existsSync(dir)) {
     const stored = storedRunRecord(outDir, repository, runId, attempt);
-    if (stored) return { state: 'collected', artifacts: stored.artifacts.length, recovered: true };
+    if (stored.record) return { state: 'collected', artifacts: stored.record.artifacts.length, recovered: true };
     // An empty directory is a claim left by a crash inside writeCollection,
     // before its rename. Remove it and collect again: rmdir refuses anything
     // that is not empty, so nothing written is lost.
     try {
       rmdirSync(dir);
     } catch {
-      return { state: 'failed', code: 'store-mismatch' };
+      return { state: 'failed', code: stored.problem };
     }
   }
   let collection;
@@ -659,7 +712,7 @@ async function collectAttempt({ transport, repository, outDir, runId, attempt, e
     if (e?.code === 'already-collected') {
       // Another process wrote it meanwhile.
       const stored = storedRunRecord(outDir, repository, runId, attempt);
-      return stored ? { state: 'collected', artifacts: stored.artifacts.length, recovered: true } : { state: 'failed', code: 'store-mismatch' };
+      return stored.record ? { state: 'collected', artifacts: stored.record.artifacts.length, recovered: true } : { state: 'failed', code: stored.problem };
     }
     return { state: 'failed', code: e?.code === 'invalid-record' ? 'invalid-record' : 'store-error' };
   }
@@ -667,10 +720,16 @@ async function collectAttempt({ transport, repository, outDir, runId, attempt, e
 
 // ---------------------------------------------------------------- CLI
 
-const USAGE = 'Usage: backfill.mjs <owner/name> --out <dir> [--workflow <file.yml>] [--pages <n>]';
+const USAGE = 'Usage: backfill.mjs <owner/name> --out <dir> [--workflow <file.yml>] [--pages <n>] | --check <dir>';
 
 async function main(argv, env) {
   const [repository, ...rest] = argv;
+  if (rest[0] === '--check') {
+    if (rest.length !== 2 || !REPOSITORY.test(repository)) throw new BackfillError('bad-request', USAGE);
+    const result = checkStore(rest[1], repository);
+    console.log(JSON.stringify(result));
+    return result.problems.length || result.unknown || !result.checked ? 1 : 0;
+  }
   const flags = {};
   for (let i = 0; i < rest.length; i += 2) {
     if (!['--out', '--workflow', '--pages'].includes(rest[i]) || rest[i + 1] === undefined) throw new BackfillError('bad-request', USAGE);

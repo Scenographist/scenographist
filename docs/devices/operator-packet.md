@@ -154,7 +154,7 @@ The wire counter can serve HTTPS itself, with a certificate from a certificate a
 
 Rehearsed on 10 December 2026 in iPhone 15 emulation in a cloud container, with a throwaway CA of the same shape. On `https://<LAN address>:4443` the page was a secure context, and `crypto.randomUUID` existed inside the app frame. Sign-in and a full collector sample worked, measured at 393×659, with 1,009,327 wire bytes for venue cold. Over `http://<LAN address>:4190` the same page was not secure and `crypto.randomUUID` was missing. That is not an iPhone run: trusting the CA on the phone is the step only a device can show.
 
-**Microphone: expect no prompt on any origin.** The app sends `Permissions-Policy: camera=(), microphone=()` (`worker/index.ts`). Under it, the browser refuses the microphone to the page without asking, even over HTTPS; desktop Chromium reported `allowsFeature('microphone') === false` on both origins. The voice brief's speech recognition therefore cannot get the microphone on any device until that header changes. Its owner decides; this packet does not change it. Record `microphone` as `prompt: "not-shown"` with what the Voice page did. Step 3 is not affected: it takes the photo through the file picker's camera (`capture="environment"`), which that policy does not block.
+**Microphone: expect no prompt on any origin.** The app sends `Permissions-Policy: camera=(), microphone=()` (`worker/index.ts`). Under it, the browser refuses the microphone to the page without asking, even over HTTPS; desktop Chromium reported `allowsFeature('microphone') === false` on both origins. The voice brief's speech recognition therefore cannot get the microphone on any device until that header changes. Its owner decides; this packet does not change it. Record `microphone` as `prompt: "not-shown"` with what Speak in New scene said (`/voice` opens it). A browser that reports the header says "Speech input is turned off on this site."; any other says the microphone was refused. Step 3 is not affected: it takes the photo through the file picker's camera (`capture="environment"`), which that policy does not block.
 
 ## 5. Open the collector
 
@@ -295,11 +295,11 @@ These checks were reported by Session 09 on 9 December. The first three came wit
 | F1 | "Field actions" landmark | Buttons "Select Q" (pressed), "Measure M", "Note N" (unavailable with nothing selected), "More ⇧M". Record how ⇧ is spoken |
 | F2 | "Field selection" region, polite live | Choosing Screen announces "Screen" and its provenance tag; with nothing selected, "No object selected" |
 | F3 | Choose an object | As section 9; choosing a row closes the dialog and focus returns to "Select Q" |
-| F4 | More | Dialog "More tools", description "Existing Studio tools use this scene and selection."; the scene behind cannot be reached by swiping; "Close" returns focus to "More ⇧M" |
+| F4 | More | Dialog "More tools", description "Existing Studio tools use this scene and selection."; the scene above and the Field actions stay in use, and can be reached by swiping (#156); "Close" returns focus to "More ⇧M" |
 | F5 | Rotation with More open and "position x" focused | Focus stays on the field; Close stays visible and announced. |
 | F6 | Back with a sheet open | The sheet closes, Studio field mode and the selection stay, and focus returns to the opening action ("More ⇧M", "Measure M" or "Select Q"); record what is announced. |
 | F7 | Largest system text, landscape | Canvas keeps at least half the width; the shell top bar overflow belongs to the shell owner |
-| F8 | Measure | Dialog "Measure scene distance"; fields "Point A x" … "Point B z"; after "Measure coordinates" the polite status reads "Scene distance 5.0 m" |
+| F8 | Measure | Dialog "Measure scene distance"; fields "Point A x" … "Point B z"; after "Measure coordinates" the polite status reads "Scene distance 5.00 m" |
 
 ### Studio pointer device checks (#5, #137)
 
@@ -735,7 +735,7 @@ Use the path for your device in [section 15](#15-run-sheet-one-path-per-os) as f
 | P3 | `/draw` | Draw a line along each of the four edges with one finger | Each line appears under the finger, and the page does not scroll |
 | P4 | `/draw` | Draw, turn the device, draw again, then Undo twice | The first drawing survives the turn, the second lands under the finger, and Undo removes them one at a time |
 | P5 | `/draw`, tablet with a pen | As P3 with the pen, with your palm resting on the screen | Only the pen draws |
-| P6 | `/draw` | Without drawing over it, find **Generate Image** and **Generate Vector**. Do not press them | Both are fully on screen, upright and in landscape |
+| P6 | `/draw` | Without drawing over it, find **Cancel** and **Add to brief**. Do not press them | Both are fully on screen, upright and in landscape |
 | P7 | New scene › Write a brief | Tap the brief, type three words, then twelve | The keyboard does not cover the brief or its message. The message gives the length needed and goes away at twelve words |
 
 Screen reader rows, text only, with the same rules as [section 9](#9-spoken-assistive-technology):
@@ -744,7 +744,7 @@ Screen reader rows, text only, with the same rules as [section 9](#9-spoken-assi
 | --- | --- | --- | --- |
 | P8 | `/draw` | The tool buttons | "Select tool", "Pen tool", "Eraser tool", "Line tool", "Rectangle tool" and "Circle tool", with the chosen one spoken as pressed or selected |
 | P9 | `/draw` | Colour, width, then the actions | "Stroke colour: Black" (or the current colour), "Stroke width: … px", "Undo", "Redo", "Download drawing as PNG to this device", "Clear drawing" |
-| P10 | `/voice` | The text field and its buttons | "Scene brief", "Send", "Start voice input" |
+| P10 | `/voice` | The brief field and its buttons in New scene | "Design brief or script page", "Speak", "Sketch" |
 | P11 | `/projects`, then a project | The view buttons and every button around the brief | Each has a name that says what it does. None is only "button" |
 
 P7 and P11 need [#903](https://github.com/Scenographist/scenographist/pull/903) and [#898](https://github.com/Scenographist/scenographist/pull/898); P1 needs [#891](https://github.com/Scenographist/scenographist/pull/891). Until each merges, run its rows on that pull request and set `build.ref` to match, as [section 8](#which-build-each-check-needs) explains.

@@ -200,6 +200,7 @@ export interface TaskRow {
   id: string;
   user_id: string;
   project_id: string | null;
+  project_live?: number;
   sprint_id: string | null;
   title: string;
   description: string;
@@ -220,7 +221,8 @@ export function toTask(row: TaskRow): Task {
     description: row.description,
     status: row.status as TaskStatus,
     priority: row.priority as TaskPriority,
-    projectId: row.project_id ?? undefined,
+    // 0 while the project is in Recently deleted: the task stays, its link waits.
+    projectId: row.project_live === 0 ? undefined : (row.project_id ?? undefined),
     sprintId: row.sprint_id ?? undefined,
     assignee: row.assignee ?? undefined,
     dueDate: row.due_date ?? undefined,

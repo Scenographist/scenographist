@@ -28,12 +28,12 @@ The npm lockfile also includes development and Express dependencies. Its package
 | Chat | The message is saved and answered with the refusal; no model runs | same |
 | Queue: first delivery, last attempt, dead-letter replay | Job ends as failed, its quote is removed, the message is acknowledged | three delivery counts, each delivered twice |
 | Retry and regenerate | 503; the ended job is unchanged | both actions |
-| Poll of a job the provider had accepted | Job ends with "inspect the provider before retrying"; task id and quote are kept | alarm, then a late alarm and a late delivery |
+| Poll of a job the provider had accepted | Job ends with "inspect the provider before retrying" and is marked for provider reconciliation; task id and quote are kept | alarm, then a late alarm and a late delivery |
 | Cancel | Cancelled here; no provider call | accepted job |
 
 Every case counts outbound `fetch` and Workers AI calls and expects none; the submission cases also expect no job, queue message or credit reservation. Control cases run a sample of the same paths with the policy off and expect a call or a job. These are local tests with synthetic keys. They say nothing about a deployed environment.
 
-Still open for the cutover: D23 itself, the old Express server, which this policy does not cover, and marking a job stopped while running for provider reconciliation once [#787](https://github.com/Scenographist/scenographist/pull/787) lands.
+Still open for the cutover: D23 itself and the old Express server, which this policy does not cover.
 
 ## Checks
 
@@ -64,7 +64,12 @@ Source of record for these decision IDs is [#439](https://github.com/Scenographi
 
 A lost submission response, interrupted submission watchdog, or interrupted
 poll that may have started another paid stage leaves the job in `failed` with
-the `provider-outcome-unknown` reason. Job reads expose
+the `provider-outcome-unknown` reason. So does every other ending of a job the
+provider had accepted that is not the provider's own final answer: no answer
+within the checks allowed, hosted work switched off, a provider key, clearance
+or price that changed while it ran, or a source that is no longer available.
+A world shows the ending in the scene, and is not generated again while its
+latest run is unresolved. Job reads expose
 `reconciliationRequired` for these records and for historical rows with the
 known interruption messages. The original job, recorded credit estimate, task
 reference and existing output keys remain available to the owner.

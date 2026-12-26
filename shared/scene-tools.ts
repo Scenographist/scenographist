@@ -109,7 +109,7 @@ export const sceneTools = [
   }),
   tool({
     name: "resize",
-    description: "Set an object's box size in metres.",
+    description: "Set an object's box size in metres. The centre stays where it is, so to keep the base in place, also move it by half the change in height.",
     input: opInput("resize"),
     jsonSchema: object({ id: idJson, size: sizeJson }, ["id", "size"]),
     spendsCredits: false,

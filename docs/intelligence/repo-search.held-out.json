@@ -1,0 +1,646 @@
+{
+ "schema": "sceno.intelligence.repo-search-eval/v1",
+ "head": "0c3769060f444938eb1e9a7a3e7d8a85b444665f",
+ "split": "held-out",
+ "parameters": {
+  "k1": 1.2,
+  "b": 0.75,
+  "pathWeight": 5
+ },
+ "tasksDigest": "a7b54176e9c5e3e7869f6ec82ac72f671266ec0a04dcdd0e41f97053a9c54d44",
+ "skipped": 1,
+ "ranked": {
+  "tasks": 99,
+  "foundIn1": 34,
+  "foundIn10": 70,
+  "foundIn50": 84,
+  "foundIn10Rate": 0.7071,
+  "foundIn10LowerBound": 0.611,
+  "meanReciprocalRank": 0.4656
+ },
+ "wordCount": {
+  "tasks": 99,
+  "foundIn1": 12,
+  "foundIn10": 46,
+  "foundIn50": 70,
+  "foundIn10Rate": 0.4646,
+  "foundIn10LowerBound": 0.3696,
+  "meanReciprocalRank": 0.244
+ },
+ "withoutNamedFiles": {
+  "ranked": {
+   "tasks": 67,
+   "foundIn1": 24,
+   "foundIn10": 46,
+   "foundIn50": 56,
+   "foundIn10Rate": 0.6866,
+   "foundIn10LowerBound": 0.568,
+   "meanReciprocalRank": 0.4635
+  },
+  "wordCount": {
+   "tasks": 67,
+   "foundIn1": 5,
+   "foundIn10": 34,
+   "foundIn50": 47,
+   "foundIn10Rate": 0.5075,
+   "foundIn10LowerBound": 0.3906,
+   "meanReciprocalRank": 0.2247
+  }
+ },
+ "rows": [
+  {
+   "commit": "d79bec7ad717a9179e010efe24a2bfd4af2718a7",
+   "named": false,
+   "ranked": 17,
+   "wordCount": 126
+  },
+  {
+   "commit": "2e06e9e17e7200d1e87b773b87af513628bd87d5",
+   "named": true,
+   "ranked": 1,
+   "wordCount": 10
+  },
+  {
+   "commit": "94f00598c41be440110df2b3534d3b392ea19f0a",
+   "named": false,
+   "ranked": 13,
+   "wordCount": 33
+  },
+  {
+   "commit": "a336438338b317fd9e42a8354ae918fb0c1e1585",
+   "named": true,
+   "ranked": 22,
+   "wordCount": 159
+  },
+  {
+   "commit": "b563890e9d66b1ae31365365ae05d801c6d63799",
+   "named": true,
+   "ranked": 21,
+   "wordCount": 82
+  },
+  {
+   "commit": "ec3e705c37c88b7d1fa5c9d79c801a794a06e075",
+   "named": true,
+   "ranked": 3,
+   "wordCount": 17
+  },
+  {
+   "commit": "4c123d8eebda2b5a5f690d0aafc40546c3edaa14",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 23
+  },
+  {
+   "commit": "7bce304911dc08fd60f9018c070ec121125bbd57",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 2
+  },
+  {
+   "commit": "77f7f724bc0e4660bdbd2d31875c1d5a9e206dbd",
+   "named": false,
+   "ranked": 2,
+   "wordCount": 2
+  },
+  {
+   "commit": "fc97f4116d855a5275b0a82fd563ddb79235acf6",
+   "named": false,
+   "ranked": 2,
+   "wordCount": 8
+  },
+  {
+   "commit": "407ccccdec01d97f78fd5f4e58f0610be5dd10db",
+   "named": false,
+   "ranked": 2,
+   "wordCount": 39
+  },
+  {
+   "commit": "8abf3adcd27dbe5fab9b9d7c6f5ac9b5282411d2",
+   "named": false,
+   "ranked": 26,
+   "wordCount": 220
+  },
+  {
+   "commit": "b42b708e35ec6e4348e8335a06ebcdf50868d0cf",
+   "named": true,
+   "ranked": 705,
+   "wordCount": 721
+  },
+  {
+   "commit": "8f342d49de154fa7fbc898dee862400e7e5e9309",
+   "named": true,
+   "ranked": 1,
+   "wordCount": 25
+  },
+  {
+   "commit": "f3f5dc3479168011f27cd50fc1abf90791a64cbd",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 3
+  },
+  {
+   "commit": "03b70bd35ee91d74893b77c0cdbfc534bf59720a",
+   "named": true,
+   "ranked": 6,
+   "wordCount": 12
+  },
+  {
+   "commit": "59ad35b4adc9dbdc9f000b84447a8862a3f4a45b",
+   "named": true,
+   "ranked": 158,
+   "wordCount": 330
+  },
+  {
+   "commit": "62f506c9b9265f40c0056d29a4dc90535b267da2",
+   "named": false,
+   "ranked": 210,
+   "wordCount": 197
+  },
+  {
+   "commit": "3adbc786b38023fe8c755e2fbf6ca21f88c9a58c",
+   "named": false,
+   "ranked": 502,
+   "wordCount": 149
+  },
+  {
+   "commit": "1ae163a9afca4a25676be6ffd96dc6a8f42ee742",
+   "named": true,
+   "ranked": 1,
+   "wordCount": 2
+  },
+  {
+   "commit": "e30c4618f89c2446487816873ee50fddcd37398c",
+   "named": true,
+   "ranked": 5,
+   "wordCount": 25
+  },
+  {
+   "commit": "161a72cf4777f95b92798e2a13c2d66c7de350b4",
+   "named": false,
+   "ranked": 179,
+   "wordCount": 173
+  },
+  {
+   "commit": "2c75c0ba24a83762a749c55bc470c2b2623c52d4",
+   "named": true,
+   "ranked": 1,
+   "wordCount": 11
+  },
+  {
+   "commit": "d23fb0657c7dd14e2cf7eb125879dbb01e803e34",
+   "named": false,
+   "ranked": 4,
+   "wordCount": 8
+  },
+  {
+   "commit": "ee7acf2c3aee8e1d4dd02d68d3dd51e9cb57633d",
+   "named": false,
+   "ranked": 8,
+   "wordCount": 12
+  },
+  {
+   "commit": "f1496ac6cf1b387392a1f4574a2b49991b42eb73",
+   "named": true,
+   "ranked": 2,
+   "wordCount": 25
+  },
+  {
+   "commit": "380ef8e5b1e8f78a7a95e4c88d45f335aa93020f",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 2
+  },
+  {
+   "commit": "aad77afa3585c1b9f387a150482c70961ac74307",
+   "named": true,
+   "ranked": 1,
+   "wordCount": 1
+  },
+  {
+   "commit": "58c8126573a1519177ef0a16530534941d84e31f",
+   "named": true,
+   "ranked": 1,
+   "wordCount": 1
+  },
+  {
+   "commit": "0f4e857981bb18d5f99e409ace6bb6f54f2f8d4f",
+   "named": false,
+   "ranked": 7,
+   "wordCount": 162
+  },
+  {
+   "commit": "433cb1c47e2cfa0f93e16362580295d0fbc789c6",
+   "named": false,
+   "ranked": 6,
+   "wordCount": 1
+  },
+  {
+   "commit": "68eda6e77acb1469f92c480ff2c8c0a234757c13",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 1
+  },
+  {
+   "commit": "cf2126bf631ac38cd124c297ca92711070a9b30b",
+   "named": true,
+   "ranked": 1,
+   "wordCount": 17
+  },
+  {
+   "commit": "8edcaf6c857cb27712678e6cecb93c0f7975aa7e",
+   "named": true,
+   "ranked": 2,
+   "wordCount": 38
+  },
+  {
+   "commit": "75c8b99db5fbf9976bf2d5618397a09266717d71",
+   "named": false,
+   "ranked": 4,
+   "wordCount": 56
+  },
+  {
+   "commit": "8e7c676dbb0be98d8b50cdc70a8096e90ca135e6",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 2
+  },
+  {
+   "commit": "bd3dfc99adb65295b4ae74892fb12c51b3a7295b",
+   "named": false,
+   "ranked": 3,
+   "wordCount": 38
+  },
+  {
+   "commit": "ff8b3339538222bf7c5eb77f4a5aedcf94418b0f",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 5
+  },
+  {
+   "commit": "bebc137960793a78bf1d214f0761697efc3a83f4",
+   "named": false,
+   "ranked": 13,
+   "wordCount": 152
+  },
+  {
+   "commit": "aa390414650b43fd3f6f8d47bff324940253f265",
+   "named": false,
+   "ranked": 11,
+   "wordCount": 4
+  },
+  {
+   "commit": "e48a96e2a28e1b936ac619d19577701f0a146ffd",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 4
+  },
+  {
+   "commit": "0494849927bda944d1eabd962a6e5b537cb91eea",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 4
+  },
+  {
+   "commit": "90435afa23a633a5615e29772dcf2b39d6d0d846",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 5
+  },
+  {
+   "commit": "80f93e3af3b6553981d53fe2963788b57e4777a0",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 8
+  },
+  {
+   "commit": "53cb6eb83f5a46cb8beb28bf24429342d2bf3387",
+   "named": false,
+   "ranked": 3,
+   "wordCount": 27
+  },
+  {
+   "commit": "7237a21ed57d21f132815b0c674170ec569b16c6",
+   "named": false,
+   "ranked": 127,
+   "wordCount": 92
+  },
+  {
+   "commit": "4aeacb8fc791bfd885055f9580162bf2178a6937",
+   "named": false,
+   "ranked": 40,
+   "wordCount": 289
+  },
+  {
+   "commit": "9f83dae5d45f4b03a35aea5b004745bad002f5b8",
+   "named": false,
+   "ranked": 66,
+   "wordCount": 58
+  },
+  {
+   "commit": "f1128fca32516aaef1fb46e566e911fda0fa7b6f",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 5
+  },
+  {
+   "commit": "2a91ec8a09f1a0792ac3ea56fee1a4f76b0fefe7",
+   "named": false,
+   "ranked": 944,
+   "wordCount": 664
+  },
+  {
+   "commit": "23dcb52db9850048a22aa439c8fa0091bdc20846",
+   "named": false,
+   "ranked": 3,
+   "wordCount": 44
+  },
+  {
+   "commit": "159ba92b39a913c38797fcc2f8e1eaeb7a6894e7",
+   "named": true,
+   "ranked": 2,
+   "wordCount": 323
+  },
+  {
+   "commit": "84804e747fda60a84e239e4534540927815e5f60",
+   "named": true,
+   "ranked": 5,
+   "wordCount": 1
+  },
+  {
+   "commit": "9d4541aa706de975e43b448c14d8f03ec4ea8871",
+   "named": false,
+   "ranked": 6,
+   "wordCount": 2
+  },
+  {
+   "commit": "6ba462454324348e9ce811f8c449f62c90b69c0d",
+   "named": true,
+   "ranked": 2,
+   "wordCount": 1
+  },
+  {
+   "commit": "f613f10f6648ebac9d7c95ad7f2e86411e7a3809",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 12
+  },
+  {
+   "commit": "cb2fed720bc34f5c58303221faf8076bccbdf6e2",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 2
+  },
+  {
+   "commit": "7ff3996810325ddec93eac6537b4bc31e210429f",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 6
+  },
+  {
+   "commit": "24521d17296160f3729cce45802be83459166e80",
+   "named": false,
+   "ranked": 105,
+   "wordCount": 195
+  },
+  {
+   "commit": "3f9945f11a32d76c9f455bd3d51e18a7ed818dd6",
+   "named": false,
+   "ranked": 9,
+   "wordCount": 5
+  },
+  {
+   "commit": "ddd8b41d0a012b1c3350a2731c8bfe8f1f778552",
+   "named": false,
+   "ranked": 4,
+   "wordCount": 2
+  },
+  {
+   "commit": "0efbf7c2ed19737ee6a0e41811afac87f564511a",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 2
+  },
+  {
+   "commit": "ecdc54a98c225e32e3abb5696f4e1cda96d3eb56",
+   "named": false,
+   "ranked": 3,
+   "wordCount": 2
+  },
+  {
+   "commit": "16224de0613468e9dcdcb0002bab46fd9efb6b22",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 8
+  },
+  {
+   "commit": "9074a8948705353cdcbebf3dccb823ff050114d7",
+   "named": false,
+   "ranked": 45,
+   "wordCount": 42
+  },
+  {
+   "commit": "22fd4afeb19dc6226f67a079b2b0b31f1d089714",
+   "named": false,
+   "ranked": 10,
+   "wordCount": 19
+  },
+  {
+   "commit": "a7d1077aee4156eb014cc9ec3ea2adc655ddcdcd",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 5
+  },
+  {
+   "commit": "e8baaeacdce1e1420713dbad1774237b244fdfee",
+   "named": false,
+   "ranked": 204,
+   "wordCount": 493
+  },
+  {
+   "commit": "6c59e21a5dd7ae2df01ed5a798ad80a84d6b110a",
+   "named": true,
+   "ranked": 331,
+   "wordCount": 75
+  },
+  {
+   "commit": "d5be83f8a5adb850c867e039519d3465ca930ea3",
+   "named": true,
+   "ranked": 581,
+   "wordCount": 1033
+  },
+  {
+   "commit": "745ae55c054ecba20a281a665e2bba0cf9101520",
+   "named": false,
+   "ranked": 2,
+   "wordCount": 2
+  },
+  {
+   "commit": "aaa852af3b64aca55829bbb0ea8e2a6546b40be7",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 1
+  },
+  {
+   "commit": "1f877099c7c58634fce244e7872bf29180c45ccc",
+   "named": true,
+   "ranked": 5,
+   "wordCount": 12
+  },
+  {
+   "commit": "d0f5a2c36324e8a2c9d70d1a26722adbd9703a27",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 15
+  },
+  {
+   "commit": "403ff66d79abc7cdb349cf9c899c148f6198bdbd",
+   "named": false,
+   "ranked": 14,
+   "wordCount": 25
+  },
+  {
+   "commit": "207c7f260d2a7ea662a1b263f998a819dbb1b731",
+   "named": false,
+   "ranked": 4,
+   "wordCount": 58
+  },
+  {
+   "commit": "23c5ef9b1b9e0192c6b3a3d650e38b08fab93d37",
+   "named": false,
+   "ranked": 3,
+   "wordCount": 4
+  },
+  {
+   "commit": "a6ed2fd2c0aad99acee1f97e776c7068032565c9",
+   "named": true,
+   "ranked": 1,
+   "wordCount": 1
+  },
+  {
+   "commit": "0ecccd06b0664eec5615cd01a9c212011e72df49",
+   "named": false,
+   "ranked": 2,
+   "wordCount": 2
+  },
+  {
+   "commit": "adf5477c653a952652b6525798656ed6bab9c461",
+   "named": false,
+   "ranked": 1131,
+   "wordCount": 1114
+  },
+  {
+   "commit": "4b97c2c76ffa042ff76bd7e103b90d454439b07d",
+   "named": true,
+   "ranked": 3,
+   "wordCount": 26
+  },
+  {
+   "commit": "af2e46c5d61a517511cee45879a69d3cb088e0b5",
+   "named": false,
+   "ranked": 3,
+   "wordCount": 7
+  },
+  {
+   "commit": "918af79e7b76ef3ea047e444bf1c5c54e922982e",
+   "named": true,
+   "ranked": 2,
+   "wordCount": 7
+  },
+  {
+   "commit": "45956b9f26e8e2feacf88ceb581f852158a88f73",
+   "named": false,
+   "ranked": 48,
+   "wordCount": 52
+  },
+  {
+   "commit": "942be1a919751402795b39efe7c3092be258fc30",
+   "named": true,
+   "ranked": 1,
+   "wordCount": 1
+  },
+  {
+   "commit": "4ba1fb6e0805523e766b1d85da16a8d98a40bb85",
+   "named": false,
+   "ranked": 32,
+   "wordCount": 14
+  },
+  {
+   "commit": "2ccce7749c1cd2aa853556784a0df4f2c57f4823",
+   "named": true,
+   "ranked": 1,
+   "wordCount": 1
+  },
+  {
+   "commit": "e17f05ce2853998377496ac1ae2866639cf57a8c",
+   "named": false,
+   "ranked": 432,
+   "wordCount": 51
+  },
+  {
+   "commit": "ded6f71498595742ede98873855052f207db5f2d",
+   "named": false,
+   "ranked": 125,
+   "wordCount": 798
+  },
+  {
+   "commit": "1d9660ffd4dd33c90404d30f69a136061da0b489",
+   "named": true,
+   "ranked": 12,
+   "wordCount": 57
+  },
+  {
+   "commit": "5a5d78854897ee703834eb6ba865ed8d18b26ed5",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 7
+  },
+  {
+   "commit": "709c49de1ed58c3f268881d25d66beaa2ead69ba",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 1
+  },
+  {
+   "commit": "b6d8f3876ee335ebf300bc674d713a49c26aca9a",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 1
+  },
+  {
+   "commit": "bd59756d2c8df436bf00d43dc4b271425bc6d6fe",
+   "named": true,
+   "ranked": 18,
+   "wordCount": 2
+  },
+  {
+   "commit": "d5694e41dd3fa67983a714efbf399894029f58d4",
+   "named": false,
+   "ranked": 6,
+   "wordCount": 234
+  },
+  {
+   "commit": "2c820e39165105f48d06e1efab2927bd9dd7c47f",
+   "named": true,
+   "ranked": 2,
+   "wordCount": 7
+  },
+  {
+   "commit": "b41335342be72d2a577bd7cef54b1258de17e2bd",
+   "named": true,
+   "ranked": 6,
+   "wordCount": 12
+  },
+  {
+   "commit": "2728425cc7be8c5247469abb982080d33fc68755",
+   "named": false,
+   "ranked": 1,
+   "wordCount": 2
+  },
+  {
+   "commit": "029cfa04100bec12982f1c2df989ea6827c857df",
+   "named": true,
+   "ranked": 5,
+   "wordCount": 67
+  }
+ ]
+}

@@ -52,6 +52,10 @@ test('edits made offline stay on screen, say they are not saved, and are saved i
   await fixtureOwner(context, 'unsaved-offline');
   const scene = await create(context), peer = await peerOf(context, baseURL!);
   await select(page, scene);
+  // When it was saved goes with the connection, and is not asked for without one.
+  const savedAt = page.getByTestId('studio-saved'), asked: string[] = [];
+  await expect(savedAt).toBeVisible();
+  page.on('request', (req) => { if (req.url().includes('/ops?since=')) asked.push(req.url()); });
   await context.setOffline(true);
   await commit(page, '2');
   await expect(status(page)).toHaveText('Offline · 1 change not saved yet; kept here and sent when you reconnect');
@@ -60,6 +64,7 @@ test('edits made offline stay on screen, say they are not saved, and are saved i
   await expect(status(page)).toContainText('2 changes not saved yet');
   await expect(page.getByLabel('size width', { exact: true })).toHaveValue('2');
   await expect(page.locator('body')).not.toContainText(RAW);
+  await expect(savedAt).toHaveCount(0);expect(asked).toEqual([]);
   await info.attach('offline', { body: await page.screenshot(), contentType: 'image/png' });
   expect((await read(peer, scene)).revision).toBe(scene.revision);
   // Leaving Studio keeps them too; only a reload would not, and it warns.
@@ -69,6 +74,7 @@ test('edits made offline stay on screen, say they are not saved, and are saved i
   await expect.poll(async () => (await read(peer, scene)).objects[0].size).toMatchObject({ width: 2, depth: 3 });
   expect((await read(peer, scene)).revision).toBe(scene.revision + 2);
   await expect.poll(() => warns(page)).toBe(false);
+  await expect(savedAt).toBeVisible();
   await peer.close();
 });
 
@@ -182,6 +188,7 @@ test('an edit made offline that meets a newer revision waits for a choice and ov
   await page.getByRole('button', { name: 'Outliner', exact: true }).click();
   await page.getByRole('button', { name: 'Bench', exact: true }).click();
   await page.getByRole('button', { name: 'Inspector', exact: true }).click();
+  await expect(page.getByTestId('studio-saved')).toHaveCount(1);
   await context.setOffline(true);
   await commit(page, '2');
   await expect(status(page)).toContainText('1 change not saved yet');
@@ -192,9 +199,12 @@ test('an edit made offline that meets a newer revision waits for a choice and ov
   await expect(card).toContainText('Resize Bench to 2');
   await expect(page.getByLabel('size width', { exact: true })).toHaveValue('7');
   expect(await width(peer, scene)).toBe(7);
+  // Not "Saved 14:02" beside a change that is not.
+  await expect(page.getByTestId('studio-saved')).toHaveCount(0);
   await info.attach('conflict', { body: await page.screenshot(), contentType: 'image/png' });
   await card.getByRole('button', { name: 'Save my change' }).click();
   await expect(card).toHaveCount(0);
+  await expect(page.getByTestId('studio-saved')).toHaveCount(1);
   await expect.poll(() => width(peer, scene)).toBe(2);
   expect((await read(peer, scene)).revision).toBe(scene.revision + 2);
   await peer.close();
@@ -274,5 +284,48 @@ test('a scene that cannot be loaded says why in plain words', async ({ page, con
   await expect(page.locator('body')).not.toContainText(RAW);
   await page.unroute(`**/api/scenes/${scene.id}`);
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Unsaved edits', exact: true })).toBeVisible();
+});
+
+// Studio asks again by itself: when the live connection opens, and every five seconds without one.
+for (const live of ['opens late', 'never opens']) test(`the page of a scene that cannot be loaded stays put when the live connection ${live}`, async ({ page, context }) => {
+  await fixtureOwner(context, 'unsaved-replies');
+  const scene = await create(context);
+  let asked = 0, failing = true;
+  await page.routeWebSocket(/\/live$/, async (ws) => {
+    if (live === 'never opens') return void ws.close();
+    await expect.poll(() => asked).toBe(1);
+    await page.getByRole('button', { name: 'New empty scene' }).and(page.locator(':focus')).waitFor();
+    ws.connectToServer();
+  });
+  await page.route(`**/api/scenes/${scene.id}`, async (route) => {
+    asked++;
+    if (!failing) return route.continue();
+    // Long enough to see what the page shows meanwhile.
+    if (asked > 1) await new Promise((done) => setTimeout(done, 500));
+    await route.fulfill({ status: 503, json: { detail: 'synthetic' } });
+  });
+  await page.goto(`/studio/${scene.id}`);
+  const heading = page.getByRole('heading', { name: 'Scene could not be opened' }), other = page.getByRole('button', { name: 'New empty scene' });
+  await expect(heading).toBeVisible();
+  await page.evaluate(() => {
+    const w = window as unknown as { blinks: number };w.blinks = 0;
+    new MutationObserver(() => { if (document.body.innerText.includes('Loading scene')) w.blinks++; }).observe(document.body, { subtree: true, childList: true });
+  });
+  await other.focus();
+  const again = page.waitForResponse((r) => r.url().endsWith(`/api/scenes/${scene.id}`), { timeout: 15_000 });
+  await again;
+  await expect(heading).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { blinks: number }).blinks), 'times the page was replaced').toBe(0);
+  await expect(other).toBeFocused();
+
+  // Retry says so while it asks, and the scene opens once it can be read.
+  const retry = page.getByRole('button', { name: 'Retry', exact: true });
+  await retry.click();
+  await expect(page.getByRole('button', { name: 'Retrying…' })).toBeDisabled();
+  await expect(retry).toBeEnabled();
+  failing = false;
+  await retry.click();
+  await expect(heading).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Unsaved edits', exact: true })).toBeVisible();
 });

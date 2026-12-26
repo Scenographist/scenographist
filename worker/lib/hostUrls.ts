@@ -6,7 +6,11 @@
  * A token names one R2 key to GET, or one key prefix to PUT under, and an
  * expiry. It is an HMAC-SHA-256 over the payload, keyed by SESSION_SECRET with
  * a purpose label, so it cannot be used as or confused with a session.
+ * Checking also accepts the previous secret while one is configured, so a
+ * rotation does not strand a GPU job that is already running.
  */
+import { sameBytes, secretList, type VerifySecrets } from "./signingSecrets";
+
 const PURPOSE = "host-files:v1:";
 /** Long enough for a queued GPU job and its uploads; short enough to be useless after. */
 export const HOST_URL_TTL_MS = 2 * 60 * 60 * 1000;
@@ -49,11 +53,12 @@ export async function signHostGrant(secret: string, grant: HostGrant) {
 
 /** The grant, or null when the token is malformed, forged or expired. */
 export async function verifyHostGrant(
-  secret: string,
+  secrets: VerifySecrets,
   token: string,
   now = Date.now(),
 ): Promise<HostGrant | null> {
-  if(typeof secret!=="string" || !secret.length)return null;
+  const accepted = secretList(secrets);
+  if(!accepted.length || accepted.some((secret)=>typeof secret!=="string" || !secret.length))return null;
   if (token.length > 4096) return null;
   const [payload, signature, extra] = token.split(".");
   if (!payload || !signature || extra !== undefined) return null;
@@ -63,11 +68,12 @@ export async function verifyHostGrant(
   } catch {
     return null;
   }
-  const expected = await mac(secret, payload);
-  if (given.length !== expected.length) return null;
-  let diff = 0;
-  for (let i = 0; i < expected.length; i++) diff |= given[i] ^ expected[i];
-  if (diff) return null;
+  // Every accepted secret is checked in full, with no early exit, so timing
+  // does not show which one matched.
+  let ok = 0;
+  for (const secret of accepted)
+    ok |= sameBytes(given, await mac(secret, payload)) ? 1 : 0;
+  if (!ok) return null;
   try {
     const grant = JSON.parse(
       new TextDecoder().decode(fromB64url(payload)),

@@ -2,6 +2,8 @@ import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
+import { BILLING_STATUS_KEY } from "@/hooks/use-checkout-confirming";
+import type { BillingStatus } from "@shared/billing-status";
 import {
   BILLING_UNAVAILABLE_MESSAGE,
   PLAN_PRICES_FRESH_MS,
@@ -9,6 +11,7 @@ import {
   isBillingUnavailable,
   currentTier,
   isCheckoutPending,
+  isConfirming,
   markCheckoutPending,
   planAction,
   planActionMessage,
@@ -41,7 +44,9 @@ export function PlanCheckoutRunner() {
     void (async () => {
       try {
         const products = await client.fetchQuery<{ data: StripeProduct[] }>({ queryKey: ["/api/stripe/products"], staleTime: PLAN_PRICES_FRESH_MS });
-        const action = planAction(user as BillingUser, tier, products?.data ?? []);
+        // Paid on another device, perhaps. If this cannot be read, the server's checkout guard still holds.
+        const status = await client.fetchQuery<BillingStatus>({ queryKey: BILLING_STATUS_KEY, staleTime: 0 }).catch(() => null);
+        const action = planAction(user as BillingUser, tier, products?.data ?? [], isConfirming(status));
         const message = planActionMessage(action, name);
         if (message) {
           toast({ title: `${name} plan`, description: message });
@@ -75,7 +80,10 @@ export function PlanCheckoutRunner() {
     markCheckoutPending();
     toast({ title: "Thanks — confirming your payment", description: "Your plan updates as soon as Stripe confirms it." });
     const timers = REFRESH_AFTER_MS.map((ms) =>
-      setTimeout(() => void client.invalidateQueries({ queryKey: ["/api/auth/user"] }), ms),
+      setTimeout(() => {
+        void client.invalidateQueries({ queryKey: ["/api/auth/user"] });
+        void client.invalidateQueries({ queryKey: BILLING_STATUS_KEY });
+      }, ms),
     );
     return () => timers.forEach(clearTimeout);
   }, [client, toast]);

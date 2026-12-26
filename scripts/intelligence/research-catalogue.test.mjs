@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -25,6 +25,12 @@ for wave, members in sources.items():
                 rows = [[r(n), 'unchecked claim: "permission"'] for n in range((wave - 1) * 20 + 1, wave * 20 + 1)]
                 if mode == "duplicate" and wave == 1: rows.append(rows[0])
                 if mode == "missing" and wave == 1: rows.pop(0)
+                if wave == 7 and mode in ("later", "later-changed"): rows.append([r(141), mode])
+                if wave == 7 and mode == "later-short": rows.append([prefix + "0141", mode])
+                if wave == 7 and mode == "later-lower": rows.append([r(141).lower(), mode])
+                if wave == 7 and mode == "later-space": rows.append([r(141) + " ", mode])
+                if wave == 7 and mode == "later-blank": rows.append(["", mode])
+                if wave == 7 and mode == "duplicate-space": rows.append([r(1) + " ", mode])
             elif kind == "revision" and wave == 7 and member.startswith("consolidated"):
                 rows = [[r(1), "new unreviewed rights claim"]]
             elif kind == "damaged":
@@ -46,6 +52,13 @@ for wave, members in sources.items():
             z.writestr(member, text.getvalue())
         z.writestr("ignored.sh", "Should never be read or run.")
         if mode == "archive-duplicate" and wave == 1: z.writestr(members[0][0], "duplicate")
+    if mode == "corrupt" and wave == 1:
+        with zipfile.ZipFile(path) as z:
+            info = z.getinfo(members[0][0])
+        data = bytearray(path.read_bytes())
+        start = info.header_offset + 30 + len(info.filename)
+        data[start:start + 8] = b"\xff" * 8
+        path.write_bytes(bytes(data))
 `;
 
 function setup(t, mode = 'normal') {
@@ -53,11 +66,14 @@ function setup(t, mode = 'normal') {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const source = join(root, 'input');
   mkdirSync(source);
-  const generate = spawnSync('python3', ['-I', '-c', MINT, script, source, mode], { encoding: 'utf8' });
-  assert.equal(generate.status, 0, generate.stderr);
+  const mint = (as) => {
+    const generate = spawnSync('python3', ['-I', '-c', MINT, script, source, as], { encoding: 'utf8' });
+    assert.equal(generate.status, 0, generate.stderr);
+  };
+  mint(mode);
   const path = join(root, 'report.json');
-  const invoke = (flag) => spawnSync('python3', ['-I', script, '--source', source, flag, path], { encoding: 'utf8' });
-  return { path, invoke };
+  const invoke = (flag, ...more) => spawnSync('python3', ['-I', script, '--source', source, flag, path, ...more], { encoding: 'utf8' });
+  return { path, invoke, mint };
 }
 
 test('catalogue IDs and both source versions survive idempotent private import and readback', (t) => {
@@ -112,4 +128,39 @@ test('refuses a changed report, missing or duplicated original ID, and ambiguous
     assert.equal(result.status, 2);
     assert.match(result.stderr, message);
   }
+});
+
+test('a later original never disappears: an ID it cannot read, or another number of IDs, is refused', (t) => {
+  const good = setup(t, 'later');
+  assert.equal(good.invoke('--out', '--ids', '141').status, 0);
+  assert.equal(JSON.parse(readFileSync(good.path)).catalogue.at(-1).id, prefix + '141');
+  assert.equal(good.invoke('--verify', '--ids', '141').status, 0);
+  for (const mode of ['later-short', 'later-lower', 'later-space', 'later-blank', 'duplicate-space']) {
+    const { invoke, path } = setup(t, mode);
+    const result = invoke('--out');
+    assert.equal(result.status, 2, mode);
+    assert.match(result.stderr, /no catalogue ID in the original row 07\/resources_new\.tsv:22/, mode);
+    assert.ok(!existsSync(path), mode);
+  }
+  const dropped = setup(t).invoke('--out', '--ids', '141');
+  assert.equal(dropped.status, 2);
+  assert.match(dropped.stderr, /140 original catalogue IDs, expected 141/);
+});
+
+test('a source that changed is refused, and the first report stays', (t) => {
+  const { path, invoke, mint } = setup(t, 'later');
+  assert.equal(invoke('--out').status, 0);
+  const bytes = readFileSync(path);
+  mint('later-changed');
+  assert.match(invoke('--out').stderr, /already names different bytes/);
+  assert.match(invoke('--verify').stderr, /does not match source readback/);
+  assert.deepEqual(readFileSync(path), bytes);
+});
+
+test('a damaged archive is refused without a traceback', (t) => {
+  const { path, invoke } = setup(t, 'corrupt');
+  const result = invoke('--out');
+  assert.equal(result.status, 2);
+  assert.equal(result.stderr, 'reconciliation refused: unavailable or invalid source\n');
+  assert.ok(!existsSync(path));
 });

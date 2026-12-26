@@ -38,6 +38,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(sample).toHaveCSS('background-color', 'rgb(83, 247, 204)');
     for (const name of [/^Start blank/, /from brief/i]) await expect(firstRun.getByRole('button', { name })).not.toHaveCSS('background-color', 'rgb(83, 247, 204)');
     await expect(firstRun.getByText('Free · 0 credits · Undo kept in Studio')).toBeVisible();
+    // The card shows the sample's plan, inside the card at both sizes.
+    const plan = firstRun.getByTestId('sample-plan');
+    await expect(plan.getByRole('img', { name: /^Harbour light exhibition plan: Arrival, Archive, Reveal/ })).toBeVisible();
+    await expect(plan).toContainText('Sample · 3 rooms · 1 route · 3 stops');
+    const card = (await firstRun.getByTestId('start-sample').boundingBox())!, drawn = (await plan.boundingBox())!;
+    expect(drawn.x).toBeGreaterThanOrEqual(card.x); expect(drawn.x + drawn.width).toBeLessThanOrEqual(card.x + card.width);
+    await expect(sample).toBeInViewport({ ratio: 1 });
     await expect(page.getByTestId('beside-spend')).toContainText('Spend on this path · 0 credits');
 
     // Zero counters, usage and filters are out of the default view.
@@ -73,7 +80,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     // Returning: Resume on that scene, with its plan and saved time, then New scene.
     await page.goto('/dashboard');
     const resume = page.getByTestId('resume');
-    await expect(resume.getByRole('heading', { name: 'Three-room exhibition' })).toBeVisible();
+    await expect(resume.getByRole('heading', { name: 'Harbour light exhibition' })).toBeVisible();
     await expect(resume.getByTestId('resume-saved')).toContainText(/^Saved .+ · Studio$/);
     await expect(resume.getByRole('img', { name: /^Plan footprint/ })).toBeVisible();
     const resumeLink = resume.getByRole('link', { name: /^Resume/ });
@@ -86,9 +93,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     if (viewport.width === 390) expect(await minTarget(page, resume)).toBeGreaterThanOrEqual(44);
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(new RegExp(`/studio/${sceneId}$`));
-    await expect(page.getByRole('heading', { name: 'Three-room exhibition', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Harbour light exhibition', exact: true })).toBeVisible();
     const saved = await (await context.request.get(`/api/scenes/${sceneId}`)).json() as { objects: { name: string }[] };
-    for (const room of ['Entrance', 'Projection', 'Quiet exit']) expect(saved.objects.map((o) => o.name).join(' ')).toContain(room);
+    for (const room of ['Arrival', 'Archive', 'Reveal', 'Opening A', 'Opening B']) expect(saved.objects.map((o) => o.name).join(' ')).toContain(room);
     expect(paid).toEqual([]);
   });
 }

@@ -2,7 +2,8 @@
  * Bindings available to every Worker request.
  *
  * Anything secret (SESSION_SECRET, GOOGLE_CLIENT_SECRET, STRIPE_*, MESHY_API_KEY,
- * TRIPO_API_KEY, WORLDLABS_API_KEY, SAM3D_API_KEY, SUPER_ADMIN_BOOTSTRAP_SHA256)
+ * TRIPO_API_KEY, WORLDLABS_API_KEY, SAM3D_API_KEY, SUPER_ADMIN_BOOTSTRAP_SHA256,
+ * READINESS_SECRET)
  * is set via `wrangler secret put` and arrives here as a plain string; it is
  * never checked into wrangler.toml.
  */
@@ -15,6 +16,8 @@ export interface RateLimiter {
 export interface Env {
   CF_VERSION_METADATA?: {id:string;tag?:string;timestamp?:string};
   SCENE_GRAPH: DurableObjectNamespace;
+  /** Deletions and revocations, one object per account, outside D1 (#548). */
+  WITHDRAWAL_LOG: DurableObjectNamespace<import("./durable/WithdrawalLog").WithdrawalLog>;
   DB: D1Database;
   BUCKET: R2Bucket;
   AI: Ai;
@@ -36,8 +39,15 @@ export interface Env {
   RL_MCP: RateLimiter;
 
   ENVIRONMENT: string;
+  /** Local fleet fixture: seconds until a tenant counts as starving, a node's turn, and time to replace it. Unset: off. */
+  FLEET_REBALANCE?: string;
 
   SESSION_SECRET: string;
+  /**
+   * The secret that SESSION_SECRET replaced, set only during a rotation.
+   * Tokens signed with it are still accepted; nothing new is signed with it.
+   */
+  SESSION_SECRET_PREVIOUS?: string;
 
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
@@ -54,6 +64,8 @@ export interface Env {
 
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
+  /** "on" only after the owner approves real payments. A live key does nothing without it. */
+  STRIPE_LIVE?: string;
 
   /** Third-party text/image-to-3D provider (Meshy). */
   MESHY_API_KEY?: string;
@@ -83,6 +95,13 @@ export interface Env {
   SUPER_ADMIN_BOOTSTRAP_SHA256?: string;
 
   /**
+   * Shared secret for the deep readiness check, GET /api/ready (PRD8). The
+   * caller sends it in X-Readiness-Secret. Unset, or shorter than 32
+   * characters, means the endpoint answers 404. See services/readiness.ts.
+   */
+  READINESS_SECRET?: string;
+
+  /**
    * First-party execution policy (#372): "first-party-only" refuses every
    * hosted provider. Unset keeps today's behaviour. See services/executionPolicy.ts.
    */
@@ -93,6 +112,9 @@ export interface Env {
 
   /** Kill switch (#127): "off" stops request telemetry writes without a deploy. */
   TELEMETRY?: string;
+
+  /** "on" records deletions and revocations (#548). Anything else records nothing. See docs/withdrawal-record.md. */
+  WITHDRAWAL_RECORD?: string;
 
   /** Optional AI Gateway id; when set, Workers AI calls are routed through it. */
   AI_GATEWAY_ID?: string;

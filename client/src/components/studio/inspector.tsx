@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { resizeOps } from "@shared/resize";
 import { combinedBox, paletteOf, type Scene, type SceneObject, type SceneOp, type SceneLog } from "@shared/scene";
 import { CadRecipeEditor } from "./cad-recipe-editor";
 import { FabricationFitCheck } from "./fabrication-fit-check";
@@ -10,6 +11,7 @@ import { LengthInput } from "@/components/ui/length-input";
 import { Input } from "@/components/ui/input";
 import { serverReason } from "@/lib/request-reason";
 import { formatLength, useDisplayUnits } from "@/lib/units";
+import { envelopeStatus } from "@shared/lens/stage/envelope";
 import { GenerateControls } from "./generate-controls";
 import { blockoutKinds, blockoutSettings } from "@shared/scene";
 import { Switch } from "@/components/ui/switch";
@@ -48,6 +50,7 @@ export function Inspector({
   active?: boolean;
 }) {
   const units = useDisplayUnits();
+  const playingArea = object && envelopeStatus(scene, object, units);
   const history = useQuery<SceneLog[]>({
     queryKey: [`/api/scenes/${scene.id}/ops?since=0&objectId=${object?.id}`],
     enabled: !!object,
@@ -204,7 +207,7 @@ export function Inspector({
                   onBlur={e => { const v=e.target.valueAsNumber; if(Number.isFinite(v) && v!==value) onEdit([{type:'rotate',id:object.id,rotation:{...object.rotation,[axis]:v}}]); }}
                 /> : <LengthInput key={`${object.id}-${transform}-${axis}`} aria-label={`${transform} ${axis}`} value={value}
                   min={transform === 'size' ? Number.MIN_VALUE : undefined}
-                  onCommit={v => onEdit([transform === 'position' ? {type:'move',id:object.id,position:{...object.position,[axis]:v}} : {type:'resize',id:object.id,size:{...object.size,[axis]:v}}])} />}
+                  onCommit={v => onEdit(transform === 'position' ? [{type:'move',id:object.id,position:{...object.position,[axis]:v}}] : resizeOps(object, axis as keyof typeof object.size, v))} />}
                 <span className="text-muted-foreground">
                   {transform === "rotation"
                     ? `${value.toFixed(1)}°`
@@ -215,6 +218,7 @@ export function Inspector({
           </div>
         </fieldset>
       ))}
+      {playingArea && <p className="text-xs text-muted-foreground" data-testid="playing-area-status">{playingArea}</p>}
       {(() => {
         const Section = inspectorSection(object.kind);
         return Section ? (
@@ -332,7 +336,7 @@ export function SceneSummary({ scene, children }: { scene: Scene; children?: Rea
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
         <dt className="text-muted-foreground">Discipline</dt>
         <dd>{scene.discipline}</dd>
-        <dt className="text-muted-foreground">Bounds</dt>
+        <dt className="text-muted-foreground">{scene.discipline === "stage" ? "Playing area" : "Bounds"}</dt>
         <dd>
           {formatLength(scene.bounds.width)} × {formatLength(scene.bounds.depth)} ×{" "}
           {formatLength(scene.bounds.height)}
@@ -501,7 +505,7 @@ export function BlockoutFields({
   ) => (
     <label className="text-[11px]" key={label}>
       {label}
-      {unit === 'm' ? <LengthInput aria-label={label} value={value} disabled={disabled || fixed} min={['Width','Depth','Height'].includes(label) ? Number.MIN_VALUE : undefined} onCommit={v => onEdit(apply(v))} /> : <Input
+      {unit === 'm' ? <LengthInput key={object.id} aria-label={label} value={value} disabled={disabled || fixed} min={['Width','Depth','Height'].includes(label) ? Number.MIN_VALUE : undefined} onCommit={v => onEdit(apply(v))} /> : <Input
         key={`${object.id}-${label}-${value}`}
         aria-label={label}
         type="number"
@@ -518,20 +522,7 @@ export function BlockoutFields({
       </span>
     </label>
   );
-  const resize = (axis: "width" | "depth" | "height") => (v: number): SceneOp[] => {
-    const size = { ...object.size, [axis]: v };
-    // Height grows upward from the current elevation.
-    return axis === "height"
-      ? [
-          { type: "resize", id: object.id, size },
-          {
-            type: "move",
-            id: object.id,
-            position: { ...object.position, y: elevation + v / 2 },
-          },
-        ]
-      : [{ type: "resize", id: object.id, size }];
-  };
+  const resize = (axis: "width" | "depth" | "height") => (v: number) => resizeOps(object, axis, v);
   return (
     <fieldset className="space-y-2 border-t pt-3" aria-label="Blockout">
       <legend className="text-xs">Blockout · {object.kind}</legend>

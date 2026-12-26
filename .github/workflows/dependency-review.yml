@@ -20,4 +20,6 @@ jobs:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: low
+          # The action's default is runtime only, which passed a critical advisory in a build tool.
+          fail-on-scopes: runtime, development, unknown
           comment-summary-in-pr: never

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Scene } from "@shared/scene";
 import { reviewStops, type ReviewStopCarry } from "@shared/review-stops";
+import { xrWorldFromSnapshot } from "@shared/xr/navigation";
+import type { XrStage } from "@/lib/xr-present";
 import { scoreOf } from "@shared/playback/score";
 import type { ReviewCueAnchor } from "@shared/playback/review-pin";
 import { ComparisonControls, useReviewComparison, type ReviewData } from "@/components/review/comparison";
@@ -23,6 +25,8 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useShortcut, registerShortcut } from "@/lib/shortcuts";
 import { CommandPalette } from "@/components/command-palette";
 import { formatLength } from "@/lib/units";
+import { mergeDecisions, supersedes } from "@/lib/review-thread-order";
+import { clearPostedNote, COMMENT_LIMIT, FIELD_NOTES_KEY, readFieldNotes } from "@/components/studio/field-notes";
 import { useSubmissionKey } from "@/components/review/submission-key";
 import {
   Viewport,
@@ -241,12 +245,49 @@ function ReviewView({
   }, [comparing]); // only when a comparison ends
   const canComment = data.link.access === "comment";
   const [name, setName] = useState(() => localStorage.getItem("reviewer-name") ?? "");
-  const [threads, setThreads] = useState<Thread[]>([]);
+  const [threads, showThreads] = useState<Thread[]>([]);
+  // Counts the lists that arrived, so a read can tell that one overtook it.
+  const listsArrived = useRef(0);
+  const setThreads = useCallback((next: Thread[], overtaken = false) => {
+    listsArrived.current += 1;
+    showThreads((shown) => (supersedes(next, shown, overtaken) ? next : shown));
+  }, []);
   const [decisions, setDecisions] = useState<Decision[]>([]);
   const [peers, setPeers] = useState<Record<string, Peer>>({});
   const [stop, setStop] = useState(-1);
-  const [draft, setDraft] = useState<{ objectId: string; anchor: Vec3 } | null>(null);
-  const [sheet, setSheet] = useState(false);
+  // Opened from Field's "Post to review" (#156): the note written there for this
+  // object, read from this browser. Nobody else who opens the link has it.
+  const [fieldNote, setFieldNote] = useState(() => {
+    const objectId = new URLSearchParams(location.search).get("object");
+    const text = objectId && canComment && data.scene.objects.some((o) => o.id === objectId && o.visible) ? readFieldNotes(data.scene.id)[objectId]?.trim() : "";
+    return objectId && text ? { objectId, text, stored: text } : null;
+  });
+  const [draft, setDraft] = useState<{ objectId: string; anchor: Vec3; opened?: boolean; note?: boolean } | null>(() => fieldNote && { objectId: fieldNote.objectId, anchor: { x: 0, y: 0, z: 0 }, opened: true, note: true });
+  // Kept here, not in the form: a phone's drawer takes the form away when it closes.
+  const [pinText, setPinText] = useState(fieldNote?.text ?? "");
+  const pinSubmission = useSubmissionKey();
+  /** Typed text follows the pin to another object; a Field note stays with its own. */
+  const openPin = (objectId: string, anchor: Vec3) => {
+    if (draft?.objectId === objectId) { setDraft({ ...draft, anchor, opened: false }); return; }
+    let text = pinText;
+    if (draft?.note) { setFieldNote((note) => note && { ...note, text: pinText }); text = ""; }
+    const note = fieldNote?.objectId === objectId && !text.trim();
+    setPinText(note ? fieldNote.text : text);
+    setDraft({ objectId, anchor, note });
+  };
+  // Posted, changed or removed in another tab: this one does not offer the old text.
+  useEffect(() => {
+    const follow = (event: StorageEvent) => {
+      if (!fieldNote || (event.key !== null && !event.key.startsWith(FIELD_NOTES_KEY))) return;
+      const stored = readFieldNotes(data.scene.id)[fieldNote.objectId]?.trim() ?? "", text = draft?.note ? pinText : fieldNote.text;
+      if (stored === fieldNote.stored || text.trim() !== fieldNote.stored) return;
+      setFieldNote(stored ? { ...fieldNote, text: stored, stored } : null);
+      if (draft?.note) { setPinText(stored); if (!stored) setDraft(null); }
+    };
+    addEventListener("storage", follow);
+    return () => removeEventListener("storage", follow);
+  }, [fieldNote, draft, pinText, data.scene.id]);
+  const [sheet, setSheet] = useState(() => !!fieldNote && !!name.trim());
   const [error, setError] = useState("");
   // The thread whose last write failed, so it can show the failure inline and
   // relabel its action "Retry"; decision failures stay in the header only.
@@ -258,7 +299,7 @@ function ReviewView({
   const pinButton = useRef<HTMLButtonElement>(null);
   const commentsButton = useRef<HTMLButtonElement>(null), commentPane = useRef<HTMLDivElement>(null);
   // Closing a pin draft returns focus to the pin chooser instead of the page body.
-  const closeDraft = useCallback(() => setDraft(null), []);
+  const closeDraft = useCallback(() => { setDraft(null); setPinText(""); pinSubmission.release(); }, [pinSubmission]);
   const hadDraft = useRef(false);
   useEffect(() => {
     const closed = hadDraft.current && !draft;
@@ -288,17 +329,18 @@ function ReviewView({
   }, [name]);
 
   const refresh = useCallback(async () => {
+    const asked = listsArrived.current;
     const body = await call("/comments");
-    setThreads(body.threads);
-    setDecisions(body.decisions);
-  }, [call]);
+    setThreads(body.threads, listsArrived.current !== asked);
+    setDecisions((shown) => mergeDecisions(shown, body.decisions));
+  }, [call, setThreads]);
   useEffect(() => {
     void refresh().catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not load comments"));
   }, [refresh]);
 
   // Presence and live comment rows through the scene's Durable Object.
   useEffect(() => {
-    let closed = false,
+    let closed = false, dropped = false,
       timer: ReturnType<typeof setTimeout>;
     const connect = () => {
       const params = new URLSearchParams({ name: (localStorage.getItem("reviewer-name") ?? "").trim() });
@@ -314,6 +356,8 @@ function ReviewView({
         // The viewport reports a pose only while the camera moves. A pose from
         // before this socket opened, or from before a reconnect, is sent now.
         if (cameraPose.current) ws.send(JSON.stringify({ type: "presence", camera: cameraPose.current }));
+        // Nobody sends again what was posted while this page was disconnected. If this read fails, the next connection asks again.
+        if (dropped) { dropped = false; void refresh().catch(() => { dropped = true; }); }
       };
       ws.onmessage = (e) => {
         const event = JSON.parse(e.data);
@@ -326,12 +370,12 @@ function ReviewView({
             return rest;
           });
         else if (event.type === "comments") setThreads(event.threads);
-        else if (event.type === "decision") setDecisions((d) => [event.decision, ...d]);
+        else if (event.type === "decision") setDecisions((d) => mergeDecisions(d, [event.decision]));
       };
       ws.onclose = (e) => {
         if (closed) return;
         if (e.code === 4403) onRefused({ status: 410, message: e.reason || "This review link has been revoked" });
-        else timer = setTimeout(connect, 2000);
+        else { dropped = true; timer = setTimeout(connect, 2000); }
       };
     };
     connect();
@@ -340,7 +384,7 @@ function ReviewView({
       clearTimeout(timer);
       socket.current?.close();
     };
-  }, [token, grant, onRefused]);
+  }, [token, grant, onRefused, refresh, setThreads]);
 
   const onCamera = useCallback((camera: CameraPose) => {
     cameraPose.current = camera;
@@ -350,6 +394,12 @@ function ReviewView({
 
   const stops = displayed.viewpoints;
   const headsetPosition = selectedJourney ? `Stop ${selectedJourney.number} · ${selectedJourney.zoneName}` : stops[stop]?.name ?? null;
+  // #384: VR walks the take on screen, and starts at the stop or viewpoint chosen here.
+  const xrStage = useRef<XrStage | null>(null);
+  const xrStageNow = useCallback(() => xrStage.current, []);
+  const xrWorld = useMemo(() => xrWorldFromSnapshot(displayed.link.takeId ?? "", displayed.scene, displayed.viewpoints),
+    [displayed.link.takeId, displayed.scene, displayed.viewpoints]);
+  const xrOrigin = { stopId: selectedJourney?.id ?? null, viewpointId: selectedJourney ? null : stops[stop]?.id ?? null };
   const continueOnScreen = () => {
     const selected = reviewRoot.current?.querySelector<HTMLElement>("[data-review-stop][aria-current='step'], [data-review-viewpoint][aria-current='step']");
     (selected ?? viewportHost.current?.querySelector<HTMLElement>('[role="group"][aria-label="Scene viewport"]'))?.focus();
@@ -447,6 +497,12 @@ function ReviewView({
         onChange={(e) => setName(e.target.value)}
       />
       <CommandPalette />
+      {mobile && fieldNote && draft?.note && !sheet && (
+        <div className="flex w-full flex-wrap items-center gap-2">
+          <p className="min-w-0 flex-1 text-xs text-muted-foreground">Your note on {objects.get(fieldNote.objectId)?.name} is ready to post.{needName && " Type your name first."}</p>
+          <Button size="sm" variant="outline" className="min-h-11" disabled={needName} onClick={() => setSheet(true)}>Open note</Button>
+        </div>
+      )}
       {error && (
         <div className="w-full flex flex-wrap items-center gap-2">
           <p role="alert" className="text-sm text-destructive">{error}</p>
@@ -496,7 +552,7 @@ function ReviewView({
     </nav>
   );
 
-  const headset = displayed.link.takeId && <HeadsetReadiness takeName={displayed.link.takeName} position={headsetPosition} onContinue={continueOnScreen} />;
+  const headset = displayed.link.takeId && <HeadsetReadiness takeName={displayed.link.takeName} position={headsetPosition} world={xrWorld} origin={xrOrigin} stage={xrStageNow} onContinue={continueOnScreen} />;
 
   const filterToggle = threads.some((t) => t.resolvedAt) && (
     <Button size="sm" variant="ghost" className="h-7 text-xs" aria-pressed={showResolved} onClick={() => setShowResolved((v) => !v)}>
@@ -517,11 +573,20 @@ function ReviewView({
       {!canComment && <p className="text-xs text-muted-foreground font-mono">View-only link · comments are off</p>}
       {draft && (
         <PinDraft
+          body={pinText}
+          onBody={setPinText}
+          submission={pinSubmission}
+          fromField={draft.note}
+          opened={draft.opened}
           objectName={objects.get(draft.objectId)?.name ?? draft.objectId}
           provenance={objects.get(draft.objectId)?.provenance}
           disabled={needName}
           submitter={[name.trim(), draft.objectId, draft.anchor]}
-          onCancel={closeDraft}
+          onCancel={() => {
+            // Not posted now: it stays a draft on this device, and is not put in another comment.
+            if (draft.note) setFieldNote(null);
+            closeDraft();
+          }}
           onSubmit={async (body, key) => {
             const res = await post(
               "/comments",
@@ -530,6 +595,7 @@ function ReviewView({
               key,
             );
             setThreads(res.threads);
+            if (draft.note && fieldNote) { clearPostedNote(data.scene.id, fieldNote.objectId, fieldNote.stored); setFieldNote(null); }
             closeDraft();
           }}
         />
@@ -537,7 +603,7 @@ function ReviewView({
       {canComment && pinnable.length > 0 && (
         <KeyboardPin objects={pinnable} initialObjectId={new URLSearchParams(location.search).get("object") ?? undefined} disabled={!!draft} buttonRef={pinButton} onPin={(objectId) => {
           // #137: the same draft a canvas pick opens, anchored at the object's origin.
-          setDraft({ objectId, anchor: { x: 0, y: 0, z: 0 } });
+          openPin(objectId, { x: 0, y: 0, z: 0 });
         }} />
       )}
       {canComment && (
@@ -644,13 +710,14 @@ function ReviewView({
       latest={decisions[0]}
       onDecide={async (decision, note) => {
         const row = await post("/decision", { decision, note: note || undefined, reviewerName: name.trim() });
-        setDecisions((d) => [row, ...d.filter((x) => x.createdAt !== row.createdAt)]);
+        setDecisions((d) => mergeDecisions(d, [row]));
       }}
     />
   );
 
   const viewport = (
     <Viewport
+      xrStage={xrStage}
       scene={displayed.scene}
       extras={overlay}
       assetUrl={assetUrl}
@@ -662,7 +729,7 @@ function ReviewView({
       onPick={
         canComment && !comparison.value
           ? (hit) => {
-              setDraft({ objectId: hit.objectId, anchor: hit.local });
+              openPin(hit.objectId, hit.local);
               if (mobile) setSheet(true);
             }
           : undefined
@@ -751,6 +818,11 @@ function KeyboardPin({ objects, initialObjectId, disabled, buttonRef, onPin }: {
 }
 
 function PinDraft({
+  body,
+  onBody: setBody,
+  submission,
+  fromField = false,
+  opened = false,
   objectName,
   provenance,
   disabled,
@@ -758,6 +830,13 @@ function PinDraft({
   onSubmit,
   onCancel,
 }: {
+  body: string;
+  onBody: (body: string) => void;
+  submission: ReturnType<typeof useSubmissionKey>;
+  /** Filled in with the note written in Field. */
+  fromField?: boolean;
+  /** There from the start: it does not take the focus as the page opens. */
+  opened?: boolean;
   objectName: string;
   provenance?: "exact" | "visual only";
   disabled: boolean;
@@ -766,10 +845,9 @@ function PinDraft({
   onSubmit: (body: string, key: string) => Promise<void>;
   onCancel: () => void;
 }) {
-  const [body, setBody] = useState("");
   const [working, setWorking] = useState(false);
   const [failed, setFailed] = useState(false);
-  const submission = useSubmissionKey();
+  const tooLong = body.trim().length > COMMENT_LIMIT;
   return (
     <form
       className="rounded border border-amber-500 p-2 space-y-2"
@@ -785,10 +863,12 @@ function PinDraft({
       <p className="text-sm flex items-center gap-2">
         New pin on <strong>{objectName}</strong> {provenance && <ProvenanceTag value={provenance} />}
       </p>
-      <Textarea autoFocus value={body} onChange={(e) => { setBody(e.target.value); if (!e.target.value.trim()) submission.release(); }} aria-label="Comment on pinned object" placeholder="What should change?" />
+      <Textarea autoFocus={!opened} value={body} onChange={(e) => { setBody(e.target.value); if (!e.target.value.trim()) submission.release(); }} aria-label="Comment on pinned object" placeholder="What should change?" />
+      {tooLong && <p role="alert" className="text-xs text-destructive">Too long to post: {body.trim().length.toLocaleString("en")} of {COMMENT_LIMIT.toLocaleString("en")} characters.</p>}
+      {fromField && <p className="text-xs text-muted-foreground">Your note from Field, on this device only until you post it.</p>}
       {disabled && <p className="text-xs text-muted-foreground">Type your name in the header first.</p>}
       <div className="flex gap-2">
-        <Button size="sm" disabled={disabled || !body.trim() || working}>
+        <Button size="sm" disabled={disabled || !body.trim() || tooLong || working}>
           {working ? "Posting…" : failed ? "Retry" : "Post"}
         </Button>
         <Button size="sm" variant="ghost" type="button" onClick={onCancel}>

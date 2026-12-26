@@ -173,6 +173,13 @@ export class SceneOutbox {
   dismissRefused = () => { this.refused = null; this.emit(); };
 
   edit(ops: SceneOp[]) { return this.admit(() => ops, "edit", carryMounted); }
+  /** Send a batch worked out from one exact revision, or refuse it if the scene has moved on or has unsaved edits. */
+  editAt(revision: number, ops: SceneOp[]) {
+    return this.admit((scene) => {
+      if (scene.revision !== revision || this.items.length) throw new Error("The scene changed before this could be saved. Nothing was applied");
+      return ops;
+    }, "edit", carryMounted);
+  }
   travel(direction: "undo" | "redo") {
     return this.admit((scene) => {
       const target = (direction === "undo" ? this.history?.past : this.history?.future)?.at(-1);
@@ -443,6 +450,10 @@ class Outboxes {
     let box = this.scenes.get(id);
     if (!box) this.scenes.set(id, box = new SceneOutbox(this.client, id, this.changed));
     return box;
+  }
+  /** Scenes with edits that are not saved, or that were refused or met a conflict. */
+  unsaved(match: (id: string) => boolean): SceneOutbox[] {
+    return Array.from(this.scenes.values()).filter((box) => match(box.id) && (box.busy || !!box.snapshot().conflict));
   }
   private changed = () => {
     this.waiting = Array.from(this.scenes.values()).find((box) => box.snapshot().held) ?? null;

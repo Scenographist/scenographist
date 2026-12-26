@@ -1,0 +1,130 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import type { Scene, SceneObjectInput } from '../../shared/scene';
+import { fixtureOwner } from './fixture-auth';
+
+// Walking any scene at eye height without leaving Guided (#5). Synthetic data only.
+const base = { parentId: null, group: 'set', role: '', params: {}, rotation: { x: 0, y: 0, z: 0 }, status: 'blockout', asset: null, material: null, notes: null, visible: true, locked: false } as const;
+async function stage(context: BrowserContext, discipline = 'stage') {
+  const project = await (await context.request.post('/api/projects', { data: { title: 'Synthetic walk', category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
+  const scene = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Synthetic set', discipline } })).json() as Scene;
+  const objects = [
+    { ...base, id: 'wall', name: 'Back wall', kind: 'wall', position: { x: 0, y: 1.5, z: 0 }, size: { width: 10, height: 3, depth: .2 } },
+    { ...base, id: 'door', name: 'Door', kind: 'opening', parentId: 'wall', params: { type: 'door' }, position: { x: 0, y: 1.05, z: 0 }, size: { width: 1.2, height: 2.1, depth: .2 } },
+  ] as SceneObjectInput[];
+  const res = await context.request.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: objects.map((object) => ({ type: 'add', object })) } });
+  expect(res.status(), await res.text()).toBe(200);
+  return await res.json() as Scene;
+}
+// The middle of the scene, where the wall and its door are, clear of the controls.
+const shot = async (page: Page) => {
+  const area = (await page.getByTestId('guided-scene').boundingBox())!;
+  await page.waitForTimeout(400);
+  return page.screenshot({ clip: { x: area.x + area.width / 2 - 100, y: area.y + area.height * .4, width: 200, height: area.height * .28 } });
+};
+
+for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) test(`a stage is walked from Guided and left as it was at ${size.width}`, async ({ browser, baseURL }, info) => {
+  test.setTimeout(90_000);
+  const phone = size.width < 640;
+  const context = await browser.newContext({ baseURL, viewport: size, hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();
+    await fixtureOwner(context, 'guided-walk');
+    const scene = await stage(context);
+    const writes: string[] = [];
+    page.on('request', (r) => { if (r.method() !== 'GET' && r.url().includes('/api/')) writes.push(`${r.method()} ${new URL(r.url()).pathname}`); });
+    await page.goto(`/studio/${scene.id}?workspace=guided`);
+    await expect(page.getByTestId('guided-scene').locator('canvas')).toHaveCount(1);
+    const before = await shot(page);
+    const start = page.getByRole('button', { name: 'Walk the stage' });
+    if (phone) await start.tap(); else await start.click();
+    const walk = page.getByRole('group', { name: 'Walking the scene' });
+    await expect(walk).toBeVisible();
+    await expect(page.getByTestId('guided-object-list')).toBeHidden();
+    await expect(walk).toContainText('eye height 1.6 m');
+    const inside = await shot(page);
+    expect(inside.equals(before)).toBe(false);
+    // Looking only: a tap on an object picks nothing (checked again after the walk).
+    const area = (await page.getByTestId('guided-scene').boundingBox())!, middle = [area.x + area.width / 2 - 60, area.y + area.height * .5] as const;
+    if (phone) await page.touchscreen.tap(...middle); else await page.mouse.click(...middle);
+    const forward = walk.getByRole('button', { name: 'Walk forward' });
+    const box = (await forward.boundingBox())!;
+    if (phone) for (const control of await walk.getByRole('button').all()) { const b = (await control.boundingBox())!; expect(Math.min(b.width, b.height)).toBeGreaterThanOrEqual(44); }
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down(); await page.waitForTimeout(1200); await page.mouse.up();
+    const further = await shot(page);
+    expect(further.equals(inside)).toBe(false);
+    expect((await shot(page)).equals(further), 'letting go stops').toBe(true);
+    await info.attach(`walk-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
+    expect((await new AxeBuilder({ page }).include('[data-testid="scene-walk"]').analyze()).violations.map((v) => v.id)).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width);
+    if (phone) await walk.getByRole('button', { name: 'Stop walking' }).tap(); else await page.keyboard.press('Escape');
+    await expect(walk).toHaveCount(0);
+    await expect(page.getByTestId('guided-object-list')).toBeVisible();
+    // The camera is back, and the handoff is the next thing to do.
+    const after = await shot(page);
+    expect(after.equals(before)).toBe(true);
+    await expect(page.getByRole('button', { name: 'Export handoff' })).toBeFocused();
+    await expect(page.getByTestId('guided-selection-bar')).toContainText('Nothing selected');
+    expect(writes).toEqual([]);
+  } finally { await context.close(); }
+});
+
+test('keys walk, turn and stop; letters keep their use in a field and after the walk', async ({ page, context }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await fixtureOwner(context, 'guided-walk-keys');
+  const scene = await stage(context, 'interior');
+  await page.goto(`/studio/${scene.id}?workspace=guided`);
+  // Not a stage: the handoff stays the main action, and Walk is in Scene tools, from Plan too.
+  await expect(page.getByRole('button', { name: 'Export handoff' })).toBeVisible();
+  await page.getByRole('button', { name: 'Plan', exact: true }).click();
+  await page.getByRole('button', { name: 'Scene tools', exact: true }).click();
+  await page.getByRole('region', { name: 'Scene tools' }).getByRole('button', { name: 'Walk', exact: true }).click();
+  const walk = page.getByRole('group', { name: 'Walking the scene' });
+  await expect(walk.getByRole('button', { name: 'Stop walking' })).toBeFocused();
+  await expect(page.getByTestId('guided-announcer')).toContainText('Walking');
+  const seen = [await shot(page)];
+  for (const key of ['w', 'q', 'ArrowDown', 'd']) {
+    await page.keyboard.down(key); await page.waitForTimeout(500); await page.keyboard.up(key);
+    seen.push(await shot(page));
+    expect(seen.at(-1)!.equals(seen.at(-2)!), key).toBe(false);
+  }
+  await page.keyboard.press('ControlOrMeta+k');
+  const find = page.getByPlaceholder('Find a command');
+  await find.pressSequentially('was');
+  await expect(find).toHaveValue('was');
+  await page.keyboard.press('Escape');
+  await expect(find).toHaveCount(0);
+  await expect(walk).toBeVisible();
+  // P would place the selection and Shift+X would open Plan: both controls are away.
+  await page.keyboard.press('p'); await page.keyboard.press('Shift+X');
+  await expect(walk).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(walk).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Plan', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect((await (await context.request.get(`/api/scenes/${scene.id}`)).json()).revision).toBe(scene.revision);
+});
+
+test('a take thumbnail made during a walk is the take from its own camera', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await fixtureOwner(context, 'guided-walk-thumbnail');
+  const pictures: Buffer[] = [];
+  for (const walking of [false, true]) {
+    const scene = await stage(context);
+    expect((await context.request.post(`/api/scenes/${scene.id}/takes`, { data: { name: 'Kept' } })).status()).toBe(201);
+    await page.goto(`/studio/${scene.id}?workspace=guided`);
+    await expect(page.getByTestId('guided-scene').locator('canvas')).toHaveCount(1);
+    if (walking) {
+      await page.getByRole('button', { name: 'Walk the stage' }).click();
+      await expect(page.getByRole('group', { name: 'Walking the scene' })).toBeVisible();
+    }
+    await page.getByRole('button', { name: /^Takes/ }).first().click();
+    const kept = async () => (await (await context.request.get(`/api/scenes/${scene.id}/takes`)).json() as { takes: { name: string; thumbnailUrl: string | null }[] }).takes.find((t) => t.name === 'Kept')!.thumbnailUrl;
+    await expect.poll(kept, { timeout: 30_000 }).toBeTruthy();
+    pictures.push(await (await context.request.get((await kept())!)).body());
+  }
+  expect(pictures[0].length).toBeGreaterThan(1000);
+  expect(pictures[1].equals(pictures[0])).toBe(true);
+});

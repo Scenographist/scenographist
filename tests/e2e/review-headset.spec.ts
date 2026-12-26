@@ -77,10 +77,11 @@ test('a frozen review keeps its take and selected visit when the headset check f
       if (phone) {
         await page.evaluate(() => { (window as unknown as { headsetProbe: Probe }).headsetProbe.mode = 'detected'; });
         await disclosure.tap();
-        await expect(readiness.getByRole('status')).toHaveText('This browser supports immersive VR. This review link currently plays on screen.');
+        await expect(readiness.getByRole('status')).toHaveText('This browser supports immersive VR. The review also stays on screen.');
       }
       expect(await page.evaluate(() => (window as unknown as { headsetProbe: Probe }).headsetProbe)).toMatchObject({
-        checks: phone ? ['immersive-vr', 'immersive-vr'] : ['immersive-vr'], sessions: 0,
+        // Found once, then asked again by Enter VR itself. Nothing starts a session unasked.
+        checks: phone ? ['immersive-vr', 'immersive-vr', 'immersive-vr'] : ['immersive-vr'], sessions: 0,
       });
       expect(writes).toEqual([]);
     } finally {

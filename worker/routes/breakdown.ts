@@ -1,3 +1,4 @@
+import { liveScene } from "../db/deleted";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
@@ -31,6 +32,7 @@ import {
   BREAKDOWN_VISION_MODEL,
   type BreakdownModel,
 } from "../services/breakdown";
+import { CREDIT } from "../services/pricing";
 import { rateLimit } from "../middleware/rateLimit";
 import { validateBreakdownReferences } from "../services/breakdown-references";
 import { DETERMINISTIC_BREAKDOWN, deterministicBreakdown } from "../../shared/deterministic-breakdown";
@@ -69,12 +71,21 @@ function nextStamp(previous: string) {
   const now = Date.now(), last = Date.parse(previous);
   return new Date(Number.isFinite(last) && now <= last ? last + 1 : now).toISOString();
 }
+/** Opening a stored draft never depends on the price table: a model that is no longer sold has no current price (#453). */
+function storedPrice(b: Breakdown) {
+  if (b.modelId === MANUAL_BREAKDOWN_MODEL || b.modelId === DETERMINISTIC_BREAKDOWN)
+    return { state: "known" as const, credits: 0, usd: 0, unit: CREDIT.name, minutes: 0, model: b.modelId, readsImages: false, imagesNote: null };
+  try {
+    return breakdownPrice(b.referenceKeys.length);
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    return { state: "unavailable" as const, reason: "price_missing" as const, model: b.modelId };
+  }
+}
 const response = (b: Breakdown) => ({
   ...b,
   summary: breakdownSummary(b.rows, b.fixedDimensions),
-  price: b.modelId === MANUAL_BREAKDOWN_MODEL || b.modelId === DETERMINISTIC_BREAKDOWN
-    ? { ...breakdownPrice(0), credits: 0, usd: 0, minutes: 0, model: b.modelId, imagesNote: null }
-    : breakdownPrice(b.referenceKeys.length),
+  price: storedPrice(b),
   /** What blocks preview in the stored proposal; empty when there is none or it is valid. */
   proposalIssues: b.proposal ? proposalIssues(b.proposal, b.brief, b.rows.length) : [],
 });
@@ -297,6 +308,10 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
     );
     const current = await readBreakdown(c.env, c.req.param("id"), c.get("userId")),
       userId = c.get("userId");
+    // Deleted but recoverable: the link is still there and the scene cannot be opened until it is restored.
+    if (current.status === "confirmed" && current.sceneId &&
+      !(await c.env.DB.prepare(`SELECT ${liveScene("s.id")} AS live FROM scenes s WHERE s.id = ? AND s.user_id = ?`).bind(current.sceneId, userId).first<number>("live")))
+      throw new ApiError(409, "This breakdown was already confirmed. Its scene is in Recently deleted; restore it there.");
     if (current.status === "confirmed" && current.sceneId)
       return sceneRequest(c.env, userId, current.sceneId, "/snapshot");
     // Its scene was deleted after confirmation (scene_id is cleared). It is never rebuilt.

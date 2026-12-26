@@ -1,3 +1,4 @@
+import { openDelete, openRename } from "@/components/lists/item-dialogs";
 import { ParameterChoices } from "@/components/studio/generate-controls";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
 import { ConnectDirectory } from "@/components/connect/directory";
@@ -99,9 +100,11 @@ import { DeleteConversation, lastUsed, type OpenConversation } from "@/component
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
+import { useCheckoutConfirming } from "@/hooks/use-checkout-confirming";
 import { planAction, planActionMessage, runPlanAction, type BillingUser, type PlanAction } from "@/lib/plan-checkout";
 import { usePlanPrices } from "@/components/billing/plan-prices";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { serverReason } from "@/lib/request-reason";
 import { categoryInfo, chatTypeInfo, styleOptions, materialOptions, lightingOptions, cameraOptions, colorPaletteOptions, densityOptions } from "@shared/schema";
 import { Download, Eye, Link as LinkIcon, Copy, Upload } from "lucide-react";
 import type { Project, ProjectChat, ChatMessage as ChatMessageType, ProjectVersion, ProjectCategory, FileAttachment, ChatType, AIOutput, InsertChatMessage } from "@shared/schema";
@@ -277,13 +280,14 @@ export default function ProjectDetail() {
     onError: (error: Error) => {
       toast({
         title: "Generation failed",
-        description: error.message || "Failed to generate content. Please try again.",
+        description: serverReason(error.message),
         variant: "destructive",
       });
     },
   });
 
   const { user: billingUser } = useAuth();
+  const confirming = useCheckoutConfirming(billingUser as BillingUser | null | undefined);
   const { products: stripeProducts } = usePlanPrices();
 
   // Checkout for a free user, the billing portal for a paid subscriber.
@@ -725,6 +729,8 @@ export default function ProjectDetail() {
                 <DropdownMenuItem asChild className="min-h-11 sm:min-h-0">
                   <Link href={`/projects/${project.id}/estimates`}>Project estimates</Link>
                 </DropdownMenuItem>
+                <DropdownMenuItem className="min-h-11 cursor-pointer sm:min-h-0" onSelect={() => openRename({ kind: "project", id: project.id, title: project.title })}>Rename project…</DropdownMenuItem>
+                <DropdownMenuItem className="min-h-11 cursor-pointer text-destructive sm:min-h-0" onSelect={() => openDelete({ kind: "project", id: project.id, title: project.title })}>Delete project…</DropdownMenuItem>
                 {openChat && (
                   <>
                     <DropdownMenuSeparator />
@@ -1174,14 +1180,14 @@ export default function ProjectDetail() {
                         <FileUp className="h-4 w-4" />
                         <span>Upload a file</span>
                       </DropdownMenuItem>
-                      <DropdownMenuItem asChild className="gap-3 cursor-pointer">
-                        <Link href="/draw" data-testid="menu-draw-sketch">
-                          <PenTool className="h-4 w-4" />
-                          <span>
-                            Draw a sketch
-                            <span className="block text-xs text-muted-foreground">Opens Draw. The sketch starts its own project.</span>
-                          </span>
-                        </Link>
+                      {/* Sketching is part of New scene (#155): it opens here, for this project. */}
+                      <DropdownMenuItem className="gap-3 cursor-pointer min-h-11 sm:min-h-0" data-testid="menu-draw-sketch"
+                        onSelect={() => openNewScene({ projectId: project.id, brief: "", sketch: true })}>
+                        <PenTool className="h-4 w-4" />
+                        <span>
+                          Sketch a reference
+                          <span className="block text-xs text-muted-foreground">Opens New scene for this project, with the sketch board.</span>
+                        </span>
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem className="gap-3 cursor-pointer min-h-11 sm:min-h-0" onSelect={() => setConnectOpen(true)}>
@@ -1266,6 +1272,7 @@ export default function ProjectDetail() {
                                   (billingUser ?? null) as BillingUser | null,
                                   "production",
                                   stripeProducts,
+                                  confirming,
                                 );
                                 const message = planActionMessage(action, "Production");
                                 if (message) {
