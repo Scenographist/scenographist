@@ -23,7 +23,7 @@ afterEach(async () => {
 });
 
 type Body = { requestId: string; project: { kind: string; id?: string; title?: string }; title: string; sample?: string; discipline: string };
-function setup(projects: unknown | (() => Promise<Response>), create: (body: Body, n: number) => Promise<Response> | Response) {
+function setup(projects: unknown | (() => Promise<Response>), create: (body: Body, n: number) => Promise<Response> | Response, scenes: () => Promise<Response> | Response = () => Response.json([])) {
   const writes: string[] = [];
   const bodies: Body[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -34,6 +34,7 @@ function setup(projects: unknown | (() => Promise<Response>), create: (body: Bod
       return create(body, bodies.length);
     }
     if (url === "/api/projects") return typeof projects === "function" ? (projects as () => Promise<Response>)() : Response.json(projects);
+    if (url === "/api/dashboard/scenes") return scenes();
     if (url.includes("/price")) return Response.json({ state: "known", credits: 1, usd: 0.02, unit: "credits", minutes: 1, model: "unused", readsImages: false, imagesNote: null });
     return Response.json([]);
   }));
@@ -46,6 +47,22 @@ const projects = [
   { id: "recent", title: "Mirror pavilion" },
   { id: "older", title: "Harbour light exhibition" },
 ];
+
+it("a suggested name that arrives while the field is in use is selected, so typing replaces it", async () => {
+  let answer = (_: Response) => {};
+  const names = new Promise<Response>((resolve) => { answer = resolve; });
+  setup(projects, created, () => names);
+  act(() => openNewScene({ projectId: "recent" }));
+  const field = await screen.findByLabelText<HTMLInputElement>("Scene name");
+  expect(field.value).toBe("");
+  field.focus();
+  await act(async () => answer(Response.json([{ id: "s1", projectId: "recent", title: "Scene 1" }])));
+  await waitFor(() => expect(field.value).toBe("Scene 2"));
+  expect([field.selectionStart, field.selectionEnd]).toEqual([0, "Scene 2".length]);
+  // A name of the person's own is left as it is.
+  fireEvent.change(field, { target: { value: "Entry court" } });
+  expect(field.selectionStart).toBe(field.selectionEnd);
+});
 
 it("zero projects: proposes the project and scene together and creates both with one free request", async () => {
   const { writes, bodies } = setup([], created);
