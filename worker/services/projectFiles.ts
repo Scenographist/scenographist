@@ -7,10 +7,11 @@ import { heldCopyKey, projectFileRevoked, requireCleanProjectFile } from "./file
 import { ApiError } from "../lib/errors";
 import { deleteQuarantinedProject } from "./project-quarantine";
 import { requireStorageRoom } from "./storage-limit";
+import { userRoot } from "../lib/storage-keys";
 
 /** R2 prefix of a project's uploaded files (#152). */
 export const projectFilePrefix = (userId: string, projectId: string) =>
-  `users/${userId}/projects/${projectId}/files/`;
+  `${userRoot(userId)}projects/${projectId}/files/`;
 
 /** A project file that may be used now, or null when it is absent or its check was withdrawn (#363). */
 export async function usableProjectFile(env: Env, userId: string, projectId: string, fileId: string): Promise<R2Object | null> {
@@ -20,10 +21,10 @@ export async function usableProjectFile(env: Env, userId: string, projectId: str
 
 /** R2 key of a project's brief draft (#134), outside the Files listing. */
 export const briefDraftKey = (userId: string, projectId: string) =>
-  `users/${userId}/projects/${projectId}/brief-draft.json`;
+  `${userRoot(userId)}projects/${projectId}/brief-draft.json`;
 
 export const nativeTakeProjectPrefix = (userId: string, projectId: string) =>
-  `users/${userId}/projects/${projectId}/takes/`;
+  `${userRoot(userId)}projects/${projectId}/takes/`;
 
 /** Remove project uploads, native take files and private copies held for a scan, page by page. */
 export async function deleteProjectFiles(env: Env, userId: string, projectId: string): Promise<void> {

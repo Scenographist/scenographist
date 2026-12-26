@@ -10,12 +10,13 @@ import { ApiError } from "../../lib/errors";
 import type { FleetAttemptLog } from "../../../shared/fleet";
 import { credential, validCredential } from "./leases";
 import { requireLocalFleet, type FleetIdentity } from "./registry";
+import { fleetRoot } from "../../lib/storage-keys";
 
 interface Row { id: string; number: number; job_id: string; tenant_id: string; request_id: string; node_id: string }
 const COLUMNS = "a.id,a.number,a.job_id,a.node_id,j.tenant_id,j.request_id";
 /** Beside the attempt's outputs, so its IDs alone find it. */
 export const attemptLogKey = (env: Env, row: Pick<Row, "id" | "job_id" | "tenant_id">) =>
-  `fleet-fixture/${env.ENVIRONMENT}/${row.tenant_id}/logs/${row.job_id}/${row.id}.json`;
+  `${fleetRoot(env.ENVIRONMENT, row.tenant_id)}/logs/${row.job_id}/${row.id}.json`;
 
 /** False when the attempt already has one: the first log stays. */
 async function store(env: Env, row: Row, log: FleetAttemptLog | null) {
@@ -94,7 +95,7 @@ export async function countAttemptLogs(env: Env, tenantId: string) {
   const count = { attempts: results.length, ended: [...ended.values()].filter(Boolean).length, logs: 0, bytes: 0, largest: 0, endedWithoutLog: 0, logsWithoutAttempt: 0 };
   let cursor: string | undefined, withLog = 0;
   do {
-    const page = await env.BUCKET.list({ prefix: `fleet-fixture/${env.ENVIRONMENT}/${tenantId}/logs/`, cursor });
+    const page = await env.BUCKET.list({ prefix: `${fleetRoot(env.ENVIRONMENT, tenantId)}/logs/`, cursor });
     for (const { key, size } of page.objects) {
       count.logs += 1; count.bytes += size; count.largest = Math.max(count.largest, size);
       if (!ended.has(key)) count.logsWithoutAttempt += 1;
@@ -113,7 +114,7 @@ export async function traceRequest(env: Env, tenantId: string, requestId: string
       WHERE j.environment=? AND j.tenant_id=? AND j.request_id=? ORDER BY a.number`,
   ).bind(env.ENVIRONMENT, tenantId, requestId).all<Row & { outcome: string | null; failure: string | null }>();
   return Promise.all(results.map(async row => {
-    const prefix = `fleet-fixture/${env.ENVIRONMENT}/${row.tenant_id}/attempts/${row.job_id}/${row.id}/`;
+    const prefix = `${fleetRoot(env.ENVIRONMENT, row.tenant_id)}/attempts/${row.job_id}/${row.id}/`;
     const [log, files] = await Promise.all([env.BUCKET.get(attemptLogKey(env, row)), env.BUCKET.list({ prefix })]);
     return { jobId: row.job_id, attemptId: row.id, number: row.number, nodeId: row.node_id, outcome: row.outcome, failure: row.failure,
       transfers: files.objects.map(o => ({ name: o.key.slice(prefix.length).split("/")[0], bytes: o.size })), log: log && await log.json<Record<string, unknown>>() };

@@ -14,6 +14,7 @@ import { readProjectFileBody } from "../lib/projectFileBody";
 import { projectFileRevoked, refuseUnscannedUpload, requireCleanUpload } from "../services/file-scan";
 import { requireStorageRoom } from "../services/storage-limit";
 import { UPLOAD_TYPES, requireUploadType } from "../lib/uploadContent";
+import { userRoot } from "../lib/storage-keys";
 
 const assets = new Hono<AppEnv>();
 
@@ -60,7 +61,7 @@ assets.put("/api/worlds/scans/upload", async (c) => {
   const userId = c.get("userId");
   refuseUnscannedUpload(c.env);
   await requireStorageRoom(c.env, userId, length);
-  const key = `users/${userId}/worlds/scans/${id("scan")}.${extension}`;
+  const key = `${userRoot(userId)}worlds/scans/${id("scan")}.${extension}`;
   // A FixedLengthStream gives R2 the known length it needs and fails the put
   // if the body is longer or shorter than declared.
   const sized = new FixedLengthStream(length);
@@ -92,7 +93,7 @@ assets.get("/api/assets/*", async (c) => {
   if (!key) throw notFound("Asset not found");
 
   const userId = c.get("userId");
-  if (!key.startsWith(`users/${userId}/`)) {
+  if (!key.startsWith(userRoot(userId))) {
     throw forbidden("Not your asset");
   }
   if (!isOwnerSceneMedia(userId, key)) throw notFound("Asset not found");

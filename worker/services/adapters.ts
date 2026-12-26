@@ -38,6 +38,7 @@ import { sam3dLayout } from "./sam3d";
 import type { Scene } from "../../shared/scene";
 import type { WorldParams } from "../../shared/world";
 import { validateStoredSplat } from "../lib/splatAsset";
+import { userRoot } from "../lib/storage-keys";
 
 export type SecretName = Exclude<
   {
@@ -598,7 +599,7 @@ export const worldlabsWorld: ProviderAdapter = {
     };
   },
   prefix: (job) =>
-    `users/${job.userId}/worlds/${job.objectId ?? "world"}/${job.jobId}/`,
+    `${userRoot(job.userId)}worlds/${job.objectId ?? "world"}/${job.jobId}/`,
   async finish(env, job, stored, result) {
     if (!job.sceneId || !job.objectId) return;
     const splatKey = stored.byRole.splat ?? null;

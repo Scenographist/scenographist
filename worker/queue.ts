@@ -19,6 +19,7 @@ import { SubmissionBusy, SubmissionUnknown } from "./lib/providerHttp";
 import { PROVIDER_OUTCOME_UNKNOWN } from "./lib/job-reconciliation";
 import { assertJobSource } from "./services/jobSource";
 import { ApiError } from "./lib/errors";
+import { ownsKey } from "./lib/storage-keys";
 import { handleExportMessage, type ExportMessage } from "./services/export/handler";
 import { recordExportRepair } from "./services/export/dispatch";
 import { recentTripoSource } from "./services/tripo";
@@ -177,9 +178,9 @@ export async function handleGenerationBatch(
         const reason =
           error instanceof ApiError ? error.message : "Could not start generation";
         await env.DB.prepare(
-          "UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'queued'",
+          "UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'queued'",
         )
-          .bind(reason, new Date().toISOString(), new Date().toISOString(), message.body.jobId)
+          .bind(reason, new Date().toISOString(), new Date().toISOString(), message.body.jobId, message.body.userId)
           .run();
         message.ack();
       } else {
@@ -196,7 +197,7 @@ export const MAX_MODEL_BYTES = 50 * 1024 * 1024;
 
 /** A model file the owner holds in R2, as an upload body for the provider. */
 async function modelFile(env: Env, userId: string, key: string) {
-  if (!key.startsWith(`users/${userId}/`) || key.includes(".."))
+  if (!ownsKey(userId, key))
     throw new ApiError(400, "Model must belong to the job owner");
   const object = await env.BUCKET.get(key);
   if (!object) throw new ApiError(400, "Model file not found");
@@ -231,7 +232,7 @@ async function segmentationSourceInput(env: Env, job: SegmentationMessage): Prom
 
 /** Data URI for a reference image the owner uploaded, for providers that take one. */
 async function referenceImage(env: Env, userId: string, key: string) {
-  if (!key.startsWith(`users/${userId}/`) || key.includes(".."))
+  if (!ownsKey(userId, key))
     throw new ApiError(400, "Reference image must belong to the job owner");
   const object = await env.BUCKET.get(key);
   if (!object) throw new ApiError(400, "Reference image not found");
@@ -259,15 +260,21 @@ async function recordUnbilledCancellation(
     .run();
 }
 
+/** Every stored file a message or a stored request asks the provider to read. */
+function filesNamed(job: Partial<Record<"referenceKey" | "modelKey", unknown>> & { request?: unknown }): string[] {
+  const { assetKey } = (job.request ?? {}) as { assetKey?: unknown };
+  return [job.referenceKey, job.modelKey, assetKey].filter((key): key is string => typeof key === "string" && key !== "");
+}
+
 export async function startJob(
   job: GenerationMessage,
   env: Env,
 ): Promise<"started" | "capped" | "skipped"> {
   const row = await env.DB.prepare(
-    "SELECT status,cost_credits,kind,provider FROM generation_jobs WHERE id = ? AND user_id = ?",
+    "SELECT status,cost_credits,kind,provider,scene_id,object_id,request_json FROM generation_jobs WHERE id = ? AND user_id = ?",
   )
     .bind(job.jobId, job.userId)
-    .first<{ status: string; cost_credits: number | null; kind: string; provider: string | null }>();
+    .first<{ status: string; cost_credits: number | null; kind: string; provider: string | null; scene_id: string | null; object_id: string | null; request_json: string | null }>();
   // A duplicate delivery, or a job removed with its owner: nothing to start.
   if (!row || row.status !== "queued") return "skipped";
 
@@ -277,6 +284,17 @@ export async function startJob(
   const kind = job.kind ?? "prompt";
   const provider = job.provider;
   if (!provider || provider !== row.provider || kind !== row.kind) return "skipped";
+  // The same for what it reads and where the result goes (#1372): only the
+  // stored job's own scene, object and the owner's files, before any write.
+  const named = job as { sceneId?: string | null; objectId?: string | null };
+  if ((named.sceneId ?? null) !== row.scene_id || (named.objectId ?? null) !== row.object_id) return "skipped";
+  const foreign = filesNamed(job as object).filter((key) => !ownsKey(job.userId, key));
+  if (foreign.length) {
+    // The stored request itself is wrong: end the job. Otherwise only the message is.
+    const stored = filesNamed(JSON.parse(row.request_json ?? "{}"));
+    if (foreign.every((key) => stored.includes(key))) throw new ApiError(400, "Every file must belong to the job owner");
+    return "skipped";
+  }
 
   if (executionRefused(env, provider)) {
     // Decided before the cap and the retry budget, so a redelivered or
@@ -370,8 +388,7 @@ export async function startJob(
       const imageKey = "referenceKey" in job ? job.referenceKey : null;
       if (
         !imageKey ||
-        !imageKey.startsWith(`users/${job.userId}/`) ||
-        imageKey.includes("..")
+        !ownsKey(job.userId, imageKey)
       )
         throw new ApiError(400, "Reference image must belong to the job owner");
       const uploadPrefix = adapter.prefix?.({
@@ -435,7 +452,7 @@ export async function startJob(
           ? error
           : new SubmissionUnknown();
       await env.DB.prepare(
-        "UPDATE generation_jobs SET status = 'failed', status_reason = ?, error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'running' AND provider_job_id IS NULL",
+        "UPDATE generation_jobs SET status = 'failed', status_reason = ?, error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'running' AND provider_job_id IS NULL",
       )
         .bind(
           PROVIDER_OUTCOME_UNKNOWN,
@@ -443,14 +460,15 @@ export async function startJob(
           new Date().toISOString(),
           new Date().toISOString(),
           job.jobId,
+          job.userId,
         )
         .run();
       throw failure;
     }
     await env.DB.prepare(
-      "UPDATE generation_jobs SET status = 'queued' WHERE id = ? AND status = 'running' AND provider_job_id IS NULL",
+      "UPDATE generation_jobs SET status = 'queued' WHERE id = ? AND user_id = ? AND status = 'running' AND provider_job_id IS NULL",
     )
-      .bind(job.jobId)
+      .bind(job.jobId, job.userId)
       .run();
     // The provider explicitly refused the submission: a job cancelled
     // meanwhile never started.
@@ -460,9 +478,9 @@ export async function startJob(
 
   const time = new Date().toISOString();
   const started = await env.DB.prepare(
-    "UPDATE generation_jobs SET status = 'running', provider = ?, provider_job_id = ?, started_at = ?, updated_at = ? WHERE id = ? AND status IN ('queued','running')",
+    "UPDATE generation_jobs SET status = 'running', provider = ?, provider_job_id = ?, started_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('queued','running')",
   )
-    .bind(provider, task.taskId, time, time, job.jobId)
+    .bind(provider, task.taskId, time, time, job.jobId, job.userId)
     .run();
 
   if (!started.meta.changes) {

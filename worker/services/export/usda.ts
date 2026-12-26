@@ -13,7 +13,8 @@ import { usdaStage, cameraPrim, uniqueNames, type UsdPrim } from "../../../share
 import { provenanceMark, type Mark } from "../../../shared/export/drawing";
 import type { FixtureParams } from "../../../shared/lens/stage/schema";
 import { fixtureOnBar } from "../../../shared/lens/stage/sightlines";
-import { drawnObjects } from "./geometry";
+import { openingCuts, type WallCut } from "../../../shared/lens/games/doorways";
+import { cutWallFaces, drawnObjects } from "./geometry";
 import type { Fidelity } from "./registry";
 import { fileStem } from "./paths";
 
@@ -138,15 +139,38 @@ export function writeLooksUsda(scene: Scene): string {
   return stage(scene, "Preview surface palette, linear RGB and authored PBR factors", layerMarks.layout(scene), prims, "Looks");
 }
 
-export function writeLayoutUsda(scene: Scene, look = false): string {
+/** A cut wall as a closed mesh in the unit cube's frame, so its scale is still the wall's size. */
+function wallMesh(cut: WallCut) {
+  const faces = cutWallFaces(cut), points: number[][] = [], index = new Map<string, number>();
+  const at = (p: number[]) => {
+    const key = p.join();
+    if (!index.has(key)) index.set(key, points.push(p) - 1);
+    return index.get(key)!;
+  };
+  const indices = faces.flatMap((f) => f.corners.map(at));
+  const list = (values: number[][]) => `[${values.map((p) => `(${p.map((n) => Number(n.toPrecision(9))).join(", ")})`).join(", ")}]`;
+  const edge = (pick: (...n: number[]) => number) => [0, 1, 2].map((i) => pick(...points.map((p) => p[i])));
+  return [
+    { decl: "float3[] extent", value: { raw: list([edge(Math.min), edge(Math.max)]) } },
+    { decl: "int[] faceVertexCounts", value: { raw: `[${faces.map(() => 4).join(", ")}]` } },
+    { decl: "int[] faceVertexIndices", value: { raw: `[${indices.join(", ")}]` } },
+    { decl: "point3f[] points", value: { raw: list(points) } },
+    { decl: "uniform token subdivisionScheme", value: "none" },
+  ];
+}
+
+/** With `cut`, a wall is a mesh with its openings cut out, and such an opening is a place and size with nothing drawn. */
+export function writeLayoutUsda(scene: Scene, look = false, cut = false): string {
+  const cuts = cut ? openingCuts(scene.objects) : null;
   const objects = layoutObjects(scene);
   const names = look ? stablePrimNames(objects.map(o => o.id), "object_") : null;
   const materialNames = look ? layoutLooks(scene).names : null;
   const prims = new Map(objects.map((o): [string, UsdPrim] => {
     const material = surfaceMaterial(scene, o);
-    const binding = material && materialNames?.get(material.id);
+    const wall = cuts?.walls.get(o.id), opens = cuts?.doors.get(o.id);
+    const binding = opens === undefined && material && materialNames?.get(material.id);
     return [o.id, {
-      type: "Cube",
+      type: opens !== undefined ? "Xform" : wall ? "Mesh" : "Cube",
       name: names?.get(o.id) ?? primName(o),
       ...(binding ? { metadata: { "prepend apiSchemas": '["MaterialBindingAPI"]' } } : {}),
       attributes: [
@@ -155,20 +179,20 @@ export function writeLayoutUsda(scene: Scene, look = false): string {
         { decl: "string scenographist:materialId", value: material?.id ?? "" },
         { decl: "string scenographist:materialName", value: material?.name ?? "" },
         ...(binding ? [{ decl: "rel material:binding", value: { raw: `</Scene/Looks/${binding}>` } }] : []),
-        { decl: "double size", value: 1 },
+        ...(opens !== undefined ? [{ decl: "custom string scenographist:opensWall", value: opens }] : wall ? wallMesh(wall) : [{ decl: "double size", value: 1 }]),
         translate(o),
         rotate(o),
         { decl: "float3 xformOp:scale", value: [o.size.width * CM, o.size.height * CM, o.size.depth * CM] },
         { decl: "uniform token[] xformOpOrder", value: { raw: '["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]' } },
-        {
+        ...(opens !== undefined ? [] : [{
           decl: "color3f[] primvars:displayColor",
           value: { raw: material ? `[(${linearColor(material.color).join(", ")})]` : o.provenance === "exact" ? "[(0.44, 0.47, 0.46)]" : "[(0.6, 0.6, 0.6)]" },
-        },
+        }]),
       ],
     }];
   }));
 
-  if (!names) return stage(scene, "Layout layer: every object as a box at its measured size", layerMarks.layout(scene), Array.from(prims.values()), "Layout");
+  if (!names) return stage(scene, `Layout layer: every object as a box at its measured size${cuts?.walls.size ? ", walls cut by their openings" : ""}`, layerMarks.layout(scene), Array.from(prims.values()), "Layout");
   const roots: string[] = [], children = new Map<string, string[]>();
   for (const o of objects) {
     if (o.parentId === null || !prims.has(o.parentId)) { roots.push(o.id); continue; }

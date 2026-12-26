@@ -1,14 +1,14 @@
 import { hashToken } from "../auth/session";
 import type { Env } from "../env";
 import { projectMediaDigest, verifyProjectMedia, type FileVerifier, type MediaScope, type MediaVersion, type Verification } from "./project-media-policy";
+import { quarantineRoot } from "../lib/storage-keys";
 
 export type MediaIntake = MediaScope & Pick<MediaVersion, "sourceId" | "revision">;
 interface PreparedProjectMedia { version: MediaVersion; bytes: Uint8Array }
 
-export const QUARANTINE_PREFIX = "quarantine/project-media/";
 /** Every private copy of one account, or of one of its projects. Neither id shows in the path. */
 export const quarantinePrefix = async (tenantId: string, projectId?: string) =>
-  `${QUARANTINE_PREFIX}${await hashToken(tenantId)}/${projectId === undefined ? "" : `${await hashToken(projectId)}/`}`;
+  quarantineRoot(await hashToken(tenantId), projectId === undefined ? undefined : await hashToken(projectId));
 
 export const stagedMediaKey = async (version: MediaVersion) => {
   const { tenantId, projectId, sourceId, revision, digest } = version;

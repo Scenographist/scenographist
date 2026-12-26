@@ -14,7 +14,7 @@
  */
 import type { Env } from "../env";
 import { PROJECT_FILE_SOURCE } from "./file-scan";
-import { QUARANTINE_PREFIX } from "./project-quarantine";
+import { QUARANTINE } from "../lib/storage-keys";
 
 const HOUR = 3_600_000;
 const MAX_PAGES = 40;
@@ -28,7 +28,7 @@ export async function sweepQuarantine(
   const expired = days === null ? null : nowMs - days * 24 * HOUR;
   let removed = 0, held = 0, cursor: string | undefined;
   for (let pages = 0; pages < MAX_PAGES; pages++) {
-    const page = await env.BUCKET.list({ prefix: QUARANTINE_PREFIX, cursor, include: ["customMetadata"] });
+    const page = await env.BUCKET.list({ prefix: QUARANTINE, cursor, include: ["customMetadata"] });
     const old = page.objects.filter((o) => o.uploaded.getTime() <= nowMs - HOUR);
     held += page.objects.length - old.length;
     for (let i = 0; i < old.length; i += BATCH) {

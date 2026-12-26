@@ -2,7 +2,9 @@ import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { argumentsFor, runPreflight, render } from "./cli";
-import { exitCode, SECRET_NAMES } from "./preflight";
+import { exitCode } from "./preflight";
+import { migrate, MigrateError } from "./migrate";
+import { operationEnvironment, wranglerIn } from "./wrangler";
 import { apiReleaseDefine, buildRelease, writeApiBuildRecord } from "./release-build";
 
 export function plan(operation: string, argv: string[], root = process.cwd()) {
@@ -48,45 +50,9 @@ export function plan(operation: string, argv: string[], root = process.cwd()) {
               ],
             },
           ]
-        : [
-            {
-              file: process.execPath,
-              args: [
-                resolve(root, "node_modules/wrangler/bin/wrangler.js"),
-                "d1",
-                "migrations",
-                "apply",
-                "DB",
-                "--remote",
-                ...tail,
-              ],
-            },
-          ],
+        : [], // See migrate.ts.
+    where: [...tail, "--remote"],
   };
-}
-export function operationEnvironment(
-  input: NodeJS.ProcessEnv,
-  accountId: string,
-) {
-  const env: NodeJS.ProcessEnv = {
-    ...input,
-    CLOUDFLARE_ACCOUNT_ID: accountId,
-    WRANGLER_SEND_METRICS: "false",
-  };
-  delete env.CF_ACCOUNT_ID;
-  delete env.CLOUDFLARE_ENV;
-  for (const key of Object.keys(env))
-    if (key.startsWith("CF_")) delete env[key];
-  for (const key of [
-    ...SECRET_NAMES,
-    "SAM3D_ENDPOINT",
-    "AI_GATEWAY_ID",
-    "PUBLIC_ORIGIN",
-    "CLOUDFLARE_API_KEY",
-    "CLOUDFLARE_EMAIL",
-  ])
-    delete env[key];
-  return env;
 }
 export async function operate(operation: string, argv: string[]) {
   try {
@@ -97,8 +63,28 @@ export async function operate(operation: string, argv: string[]) {
       process.exitCode = 1;
       return;
     }
+    if (operation === "deploy" && report.applied?.pending.length) {
+      console.error(
+        `ERROR APPLIED_PENDING: The database lacks ${report.applied.pending.length} migration(s) this Worker needs. Run npm run db:migrate:remote for this target first. Nothing was deployed.`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    if (operation === "migrate") {
+      const { root, target, intent, backupDir } = p.options;
+      const done = await migrate({
+        root, target, backupDir, where: p.where, databaseId: intent!.databaseId,
+        wrangler: wranglerIn(root, root, operationEnvironment(process.env, intent!.accountId)),
+      });
+      console.log(
+        done
+          ? `Applied ${done.applied.join(", ")}. To go back to just before, use Time Travel bookmark ${done.bookmark} (recorded in ${done.record}); read docs/deployment.md first.`
+          : "Nothing to apply: the database already has every migration.",
+      );
+      return;
+    }
     // Running this explicit, verified-target operator command is a deployment
-    // or migration action. CI tests plans/failed preflights only; it never runs
+    // action. CI tests plans/failed preflights only; it never runs
     // a successful remote operation. No provisioning subcommands exist here; an explicitly declared initial deploy creates the selected Worker.
     for (const [index, command] of p.commands.entries()) {
       if (index === 1 && p.apiRelease) writeApiBuildRecord(p.options.root, p.apiRelease);
@@ -126,11 +112,15 @@ export async function operate(operation: string, argv: string[]) {
     console.log(
       "Explicit-target operation completed. Run the documented runtime smoke and data checks; preflight is not live provider acceptance.",
     );
-  } catch {
+  } catch (error) {
+    process.exitCode = 1;
+    if (error instanceof MigrateError) {
+      console.error(`ERROR ${error.code}: ${error.message}`);
+      return;
+    }
     console.error(
       "ERROR TARGET_REQUIRED: Use an explicit preview/production target, reviewed intent and --online. Initial deploys also require a protected JSON secrets file. No operation was started.",
     );
-    process.exitCode = 1;
   }
 }
 if (

@@ -25,6 +25,8 @@ export interface Allocation {
   workerFirst: string;
   /** Whether the Worker before it still works on the new schema. */
   workerRollback: string;
+  /** Accepted breaks of the compatibility rule, exactly as applied.test.ts names them. */
+  breaksPrevious?: string[];
 }
 /** Migrations up to `after` predate the register and need no entry. */
 export interface Register { version: 1; after: number; allocations: Allocation[] }
@@ -38,6 +40,8 @@ export function parseRegister(value: any): Register {
   for (const a of value.allocations) {
     if (!Number.isInteger(a?.number) || !Number.isInteger(a.pr) || ![a.name, a.summary, a.workerFirst, a.workerRollback].every(text))
       throw new Error(`Register entry ${a?.name ?? "?"} is incomplete.`);
+    if (a.breaksPrevious !== undefined && !(Array.isArray(a.breaksPrevious) && a.breaksPrevious.length && a.breaksPrevious.every(text)))
+      throw new Error(`Register entry ${a.name} has an empty breaksPrevious. Leave it out instead.`);
     if (migrationNumber(a.name) !== a.number || !a.name.startsWith(`${String(a.number).padStart(4, "0")}_`))
       throw new Error(`Register entry ${a.name} does not carry its number ${a.number}.`);
     if (a.number <= last) throw new Error(`Number ${a.number} is given out twice or out of order.`);

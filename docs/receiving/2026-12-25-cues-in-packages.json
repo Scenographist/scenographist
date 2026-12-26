@@ -1,0 +1,37 @@
+{
+  "scope": "Local Chromium and Wrangler with synthetic data. Files were read, nothing was played or measured.",
+  "reader": "scripts/receiving/read_second_revision.py --cue-seconds",
+  "A": {
+    "cueSeconds": 1,
+    "frame": 24,
+    "sample48k": 48000,
+    "sourceM": [
+      5,
+      0.75,
+      -3
+    ],
+    "packages": {
+      "engine": "c0cbb10feea332e63e7980d3a33633437da8aa5be899590a529c4b8bd2b83fc5",
+      "previs": "ceae9aa60ad18903fd8e6c7aacbbcc50da3d58990bf064154423e6015e3a97d6",
+      "stage": "34672cf432b1060ed2cdf276ea29fef0ad3d5a676b684c6adc7b25f8302b86e9",
+      "bim": "8f04bfb63aa3e11a5028ead786f9f638fc0f3bab24f9ba97c94764288085af89"
+    }
+  },
+  "B": {
+    "cueSeconds": 2,
+    "frame": 48,
+    "sample48k": 96000,
+    "sourceM": [
+      4,
+      0.75,
+      -3
+    ],
+    "packages": {
+      "engine": "2ac2ece6b87125596e2a22a85e067297e8952ce501511dbe9c5c628c34502c30",
+      "previs": "392257b5437629f4b9be244748679ab035aaaaeecd2807653501f878124273ba",
+      "stage": "9a3e1dca42b7d8c89a2ca3005dbf9f3a4aeb62a046e5567c332d255745d25cba",
+      "bim": "98ef79aa70d0bcf9d0e57c3f069540d1f0d71f3b53627714d7dede5d56c0cb75"
+    }
+  },
+  "control": "B checked against A's 1 s fails"
+}
