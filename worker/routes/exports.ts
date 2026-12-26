@@ -28,6 +28,7 @@ import { ownedTake } from "../services/takes";
 import { exportScene, optionWarnings, packOptionFields } from "../services/export/options";
 import { zipSize, zipStream, ZipTooLargeError, ZipEntryNameError, type ZipEntry } from "../lib/zip";
 import { CANCELLED_FILE, CANCELLED_PACKAGE } from "../services/export/handler";
+import { userRoot } from "../lib/storage-keys";
 
 export const exportRequestSchema = z
   .object({
@@ -140,7 +141,7 @@ exportsApp.post("/api/scenes/:id/exports", rateLimit("RL_GENERATION"), async (c)
     ((await c.env.DB.prepare(OPEN_EXPORTS).bind(userId, sceneId).first<number>("COUNT(*)")) ?? 0) >= MAX_OPEN_EXPORTS_PER_PROJECT;
   if (result.files.length && (await full())) throw tooManyExports();
   const packageId = id("exp");
-  const prefix = `users/${userId}/exports/${packageId}/`;
+  const prefix = `${userRoot(userId)}exports/${packageId}/`;
   const time = now();
   const files = result.files.map((f) => ({ ...f, id: id("expf"), r2Key: prefix + f.path }));
   // Recovery is registered before any row exists, closing the window between
