@@ -265,6 +265,15 @@ describe("apply and undo", () => {
     expect(await commandRows()).toHaveLength(0);
   });
 
+  it("refuses regenerate before any write while its generator is paused (#1329)", async () => {
+    (env as { MESHY_API_KEY?: string }).MESHY_API_KEY = "fake";
+    await env.DB.prepare("INSERT INTO service_switches (name, scope, paused, reason, changed_at, changed_by) VALUES ('generation.meshy', 'all', 1, NULL, ?, 'test')").bind(new Date().toISOString()).run();
+    const res = await apply([lower, { tool: "regenerate", input: { id: "proscenium", quality: "draft" } }]);
+    expect(res.status).toBe(503);
+    expect((await getScene(user, scene.id)).revision).toBe(scene.revision);
+    expect(await commandRows()).toHaveLength(0);
+  });
+
   it("undo restores position, size, rotation, material and removed objects as one batch; a second undo is 409", async () => {
     // An edit after Take 1 and before the command, which undo must keep.
     await edit(user, scene.id, [{ type: "move", id: "platform-b", position: { x: 7, y: 0.5, z: 4 } }]);

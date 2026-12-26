@@ -6,6 +6,7 @@
  * to the scene's Durable Object as one batch with source "rail". Undo reads
  * the #3 log; no operation or inverse is stored here.
  */
+import { assertGeneration } from "./switches";
 import { z } from "zod";
 import type { Env } from "../env";
 import { ApiError, badRequest, notFound, serviceUnavailable } from "../lib/errors";
@@ -559,16 +560,16 @@ export async function applyCommand(
   const operations = rows.filter((r): r is OperationRow => r.kind === "operation");
   const ops = carryMounted(scene, operations.flatMap((r) => (r.op ? [r.op] : [])));
   const regenerate = operations.filter((r) => !r.op);
-  // Refuse before any write when a provider is not configured.
+  // Refuse before any write when a provider is not configured or is paused.
+  const providers: string[] = [];
   for (const r of regenerate) {
     const object = dressableObject(scene, r.objectId);
     const quality = (r.call.input.quality as Quality) ?? "draft";
-    quoteJob(env, {
-      kind: "object",
-      provider: await candidateProvider(env, userId, scene.id, object.id, quality),
-      quality,
-    } as never);
+    const provider = await candidateProvider(env, userId, scene.id, object.id, quality);
+    quoteJob(env, { kind: "object", provider, quality } as never);
+    providers.push(provider);
   }
+  if (providers.length) await assertGeneration(env, userId, ...providers);
 
   if (ops.length && !resumed) {
     const response = await writeScene(

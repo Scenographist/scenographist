@@ -1,11 +1,13 @@
 /** Pause switches and read-only mode (#1329). Synthetic accounts only; nothing is sent to a provider. */
-import { SELF, env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { SELF, createExecutionContext, env } from "cloudflare:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../env";
 import { SWITCH_PLANS } from "../../shared/service-switch";
+import { createApp, jobServices } from "../index";
 import { assertGeneration, pausedBy, readSwitches } from "../services/switches";
 import { TEST_ORIGIN, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 
+const app = createApp(undefined, jobServices);
 let admin: TestUser, user: TestUser;
 beforeEach(async () => {
   await resetDatabase();
@@ -53,6 +55,67 @@ describe("pause switches", () => {
     // Being let into one generator does not lift a pause of all of them.
     await set({ name: "generation" });
     await expect(assertGeneration(env, user.id, "tripo")).rejects.toMatchObject({ status: 503 });
+  });
+
+  it("pauses one generator before it has done anything", async () => {
+    const calls: string[] = [];
+    // The test configuration has no provider keys; this one stands in for them.
+    const configured = { ...env, MESHY_API_KEY: "synthetic", WORLDLABS_API_KEY: "synthetic" } as unknown as Env;
+    const send = (path: string, body: unknown) => {
+      const init = json("POST", body), headers = new Headers(init.headers);
+      headers.set("Cookie", user.cookie);
+      headers.set("Origin", TEST_ORIGIN);
+      return app.fetch(new Request(`${TEST_ORIGIN}${path}`, { ...init, headers }), configured, createExecutionContext());
+    };
+    const ai = vi.spyOn(env.AI, "run").mockImplementation((async (model: string) => { calls.push(model); return { response: "", image: btoa("x") }; }) as never);
+    try {
+      const made = await (await project(user)).json() as { id: string };
+      const scene = await (await requestAs(user, `/api/projects/${made.id}/scenes`, json("POST", { title: "One" }))).json() as { id: string };
+      const chat = await (await requestAs(user, `/api/projects/${made.id}/chats`, json("POST", {}))).json() as { id: string };
+      await set({ name: "generation.workersai" });
+      const image = { prompt: "A chair", mode: "Image" };
+      for (const [path, body] of [["/api/generate", image], ["/api/iterate", {}], [`/api/chats/${chat.id}/messages`, { content: "A chair" }],
+        ["/api/breakdowns", {}], [`/api/scenes/${scene.id}/commands/propose`, {}]] as const)
+        expect(await refused(await requestAs(user, path, json("POST", body))), path).toMatchObject({ status: 503, details: { capability: "generation.workersai", reason: "paused" } });
+      // Drafts written by hand and other generators are not Workers AI.
+      expect((await requestAs(user, "/api/breakdowns/manual", json("POST", {}))).status).toBe(400);
+      expect((await send("/api/generate", { ...image, mode: "3D" })).status).toBe(202);
+      expect(calls).toEqual([]);
+
+      await set({ name: "generation.workersai", paused: null });
+      await set({ name: "generation.meshy" });
+      await set({ name: "generation.worldlabs" });
+      expect((await send("/api/generate", { ...image, mode: "3D" })).status).toBe(503);
+      expect(calls).toEqual([]);
+      const read = async () => await (await requestAs(user, `/api/scenes/${scene.id}`)).json() as { revision: number; objects: unknown[] };
+      const before = await read();
+      expect(await refused(await send(`/api/scenes/${scene.id}/worlds`, { source: "text", prompt: "A forest", quality: "draft" }))).toMatchObject({ status: 503, details: { reason: "paused" } });
+      const after = await read();
+      expect([after.revision, after.objects.length]).toEqual([before.revision, before.objects.length]);
+    } finally { ai.mockRestore(); }
+  });
+
+  it("retries the failed jobs of the generators that still run", async () => {
+    const made = await (await project(user)).json() as { id: string };
+    const scene = await (await requestAs(user, `/api/projects/${made.id}/scenes`, json("POST", { title: "One" }))).json() as { id: string };
+    const at = new Date().toISOString();
+    for (const provider of ["meshy", "tripo"])
+      await env.DB.prepare(`INSERT INTO generation_jobs (id, user_id, project_id, scene_id, kind, status, prompt, provider, request_json, created_at, updated_at)
+        VALUES (?1, ?2, ?3, ?4, 'object', 'failed', 'A chair', ?1, ?5, ?6, ?6)`)
+        .bind(provider, user.id, made.id, scene.id, JSON.stringify({ kind: "object", provider, quality: "draft", userId: user.id, sceneId: scene.id, objectId: "x", prompt: "A chair" }), at).run();
+    await set({ name: "generation.meshy" });
+    const init = json("POST", {}), headers = new Headers(init.headers);
+    headers.set("Cookie", user.cookie);
+    headers.set("Origin", TEST_ORIGIN);
+    const res = await app.fetch(new Request(`${TEST_ORIGIN}/api/scenes/${scene.id}/jobs/retry-failed`, { ...init, headers }),
+      { ...env, MESHY_API_KEY: "synthetic", TRIPO_API_KEY: "synthetic" } as unknown as Env, createExecutionContext());
+    expect(await res.json()).toMatchObject({ retried: ["tripo"], skipped: [{ id: "meshy", reason: expect.stringContaining("paused") }] });
+  });
+
+  it("lets render machines deliver, and browsers ask first, in read-only mode", async () => {
+    await set({ name: "changes" });
+    for (const [method, path] of [["PUT", "/api/host-files/wrong/x"], ["POST", "/api/fleet/v1/heartbeat"], ["OPTIONS", "/api/oauth/token"]])
+      expect(await (await SELF.fetch(`${TEST_ORIGIN}${path}`, { method })).text(), path).not.toContain("paused");
   });
 
   it("stops new accounts and leaves signing in alone", async () => {

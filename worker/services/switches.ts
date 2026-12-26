@@ -55,12 +55,15 @@ export function assertRunning(switches: ServiceSwitch[], id: SwitchId, person?: 
   if (row) throw refusal(row, id);
 }
 
-/** Last check before a job is stored and queued, for a route the list below does not name. */
-export async function assertGeneration(env: Database, userId: string, provider: string): Promise<void> {
+/**
+ * For one generator. insertJob asks last, before a job is stored. A route that calls a
+ * model, or changes something before insertJob, asks first.
+ */
+export async function assertGeneration(env: Database, userId: string, ...providers: string[]): Promise<void> {
   const switches = await readSwitches(env);
   if (!switches.length) return;
   const user = await env.DB.prepare("SELECT subscription_tier AS plan FROM users WHERE id = ?").bind(userId).first<{ plan: string }>();
-  assertRunning(switches, `generation.${provider}`, { id: userId, plan: user?.plan });
+  for (const provider of new Set(providers)) assertRunning(switches, `generation.${provider}`, { id: userId, plan: user?.plan });
 }
 
 /** New accounts through Google or X are made by a GET, which the gate below lets through. */
@@ -71,27 +74,37 @@ export async function newAccountsPaused(env: Database): Promise<boolean> {
 
 /** Signing in and out, and opening a protected review, stay possible while changes are paused. */
 const KEPT = [/^\/api\/auth\/login$/, /^\/api\/logout$/, /^\/api\/review\/[^/]+\/unlock$/];
-/** Requests that start a model or a generation job. insertJob checks again. */
-export const GENERATES = [
-  /^\/api\/(generate|iterate|animate|breakdowns)$/,
-  /^\/api\/breakdowns\/[^/]+\/retry$/,
-  /^\/api\/chats\/[^/]+\/messages$/,
-  /^\/api\/scenes\/[^/]+\/(commands\/propose|dress|dress-all|worlds|image-layouts|jobs\/retry-failed|objects\/[^/]+\/split)$/,
-  /^\/api\/jobs\/[^/]+\/(retry|regenerate)$/,
+/** Results of work accepted earlier, sent by render machines. Refusing one would lose what it cost. */
+const MACHINES = /^\/api\/(host-files|fleet\/v1)\//;
+/**
+ * Requests that start a model or a generation job, with the generator where the path
+ * decides it. The others ask assertGeneration once they know.
+ */
+export const GENERATES: [RegExp, string?][] = [
+  [/^\/api\/(iterate|breakdowns)$/, "workersai"],
+  [/^\/api\/breakdowns\/[^/]+\/retry$/, "workersai"],
+  [/^\/api\/chats\/[^/]+\/messages$/, "workersai"],
+  [/^\/api\/scenes\/[^/]+\/commands\/propose$/, "workersai"],
+  [/^\/api\/scenes\/[^/]+\/worlds$/, "worldlabs"],
+  [/^\/api\/scenes\/[^/]+\/objects\/[^/]+\/split$/, "tripo"],
+  [/^\/api\/(generate|animate)$/],
+  [/^\/api\/scenes\/[^/]+\/(dress|dress-all|image-layouts|jobs\/retry-failed)$/],
+  [/^\/api\/jobs\/[^/]+\/(retry|regenerate)$/],
 ];
 
 export async function pauseGate(c: Context<AppEnv>, next: Next) {
   const path = c.req.path;
   // Operators keep their console, or nobody could end a pause.
-  if (c.req.method === "GET" || c.req.method === "HEAD" || path.startsWith("/api/admin/")) return next();
+  if (["GET", "HEAD", "OPTIONS"].includes(c.req.method) || path.startsWith("/api/admin/")) return next();
   const switches = await readSwitches(c.env);
   if (switches.length) {
-    if (!KEPT.some((p) => p.test(path))) assertRunning(switches, "changes");
+    if (!MACHINES.test(path) && !KEPT.some((p) => p.test(path))) assertRunning(switches, "changes");
     const user = c.get("user");
     const person = user && { id: user.id, plan: user.subscriptionTier };
     if (path === "/api/auth/register") assertRunning(switches, "sign_ups");
     if (path === "/api/stripe/checkout") assertRunning(switches, "checkout", person);
-    if (GENERATES.some((p) => p.test(path))) assertRunning(switches, "generation", person);
+    const generates = GENERATES.find(([p]) => p.test(path));
+    if (generates) assertRunning(switches, generates[1] ? `generation.${generates[1]}` : "generation", person);
   }
   return next();
 }

@@ -10,6 +10,7 @@ import { rateLimit } from "../middleware/rateLimit";
 import { assertProvider } from "../services/providers";
 import { assertExecution } from "../services/executionPolicy";
 import { insertJob } from "../services/jobs";
+import { assertGeneration } from "../services/switches";
 import { generateImage, buildCombinedPrompt, refinePrompt } from "../services/generation";
 
 const generation = new Hono<AppEnv>();
@@ -51,6 +52,7 @@ generation.post("/api/generate", async (c) => {
 
   if (body.mode === "Image") {
     assertExecution(c.env, "workersai", null);
+    await assertGeneration(c.env, userId, "workersai");
     const result = await generateImage(c, body);
     if (!result.success) {
       throw new ApiError(result.retryable ? 503 : 502, result.error ?? "Generation failed");
@@ -112,6 +114,7 @@ async function enqueue3D(
   assertProvider("meshy", undefined, "prompt");
 
   const userId = c.get("userId");
+  await assertGeneration(c.env, userId, "meshy");
   const prompt = buildCombinedPrompt(body);
   const refined = await refinePrompt(c, prompt);
 

@@ -7,6 +7,7 @@
  * implementation returned multi-megabyte base64 data URLs inline, which were
  * then stored verbatim in the message row.
  */
+import { pausedBy, readSwitches } from "./switches";
 import { executionRefused, HOSTED_OFF } from "./executionPolicy";
 import type { Context } from "hono";
 import type { AppEnv } from "../env";
@@ -81,6 +82,9 @@ export function gatewayOptions(c: { env: AppEnv["Bindings"] }) {
  */
 export async function refinePrompt(c: Context<AppEnv>, prompt: string): Promise<string> {
   if (executionRefused(c.env, "workersai")) return prompt;
+  // A 3D job goes on with the words as written while the text model is paused.
+  const person = { id: c.get("userId"), plan: c.get("user")?.subscriptionTier };
+  if (pausedBy(await readSwitches(c.env), "generation.workersai", person)) return prompt;
   try {
     const response = (await c.env.AI.run(
       TEXT_MODEL,

@@ -277,7 +277,9 @@ export default {
     // Recently deleted: what is past its 30 days goes for good.
     ctx.waitUntil(watched(env,"sweepDeleted",async () => {
       // Read-only mode may be there for a restore: nothing is deleted for good meanwhile.
-      if (!pausedBy(await readSwitches(env), "changes")) await sweepDeleted(env,controller.scheduledTime);
+      if (pausedBy(await readSwitches(env), "changes")) return;
+      const { failed } = await sweepDeleted(env,controller.scheduledTime);
+      if (failed) throw new Error(`${failed} could not be deleted for good`);
     }).catch(cronFailure("Final deletion sweep failed","sweepDeleted",run)));
     ctx.waitUntil(watched(env,"pruneTelemetry",() => pruneTelemetry(env,controller.scheduledTime)).catch(cronFailure("Telemetry retention failed","pruneTelemetry",run)));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).

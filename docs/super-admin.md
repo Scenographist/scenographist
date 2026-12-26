@@ -745,7 +745,7 @@ Planned maintenance shows from 7 days before it starts.
 | Switch | For | While paused |
 | --- | --- | --- |
 | Generation | Everyone, a plan or an account | No breakdown, chat reply, image or 3D job starts. Accepted jobs finish |
-| `generation.<provider>` | The same | That generator only. Set through `POST /api/admin/switches`, not on the page |
+| `generation.<provider>` | The same | That generator only. `workersai` is images, chat replies, breakdowns and scene commands; a 3D job then uses the prompt as written. Set through `POST /api/admin/switches`, not on the page |
 | Checkout | The same | No new payment starts. Paid plans, the billing portal and Stripe's messages go on |
 | New accounts | Everyone | Nobody can sign up, by email, Google or X. Existing accounts sign in |
 | Saving changes | Everyone | **Read-only mode.** Work can be opened; everything that would save is refused, in open editors too |
@@ -753,12 +753,15 @@ Planned maintenance shows from 7 days before it starts.
 - The most specific setting applies: account, then plan, then everyone. To launch a generator to
   a few people, pause it for everyone and set it to on for their account ids. That does not lift a pause
   of all generation.
+- **Everyone can read the reason.** An email address or a link with a query is refused, but a name or a
+  phone number is not noticed.
 - A refusal is a 503 with the reason you typed. `GET /api/capabilities` says `paused`, and
   read-only mode shows as a notice on every page.
 - Read-only mode also refuses connected tools and Stripe's messages; Stripe sends those
   again for up to three days. It holds back the final deletion of things in Recently deleted. Signing
-  in and out, this console, review passwords, accepted jobs and the other hourly jobs still write. So it
-  is **not** the closed state that a [restore](restore-maintenance.md) needs.
+  in and out, this console, review passwords, accepted jobs with the results render machines send, and the
+  other hourly jobs still write. So do two reads: opening a review link counts the visit, and opening a
+  breakdown that stopped long ago marks it failed. So it is **not** the closed state that a [restore](restore-maintenance.md) needs.
 - Every change is in the audit trail (`switch.set`), in the same transaction.
 - A Worker from before this feature ignores every pause. Check them before going back.
 - If the table cannot be read, requests that change something fail instead of ignoring a pause.

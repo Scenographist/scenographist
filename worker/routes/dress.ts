@@ -4,6 +4,7 @@
  * operation that sets the asset and status only, never position, rotation or
  * size; provenance "visual only" is derived on the server.
  */
+import { assertGeneration } from "../services/switches";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv, Env } from "../env";
@@ -153,6 +154,7 @@ dress.post("/api/scenes/:id/dress-all", async (c) => {
   );
   // Refuse the whole run before any row when a provider is not configured.
   for (const p of planned) quoteJob(c.env, p.request);
+  await assertGeneration(c.env, userId, ...planned.map((p) => p.request.provider));
   const batchId = id("batch");
   const jobs = [];
   for (const p of planned)

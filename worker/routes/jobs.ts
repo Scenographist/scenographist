@@ -221,7 +221,8 @@ export function createJobRoutes(services: JobServices = {}) {
         created.push((await services.retry(c.env, userId, row.id)).id);
         retried.push(row.id);
       } catch (e) {
-        if (e instanceof ApiError && e.status === 409) skipped.push({ id: row.id, reason: e.message });
+        // So is one whose generator is paused; another generator may be running.
+        if (e instanceof ApiError && (e.status === 409 || (e.details as { reason?: string } | undefined)?.reason === "paused")) skipped.push({ id: row.id, reason: e.message });
         else throw e;
       }
     }

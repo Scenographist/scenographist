@@ -34,6 +34,18 @@ describe("hourly jobs", () => {
     for (const t of report) expect(t, t.task).toMatchObject({ late: false, lastFailedAt: null });
   });
 
+  it("counts a deletion that could not be finished as a failed run", async () => {
+    const user = await registerUser("sweep@example.test");
+    await requestAs(user, "/api/projects", json("POST", { title: "Set", category: "stage-design", chatType: "concept" }));
+    await env.DB.batch([
+      env.DB.prepare("UPDATE projects SET updated_at = '2020-01-01T00:00:00.000Z', deleted_at = '2020-01-01T00:00:00.000Z'"),
+      env.DB.prepare("CREATE TRIGGER keep_project BEFORE DELETE ON projects BEGIN SELECT RAISE(ABORT, 'synthetic'); END"),
+    ]);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    try { await tick(); } finally { await env.DB.prepare("DROP TRIGGER keep_project").run(); }
+    expect((await scheduleReport(env)).find((t) => t.task === "sweepDeleted")).toMatchObject({ lastOkAt: null, lastFailedAt: expect.any(String) });
+  });
+
   it("allows a new database two hours before a job that never ran is late", async () => {
     const start = Date.now();
     await watchFrom(start);
