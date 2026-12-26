@@ -30,6 +30,15 @@ reads `ci.yml` to confirm three things:
 
 A job added to `ci.yml` without updating the table fails that test.
 
+**A replaced run ends sooner.** A new push cancels the run of the last one, and
+its own run starts only when that one has ended. Jobs with `if: always()` still
+wait for a runner in a cancelled run. In 200 pull request runs up to 25 December
+2026, 30 of 65 replaced runs held back the next one for more than 20 minutes.
+`studio-e2e` and `receiving-blender-artifact` therefore use `!cancelled()`: they
+still run after a failure, and on the full route the gate fails if they did not
+run. `ci-gate` keeps `always()`, because GitHub counts a skipped required check
+as passed.
+
 The existing check names are unchanged. A skipped routed job still reports its
 own check, as "skipped". `studio-e2e` still passes only when every shard passes,
 or when both were skipped on the prose route.
@@ -610,3 +619,60 @@ Even an eligible record says `releaseAuthorized:false` and
 `listeningPassInferred:false`: authenticity, listening judgment and release are
 owner decisions. A software-packet success cannot substitute for that record.
 No actual physical-record success was observed in this session.
+
+## Merged, but not on `main`
+
+GitHub calls a pull request merged when it goes into any branch. If its base
+branch has already landed, the change stays there. `stacked-merges.mjs` finds
+these. It only reads:
+
+```bash
+git fetch origin
+node scripts/ci/stacked-merges.mjs collect Scenographist/scenographist > pulls.json
+node scripts/ci/stacked-merges.mjs report pulls.json
+```
+
+It needs a full clone and refuses a shallow one. It compares content, not only
+history, so a squash, a cherry-pick or a change that arrived in pieces is not
+reported. Exit 0: nothing is lost. 1: something needs a person. 2: refused.
+
+| State | The change |
+| --- | --- |
+| `reached`, `same-patch`, `present` | got to `main`. If the report says none of its lines is there today, it was reverted or replaced since |
+| `arrived` | matches `main` line by line, which common lines can do by chance, so the report lists it |
+| `open` | is carried by the open pull requests it names, as the same commits or as the same changed lines |
+| `partial`, `missing` | some or all of its lines never reached `main` |
+| `unavailable` | could not be checked |
+
+`partial` is a question, not a verdict: a change rewritten on its way to `main`
+looks the same as one half lost, and a replacement in other words looks `missing`.
+A line counts as arrived if `main` added or removed it in that file in a commit the
+pull request did not start from, so a common line can still be counted by chance.
+
+The report also names files of a landed change that hold none of its lines today
+(moved, rewritten or taken out since; this does not change the exit code), and an open recovery that targets another branch,
+which can be lost the same way.
+
+**What a person decided** about each loss is in
+`scripts/ci/stacked-merges.decisions.json`: `recovery-open`, `recovered`,
+`superseded` or `not-needed`, the pull requests it relies on, and why. The report
+looks up where each of those is now (`landed`, `open`, `open-elsewhere`,
+`merged-elsewhere`, `gone`, `closed`). A loss counts as settled only while the
+branch being checked holds all of them. `gone` means a recovery landed and nothing
+of it is there now; `unknown`, that its change cannot be delimited in this clone. Add an entry when the report lists a new one. `--json` prints
+everything for other tools.
+
+### Result at `c6376331` (25 December 2026)
+
+710 merged, 85 of them into another branch: 40 `reached`, 8 `same-patch`,
+3 `arrived`, 21 `open` and 13 `partial`.
+
+- **Six wait for a recovery:** #192 (#1024, #1034), #749 (#1022), #750 (#1012),
+  #754 (#1017), #756 (#1009) and #1019 (#1042, which targets
+  `s04/838-server-generation-gate`, not `main`).
+- **#757** was replaced by #870 in other code. Two gaps are left; the decisions file names them.
+- **Nine more** are recovered or differ in a few lines.
+- The other `open` ones are stacks that have not landed yet. #973 alone carries 12.
+
+To avoid it, change a stacked pull request's base to `main` once its base branch
+has landed, before merging it.

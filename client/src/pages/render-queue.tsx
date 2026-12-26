@@ -65,8 +65,10 @@ type Confirm =
   | null;
 type Filters = { scene: string; status: string; provider: string; kind: string };
 const noFilters: Filters = { scene: "", status: "", provider: "", kind: "" };
+/** Layouts and splits store their owner's cancel as this failure. */
+const cancelledAsFailed = (j: JobChild) => j.status === "failed" && j.error === "Cancelled";
 /** What the API retries: a failed or interrupted job that no newer job has replaced; never blocked or cancelled (#159). */
-const retryable = (j: JobChild) => (j.status === "failed" || j.status === "interrupted") && !j.superseded && !j.reconciliationRequired;
+const retryable = (j: JobChild) => (j.status === "failed" || j.status === "interrupted") && !cancelledAsFailed(j) && !j.superseded && !j.reconciliationRequired;
 const sceneKey = (g: JobSceneGroup) => g.sceneId ?? "none";
 /** Sum of retry estimates, or null when any job has no estimate. */
 const sumCosts = (jobs: JobChild[]) =>
@@ -319,6 +321,8 @@ function JobPanel({
             <Button size="sm" variant="outline" onClick={() => onRetry(job)} aria-keyshortcuts="R">
               Retry <kbd className="ml-2 text-[10px] text-muted-foreground">R</kbd>
             </Button>
+          ) : job && cancelledAsFailed(job) ? (
+            <p className="text-xs text-muted-foreground">A cancelled job cannot be retried.</p>
           ) : status === "failed" || status === "interrupted" ? (
             <p className="text-xs text-muted-foreground">
               {job?.superseded ? "Already replaced by a newer job." : "Retry from the tree view, where the queue knows whether this job is retryable."}
