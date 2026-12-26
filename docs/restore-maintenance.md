@@ -42,6 +42,10 @@ the deletion has it live, with its review links and project tokens working.
   in the replaced database, then run again. Its owner can still undo the deletion after opening.
 - **It cannot be read:** the runner holds until `recentlyDeletedCheckedBy` names, for each account,
   the person who settled it. That name does not release an item that is known to be deleted.
+- **D1 Time Travel was used:** it restores in place, so the replaced database no longer exists.
+  Leave `LIVE_DB` out. The runner also asks for the person when `LIVE_DB` shows nothing later
+  than the backup, and holds when a scene is missing there without a recorded deletion. It
+  cannot notice a database put back to a moment after the backup.
 - **The backup is older than migration 0041:** apply the migrations to the copy first.
 
 ## Before the owner turns it on
