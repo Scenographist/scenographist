@@ -143,9 +143,9 @@ export function screenFinding(finding, { suite, oracle, assignment, screened, by
   const written = strings(finding).join('\n');
   // Both sides take the same form: an answer may itself hold a character that folding changes.
   const texts = FORMS.map((form) => normalise(form(written)));
-  const holds = (words) => FORMS.some((form, i) => texts[i].includes(normalise(form(words))));
-  // Measured with its spaces, so that searching without them doesn't make a text too short to look for.
-  const long = (words) => normalise(fold(words)).length >= MIN_LEAK_CHARS;
+  const holds = (words) => FORMS.some((form, i) => { const part = normalise(form(words)); return part !== '' && texts[i].includes(part); });
+  // Measured before spaces and accents go, which would make some texts look too short to search for.
+  const long = (words) => [words, fold(words)].some((form) => normalise(form).length >= MIN_LEAK_CHARS);
   const answers = Object.values(oracle.answers).map((answer) => [answer].flat());
   // Copying a question into the knowledge spoils it as much as copying its answer.
   const hidden = [...answers.flat(), ...suite.tasks.flatMap((task) => [task.id, task.prompt])].filter(long);

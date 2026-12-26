@@ -161,6 +161,11 @@ test('a hidden answer or the canary is refused, without saying which', () => {
   const short = { ...oracle, answers: { ...area.answers, [Object.keys(area.answers).find((task) => area.answers[task].startsWith?.('at least'))]: 'door 1200 mm' } };
   for (const statement of ['It is door 1200 mm.', 'It is door 1200mm.', 'It is do\u200aor 1200 mm.', 'It is d\uff10or 1200 mm.']) assert.equal(screened(make({ statement }), 'evaluator-a', { oracle: short }).clean, false, statement);
   assert.equal(screened(make({ statement: 'It is door 1100 mm.' }), 'evaluator-a', { oracle: short }).clean, true);
+  // Scripts whose vowel signs are left out of the search, and an answer of which nothing is left.
+  const task = Object.keys(oracle.answers).find((name) => typeof oracle.answers[name] === 'string');
+  const having = (answer) => ({ oracle: { ...oracle, answers: { ...oracle.answers, [task]: answer } } });
+  for (const answer of ['\u0926\u0930\u0935\u093e\u091c\u093c\u093e 1200', '\u0e1b\u0e23\u0e30\u0e15\u0e39\u0e17\u0e35\u0e48 12 \u0e21', 'door 1200 \u339c']) assert.equal(screened(make({ statement: `It is ${answer}.` }), 'evaluator-a', having(answer)).clean, false, answer);
+  assert.equal(screened(make(), 'evaluator-a', having('\u200b'.repeat(12))).clean, true);
   const finding = make();
   assert.deepEqual(judge(finding, { suite: hash(8) }).needs, ['screen'], 'a new suite needs a new check');
   assert.deepEqual(judge(finding, { oracle: hash(8) }).needs, ['screen'], 'and so does a corrected answer');

@@ -109,6 +109,16 @@ test('gaps: leaving out the failures never gives mastery, however many passes re
   assert.deepEqual([cell.status, cell.missing], ['unmeasured', failing]);
   assert.equal(progress({ openings: 1, routes: 1 }, r, curriculum).state.openings, 1);
   assert.equal(routeResearch(r, curriculum).find((x) => x.capability === 'openings' && x.level === 2).needed, 0, 'the missing results come first');
+
+  // The other way round: a missing result does not hide a gap that it could not close.
+  const all = measurements.tasks.filter((t) => t.id.startsWith('task-path2')).map((t) => t.id);
+  const lost = (failed, missing) => row(discoverGaps({ curriculum, generation: w.g.g2, approved: w.approved, entries: w.entries, tasks: [...measurements.tasks, ...Array.from({ length: 3 }, (_, i) => ({ ...measurements.tasks.find((t) => t.id === all[0]), id: `extra-${i}` }))],
+    results: [...all, 'extra-0', 'extra-1', 'extra-2'].slice(missing).map((task, i) => ({ generation: w.g.g2.digest, task, passed: i >= failed })) }), 'routes', 2);
+  assert.deepEqual([lost(5, 1).status, lost(5, 1).missing.length], ['gap', 1]);
+  assert.equal(lost(1, 1).status, 'unmeasured', '5 of 6 would do');
+  assert.equal(lost(2, 1).status, 'gap', '4 of 6 would not');
+  assert.equal(lost(1, 3).status, 'unmeasured', '2 of 3 is too low, and 5 of 6 would do');
+  assert.equal(lost(1, 5).status, 'unmeasured', 'one result is too few for a gap');
 });
 
 test('routing: research for open gaps (largest deficit first), fresh tasks for unmeasured, wait for blocked', () => {

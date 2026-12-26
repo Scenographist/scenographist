@@ -128,8 +128,10 @@ export function discoverGaps({ curriculum, generation, approved, entries, tasks,
       const cell = cells.get(`${cap.id}@${level}`) ?? { tasks: 0, passed: 0, failing: [], missing: [] };
       const passRate = cell.tasks ? round6(cell.passed / cell.tasks) : null;
       const lowerBound = wilsonLower(cell.passed, cell.tasks);
-      // A result that is left out could be a failure, so the rest decide nothing.
-      const status = cell.missing.length || cell.tasks < minTasks ? 'unmeasured' : cell.passed / cell.tasks < threshold ? 'gap' : lowerBound < minLowerBound ? 'unconfirmed' : 'mastered';
+      // A result that is left out could be a failure, so it never helps. It hides no gap either: that stands if even
+      // a pass on every missing task would leave the rate too low.
+      const best = (cell.passed + cell.missing.length) / (cell.tasks + cell.missing.length);
+      const status = cell.tasks < minTasks ? 'unmeasured' : best < threshold ? 'gap' : cell.missing.length ? 'unmeasured' : lowerBound < minLowerBound ? 'unconfirmed' : 'mastered';
       rows.push({ capability: cap.id, level, tasks: cell.tasks, passed: cell.passed, passRate, lowerBound: cell.tasks ? round6(lowerBound) : null, status, failing: cell.failing.sort(), missing: cell.missing.sort(), blockedBy: [] });
     }
   const statusOf = (id, level) => rows.find((r) => r.capability === id && r.level === level)?.status;
