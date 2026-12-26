@@ -32,11 +32,12 @@ const hidesSecret = (x, key) => x !== null && x !== '' && !(typeof x === 'string
 // or a digit ("\\n", "\\u001b", "%20", the "m" of a colour code), so what follows
 // it looks like the middle of a word; it is a start as well. Every part is
 // bounded, so looking back stays linear.
+const BACKSLASH = '(?:\\\\|%(?:25){0,4}5[cC])';
 const ESCAPED = [
-  '\\\\(?:[abefnrtv]|[0-7]{1,3}|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4})',
+  `${BACKSLASH}(?:[abefnrtv]|[0-7]{1,3}|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4})`,
   '%(?:25){0,4}[0-9a-fA-F]{2}',
-  '(?:\\x1b|\\\\(?:e|0?33|x1[bB]|u001[bB]))\\[[0-9;?]{0,32}[A-Za-z]',
-  '\\[[0-9;]{1,32}[mK]',
+  `(?:\\x1b|%(?:25){0,4}1[bB]|${BACKSLASH}(?:e|0?33|x1[bB]|u001[bB]))(?:\\[|%(?:25){0,4}5[bB])[0-9;:?]{0,32}[A-Za-z]`,
+  '\\[[0-9;:]{0,32}[mK]',
 ].join('|');
 /** Not inside a word of letters and digits; "_" may come before. */
 const START = `(?:(?<![A-Za-z0-9])|(?<=${ESCAPED}))`;
@@ -67,7 +68,7 @@ const ASSIGNMENTS = (() => {
   const quoted = quotes.map(([open, close]) => `(?<=${open})(?!${mark}(?:${close}|[\\r\\n]|$))(?:(?!${close})[^\\r\\n]){4,}`);
   const end = `(?:\\s|$|[,;&](?:[\\s"'\\\\]|$|[A-Za-z0-9_.%-]{1,64}[=:])|\\\\?["'](?:[\\s,;:&|)\\]}>]|$))`;
   const bare = `(?<!["'])(?!\\s|\\\\?["'])(?!${mark}${end})(?:(?!${end})\\S){4,}`;
-  const name = '[A-Za-z0-9_.-]{0,64}(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credential)s?';
+  const name = '[A-Za-z0-9_.-]{0,64}(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|signing[_-]?key|encryption[_-]?key|client[_-]?secret|credential)s?';
   return new RegExp(`\\b(${name}(?:\\\\?["'])?\\s{0,64}[:=]\\s{0,64}(?:\\\\?["'])?)(?:${[...quoted, bare].join('|')})`, 'gi');
 })();
 
@@ -80,7 +81,7 @@ const [MULTILINE, ENCODED, FLAGS] = (() => {
   // Escaped more than once, a \u escape, a backtick, an HTML entity or percent-encoded (once or more).
   const odd = '(?:\\\\{2,16}["\']|\\\\{0,16}(?:`|u002[27])|&(?:quot|apos|#39|#x27|#34|#x22);|%(?:25){0,4}2[27])';
   const oddSeparator = '(?:=>|:=|[\uff1a\uff1d]|\\\\{1,16}u003[ad]|&#(?:58|61|x3a|x3d);|%(?:25){0,4}3[ad])';
-  const words = 'password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential';
+  const words = 'password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|signing[_-]?key|encryption[_-]?key|credential';
   const prefix = '[A-Za-z0-9_.%-]{0,64}';
   const name = `${prefix}(?:${words})s?`;
   const space = '\\s{0,64}';
@@ -93,7 +94,7 @@ const [MULTILINE, ENCODED, FLAGS] = (() => {
   const lines = `(?<open>["'])(?=[^"'\\r\\n]*\\r?\\n)(?:(?!(?<!\\\\)\\k<open>)[\\s\\S])+(?=\\k<open>(?:[\\s,;:&|)\\]}>]|$))`;
   return [
     `(\\b${name}(?:${plain})?[ \\t]{0,64}[:=][ \\t]{0,64})(?:${block}|${lines})`,
-    `(\\b(?:${name}(?:${odd}${space}(?:[:=]|${oddSeparator})|(?:${plain})?${space}(?:${oddSeparator}|[:=](?=${space}${odd})))|${more})${space})${any}`,
+    `(${WORD}(?:${name}(?:${odd}${space}(?:[:=]|${oddSeparator})|(?:${plain})?${space}(?:${oddSeparator}|[:=](?=${space}${odd})))|${more})${space})${any}`,
     `(?:(?<![\\w-])|(?<=${ESCAPED}))(--?${name}[ \\t]{1,8}(?=[^\\s]{0,255}[0-9])(?!-)|(?:-u|--user)[ =]{1,4}["']?[^\\s:"']{1,256}:)${any}`,
   ].map((source) => new RegExp(source, 'gi'));
 })();
@@ -131,6 +132,8 @@ export const PATTERNS = Object.freeze([
   { kind: 'cloudflare-token', re: shape('cf(?:ut|at|k)_(?=[A-Za-z_-]{0,255}[0-9])[A-Za-z0-9_-]{20,}') },
   { kind: 'google-api-key', re: shape('AIza[0-9A-Za-z_-]{35}') },
   { kind: 'npm-token', re: shape('npm_[A-Za-z0-9]{36}') },
+  // This app's own: an API token, and a connected app's access and refresh tokens (worker/routes/tokens.ts, worker/services/oauth.ts).
+  { kind: 'app-token', re: shape('sg[tor]_[A-Za-z0-9_-]{20,}') },
   { kind: 'jwt', re: shape('eyJ[A-Za-z0-9_-]{16,}(?:\\.[A-Za-z0-9_-]+){0,4}') },
   {
     kind: 'cookie-header',
@@ -151,7 +154,7 @@ export const PATTERNS = Object.freeze([
     keep: 1,
   },
   // A bare "Bearer <token>". A token has a digit; prose after the word does not.
-  { kind: 'bearer-token', re: new RegExp(`${WORD}(bearer\\s{1,8})${NOT_MARK}(?=[A-Za-z._~+/=-]{0,255}[0-9])[A-Za-z0-9._~+/=-]{20,}`, 'gi'), keep: 1 },
+  { kind: 'bearer-token', re: new RegExp(`${WORD}(bearer(?:\\s|%(?:25){0,4}20|\\\\[nrt]){1,8})${NOT_MARK}(?=[A-Za-z._~+/=-]{0,255}[0-9])[A-Za-z0-9._~+/=-]{20,}`, 'gi'), keep: 1 },
   // Read run by run: a password may hold "/" or "@" unescaped, and looking for the last "@" from every "://" is not linear.
   { kind: 'url-credentials', re: /[^\s"'<>]+/g, replace: hideUserinfo },
   { kind: 'multiline-assignment', re: MULTILINE, keep: 1 },

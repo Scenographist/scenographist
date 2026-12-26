@@ -205,7 +205,7 @@ test('no part of a credential survives a spelling that is hard to read', () => {
 
 test('what redaction does not recognise is written down, not claimed', () => {
   const a = `${filler('k', 10)}1`;
-  for (const text of [`the password is ${a}`, `mysql -p${a}`, Buffer.from(`password=${a}`).toString('base64'), `https://h.test/cb?code=${a}`, 'password=abc'])
+  for (const text of [`the password is ${a}`, `mysql -p${a}`, Buffer.from(`password=${a}`).toString('base64'), `https://h.test/cb?code=${a}`, 'password=abc', `Authorization%3A%20Basic%20${a}`, `x[2J${['gh', 'p_', filler('gh', 36)].join('')}`])
     assert.equal(redactString(text).text, text);
   for (const value of [{ name: 'PASSWORD', value: a }, ['--password', a]]) assert.deepEqual(redactValue(value).value, value);
 });
@@ -275,6 +275,7 @@ test('every pattern has a positive case in the fixture or here, and each kind is
     'bearer-token': `Bearer ${SECRETS.BEARER}`,
     assignment: `DB_PASSWORD=${filler('db', 12)}`,
     'multiline-assignment': `password="${filler('m1', 12)}\n${filler('m2', 12)}"`,
+    'app-token': ['sg', 'o_', filler('app', 43)].join(''),
     'encoded-assignment': `password%3D${filler('en', 12)}`,
     'flag-value': `--password 1${filler('fl', 12)}`,
     'authorization-value': `Authorization: ApiKey 1${filler('av', 12)}\n`,
@@ -325,6 +326,7 @@ test('a credential right after a written-out escape is caught: a line break, a p
     [['cf', 'ut_', v, '1'].join(''), 'cloudflare-token'],
     [['AI', 'za', v.slice(0, 35)].join(''), 'google-api-key'],
     [['np', 'm_', v.slice(0, 36)].join(''), 'npm-token'],
+    [['sg', 't_', v].join(''), 'app-token'],
     [SECRETS.JWT, 'jwt'],
     [`Cookie: session=${v}`, 'cookie-header'],
     [`Authorization: Basic ${v}`, 'authorization-header'],
@@ -333,8 +335,13 @@ test('a credential right after a written-out escape is caught: a line break, a p
     [`--password ${v}1`, 'flag-value'],
     [`-u bob:${v}`, 'flag-value'],
     [`password=${v}`, 'assignment'],
+    [`signing_key=${v}`, 'assignment'],
+    [`pass=${v}1`, 'encoded-assignment'],
+    [`auth=${v}1`, 'encoded-assignment'],
+    [`session_id=${v}1`, 'encoded-assignment'],
+    [`passphrase=${v}1`, 'encoded-assignment'],
   ];
-  const escapes = ['\\n', '\\\\n', '\\t', '\\r\\n', '\\u000a', '\\u001b[31m', '\\x1b[1;31m', '\\033[0m', '\\e[K', '\u001b[31m', '[31m', '%20', '%3D', '%0A', '%2520'];
+  const escapes = ['\\n', '\\\\n', '\\t', '\\r\\n', '\\u000a', '\\u001b[31m', '\\x1b[1;31m', '\\033[0m', '\\e[K', '\u001b[31m', '[31m', '%20', '%3D', '%0A', '%2520', '%5Cn', '%255Cn', '%1B%5B31m', '[K', '[m', '\\x1b[38:5:196m'];
   for (const escape of escapes) {
     for (const [credential, kind] of cases) {
       const secret = credential.split(/[ =:]/).at(-1);
@@ -346,6 +353,7 @@ test('a credential right after a written-out escape is caught: a line break, a p
       assert.throws(() => assertNoSecrets({ note: `x${escape}${credential}` }), { code: 'secret-residue' }, label);
     }
   }
+  for (const text of [`Bearer%20${v}1`, `Bearer\\n${v}1`, `Authorization%3A%20Bearer%20${v}1`]) assert.deepEqual(redactString(text).redactions, { 'bearer-token': 1 }, text.slice(0, 24));
   // Ordinary words after the same characters stay.
   for (const text of ['C:\\new\\task-queue-dispatcher-runs-in-order', '[ask-the-question-about-the-whole-scene]', '100%25 of the desk-lamp-fixtures-are-in-order', 'x\\nBearer authentication-scheme-is-not-supported', 'x\\nthe cookie: none'])
     assert.deepEqual(redactString(text), { text, redactions: {} });
@@ -391,7 +399,7 @@ test('worst-case strings at the 256 KiB string limit are scanned in linear time'
     'token="'.repeat(Math.floor(n / 7)),
     '?sig='.repeat(Math.floor(n / 5)),
     '&signature=aaaaaaa'.repeat(Math.floor(n / 18)),
-    ...['a://b:c', 'a://', 'eyJ.', 'a.', '%25', 'password="\n', 'password: |\n a\n', 'password%22', 'password=\`', '--password ', '-u a:', 'authorization: a', 'pass=', 'a_', '\\\\', 'Cookie: a=b;\n ', '\\n', '\\u001b[', '[1;', '[31m', '%2525', '\\n--password '].map((s) => s.repeat(Math.floor(n / s.length))),
+    ...['a://b:c', 'a://', 'eyJ.', 'a.', '%25', 'password="\n', 'password: |\n a\n', 'password%22', 'password=\`', '--password ', '-u a:', 'authorization: a', 'pass=', 'a_', '\\\\', 'Cookie: a=b;\n ', '\\n', '\\u001b[', '[1;', '[31m', '%2525', '%255C', '%1B%5B', '\\nauthorization:' + '\\'.repeat(16), '\\n--password '].map((s) => s.repeat(Math.floor(n / s.length))),
   ];
   for (const s of inputs) {
     const started = performance.now();
