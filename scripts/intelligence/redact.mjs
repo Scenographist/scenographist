@@ -154,7 +154,7 @@ export const PATTERNS = Object.freeze([
     keep: 1,
   },
   // A bare "Bearer <token>". A token has a digit; prose after the word does not.
-  { kind: 'bearer-token', re: new RegExp(`${WORD}(bearer(?:\\s|%(?:25){0,4}20|\\\\[nrt]){1,8})${NOT_MARK}(?=[A-Za-z._~+/=-]{0,255}[0-9])[A-Za-z0-9._~+/=-]{20,}`, 'gi'), keep: 1 },
+  { kind: 'bearer-token', re: new RegExp(`${WORD}(bearer(?:\\s|\\+|%(?:25){0,4}20|${BACKSLASH}{1,4}[nrt]){1,8})${NOT_MARK}(?=[A-Za-z._~+/=-]{0,255}[0-9])[A-Za-z0-9._~+/=-]{20,}`, 'gi'), keep: 1 },
   // Read run by run: a password may hold "/" or "@" unescaped, and looking for the last "@" from every "://" is not linear.
   { kind: 'url-credentials', re: /[^\s"'<>]+/g, replace: hideUserinfo },
   { kind: 'multiline-assignment', re: MULTILINE, keep: 1 },

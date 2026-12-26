@@ -327,6 +327,7 @@ test('a credential right after a written-out escape is caught: a line break, a p
     [['AI', 'za', v.slice(0, 35)].join(''), 'google-api-key'],
     [['np', 'm_', v.slice(0, 36)].join(''), 'npm-token'],
     [['sg', 't_', v].join(''), 'app-token'],
+    [['sg', 'r_', v].join(''), 'app-token'],
     [SECRETS.JWT, 'jwt'],
     [`Cookie: session=${v}`, 'cookie-header'],
     [`Authorization: Basic ${v}`, 'authorization-header'],
@@ -336,12 +337,15 @@ test('a credential right after a written-out escape is caught: a line break, a p
     [`-u bob:${v}`, 'flag-value'],
     [`password=${v}`, 'assignment'],
     [`signing_key=${v}`, 'assignment'],
+    [`encryption_key=${v}`, 'assignment'],
+    [`--signing-key ${v}1`, 'flag-value'],
+    [`--encryption-key ${v}1`, 'flag-value'],
     [`pass=${v}1`, 'encoded-assignment'],
     [`auth=${v}1`, 'encoded-assignment'],
     [`session_id=${v}1`, 'encoded-assignment'],
     [`passphrase=${v}1`, 'encoded-assignment'],
   ];
-  const escapes = ['\\n', '\\\\n', '\\t', '\\r\\n', '\\u000a', '\\u001b[31m', '\\x1b[1;31m', '\\033[0m', '\\e[K', '\u001b[31m', '[31m', '%20', '%3D', '%0A', '%2520', '%5Cn', '%255Cn', '%1B%5B31m', '[K', '[m', '\\x1b[38:5:196m'];
+  const escapes = ['\\n', '\\\\n', '\\t', '\\r\\n', '\\u000a', '\\u001b[31m', '\\x1b[1;31m', '\\033[0m', '\\e[K', '\u001b[31m', '[31m', '%20', '%3D', '%0A', '%2520', '%5Cn', '%255Cn', '%1B%5B31m', '[K', '[m', '\\x1b[38:5:196m', '[38:5:196m', '\\x1b[38:5:4H'];
   for (const escape of escapes) {
     for (const [credential, kind] of cases) {
       const secret = credential.split(/[ =:]/).at(-1);
@@ -353,7 +357,7 @@ test('a credential right after a written-out escape is caught: a line break, a p
       assert.throws(() => assertNoSecrets({ note: `x${escape}${credential}` }), { code: 'secret-residue' }, label);
     }
   }
-  for (const text of [`Bearer%20${v}1`, `Bearer\\n${v}1`, `Authorization%3A%20Bearer%20${v}1`]) assert.deepEqual(redactString(text).redactions, { 'bearer-token': 1 }, text.slice(0, 24));
+  for (const text of [`Bearer%20${v}1`, `Bearer\\n${v}1`, `Bearer\\\\n${v}1`, `Bearer%5Cn${v}1`, `Bearer+${v}1`, `Authorization%3A%20Bearer%20${v}1`]) assert.deepEqual(redactString(text).redactions, { 'bearer-token': 1 }, text.slice(0, 24));
   // Ordinary words after the same characters stay.
   for (const text of ['C:\\new\\task-queue-dispatcher-runs-in-order', '[ask-the-question-about-the-whole-scene]', '100%25 of the desk-lamp-fixtures-are-in-order', 'x\\nBearer authentication-scheme-is-not-supported', 'x\\nthe cookie: none'])
     assert.deepEqual(redactString(text), { text, redactions: {} });

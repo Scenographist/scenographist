@@ -129,7 +129,7 @@ The kinds, in the order they are applied:
 | `url-signature` | the value of `sig`, `signature`, `X-Amz-Signature` or `X-Goog-Signature` in a URL query, also where the `&`, `?` or `=` is written `\u0026`, `%26`, `%3F` or `%3D` |
 | `authorization-header` | the value after `Authorization:` / `Proxy-Authorization:` with `Bearer`, `Basic`, `Token` or `Digest` (the header name is kept) |
 | `authorization-value` | any other `Authorization:` value with a digit in it (Digest, AWS4, a custom scheme or none), to the closing quote or the end of the line |
-| `bearer-token` | the value after a bare `Bearer`: 20 characters or more with a digit among them. The space may be written `%20` or `\n` |
+| `bearer-token` | the value after a bare `Bearer`: 20 characters or more with a digit among them. The space may be written `%20`, `+` or `\n` |
 | `url-credentials` | the `user:password` in a URL, to the last `@` before a space or quote (the scheme and host are kept) |
 | `assignment` | the value in `…password=`, `…secret:`, `…token=`, `…api_key=`, `…access_key=`, `…private_key=`, `…signing_key=`, `…encryption_key=`, `…client_secret=`, `…credential=` (4 characters or more). A quoted value is taken to its closing quote, or to the end of the line without one. A bare value is taken to the next space, also past a `,`, `;`, `&` or quote inside it. A `,`, `;` or `&` ends it only when a space, the end, a quote, a backslash or another `name=` or `name:` follows; a quote ends it only when a space, the end or closing punctuation follows |
 | `multiline-assignment` | the same names, with a quoted value that runs over several lines, or a YAML `\|` or `>` block |
