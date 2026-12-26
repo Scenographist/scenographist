@@ -213,8 +213,10 @@ as `admin.settle-credits`, in the same transaction as the settlement. A
 settlement cannot be changed afterwards. An admin cannot settle their own
 credits, and only images, which have one fixed price, can be settled here.
 
-There is no console screen for this yet. Whether every admin may settle, and
-whether a second person must agree, is the owner's decision.
+The console shows this under **Held credits**. It asks what the records show,
+says what that does to the person's balance, and asks once more before sending.
+Whether every admin may settle, and whether a second person must agree, is the
+owner's decision: [settlement-approval.md](settlement-approval.md).
 
 ### Ending a person's access
 
