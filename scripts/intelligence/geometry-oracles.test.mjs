@@ -11,7 +11,7 @@ const fixture = (name) => JSON.parse(readFileSync(join(FIXTURES, `${name}.json`)
 const u = g.UNIT_ROUNDOFF;
 
 test('the contract is versioned', () => {
-  assert.deepEqual(g.ORACLE, { name: 'geometry-oracles', version: '1.1.0' });
+  assert.deepEqual(g.ORACLE, { name: 'geometry-oracles', version: '2.0.0' });
   assert.equal(fixture('predicates').fixtures, 'sceno.intelligence.geometry-oracles.predicates/v1');
   assert.equal(fixture('segments').fixtures, 'sceno.intelligence.geometry-oracles.segments/v1');
   assert.equal(fixture('meshes').fixtures, 'sceno.intelligence.geometry-oracles.meshes/v1');
@@ -337,6 +337,39 @@ test('mesh topology matches every hand-derived positive and negative fixture', (
       assert.ok(Math.abs(volume - c.expected.volume6 / 6) <= bound, `${c.name}: float volume`);
     }
   }
+});
+
+test('a repeated triangle is never watertight, in any order of its corners (Scenographist/model#61)', () => {
+  const vertices = [[0, 0, 0], [1, 0, 0], [0, 1, 0]];
+  const orders = [[0, 1, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0], [1, 0, 2], [0, 2, 1]];
+  for (const first of orders) {
+    for (const second of orders) {
+      const mesh = { vertices, triangles: [first, second] };
+      const before = JSON.stringify(mesh);
+      const t = g.meshTopology(mesh);
+      assert.deepEqual([t.duplicateFaces, t.watertight, t.genus], [1, false, null], `${first} then ${second}`);
+      assert.equal(JSON.stringify(mesh), before, 'the input is not changed');
+    }
+  }
+  // Frozen input would throw if the check sorted in place.
+  assert.equal(g.meshTopology({ vertices, triangles: [Object.freeze([2, 1, 0]), Object.freeze([0, 1, 2])] }).duplicateFaces, 1);
+});
+
+test('doubled meshes count one repeat per face, without comparing pairs', () => {
+  for (const mesh of [g.boxMesh([0, 0, 0], [1, 1, 1]), g.prismMesh(24, 1, 2), g.torusMesh(120, 90, 3, 1)]) {
+    const faces = mesh.triangles.length;
+    assert.equal(g.meshTopology(mesh).duplicateFaces, 0);
+    const twice = { vertices: mesh.vertices, triangles: [...mesh.triangles, ...mesh.triangles.map(([i, j, k]) => [k, j, i])] };
+    const t = g.meshTopology(twice);
+    assert.deepEqual([t.faces, t.duplicateFaces, t.watertight, t.genus], [2 * faces, faces, false, null]);
+  }
+});
+
+test('coincident faces on separate vertices are outside the contract', () => {
+  // Two boxes in the same place, unwelded: no index is repeated, so this is two closed shells.
+  const box = g.boxMesh([0, 0, 0], [1, 1, 1]);
+  const t = g.meshTopology({ vertices: [...box.vertices, ...box.vertices], triangles: [...box.triangles, ...box.triangles.map((f) => f.map((i) => i + 8))] });
+  assert.deepEqual([t.duplicateFaces, t.components, t.watertight], [0, 2, true]);
 });
 
 test('malformed meshes are refused with a stable code', () => {

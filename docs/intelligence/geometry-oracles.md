@@ -7,12 +7,18 @@ counts, each with an analytical expected value or a numerical error bound.
 
 It writes no receipts and adds no receipt domain. Receipt builders such as
 the CAD (#589), export (#590) and spatial (#591) ones, and any test, can import
-it as their source of expected values. None of them does yet; see
+it as their source of expected values. No receipt builder does yet; see
 [Not covered yet](#not-covered-yet).
 
 The contract is versioned: `ORACLE` is `{name: 'geometry-oracles', version:
-'1.1.0'}`. Version 1.1 adds absolute coordinate bounds for proper crossings. A change to a sign convention, a bound or a refusal is a new major
-version. A builder that uses the library should record that value as its
+'2.0.0'}`. A change to a sign convention, a bound, a refusal or a verdict is a
+new major version.
+
+| Version | Change |
+|---|---|
+| 1.1.0 | Absolute coordinate bounds for proper crossings. |
+| 2.0.0 | `meshTopology` counts `duplicateFaces`. `watertight` needs none, and `genus` is null unless the mesh is watertight. Before, a triangle and its reversed copy were watertight with genus 0, and a closed mesh with a degenerate face had a genus (Scenographist/model#61). All other counts, and every volume, are unchanged. |
+A builder that uses the library should record that value as its
 receipt's `oracle` (name and version).
 
 ## Run
@@ -39,7 +45,7 @@ whatever made the inputs (a tessellator, a CAD kernel, a scanner).
 | Intersections | `segmentIntersection2d`, `onSegment2d`, `aabbIntersection` | Exact classification: proper, touch, overlap or disjoint for segments; overlap, touch or disjoint for boxes. Touch and overlap points and the overlap box are exact. A proper crossing is rounded to nearest, ties to even, from an exact rational. The compatibility flag remains `pointExact: false`. `pointErrorBound` gives two absolute bounds, zero for an exact coordinate, half a rounding step otherwise, rounded up to the smallest positive subnormal when needed. The box overlap volume rounds the exact product of the three extents and carries an absolute rounding bound. |
 | Transforms | `rotationMatrix`, `quarterTurnMatrix`, `applyRotation`, `rotationErrorBound`, `placePoint`, `trigErrorBound` | The convention of `shared/lens/geometry.ts`: degrees, X applied first, then Y, then Z (M = Rz·Ry·Rx). Quarter turns give exact integer matrices. `applyRotation` uses the product's operation order, so `rotationErrorBound` (Euclidean) applies to that function's output. |
 | Axis change | `Y_UP_TO_Z_UP`, `Z_UP_TO_Y_UP`, `yUpToZUp`, `zUpToYUp`, `conjugateYUpToZUp`, `sceneMetresToZUpMillimetres` | Scene (right-handed, Y-up, metres) to exchange (right-handed, Z-up): C(x, y, z) = (x, −z, y), as `shared/export/mvr-transform.ts` and `toZUp` do it. C is the exact +90° turn about X, so handedness is kept. Points and orientations (C·R·Cᵀ) convert exactly, because C only moves and negates components. Metres to millimetres rounds once per component, within u·‖1000v‖. A scene turn about +Z becomes a turn about −Y, not +Y. A test shows that renaming Euler axes gets this sign wrong. |
-| Mesh topology | `meshTopology`, `checkMesh`, `exactlyCollinear3` | Exact counts: boundary edges, non-manifold edges and vertices, edges wound the same way by both neighbours, degenerate faces (repeated index or exactly collinear corners), components, Euler characteristic, genus, and `watertight`. |
+| Mesh topology | `meshTopology`, `checkMesh`, `exactlyCollinear3` | Exact counts: boundary edges, non-manifold edges and vertices, edges wound the same way by both neighbours, degenerate faces (repeated index or exactly collinear corners), repeated faces (the same three indices in any order, counted after the first), components, Euler characteristic, genus, and `watertight`. |
 | Volume | `exactSignedVolume6`, `meshVolume` | Exact six-times-volume as n · 2^e, and a float divergence-theorem volume with a rounding bound. Extreme coordinate scales use the exact sum before rounding. |
 | Analytical solids | `analytic.box`, `analytic.cylinder`, `analytic.sphere`, `analytic.regularPrism` | Volume and area with bounds that include the rounding of `Math.PI`, `Math.sin` and `Math.cos`. B-rep counts are given for the box and for the cylinder as OpenCascade builds it (one seam edge). The regular prism is what a cylinder tessellated with n segments encloses, with its chordal deviation. |
 | B-rep | `eulerPoincare` | V − E + F − (L − F) = 2(S − G), over counts as a CAD reader reports them. Loops default to faces and genus to 0. |
@@ -85,6 +91,10 @@ derivations are written in the files. The library does not compute them.
   - two tetrahedra sharing a vertex;
   - a collinear triangle;
   - a triangle one ulp from collinear, which is not degenerate;
+  - a triangle with a reversed copy, with a rotated copy, and three times;
+  - a tetrahedron beside a doubled triangle;
+  - a face with a repeated index, and a closed tetrahedron with one flat side;
+  - an open square of two triangles;
   - malformed meshes.
 
 The tests also check:
@@ -113,6 +123,11 @@ Mutation checks were run by hand: each weakening was applied and then reverted.
 | Vertex manifoldness check removed | 1 |
 | Volume determinant error dropped | 1 |
 | Collinear detection removed | 1 |
+| Repeated faces allowed in `watertight` | 2 |
+| Degenerate faces allowed in `watertight` | 1 |
+| Genus given for a refused mesh | 2 |
+| Repeated faces compared in corner order | 3 |
+| Repeated faces reported once, not counted | 2 |
 | Touching segments counted as crossing | 1 |
 | Axis-change orientation signs dropped | 1 |
 | Axis change made a mirror instead of a turn | 3 |
@@ -135,6 +150,8 @@ so that it cannot become vacuous.
   - triangle–triangle and segment–triangle intersection in 3D;
   - incircle and insphere;
   - mesh self-intersection;
+  - faces that coincide on separate vertices. `meshTopology` compares indices,
+    so weld a mesh before relying on its verdict;
   - surface area with a bound;
   - rotations by matrices that are not built from angles;
   - curved B-rep geometry. Only topology counts and closed-form solids are
@@ -144,8 +161,17 @@ so that it cannot become vacuous.
   `Math.cos` are within one ulp, which holds for V8's fdlibm-derived
   implementations. The tests confirm it for the angles they use.
 
+- **Raw volume is not a verdict.** `meshVolume` and `exactSignedVolume6` sum
+  any indexed mesh, closed or not. Use them as a solid's volume only when
+  `watertight` is true. Even then the faces may cross, or lie on each other
+  without being the same: a square folded flat with two different diagonals is
+  watertight with genus 0 and volume 0.
+
 ## Rollback
 
 Delete `scripts/intelligence/geometry-oracles.mjs`, its test,
 `scripts/intelligence/fixtures/int-38/`, this document and its README row.
-Nothing else imports the library, and no workflow names it.
+`scripts/intelligence/calculators.mjs` imports box, placement and unit
+functions from it, so revert that first. No workflow names it.
+
+To undo 2.0.0 only, revert its commit. No receipt records this oracle version.
