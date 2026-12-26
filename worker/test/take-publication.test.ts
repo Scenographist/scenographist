@@ -10,7 +10,8 @@ import "../../shared/registrations";
 import { sceneSchema, type Scene } from "../../shared/scene";
 import connectFixture from "../../docs/contracts/connect.v1.fixture.json";
 import { exchangeReceiptSchema } from "../../shared/connect-contract";
-import { MCP_TOOL_NAMES, SERVER_INFO } from "../services/mcp/server";
+import { SERVER_INFO } from "../services/mcp/server";
+import { MCP_TOOL_NAMES } from "../services/mcp/tools";
 import {
   PUBLISHER_ENDPOINT,
   TAKE_PUBLICATION,

@@ -1,9 +1,8 @@
 /**
  * Stateless MCP (Streamable HTTP, JSON responses) over the #11 scene tools.
  *
- * tools/list is the shared/scene-tools.ts registry (each input schema plus a
- * sceneId) and five MCP tools: list_scenes, get_scene, get_object,
- * changes_since and submit_ops, plus apply_proposal for the paid second step.
+ * tools/list comes from ./tools.ts: the shared/scene-tools.ts registry (each
+ * input schema plus a sceneId) and the MCP tools beside it.
  * Every edit goes through applyCommand in worker/services/sceneCommands.ts
  * with source "mcp": the same plan, ownership check, one batch through the
  * scene's Durable Object (#3 log), the same take (createTake, #10) and the same
@@ -15,9 +14,7 @@ import type { Scene, SceneLog } from "../../../shared/scene";
 import {
   callTarget,
   findTool,
-  sceneTools,
   toolCallSchema,
-  type SceneTool,
   type ToolCall,
 } from "../../../shared/scene-tools";
 import { sceneRequest } from "../scene";
@@ -38,11 +35,13 @@ import {
   tokenMaySpend,
   type ProposalRow,
 } from "./proposals";
+import { MCP_TOOL_NAMES, toolList } from "./tools";
 import { ApiError } from "../../lib/errors";
 import { id as prefixedId, now } from "../../lib/ids";
 
-export const SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26"];
-export const SERVER_INFO = { name: "scenographist", version: "0.2.0" };
+/** Newest first: a client that asks for anything else is offered the first. */
+export const SUPPORTED_PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26"];
+export const SERVER_INFO = { name: "scenographist", title: "Scenographist", version: "0.3.0" };
 
 interface Caller {
   env: Env;
@@ -84,113 +83,18 @@ class ToolError extends Error {
   }
 }
 
-const sceneIdJson = { type: "string", minLength: 1, maxLength: 200, description: "Scene id" };
-const sceneArg = { sceneId: sceneIdJson };
-const callJson = {
-  type: "object",
-  properties: {
-    tool: { type: "string", enum: sceneTools.map((t) => t.name) },
-    input: { type: "object", description: "The input of that scene tool, as tools/list gives it (without sceneId)" },
-  },
-  required: ["tool", "input"],
-  additionalProperties: false,
-};
-
-/** A registry tool's MCP input schema: its own JSON Schema plus sceneId. */
-export function sceneToolSchema(tool: SceneTool) {
-  const schema = tool.jsonSchema as { properties: Record<string, unknown>; required: string[] };
-  return {
-    ...tool.jsonSchema,
-    properties: { sceneId: sceneIdJson, ...schema.properties },
-    required: ["sceneId", ...schema.required],
-  };
-}
-
-const mcpTools = [
-  {
-    name: "list_scenes",
-    description: "List the scenes this token can read, with their revisions. Free.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  },
-  {
-    name: "get_scene",
-    description:
-      "Get one scene as JSON: objects with position and size in metres, status, provenance ('exact' or 'visual only') and the scene revision. Free.",
-    inputSchema: { type: "object", properties: sceneArg, required: ["sceneId"], additionalProperties: false },
-  },
-  {
-    name: "get_object",
-    description: "Get one object of a scene. Free.",
-    inputSchema: {
-      type: "object",
-      properties: { ...sceneArg, objectId: { type: "string", minLength: 1, maxLength: 100 } },
-      required: ["sceneId", "objectId"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "changes_since",
-    description:
-      "Batches accepted since a revision, read from the scene log. Returns resync: true when the revision is older than the log; then call get_scene. Free.",
-    inputSchema: {
-      type: "object",
-      properties: { ...sceneArg, since: { type: "integer", minimum: 0 } },
-      required: ["sceneId", "since"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "submit_ops",
-    description:
-      "Submit scene tool calls made against baseRevision, applied as one batch. If an object a call touches changed in the scene since then, nothing is applied and a conflict naming the objects is returned. A batch with a regenerate call is priced and proposed, not applied.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        ...sceneArg,
-        baseRevision: { type: "integer", minimum: 0 },
-        calls: { type: "array", minItems: 1, maxItems: 50, items: callJson },
-      },
-      required: ["sceneId", "baseRevision", "calls"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "apply_proposal",
-    description:
-      "Second step of a paid call: apply the rows of a proposal (indexes; all when omitted) and spend its credits. Only a token created with 'allow spending' may apply; for any other token the user approves the proposal in Scenographist and this returns its status.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        proposalId: { type: "string", minLength: 1, maxLength: 100 },
-        rows: { type: "array", minItems: 1, items: { type: "integer", minimum: 0 } },
-      },
-      required: ["proposalId"],
-      additionalProperties: false,
-    },
-  },
-];
-export const MCP_TOOL_NAMES = mcpTools.map((t) => t.name);
-
-export function toolList() {
-  return [
-    ...mcpTools,
-    ...sceneTools.map((t) => ({
-      name: t.name,
-      description: `${t.description} ${t.spendsCredits ? "Two-step: the first call returns the cost in credits and changes nothing." : "Free."}`,
-      inputSchema: sceneToolSchema(t),
-    })),
-  ];
-}
+/** A wrong value is a tool error, so the assistant can read it and correct the call (2025-11-25). */
+const invalidInput = (message: string) => new ToolError(message, { status: 400 });
 
 function str(args: Record<string, unknown>, key: string) {
   const value = args[key];
-  if (typeof value !== "string" || !value) throw new RpcError(-32602, `${key} must be a non-empty string`);
+  if (typeof value !== "string" || !value) throw invalidInput(`${key} must be a non-empty string`);
   return value;
 }
 function int(args: Record<string, unknown>, key: string) {
   const value = args[key];
   if (!Number.isSafeInteger(value) || (value as number) < 0)
-    throw new RpcError(-32602, `${key} must be a non-negative integer`);
+    throw invalidInput(`${key} must be a non-negative integer`);
   return value as number;
 }
 
@@ -459,7 +363,7 @@ async function callTool(
     const sceneId = str(args, "sceneId");
     const baseRevision = int(args, "baseRevision");
     if (!Array.isArray(args.calls) || !args.calls.length || args.calls.length > 50)
-      throw new RpcError(-32602, "calls must be an array of 1 to 50 scene tool calls");
+      throw invalidInput("calls must be an array of 1 to 50 scene tool calls");
     await checkSceneScope(caller, sceneId);
     const calls = parseCalls(args.calls);
     const scene = await readScene(caller, sceneId);
@@ -497,7 +401,7 @@ async function callTool(
     const proposalId = str(args, "proposalId");
     const rows = args.rows;
     if (rows !== undefined && (!Array.isArray(rows) || rows.some((r) => !Number.isSafeInteger(r) || r < 0)))
-      throw new RpcError(-32602, "rows must be an array of non-negative integers");
+      throw invalidInput("rows must be an array of non-negative integers");
     const proposal = await service(() => getProposal(caller.env, caller.userId, proposalId));
     if (proposal.tokenId !== caller.token.id) throw new ToolError("Proposal not found", { status: 404 });
     await checkSceneScope(caller, proposal.sceneId);

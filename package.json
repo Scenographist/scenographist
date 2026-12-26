@@ -131,6 +131,7 @@
     "@axe-core/playwright": "4.14.1",
     "@cloudflare/vitest-pool-workers": "^0.22.0",
     "@cloudflare/workers-types": "^5.20260821.1",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@playwright/test": "^1.65.2",
     "@replit/vite-plugin-cartographer": "^0.4.4",
     "@replit/vite-plugin-dev-banner": "^0.1.1",

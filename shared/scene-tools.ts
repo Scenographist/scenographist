@@ -79,7 +79,10 @@ const regenerateInput = z
   .strict();
 
 export interface SceneTool<S extends z.ZodTypeAny = z.ZodTypeAny, N extends string = string> {
+  /** Letters, digits, "_" and "-" only (#1284): some assistants refuse any other name. */
   name: N;
+  /** Short name people read. */
+  title: string;
   description: string;
   input: S;
   /** Hand-written JSON Schema of `input`, for model interfaces. */
@@ -100,6 +103,7 @@ function tool<S extends z.ZodTypeAny, N extends string>(t: SceneTool<S, N>) {
 export const sceneTools = [
   tool({
     name: "move",
+    title: "Move object",
     description: "Move an object so its box centre is at position (metres; y is height of the centre).",
     input: opInput("move"),
     jsonSchema: object({ id: idJson, position: vectorJson("New box centre in metres") }, ["id", "position"]),
@@ -109,6 +113,7 @@ export const sceneTools = [
   }),
   tool({
     name: "resize",
+    title: "Resize object",
     description: "Set an object's box size in metres. The centre stays where it is, so to keep the base in place, also move it by half the change in height.",
     input: opInput("resize"),
     jsonSchema: object({ id: idJson, size: sizeJson }, ["id", "size"]),
@@ -118,6 +123,7 @@ export const sceneTools = [
   }),
   tool({
     name: "rotate",
+    title: "Rotate object",
     description: "Set an object's rotation in degrees about x, y (vertical) and z.",
     input: opInput("rotate"),
     jsonSchema: object({ id: idJson, rotation: vectorJson("Rotation in degrees") }, ["id", "rotation"]),
@@ -126,7 +132,8 @@ export const sceneTools = [
     toOp: (i) => ({ type: "rotate", ...i }) as SceneOp,
   }),
   tool({
-    name: "set material",
+    name: "set_material",
+    title: "Set material",
     description: "Set the material name of a whole object, or of one part with partId; null clears it.",
     input: opInput("set material"),
     jsonSchema: object(
@@ -144,6 +151,7 @@ export const sceneTools = [
   }),
   tool({
     name: "add",
+    title: "Add grey shape",
     description: "Add a grey blockout primitive with a name, box centre and size in metres.",
     input: addInput,
     jsonSchema: object(
@@ -185,6 +193,7 @@ export const sceneTools = [
   }),
   tool({
     name: "remove",
+    title: "Remove object",
     description: "Remove an object from the scene.",
     input: opInput("remove"),
     jsonSchema: object({ id: idJson }, ["id"]),
@@ -194,6 +203,7 @@ export const sceneTools = [
   }),
   tool({
     name: "regenerate",
+    title: "Propose a new model for an object",
     description: "Generate a new model for an object in place (draft or final quality). Spends credits.",
     input: regenerateInput,
     jsonSchema: object(
@@ -211,13 +221,20 @@ export const sceneTools = [
 
 export type SceneToolName = (typeof sceneTools)[number]["name"];
 export const sceneToolNames = sceneTools.map((t) => t.name) as [SceneToolName, ...SceneToolName[]];
+/**
+ * Names used before #1284. Tools that were set up earlier and proposals that
+ * were stored earlier still send them, so they keep working. They are not listed.
+ */
+export const TOOL_ALIASES: Readonly<Record<string, SceneToolName>> = { "set material": "set_material" };
+const currentName = (name: unknown) =>
+  typeof name === "string" && Object.hasOwn(TOOL_ALIASES, name) ? TOOL_ALIASES[name] : name;
 export function findTool(name: string): SceneTool | undefined {
-  return (sceneTools as readonly SceneTool[]).find((t) => t.name === name);
+  return (sceneTools as readonly SceneTool[]).find((t) => t.name === currentName(name));
 }
 
 /** A tool call as the model, the rail and the MCP server send it. */
 export const toolCallSchema = z
-  .object({ tool: z.enum(sceneToolNames), input: z.record(z.string(), z.unknown()) })
+  .object({ tool: z.preprocess(currentName, z.enum(sceneToolNames)), input: z.record(z.string(), z.unknown()) })
   .strict();
 export type ToolCall = z.infer<typeof toolCallSchema>;
 

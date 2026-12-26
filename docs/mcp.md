@@ -13,8 +13,8 @@ requirement was completed on time. No receiving application was connected here.
 | [Unreal MCP, current 5.9 documentation](https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-mcp-in-unreal-editor) | Experimental local HTTP **server** embedded in the editor, default loopback port 8000 | Generated agent configs point to the local server. The page does not establish inbound consumption of a remote Scenographist server or its authorization | Configure the agent separately; an Unreal server and our server do not synchronize each other. This current documentation does not retrospectively certify 5.8 |
 | [Unity official MCP guide](https://unity.com/blog/unity-ai-mcp-how-to-get-started) | Editor MCP **server**, agent invokes local relay with `--mcp` | Unity approves the agent's pending connection; guide does not specify a remote-consumer bearer scheme or protocol revision | Keep relay/agent configuration separate from our remote endpoint. Installed Unity, account entitlement and adapter synchronization require their own checks |
 
-The implemented server revisions are `2025-06-18` and `2025-03-26`; these are
-server negotiation results, not claims about every client's runtime. The
+The implemented server revisions are `2025-11-25`, `2025-06-18` and
+`2025-03-26`; these are server negotiation results, not claims about every client's runtime. The
 [2025 transport specification](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)
 allows JSON POST responses and a 405 response where no server-initiated GET
 stream is offered. A stateless Hono route under `/api/` serves this profile.
@@ -24,8 +24,8 @@ integration remain unverified (see the boundary below).
 
 Conclusion used for this implementation:
 
-- **Transport**: Streamable HTTP, protocol revision `2025-06-18` (older
-  `2025-03-26` accepted in `initialize`). One endpoint, `POST /api/mcp`,
+- **Transport**: Streamable HTTP, protocol revision `2025-11-25` (older
+  `2025-06-18` and `2025-03-26` accepted in `initialize`). One endpoint, `POST /api/mcp`,
   answering every request with `application/json` (no SSE stream, no
   `Mcp-Session-Id`). This is stateless and fits a Hono route under `/api/`,
   inside `run_worker_first`; no extra Durable Object class or `[[migrations]]`
@@ -47,8 +47,9 @@ Conclusion used for this implementation:
 (202, no body), `ping`, `tools/list`, `tools/call`. Batches are not accepted
 (removed in 2025-06-18).
 
-An explicit `MCP-Protocol-Version` HTTP header must name `2025-06-18` or
-`2025-03-26`. Unsupported, empty or combined values return HTTP400 before RPC
+An explicit `MCP-Protocol-Version` HTTP header must name `2025-11-25`,
+`2025-06-18` or `2025-03-26`. A request with an `Origin` header from another
+site gets HTTP 403 (#1284). Unsupported, empty or combined values return HTTP400 before RPC
 dispatch, including on GET/DELETE. Authentication and rate limits run first.
 Headerless legacy clients remain accepted, following the stateless fallback in
 the [advertised transport specification](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#protocol-version-header).
@@ -59,8 +60,10 @@ can decide whether to proceed. This guard adds no 2026/OAuth conformance claim.
 ### Tools
 
 `tools/list` is built from the #11 registry in `shared/scene-tools.ts`: `move`,
-`resize`, `rotate`, `set material` (with optional `partId`), `add`, `remove`
-and `regenerate`. Each tool's `inputSchema` is that tool's `jsonSchema` with one
+`resize`, `rotate`, `set_material` (with optional `partId`), `add`, `remove`
+and `regenerate`. The old name `set material` is still accepted in `tools/call`,
+in `submit_ops` and in stored proposals, but is not listed: some assistants
+refuse a tool name with a space. The scene operation is still `set material`. Each tool's `inputSchema` is that tool's `jsonSchema` with one
 property added, `sceneId` (required); `worker/test/mcp.test.ts` checks the
 names and schemas are equal. Six MCP tools sit beside them:
 
@@ -93,6 +96,16 @@ reason and whose `details.violations` are its typed violations. No tool input
 can set provenance (the strict schemas refuse it); the server derives it.
 
 Free calls apply in one step and report `cost: "free"` per row.
+
+Every tool has a title, the hints `readOnlyHint`, `destructiveHint`,
+`idempotentHint` and `openWorldHint`, and an output schema
+(`worker/services/mcp/tools.ts`, #1284). `destructiveHint` is true for every
+tool that replaces or removes something, even though the app can undo it.
+Hints are advice to the assistant; the server checks permission itself. The
+output schema covers the refusal shape `{ error, details }` as well, because
+the official client library checks results that have `isError` set too. A
+missing or wrong value in a call is a tool error with `status: 400`, so the
+assistant can read it and correct itself.
 
 ### Paid calls (regenerate) and who confirms them
 
@@ -222,13 +235,43 @@ sent that were refused as conflicts.
 `RL_MCP` (120 requests / 60 s per user) applies to `/api/mcp`, which is exempt
 from `RL_DEFAULT`; exhausting it does not affect the browser session's budget.
 
-## Current specification boundary (updated 2026-12-09)
+## Current specification boundary (updated 2026-12-26)
 
-The transport still negotiates 2025-06-18/2025-03-26 and is not a claim of full
-[2026-07-28 transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
-conformance. Authorization follows the 2026-07-28 profile as described above,
-alongside the static app tokens for configured-header clients. No installed
-Blender/Unreal/Unity or claude.ai connection is claimed from an HTTP fixture test.
+The transport negotiates 2025-11-25, 2025-06-18 and 2025-03-26. Authorization
+follows the 2026-07-28 profile as described above, alongside the app tokens for
+clients that send a set header. No installed Blender, Unreal, Unity, claude.ai
+or ChatGPT connection is claimed from an HTTP fixture test.
+
+`tests/e2e/mcp-client-conformance.spec.ts` runs the official client library
+(`@modelcontextprotocol/sdk`, pinned in `package.json`, used by tests only)
+against the local Worker in CI: initialise at 2025-11-25, list, one read, one
+free edit and one refusal.
+
+### 2026-07-28 transport: not served
+
+The published revision was read on 2026-12-26 from the specification's own
+repository (its schema, changelog, transport and tools pages). It says:
+
+- There is no `initialize` handshake and no session. Each request names its
+  revision and client capabilities in `_meta`, and `server/discover` must be
+  answered.
+- `Mcp-Method` and, for calls that name something, `Mcp-Name` headers are
+  required and must agree with the body.
+- Results carry `resultType`; list results carry `ttlMs` and `cacheScope`.
+- `ping` and the GET stream are gone. An unknown method is HTTP 404.
+- An unsupported revision is HTTP 400 with JSON-RPC code -32022, and a header
+  that does not match the body is -32020.
+
+What this server does with it: a request that names 2026-07-28 gets HTTP 400
+with code -32600, and nothing runs. The Claude Code record below shows one
+client version falling back to `initialize` after that answer.
+
+Not verified:
+
+- That any client works with this server at 2026-07-28. None can: it is not served.
+- That other clients fall back when they get this answer.
+- Whether Claude or ChatGPT asks for 2026-07-28 today. The client library
+  pinned here asks for 2025-11-25 at most, so it cannot test the newer revision.
 
 ## Claude Code client check (#142, local, 2026-12-09)
 
@@ -320,5 +363,5 @@ loopback and HTTPS callback origins and an unregistered-origin refusal.
 ```sh
 npm run check
 npm run test:worker -- worker/test/mcp.test.ts worker/test/mcp-oauth.test.ts worker/test/connect-contract.test.ts --maxWorkers=2
-SCENOGRAPHIST_E2E_PORT=50672 npx playwright test tests/e2e/mcp-oauth.spec.ts tests/e2e/mcp-links.spec.ts --max-failures=1
+SCENOGRAPHIST_E2E_PORT=50672 npx playwright test tests/e2e/mcp-client-conformance.spec.ts tests/e2e/mcp-oauth.spec.ts tests/e2e/mcp-links.spec.ts --max-failures=1
 ```

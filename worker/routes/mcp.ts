@@ -13,6 +13,11 @@ import { audit, bearerChallenge, scopeFor, serverOrigin } from "../services/oaut
 const mcp = new Hono<AppEnv>();
 mcp.use("/api/mcp", rateLimit("RL_MCP"));
 mcp.use("/api/mcp", async (c, next) => {
+  // A web page on another site must not reach this endpoint (2025-11-25
+  // transport). Assistants call it from a server or a program, without Origin.
+  const from = c.req.header("Origin");
+  if (from !== undefined && from !== serverOrigin(c.env, c.req.url) && from !== new URL(c.req.url).origin)
+    return c.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Origin not allowed" } }, 403);
   // The stateless 2025 transport accepts headerless legacy clients, but an
   // explicit unsupported revision must fail before parsing or dispatching RPC.
   const version = c.req.header("MCP-Protocol-Version");

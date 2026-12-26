@@ -8,7 +8,7 @@ proposal without a model or a network call. No route or screen uses it yet.
 2. **Reads.** The adapter may only call `read scene`, `read object` and
    `read evidence`: at most 8 steps and 64 KiB. Evidence text is returned
    marked `untrusted`.
-3. **Proposal.** Only `move`, `resize`, `rotate` and `set material`, and only on
+3. **Proposal.** Only `move`, `resize`, `rotate` and `set_material`, and only on
    objects the designer picked, or named when nothing is picked. One call
    outside that refuses the whole proposal. The rail's planner then checks it.
 4. **Apply.** `commitWorkflow` is a separate call. It rechecks the project,

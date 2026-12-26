@@ -94,7 +94,7 @@ export function describeChange(c: Change) {
 }
 export function rowSummary(row: Pick<OperationRow, "tool" | "objectName" | "changes" | "credits">) {
   const changes = row.changes.map(describeChange).filter((s) => s !== "removed");
-  return [`${row.tool} ${row.objectName}`, ...changes, row.credits ? `${row.credits} credits` : "free"].join(", ");
+  return [`${row.tool.replace(/_/g, " ")} ${row.objectName}`, ...changes, row.credits ? `${row.credits} credits` : "free"].join(", ");
 }
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-9;

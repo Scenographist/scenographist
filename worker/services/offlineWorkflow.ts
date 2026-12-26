@@ -21,7 +21,7 @@ export const WORKFLOW_SCHEMA = "scenographist.offline-workflow/v1" as const;
 export const WORKFLOW_LIMITS = { steps: 8, bytes: 64 * 1024, calls: 20 } as const;
 export const READ_TOOLS = ["read scene", "read object", "read evidence"] as const;
 /** Free edits of an existing object. Adding, removing and paid generation are not proposed here. */
-export const PROPOSAL_TOOLS: readonly SceneToolName[] = ["move", "resize", "rotate", "set material"];
+export const PROPOSAL_TOOLS: readonly SceneToolName[] = ["move", "resize", "rotate", "set_material"];
 
 const id = z.string().min(1).max(100);
 export const workflowInputSchema = z.object({
