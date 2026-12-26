@@ -38,6 +38,8 @@ Because files count as memory, a job's `scratchBytes` must fit in the memory one
 
 The machine needs `util-linux`, and on Ubuntu 26.04 also `util-linux-extra`, which holds `pivot_root`. Ubuntu's server and cloud images include both; its minimal ones do not. Without them the agent refuses to start.
 
+**Ubuntu 24.04 and later stop an ordinary user from isolating recipes** (`kernel.apparmor_restrict_unprivileged_userns`). An agent run as an ordinary user refuses to start there. It needs an AppArmor profile that allows `userns` for the agent's program alone. That profile is not written yet, and a real node needs it or an agent run as root. Do not switch the setting off for the whole machine.
+
 Install the bundle in a folder that every user can read, such as one under `/opt`. In a private folder of another user even an agent run as root cannot isolate a recipe, and it refuses to start.
 
 Under systemd, give the service `Delegate=memory pids` and `DelegateSubgroup=agent` (version 254 or later), and set `recipeCgroup` to the service's own group, for example `/sys/fs/cgroup/system.slice/scenographist-agent.service`. This unit has not been run on a real node.
