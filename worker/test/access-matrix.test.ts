@@ -106,6 +106,8 @@ const ACCESS: Record<string, Access> = {
   "POST /api/admin/grants": "admin",
   "POST /api/admin/grants/:userId/revoke": "admin",
   "POST /api/admin/users/:userId/end-access": "admin",
+  "GET /api/admin/world-copies": "admin",
+  "POST /api/admin/world-copies": "admin",
   "GET /api/admin/fleet": "admin",
 
   "POST /api/logout": "session",

@@ -19,6 +19,7 @@
     { "file": "worker/routes/export-receipts.ts", "writes": 2, "source": "app", "what": "package receipt and its revocation, JSON after schema validation, written once per number" },
     { "file": "worker/services/export/limitations.ts", "writes": 1, "source": "app", "what": "limitations of a finished package, JSON after schema validation, written once" },
     { "file": "worker/services/export/handler.ts", "writes": 1, "source": "app", "what": "export package files" },
-    { "file": "worker/services/take-publish.ts", "writes": 2, "source": "app", "what": "published take files" }
+    { "file": "worker/services/take-publish.ts", "writes": 2, "source": "app", "what": "published take files" },
+    { "file": "worker/services/worldAssetCopy.ts", "writes": 1, "source": "app", "what": "receipt of one World API file copied or refused, JSON; the file itself is written by worker/lib/providerAsset.ts" }
   ]
 }
