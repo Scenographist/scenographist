@@ -1,0 +1,37 @@
+/** What the withdrawal record (#548) says, shared by the Worker that keeps it and the restore plan that reads it. */
+export const WITHDRAWAL_KINDS = [
+  "project", "scene", "file", "chat", "task", "review-link", "api-token", "admin-grant",
+] as const;
+
+export interface WithdrawalTarget {
+  kind: (typeof WITHDRAWAL_KINDS)[number];
+  id: string;
+  /** Required for a file: its id is a hash of its bytes, so two projects can share one. */
+  projectId?: string;
+}
+export interface WithdrawalEntry extends WithdrawalTarget {
+  sequence: number;
+  /** The last entry for a target decides: a deleted file can be uploaded again. */
+  change: "withdrawn" | "returned";
+  askedAt: string;
+  /** Null while the change was asked for but never confirmed: a person decides. */
+  settledAt: string | null;
+}
+export interface WithdrawalHistory {
+  entries: WithdrawalEntry[];
+  /** Last sequence issued. Every sequence after prunedThrough up to here is in entries. */
+  through: number;
+  prunedThrough: number;
+}
+export interface Coverage { since: string; last: string }
+export const WITHDRAWAL_RETENTION_DAYS = 90;
+
+/** What the live objects answered while restoring. */
+export interface RestoreRecords {
+  /** Taken just before reading. */
+  readAt: string;
+  history: WithdrawalHistory;
+  coverage: Coverage | null;
+  /** By scene id. Null when the coordinator has no number. */
+  issuedRevisions: Record<string, number | null>;
+}

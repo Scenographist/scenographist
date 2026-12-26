@@ -15,11 +15,23 @@ async function seed(api: APIRequestContext) {
   const read = async () => await (await api.get(`/api/scenes/${initial.id}`)).json() as Scene;
   return { id: initial.id, read };
 }
-async function hold(page: Page, sceneId: string) {
-  let release!: () => void; const held = new Promise<void>(r => { release = r; });
-  let started!: () => void; const sent = new Promise<void>(r => { started = r; });
-  await page.route(`**/api/scenes/${sceneId}/ops`, async route => { started(); await held; await route.continue().catch(() => {}); }, { times: 1 });
-  return { release, sent };
+type Hold = { release: () => void; sent: Promise<void> };
+/** Holds the next save on request. One route stays on for the whole test: with a
+ * new one-time route per hold, a save sent soon after the last one was used up
+ * sometimes went through unheld, and the test then waited for ever. */
+async function holds(page: Page, sceneId: string) {
+  let next: { started: () => void; held: Promise<void> } | null = null;
+  await page.route(`**/api/scenes/${sceneId}/ops`, async route => {
+    const taken = next; next = null;
+    if (taken) { taken.started(); await taken.held; }
+    await route.continue().catch(() => {});
+  });
+  return (): Hold => {
+    let release!: () => void, started!: () => void;
+    const held = new Promise<void>(r => { release = r; }), sent = new Promise<void>(r => { started = r; });
+    next = { started, held };
+    return { release, sent };
+  };
 }
 const saved = async (s: { read: () => Promise<Scene> }) => experienceOf(await s.read())!.routes[0].stopIds;
 
@@ -29,13 +41,14 @@ for (const width of [1440, 390]) test(`pending planning saves: disabled controls
   await page.setViewportSize({ width, height: desktop ? 900 : 844 }); await page.emulateMedia({ reducedMotion: 'reduce' });
   await fixtureOwner(context, `journey-pending-${width}`); const api = context.request, s = await seed(api);
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+  const hold = await holds(page, s.id);
   await page.goto(`/studio/${s.id}`); await expect.poll(() => order(page)).toEqual(['stop-arrival', 'stop-immersive', 'stop-return']);
   const rail = page.getByTestId('journey-rail');
   const moveButtons = desktop ? rail.getByRole('button', { name: /^Move stop \d (earlier|later)$/ }) : rail.getByRole('button', { name: /^Move selected stop (earlier|later)$/ });
 
   // #15 While a reorder is in flight every move control and Undo/Redo are disabled; selection stays available.
   await stop(page, 'stop-return').click(); await stop(page, 'stop-return').focus();
-  const first = await hold(page, s.id); await page.keyboard.press('Alt+ArrowUp'); await first.sent;
+  const first = hold(); await page.keyboard.press('Alt+ArrowUp'); await first.sent;
   await expect(status(page)).toHaveText('Saving planning edit…');
   const count = await moveButtons.count(); expect(count).toBeGreaterThan(0);
   for (let i = 0; i < count; i++) await expect(moveButtons.nth(i)).toBeDisabled();
@@ -53,7 +66,7 @@ for (const width of [1440, 390]) test(`pending planning saves: disabled controls
 
   // #14 Leave Blockout, let the acknowledgement land in Dress, return: saved order, outcome and no stale busy state.
   await stop(page, 'stop-return').click(); await stop(page, 'stop-return').focus();
-  const away = await hold(page, s.id); await page.keyboard.press('Alt+ArrowUp'); await away.sent;
+  const away = hold(); await page.keyboard.press('Alt+ArrowUp'); await away.sent;
   await page.getByRole('button', { name: 'Dress 2', exact: true }).click(); await expect(rail).toHaveCount(0);
   away.release(); await expect.poll(() => saved(s)).toEqual(['stop-return', 'stop-arrival', 'stop-immersive']);
   await page.getByRole('button', { name: 'Blockout 1', exact: true }).click(); await expect(rail).toBeVisible();
@@ -65,7 +78,7 @@ for (const width of [1440, 390]) test(`pending planning saves: disabled controls
 
   // #17–#19 A refused reorder shows the server reason and authoritative order; retrying moves the same stable stop from there.
   await stop(page, 'stop-immersive').click(); await stop(page, 'stop-immersive').focus();
-  const refused = await hold(page, s.id); await page.keyboard.press('Alt+ArrowUp'); await refused.sent;
+  const refused = hold(); await page.keyboard.press('Alt+ArrowUp'); await refused.sent;
   const other = experienceOf(await s.read())!;
   const current = await s.read();
   expect((await api.post(`/api/scenes/${s.id}/ops`, { data: { baseRevision: current.revision, ops: [experienceOp(reorderExperienceStops(other, 'route-journey', ['stop-immersive', 'stop-return', 'stop-arrival']))] } })).status()).toBe(200);
