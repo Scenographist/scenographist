@@ -184,12 +184,12 @@ export async function restoreTake(env: Env, userId: string, id: string, baseRevi
   return readScene(env, userId, take.scene_id);
 }
 
-/** Restore the take, then save a new take as its child: a new branch. */
-export async function branchTake(env: Env, userId: string, id: string, name?: string) {
+/** Restore the take, then save a new take as its child: a new branch. `baseRevision` guards it as it does a restore. */
+export async function branchTake(env: Env, userId: string, id: string, input: { name?: string; baseRevision?: number }) {
   const take = await ownedTake(env, userId, id);
-  await restoreTake(env, userId, id);
+  await restoreTake(env, userId, id, input.baseRevision);
   return createTake(env, userId, take.scene_id, {
-    name,
+    name: input.name,
     summary: `branched from ${take.name}`,
   });
 }
