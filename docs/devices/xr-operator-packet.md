@@ -1,6 +1,6 @@
 # Headset and AR operator packet (#384, #385)
 
-**No headset or AR device has been recorded. These runs can't start yet:** the VR and AR views exist in code (`client/src/components/xr/`) but no page opens them. The review link's **Headset review** only checks support. Mount them on a frozen review first, then use this sheet.
+**No headset or AR device has been recorded.** The headset run can start from a frozen review link: open **Headset review**, then **Enter VR** (tested only with an emulated headset). The AR run can't start yet: its view exists in code (`client/src/components/xr/`), but no page opens it. Mount it on a frozen review first.
 
 The phone and desktop run is in the [device packet](operator-packet.md). Listening is in the [listening sheet](../sound/listening-sheet.md), and the doorway comparison is in [two-room review](../sound/two-room-review.md).
 

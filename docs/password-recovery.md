@@ -41,6 +41,43 @@ Each step is a separate owner decision; nothing here has been done.
 
 The admin overview lists this as "not configured" until then.
 
+## Checking real delivery
+
+Do this on staging, before production. Nothing here has been run. Facts about Cloudflare
+were read in its documentation on 25 December 2026.
+
+The check does not need a paid plan: any plan may send to an address **verified in the
+Cloudflare account**. Sending to other people needs Workers Paid.
+
+1. Onboard the sending domain under Email Sending. Cloudflare adds the DNS records. A
+   subdomain is a separate sending domain.
+2. Add the test mailbox as a destination address and verify it. Use a mailbox made for this.
+3. Bind the sender so that it can reach only that mailbox:
+
+   ```toml
+   [[env.preview.send_email]]
+   name = "AUTH_EMAIL"
+   allowed_destination_addresses = ["<test mailbox>"]
+   allowed_sender_addresses = ["<sending address>"]
+   ```
+
+4. Set `AUTH_EMAIL_FROM` and `PUBLIC_ORIGIN` for staging and deploy there. A deployment
+   does not check that the sending domain is onboarded.
+5. Run the check, and write down only the date, the result and the time to arrive.
+
+| Do | Expect |
+| --- | --- |
+| Ask for a link for the test account | 202. The email arrives and its link starts with the staging address |
+| Ask for an address with no account | The same 202, and no email |
+| Ask for a second account whose address is not in the binding | The same 202, no email, and a log line without the address |
+| Open the link and set a password | Every other session and connected app of the account stops, and a notice arrives |
+| Open the same link again | Refused |
+| Open another link after 30 minutes | Refused |
+| Look at the received message's headers | SPF, DKIM and DMARC pass |
+
+6. Remove the binding from staging. Production needs its own decision, and there the
+   binding cannot list recipients, so the request limits above are what protects it.
+
 ## Limits to know about
 
 - **Connected apps must be connected again.** A reset ends every API token and MCP

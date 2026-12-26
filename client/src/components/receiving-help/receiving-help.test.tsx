@@ -86,7 +86,7 @@ it("a format with a real receiver record says Tested, with tool, version and dat
   );
   expect(
     screen.getByTestId("receiving-help-evidence-summary").textContent,
-  ).toContain("Tested in Blender 4.0.2 and 5.3.1 (2026-12-09).");
+  ).toContain("Tested in Blender 4.0.2 and 5.3.1 (2026-12-09), Godot 4.7.2 (2026-12-21).");
 });
 
 it("the chooser answers each need in a live region, by keyboard, without a request", () => {

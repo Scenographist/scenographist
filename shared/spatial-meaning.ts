@@ -123,7 +123,7 @@ const axisOf: Partial<Record<Direction, Vec>> = {
   upstage: { x: 0, y: 0, z: -1 }, downstage: { x: 0, y: 0, z: 1 }, above: { x: 0, y: 1, z: 0 }, below: { x: 0, y: -1, z: 0 },
 };
 /** The world direction, or the question to ask. */
-function worldDirection(direction: Direction, observer: Observer | null, anchor: SceneObject): Vec | Question {
+function worldDirection(direction: Direction, observer: Observer | null, anchor: Pick<SceneObject, "rotation">): Vec | Question {
   const fixed = axisOf[direction];
   if (fixed) return fixed;
   if (observer === null) return "unknown-observer";
@@ -138,6 +138,25 @@ function worldDirection(direction: Direction, observer: Observer | null, anchor:
   const yaw = (anchor.rotation.y * Math.PI) / 180, c = Math.cos(yaw), s = Math.sin(yaw);
   const clean = (v: number) => Math.round(v * 1e12) / 1e12 || 0;
   return { x: clean(local[0] * c + local[1] * s), y: 0, z: clean(-local[0] * s + local[1] * c) };
+}
+
+type Placed = Pick<SceneObject, "position" | "size" | "rotation">;
+/** Where `subject` ends up at `metres` from `anchor`, or from where it is now, or the question to ask. */
+export function offsetPosition(subject: Placed, anchor: Placed | null, metres: number, words: {
+  direction: Direction; observer: Observer | null; measure: "centres" | "clear-gap" | null;
+}): { world: Vec; to: Vec } | { about: Question; field: string } {
+  const from = anchor ?? subject, world = worldDirection(words.direction, words.observer, from);
+  if (typeof world === "string") return { about: world, field: "observer" };
+  let reach = metres;
+  if (anchor && words.measure === "clear-gap") {
+    const axis = (["x", "y", "z"] as const).find((k) => Math.abs(world[k]) === 1);
+    if (!axis) return { about: "gap-needs-straight-axis", field: "measure" };
+    for (const o of [anchor, subject]) { const b = objectBox(o); reach += (b.max[axis] - b.min[axis]) / 2; }
+  }
+  // Only the named direction is set. The other axes stay where the subject is.
+  const to = { ...subject.position };
+  for (const k of ["x", "y", "z"] as const) if (world[k]) to[k] = nano(from.position[k] + world[k] * reach);
+  return { world, to };
 }
 
 /**
@@ -171,19 +190,9 @@ export function resolveMeaning(scene: Scene, input: unknown, confirmed: Vec | nu
     if (it.anchor !== null && it.anchor === it.subject) ask("anchor-is-subject", "anchor");
     if (it.anchor !== null && it.measure === null) ask("unknown-measure", "measure");
     if (subject && anchor) {
-      const direction = worldDirection(it.direction, it.observer, anchor);
-      if (typeof direction === "string") ask(direction, "observer");
-      else {
-        world = direction;
-        let reach = metres;
-        if (it.anchor !== null && it.measure === "clear-gap") {
-          const axis = (["x", "y", "z"] as const).find((k) => Math.abs(direction[k]) === 1);
-          if (!axis) ask("gap-needs-straight-axis", "measure");
-          else for (const o of [anchor, subject]) { const b = objectBox(o); reach += (b.max[axis] - b.min[axis]) / 2; }
-        }
-        // Only the named direction is set. The other axes stay where the subject is.
-        for (const k of ["x", "y", "z"] as const) if (direction[k]) to![k] = nano(anchor.position[k] + direction[k] * reach);
-      }
+      const placed = offsetPosition(subject, it.anchor === null ? null : anchor, metres, it);
+      if ("about" in placed) ask(placed.about, placed.field);
+      else ({ world, to } = placed);
     }
   }
   if (questions.length || !subject || !to) return { state: "clarify", questions };

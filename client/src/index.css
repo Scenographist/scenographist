@@ -222,6 +222,16 @@
     }
   }
 
+/* #514: Start and its project line stay at the bottom of the brief. A control
+   above scrolls clear of that row when it takes focus. A window too short for
+   both, counted in the reader's own text size, keeps the row in place. */
+@media (min-height: 31.25rem) {
+  .brief-actions { position: sticky; bottom: 0; z-index: 10; }
+  #scenes-brief :is(a, button, input, select, summary, textarea):not(.brief-actions *) {
+    scroll-margin-bottom: var(--brief-actions, 0px);
+  }
+}
+
 /* A printable checklist replaces the Studio on paper (#571). */
 .fit-checklist { display: none; }
 @media print {

@@ -58,7 +58,9 @@ for(const width of [1440,390]) test(`Guided and Advanced keep the same selection
  await expect(page.getByRole('button',{name:'Stop walking',exact:true})).toBeAttached();
  await page.keyboard.press('Escape');
  await expect(page.getByRole('button',{name:'Stop walking',exact:true})).toHaveCount(0);
- await toGuided();
+ // Walking stays in Guided, with the selection it had.
+ await expect(page.getByRole('region',{name:'Guided Studio'})).toBeVisible();
+ await expect(page.getByTestId('guided-selection-bar')).toContainText('Selected Native prism');
  actions=await sceneTools();
  await actions.getByRole('button',{name:'Draw primitives · Advanced Blockout',exact:true}).focus();await page.keyboard.press('Enter');
  await expect(page.getByRole('button',{name:'Blockout 1',exact:true})).toBeFocused();

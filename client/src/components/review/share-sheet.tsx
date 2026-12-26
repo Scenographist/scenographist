@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
+import { serverReason } from "@/lib/request-reason";
 import { useShortcut } from "@/lib/shortcuts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -58,6 +59,7 @@ export function ShareSheet({
   showReview = false,
   focusReview = false,
   commentObjectId,
+  commentDraft = "",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -69,6 +71,8 @@ export function ShareSheet({
   focusReview?: boolean;
   /** Field mode explicitly creates a comment link to this object in a saved take. */
   commentObjectId?: string;
+  /** The Field draft for that object. Its review fills it in from this browser; the link never has it. */
+  commentDraft?: string;
 }) {
   const client = useQueryClient();
   const scenes = useQuery<Scene[]>({
@@ -82,6 +86,8 @@ export function ShareSheet({
   const takes = useQuery<{ takes: Take[] }>({
     queryKey: [`/api/scenes/${target}/takes`],
     enabled: open && !!target,
+    // Takes and Export read this list too; a kept copy can miss the newest take.
+    staleTime: 0,
   });
   const takeList = [...(takes.data?.takes ?? [])].sort((a, b) => b.number - a.number);
   const [takeId, setTakeId] = useState<string | undefined>();
@@ -91,6 +97,8 @@ export function ShareSheet({
     queryKey: [`/api/takes/${encodeURIComponent(pickedTake ?? "")}`],
     enabled: open && !!commentObjectId && !!pickedTake,
   });
+  // "Latest" is known only once this opening has read the list.
+  const latestUnknown = !takeId && takes.isFetching;
   const commentTarget = commentTake.data?.snapshot?.objects.find(o => o.id === commentObjectId && o.visible);
   const commentBlocked = !!commentObjectId && (!commentTarget || commentTake.isFetching || !!commentTake.error);
   const links = useQuery<ReviewLinkSummary[]>({
@@ -125,7 +133,7 @@ export function ShareSheet({
   }, [open, target, commentObjectId, commentObjectId ? pickedTake : undefined]);
 
   async function create() {
-    if (!target || pending.current || commentBlocked) return;
+    if (!target || pending.current || commentBlocked || latestUnknown) return;
     pending.current = true;
     const requestScope = scope.current;
     setState("working");
@@ -149,7 +157,7 @@ export function ShareSheet({
       if (scope.current !== requestScope) return;
       setState("failed");
       setCreateFailed(true);
-      setError(e instanceof Error ? e.message : "Could not create the link");
+      setError(e instanceof Error ? serverReason(e.message) : "Could not create the link");
     } finally {
       if (scope.current === requestScope) {
         pending.current = false;
@@ -183,7 +191,7 @@ export function ShareSheet({
     } catch (e) {
       if (scope.current !== requestScope) return;
       setState("failed");
-      setError(e instanceof Error ? e.message : "Could not revoke link");
+      setError(e instanceof Error ? serverReason(e.message) : "Could not revoke link");
     } finally {
       if (scope.current === requestScope) {
         pending.current = false;
@@ -203,7 +211,9 @@ export function ShareSheet({
           </SheetDescription>
         </SheetHeader>
         {commentObjectId && <section aria-label="Comment target" className="mt-3 space-y-2 rounded border p-3 text-xs">
-          <p>Comments belong to a saved take. Create a comment link, then open review to pin your comment.</p>
+          <p>Comments belong to a saved take. Create a comment link, then open review to {commentDraft.trim() ? "post your note" : "pin your comment"}.</p>
+          {commentDraft.trim() && <><blockquote className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words border-l-2 pl-2" tabIndex={0} aria-label="Your draft note">{commentDraft.trim()}</blockquote>
+            <p className="text-muted-foreground">Filled in when you open the review in this browser. The link does not contain it.</p></>}
           {commentTake.error ? <p role="alert">Could not verify this take. <Button variant="outline" onClick={() => void commentTake.refetch()}>Retry take</Button></p>
             : commentTarget ? <p>Take {commentTake.data!.number} · revision {commentTake.data!.sceneRevision} · {commentTarget.name} <ProvenanceTag value={commentTarget.provenance} /></p>
               : pickedTake && commentTake.isFetching ? <p role="status">Checking the saved take…</p>
@@ -297,7 +307,7 @@ export function ShareSheet({
             // Busy stays focusable: disabling the focused button would drop
             // focus out of the sheet. The pending guard ignores a second press.
             aria-disabled={state === "working" || undefined}
-            disabled={!target || takes.isLoading || !!takes.error || commentBlocked || (password.length > 0 && password.length < 4)}
+            disabled={!target || takes.isLoading || latestUnknown || !!takes.error || commentBlocked || (password.length > 0 && password.length < 4)}
             onClick={create}
             data-testid="share-create"
           >

@@ -93,12 +93,24 @@ test('a separately sealed oracle, independent scorer, and contamination check ga
   const f = input();
   const executed = await start(f);
   assert.throws(() => scored(f, executed, { scorer: 'runner-fixture' }), /independent/);
+  assert.throws(() => scored(f, executed, { scorer: 'Runner-Fixture' }), /independent/);
+  await assert.rejects(start(f, undefined, { producedBy: 'Scorer-Fixture' }), /unsealed/);
   assert.throws(() => scored(f, executed, { expectedOracleDigest: '0'.repeat(64) }), /commitment mismatch/);
   const unknown = { ...f, corpus: { ...f.corpus, docs: [...f.corpus.docs, { id: 'leak', text: f.oracle.answers.wall }] } };
   await assert.rejects(start(unknown, () => assert.fail('tainted corpus reached the adapter')), /contamination/);
   const tainted = scored(f, await start(f, () => f.oracle.canary.toLowerCase()));
   assert.equal(tainted.outcome, 'withheld');
   assert.throws(() => scored(f, { ...executed, runs: [executed.runs[0]] }), /public commitments/);
+});
+
+test('the starting commit must be in this repository, whatever the environment says', async (t) => {
+  const f = input();
+  const other = mkdtempSync(join(tmpdir(), 'fixture-other-'));
+  const before = process.env.GIT_DIR;
+  t.after(() => { rmSync(other, { recursive: true }); if (before === undefined) delete process.env.GIT_DIR; else process.env.GIT_DIR = before; });
+  await assert.rejects(start(f, undefined, { repo: other }), /starting commit/);
+  process.env.GIT_DIR = execFileSync('git', ['-C', f.repo, 'rev-parse', '--absolute-git-dir'], { encoding: 'utf8' }).trim();
+  await assert.rejects(start(f, undefined, { repo: other }), /starting commit/);
 });
 
 test('model bytes and hardware budget are checked before the adapter runs; only the declared tool can run', async () => {

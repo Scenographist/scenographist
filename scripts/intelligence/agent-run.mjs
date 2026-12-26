@@ -22,6 +22,7 @@ import { checkPlan } from './team.mjs';
  *                    for the handoff; the supervisor commits, gets it reviewed, then cleans up.
  *   answered         completed without a change
  *   returned         abstained, asked, escalated, ran out of budget or failed: a person decides
+ *   unconfirmed      the claims could not be read or saved, or no exact patch could be made; finished work stays in `worktree` and a person decides
  *   discarded        the lease was lost, or the change is outside the subtask: nothing is kept
  */
 export async function runSubtask({ team, key, plan, roles, evaluations, policy, subtaskId, agentId, repo, now, ttlMs, session }) {
@@ -45,15 +46,25 @@ export async function runSubtask({ team, key, plan, roles, evaluations, policy, 
     });
     const ended = (status, extra = {}) => ({ status, record, transcript, epoch, ...extra });
     // Another agent may hold the subtask by now. Its work must not meet this one's.
-    const still = team.renew(key, subtaskId, agentId, now(), ttlMs, epoch);
+    let still;
+    try {
+      still = team.renew(key, subtaskId, agentId, now(), ttlMs, epoch);
+    } catch (error) {
+      // Nobody can say whether the lease still holds. Finished work is kept for a person, and none of it is a candidate.
+      keep = record.outcome === 'completed' && record.changedPaths.length > 0;
+      return ended('unconfirmed', { reason: String(error.code ?? 'error'), ...(keep ? { worktree, branch: subtask.branch } : {}) });
+    }
     if (!still.granted) return ended('discarded', { reason: `lease: ${still.reason}` });
     if (record.outcome !== 'completed') return ended('returned', { reason: `${record.outcome}: ${record.reason}` });
     if (!record.changedPaths.length) return ended('answered');
     let patch;
     try {
       patch = patchOf(worktree.dir, plan.baseSha);
-    } catch {
-      return ended('answered'); // every write put back what was already there
+    } catch (error) {
+      if (error.code === 'no-change') return ended('answered'); // every write put back what was already there
+      // There is work, but no exact patch of it. Nobody should lose it for that.
+      keep = true;
+      return ended('unconfirmed', { reason: error.message, worktree, branch: subtask.branch });
     }
     // Read back from Git: a test command could have changed files the session never wrote.
     const { files, special, error } = patchFiles(worktree.dir, patch.bytes);

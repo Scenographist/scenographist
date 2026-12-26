@@ -313,7 +313,7 @@ function caseList(p: Product) {
     const inputs = { r: rgb[0], g: rgb[1], b: rgb[2] };
     add(`colour.mvr.${id}.x`, 'colour.chromaticity', inputs, e[0], actual(0));
     add(`colour.mvr.${id}.y`, 'colour.chromaticity', inputs, e[1], actual(1));
-    add(`colour.mvr.${id}.Y`, 'colour.luminance', inputs, e[2], actual(2));
+    add(`colour.mvr.${id}.luminance`, 'colour.luminance', inputs, e[2], actual(2));
   }
   return out;
 }
@@ -363,7 +363,6 @@ export function buildOracleReceipt(opts: { product?: Product; revision?: string;
       { area: 'shader-validation', reason: 'No shader source exists in the repository to compile or validate.' },
       { area: 'physics-integrator', reason: 'The product has no general integrator; the integrator oracles check the library itself and wait for a product binding.' },
       { area: 'physical-device', reason: 'No GPU or other hardware is used. CPU reference only.' },
-      { area: 'envelope-binding', reason: 'sceno.intelligence.domain-receipt/v1 has no domain for rendering or simulation results, and adding one is a new schema version (#583).' },
     ],
   };
 }

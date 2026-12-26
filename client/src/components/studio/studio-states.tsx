@@ -43,13 +43,13 @@ export function SceneLoadFailed({
         <p className="text-muted-foreground">
           {unsaved
             ? "Your changes that are not saved yet are kept on this page. Sign back in to the account that made them to see and save them."
-            : "It may have been deleted, or the link belongs to another account."}
+            : <>It may have been deleted, or the link belongs to another account. If you deleted it, restore it from <Link href="/recently-deleted" className="underline underline-offset-4">Recently deleted</Link>.</>}
         </p>
       ) : (
         <>
           <p>{serverReason(error.message)}</p>
           {errorStatus(error) === 401 && (
-            <a href="/login" target="_blank" rel="noopener" className="underline">Sign in in a new tab</a>
+            <a href="/login" target="_blank" rel="noopener" className="inline-flex items-center underline touch:min-h-11">Sign in in a new tab</a>
           )}
           <p className="text-muted-foreground">
             Nothing was changed. Retrying usually works.
@@ -57,13 +57,13 @@ export function SceneLoadFailed({
         </>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={onRetry} disabled={retrying}>
+        <Button className="touch:min-h-11" onClick={onRetry} disabled={retrying}>
           {retrying ? "Retrying…" : "Retry"}
         </Button>
-        <Link href="/studio" className="underline">
+        <Link href="/studio" className="inline-flex items-center underline touch:min-h-11">
           All scenes
         </Link>
-        <Button variant="outline" onClick={onNewScene}>
+        <Button variant="outline" className="touch:min-h-11" onClick={onNewScene}>
           New empty scene
         </Button>
       </div>
@@ -136,11 +136,11 @@ export function RefusedEditBanner({
       </ul>
       <p>{refused.message}</p>
       <p className="text-muted-foreground">The scene is as it was before this edit.</p>
-      <div className="flex gap-2 pt-1">
-        <Button size="sm" variant="outline" onClick={onConsole}>
+      <div className="flex flex-wrap gap-2 pt-1">
+        <Button size="sm" className="touch:min-h-11" variant="outline" onClick={onConsole}>
           Open console
         </Button>
-        <Button size="sm" variant="ghost" onClick={onDismiss}>
+        <Button size="sm" className="touch:min-h-11" variant="ghost" onClick={onDismiss}>
           Dismiss
         </Button>
       </div>

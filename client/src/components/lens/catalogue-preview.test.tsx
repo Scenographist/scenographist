@@ -66,7 +66,7 @@ it('keeps the preview after a rejected apply, says nothing changed and offers a 
   await screen.findByRole('dialog');
   fireEvent.click(screen.getByText('Apply catalogue replacement'));
   const alert=await screen.findByRole('alert');
-  expect(alert.textContent).toBe('409: Scene revision moved on. Nothing in the scene changed: the row, your choice and the preview are kept.');
+  expect(alert.textContent).toBe('Scene revision moved on. Nothing in the scene changed: the row, your choice and the preview are kept.');
   expect(screen.getByRole('dialog')).toBeTruthy();
   expect((screen.getByLabelText('Catalogue item') as HTMLSelectElement).value).toBe('desk');
   fireEvent.click(screen.getByText('Retry replacement'));

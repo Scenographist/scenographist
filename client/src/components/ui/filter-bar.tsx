@@ -195,7 +195,7 @@ export function FilterBar({ groups, applyLabel, shortcutId, shortcutGroup, trail
           >
             {/* Close comes first in focus order (#154 design); the sheet's own
                 trailing close button is hidden. */}
-            <SheetHeader className="flex-row items-start justify-between gap-2 space-y-0 p-4 border-b text-left">
+            <SheetHeader className="flex-row items-start justify-between gap-2 space-y-0 p-4 touch:pr-4 border-b text-left">
               <div className="min-w-0 space-y-1">
                 <SheetTitle className="font-serif text-2xl font-normal">Filters</SheetTitle>
                 <SheetDescription className="font-mono text-xs" data-testid={`${testId}-active-count`}>

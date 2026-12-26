@@ -7,6 +7,7 @@ import {
   json,
   resetDatabase,
   type TestUser,
+  expireDeleted,
 } from "./helpers";
 import { writeScene, sceneRequest } from "../services/scene";
 import {
@@ -258,6 +259,7 @@ describe("validated atomic operations", () => {
       ).status,
     ).toBe(204);
     expect((await requestAs(user, `/api/scenes/${scene.id}`)).status).toBe(404);
+    await expireDeleted();
     const log = await env.DB.prepare(
       "SELECT count(*) AS n FROM scene_operations WHERE scene_id=?",
     )

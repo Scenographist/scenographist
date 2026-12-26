@@ -6,6 +6,7 @@ import { hashToken } from "../auth/session";
 import { codeChallenge } from "../auth/oauth";
 import type { Env } from "../env";
 import { exchangeCode, issueCode } from "../services/oauth";
+import { sweepRevocations } from "../services/withdrawals";
 import { RESET_LIMIT, RESET_TTL_SECONDS } from "../services/password-recovery";
 import { signInReturn } from "../../shared/sign-in-return";
 import { TEST_ORIGIN, json, registerUser, requestAs, requestWithBearer, resetDatabase, type TestUser } from "./helpers";
@@ -319,4 +320,14 @@ describe("using a link", () => {
     expect(statuses[0]).toBe(410);
     expect(statuses.at(-1)).toBe(429);
   });
+});
+
+it("the tokens a reset revokes reach the withdrawal record at the next hourly run (#548)", async () => {
+  const user = await registerUser("alice@example.com");
+  const { id } = (await (await requestAs(user, "/api/tokens", json("POST", { label: "tool", clientKind: "blender" }))).json()) as { id: string };
+  await forgot("alice@example.com");
+  expect((await reset(tokenOf(outbox[0]))).status).toBe(200);
+  await sweepRevocations(withSettings({ WITHDRAWAL_RECORD: "on" }), Date.now());
+  const { entries } = await env.WITHDRAWAL_LOG.get(env.WITHDRAWAL_LOG.idFromName(user.id)).history();
+  expect(entries.map((e) => `${e.change} ${e.kind} ${e.id}`)).toEqual([`withdrawn api-token ${id}`]);
 });

@@ -42,7 +42,7 @@ test('Commands discovers the three-room recipe; a real committed draft survives 
   await page.getByRole('button',{name:'Open commands ⌘K'}).click();
   await page.getByPlaceholder('Find a command').fill('workspace tools');
   await page.getByRole('option',{name:/Help: workspace tools/}).click();
-  await page.getByRole('button',{name:'Open free three-room sample'}).click();
+  await page.getByRole('button',{name:'Open the three-room recipe'}).click();
   const sheet=page.getByRole('dialog',{name:'New scene'});
   let dropped=false, originalId='';
   await page.route('**/api/breakdowns/deterministic',async route=>{

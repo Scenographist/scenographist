@@ -34,3 +34,18 @@ export async function saveLimitations(env: Env, packageId: string) {
     console.error(`Export ${packageId}: could not save its limitations:`, error);
   }
 }
+
+/**
+ * A cancel can land while a package is being settled, after saveLimitations has
+ * read it as not cancelled. Nothing is stored for a package after its cancel
+ * (#576), and a cancelled package never has a receipt to read this file, so the
+ * file goes again. A failure leaves it; nothing lists or reads it.
+ */
+export async function discardLimitationsIfCancelled(env: Env, packageId: string) {
+  try {
+    const pkg = await env.DB.prepare("SELECT r2_prefix FROM export_packages WHERE id = ? AND cancelled_at IS NOT NULL").bind(packageId).first<{ r2_prefix: string }>();
+    if (pkg) await env.BUCKET.delete(limitationsKey(pkg.r2_prefix));
+  } catch (error) {
+    console.error(`Export ${packageId}: could not remove the limitations of a cancelled package:`, error);
+  }
+}

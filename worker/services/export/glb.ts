@@ -58,6 +58,13 @@ function cutWall({ along, s, y, solid }: WallCut) {
   return { positions: new Float32Array(positions), normals: new Float32Array(normals) };
 }
 
+/** Exact bounds, as glTF requires: a door that takes a whole end or strip leaves less than the unit box. */
+function bounds(positions: Float32Array) {
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  positions.forEach((v, i) => { min[i % 3] = Math.min(min[i % 3], v); max[i % 3] = Math.max(max[i % 3], v); });
+  return { min, max };
+}
+
 export function writeLayoutGlb(scene: Scene, engine = false, cutDoors = false): Uint8Array {
   const { positions, normals, indices } = unitCube();
   const cuts = cutDoors ? doorCuts(scene.objects) : null;
@@ -160,7 +167,7 @@ export function writeLayoutGlb(scene: Scene, engine = false, cutDoors = false): 
       { bufferView: 1, componentType: 5126, count: 24, type: "VEC3" },
       { bufferView: 2, componentType: 5123, count: 36, type: "SCALAR" },
       ...walls.flatMap((w, i) => [
-        { bufferView: 3 + i * 2, componentType: 5126, count: w.positions.length / 3, type: "VEC3", min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] },
+        { bufferView: 3 + i * 2, componentType: 5126, count: w.positions.length / 3, type: "VEC3", ...bounds(w.positions) },
         { bufferView: 4 + i * 2, componentType: 5126, count: w.normals.length / 3, type: "VEC3" },
       ]),
     ],

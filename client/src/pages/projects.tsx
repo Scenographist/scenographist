@@ -27,9 +27,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { categoryInfo, chatTypeInfo } from "@shared/schema";
-import type { Project, ProjectCategory, ProjectStatus, ChatType } from "@shared/schema";
+import type { ProjectListItem, ProjectCategory, ProjectStatus, ChatType } from "@shared/schema";
+import { CreationNotice } from "@/components/new-scene/creation-notice";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { useShortcut } from "@/lib/shortcuts";
+import { formatLength } from "@/lib/units";
+import { ItemMenu } from "@/components/lists/item-menu";
 
 const categoryIcons: Record<ProjectCategory, React.ComponentType<{ className?: string }>> = {
   "set-design": Clapperboard,
@@ -46,6 +49,18 @@ const statusColors: Record<ProjectStatus, string> = {
 };
 
 const openNewProject = () => openNewScene({ newProject: { title: "New project", category: "stage-design" } });
+
+const count = (n: number, what: string) => `${n} ${n === 1 ? what : `${what}s`}`;
+/** What the project holds (#353): its scenes and the one saved last. */
+function Scenes({ project }: { project: ProjectListItem }) {
+  const last = project.lastScene;
+  return (
+    <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]" data-testid={`project-scenes-${project.id}`}>
+      {project.sceneCount ? count(project.sceneCount, "scene") : "No scenes yet"}
+      {last && ` · last: ${last.title}, ${formatLength(last.footprint.width)} × ${formatLength(last.footprint.depth)}`}
+    </p>
+  );
+}
 
 export default function Projects() {
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
@@ -67,8 +82,10 @@ export default function Projects() {
     run: useCallback(() => openNewScene(), []),
     enabled: useCallback(() => !document.querySelector('[role="dialog"]'), []),
   });
-  const { data: projects = [], isLoading, isError, refetch } = useQuery<Project[]>({
+  const { data: projects = [], isLoading, isError, refetch } = useQuery<ProjectListItem[]>({
     queryKey: ["/api/projects"],
+    // Scene work changes the order and the Updated dates.
+    staleTime: 0,
   });
 
   const filteredProjects = projects.filter((project) => {
@@ -131,8 +148,8 @@ export default function Projects() {
         <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
           <div>
             <h1 className="text-2xl font-serif font-normal">Projects</h1>
-            <p className="text-muted-foreground">
-              Manage and organize your scenography projects
+            <p className="text-muted-foreground" data-testid="projects-total">
+              {projects.length ? `${count(projects.length, "project")} · ${count(projects.reduce((n, p) => n + p.sceneCount, 0), "scene")}` : "Each project holds its scenes, files and conversations"}
             </p>
           </div>
           {/* #353: the same free creation sheet as Scenes and Studio, opened
@@ -150,6 +167,7 @@ export default function Projects() {
             </Button>
           </div>
         </div>
+        <CreationNotice />
 
         <div className="flex flex-col sm:flex-row gap-4">
           <div className="relative flex-1">
@@ -232,13 +250,14 @@ export default function Projects() {
             {filteredProjects.map((project) => {
               const Icon = categoryIcons[project.category];
               return (
-                <Link key={project.id} href={`/projects/${project.id}`}>
+                <div key={project.id} className="relative">
+                <Link href={`/projects/${project.id}`}>
                   <Card
                     className="hover-elevate cursor-pointer h-full"
                     data-testid={`card-project-${project.id}`}
                   >
                     <CardContent className="pt-6">
-                      <div className="flex items-start justify-between gap-4 mb-4">
+                      <div className="flex items-start justify-between gap-4 mb-4 pr-6">
                         <div className="w-12 h-12 rounded-md bg-muted flex items-center justify-center">
                           <Icon className="h-6 w-6 text-muted-foreground" />
                         </div>
@@ -246,7 +265,8 @@ export default function Projects() {
                           {project.status}
                         </Badge>
                       </div>
-                      <h3 className="font-semibold mb-1">{project.title}</h3>
+                      <h3 className="font-semibold mb-1 [overflow-wrap:anywhere]">{project.title}</h3>
+                      <Scenes project={project} />
                       <p className="text-sm text-muted-foreground mb-4">
                         {categoryInfo[project.category].name}
                       </p>
@@ -259,6 +279,8 @@ export default function Projects() {
                     </CardContent>
                   </Card>
                 </Link>
+                <div className="absolute right-1 top-1"><ItemMenu item={{ kind: "project", id: project.id, title: project.title, scenes: project.sceneCount }} /></div>
+                </div>
               );
             })}
           </div>
@@ -267,17 +289,19 @@ export default function Projects() {
             {filteredProjects.map((project) => {
               const Icon = categoryIcons[project.category];
               return (
-                <Link key={project.id} href={`/projects/${project.id}`}>
+                <div key={project.id} className="relative">
+                <Link href={`/projects/${project.id}`}>
                   <Card
                     className="hover-elevate cursor-pointer"
                     data-testid={`card-project-${project.id}`}
                   >
-                    <CardContent className="py-4 flex items-center gap-4">
+                    <CardContent className="py-4 pr-14 flex flex-wrap items-center gap-4">
                       <div className="w-10 h-10 rounded-md bg-muted flex items-center justify-center shrink-0">
                         <Icon className="h-5 w-5 text-muted-foreground" />
                       </div>
                       <div className="flex-1 min-w-0">
                         <h3 className="font-medium truncate">{project.title}</h3>
+                        <Scenes project={project} />
                         <p className="text-sm text-muted-foreground">
                           {categoryInfo[project.category].name}
                         </p>
@@ -294,10 +318,15 @@ export default function Projects() {
                     </CardContent>
                   </Card>
                 </Link>
+                <div className="absolute right-1 top-1"><ItemMenu item={{ kind: "project", id: project.id, title: project.title, scenes: project.sceneCount }} /></div>
+                </div>
               );
             })}
           </div>
         )}
+        <p className="text-sm">
+          <Link href="/recently-deleted" className="inline-flex min-h-11 items-center underline underline-offset-4 sm:min-h-0">Recently deleted</Link>
+        </p>
       </div>
     </div>
   );

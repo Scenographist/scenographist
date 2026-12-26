@@ -1,3 +1,4 @@
+import { withdraw } from "../services/withdrawals";
 import { briefDraftKey, deleteProjectFiles } from "../services/projectFiles";
 import { deleteProjectEstimates } from "../services/project-estimate-files";
 import { deleteProjectCadMeshes } from "../services/cad-design";
@@ -5,7 +6,9 @@ import { sceneRequest } from "../services/scene";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
+import type { ProjectListItem } from "../../shared/schema";
 import { toProject, toProjectChat, toProjectVersion, type ProjectRow, type ProjectChatRow, type ProjectVersionRow } from "../db/rows";
+import { liveProject, liveScene, seesDeleted } from "../db/deleted";
 import { badRequest, notFound, ApiError } from "../lib/errors";
 import { projectId, chatId, versionId, now } from "../lib/ids";
 
@@ -91,7 +94,7 @@ async function ownedProject(
   userId: string,
 ): Promise<ProjectRow> {
   const row = await db
-    .prepare("SELECT * FROM projects WHERE id = ? AND user_id = ?")
+    .prepare(`SELECT * FROM projects WHERE id = ? AND user_id = ?${seesDeleted(db) ? "" : ` AND ${liveProject("projects.id")}`}`)
     .bind(id, userId)
     .first<ProjectRow>();
   if (!row) throw notFound("Project not found");
@@ -99,18 +102,33 @@ async function ownedProject(
 }
 
 projects.get("/api/projects", async (c) => {
+  // Work in a scene is work in its project (#353): the project's updated time
+  // is its own or its newest scene's, whichever is later. Read, not written, so
+  // an edit costs no second write and a project without scenes keeps its time.
   const { results } = await c.env.DB.prepare(
-    "SELECT * FROM projects WHERE user_id = ? ORDER BY updated_at DESC",
+    // SQLite takes the bare title and bounds from the row that holds the MAX.
+    `SELECT p.*, MAX(p.updated_at, COALESCE(w.at, '')) AS worked_at, COALESCE(w.scenes, 0) AS scenes, w.title AS last_title, w.bounds AS last_bounds
+     FROM projects p
+     LEFT JOIN (SELECT project_id, MAX(updated_at) AS at, COUNT(*) AS scenes, title, bounds FROM scenes
+       WHERE user_id = ?1 AND ${liveScene("scenes.id")} GROUP BY project_id) w ON w.project_id = p.id
+     WHERE p.user_id = ?1 AND ${liveProject("p.id")} ORDER BY worked_at DESC`,
   )
     .bind(c.get("userId"))
-    .all<ProjectRow>();
+    .all<ProjectRow & { worked_at: string; scenes: number; last_title: string | null; last_bounds: string | null }>();
 
-  return c.json(results.map(toProject));
+  return c.json(results.map((row): ProjectListItem => ({
+    ...toProject({ ...row, updated_at: row.worked_at }),
+    sceneCount: row.scenes,
+    lastScene: row.last_title === null ? null : { title: row.last_title, footprint: JSON.parse(row.last_bounds!) },
+  })));
 });
 
 projects.get("/api/projects/:id", async (c) => {
   const row = await ownedProject(c.env.DB, c.req.param("id"), c.get("userId"));
-  return c.json(toProject(row));
+  const scene = await c.env.DB.prepare(`SELECT MAX(updated_at) AS at FROM scenes WHERE project_id = ? AND user_id = ? AND ${liveScene("scenes.id")}`)
+    .bind(row.id, row.user_id)
+    .first<{ at: string | null }>();
+  return c.json(toProject(scene?.at && scene.at > row.updated_at ? { ...row, updated_at: scene.at } : row));
 });
 
 /** Plan ordering, for comparing a requested chatType against what's paid for. */
@@ -208,22 +226,26 @@ projects.patch("/api/projects/:id", async (c) => {
 });
 
 projects.delete("/api/projects/:id", async (c) => {
-  await ownedProject(c.env.DB, c.req.param("id"), c.get("userId"));
-  const scenes = await c.env.DB.prepare("SELECT id FROM scenes WHERE project_id=? AND user_id=?").bind(c.req.param("id"), c.get("userId")).all<{id:string}>();
-  for (const scene of scenes.results) {
-    const res = await sceneRequest(c.env,c.get("userId"),scene.id,"/delete","DELETE");
-    if (!res.ok) throw new ApiError(503,"Could not clear scene state; retry deletion");
-  }
-  await deleteProjectFiles(c.env, c.get("userId"), c.req.param("id"));
-  await deleteProjectCadMeshes(c.env, c.get("userId"), c.req.param("id"));
-  // #134: the project's brief draft lives beside its files.
-  await c.env.BUCKET.delete(briefDraftKey(c.get("userId"), c.req.param("id")));
-  const result = await c.env.DB.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?")
-    .bind(c.req.param("id"), c.get("userId"))
-    .run();
-
-  if (!result.meta.changes) throw notFound("Project not found");
-  await deleteProjectEstimates(c.env, c.get("userId"), c.req.param("id"));
+  const userId = c.get("userId"), projectId = c.req.param("id");
+  await ownedProject(c.env.DB, projectId, userId);
+  // The project's entry covers its scenes and files.
+  await withdraw(c.env, userId, { kind: "project", id: projectId }, async () => {
+    const scenes = await c.env.DB.prepare("SELECT id FROM scenes WHERE project_id=? AND user_id=?").bind(projectId, userId).all<{id:string}>();
+    for (const scene of scenes.results) {
+      const res = await sceneRequest(c.env,userId,scene.id,"/delete","DELETE");
+      // 404: another deletion of this project cleared that scene a moment ago, so it has no state left.
+      if (!res.ok && res.status !== 404) throw new ApiError(503,"Could not clear scene state; retry deletion");
+    }
+    await deleteProjectFiles(c.env, userId, projectId);
+    await deleteProjectCadMeshes(c.env, userId, projectId);
+    // #134: the project's brief draft lives beside its files.
+    await c.env.BUCKET.delete(briefDraftKey(userId, projectId));
+    const result = await c.env.DB.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?")
+      .bind(projectId, userId)
+      .run();
+    if (!result.meta.changes) throw notFound("Project not found");
+    await deleteProjectEstimates(c.env, userId, projectId);
+  });
   return c.body(null, 204);
 });
 
@@ -282,21 +304,21 @@ projects.patch("/api/chats/:chatId", async (c) => {
 });
 
 projects.delete("/api/chats/:chatId", async (c) => {
-  const id = c.req.param("chatId"), userId = c.get("userId");
+  const id = c.req.param("chatId"), userId = c.get("userId"), db = c.env.DB;
+  if (!(await db.prepare("SELECT 1 FROM project_chats WHERE id = ? AND user_id = ?").bind(id, userId).first()))
+    throw notFound("Chat not found");
   // Its messages go with it (ON DELETE CASCADE). The project also keeps the
   // start of its latest message, so that follows what is left.
-  const [, result] = await c.env.DB.batch([
-    c.env.DB.prepare(
+  await withdraw(c.env, userId, { kind: "chat", id }, () => db.batch([
+    db.prepare(
       `UPDATE projects SET last_message = (
          SELECT substr(content, 1, 200) FROM chat_messages
          WHERE project_id = projects.id AND chat_id <> ?1 AND role = 'user'
          ORDER BY created_at DESC LIMIT 1)
        WHERE user_id = ?2 AND id = (SELECT project_id FROM project_chats WHERE id = ?1 AND user_id = ?2)`,
     ).bind(id, userId),
-    c.env.DB.prepare("DELETE FROM project_chats WHERE id = ? AND user_id = ?").bind(id, userId),
-  ]);
-
-  if (!result.meta.changes) throw notFound("Chat not found");
+    db.prepare("DELETE FROM project_chats WHERE id = ? AND user_id = ?").bind(id, userId),
+  ]));
   return c.body(null, 204);
 });
 

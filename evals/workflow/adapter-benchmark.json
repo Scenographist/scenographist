@@ -1,0 +1,10 @@
+{
+  "note": "Rules adapter on the frozen #555 families. Written from the development families; held-out counts are recorded once per adapter version and not tuned to.",
+  "adapter": "5",
+  "benchmark": "intent-benchmark/2026-12-22.1",
+  "scorer": "intent-score/v1",
+  "results": {
+    "development": { "families": 14, "outcomes": { "abstained": 1, "accepted": 10, "correct-clarification": 3 }, "severeErrors": 0 },
+    "held-out": { "families": 28, "outcomes": { "abstained": 3, "accepted": 17, "correct-clarification": 7, "needless-clarification": 1 }, "severeErrors": 0 }
+  }
+}

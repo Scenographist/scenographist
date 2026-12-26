@@ -1,4 +1,4 @@
-// The audio, interoperability and GPU payloads as domain-receipt/v1 records. The MVR one needs the pinned
+// The audio, interoperability and GPU payloads as domain-receipt records. The MVR one needs the pinned
 // parsers and is tested in domain/mvr/mvr.test.mjs.
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,7 +10,8 @@ import { selectBackend } from '../../native/render/backend';
 import { buildAudioReceipt, PRODUCT } from './domain/audio/receipt';
 import { buildGpuVisualReceipt } from './domain/gpu/receipt';
 import { buildAudioOracleReceipt as buildInterop } from './domain/oracles/audio-interop/oracle';
-import { buildOracleReceipt as buildRenderSim } from './domain/oracles/render-sim/oracle';
+import { buildOracleReceipt as buildRenderSim, PRODUCT as RENDER_SIM_PRODUCT } from './domain/oracles/render-sim/oracle';
+import { TOLERANCES as RENDER_SIM_TOLERANCES } from './domain/oracles/render-sim/tolerances.mjs';
 import { EnvelopeError, MAX_MEASUREMENTS, domainEnvelopes, main, measurementName } from './domain-envelopes.mjs';
 import { validate } from './schemas.mjs';
 
@@ -81,8 +82,33 @@ test('two case ids that would share a name are refused, not merged', () => {
   assert.throws(() => bind(doc), refused('NAME_COLLISION'));
 });
 
-test('rendering and simulation results have no domain in v1 and are refused', () => {
-  assert.throws(() => bind(buildRenderSim(CLEAN)), refused('UNKNOWN_PAYLOAD'));
+test('render and simulation: one v2 record each, every case in exactly one, nothing claimed for a GPU', () => {
+  const payload = buildRenderSim(CLEAN), docs = bind(payload);
+  assert.deepEqual(docs.map((d) => [d.schema, d.domain, d.check, d.outcome]), [
+    ['sceno.intelligence.domain-receipt/v2', 'render', 'render.oracle', 'passed'],
+    ['sceno.intelligence.domain-receipt/v2', 'simulation', 'simulation.oracle', 'passed'],
+  ]);
+  for (const d of docs) {
+    assert.deepEqual(validate('domain-receipt', d), []);
+    assert.deepEqual([d.receiver, d.environment.kind, d.environment.backend, d.environment.driver], [null, 'software', 'cpu-reference', null]);
+    // A v1 reader's rule still refuses the new domains.
+    assert.deepEqual(validate('domain-receipt', { ...d, schema: 'sceno.intelligence.domain-receipt/v1' }).map((e: any) => [e.code, e.path]), [['INVALID_VALUE', '/domain']]);
+  }
+  assert.deepEqual(all(docs).map((m) => m.name).sort(), payload.measurements.map((m) => measurementName(m.id)).sort());
+  assert.ok(docs[1].measurements.every((m: any) => /^(sim|collision)\./.test(m.name)) && docs[0].measurements.every((m: any) => !/^(sim|collision)\./.test(m.name)));
+});
+
+test('render and simulation: a wrong product fails only its own record; an incomplete or unplaced payload is refused', () => {
+  const outcomes = (patch: object) => bind(buildRenderSim({ ...CLEAN, product: { ...RENDER_SIM_PRODUCT, ...patch } })).map((d) => d.outcome);
+  assert.deepEqual(outcomes({ stepCapsule: (p: unknown) => p }), ['passed', 'failed']);
+  assert.deepEqual(outcomes({ displayByte: () => 0 }), ['failed', 'passed']);
+  const only = copy(buildRenderSim(CLEAN));
+  only.measurements = only.measurements.filter((m: any) => !/^(sim|collision)\./.test(m.id));
+  only.summary = { total: only.measurements.length, passed: only.measurements.length, failed: 0 };
+  assert.throws(() => bind(only), refused('MISSING_DOMAIN'));
+  // Every quantity of the tolerance table has a domain, so a new one cannot be added without placing it.
+  const present = new Set(buildRenderSim(CLEAN).measurements.map((m) => m.quantity));
+  assert.deepEqual(Object.keys(RENDER_SIM_TOLERANCES).filter((q) => !present.has(q)), []);
 });
 
 const TAKE = '1'.repeat(64), OUT = '2'.repeat(64);

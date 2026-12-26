@@ -1,12 +1,17 @@
+import { withdraw } from "../services/withdrawals";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { toTask, toSprint, type TaskRow, type SprintRow } from "../db/rows";
 import { badRequest, notFound, ApiError } from "../lib/errors";
+import { liveProject } from "../db/deleted";
 import { taskId, now } from "../lib/ids";
 import { parseBody } from "./projects";
 
 const tasks = new Hono<AppEnv>();
+
+/** A task outlives its project, so it stays listed and only its link to a deleted project is withheld. */
+const PROJECT_LIVE = `${liveProject("tasks.project_id")} AS project_live`;
 
 const createTaskSchema = z
   .object({
@@ -38,7 +43,7 @@ async function assertOwnedReferences(
 ): Promise<void> {
   if (refs.projectId) {
     const row = await db
-      .prepare("SELECT id FROM projects WHERE id = ? AND user_id = ?")
+      .prepare(`SELECT id FROM projects WHERE id = ? AND user_id = ? AND ${liveProject("projects.id")}`)
       .bind(refs.projectId, userId)
       .first();
     if (!row) throw badRequest("Unknown project");
@@ -54,7 +59,7 @@ async function assertOwnedReferences(
 
 tasks.get("/api/tasks", async (c) => {
   const { results } = await c.env.DB.prepare(
-    "SELECT * FROM tasks WHERE user_id = ? ORDER BY updated_at DESC",
+    `SELECT *, ${PROJECT_LIVE} FROM tasks WHERE user_id = ? ORDER BY updated_at DESC`,
   )
     .bind(c.get("userId"))
     .all<TaskRow>();
@@ -62,7 +67,7 @@ tasks.get("/api/tasks", async (c) => {
 });
 
 tasks.get("/api/tasks/:id", async (c) => {
-  const row = await c.env.DB.prepare("SELECT * FROM tasks WHERE id = ? AND user_id = ?")
+  const row = await c.env.DB.prepare(`SELECT *, ${PROJECT_LIVE} FROM tasks WHERE id = ? AND user_id = ?`)
     .bind(c.req.param("id"), c.get("userId"))
     .first<TaskRow>();
   if (!row) throw notFound("Task not found");
@@ -143,7 +148,7 @@ tasks.patch("/api/tasks/:id", async (c) => {
   values.push(now(), id, userId);
 
   const row = await c.env.DB.prepare(
-    `UPDATE tasks SET ${sets.join(", ")} WHERE id = ? AND user_id = ? RETURNING *`,
+    `UPDATE tasks SET ${sets.join(", ")} WHERE id = ? AND user_id = ? RETURNING *, ${PROJECT_LIVE}`,
   )
     .bind(...values)
     .first<TaskRow>();
@@ -163,7 +168,7 @@ tasks.put("/api/tasks/:id/active-sprint", async (c) => {
     UPDATE tasks SET updated_at = CASE WHEN sprint_id IS NULL THEN ? ELSE updated_at END, sprint_id = ?
     WHERE id = ? AND user_id = ? AND (sprint_id IS NULL OR sprint_id = ?)
       AND EXISTS (SELECT 1 FROM sprints WHERE id = ? AND user_id = ? AND status = 'active')
-    RETURNING *
+    RETURNING *, ${PROJECT_LIVE}
   `).bind(now(), sprintId, id, userId, sprintId, sprintId, userId).first<TaskRow>();
   if (row) return c.json(toTask(row));
 
@@ -174,10 +179,11 @@ tasks.put("/api/tasks/:id/active-sprint", async (c) => {
 });
 
 tasks.delete("/api/tasks/:id", async (c) => {
-  const result = await c.env.DB.prepare("DELETE FROM tasks WHERE id = ? AND user_id = ?")
-    .bind(c.req.param("id"), c.get("userId"))
-    .run();
-  if (!result.meta.changes) throw notFound("Task not found");
+  const userId = c.get("userId"), id = c.req.param("id");
+  if (!(await c.env.DB.prepare("SELECT 1 FROM tasks WHERE id = ? AND user_id = ?").bind(id, userId).first()))
+    throw notFound("Task not found");
+  await withdraw(c.env, userId, { kind: "task", id }, () =>
+    c.env.DB.prepare("DELETE FROM tasks WHERE id = ? AND user_id = ?").bind(id, userId).run());
   return c.body(null, 204);
 });
 

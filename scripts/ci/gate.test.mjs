@@ -135,7 +135,7 @@ test('ci.yml: routed jobs run only on the full route; always jobs are not routed
   for (const id of ROUTED) {
     if (follows[id]) {
       assert.equal(j[id].needs, follows[id], id);
-      assert.equal(j[id].if, `always() && needs.${follows[id]}.result != 'skipped'`, id);
+      assert.equal(j[id].if, `\${{ !cancelled() && needs.${follows[id]}.result != 'skipped' }}`, id);
       assert.ok(ROUTED.includes(follows[id]), id);
       continue;
     }
@@ -144,7 +144,21 @@ test('ci.yml: routed jobs run only on the full route; always jobs are not routed
   }
   assert.equal(j['studio-e2e-shard'].if, "needs.changes.outputs.full == 'true'");
   for (const id of ['changes', 'npm-audit', 'workflow-lint']) assert.equal(j[id].if, undefined, id);
-  assert.equal(j['studio-e2e'].if, 'always()');
+  assert.equal(j['studio-e2e'].if, '${{ !cancelled() }}');
+});
+
+test('ci.yml: in a replaced run only the gate still queues, and it fails', () => {
+  assert.deepEqual(Object.entries(jobs()).filter(([, j]) => /always\(\)/.test(j.if ?? '')).map(([id]) => id), ['ci-gate']);
+  for (const result of ['skipped', 'cancelled']) for (const id of ['studio-e2e', 'receiving-blender-artifact']) {
+    assert.equal(decide(needs('true', { [id]: { result } }), { event: 'pull_request' }).ok, false, `${id} ${result}`);
+  }
+});
+
+test('design-coverage and experience-geometry: a newer push never cancels a running main run', () => {
+  for (const name of ['design-acceptance', 'experience-geometry']) {
+    const text = readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
+    assert.deepEqual(text.match(/^ *cancel-in-progress:.*$/gm), ["  cancel-in-progress: ${{ github.event_name == 'pull_request' }}"], name);
+  }
 });
 
 test('ci.yml: every job is bounded', () => {

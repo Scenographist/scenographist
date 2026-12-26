@@ -8,6 +8,7 @@ import type { JobChild, JobDetail, JobSceneGroup, JobTree } from "../../shared/s
 import type { Scene } from "../../shared/scene";
 import { rateLimit } from "../middleware/rateLimit";
 import { ownedScene } from "../services/scene";
+import { liveJob } from "../db/deleted";
 import { tableColumns } from "../lib/schema-probe";
 import { ApiError, notFound } from "../lib/errors";
 import { JOB_STATUSES } from "../../shared/dress";
@@ -131,7 +132,7 @@ export function createJobRoutes(services: JobServices = {}) {
   async function groups(env: Env, userId: string, filters: z.infer<typeof filterSchema>): Promise<JobTree> {
     const cols = await columns(env);
     if (!cols.grouped) return { available: false, scenes: [], nextCursor: null, active: false };
-    const where = ["j.user_id = ?"],
+    const where = ["j.user_id = ?", liveJob("j")],
       args: unknown[] = [userId];
     if (filters.scene) (where.push("j.scene_id = ?"), args.push(filters.scene));
     if (filters.status) (where.push("j.status = ?"), args.push(filters.status));

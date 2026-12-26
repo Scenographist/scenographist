@@ -53,7 +53,7 @@ export function PackageReadinessPanel({ packageId }: { packageId: string }) {
         <Button
           variant="ghost"
           size="sm"
-          className="h-auto px-1 py-0"
+          className="h-auto min-h-11 px-1 py-0 sm:min-h-0"
           onClick={() => q.refetch()}
         >
           Retry
@@ -80,7 +80,7 @@ export function PackageReadinessPanel({ packageId }: { packageId: string }) {
       {stale && (
         <p className="text-muted-foreground" data-testid="readiness-stale">
           Could not refresh readiness: {(q.error as Error).message}. Showing the last report.{" "}
-          <Button variant="ghost" size="sm" className="h-auto px-1 py-0" onClick={() => q.refetch()}>
+          <Button variant="ghost" size="sm" className="h-auto min-h-11 px-1 py-0 sm:min-h-0" onClick={() => q.refetch()}>
             Retry
           </Button>
         </p>

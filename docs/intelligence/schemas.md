@@ -161,8 +161,8 @@ test checks both against known values. A record's identity is
 `recordDigest(record)`. Digests are never stored inside the record they cover.
 
 **Unknown schema version.** A document whose `schema` is not exactly the
-constant of the requested kind gets one error, `UNKNOWN_SCHEMA_VERSION`, and no
-other check runs. That includes another version of the same kind and a
+constant of a known version of the requested kind gets one error, `UNKNOWN_SCHEMA_VERSION`, and no
+other check runs. That includes an unknown version of the same kind and a
 document of another kind.
 
 ## Error codes
@@ -173,7 +173,7 @@ no structural error, so a document gets either kind of error, not both.
 | Code | Phase | When |
 |---|---|---|
 | `UNKNOWN_KIND` | envelope | The kind is not one of `KINDS`. |
-| `UNKNOWN_SCHEMA_VERSION` | envelope | `schema` is not this kind's v1 constant. |
+| `UNKNOWN_SCHEMA_VERSION` | envelope | `schema` names no known version of this kind. |
 | `UNKNOWN_FIELD` | schema | An object has an undeclared property. The name is shown only if it is a plain identifier. |
 | `MISSING_FIELD` | schema | A required property is absent. |
 | `WRONG_TYPE` | schema | Wrong JSON type, or not a JSON value (including a sparse array, an array with other properties, or an array that is not a plain `Array`, reported at the array). |
@@ -300,7 +300,7 @@ One measured check in one domain. Written by #589 (CAD), #590 (export), #591
 
 | Field | Type | Rule |
 |---|---|---|
-| `domain` | enum | `cad`, `export`, `spatial`, `audio`, `mvr`, `gpu`. |
+| `domain` | enum | `cad`, `export`, `spatial`, `audio`, `mvr`, `gpu`; in v2 also `render`, `simulation`. |
 | `check` | dotted name | For example `cad.step-readback`. Stable across runs. |
 | `measuredAt` | UTC time | |
 | `inputs[]` | `{ role, path, size, sha256 }` | Everything the measurement read, by digest. 1 to 64, sorted by `path`, unique. `path` follows the manifest member rule. |
@@ -471,17 +471,20 @@ and verify against nothing.
 
 ## Versioning and compatibility
 
-- `schema` names the kind and the major version. v1 is the only version.
+- `schema` names the kind and the major version. Every kind has v1.
+  `domain-receipt` also has v2: v1 plus the domains `render` and `simulation`
+  (#619). Nothing else differs, and a test compares the two files.
 - Any change that makes a valid v1 document invalid, makes an invalid one
   valid, or changes what a field means, is a new version: a new file
-  `<kind>.v2.schema.json`, a new `$id`, a new `schema` constant, and a
-  `SCHEMA_NAMES` entry. The v1 file stays while v1 documents exist.
+  `<kind>.v2.schema.json`, a new `$id`, a new `schema` constant, and an entry
+  in `LATER_VERSIONS`. The v1 file stays while v1 documents exist.
 - There are no open objects and no optional "extension" fields. A later issue
   that needs a field adds it in a new version, with fixtures. It does not
   loosen v1.
-- `validate(kind, doc)` accepts the current version only; any other is
-  `UNKNOWN_SCHEMA_VERSION`. A reader that must accept two versions calls
-  `kindOf` and dispatches.
+- `validate(kind, doc)` judges a record by the version it names. A v1 record
+  keeps its rules and its digest, and v1 still refuses what v2 added. A version
+  without a schema file is `UNKNOWN_SCHEMA_VERSION`, so a reader from before v2
+  refuses a v2 record instead of misreading it: update readers before writers.
 - New error codes may be added. Existing codes keep their names and meaning.
 
 ## How dependent issues use this

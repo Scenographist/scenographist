@@ -14,3 +14,9 @@ it('a malformed successful acknowledgement is uncertain; validation refusal is a
   await expect(createFreeBreakdown(request)).rejects.toMatchObject({uncertain:true});
   await expect(createFreeBreakdown(request)).rejects.toMatchObject({uncertain:false,message:'Missing scale'});
 });
+it('names the account the page shows, so the Worker can refuse another one', async () => {
+  const sent = vi.fn().mockResolvedValue(new Response(JSON.stringify({error:'This browser is now signed in to another account. Nothing was saved.'}),{status:401}));
+  vi.stubGlobal('fetch',sent);
+  await expect(createFreeBreakdown(request,undefined,'account-a')).rejects.toMatchObject({uncertain:false,message:expect.stringContaining('another account')});
+  expect(new Headers(sent.mock.calls[0][1].headers).get('X-Shown-Account')).toBe('account-a');
+});

@@ -97,7 +97,7 @@ mutant('highlights compressed by a tone curve', { displayByte: (l) => PRODUCT.di
 mutant('no display encoding', { displayByte: (l) => Math.round(Math.min(1, Math.max(0, l)) * 255) }, /^colour\.average-then-encode$/);
 mutant('palette colours used without decoding', { linearColor: (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) }, /^colour\.decode-all-codes$/);
 mutant('MVR colour swaps red and blue', { hexToCie: (h) => PRODUCT.hexToCie(`#${h.slice(5, 7)}${h.slice(3, 5)}${h.slice(1, 3)}`) }, /^colour\.mvr\.ff0000\.x$/);
-mutant('MVR luminance on a 0 to 1 scale', { hexToCie: (h) => { const [x, y, Y] = PRODUCT.hexToCie(h).split(','); return `${x},${y},${Number(Y) / 100}`; } }, /^colour\.mvr\.ffffff\.Y$/);
+mutant('MVR luminance on a 0 to 1 scale', { hexToCie: (h) => { const [x, y, Y] = PRODUCT.hexToCie(h).split(','); return `${x},${y},${Number(Y) / 100}`; } }, /^colour\.mvr\.ffffff\.luminance$/);
 mutant('MVR colour written as x, Y, y', { hexToCie: (h) => { const [x, y, Y] = PRODUCT.hexToCie(h).split(','); return `${x},${Y},${y}`; } }, /^colour\.mvr\.ffffff\.y$/);
 
 // --- Tampered receipts ---------------------------------------------------------------------

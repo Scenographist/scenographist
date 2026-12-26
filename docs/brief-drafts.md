@@ -204,7 +204,7 @@ Physical keyboards and spoken AT belong to #147.
 - `client/src/lib/brief-draft-client.test.ts`.
 - `tests/e2e/brief-draft-recovery.spec.ts`: the merged typed client, bundled
   unchanged into real Chromium pages, against the disposable local Worker, D1
-  and R2. Six cases, among them:
+  and R2. Seven cases, among them:
   - a restart in the middle of a two-image draft with every optional field;
   - empty fields compared byte for byte with the body today's New scene sheet
     sends (the request is intercepted, so no model call);
@@ -257,3 +257,38 @@ first photo and experiential fields, restarts the browser and explicitly resumes
 It then retries the missing photo and confirms two ready references on the server.
 The saved-draft disclosure shows source roles, confirmations, scale gaps and any
 conflicting values. Visual region selection and review controls remain separate.
+
+### Reopening and resolving a draft in the dashboard
+
+The dashboard compares the whole draft before applying a loaded version. It
+checks the brief, discipline, ordered references, fixed dimensions and optional
+fields. If someone edits the current brief while a read is in flight, those
+edits stay in the form. A different saved version offers **Use saved version**
+or **Save my edits over saved draft**. The second action uses the displayed
+version for compare-and-set. If another edit wins before it saves, the dashboard
+keeps the local content and offers the newer version.
+
+This device keeps the whole form of an unsent brief, with the saved draft it
+belongs to (`client/src/lib/kept-brief.ts`), once it holds text, a reference or a
+detail. Leaving Scenes or reloading then loses none of it, and the next save is
+an edit of that version. Until a project is
+picked, a draft is resumed or **Save draft** is pressed, a brief follows the most
+recent project; from then on it stays with its own. It belongs to one draft at a
+time: saved in another project, it no longer continues the first one. An uploaded
+picture goes with the text to another project; a project's own file does not.
+
+**Save draft** sends the form as it is at the press. The version decides: the
+server refuses it when there is a draft this form is not on, and the dashboard
+asks, unless that draft already says the same. Resuming does not ask when
+nothing would be lost: the form is empty, or each part is as in the draft or as
+it was when this form took it. **Save my edits over saved draft** sends the
+form as it shows. Details and fixed dimensions that only the draft has are kept,
+shown in the form and named in the status; one emptied here is removed. The disclosure shows fixed dimensions and can remove them. A reply
+that arrives after the text was cleared or went into a scene changes nothing in
+the next text. A save does not replace another tab's newer text on this device.
+
+The disclosure shows one next question, led by an unacknowledged save or a
+version choice. An unavailable reference stays listed with its state and can be
+replaced using the attachment controls. An interrupted upload without a receipt
+still needs to be selected again. Saving and resuming use the draft API. Starting
+breakdown is a separate action.

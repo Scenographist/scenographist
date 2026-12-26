@@ -37,7 +37,8 @@ test('an interrupted second reference preserves the first R2 receipt and retries
   const first = { name: 'first.png', mimeType: 'image/png', buffer: png };
   const second = { name: 'second.png', mimeType: 'image/png', buffer: png };
   await page.getByLabel('Reference images').setInputFiles([first, second]);
-  await expect(page.getByRole('alert')).toContainText('Failed to fetch');
+  // #543: plain words, not the browser's own transport message.
+  await expect(page.getByRole('alert')).toContainText('Scenographist could not be reached');
   await expect(page.locator('label').filter({ has: page.getByLabel('Reference images') })).toContainText('1/6');
   await expect(page.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(1);
   await testInfo.attach('reference-receipt-retained-after-interruption', { body: await page.screenshot(), contentType: 'image/png' });

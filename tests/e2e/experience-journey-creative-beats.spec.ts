@@ -28,7 +28,8 @@ for (const width of [1440, 390]) {
     const rail = page.getByTestId("journey-rail");
     const choose = async (stopId: string) => {
       await rail.locator(`[data-journey-stop="${stopId}"]`).press("Enter");
-      await rail.getByText("Creative beat", { exact: true }).press("Enter");
+      const disclosure = rail.getByText("Creative beat", { exact: true });
+      if (!await disclosure.evaluate(summary => (summary.parentElement as HTMLDetailsElement).open)) await disclosure.press("Enter");
     };
     await choose("stop-a");
     const view = rail.getByTestId("journey-view");

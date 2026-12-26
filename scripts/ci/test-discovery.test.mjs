@@ -105,13 +105,13 @@ test('validate runs the device collector and study scoring suites', () => {
   assert.ok(validate.includes('- run: node --test scripts/study/score.test.mjs'));
 });
 
-test('the two suites hold the 25 tests and all pass', () => {
+test('the two suites hold the 26 tests and all pass', () => {
   // A fresh environment: a nested `node --test` otherwise reports to its parent.
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
   const out = execFileSync(process.execPath, ['--test', '--test-reporter=tap', 'scripts/device/collector.test.mjs', 'scripts/study/score.test.mjs'], { cwd: root, encoding: 'utf8', env });
-  assert.match(out, /^# tests 25$/m);
-  assert.match(out, /^# pass 25$/m);
+  assert.match(out, /^# tests 26$/m);
+  assert.match(out, /^# pass 26$/m);
   assert.match(out, /^# skipped 0$/m);
 });
 
