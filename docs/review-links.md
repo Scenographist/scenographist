@@ -18,6 +18,13 @@ Owner routes use the session cookie (deny-by-default, like every app route):
 | `GET /api/scenes/:id/viewpoints?takeId=` | `{viewpoints, cameras}`: stored stops for the take (its own first, then scene-wide ones) and the take's film-lens cameras as stops. |
 | `PUT /api/scenes/:id/viewpoints` | `{takeId?, viewpoints}`: replaces the take's stops in order (no `takeId`: the scene-wide stops shown on every take). |
 | `GET /api/scenes/:id/review` | Decisions and comment threads for the scene, with "out of date" flags. |
+| `POST /api/scenes/:id/review/threads/:threadId/replies` | `{body}`: the owner answers a thread (#1090). Optional `Idempotency-Key`, as for reviewers. |
+| `POST /api/scenes/:id/review/threads/:threadId/resolve`, `/reopen` | Same effect as the reviewer routes. |
+
+An owner's reply is live on the link's open pages like any other. It carries
+`byOwner: true` and the name "Owner"; the account's name and address are never
+sent to a reviewer. A typed name never sets `byOwner`. The stored
+`author_user_id` is not in any answer.
 
 The dashboard (#13) reads the review tables directly: `latestReview` on
 `/api/dashboard/scenes` and `reviews` / `comments` on `/api/dashboard/needs-you`.

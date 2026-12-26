@@ -10,6 +10,8 @@ import { isOwnerSceneMedia } from "../lib/scene-media-access";
  *   GET    /api/scenes/:id/viewpoints        named stops, in order (?takeId=)
  *   PUT    /api/scenes/:id/viewpoints        create, rename and reorder stops
  *   GET    /api/scenes/:id/review            decisions and comment threads
+ *   POST   /api/scenes/:id/review/threads/:threadId/replies   reply as the owner (#1090)
+ *   POST   /api/scenes/:id/review/threads/:threadId/resolve, .../reopen
  *
  * The dashboard (#13, worker/routes/dashboard.ts) reads the latest decision
  * per scene and the pending-review and unresolved-comment counts from these
@@ -96,16 +98,19 @@ const viewpointsSchema = z
       .max(50),
   })
   .strict();
+/** The words of a comment, with nothing about where it points or who wrote it. */
+const commentText = z.object({ body: z.string().trim().min(1).max(4000) }).strict();
+const playbackAnchor = z.object({ cueId: z.string().min(1).max(200), tick: z.number().refine(isTick) }).strict();
 const commentSchema = z
   .object({
     authorName: name,
-    body: z.string().trim().min(1).max(4000),
+    ...commentText.shape,
     parentId: z.string().max(100).optional(),
     objectId: z.string().max(100).optional(),
     anchor: vector.optional(),
     /** #138: a stable journey stop id from the take's experience plan. */
     stopId: z.string().min(1).max(100).optional(),
-    playback: z.object({ cueId: z.string().min(1).max(200), tick: z.number().refine(isTick) }).strict().optional(),
+    playback: playbackAnchor.optional(),
   })
   .strict()
   .refine((v) => v.parentId || (v.objectId && v.anchor) || v.stopId || v.playback, {
@@ -143,7 +148,8 @@ interface ViewpointRow {
 }
 export interface CommentRow {
   id: string;
-  link_id: string;
+  /** Absent for the owner's own comment on a take, which no link carries (#1091). */
+  link_id?: string | null;
   object_id: string | null;
   anchor_x: number | null;
   anchor_y: number | null;
@@ -161,6 +167,8 @@ export interface CommentRow {
   cue_scene_revision?: number | null;
   cue_rate_num?: number | null;
   cue_rate_den?: number | null;
+  /** #1090: the signed-in owner who wrote it; null for a reviewer on a link. */
+  author_user_id?: string | null;
   author_name: string;
   body: string;
   resolved_at: string | null;
@@ -228,8 +236,9 @@ export function threadsFor(
   const top = rows.filter((r) => !r.parent_id);
   return top.map((r) => ({
     id: r.id,
-    linkId: r.link_id,
-    pinNumber: r.pin_number,
+    /** Null for the owner's own comment on a take: only the owner is shown it. */
+    linkId: r.link_id ?? null,
+    pinNumber: r.pin_number ?? null,
     objectId: r.object_id,
     anchor: r.anchor_x === null ? null : { x: r.anchor_x, y: r.anchor_y, z: r.anchor_z },
     stopId: r.stop_id ?? null,
@@ -238,6 +247,8 @@ export function threadsFor(
     stop: r.stop_id ? carryStop(r.stop_id, snapshot, latest, takes) : null,
     playback: cueAnchor(r),
     authorName: r.author_name,
+    /** #1090: written by the signed-in owner, which a typed name cannot claim. */
+    byOwner: !!r.author_user_id,
     body: r.body,
     resolvedAt: r.resolved_at,
     createdAt: r.created_at,
@@ -245,7 +256,7 @@ export function threadsFor(
       !!r.object_id && !!snapshot && objectChanged(before.get(r.object_id), after.get(r.object_id)),
     replies: rows
       .filter((x) => x.parent_id === r.id)
-      .map((x) => ({ id: x.id, authorName: x.author_name, body: x.body, createdAt: x.created_at })),
+      .map((x) => ({ id: x.id, authorName: x.author_name, byOwner: !!x.author_user_id, body: x.body, createdAt: x.created_at })),
   }));
 }
 
@@ -375,7 +386,7 @@ function sceneStub(env: Env, sceneId: string) {
 }
 
 /** Push an event to the reviewers on one link; failures never fail the write. */
-async function broadcast(env: Env, review: ReviewContext, event: unknown) {
+async function broadcast(env: Env, review: Pick<ReviewContext, "sceneId" | "ownerId" | "linkId">, event: unknown) {
   try {
     await sceneStub(env, review.sceneId).fetch(
       new Request("https://scene/review-broadcast", {
@@ -554,41 +565,120 @@ review.put("/api/scenes/:id/viewpoints", async (c) => {
   return c.json({ viewpoints: await viewpoints(c.env.DB, sceneId, takeId) });
 });
 
+/** Every thread of a scene, link by link, then the owner's own comments on its takes. */
+async function ownerThreads(env: Env, userId: string, sceneId: string) {
+  const latestRow = await latestTake(env, userId, sceneId);
+  const latest = latestRow?.scene ?? null;
+  const rowsOf = async <T>(sql: string) => (await env.DB.prepare(sql).bind(sceneId, userId).all<T>()).results;
+  const links = await rowsOf<ReviewLinkRow>("SELECT * FROM review_links WHERE scene_id = ? AND user_id = ?");
+  const comments = await rowsOf<CommentRow>("SELECT * FROM review_comments WHERE scene_id = ? AND user_id = ? ORDER BY created_at");
+  const own = await rowsOf<CommentRow>("SELECT * FROM review_take_comments WHERE scene_id = ? AND user_id = ? ORDER BY created_at, rowid");
+  const groups = [
+    ...links.map((l) => ({ takeId: l.take_id!, takeName: l.take_name, rows: comments.filter((x) => x.link_id === l.id) })),
+    ...[...new Set(own.map((x) => x.take_id!))].map((takeId) => ({ takeId, takeName: null, rows: own.filter((x) => x.take_id === takeId) })),
+  ].filter((g) => g.rows.length);
+  return (
+    await Promise.all(
+      groups.map(async ({ takeId, takeName, rows }) => {
+        const source = await takeOf(env, userId, takeId);
+        return threadsFor(rows, source?.scene ?? null, latest, { source: takeRef(source), latest: takeRef(latestRow) })
+          .map((t) => ({ ...t, takeName: takeName ?? source?.name ?? "" }));
+      }),
+    )
+  ).flat();
+}
+
 review.get("/api/scenes/:id/review", async (c) => {
   const userId = c.get("userId");
   const row = await ownedScene(c.env.DB, c.req.param("id"), userId);
-  const latestRow = await latestTake(c.env, userId, row.id);
-  const latest = latestRow?.scene ?? null;
-  const { results: links } = await c.env.DB.prepare(
-    "SELECT * FROM review_links WHERE scene_id = ? AND user_id = ?",
-  )
-    .bind(row.id, userId)
-    .all<ReviewLinkRow>();
-  const { results: comments } = await c.env.DB.prepare(
-    "SELECT * FROM review_comments WHERE scene_id = ? AND user_id = ? ORDER BY created_at",
-  )
-    .bind(row.id, userId)
-    .all<CommentRow>();
   const { results: decisions } = await c.env.DB.prepare(
     "SELECT * FROM review_decisions WHERE scene_id = ? AND user_id = ? ORDER BY created_at DESC",
   )
     .bind(row.id, userId)
     .all<DecisionRow>();
-  return c.json({
-    decisions: decisions.map(toDecision),
-    threads: (
-      await Promise.all(
-        links.map(async (l) => {
-          const source = await takeOf(c.env, userId, l.take_id!);
-          return threadsFor(comments.filter((x) => x.link_id === l.id), source?.scene ?? null, latest, {
-            source: takeRef(source),
-            latest: takeRef(latestRow),
-          }).map((t) => ({ ...t, takeName: l.take_name }));
-        }),
-      )
-    ).flat(),
-  });
+  return c.json({ decisions: decisions.map(toDecision), threads: await ownerThreads(c.env, userId, row.id) });
 });
+
+// ---- The owner's own words (#1090, #1091) -----------------------------------
+
+/**
+ * What a reviewer sees beside the owner's reply. The account's name and address
+ * are not shown to people who only have a link.
+ */
+const OWNER_NAME = "Owner";
+
+/** A thread sits on a review link, or on a take with only the owner to read it. */
+type Place = { sceneId: string; takeId: string | null; linkId: string | null };
+async function ownedThread(c: Context<AppEnv>): Promise<Place & { threadId: string }> {
+  const userId = c.get("userId"), threadId = c.req.param("threadId")!;
+  const scene = await ownedScene(c.env.DB, c.req.param("id")!, userId);
+  const row = await c.env.DB.prepare(
+    `SELECT link_id, take_id FROM review_comments WHERE id = ?1 AND scene_id = ?2 AND user_id = ?3 AND parent_id IS NULL
+     UNION ALL
+     SELECT NULL, take_id FROM review_take_comments WHERE id = ?1 AND scene_id = ?2 AND user_id = ?3 AND parent_id IS NULL`,
+  )
+    .bind(threadId, scene.id, userId)
+    .first<{ link_id: string | null; take_id: string | null }>();
+  if (!row) throw notFound("Thread not found");
+  return { sceneId: scene.id, takeId: row.take_id, linkId: row.link_id, threadId };
+}
+
+/** Show a change: reviewers on the thread's link, if it has one, get their list as they do from each other. */
+async function showOwnerChange(c: Context<AppEnv>, place: Place) {
+  if (!place.linkId) return;
+  const link = await c.env.DB.prepare("SELECT * FROM review_links WHERE id = ?").bind(place.linkId).first<ReviewLinkRow>();
+  if (link)
+    await broadcast(c.env, { sceneId: place.sceneId, ownerId: c.get("userId"), linkId: link.id }, { type: "comments", threads: await threadsForLink(c.env, link) });
+}
+
+async function saveOwnerComment(c: Context<AppEnv>, place: Place, body: CommentBody, anchor: Anchors = { stopId: null, playback: null }) {
+  const userId = c.get("userId"), key = operationOf(c);
+  const [table, scope, scopeId] = place.linkId ? ["review_comments", "link_id", place.linkId] : ["review_take_comments", "take_id", place.takeId!];
+  const stored = () => c.env.DB.prepare(`SELECT * FROM ${table} WHERE ${scope} = ? AND operation_id = ?`).bind(scopeId, key).first<CommentRow>();
+  const done = async (id: string, replayed: boolean) => {
+    await showOwnerChange(c, place);
+    return c.json({ id, threads: await ownerThreads(c.env, userId, place.sceneId), ...(replayed ? { replayed } : {}) }, replayed ? 200 : 201);
+  };
+  const replayOf = (row: CommentRow) => {
+    if (!sameSubmission(row, body, userId)) throw notTheSame(row.id);
+    return done(row.id, true);
+  };
+  const before = key ? await stored() : null;
+  if (before) return replayOf(before);
+  const id = newId("cmt"), { playback } = anchor;
+  const values: Record<string, unknown> = {
+    id, user_id: userId, scene_id: place.sceneId, take_id: place.takeId, author_user_id: userId, author_name: body.authorName,
+    body: body.body, parent_id: body.parentId ?? null, object_id: body.objectId ?? null,
+    anchor_x: body.anchor?.x ?? null, anchor_y: body.anchor?.y ?? null, anchor_z: body.anchor?.z ?? null,
+    stop_id: anchor.stopId, cue_id: playback?.cueId ?? null, cue_tick: playback?.tick ?? null,
+    cue_scene_revision: playback?.sceneRevision ?? null, cue_rate_num: playback?.frameRate.num ?? null, cue_rate_den: playback?.frameRate.den ?? null,
+    operation_id: key, created_at: new Date().toISOString(), ...(place.linkId ? { link_id: place.linkId } : {}),
+  };
+  const inserted = await c.env.DB.prepare(
+    `INSERT INTO ${table} (${Object.keys(values).join(", ")}) VALUES (${Object.keys(values).map(() => "?").join(", ")})
+     ${key ? `ON CONFLICT (${scope}, operation_id) WHERE operation_id IS NOT NULL DO NOTHING` : ""}`,
+  )
+    .bind(...Object.values(values))
+    .run();
+  const winner = key && !inserted.meta.changes ? await stored() : null;
+  return winner ? replayOf(winner) : done(id, false);
+}
+
+review.post("/api/scenes/:id/review/threads/:threadId/replies", async (c) => {
+  const thread = await ownedThread(c);
+  const body = await parseBody(c, commentText);
+  return saveOwnerComment(c, thread, { ...body, authorName: OWNER_NAME, parentId: thread.threadId });
+});
+
+for (const [action, set] of [["resolve", "COALESCE(resolved_at, ?)"], ["reopen", "?"]] as const)
+  review.post(`/api/scenes/:id/review/threads/:threadId/${action}`, async (c) => {
+    const thread = await ownedThread(c);
+    await c.env.DB.prepare(`UPDATE ${thread.linkId ? "review_comments" : "review_take_comments"} SET resolved_at = ${set} WHERE id = ?`)
+      .bind(action === "resolve" ? new Date().toISOString() : null, thread.threadId)
+      .run();
+    await showOwnerChange(c, thread);
+    return c.json({ threads: await ownerThreads(c.env, c.get("userId"), thread.sceneId) });
+  });
 
 // ---- Anonymous routes (link token) -----------------------------------------
 
@@ -732,10 +822,11 @@ review.get("/api/review/:token/assets/*", async (c) => {
  */
 const operationKey = z.string().regex(/^[A-Za-z0-9_-]{8,100}$/);
 type CommentBody = z.infer<typeof commentSchema>;
-/** The stored form of a submission, as the insert below writes it. */
-function sameSubmission(row: CommentRow, body: CommentBody) {
+/** The stored form of a submission, as the inserts write it. */
+function sameSubmission(row: CommentRow, body: CommentBody, authorId: string | null = null) {
   const reply = !!body.parentId;
   return (
+    (row.author_user_id ?? null) === authorId &&
     row.author_name === body.authorName &&
     row.body === body.body &&
     (row.parent_id ?? null) === (body.parentId ?? null) &&
@@ -749,9 +840,39 @@ function sameSubmission(row: CommentRow, body: CommentBody) {
     (body.playback !== undefined || (row.stop_id ?? null) === (reply ? null : (body.stopId ?? null)))
   );
 }
+const notTheSame = (id: string) =>
+  new ApiError(409, "This retry does not match the comment it repeats. Post it as a new comment.", { id });
+/** The request's Idempotency-Key, or null when it sent none. */
+function operationOf(c: Context<AppEnv>) {
+  const header = c.req.header("Idempotency-Key");
+  if (header === undefined) return null;
+  const parsed = operationKey.safeParse(header);
+  if (!parsed.success) throw badRequest("Idempotency-Key: 8 to 100 letters, digits, - or _");
+  return parsed.data;
+}
+interface Anchors { stopId: string | null; playback: ReviewCueAnchor | null }
+/** Where a new comment points, checked against the frozen take it is made on. */
+function anchorsOn(take: TakeSnapshotRow & { scene: Scene }, body: Pick<CommentBody, "objectId" | "stopId" | "playback">): Anchors {
+  let stopId = body.stopId ?? null;
+  let playback: ReviewCueAnchor | null = null;
+  if (body.playback) {
+    const { cueId, tick } = body.playback;
+    const stored = scoreOf(take.scene);
+    if (stored.status !== "ok") throw badRequest("playback: no supported score in this take");
+    const cue = stored.score.cues.find((entry) => entry.id === cueId);
+    if (!cue) throw badRequest("playback: no such cue in this take");
+    if (tick > stored.score.durationTicks) throw badRequest("playback: tick is outside this take's score");
+    if (cue.stopId && reviewStops(take.scene).some((stop) => stop.id === cue.stopId)) stopId = cue.stopId;
+    playback = { takeId: take.id, sceneRevision: take.scene_revision, cueId, tick, frameRate: stored.score.frameRate };
+  }
+  if (body.objectId && !take.scene.objects.some((o) => o.id === body.objectId))
+    throw badRequest("objectId: no such object in this take");
+  if (body.stopId && !reviewStops(take.scene).some((s) => s.id === body.stopId))
+    throw badRequest("stopId: no such journey stop in this take");
+  return { stopId, playback };
+}
 async function replay(c: Context<AppEnv>, ctx: ReviewContext, link: ReviewLinkRow, row: CommentRow, body: CommentBody) {
-  if (!sameSubmission(row, body))
-    throw new ApiError(409, "This retry does not match the comment it repeats. Post it as a new comment.", { id: row.id });
+  if (!sameSubmission(row, body)) throw notTheSame(row.id);
   const threads = await threadsForLink(c.env, link);
   // Like Reopen: a repeat broadcasts again so a viewer that missed the first
   // frame converges on the same list.
@@ -767,29 +888,13 @@ review.post("/api/review/:token/comments", async (c) => {
   const { ctx, link } = await loadLink(c);
   requireComment(ctx);
   const body = await parseBody(c, commentSchema);
-  const header = c.req.header("Idempotency-Key");
-  let key: string | null = null;
-  if (header !== undefined) {
-    const parsed = operationKey.safeParse(header);
-    if (!parsed.success) throw badRequest("Idempotency-Key: 8 to 100 letters, digits, - or _");
-    key = parsed.data;
+  const key = operationOf(c);
+  if (key) {
     const stored = await byOperation(c.env, link.id, key);
     if (stored) return replay(c, ctx, link, stored, body);
   }
   const take = await linkTake(c.env, link);
-  const snapshot = take.scene;
-  let stopId = body.parentId ? null : body.stopId ?? null;
-  let playback: ReviewCueAnchor | null = null;
-  if (body.playback) {
-    const { cueId, tick } = body.playback;
-    const stored = scoreOf(snapshot);
-    if (stored.status !== "ok") throw badRequest("playback: no supported score in this take");
-    const cue = stored.score.cues.find((entry) => entry.id === cueId);
-    if (!cue) throw badRequest("playback: no such cue in this take");
-    if (tick > stored.score.durationTicks) throw badRequest("playback: tick is outside this take's score");
-    if (cue.stopId && reviewStops(snapshot).some((stop) => stop.id === cue.stopId)) stopId = cue.stopId;
-    playback = { takeId: take.id, sceneRevision: take.scene_revision, cueId, tick, frameRate: stored.score.frameRate };
-  }
+  const { stopId, playback } = body.parentId ? { stopId: null, playback: null } : anchorsOn(take, body);
   let pin: number | null = null;
   if (body.parentId) {
     const parent = await c.env.DB.prepare(
@@ -799,10 +904,6 @@ review.post("/api/review/:token/comments", async (c) => {
       .first();
     if (!parent) throw badRequest("parentId: no such thread on this link");
   } else {
-    if (body.objectId && !snapshot.objects.some((o) => o.id === body.objectId))
-      throw badRequest("objectId: no such object in this take");
-    if (body.stopId && !reviewStops(snapshot).some((s) => s.id === body.stopId))
-      throw badRequest("stopId: no such journey stop in this take");
     const max = await c.env.DB.prepare(
       "SELECT MAX(pin_number) AS n FROM review_comments WHERE link_id = ?",
     )

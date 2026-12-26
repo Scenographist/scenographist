@@ -25,6 +25,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useShortcut, registerShortcut } from "@/lib/shortcuts";
 import { CommandPalette } from "@/components/command-palette";
 import { formatLength } from "@/lib/units";
+import { OwnerMark } from "@/components/review/owner-thread";
 import { mergeDecisions, supersedes } from "@/lib/review-thread-order";
 import { clearPostedNote, COMMENT_LIMIT, FIELD_NOTES_KEY, readFieldNotes } from "@/components/studio/field-notes";
 import { useSubmissionKey } from "@/components/review/submission-key";
@@ -44,11 +45,13 @@ interface Thread {
   stop?: ReviewStopCarry | null;
   playback?: ReviewCueAnchor | null;
   authorName: string;
+  /** #1090: the signed-in owner wrote it. A typed name never sets this. */
+  byOwner?: boolean;
   body: string;
   resolvedAt: string | null;
   createdAt: string;
   outOfDate: boolean;
-  replies: { id: string; authorName: string; body: string }[];
+  replies: { id: string; authorName: string; byOwner?: boolean; body: string }[];
 }
 interface Decision {
   decision: "approved" | "changes_requested";
@@ -660,7 +663,7 @@ function ReviewView({
               </p>
               {t.replies.map((r) => (
                 <p key={r.id} className="pl-3 border-l">
-                  <span className="text-muted-foreground">{r.authorName}: </span>
+                  {r.byOwner ? <><OwnerMark />{" "}</> : <span className="text-muted-foreground">{r.authorName}: </span>}
                   {r.body}
                 </p>
               ))}

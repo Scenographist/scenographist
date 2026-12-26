@@ -54,6 +54,7 @@ export async function resetDatabase(): Promise<void> {
     "request_errors",
     "auth_events",
     "review_decisions",
+    "review_take_comments",
     "review_comments",
     "review_viewpoints",
     "review_links",

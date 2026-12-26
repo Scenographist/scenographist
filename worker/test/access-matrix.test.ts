@@ -259,6 +259,9 @@ const ACCESS: Record<string, Access> = {
   "POST /api/scenes/:id/worlds/scans": "owner",
   "GET /api/scenes/:id/worlds/:worldId/jobs": "owner",
   "GET /api/scenes/:id/review": "owner",
+  "POST /api/scenes/:id/review/threads/:threadId/replies": "owner",
+  "POST /api/scenes/:id/review/threads/:threadId/resolve": "owner",
+  "POST /api/scenes/:id/review/threads/:threadId/reopen": "owner",
   "GET /api/scenes/:id/review-links": "owner",
   "POST /api/scenes/:id/review-links": "owner",
   "GET /api/scenes/:id/viewpoints": "owner",
@@ -420,6 +423,9 @@ async function ownerFixture(user: TestUser) {
 
   const link = await ok<{ link: { id: string }; token: string }>(
     await send(`/api/scenes/${scene.id}/review-links`, json("POST", { access: "comment", takeId: take }), user), "review link");
+  const thread = (await ok(await send(`/api/review/${link.token}/comments`, json("POST", {
+    authorName: MARK, body: MARK, objectId: "deck", anchor: { x: 0, y: 0, z: 0 },
+  })), "review thread")).id;
   const estimateId = (await ok(await send(`/api/projects/${project}/estimates`, json("POST", estimate(MARK)), user), "estimate")).id;
   const chat = (await ok(await send(`/api/projects/${project}/chats`, json("POST", { title: MARK }), user), "chat")).id;
   await ok(await send(`/api/projects/${project}/versions`, json("POST", { description: MARK }), user), "version");
@@ -486,7 +492,7 @@ async function ownerFixture(user: TestUser) {
     edit: { id: edit1.id, digest: edit1.digest, quotedCredits: 0 }, publicationFile: publication.files[0].url, dimension: sheet.dimensions[0].key,
     project, estimate: estimateId, scene: scene.id, take, take2, cadObject, chat, task, sprint: "sprint-a", token: token.id, secret: token.token,
     file: file.id, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
-    command: command.command?.id ?? command.id!, pkg, link: link.link.id, linkToken: link.token,
+    command: command.command?.id ?? command.id!, pkg, link: link.link.id, linkToken: link.token, thread,
     nativeFile: native.manifest.definitions[0].recipe.sha256, revision,
   };
 }
@@ -522,7 +528,7 @@ function ownerPath(route: string, f: Ids): string {
     .replace(/:(id|sceneId|chatId)\b/, id)
     .replace(":sequence", "1").replace(":fileId", f.file).replace(":objectId", "deck").replace(":worldId", "deck")
     .replace(":jobId", "job-layout").replace(":other", f.take2).replace(":digest", f.nativeFile)
-    .replace(":estimateId", f.estimate).replace(":format", "csv");
+    .replace(":estimateId", f.estimate).replace(":format", "csv").replace(":threadId", f.thread);
 }
 
 /** A body the route accepts, so a refusal is not a validation error. */
@@ -586,6 +592,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "POST /api/scenes/:id/worlds": { source: "text", quality: "draft", prompt: "changed" },
     "POST /api/scenes/:id/worlds/scans": { key: `users/${alice.id}/worlds/scans/scan.ply` },
     "POST /api/scenes/:id/review-links": { access: "view" },
+    "POST /api/scenes/:id/review/threads/:threadId/replies": { body: "changed" },
     "PUT /api/scenes/:id/viewpoints": { viewpoints: [] },
   };
   if (/workspace-edit\/(apply|cancel|undo)$/.test(route)) return f.edit;
