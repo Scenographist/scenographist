@@ -14,12 +14,24 @@ export function clientBuildId(): string | null {
   return name ? name.slice(0, LIMITS.buildId) : null;
 }
 
+/**
+ * Cut to `max` without the word the cut lands in: the server cannot recognise
+ * half an address or half a credential, and would write it to the log.
+ */
+function cut(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const kept = text.slice(0, max);
+  const gap = kept.search(/\s\S*$/);
+  // Without a space the whole of it is one long run, which the server removes.
+  return gap > 0 ? kept.slice(0, gap) : kept;
+}
+
 export function clientErrorReport(error: unknown): ClientErrorReport {
   const known = error instanceof Error ? error : null;
   return {
     name: (known?.name ?? "NonError").slice(0, LIMITS.name),
-    message: (known ? known.message : String(error)).slice(0, LIMITS.message) || "(no message)",
-    ...(known?.stack ? { stack: known.stack.slice(0, LIMITS.stack) } : {}),
+    message: cut(known ? known.message : String(error), LIMITS.message) || "(no message)",
+    ...(known?.stack ? { stack: cut(known.stack, LIMITS.stack) } : {}),
     route: routeShape(window.location.pathname),
     buildId: clientBuildId(),
   };

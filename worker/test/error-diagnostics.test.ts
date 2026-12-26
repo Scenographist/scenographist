@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../index";
 import type { AppEnv, Env } from "../env";
 import { onError } from "../lib/errors";
-import { CRON_ROUTE_GROUP, ERROR_LOG_LIMITS, LONG_RUN_REMOVED, describeError, safeText } from "../lib/error-log";
+import { CRON_ROUTE_GROUP, ERROR_LOG_LIMITS, LONG_RUN_REMOVED, describeError, logError, safeText } from "../lib/error-log";
 import { CLIENT_ERROR_BODY_BYTES, CLIENT_ERROR_LIMITS, CLIENT_ERROR_PATH, routeShape } from "../../shared/client-error";
 import { json, registerUser, request, requestAs, resetDatabase, TEST_ORIGIN } from "./helpers";
 
@@ -95,6 +95,49 @@ describe("describeError", () => {
   // How long the largest report takes is timed in
   // client/src/lib/error-log-speed.test.ts: the clock here stands still
   // while code runs, so a time bound in this file would always pass.
+
+  // Each was logged in clear before the second redactor. All values are made up.
+  it.each([
+    ['{"password":"hunter2-Tr0ub4"}', "hunter2"],
+    ['{"token":"abc123def456"}', "abc123"],
+    ['{\\"password\\":\\"hunter2-Tr0ub4\\"}', "hunter2"],
+    ["line\\nsk_live_AbCdEfGhIjKlMnOpQr", "sk_live_"],
+    ["password=correcthorsebattery", "correcthorse"],
+    ["sent Bearer abcdefghijklmnop to it", "abcdefgh"],
+    ["Authorization: Basic dXNlcjpwYXNz", "dXNlcjpw"],
+    ["client_secret=ab12cd34ef", "ab12cd34"],
+    [`Unexpected token 'h', "hunter2-pw" is not valid JSON`, "hunter2"],
+    ["connect to 203.0.113.77 failed", "203.0.113"],
+  ])("removes the secret from %s", (text, secret) => {
+    expect(safeText(text, 500)).not.toContain(secret);
+  });
+
+  it("removes every one of the app's own tokens, whatever separators they happen to hold", () => {
+    const token = () => {
+      const bytes = crypto.getRandomValues(new Uint8Array(32));
+      return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    };
+    for (let i = 0; i < 2_000; i++) {
+      const secret = token();
+      for (const text of [secret, `sgo_${secret}`, `at /review/${secret} now`, `x\\nsgt_${secret}`])
+        expect(safeText(text, 500), text).not.toContain(secret.slice(4, 24));
+    }
+  });
+
+  it("keeps what tells one failure from another", () => {
+    const text = "TypeError: Cannot read properties of undefined (reading 'revision') at SceneGraph.commit (worker.js:120:14)";
+    expect(safeText(text, 500)).toBe(text);
+  });
+
+  it("logs an error whose own fields throw, instead of throwing", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const bad = new Error("x");
+    Object.defineProperty(bad, "message", { get() { throw new Error("PRIVATE"); } });
+    logError("Unhandled API error", bad, { correlationId: "c1", routeGroup: "scenes" });
+    logError("Unhandled API error", Object.assign(new Error(), { message: Object.create(null) }), { correlationId: "c2", routeGroup: "scenes" });
+    expect(log.mock.calls.map(([, entry]) => (entry as { error: { name: string } }).error.name)).toEqual(["UnreadableError", "UnreadableError"]);
+    expect(JSON.stringify(log.mock.calls)).not.toContain("PRIVATE");
+  });
 
   it("reads a thrown non-error and an odd class name safely", () => {
     expect(describeError(`denied for ${PRIVATE.email}`)).toEqual({ name: "NonError", message: "denied for [redacted]", stack: null });

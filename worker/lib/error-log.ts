@@ -4,14 +4,30 @@
  * group, so a 500 or a failed sweep can be told apart from the log alone.
  *
  * Messages and stacks can quote whatever the failing code was holding, so
- * every piece goes through the same redaction the admin console uses
- * (shared/admin.ts): email addresses, credentials, storage keys and addresses
- * with a query string are replaced before anything is written. Each piece is
- * cut to a fixed size as well, and very long unbroken runs are removed.
+ * every piece goes through two redactors before anything is written: the one
+ * for stored CI evidence (scripts/intelligence/redact.mjs), which reads
+ * credentials in JSON, headers and escaped text, and the admin console's
+ * (shared/admin.ts), which knows storage keys and addresses with a query
+ * string. The rules below are for logs only: they remove more than they must,
+ * which would be wrong for text a person reads. Each piece is cut to a fixed
+ * size as well, and very long unbroken runs are removed.
  */
-import { normalizeForScan, redactPrivate } from "../../shared/admin";
+import { redactString } from "../../scripts/intelligence/redact.mjs";
+import { normalizeForScan, redactPrivate, REDACTED } from "../../shared/admin";
 
 export const ERROR_LOG_LIMITS = { name: 80, message: 500, stack: 2_000, stackLines: 12 } as const;
+
+const LOG_ONLY: [RegExp, string][] = [
+  // JSON.parse quotes the text it could not read.
+  [/(?:\.\.\.)?"[\s\S]*"(?:\.\.\.)? is not valid JSON/g, `${REDACTED} is not valid JSON`],
+  // Whatever follows the scheme, even a token without a digit.
+  [/\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, `$1 ${REDACTED}`],
+  // This app's session, review and reset tokens: 43 base64url characters, no prefix.
+  [/[A-Za-z0-9_-]{40,}/g, REDACTED],
+  [/(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])/g, REDACTED],
+];
+const redactForLog = (text: string) =>
+  redactPrivate(LOG_ONLY.reduce((out, [pattern, to]) => out.replace(pattern, to), redactString(text).text.replace(/\[REDACTED:[a-z0-9-]+\]/g, REDACTED)));
 
 /** What a very long run of characters without a space is replaced with. */
 export const LONG_RUN_REMOVED = "[long text removed]";
@@ -54,7 +70,7 @@ export function safeText(value: unknown, max: number, prepare?: (text: string) =
     text = lastGap > 0 ? text.slice(0, lastGap) : LONG_RUN_REMOVED;
   }
   if (prepare) text = prepare(text);
-  return redactPrivate(dropLongRuns(text)).slice(0, max);
+  return redactForLog(dropLongRuns(text)).slice(0, max);
 }
 
 /**
@@ -113,13 +129,23 @@ export function describeError(err: unknown): ErrorDetail {
   return detail;
 }
 
-/** Write one failure to the log. `context` must hold labels and ids only. */
+/**
+ * Write one failure to the log. `context` must hold labels and ids only. It
+ * never throws: an error whose own fields throw when read is logged as such,
+ * so the caller still gets its answer.
+ */
 export function logError(
   event: string,
   err: unknown,
   context: { correlationId: string | null; routeGroup: string } & Record<string, string | null>,
 ): void {
-  console.error(event, { ...context, error: describeError(err) });
+  let error: ErrorDetail;
+  try {
+    error = describeError(err);
+  } catch {
+    error = { name: "UnreadableError", message: "the error could not be read", stack: null };
+  }
+  console.error(event, { ...context, error });
 }
 
 /** The label scheduled work is logged under, where a request has a route group. */

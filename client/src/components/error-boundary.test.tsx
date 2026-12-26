@@ -62,3 +62,14 @@ it("stops reporting after a few crashes on one page", () => {
   }
   expect(fetchMock.mock.calls.length).toBe(5);
 });
+
+it("never sends the first half of a value the limit cuts through", () => {
+  const secret = "sk_live_9aB8cD7eF6gH5iJ4";
+  for (const before of [10, 15, 20]) {
+    resetClientErrorReports();
+    render(<ErrorBoundary><Crash message={`${"m ".repeat((CLIENT_ERROR_LIMITS.message - before) / 2 | 0)}${secret} and more text after it`} /></ErrorBoundary>);
+    cleanup();
+  }
+  expect(sentReports()).toHaveLength(3);
+  for (const { body } of sentReports()) expect(body.message).not.toContain("sk_live");
+});
