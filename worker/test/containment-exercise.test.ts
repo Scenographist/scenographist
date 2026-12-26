@@ -24,10 +24,11 @@ it("offboarding: revoking the grant ends admin access in every open session at o
   const started = performance.now();
   const res = await revoke(lead, leaver);
   expect(res.status).toBe(200);
-  expect([await overview(leaver), await overview(phone)]).toEqual([403, 403]);
+  // Signed out everywhere, not only refused as an admin.
+  expect([await overview(leaver), await overview(phone)]).toEqual([401, 401]);
   const containedMs = Math.round(performance.now() - started);
   // The leaver cannot undo it.
-  expect((await requestAs(leaver, "/api/admin/grants", json("POST", { userId: leaver.id, reason: "Back again" }))).status).toBe(403);
+  expect((await requestAs(leaver, "/api/admin/grants", json("POST", { userId: leaver.id, reason: "Back again" }))).status).toBe(401);
 
   const audit = await requestAs(lead, "/api/admin/audit?action=admin.revoke");
   const text = await audit.text();
@@ -38,23 +39,22 @@ it("offboarding: revoking the grant ends admin access in every open session at o
   console.log(JSON.stringify({ exercise: "offboarding", containedMs, scope: "local Worker and D1" }));
 });
 
-it("offboarding: the ordinary account, its sessions and its connector tokens outlive the grant until each is ended", async () => {
+it("offboarding: revoking the grant also ends the ordinary sessions and connector tokens, and the account stays", async () => {
   const lead = await makeSuperAdmin(await registerUser("lead@example.test"), "sub-lead");
   const leaver = await makeSuperAdmin(await registerUser("leaver@example.test"), "sub-leaver");
   const { projectId } = await createScene(leaver);
   const made = await requestAs(leaver, "/api/tokens", json("POST", { label: "Laptop", clientKind: "blender", projectId }));
   expect(made.status).toBe(201);
-  const { token, id } = (await made.json()) as { token: string; id: string };
+  const { token } = (await made.json()) as { token: string };
   expect(await mcp(token)).toBe(200);
 
   expect((await revoke(lead, leaver)).status).toBe(200);
-  // A known limit: no admin action ends another person's sessions or tokens.
-  expect((await requestAs(leaver, "/api/projects")).status).toBe(200);
-  expect(await mcp(token)).toBe(200);
-  expect((await requestAs(lead, `/api/tokens/${id}`, { method: "DELETE" })).status).toBe(404);
-  // The account's own holder can end the token.
-  expect((await requestAs(leaver, `/api/tokens/${id}`, { method: "DELETE" })).ok).toBe(true);
+  expect((await requestAs(leaver, "/api/projects")).status).toBe(401);
   expect(await mcp(token)).toBe(401);
+  // Not a ban: signing in again opens the same account and projects, without admin access.
+  const again = await googleSessionFor(leaver, "sub-leaver");
+  expect(await (await requestAs(again, "/api/projects")).json()).toMatchObject([{ id: projectId }]);
+  expect(await overview(again)).toBe(403);
 });
 
 it("loss of an operator: a second operator keeps access and can remove the lost grant, and cannot then remove the last one", async () => {

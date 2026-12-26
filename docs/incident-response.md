@@ -19,9 +19,10 @@ Escalation times and how long audit and deletion records are kept are also undec
 
 ## Someone with admin access leaves
 
-1. Another operator revokes the grant with a reason: `POST /api/admin/grants/:userId/revoke`. Every open session of the leaver loses admin access on its next request. The audit trail records who, when, why and the correlation id.
+1. Another operator revokes the grant with a reason: `POST /api/admin/grants/:userId/revoke`. The same step signs them out everywhere, disconnects their apps and closes their open scenes. The audit trail records who, when, why and the correlation id.
 2. Remove their Cloudflare and GitHub access in those services. The app cannot do this.
-3. **Their ordinary account still works**, including open sessions and connector tokens. No admin action ends another person's sessions or tokens. The account holder can revoke tokens in Connect and sign out. If they will not, someone with production database access has to do it, which needs the owner's approval.
+3. **This is not a ban.** The account stays and they can sign in again as an ordinary user. Suspending or deleting an account is [not built](super-admin.md#ended-suspended-deleted).
+4. Someone who never had admin access: use `POST /api/admin/users/:userId/end-access` instead.
 
 ## An operator loses their account
 
@@ -44,7 +45,7 @@ The operations overview says `degraded` with no figures when collection has stop
 | Case | Expected | Observed | Evidence |
 | --- | --- | --- | --- |
 | Offboarding, two open admin sessions | Both refused after revocation; audit entry without personal data | As expected | `worker/test/containment-exercise.test.ts` |
-| Offboarding, ordinary account and token | No expected behaviour is decided | **Both keep working** until the holder ends them | same file |
+| Offboarding, ordinary account, token and open scene | All stopped; the account stays | As expected | same file and `worker/test/end-operator-access.test.ts` |
 | Loss of one operator | Second operator works; last grant protected | As expected | same file |
 | Expired connector grant | Refused and audited | As expected | `worker/test/mcp-oauth.test.ts` |
 | Stale telemetry | Reads degraded, not zero | As expected | `worker/test/admin.test.ts` |

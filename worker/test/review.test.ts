@@ -760,7 +760,7 @@ describe("reviewer sockets", () => {
     const a = await connect(first.token, "First"); await a.next();
     const b = await connect(second.token, "Second"); await b.next();
     const u = await connect(unlimited.token, "Unlimited"); await u.next();
-    const editor = (await sceneRequest(env, owner.id, scene.id, "/live")).webSocket!;
+    const editor = (await requestAs(owner, `/api/scenes/${scene.id}/live`, { headers: { Upgrade: "websocket" } })).webSocket!;
     editor.accept();
     const aClosed = new Promise<number>(r => a.ws.addEventListener("close", e => r(e.code), { once: true }));
     const bClosed = new Promise<number>(r => b.ws.addEventListener("close", e => r(e.code), { once: true }));

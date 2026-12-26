@@ -87,8 +87,8 @@ Removing any one rule from the plan made the rehearsal fail (11 of 11 tried).
 - **Runs started after the backup** have no restored row, so their cost is missing
   from usage figures. Take it from the provider's own records.
 - **A review comment, decision or export made after the backup** is lost and is not counted.
-- **An editor's open connection** outlives its deleted session until the Worker restarts.
-  Its old edits are refused, but restart the Worker before opening.
+- **An editor's open connection** ends with its session: it is closed before it can write or be
+  told anything.
 - **Accounts and admin grants** are outside this plan. Check them by hand.
 
 ## Highest revision
