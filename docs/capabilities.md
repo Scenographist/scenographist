@@ -44,12 +44,17 @@ Generation capabilities are listed per registered adapter (`generation.<kind>.<p
 
 ## Route refusals
 
+Google and X sign-in are opened as pages, so they never answer with JSON. Whatever
+goes wrong returns to `/login?error=<code>`, with a code from the fixed list in
+`shared/sign-in-errors.ts`. The form leaves out a button whose capability is
+`unconfigured` or `disabled`.
+
 The existing 503s for these capabilities keep their status and message, and now
 add `details: { capability, reason }` with the same ids and reason codes, e.g.
 `{"error":"Billing is not configured","details":{"capability":"billing.checkout","reason":"setting_missing"}}`.
 A route reports the check it actually hit; `capability` is null where the route
 cannot name one provider (image layout with no host at all). Covered: Stripe
-prices, products, checkout, portal and webhook; Google and X sign-in; password recovery; video,
+prices, products, checkout, portal and webhook; password recovery; video,
 animate and video iteration; prompt generation; every job refused by the
 provider register or a missing adapter setting; image layout; split into parts;
 brief breakdown create and retry without the AI binding (`analysis.breakdown`,
