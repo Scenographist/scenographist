@@ -3,6 +3,8 @@ import type { Env } from "../env";
 import type { ProjectFile } from "../../shared/files";
 import { now } from "../lib/ids";
 import { requireUploadType } from "../lib/uploadContent";
+import { heldCopyKey, requireCleanProjectFile } from "./file-scan";
+import { deleteQuarantinedProject } from "./project-quarantine";
 import { requireStorageRoom } from "./storage-limit";
 
 /** R2 prefix of a project's uploaded files (#152). */
@@ -16,7 +18,7 @@ export const briefDraftKey = (userId: string, projectId: string) =>
 export const nativeTakeProjectPrefix = (userId: string, projectId: string) =>
   `users/${userId}/projects/${projectId}/takes/`;
 
-/** Remove project uploads and native take files, page by page. */
+/** Remove project uploads, native take files and private copies held for a scan, page by page. */
 export async function deleteProjectFiles(env: Env, userId: string, projectId: string): Promise<void> {
   for (const prefix of [projectFilePrefix(userId, projectId), nativeTakeProjectPrefix(userId, projectId)]) {
     let cursor: string | undefined;
@@ -26,6 +28,7 @@ export async function deleteProjectFiles(env: Env, userId: string, projectId: st
       cursor = page.truncated ? page.cursor : undefined;
     } while (cursor);
   }
+  await deleteQuarantinedProject(env, userId, projectId);
 }
 
 /** A display name safe for R2 metadata and headers: no control characters or path separators. */
@@ -63,10 +66,14 @@ export async function putProjectFile(
   const key = projectFilePrefix(input.userId, input.projectId) + digest;
   const existing = await env.BUCKET.head(key);
   if (existing) return { file: toProjectFile(input.projectId, existing), created: false };
-  await requireStorageRoom(env, input.userId, input.bytes.byteLength);
+  const file = { userId: input.userId, projectId: input.projectId, digest, contentType: input.contentType };
+  await requireStorageRoom(env, input.userId, input.bytes.byteLength, await heldCopyKey(env, file));
+  const copied = await requireCleanProjectFile(env, { ...file,
+    bytes: input.bytes instanceof Uint8Array ? input.bytes : new Uint8Array(input.bytes) });
   const stored = await storeFile(env, input.userId, input.projectId, digest, () => env.BUCKET.put(key, input.bytes, {
     httpMetadata: { contentType: input.contentType, cacheControl: "private, no-store" },
     customMetadata: { userId: input.userId, projectId: input.projectId, filename: cleanFileName(input.name), createdAt: now() },
   }));
+  await copied();
   return { file: toProjectFile(input.projectId, stored!), created: true };
 }
