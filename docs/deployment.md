@@ -26,6 +26,19 @@ Use `--capabilities breakdown,vision,world,sam3d,segmentation,cad,meshy,tripo` t
 
 OAuth id/secret and Stripe API/webhook pairs are checked. `PUBLIC_ORIGIN` is required remotely and cannot contain credentials, path, query or reserved/local hostnames. AI Gateway is optional; a supplied id needs an AI binding and account metadata verification. Review its logging/cache/data policy separately. Namespace IDs are separated within this config; confirm account-wide quota namespace ownership before adopting the suggested numeric values.
 
+## Security headers
+
+Pages and API answers get their headers in two places, because pages are static files that never reach the Worker (#1266):
+
+| Served | Set in | What it does |
+| --- | --- | --- |
+| The app shell and static pages | `client/public/_headers` | Only the app's own scripts run, no other site can frame it, and it connects only to its own origin |
+| API answers, uploaded and generated files included | `worker/index.ts` | No script, form or frame works in them. The OAuth consent page keeps its own stricter policy |
+
+- **Adding something from another host** (a script, font, map or analytics service) is blocked until `_headers` allows it. The browser tests run with these headers, so they show it first.
+- **`eval` stays off.** The KTX2 texture transcoder needs it, so its worker (`basis.worker.ts`) has a rule of its own.
+- **The release smoke test** reads the headers the host really sends, prints them, and stops with `SMOKE_PAGE_HEADERS` if one is missing. The first release after this change must therefore include the front end.
+
 ## Local development
 
 ```sh

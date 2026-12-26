@@ -2,6 +2,8 @@ import {test,expect} from '@playwright/test';
 import {build} from 'esbuild';
 import type {browserAudioFixture} from '../fixtures/sound/browser-audio';
 type Receipt=Awaited<ReturnType<typeof browserAudioFixture>>;
+// The page only holds the test's own code, which is written into it: the app's content policy forbids that (#1266).
+test.use({ bypassCSP: true });
 test('the actual preview graph meets browser onset, inverse-distance, mute, solo and listener-turn contracts',async({page,browser},info)=>{
   const bundle=await build({entryPoints:['tests/fixtures/sound/browser-audio.ts'],bundle:true,write:false,format:'iife',globalName:'NativeAudioFixture',platform:'browser'});
   await page.goto('/');await page.setContent('<button type="button" id="run">Render synthetic offline audio</button>');
