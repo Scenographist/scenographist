@@ -54,8 +54,12 @@ export interface AssetReference {
   host: string | null;
 }
 
-/** How much of a world sits in our own storage. */
-export type CopyState = "copied" | "partly-copied" | "provider-only" | "no-assets";
+/**
+ * How much of a world sits in our own storage. "unrecognised" is a world with
+ * no provider link but a reference that is neither a link nor a key in the
+ * owner's folder: nothing says it is at the provider, so a person must look.
+ */
+export type CopyState = "copied" | "partly-copied" | "provider-only" | "unrecognised" | "no-assets";
 /** Why a world is no longer in a live scene; null when it is. */
 export type Deleted = "scene-deleted" | "scene-gone" | "world-removed" | null;
 
@@ -71,7 +75,7 @@ export interface WorldEntry {
   /** The world's own state in the scene, or the latest run's status when the node is gone. */
   state: string | null;
   copy: CopyState;
-  /** True when at least one asset is not in our own storage. */
+  /** True when at least one asset is a link to the provider. */
   needsCopy: boolean;
   deleted: Deleted;
   assets: AssetReference[];
@@ -94,15 +98,21 @@ export interface WorldAssetInventory {
     inProgress: number;
     noAssets: number;
     deleted: number;
-    /** Deleted worlds with an asset outside our storage. They are also in `deleted`. */
+    /** Deleted worlds with an asset at the provider. They are also in `deleted`. */
     deletedNeedingCopy: number;
-    /** Every world, live or deleted, with an asset outside our storage. */
+    /** Every world, live or deleted, with an asset at the provider. */
     needsCopy: number;
+    /** Live worlds with no provider link but a reference that is not recognised. */
+    unrecognised: number;
+    /** Deleted worlds of the same kind. They are also in `deleted`. */
+    deletedUnrecognised: number;
   };
   /** Live worlds with every asset in our own storage. */
   copied: WorldEntry[];
   /** Live worlds with at least one asset still at the provider. */
   notCopied: WorldEntry[];
+  /** Live worlds with no provider link but a reference that is not recognised: to check by hand. */
+  unrecognised: WorldEntry[];
   /** Live worlds with nothing to copy: failed, still running, or never generated. */
   withoutAssets: WorldEntry[];
   /** Worlds in a deleted scene, or removed from their scene. */
@@ -149,7 +159,10 @@ export function worldAssets(params: Record<string, unknown>, ownerId: string): A
 export function copyState(assets: AssetReference[]): CopyState {
   if (!assets.length) return "no-assets";
   const ours = assets.filter((a) => a.place === "first-party").length;
-  return ours === assets.length ? "copied" : ours ? "partly-copied" : "provider-only";
+  if (ours === assets.length) return "copied";
+  // Only a link counts as "at the provider". Any other reference is not known to be there.
+  if (!assets.some((a) => a.place === "provider")) return "unrecognised";
+  return ours ? "partly-copied" : "provider-only";
 }
 
 function keysOf(value: string | null | undefined): string[] {
@@ -193,8 +206,8 @@ const byPlace = (a: WorldEntry, b: WorldEntry) =>
   (a.objectId ?? "").localeCompare(b.objectId ?? "");
 
 /**
- * Sort every world in the rows into copied, not copied, without assets or
- * deleted. Pure: the same rows always give the same report.
+ * Sort every world in the rows into copied, not copied, not recognised,
+ * without assets or deleted. Pure: the same rows always give the same report.
  */
 export function inventoryWorldAssets(input: { scenes: readonly SceneRow[]; jobs: readonly WorldJobRow[] }): WorldAssetInventory {
   const worldJobs = input.jobs.map((job, index) => ({ job, index })).filter(({ job }) => job.kind === "world");
@@ -209,9 +222,10 @@ export function inventoryWorldAssets(input: { scenes: readonly SceneRow[]; jobs:
 
   const report: WorldAssetInventory = {
     read: { scenes: input.scenes.length, jobs: worldJobs.length },
-    counts: { worlds: 0, copied: 0, partlyCopied: 0, providerOnly: 0, failed: 0, inProgress: 0, noAssets: 0, deleted: 0, deletedNeedingCopy: 0, needsCopy: 0 },
+    counts: { worlds: 0, copied: 0, partlyCopied: 0, providerOnly: 0, failed: 0, inProgress: 0, noAssets: 0, deleted: 0, deletedNeedingCopy: 0, needsCopy: 0, unrecognised: 0, deletedUnrecognised: 0 },
     copied: [],
     notCopied: [],
+    unrecognised: [],
     withoutAssets: [],
     deleted: [],
     unreadableScenes: [],
@@ -298,6 +312,7 @@ export function inventoryWorldAssets(input: { scenes: readonly SceneRow[]; jobs:
     if (entry.deleted) {
       counts.deleted++;
       if (entry.needsCopy) counts.deletedNeedingCopy++;
+      if (entry.copy === "unrecognised") counts.deletedUnrecognised++;
       report.deleted.push(entry);
     } else if (entry.copy === "copied") {
       counts.copied++;
@@ -306,6 +321,9 @@ export function inventoryWorldAssets(input: { scenes: readonly SceneRow[]; jobs:
       if (entry.copy === "partly-copied") counts.partlyCopied++;
       else counts.providerOnly++;
       report.notCopied.push(entry);
+    } else if (entry.copy === "unrecognised") {
+      counts.unrecognised++;
+      report.unrecognised.push(entry);
     } else {
       // No asset at all: say why, from the world's own state and its newest run.
       const running = entry.state === "queued" || entry.state === "running" || entry.latestJobStatus === "queued" || entry.latestJobStatus === "running";
@@ -319,12 +337,26 @@ export function inventoryWorldAssets(input: { scenes: readonly SceneRow[]; jobs:
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const UNSAFE_TO_PRINT = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+/**
+ * A value a person chose (an id, a field name, a state), safe on one line of a
+ * terminal. A plain id prints as it is. Anything else prints in quotes with
+ * control characters written out, so it can neither start a line of its own,
+ * send an escape sequence, nor pass for one of the report's own fields.
+ */
+function shown(value: string): string {
+  if (/^[A-Za-z0-9_.:@-]+$/.test(value)) return value;
+  return JSON.stringify(value).replace(UNSAFE_TO_PRINT, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
 function line(entry: WorldEntry): string {
   const where = entry.assets.length
-    ? entry.assets.map((a) => `${a.role}: ${a.place === "first-party" ? "our storage" : a.place === "provider" ? `provider link (${a.host ?? "unknown host"})` : "not recognised"}`).join("; ")
-    : `no assets (${entry.state ?? "no state"})`;
+    ? entry.assets
+        .map((a) => `${shown(a.role)}: ${a.place === "first-party" ? "our storage" : a.place === "provider" ? `provider link (${a.host === null ? "unknown host" : shown(a.host)})` : "not recognised"}`)
+        .join("; ")
+    : `no assets (${entry.state === null ? "no state" : shown(entry.state)})`;
   const gone = entry.deleted ? ` [${entry.deleted.replace("-", " ")}]` : "";
-  return `  owner ${entry.ownerId} · scene ${entry.sceneId ?? "none"} · world ${entry.objectId ?? "none"}${gone} · ${where}`;
+  const id = (value: string | null) => (value === null ? "none" : shown(value));
+  return `  owner ${shown(entry.ownerId)} · scene ${id(entry.sceneId)} · world ${id(entry.objectId)}${gone} · ${where}`;
 }
 
 /** The report in plain words, for an operator's terminal. */
@@ -342,13 +374,16 @@ export function describeWorldAssetInventory(report: WorldAssetInventory): string
     `  Failed, nothing to copy: ${c.failed}`,
     `  Still running: ${c.inProgress}`,
     `  No assets yet: ${c.noAssets}`,
-    `  Deleted: ${c.deleted} (${c.deletedNeedingCopy} with an asset outside our storage)`,
+    `  Not recognised, to check by hand: ${c.unrecognised}`,
+    `  Deleted: ${c.deleted} (${c.deletedNeedingCopy} with an asset outside our storage${c.deletedUnrecognised ? `, ${c.deletedUnrecognised} not recognised` : ""})`,
     `  Need a copy before ${WORLD_ASSET_LINKS_END}: ${c.needsCopy}`,
     ...section("Not copied (live worlds):", report.notCopied),
+    ...section("Not recognised (live worlds; neither a link nor a key in the owner's folder):", report.unrecognised),
     ...section("Deleted worlds with an asset outside our storage:", report.deleted.filter((e) => e.needsCopy)),
+    ...section("Deleted worlds with a reference that is not recognised:", report.deleted.filter((e) => e.copy === "unrecognised")),
     ...section("Without assets:", report.withoutAssets),
     ...(report.unreadableScenes.length
-      ? [``, "Scenes that could not be read (their worlds are not counted):", ...report.unreadableScenes.map((s) => `  owner ${s.ownerId} · scene ${s.sceneId}`)]
+      ? [``, "Scenes that could not be read (their worlds are not counted):", ...report.unreadableScenes.map((s) => `  owner ${shown(s.ownerId)} · scene ${shown(s.sceneId)}`)]
       : []),
   ].join("\n");
 }

@@ -87,7 +87,7 @@ test("the script prints the report, opens no connection and leaves the exports a
 
     const json = run(["--scenes", files.scenes, "--jobs", files.jobs, "--json"]);
     assert.equal(json.code, 0);
-    assert.deepEqual(JSON.parse(json.out).counts, { worlds: 3, copied: 1, partlyCopied: 0, providerOnly: 1, failed: 0, inProgress: 0, noAssets: 0, deleted: 1, deletedNeedingCopy: 0, needsCopy: 1 });
+    assert.deepEqual(JSON.parse(json.out).counts, { worlds: 3, copied: 1, partlyCopied: 0, providerOnly: 1, failed: 0, inProgress: 0, noAssets: 0, deleted: 1, deletedNeedingCopy: 0, needsCopy: 1, unrecognised: 0, deletedUnrecognised: 0 });
     assert.doesNotMatch(json.out, /sig=secret/);
   } finally {
     globalThis.fetch = realFetch;

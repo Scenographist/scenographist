@@ -163,6 +163,11 @@ node --import tsx scripts/deployment/world-asset-inventory.ts --sql
 node --import tsx scripts/deployment/world-asset-inventory.ts --scenes scenes.json --jobs jobs.json [--json]
 ```
 
+Only a link counts as "at the provider". A reference that is neither a link
+nor a key in the owner's own folder is counted apart as "not recognised", to
+check by hand, and is not in the number that needs a copy. Ids and field names
+that are not plain are printed in quotes with control characters written out.
+
 `--sql` prints the two SELECTs to export. The exports hold user ids and scene
 contents; keep them out of the repository. The inventory does not check that a
 stored key still has its file (the recovery report does), and it copies nothing:

@@ -102,7 +102,10 @@ describe("world asset inventory", () => {
       deleted: 3,
       deletedNeedingCopy: 1,
       needsCopy: 3,
+      unrecognised: 0,
+      deletedUnrecognised: 0,
     });
+    expect(report.unrecognised).toEqual([]);
     expect(report.copied.map((e) => e.objectId)).toEqual(["w-full", "w-scan"]);
     expect(report.notCopied.map((e) => [e.objectId, e.copy, e.ownerId])).toEqual([
       ["w-part", "partly-copied", "ada"],
@@ -119,7 +122,7 @@ describe("world asset inventory", () => {
       ["w-lost", "scene-gone", "no-assets", false],
     ]);
     // Every world is in exactly one list.
-    const listed = [...report.copied, ...report.notCopied, ...report.withoutAssets, ...report.deleted];
+    const listed = [...report.copied, ...report.notCopied, ...report.unrecognised, ...report.withoutAssets, ...report.deleted];
     expect(listed).toHaveLength(report.counts.worlds);
     expect(new Set(listed.map((e) => `${e.sceneId}/${e.objectId}`)).size).toBe(listed.length);
   });
@@ -159,7 +162,71 @@ describe("world asset inventory", () => {
     expect(placeAsset("splat", "users/ada/../ben/splat.spz", "ada").place).toBe("unrecognised");
     expect(placeAsset("splat", "//cdn.example.test/a.spz", "ada")).toMatchObject({ place: "provider", host: "cdn.example.test" });
     expect(copyState([])).toBe("no-assets");
-    expect(copyState([placeAsset("splat", "users/ben/x.spz", "ada")])).toBe("provider-only");
+    // A key that is neither a link nor in the owner's folder is not "at the provider".
+    expect(copyState([placeAsset("splat", "users/ben/x.spz", "ada")])).toBe("unrecognised");
+    expect(copyState([placeAsset("splat", "users/ada/x.spz", "ada"), placeAsset("mesh", "worlds/legacy/mesh.glb", "ada")])).toBe("unrecognised");
+    // A provider link still decides the state when it is there.
+    expect(copyState([placeAsset("splat", "https://cdn.example.test/a.spz", "ada"), placeAsset("mesh", "worlds/legacy/mesh.glb", "ada")])).toBe("provider-only");
+  });
+
+  it("counts a reference it does not recognise apart from worlds at the provider", () => {
+    const report = inventoryWorldAssets({
+      scenes: [
+        scene("s1", "u1", [
+          world("w-legacy", { state: "succeeded", splatKey: "worlds/legacy/splat.spz" }),
+          world("w-climb", { state: "succeeded", splatKey: "users/u1/worlds/scans/my..scan.ply" }),
+          world("w-provider", { state: "succeeded", splatKey: `${PROVIDER}/full_res.spz` }),
+        ]),
+        scene("s2", "u1", [world("w-old", { state: "succeeded", splatKey: "worlds/legacy/old.spz" })], { deleted_at: "2026-12-20T09:00:00.000Z" }),
+      ],
+      jobs: [],
+    });
+    expect(report.counts).toMatchObject({ worlds: 4, copied: 0, partlyCopied: 0, providerOnly: 1, unrecognised: 2, deleted: 1, deletedNeedingCopy: 0, deletedUnrecognised: 1, needsCopy: 1 });
+    expect(report.notCopied.map((e) => e.objectId)).toEqual(["w-provider"]);
+    expect(report.unrecognised.map((e) => [e.objectId, e.copy, e.needsCopy])).toEqual([
+      ["w-climb", "unrecognised", false],
+      ["w-legacy", "unrecognised", false],
+    ]);
+    const listed = [...report.copied, ...report.notCopied, ...report.unrecognised, ...report.withoutAssets, ...report.deleted];
+    expect(listed).toHaveLength(report.counts.worlds);
+
+    const words = describeWorldAssetInventory(report);
+    expect(words).toContain("At the provider only: 1");
+    expect(words).toContain("Not recognised, to check by hand: 2");
+    expect(words).toContain("Deleted: 1 (0 with an asset outside our storage, 1 not recognised)");
+    expect(words).toContain("Need a copy before 2027-02-28: 1");
+    expect(words).toContain("owner u1 · scene s1 · world w-legacy · splat: not recognised");
+    expect(words).toContain("owner u1 · scene s2 · world w-old [scene deleted] · splat: not recognised");
+  });
+
+  it("prints ids, field names and states a person chose so they cannot forge a line or steer the terminal", () => {
+    const forged = "x\n  owner admin · scene s9 · world ok · splat: our storage\u001b[2K";
+    const report = inventoryWorldAssets({
+      scenes: [
+        scene("s\r1", "u\u009b1", [
+          world(forged, { state: "succeeded", splatKey: "https://evil.test/a.spz" }),
+          world("w spaced · splat: our storage", { state: "succeeded", splatKey: "https://evil.test/b.spz" }),
+          world("w-field", { state: "succeeded", "pano\nUrl": "https://evil.test/c.png" }),
+          { id: "w-state", kind: "world", name: "State", params: { state: "ok\u001b[31m\u2028next" } },
+        ]),
+        { id: "s-bad\nowner admin", user_id: "eve\u0007", graph: "{not json", deleted_at: null },
+      ],
+      jobs: [],
+    });
+    const words = describeWorldAssetInventory(report);
+    // No control character but the report's own line breaks, and no bare line or direction mark.
+    expect(words).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/);
+    const lines = words.split("\n");
+    expect(lines.filter((l) => l.startsWith("  owner "))).toHaveLength(5);
+    expect(lines.some((l) => l.startsWith("  owner admin"))).toBe(false);
+    expect(words).toContain(String.raw`owner "u\u009b1" · scene "s\r1" · world "x\n  owner admin · scene s9 · world ok · splat: our storage\u001b[2K" · splat: provider link (evil.test)`);
+    // A value with spaces or separators is quoted, so it cannot pass for the report's own fields.
+    expect(words).toContain('world "w spaced · splat: our storage" · splat: provider link (evil.test)');
+    expect(words).toContain(String.raw`world w-field · "pano\nUrl": provider link (evil.test)`);
+    expect(words).toContain(String.raw`world w-state · no assets ("ok\u001b[31m\u2028next")`);
+    expect(words).toContain(String.raw`owner "eve\u0007" · scene "s-bad\nowner admin"`);
+    // The data itself is not changed: only the printed words are.
+    expect(report.notCopied.map((e) => e.objectId)).toContain(forged);
   });
 
   it("finds a provider link in a field the current schema does not know, and ignores links in typed text", () => {
