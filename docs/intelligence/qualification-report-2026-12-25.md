@@ -17,6 +17,8 @@ The [programme register](programme-register.md) holds the current state of all 3
 
 Earlier counts said 24 decisions. Two were answered by the owner's own words, and the register names the source of each.
 
+**Added on 26 December.** Reviewing agents that wrote none of the code attacked the software for #598, #602, #604, #609 and #611 to #617, and their findings were fixed. No person has reviewed it, and it ran on made-up data only. The counts above therefore stay as they are. Closing one of those issues says that its software is finished. It says nothing about a level.
+
 ## Level by level
 
 | Level | What exists | What is missing before anyone can claim it |
@@ -34,7 +36,7 @@ Earlier counts said 24 decisions. Two were answered by the owner's own words, an
 2. **Answers to the 22 open rows.** The register has a proposal for each.
 3. **One model, one runtime and one machine**, each approved separately. Nothing has been downloaded.
 4. **People** in separate roles: author, runner, grader and reviewer. The owner approves the set and takes no other part.
-5. **The private store**, and someone to check a restore from it.
+5. **The private store**, and someone to check a restore from it. Also someone, other than whoever made the first import, to run the [research import](research-reconciliation.md) on the seven original archives and compare its 162 IDs with the record.
 6. **Numbers that have no default:** the six team limits, the research policy, how long an approval in the memory lasts, and whether reviewer keys expire.
 
 ## Commands

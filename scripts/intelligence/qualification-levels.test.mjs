@@ -10,7 +10,7 @@ const rows = doc.levels.flatMap((level) => level.requirements);
 const commit = 'a'.repeat(40);
 const now = Date.parse('2026-12-26T00:00:00Z');
 const receipt = (row, over = {}) => ({
-  schema: RECEIPT_SCHEMA, requirement: row.id, commit, evidence: 'real', measured: row.measure.kind === 'done' ? { done: true } : { passed: 100, of: 100 },
+  schema: RECEIPT_SCHEMA, requirement: row.id, commit, evidence: 'real', measured: row.measure.kind === 'done' ? { done: true } : { passed: 1000, of: 1000 },
   artifact: 'b'.repeat(64), producer: 'producer', reviewer: 'reviewer', reviewedAt: '2026-12-25T00:00:00Z', expiresAt: '2027-01-25T00:00:00Z', ...over });
 const run = (levels, receipts, over = {}) => assess(levels, { commit, receipts, isAccepted: () => true, now, ...over });
 /** The document as if the owner had answered every question. */
@@ -55,6 +55,11 @@ test('a receipt is refused for each thing that is wrong with it', () => {
   assert.match(reasonsFor('L2-routine', {}, { isAccepted: () => { throw new Error('x'); } }).join(), /not accepted/);
   assert.match(reasonsFor('L2-checks', { measured: { passed: 99, of: 100 } }).join(), /1 found/);
   assert.match(reasonsFor('L2-tasks', { measured: { passed: 49, of: 80 } }).join(), /needs 50, has 49/);
+  assert.match(reasonsFor('L2-routine', { reviewer: 'Producer' }).join(), /producer reviewed/, 'capitals make no other person');
+  // L0 is about every recorded row, so a receipt for a few of them is not enough.
+  assert.match(reasonsFor('L0-provenance', { measured: { passed: 428, of: 428 } }).join(), /needs 429 trials/);
+  assert.match(reasonsFor('L0-provenance', { measured: { passed: 364, of: 429 } }).join(), /needs 100%/);
+  assert.match(reasonsFor('L0-rights', { measured: { passed: 161, of: 161 } }).join(), /needs 162 trials/);
 });
 
 test('every requirement of section 10 has a row, and what it leaves open is asked and proposed, never decided', () => {
@@ -92,6 +97,7 @@ test('a broken document or stray receipt is refused', () => {
   assert.match(problems((d) => { d.levels[3].requirements[0].answer = { text: 'x', source: 'y' }; }), /settles the question/, 'not while it is open');
   assert.match(problems((d) => { d.levels[0].requirements[1].answer.source = ''; }), /names its source/);
   assert.ok(change((d) => { d.levels[3].requirements[0].measure.min = 90; }));
+  for (const min of [1e-11, 0.00001, 0.85001]) assert.match(problems((d) => { d.levels[2].requirements.find((row) => row.id === 'L2-routine').measure.min = min; }), /L2-routine: (measure|a proposal)/, 'finer than the comparison');
   assert.ok(change((d) => { d.levels[1].requirements[0].id = 'L2-x'; }));
   assert.throws(() => run(doc, [{ requirement: 'L9' }]), /names no requirement/);
   assert.throws(() => assess(doc, { receipts: [receipt(rows[0])] }), /exact commit/);
