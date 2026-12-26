@@ -36,6 +36,8 @@ Before enrolling, the agent overruns the memory, file, process, disk and output 
 
 Because files count as memory, a job's `scratchBytes` must fit in the memory one recipe may use. A job that needs more disk than that is refused; it would need a real disk volume with a quota, which does not exist yet.
 
+The machine needs `util-linux`, and on Ubuntu 26.04 also `util-linux-extra`, which holds `pivot_root`. Ubuntu's server and cloud images include both; its minimal ones do not. Without them the agent refuses to start.
+
 Install the bundle in a folder that every user can read, such as one under `/opt`. In a private folder of another user even an agent run as root cannot isolate a recipe, and it refuses to start.
 
 Under systemd, give the service `Delegate=memory pids` and `DelegateSubgroup=agent` (version 254 or later), and set `recipeCgroup` to the service's own group, for example `/sys/fs/cgroup/system.slice/scenographist-agent.service`. This unit has not been run on a real node.
