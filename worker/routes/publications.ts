@@ -2,7 +2,7 @@
  * Take-scoped Publish (#316). Owner only: another user's take is a 404.
  *
  *   POST /api/takes/:id/publication          seal the take's stored engine files once
- *   GET  /api/takes/:id/publication          the stored publication and its receipt
+ *   GET  /api/takes/:id/publication          the stored publication, its receipt and who acknowledged it
  *   GET  /api/takes/:id/publication/preview  what Publish would seal, before anything is written
  *   GET  /api/takes/:id/publication/files/*  one published file, as stored
  *   GET  /api/takes/:id/publication/archive  the drop: publication.json, receipt.json, files/
@@ -13,7 +13,7 @@
  */
 import { Hono } from "hono";
 import { z } from "zod";
-import type { AppEnv } from "../env";
+import type { AppEnv, Env } from "../env";
 import { parseBody } from "./projects";
 import { notFound } from "../lib/errors";
 import { contentType } from "../services/export/handler";
@@ -25,6 +25,7 @@ import {
   json,
   publicationPreview,
   publishTake,
+  publicationAcknowledgements,
   requirePublication,
   type StoredPublication,
 } from "../services/take-publish";
@@ -59,7 +60,7 @@ publications.get("/api/takes/:id/publication/preview", async (c) =>
 
 publications.get("/api/takes/:id/publication", async (c) => {
   const p = await requirePublication(c.env, c.get("userId"), c.req.param("id"));
-  return c.json(view(c.req.param("id"), p));
+  return c.json({ ...view(c.req.param("id"), p), acknowledgements: await publicationAcknowledgements(c.env, c.get("userId"), p.takeId) });
 });
 
 publications.get("/api/takes/:id/publication/files/*", async (c) => {
@@ -76,13 +77,14 @@ publications.get("/api/takes/:id/publication/files/*", async (c) => {
   return new Response(object.body, { headers });
 });
 
-publications.on(["GET", "HEAD"], "/api/takes/:id/publication/archive", async (c) => {
-  const p = await requirePublication(c.env, c.get("userId"), c.req.param("id"));
+/** The drop as one ZIP: this route and the connector's short-lived link (#1127) answer the same bytes. */
+export async function publicationArchive(env: Env, userId: string, takeId: string, method: string) {
+  const p = await requirePublication(env, userId, takeId);
   const stored = (key: string, name: string, size: number): ZipEntry => ({
     name,
     size,
     open: async () => {
-      const object = await c.env.BUCKET.get(key);
+      const object = await env.BUCKET.get(key);
       if (!object) throw new Error(`${name} is no longer stored`);
       if (object.size !== size) {
         await object.body.cancel();
@@ -91,7 +93,7 @@ publications.on(["GET", "HEAD"], "/api/takes/:id/publication/archive", async (c)
       return object.body;
     },
   });
-  const publicationHead = await c.env.BUCKET.head(p.r2Prefix + PUBLICATION_JSON);
+  const publicationHead = await env.BUCKET.head(p.r2Prefix + PUBLICATION_JSON);
   if (!publicationHead) throw notFound(`Publication ${p.publicationId} is no longer stored.`);
   const receipt = json(p.receipt);
   const entries: ZipEntry[] = [
@@ -105,7 +107,7 @@ publications.on(["GET", "HEAD"], "/api/takes/:id/publication/archive", async (c)
   headers.set("Content-Length", String(length));
   headers.set("Content-Disposition", `attachment; filename="scenographist-${p.publicationId}.zip"`);
   headers.set("Cache-Control", "private, no-store");
-  if (c.req.method === "HEAD") return new Response(null, { headers });
+  if (method === "HEAD") return new Response(null, { headers });
   // The publication's own time, so a retried download is the same bytes.
   const modified = new Date(p.createdAt);
   const { readable, writable } = new FixedLengthStream(length);
@@ -113,6 +115,9 @@ publications.on(["GET", "HEAD"], "/api/takes/:id/publication/archive", async (c)
     .pipeTo(writable)
     .catch((error) => console.error(`Publication ${p.publicationId} ZIP failed:`, error));
   return new Response(readable, { headers });
-});
+}
+publications.on(["GET", "HEAD"], "/api/takes/:id/publication/archive", (c) =>
+  publicationArchive(c.env, c.get("userId"), c.req.param("id"), c.req.method),
+);
 
 export default publications;

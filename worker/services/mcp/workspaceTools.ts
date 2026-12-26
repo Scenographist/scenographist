@@ -1,5 +1,6 @@
 /**
- * Connector tools around the scene (#1287): projects, takes, exports and jobs.
+ * Connector tools around the scene (#1287): projects, takes, exports, jobs and
+ * published takes (#1127).
  * Each one checks what the connection may reach, then calls the function the
  * app's own route calls. No app rule is written a second time here.
  */
@@ -12,6 +13,7 @@ import { withinLimit } from "../../middleware/rateLimit";
 import { ApiError } from "../../lib/errors";
 import { getJob } from "../jobs";
 import { ownedScene } from "../scene";
+import { acknowledgePublication, listPublications, requirePublication, type StoredPublication } from "../take-publish";
 import { listTakes } from "../takes";
 import { checkSceneScope, parseArgs, service, ToolError, tokenGrant, type Caller } from "./access";
 
@@ -37,6 +39,18 @@ export const workspaceInputs = {
   }),
   get_export: z.object({ packageId: id }).strict(),
   get_job: z.object({ jobId: id }).strict(),
+  list_publications: z.object({ sceneId: id.optional() }).strict(),
+  get_publication: z.object({ takeId: id }).strict(),
+  acknowledge_publication: z
+    .object({
+      takeId: id,
+      publicationId: id,
+      digest: z
+        .string()
+        .regex(/^[0-9a-fA-F]{64}$/)
+        .describe("The SHA-256 digest you worked out from the manifest in the package you imported."),
+    })
+    .strict(),
 };
 export type WorkspaceTool = keyof typeof workspaceInputs;
 export const isWorkspaceTool = (name: string): name is WorkspaceTool => Object.hasOwn(workspaceInputs, name);
@@ -59,6 +73,22 @@ async function reachable(caller: Caller, sceneId: string, message: string) {
     if (e instanceof ToolError || e instanceof ApiError) throw new ToolError(message, { status: 404 });
     throw e;
   }
+}
+
+const publicationSummary = (p: StoredPublication) => ({
+  takeId: p.takeId,
+  sceneId: p.sceneId,
+  takeNumber: p.manifest.source.takeNumber,
+  takeName: p.manifest.source.takeName,
+  sceneRevision: p.manifest.source.sceneRevision,
+  publicationId: p.publicationId,
+  digest: p.digest,
+  publishedAt: p.createdAt,
+});
+async function reachablePublication(caller: Caller, takeId: string) {
+  const publication = await service(() => requirePublication(caller.env, caller.userId, takeId));
+  await reachable(caller, publication.sceneId, "Take not found");
+  return publication;
 }
 
 async function jobStatus(caller: Caller, jobId: string) {
@@ -172,6 +202,36 @@ export async function runWorkspaceTool(caller: Caller, name: WorkspaceTool, raw:
           view.status === "succeeded"
             ? await packageLink(env.SESSION_SECRET, caller.origin, { kind: "export", id: view.id, userId, tokenId: caller.token.id })
             : null,
+      };
+    }
+    case "list_publications": {
+      const { sceneId } = parseArgs(workspaceInputs.list_publications, raw);
+      if (sceneId) await reachable(caller, sceneId, "Scene not found");
+      const { projectId } = await tokenGrant(caller);
+      const found = await listPublications(env, userId, { projectId, sceneId: sceneId ?? caller.token.sceneId });
+      return { publications: found.map(publicationSummary) };
+    }
+    case "get_publication": {
+      const { takeId } = parseArgs(workspaceInputs.get_publication, raw);
+      const p = await reachablePublication(caller, takeId);
+      return {
+        ...publicationSummary(p),
+        manifest: p.manifest,
+        download: await packageLink(env.SESSION_SECRET, caller.origin, { kind: "publication", id: p.takeId, userId, tokenId: caller.token.id }),
+      };
+    }
+    case "acknowledge_publication": {
+      const input = parseArgs(workspaceInputs.acknowledge_publication, raw);
+      await reachablePublication(caller, input.takeId);
+      const { status, acknowledgement } = await service(() => acknowledgePublication(env, userId, caller.token.id, input));
+      return {
+        status,
+        receiptId: acknowledgement.receipt.exchangeId,
+        publicationId: acknowledgement.publicationId,
+        digest: acknowledgement.digest,
+        at: acknowledgement.at,
+        target: acknowledgement.receipt.target,
+        note: "The receipt does not name the receiving application. No rule for that is approved yet.",
       };
     }
     case "get_job": {

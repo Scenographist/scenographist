@@ -38,6 +38,8 @@ export interface McpTool {
 const READS: ToolHints = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 /** Only adds something, and adds it again when called again. */
 const ADDS: ToolHints = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+/** Adds something once; the same call again changes nothing more. */
+const ADDS_ONCE: ToolHints = { ...ADDS, idempotentHint: true };
 /** Replaces what is there. Each call saves a take, so a repeat is not free of effect. */
 const REPLACES: ToolHints = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
 /** Replaces or removes once; the same call again changes nothing more. */
@@ -129,6 +131,16 @@ const sceneToolHints = (tool: SceneTool) =>
 const inputOf = (name: WorkspaceTool): JsonSchema => {
   const { $schema: _s, ...schema } = z.toJSONSchema(workspaceInputs[name], { io: "input" }) as JsonSchema;
   return schema;
+};
+const publicationOut = {
+  takeId: text,
+  sceneId: text,
+  takeNumber: count,
+  takeName: text,
+  sceneRevision: count,
+  publicationId: text,
+  digest: text,
+  publishedAt: text,
 };
 const projectOut = { id: text, title: text, category: text, status: text };
 
@@ -252,6 +264,37 @@ const workspaceTools: readonly (McpTool & { name: WorkspaceTool })[] = [
       }),
     ),
     annotations: READS,
+  },
+  {
+    name: "list_publications",
+    needs: "export",
+    title: "List published takes",
+    description: "List the takes that were published, newest first, up to 200. Free. Publishing itself is done in the app.",
+    inputSchema: inputOf("list_publications"),
+    outputSchema: result(fields({ publications: list(fields(publicationOut)) })),
+    annotations: READS,
+  },
+  {
+    name: "get_publication",
+    needs: "export",
+    title: "Read a published take",
+    description:
+      "Read a published take: its manifest, its digest and a link that downloads this publication only. The link works for ten minutes. The digest is the SHA-256 of the manifest as canonical JSON. Free.",
+    inputSchema: inputOf("get_publication"),
+    outputSchema: result(fields({ ...publicationOut, manifest: { type: "object" }, download: fields({ url: text, expiresAt: text }) })),
+    annotations: READS,
+  },
+  {
+    name: "acknowledge_publication",
+    needs: "export",
+    title: "Confirm an import",
+    description:
+      "Tell the account that this published take was imported. Call it only after the import worked. Send the digest you worked out from the downloaded manifest: a wrong one is refused and nothing is recorded. Free.",
+    inputSchema: inputOf("acknowledge_publication"),
+    outputSchema: result(
+      fields({ status: text, receiptId: text, publicationId: text, digest: text, at: text, target: { type: "null" }, note: text }),
+    ),
+    annotations: ADDS_ONCE,
   },
 ];
 
