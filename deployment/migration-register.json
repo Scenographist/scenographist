@@ -59,7 +59,7 @@
     {
       "number": 50,
       "name": "0050_plan_periods.sql",
-      "pr": 1494,
+      "pr": 1500,
       "summary": "Adds billing periods and the grace start to users, use per period, and plans given by an operator.",
       "workerFirst": "Every request that checks a plan fails: new projects, jobs, exports, uploads, tokens, and subscription events, which Stripe sends again.",
       "workerRollback": "Safe. The older Worker does not read the new columns or tables. Use is not counted, and plans given by an operator do not apply, while it runs."
