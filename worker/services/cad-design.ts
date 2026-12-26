@@ -8,6 +8,7 @@ import type { Env } from '../env';
 import { ApiError } from '../lib/errors';
 import { writeLayoutGlb } from './export/glb';
 import { nativeCadGlb } from './export/native-cad-glb';
+import { userRoot } from '../lib/storage-keys';
 
 function legacyFeatureIds(recipe: CadPartSpec) {
   const features = recipe.components.flatMap(component => [
@@ -51,7 +52,7 @@ async function evaluate(scene: Scene, raw: SavedCadParams['recipe']) {
   };
 }
 
-const meshPrefix = (userId: string, projectId: string) => `users/${userId}/projects/${projectId}/cad/`;
+const meshPrefix = (userId: string, projectId: string) => `${userRoot(userId)}projects/${projectId}/cad/`;
 
 export async function deleteProjectCadMeshes(env: Env, userId: string, projectId: string) {
   let cursor: string | undefined;

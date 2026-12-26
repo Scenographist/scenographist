@@ -8,7 +8,8 @@
       "pr": 960,
       "summary": "Fleet fixture: approved bundles, device classes, limits.",
       "workerFirst": "Fleet fixture routes fail. Nothing else reads it.",
-      "workerRollback": "Safe. Fails to apply if two fixture jobs of one tenant share a request id."
+      "workerRollback": "Safe. Fails to apply if two fixture jobs of one tenant share a request id.",
+      "breaksPrevious": ["fleet_fixture_jobs refuses repeated values of environment, tenant_id, request_id"]
     },
     {
       "number": 45,

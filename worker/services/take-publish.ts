@@ -23,6 +23,7 @@ import { ApiError, notFound } from "../lib/errors";
 import { id, now } from "../lib/ids";
 import { ownedTake } from "./takes";
 import { PublicationError, publicationOutline, publicationPaths, publishFrozenTake } from "./export/take-publication";
+import { userRoot } from "../lib/storage-keys";
 
 export interface StoredPublication {
   takeId: string;
@@ -207,7 +208,7 @@ export async function publishTake(
     ownerId: userId,
     at,
   });
-  const prefix = `users/${userId}/publications/${publication.publicationId}/`;
+  const prefix = `${userRoot(userId)}publications/${publication.publicationId}/`;
   // Content-addressed by publication id: a concurrent or interrupted attempt writes the same bytes.
   for (const [path, bytes] of Object.entries(files)) await env.BUCKET.put(filesKey(prefix, path), bytes);
   await env.BUCKET.put(prefix + PUBLICATION_JSON, json(publication));

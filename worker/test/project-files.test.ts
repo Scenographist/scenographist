@@ -60,6 +60,8 @@ describe("project files (#152)", () => {
     expect(got.status).toBe(200);
     expect(got.headers.get("content-type")).toBe("image/png");
     expect(got.headers.get("x-content-type-options")).toBe("nosniff");
+    // Opened in a tab, it can neither run script nor be framed (#1266).
+    expect(got.headers.get("content-security-policy")).toMatch(/^script-src 'none';.*frame-ancestors 'none'$/);
     expect(got.headers.get("cache-control")).toBe("private, no-store");
     expect(new Uint8Array(await got.arrayBuffer())).toEqual(png("one"));
     expect((await requestAs(owner, `${file.url}?download=1`)).headers.get("content-disposition")).toMatch(/^attachment; filename\*=UTF-8''Fa%C3%A7adeplan%2001\.png$/);

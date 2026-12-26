@@ -4,17 +4,18 @@ import type { ProjectFile } from "../../shared/files";
 import { now } from "../lib/ids";
 import { requireUploadType } from "../lib/uploadContent";
 import { requireStorageRoom } from "./storage-limit";
+import { userRoot } from "../lib/storage-keys";
 
 /** R2 prefix of a project's uploaded files (#152). */
 export const projectFilePrefix = (userId: string, projectId: string) =>
-  `users/${userId}/projects/${projectId}/files/`;
+  `${userRoot(userId)}projects/${projectId}/files/`;
 
 /** R2 key of a project's brief draft (#134), outside the Files listing. */
 export const briefDraftKey = (userId: string, projectId: string) =>
-  `users/${userId}/projects/${projectId}/brief-draft.json`;
+  `${userRoot(userId)}projects/${projectId}/brief-draft.json`;
 
 export const nativeTakeProjectPrefix = (userId: string, projectId: string) =>
-  `users/${userId}/projects/${projectId}/takes/`;
+  `${userRoot(userId)}projects/${projectId}/takes/`;
 
 /** Remove project uploads and native take files, page by page. */
 export async function deleteProjectFiles(env: Env, userId: string, projectId: string): Promise<void> {

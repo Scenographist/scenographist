@@ -1,4 +1,5 @@
 import { test, afterEach } from "node:test";
+import { pageHeaders } from "./page-headers";
 import assert from "node:assert/strict";
 import {
   mkdtempSync,
@@ -25,7 +26,8 @@ import {
 import { MANIFEST_PATH, sha256 } from "./history";
 import { verifyRemote } from "./remote";
 import { argumentsFor, render } from "./cli";
-import { plan, operationEnvironment } from "./operate";
+import { plan } from "./operate";
+import { operationEnvironment } from "./wrangler";
 import { smoke } from "./smoke";
 import { localConfiguration } from "./local";
 import { priceTable } from "../../worker/services/pricing";
@@ -429,9 +431,10 @@ test("deploy never applies D1 migrations; they are a separate, earlier migrate s
   const args = ["--target", "preview", "--intent", "intent.json", "--online"];
   const deploy = plan("deploy", args, f.root).commands.map((c) => c.args.join(" "));
   assert(deploy.every((line) => !/\bmigrations\b/.test(line)));
-  const migrate = plan("migrate", args, f.root).commands.map((c) => c.args.join(" "));
-  assert.equal(migrate.length, 1);
-  assert.match(migrate[0], /\bd1 migrations apply DB --remote\b/);
+  // migrate.ts applies them, to the same named target (applied.test.ts).
+  const migrate = plan("migrate", args, f.root);
+  assert.deepEqual(migrate.commands, []);
+  assert.deepEqual(migrate.where.slice(-3), ["--env", "preview", "--remote"]);
 });
 test("every migration a feature doc says to apply before its Worker is in the deployment order", () => {
   // docs/deployment.md is what the operator reads before `migrate` and
@@ -628,7 +631,7 @@ test("runtime smoke uses only public GETs and verifies denial, environment and S
             ? new Response(code, { headers: { "Content-Type": "text/javascript" } })
             : new Response(
                 `<!doctype html><head><meta name="scenographist-build" content="${build.buildId}"></head><div id="root"></div><script type="module" src="${build.entry}"></script>`,
-                { headers: { "Content-Type": "text/html" } },
+                { headers: { "Content-Type": "text/html", ...pageHeaders() } },
               );
   }) as typeof fetch;
   const result = await smoke("http://127.0.0.1:4180", "production", request, { build, hydrate: null });
@@ -637,7 +640,7 @@ test("runtime smoke uses only public GETs and verifies denial, environment and S
     { health: true, unauthorized: true, spa: true },
   );
   assert.equal(result.releasePair?.state,"unknown");
-  assert.deepEqual(result, { releasePair:result.releasePair, health: true, unauthorized: true, spa: true, buildId: true, asset: true, deepLink: true, hydration: "not-run" });
+  assert.deepEqual(result, { releasePair:result.releasePair, pageHeaders:result.pageHeaders, health: true, unauthorized: true, spa: true, buildId: true, asset: true, deepLink: true, hydration: "not-run" });
   assert(methods.every((m) => m === "GET"));
   await assert.rejects(smoke("https://token@host.test", "production", request, { build, hydrate: null }), /Invalid smoke origin/);
 });
