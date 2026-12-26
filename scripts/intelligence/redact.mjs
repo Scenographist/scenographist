@@ -28,6 +28,23 @@ const isMark = (s) => IS_MARK.test(s);
 /** A value under a credential-named key that still needs replacing: anything but null, '', a whole mark, or the verdict `pass: true` or `pass: false`. */
 const hidesSecret = (x, key) => x !== null && x !== '' && !(typeof x === 'string' && isMark(x)) && !(key === 'pass' && typeof x === 'boolean');
 
+// Where a credential may start. An escape that is written out ends in a letter
+// or a digit ("\\n", "\\u001b", "%20", the "m" of a colour code), so what follows
+// it looks like the middle of a word; it is a start as well. Every part is
+// bounded, so looking back stays linear.
+const BACKSLASH = '(?:\\\\|%(?:25){0,4}5[cC])';
+const ESCAPED = [
+  `${BACKSLASH}(?:[abefnrtv]|[0-7]{1,3}|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4})`,
+  '%(?:25){0,4}[0-9a-fA-F]{2}',
+  `(?:\\x1b|%(?:25){0,4}1[bB]|${BACKSLASH}(?:e|0?33|x1[bB]|u001[bB]))(?:\\[|%(?:25){0,4}5[bB])[0-9;:?]{0,32}[A-Za-z]`,
+  '\\[[0-9;:]{0,32}[mK]',
+].join('|');
+/** Not inside a word of letters and digits; "_" may come before. */
+const START = `(?:(?<![A-Za-z0-9])|(?<=${ESCAPED}))`;
+/** A word boundary, or right after a written-out escape. */
+const WORD = `(?:\\b|(?<=${ESCAPED}))`;
+const shape = (source) => new RegExp(START + source, 'g');
+
 // A cookie header's pairs: to the closing quote when the value is quoted, and
 // to the end of the line when it is not (a cookie value may hold quotes). The
 // value must start with a "name=" or a "name;", so prose after "cookie:" stays;
@@ -38,7 +55,7 @@ const COOKIES = (() => {
   const body = (stop) => pairs((not) => `(?:(?!${stop})[^\\r\\n${not}])`) + `(?:(?!${stop})[^\\r\\n])+`;
   const quoted = [['\\\\"', '\\\\"'], ["\\\\'", "\\\\'"], ['(?<!\\\\)"', '(?<!\\\\)"'], ["(?<!\\\\)'", "(?<!\\\\)'"]].map(([open, close]) => `(?<=${open})${body(close)}`);
   const bare = `(?![\\s\\\\"'])(?<!["'])${body('[\\r\\n]')}(?:\\r?\\n[ \\t]+[^\\r\\n]+)*`;
-  return new RegExp(`((?:\\bcookie(?:\\\\?["'])?[ \\t]{0,8}:|HTTP_COOKIE[ \\t]{0,8}[:=])[ \\t]{0,64}(?:\\\\?["'])?)(?:${[...quoted, bare].join('|')})`, 'gi');
+  return new RegExp(`((?:${WORD}cookie(?:\\\\?["'])?[ \\t]{0,8}:|HTTP_COOKIE[ \\t]{0,8}[:=])[ \\t]{0,64}(?:\\\\?["'])?)(?:${[...quoted, bare].join('|')})`, 'gi');
 })();
 
 // A credential's value in text. A quoted one goes to its closing quote. A bare
@@ -51,7 +68,7 @@ const ASSIGNMENTS = (() => {
   const quoted = quotes.map(([open, close]) => `(?<=${open})(?!${mark}(?:${close}|[\\r\\n]|$))(?:(?!${close})[^\\r\\n]){4,}`);
   const end = `(?:\\s|$|[,;&](?:[\\s"'\\\\]|$|[A-Za-z0-9_.%-]{1,64}[=:])|\\\\?["'](?:[\\s,;:&|)\\]}>]|$))`;
   const bare = `(?<!["'])(?!\\s|\\\\?["'])(?!${mark}${end})(?:(?!${end})\\S){4,}`;
-  const name = '[A-Za-z0-9_.-]{0,64}(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credential)s?';
+  const name = '[A-Za-z0-9_.-]{0,64}(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|signing[_-]?key|encryption[_-]?key|client[_-]?secret|credential)s?';
   return new RegExp(`\\b(${name}(?:\\\\?["'])?\\s{0,64}[:=]\\s{0,64}(?:\\\\?["'])?)(?:${[...quoted, bare].join('|')})`, 'gi');
 })();
 
@@ -64,7 +81,7 @@ const [MULTILINE, ENCODED, FLAGS] = (() => {
   // Escaped more than once, a \u escape, a backtick, an HTML entity or percent-encoded (once or more).
   const odd = '(?:\\\\{2,16}["\']|\\\\{0,16}(?:`|u002[27])|&(?:quot|apos|#39|#x27|#34|#x22);|%(?:25){0,4}2[27])';
   const oddSeparator = '(?:=>|:=|[\uff1a\uff1d]|\\\\{1,16}u003[ad]|&#(?:58|61|x3a|x3d);|%(?:25){0,4}3[ad])';
-  const words = 'password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential';
+  const words = 'password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|signing[_-]?key|encryption[_-]?key|credential';
   const prefix = '[A-Za-z0-9_.%-]{0,64}';
   const name = `${prefix}(?:${words})s?`;
   const space = '\\s{0,64}';
@@ -77,8 +94,8 @@ const [MULTILINE, ENCODED, FLAGS] = (() => {
   const lines = `(?<open>["'])(?=[^"'\\r\\n]*\\r?\\n)(?:(?!(?<!\\\\)\\k<open>)[\\s\\S])+(?=\\k<open>(?:[\\s,;:&|)\\]}>]|$))`;
   return [
     `(\\b${name}(?:${plain})?[ \\t]{0,64}[:=][ \\t]{0,64})(?:${block}|${lines})`,
-    `(\\b(?:${name}(?:${odd}${space}(?:[:=]|${oddSeparator})|(?:${plain})?${space}(?:${oddSeparator}|[:=](?=${space}${odd})))|${more})${space})${any}`,
-    `(?<![\\w-])(--?${name}[ \\t]{1,8}(?=[^\\s]{0,255}[0-9])(?!-)|(?:-u|--user)[ =]{1,4}["']?[^\\s:"']{1,256}:)${any}`,
+    `(${WORD}(?:${name}(?:${odd}${space}(?:[:=]|${oddSeparator})|(?:${plain})?${space}(?:${oddSeparator}|[:=](?=${space}${odd})))|${more})${space})${any}`,
+    `(?:(?<![\\w-])|(?<=${ESCAPED}))(--?${name}[ \\t]{1,8}(?=[^\\s]{0,255}[0-9])(?!-)|(?:-u|--user)[ =]{1,4}["']?[^\\s:"']{1,256}:)${any}`,
   ].map((source) => new RegExp(source, 'gi'));
 })();
 
@@ -105,17 +122,19 @@ function hideUserinfo(run) {
  */
 export const PATTERNS = Object.freeze([
   { kind: 'private-key', re: /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|[\s\S]*)/g },
-  { kind: 'github-token', re: /(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})/g },
-  { kind: 'aws-access-key', re: /(?<![A-Za-z0-9])(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA)[A-Z0-9]{16}(?![A-Za-z0-9])/g },
-  { kind: 'slack-token', re: /(?<![A-Za-z0-9])(?:xox[abposr]|xapp)-[A-Za-z0-9-]{10,}/g },
-  { kind: 'api-key', re: /(?<![A-Za-z0-9])sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}/g },
-  { kind: 'stripe-key', re: /(?<![A-Za-z0-9])(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}/g },
-  { kind: 'webhook-secret', re: /(?<![A-Za-z0-9])whsec_[A-Za-z0-9+/=_-]{16,}/g },
-  { kind: 'gitlab-token', re: /(?<![A-Za-z0-9])glpat-[A-Za-z0-9_.-]{16,}/g },
-  { kind: 'cloudflare-token', re: /(?<![A-Za-z0-9])cf(?:ut|at|k)_(?=[A-Za-z_-]{0,255}[0-9])[A-Za-z0-9_-]{20,}/g },
-  { kind: 'google-api-key', re: /(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}/g },
-  { kind: 'npm-token', re: /(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}/g },
-  { kind: 'jwt', re: /(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{16,}(?:\.[A-Za-z0-9_-]+){0,4}/g },
+  { kind: 'github-token', re: shape('(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})') },
+  { kind: 'aws-access-key', re: shape('(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA)[A-Z0-9]{16}(?![A-Za-z0-9])') },
+  { kind: 'slack-token', re: shape('(?:xox[abposr]|xapp)-[A-Za-z0-9-]{10,}') },
+  { kind: 'api-key', re: shape('sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}') },
+  { kind: 'stripe-key', re: shape('(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}') },
+  { kind: 'webhook-secret', re: shape('whsec_[A-Za-z0-9+/=_-]{16,}') },
+  { kind: 'gitlab-token', re: shape('glpat-[A-Za-z0-9_.-]{16,}') },
+  { kind: 'cloudflare-token', re: shape('cf(?:ut|at|k)_(?=[A-Za-z_-]{0,255}[0-9])[A-Za-z0-9_-]{20,}') },
+  { kind: 'google-api-key', re: shape('AIza[0-9A-Za-z_-]{35}') },
+  { kind: 'npm-token', re: shape('npm_[A-Za-z0-9]{36}') },
+  // This app's own: an API token, and a connected app's access and refresh tokens (worker/routes/tokens.ts, worker/services/oauth.ts).
+  { kind: 'app-token', re: shape('sg[tor]_[A-Za-z0-9_-]{20,}') },
+  { kind: 'jwt', re: shape('eyJ[A-Za-z0-9_-]{16,}(?:\\.[A-Za-z0-9_-]+){0,4}') },
   {
     kind: 'cookie-header',
     re: COOKIES,
@@ -125,17 +144,17 @@ export const PATTERNS = Object.freeze([
   { kind: 'url-signature', re: new RegExp(`((?:[?&;]|\\\\u0026|%3F|%26)(?:sig|signature|x-(?:amz|goog)-signature)(?:=|%3D))${NOT_MARK}[^\\s"'&]{4,}`, 'gi'), keep: 1 },
   {
     kind: 'authorization-header',
-    re: new RegExp(`\\b((?:proxy-)?authorization["']?\\s{0,8}[:=]\\s{0,8}["']?(?:bearer|basic|token|digest)\\s{1,8})${NOT_MARK}[^\\s"',;]+`, 'gi'),
+    re: new RegExp(`${WORD}((?:proxy-)?authorization["']?\\s{0,8}[:=]\\s{0,8}["']?(?:bearer|basic|token|digest)\\s{1,8})${NOT_MARK}[^\\s"',;]+`, 'gi'),
     keep: 1,
   },
   // Any other scheme, or none, may hold several values (Digest, AWS4): all of it goes, to the closing quote or the end of the line.
   {
     kind: 'authorization-value',
-    re: /\b((?:proxy-)?authorization\\{0,16}["']?\s{0,8}[:=]\s{0,8}\\{0,16}["']?)(?!\s|\\{0,16}["'])(?!(?:bearer|basic|token|digest)\s{1,8}\[REDACTED:[a-z0-9-]{1,32}\](?:\s|$|\\{0,16}["'](?:[\s,;:)}\]]|$)))(?!\[REDACTED:[a-z0-9-]{1,32}\](?:["'\\\r\n]|$))(?=[^\r\n]{0,512}(?:[0-9]|\[REDACTED:))(?:(?<=["'])(?:(?!(?<=["'])["']|\\{0,16}["']\s{0,8}(?:[,}\]\r\n]|$))[^\r\n])+|(?<!["'])[^\r\n]+)/gi,
+    re: new RegExp(`${WORD}${/((?:proxy-)?authorization\\{0,16}["']?\s{0,8}[:=]\s{0,8}\\{0,16}["']?)(?!\s|\\{0,16}["'])(?!(?:bearer|basic|token|digest)\s{1,8}\[REDACTED:[a-z0-9-]{1,32}\](?:\s|$|\\{0,16}["'](?:[\s,;:)}\]]|$)))(?!\[REDACTED:[a-z0-9-]{1,32}\](?:["'\\\r\n]|$))(?=[^\r\n]{0,512}(?:[0-9]|\[REDACTED:))(?:(?<=["'])(?:(?!(?<=["'])["']|\\{0,16}["']\s{0,8}(?:[,}\]\r\n]|$))[^\r\n])+|(?<!["'])[^\r\n]+)/.source}`, 'gi'),
     keep: 1,
   },
   // A bare "Bearer <token>". A token has a digit; prose after the word does not.
-  { kind: 'bearer-token', re: new RegExp(`\\b(bearer\\s{1,8})${NOT_MARK}(?=[A-Za-z._~+/=-]{0,255}[0-9])[A-Za-z0-9._~+/=-]{20,}`, 'gi'), keep: 1 },
+  { kind: 'bearer-token', re: new RegExp(`${WORD}(bearer(?:\\s|\\+|%(?:25){0,4}20|${BACKSLASH}{1,4}[nrt]){1,8})${NOT_MARK}(?=[A-Za-z._~+/=-]{0,255}[0-9])[A-Za-z0-9._~+/=-]{20,}`, 'gi'), keep: 1 },
   // Read run by run: a password may hold "/" or "@" unescaped, and looking for the last "@" from every "://" is not linear.
   { kind: 'url-credentials', re: /[^\s"'<>]+/g, replace: hideUserinfo },
   { kind: 'multiline-assignment', re: MULTILINE, keep: 1 },
@@ -153,7 +172,7 @@ export const PATTERNS = Object.freeze([
 // word(s) name a credential (githubToken, api_key, secret_key, client_secret,
 // pwd, auth), so token_count, password_policy and author are left alone.
 // A number, array or object under such a key is replaced too (review on #659).
-const SENSITIVE_KEY = /(?:^|_)(?:passwords?|passwd|passphrases?|pass|pwd|secret|secret_?keys?|token|auth|api_?keys?|access_?keys?|authorization|cookie|private_?keys?|credentials?|session_?ids?)$/;
+const SENSITIVE_KEY = /(?:^|_)(?:passwords?|passwd|passphrases?|pass|pwd|secret|secret_?keys?|token|auth|api_?keys?|access_?keys?|authorization|cookies?|private_?keys?|signing_?keys?|encryption_?keys?|credentials?|session_?ids?)$/;
 const snake = (key) => key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[-.\s]+/g, '_').toLowerCase();
 
 export const isSensitiveKey = (key) => SENSITIVE_KEY.test(snake(key));

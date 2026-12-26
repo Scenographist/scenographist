@@ -228,7 +228,9 @@ export async function report(cwd, pulls, ref, decisions = []) {
     if (row.state === 'open' && row.carriers.every((n) => into.get(n) && into.get(n) !== branch)) row.elsewhere = true;
     if (known.has(row.number)) row.decision = known.get(row.number);
   }
-  return { ref, commit: git(cwd, ['rev-parse', ref]).out.trim(), merged: pulls.merged.length, stacked: stacked.length, rows };
+  // A change carried only by a branch that is not here looks lost, so say which were not read.
+  const unread = pulls.open.filter(({ head }) => git(cwd, ['cat-file', '-e', `${head.sha}^{commit}`], { ok: [1, 128] }).code).map(({ number }) => number);
+  return { ref, commit: git(cwd, ['rev-parse', ref]).out.trim(), unread, merged: pulls.merged.length, stacked: stacked.length, rows };
 }
 
 /** A decision settles a loss only while every pull request it relies on is on the branch. */
@@ -266,6 +268,7 @@ async function main([command, target, ...rest]) {
     const count = {};
     for (const { state } of result.rows) count[state] = (count[state] ?? 0) + 1;
     console.log(`${result.merged} merged, ${result.stacked} of them into another branch, against ${result.commit.slice(0, 8)}: ${Object.entries(count).map(([state, n]) => `${state} ${n}`).join(', ') || 'none'}`);
+    if (result.unread.length) console.log(`Not in this clone, so a change they carry can look lost: ${result.unread.map((n) => `#${n}`).join(', ')}. Run \`git fetch origin\` first; for a fork, \`git fetch origin pull/<number>/head\`.`);
     for (const row of result.rows) if (!SAFE.has(row.state) || row.state === 'arrived' || row.gone || row.gone_files) {
       console.log(`${row.state.padEnd(11)} #${row.number} into ${row.base}: ${row.title}${row.carriers ? ` (carried by ${row.carriers.map((n) => `#${n}`).join(', ')})` : ''}${row.gone ? ' (none of its lines is there today: reverted or replaced since)' : ''}${row.elsewhere ? ' (NOT into the default branch: it can be lost again)' : ''}`);
       if (row.gone_files) console.log(`              moved, rewritten or taken out since: ${row.gone_files.join(', ')}`);

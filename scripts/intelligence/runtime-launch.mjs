@@ -198,10 +198,19 @@ export async function launchRuntime({ gate, admission, registry, weightsRoot, ru
     const system = new Map();
     let socketAs = null;
 
+    /** The process may have ended before Node has heard of it: its number is then still there, as a zombie. */
+    const ended = () => {
+      if (child.exitCode !== null || child.signalCode !== null) return true;
+      try { return /^[ZX]/.test(readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').at(-1)); } catch (error) { return error.code === 'ENOENT' || error.code === 'ESRCH'; }
+    };
     /** What no longer holds, or an empty list. */
     const check = () => {
-      if (failed) return [failed];
-      if (child.exitCode !== null || child.signalCode !== null) return ['runtime: the approved process has ended'];
+      if (failed || !pid) return [failed ?? 'runtime: it could not be started'];
+      const out = ended() ? [] : inspect();
+      // It can end between two readings; what they found then says nothing about it.
+      return ended() ? ['runtime: the approved process has ended'] : out;
+    };
+    const inspect = () => {
       const out = [];
       try {
         const exe = readlinkSync(`/proc/${pid}/exe`);

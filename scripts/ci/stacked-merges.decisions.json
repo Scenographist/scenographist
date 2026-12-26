@@ -1,5 +1,5 @@
 [
-  {"number": 192, "status": "recovery-open", "by": [1024, 1034], "note": "Statuses replaced on purpose by #787. #1024 brings the late paid stage and the retry rules, #1034 the page."},
+  {"number": 192, "status": "recovered", "by": [1024, 1034], "note": "Statuses replaced on purpose by #787. #1024 brings the late paid stage and the retry rules, #1034 the page."},
   {"number": 193, "status": "recovered", "by": [345], "note": "Only one verification page differs."},
   {"number": 198, "status": "not-needed", "by": [], "note": "Five lines of a page and two of a browser test were reworded."},
   {"number": 201, "status": "not-needed", "by": [], "note": "Three lines of one file were rewritten."},

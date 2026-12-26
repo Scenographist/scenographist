@@ -635,6 +635,8 @@ node scripts/ci/stacked-merges.mjs report pulls.json
 It needs a full clone and refuses a shallow one. It compares content, not only
 history, so a squash, a cherry-pick or a change that arrived in pieces is not
 reported. Exit 0: nothing is lost. 1: something needs a person. 2: refused.
+Without the fetch, a change that only an open pull request carries looks
+`missing`; the report names every open pull request it could not read.
 
 | State | The change |
 | --- | --- |
@@ -662,14 +664,15 @@ branch being checked holds all of them. `gone` means a recovery landed and nothi
 of it is there now; `unknown`, that its change cannot be delimited in this clone. Add an entry when the report lists a new one. `--json` prints
 everything for other tools.
 
-### Result at `c6376331` (25 December 2026)
+### Result at `2c1fb053` (26 December 2026)
 
-710 merged, 85 of them into another branch: 40 `reached`, 8 `same-patch`,
+732 merged, 85 of them into another branch: 40 `reached`, 8 `same-patch`,
 3 `arrived`, 21 `open` and 13 `partial`.
 
-- **Six wait for a recovery:** #192 (#1024, #1034), #749 (#1022), #750 (#1012),
-  #754 (#1017), #756 (#1009) and #1019 (#1042, which targets
+- **Five wait for a recovery:** #749 (#1022), #750 (#1012), #754 (#1017),
+  #756 (#1009) and #1019 (#1042, which targets
   `s04/838-server-generation-gate`, not `main`).
+- **#192** is back, through #1024 and #1034.
 - **#757** was replaced by #870 in other code. Two gaps are left; the decisions file names them.
 - **Nine more** are recovered or differ in a few lines.
 - The other `open` ones are stacks that have not landed yet. #973 alone carries 12.
