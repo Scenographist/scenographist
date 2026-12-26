@@ -25,8 +25,8 @@ function storedKeys(userId: string, rows: { outputs?: unknown }[]): string[] {
     if (!Array.isArray(outputs)) continue;
     for (const output of outputs) {
       const url = (output as { url?: unknown } | null)?.url;
-      const found = typeof url === "string" ? /^\/api\/assets\/users\/([^/]+)\/(\d{4}-\d{2}-\d{2}\/asset-[\w-]+\.\w+)$/.exec(url) : null;
-      if (found?.[1] === userId) keys.add(`users/${userId}/${found[2]}`);
+      const found = typeof url === "string" ? /^\/api\/assets\/(users\/([^/]+)\/\d{4}-\d{2}-\d{2}\/asset-[\w-]+\.\w+)$/.exec(url) : null;
+      if (found?.[2] === userId) keys.add(found[1]);
     }
   }
   return [...keys];
