@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { revisionComponents, revisionDelta } from "../../shared/revision-components";
-import { applyOps, PARTS_MATERIALS_KEY, type Scene, type SceneOp } from "../../shared/scene";
+import "../../shared/registrations";
+import { COMPONENT_SPEC, componentCategory, revisionComponents, revisionDelta } from "../../shared/revision-components";
+import { applyOps, kindRegistry, PARTS_MATERIALS_KEY, type Scene, type SceneOp } from "../../shared/scene";
 import { scheduleRows } from "../../shared/lens/arch/schedule";
 import type { Take } from "../../shared/takes";
 import { json, requestAs } from "./helpers";
@@ -44,11 +45,45 @@ describe("component changes between revisions (#572)", () => {
     expect(d.lines.find((l) => l.id === "stool")!.source).toEqual({ before: null, after: { takeId: "B", objectId: "stool" } });
     expect(d.lines.find((l) => l.id === "chair-3")!.source).toEqual({ before: { takeId: "A", objectId: "chair-3" }, after: null });
   });
-  it("does not count moving, or anything outside the furniture schedule", () => {
+  it("does not count moving, or what nobody buys or builds", () => {
     const a = scene();
-    a.objects.push(obj("wall", { kind: "wall", position: { x: 0, y: 0.5, z: -5 } }));
-    expect(delta([{ type: "move", id: "chair-0", position: { x: -4, y: 0.5, z: 3 } }, { type: "rename", id: "wall", name: "North wall" }], a).counts)
+    a.objects.push(obj("massing", { kind: "volume", position: { x: 0, y: 0.5, z: -5 } }), obj("scale", { kind: "figure", position: { x: 3, y: 0.5, z: -5 } }), obj("hall", { role: "room", position: { x: 6, y: 0.5, z: -5 } }));
+    expect(delta([{ type: "move", id: "chair-0", position: { x: -4, y: 0.5, z: 3 } }, ...["massing", "scale", "hall"].map((id): SceneOp => ({ type: "rename", id, name: "Other" }))], a).counts)
       .toEqual({ preserved: 5, changed: 0, added: 0, removed: 0 });
+  });
+  it("lists the wider aperture of the wall, and leaves the wall and the other opening alone (#543)", () => {
+    const a = scene();
+    const frame = obj("frame", { kind: "wall", size: { width: 3, height: 2, depth: 0.1 }, position: { x: 0, y: 1, z: -5 } });
+    const hole = (id: string, x: number, width: number, type: string) => obj(id, { kind: "opening", parentId: "frame", params: { type }, size: { width, height: 1.5, depth: 0.1 }, position: { x, y: 1, z: -5 } });
+    a.objects.push(frame, hole("aperture", 0, 2, "window"));
+    const d = delta([{ type: "resize", id: "aperture", size: { width: 2.2, height: 1.5, depth: 0.1 } }], a);
+    expect(d.counts).toEqual({ preserved: 6, changed: 1, added: 0, removed: 0 });
+    expect(d.lines.find((l) => l.change === "changed")).toMatchObject({ id: "aperture", fields: ["size"], before: { category: "structure", size: { width: 2 } }, after: { size: { width: 2.2 } } });
+  });
+  it("sees a wider opening inside a CAD part, and not a second save of the same recipe", () => {
+    const cad = (sha: string, volumeM3: number, operationId: string) => ({ recipeSha256: sha.repeat(64), meshSha256: operationId.repeat(64), volumeM3, operationId });
+    const a = scene();
+    a.objects.push(obj("cad-frame", { kind: "native-cad", group: "set", size: { width: 3, height: 2, depth: 0.1 }, params: cad("1", 0.3, "a") }));
+    const to = (params: object) => revisionDelta({ takeId: "A", scene: a }, { takeId: "B", scene: { ...a, objects: a.objects.map((o) => (o.id === "cad-frame" ? { ...o, params: params as typeof o.params } : o)) } });
+    expect(to(cad("2", 0.27, "b")).lines.filter((l) => l.change === "changed")).toMatchObject([{ id: "cad-frame", fields: ["spec"], before: { spec: { volumeM3: 0.3 } }, after: { spec: { volumeM3: 0.27 } } }]);
+    expect(to(cad("1", 0.3, "c")).counts).toEqual({ preserved: 6, changed: 0, added: 0, removed: 0 });
+  });
+  it("tells another product of the same size from another aim, patch or purpose", () => {
+    const fixture = { type: "profile", mode: "Basic", channel: 1, universe: 1, address: 1, colour: "#ffffff", purpose: "Key", positionId: null, offset: 0, focus: { x: 0, y: 0, z: 0 }, beamAngle: 26 };
+    const a = scene();
+    a.objects.push(obj("spot", { kind: "fixture", group: "lights", params: fixture }), obj("deck", { kind: "platform", group: "set", params: { deckThickness: 0.02 } }));
+    const d = (over: object) => revisionDelta({ takeId: "A", scene: a }, { takeId: "B", scene: { ...a, objects: a.objects.map((o) => (o.id === "spot" ? { ...o, params: { ...fixture, ...over } } : o)) } });
+    expect(d({ focus: { x: 3, y: 1, z: 0 }, channel: 9, universe: 2, address: 40, purpose: "Fill" }).counts).toEqual({ preserved: 7, changed: 0, added: 0, removed: 0 });
+    expect(d({ mode: "Extended", beamAngle: 36 }).lines.find((l) => l.change === "changed")).toMatchObject({
+      id: "spot", fields: ["spec"], before: { category: "equipment", spec: { mode: "Basic", beamAngle: 26 } }, after: { spec: { mode: "Extended", beamAngle: 36 } } });
+  });
+  it("places every object kind, and names only parameters the kind has", () => {
+    const left = Array.from(kindRegistry.keys()).filter((kind) => componentCategory(obj("x", { kind, group: "set" })) === null);
+    expect(left.sort()).toEqual(["figure", "part", "volume", "world"]);
+    for (const [kind, spec] of Object.entries(COMPONENT_SPEC)) {
+      const schema = kindRegistry.get(kind)!.params as unknown as { shape: Record<string, unknown> };
+      expect(Object.keys(schema.shape), kind).toEqual(expect.arrayContaining(Object.keys(spec)));
+    }
   });
   it("counts a recoloured palette entry on every component that uses it", () => {
     const d = delta([recolour, { type: "set scene setting", key: PARTS_MATERIALS_KEY, value: palette("#112233") }]);

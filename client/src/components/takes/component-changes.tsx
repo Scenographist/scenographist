@@ -1,15 +1,15 @@
 /**
- * What each scheduled piece is in two frozen takes (#572): which stayed the
- * same, and what changed on the others, finishes among them. One line for each
+ * What each piece is in two frozen takes (#572), furniture, structure and
+ * equipment: which stayed the same, and what changed on the others. One line for each
  * object, by its id, so one of five matching chairs is one line and not two
  * rows. No prices here, and moving a piece is not a change to it.
  */
 import { memo, useId, useMemo } from "react";
-import { revisionDelta, type Component, type ComponentField, type ComponentFinish, type ComponentLine, type RevisionDelta } from "@shared/revision-components";
+import { COMPONENT_SPEC, revisionDelta, type Component, type ComponentCategory, type ComponentField, type ComponentFinish, type ComponentLine, type RevisionDelta, type SpecValue } from "@shared/revision-components";
 import type { Scene } from "@shared/scene";
 import type { Take } from "@shared/takes";
 import { Button } from "@/components/ui/button";
-import { formatLength, formatWorkshop } from "@/lib/units";
+import { formatLength, formatVolume, formatWorkshop } from "@/lib/units";
 
 type Side = Pick<Take, "id" | "number"> & { snapshot: Scene };
 const size = (s: Component["size"]) => `${formatLength(s.width)} × ${formatLength(s.depth)} × ${formatLength(s.height)}`;
@@ -45,16 +45,32 @@ function sizeChanges(a: Component["size"], b: Component["size"]) {
   });
 }
 
-const fieldNames: Record<ComponentField, string> = { item: "Name", size: "Size", asset: "Model", finish: "Finish", provenance: "Provenance" };
-function details(line: ComponentLine, partName: (id: string) => string): { field: string; text: string }[] {
+/** "Mode Basic → Extended", one for each that is not the same. */
+function specChanges(a: Component, b: Component, kind: string) {
+  return Object.entries(COMPONENT_SPEC[kind] ?? {}).filter(([k]) => a.spec[k] !== b.spec[k]).map(([k, what]) => {
+    const { label, unit } = what!;
+    if (unit === "digest") return `${label} changed`;
+    const said = (v: SpecValue | undefined) => (v === undefined ? "not set" : unit === "m" ? formatWorkshop(v as number) : unit === "m³" ? formatVolume(v as number) : unit === "mm" ? `${v} mm` : `${v}${unit ?? ""}`);
+    const [x, y] = [said(a.spec[k]), said(b.spec[k])];
+    return x === y ? `${label} ${y}, changed by less than this shows` : `${label} ${x} → ${y}`;
+  });
+}
+
+const categoryNames: Record<ComponentCategory, string> = { furniture: "Furniture", structure: "Structure", equipment: "Equipment" };
+const order: ComponentCategory[] = ["furniture", "structure", "equipment"];
+const rank = (line: ComponentLine) => order.indexOf((line.after ?? line.before)!.category);
+const fieldNames: Record<ComponentField, string> = { item: "Name", category: "Listed as", size: "Size", asset: "Model", finish: "Finish", spec: "Details", provenance: "Provenance" };
+function details(line: ComponentLine, partName: (id: string) => string, kind: string): { field: string; text: string }[] {
   const { before, after } = line;
   if (!before || !after) return [];
   return line.fields.flatMap((field) => {
     const said = {
       item: () => [`${before.item} → ${after.item}`],
+      category: () => [`${categoryNames[before.category]} → ${categoryNames[after.category]}`],
       size: () => sizeChanges(before.size, after.size),
       asset: () => [!before.asset ? "added" : !after.asset ? "removed" : "replaced"],
       finish: () => finishChanges(before, after, partName),
+      spec: () => specChanges(before, after, kind),
       provenance: () => [`${before.provenance} → ${after.provenance}`],
     }[field]();
     return said.map((text) => ({ field: fieldNames[field], text }));
@@ -81,17 +97,19 @@ export const ComponentChanges = memo(function ComponentChanges({ a, b, delta, sc
     const part = [...b.snapshot.objects, ...a.snapshot.objects].find((o) => o.id === id), name = part?.params?.name;
     return typeof name === "string" && name ? name : part?.name ?? "Part";
   };
-  const differ = delta.lines.filter((l) => l.change !== "preserved"), same = delta.lines.filter((l) => l.change === "preserved");
-  // In both takes, but furniture in only one of them: a new name or role did that, nothing was added or removed.
+  const kindOf = (id: string) => (b.snapshot.objects.find((o) => o.id === id) ?? a.snapshot.objects.find((o) => o.id === id))?.kind ?? "";
+  const lines = [...delta.lines].sort((x, y) => rank(x) - rank(y));
+  const differ = lines.filter((l) => l.change !== "preserved"), same = lines.filter((l) => l.change === "preserved");
+  // In both takes, but a component in only one of them: a new name or role did that, nothing was added or removed.
   const relisted = (line: ComponentLine) => line.change !== "changed" && line.change !== "preserved" && both.has(line.id);
-  const counts = ([["changed", "changed"], ["added", "added"], ["removed", "removed"], ["listed", "on the schedule in one take only"], ["preserved", "unchanged"]] as const)
+  const counts = ([["changed", "changed"], ["added", "added"], ["removed", "removed"], ["listed", "listed in one take only"], ["preserved", "unchanged"]] as const)
     .map(([k, word]) => [delta.lines.filter((l) => (relisted(l) ? "listed" : l.change) === k).length, word] as const).filter(([n]) => n).map(([n, word]) => `${n} ${word}`);
   return (
     <section aria-labelledby={ids} data-testid="component-changes" className="space-y-1 text-xs">
       <h3 id={ids} className="font-serif text-lg">Components</h3>
       <p className="text-muted-foreground">
-        {counts.length ? `${counts.join(" · ")} from Take ${a.number} to Take ${b.number}. Moving a piece is not counted.` : "No furniture or props on the schedule in either take."}{" "}
-        Platforms, stairs, walls, columns and light fixtures are not listed here.
+        {counts.length ? `${counts.join(" · ")} from Take ${a.number} to Take ${b.number}. Moving a piece, aiming a light and patching it are not counted.` : "Nothing to list in either take."}{" "}
+        Massing volumes, rooms, scale figures and worlds are not listed here.
       </p>
       {differ.length > 0 && (
         <ul aria-label="Components that differ" className="font-mono">
@@ -105,9 +123,9 @@ export const ComponentChanges = memo(function ComponentChanges({ a, b, delta, sc
                   <p>{piece.item}</p>
                   <ul className="text-muted-foreground">
                     {line.before && line.after
-                      ? details(line, partName).map((d, i) => <li key={i}><span className="text-foreground">{d.field}</span> · {d.text}</li>)
+                      ? details(line, partName, kindOf(line.id)).map((d, i) => <li key={i}><span className="text-foreground">{d.field}</span> · {d.text}</li>)
                       : <li>{size(piece.size)} · {finishes(piece, partName)}</li>}
-                    <li>{relisted(line) ? `In both takes · on the furniture schedule only in Take ${line.after ? b.number : a.number}` : line.before && line.after ? `In Take ${a.number} and Take ${b.number}` : `Only in Take ${line.after ? b.number : a.number}`}</li>
+                    <li>{categoryNames[piece.category]} · {relisted(line) ? `In both takes · listed only in Take ${line.after ? b.number : a.number}` : line.before && line.after ? `In Take ${a.number} and Take ${b.number}` : `Only in Take ${line.after ? b.number : a.number}`}</li>
                   </ul>
                 </div>
                 {onShow && (now
@@ -122,7 +140,7 @@ export const ComponentChanges = memo(function ComponentChanges({ a, b, delta, sc
         <details className="group">
           <summary className="flex min-h-11 cursor-pointer items-center gap-1 text-muted-foreground md:min-h-8"><span aria-hidden className="group-open:rotate-90">▸</span>{same.length} unchanged</summary>
           <ul aria-label="Unchanged components" className="font-mono text-muted-foreground">
-            {same.map((line) => <li key={line.id} className="border-t py-1"><span className="text-foreground">{line.after!.item}</span> · {size(line.after!.size)} · {finishes(line.after!, partName)}</li>)}
+            {same.map((line) => <li key={line.id} className="border-t py-1"><span className="text-foreground">{line.after!.item}</span> · {categoryNames[line.after!.category]} · {size(line.after!.size)} · {finishes(line.after!, partName)}</li>)}
           </ul>
         </details>
       )}
