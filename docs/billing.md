@@ -131,3 +131,16 @@ or altering a migration. The owner must approve that additive schema change
 (the original issue requested none) and apply it before deploying either build.
 Environment-specific admin readiness and generation-entry-point integration
 remain blocked on #128's available contract; no readiness endpoint is invented.
+
+## Payment being confirmed
+
+`GET /api/billing/status` (#1082) returns the recorded plan and `pendingCheckout`, so every
+device shows "Confirming payment…" for the same payment:
+
+- `none`: no checkout, an expired one, or a plan change recorded since it began.
+- `open`: started and not paid. Plans stay on sale; the checkout guard still allows one at a time.
+- `confirming`: Stripe says it is complete and the webhook has not recorded a plan yet.
+- `unknown`: Stripe or the stored attempt could not be read. The browser then uses its own
+  ten-minute note, as before.
+
+Stripe is asked (a read) only while an attempt is unsettled. Nothing is written.

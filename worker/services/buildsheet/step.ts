@@ -9,8 +9,9 @@
  * Axes: the piece's local frame is x across the width, y up and z from the
  * front (0) to the back. CAD tools expect Z up, so the file writes
  * X = x, Y = z (front to back, away from the viewer) and Z = y (up). That keeps
- * right, back and up in the piece convention. Swapping Y and Z reverses
- * handedness; this is a piece-local CAD convention, not the IFC/MVR scene map.
+ * right, back and up in the piece convention, where z runs away from the viewer.
+ * It is not the scene map: anything in the right-handed Y-up scene frame has to
+ * pass -z, or the file holds its mirror image.
  *
  * Build-sheet routes accept exact template pieces (#33). The separate bounded
  * custom CAD route (#41) labels its dimensional source unreviewed; exporting a

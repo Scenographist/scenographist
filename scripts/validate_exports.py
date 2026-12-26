@@ -25,6 +25,7 @@ import math
 import sys
 import zipfile
 from verify_ifc_geometry import verify as verify_ifc_geometry
+from verify_ifc_voids import verify as verify_ifc_voids
 from io import BytesIO
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -266,6 +267,7 @@ def main() -> int:
         ("DXF", lambda: validate_dxf(out / "scene.dxf")),
         ("IFC", read_ifc),
         ("IFC parametric geometry", lambda: verify_ifc_geometry(out / "ifc-parametric")),
+        ("IFC wall voids", lambda: verify_ifc_voids(out / "ifc-voids")),
         ("USD", lambda: validate_usd(out / "usd", expected["usdLayers"])),
         ("GLB", lambda: validate_glb(out / "layout.glb", expected)),
     ):

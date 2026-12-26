@@ -13,6 +13,9 @@ mirrors="${APT_MIRRORS_FILE:-/etc/apt/apt-mirrors.txt}"
 only="${APT_CONF_DIR:-/etc/apt/apt.conf.d}/99-download-only"
 playwright="${PLAYWRIGHT_BIN:-node_modules/.bin/playwright}"
 
+# macOS needs no system packages and has no apt.
+if [[ "$(uname -s)" == Darwin ]]; then exec "$playwright" install "$@"; fi
+
 bash "$(dirname "${BASH_SOURCE[0]}")/drop-microsoft-apt.sh" "${APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
 
 # While this file exists apt-get downloads and never installs, so it must not outlive the download.

@@ -103,6 +103,19 @@ export async function heartbeatFleetNode(env: Env, node: FleetIdentity, input: z
   if (result.meta.changes !== 1) throw new ApiError(409, "Heartbeat did not advance");
 }
 
+/**
+ * Whether any machine here could take work now, as yes or no (#1143). Outside the
+ * test environment no machine can enrol (requireLocalFleet), so nothing is read.
+ */
+export async function machineReady(env: Env, now = Date.now()): Promise<boolean> {
+  if (env.ENVIRONMENT !== "test") return false;
+  return !!await env.DB.prepare(
+    `SELECT 1 FROM fleet_nodes n JOIN fleet_pools p ON p.id = n.pool_id AND p.environment = n.environment
+      WHERE n.environment = ? AND p.dispatch_enabled = 1 AND n.desired_state = 'active' AND n.last_seen_ms > ?
+        AND n.credential_expires_ms > ? AND ${validRelease} AND NOT ${failingNode} LIMIT 1`,
+  ).bind(env.ENVIRONMENT, now - FRESHNESS_MS, now).first();
+}
+
 interface RegistryNodeRow {
   id: string;
   pool_id: string;

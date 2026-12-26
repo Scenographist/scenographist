@@ -8,7 +8,8 @@ import { sweepDeleted } from "../services/deletions";
 import { revokeGrant } from "../services/oauth";
 import { revokeAdmin } from "../services/admin/grants";
 import { sweepRevocations } from "../services/withdrawals";
-import { COVERAGE_OBJECT, WITHDRAWAL_RETENTION_DAYS, type WithdrawalLog } from "../durable/WithdrawalLog";
+import { COVERAGE_OBJECT, type WithdrawalLog } from "../durable/WithdrawalLog";
+import { WITHDRAWAL_RETENTION_DAYS } from "../../shared/withdrawal-history";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 let user: TestUser;
@@ -234,6 +235,17 @@ it("drops old entries from the front only, never past an unconfirmed one", async
   await done("f");
   history = await log().history();
   expect([history.entries.map(e => e.sequence), history.prunedThrough, history.through]).toEqual([[3, 4, 5, 6], 2, 6]);
+});
+
+it("a sweep that finds more than it can record fails, and does not claim to cover them", async () => {
+  const start = Date.now(), covered = () => log(COVERAGE_OBJECT).covered();
+  await sweepRevocations(env, start);
+  const before = await covered();
+  await env.DB.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1001)
+    INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, revoked_at) SELECT 'bulk-' || i, ?, 'hash-' || i, 'bulk', 'other', ? FROM n`)
+    .bind(user.id, new Date(start).toISOString()).run();
+  await expect(sweepRevocations(env, start + HOUR)).rejects.toThrow("Too many");
+  expect(await covered()).toEqual(before);
 });
 
 it("coverage starts when recording does, survives a short outage, and ends when recording stops", async () => {

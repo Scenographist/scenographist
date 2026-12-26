@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Euler, Matrix4, Vector3 } from 'three';
 import { unzipSync, strFromU8 } from 'fflate';
 import { rigMvr, inspectRig, generalSceneDescription, gdtfFileName, mvrWarnings, beamAlignment } from '../../shared/export/mvr';
@@ -238,4 +238,14 @@ describe('flat rig MVR option (#144)', () => {
     const bad = await requestAs(user, `/api/scenes/${scene.id}/exports/plan`, json('POST', { kind: 'stage', options: { mvrHierarchy: 'tree' } }));
     expect(bad.status).toBe(400);
   });
+});
+
+it('gives the same bytes for the same rig whenever it is written', () => {
+  try {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-08T10:00:00Z'));
+    const first = rigMvr(source());
+    vi.setSystemTime(new Date('2026-12-09T11:30:00Z'));
+    expect(Buffer.compare(Buffer.from(rigMvr(source())), Buffer.from(first))).toBe(0);
+  } finally { vi.useRealTimers(); }
 });

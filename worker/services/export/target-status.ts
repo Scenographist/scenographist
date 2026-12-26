@@ -14,6 +14,8 @@ import { effectiveMaterialKey, type Scene, type SceneObject } from "../../../sha
 import { colliders } from "../../../shared/lens/games/collision";
 import { gamesSettings, verifiedLodKeys } from "../../../shared/lens/games/schema";
 import { filmSettings } from "../../../shared/lens/film/schema";
+import { scoreOf } from "../../../shared/playback/score";
+import { soundLayoutOf } from "../../../shared/sound/layout";
 import type { WorldParams } from "../../../shared/world";
 import { assetObjects, cameraObjects, lightObjects } from "./usda";
 import { WORLD_SPLAT_FORMATS } from "./contributors";
@@ -124,6 +126,18 @@ const RULES: Record<string, Rule> = {
       ?? (!verifiedLodKeys(gamesSettings(source.original), o).length ? "out of date with their source model; remake the LODs"
         : !verifiedLodKeys(gamesSettings(source.exported), o).length ? "turned off by the LOD option"
         : missingCopy(source, `engine/lods/${fileStem(o.id)}_lod`)),
+  },
+  timing: {
+    one: "cue or sound source", many: "cues and sound sources",
+    none: "This scene has no cues or sound sources.",
+    // A value that cannot be read still counts, so it never looks like an empty one.
+    items: ({ original }) => {
+      const score = scoreOf(original), sound = soundLayoutOf(original);
+      return [
+        ...(score.status === "ok" ? score.score.cues.map(({ id }) => ({ id })) : score.status === "legacy" ? [] : [{ id: "score" }]),
+        ...(sound.state === "present" ? sound.layout.emitters.map(({ id }) => ({ id })) : sound.state === "absent" ? [] : [{ id: "sound" }]),
+      ];
+    },
   },
   "arch-sheets": {
     one: "wall or opening", many: "walls or openings",

@@ -128,6 +128,14 @@ it('binds the STEP archive to an owned frozen take and deduplicates a repeated d
   expect(manifest.definitions[0].volumeM3).toBeCloseTo(0.0002 - Math.PI * 0.01 ** 3, 12);
   expect(strFromU8(archive['assembly.step'])).toContain('CYLINDRICAL_SURFACE');
 
+  // The second part is at z = 5 mm in the scene. ?writer=1 gives the mirrored file of earlier releases, for comparison only.
+  const placed = (m: { occurrences: { translationMm: number[] }[] }) => m.occurrences.map((o) => o.translationMm[1]).filter((y) => y !== 0);
+  const before = await requestAs(owner, `${download}?writer=1`);
+  const old = JSON.parse(strFromU8(unzipSync(new Uint8Array(await before.arrayBuffer()))['manifest.json']));
+  expect(placed(old).length).toBeGreaterThan(0);
+  expect(placed(manifest)).toEqual(placed(old).map((y) => -y));
+  expect((await requestAs(owner, `${download}?writer=3`)).status).toBe(400);
+
   const later = await getScene(owner, scene.id);
   expect((await requestAs(owner, apply, json('POST', {
     operationId: 'later', objectId: b.objectId, baseRevision: later.revision, spec,

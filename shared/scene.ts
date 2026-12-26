@@ -883,7 +883,9 @@ export function validateScene(scene: Scene): SceneViolation[] {
       continue;
     }
     if (takesBounds(o.kind) && outsideBounds(box, scene.bounds))
-      add("out-of-bounds", "Object lies outside the footprint or height", o.id);
+      add("out-of-bounds", scene.discipline === "stage"
+        ? "Object lies outside the playing area's footprint or height. Only audience seating, lighting positions and fixtures may sit outside it"
+        : "Object lies outside the footprint or height", o.id);
   }
   // Calculate each rotated box once. The pairwise loop is bounded by the
   // object budget, but recomputing trigonometry for every pair made large

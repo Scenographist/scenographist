@@ -43,6 +43,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await page.route("**/commands/apply", async (route) => { await gate; await route.continue(); });
     await page.goto(`/studio/${scene.id}?workspace=advanced`);
     const command = page.getByRole("combobox", { name: "Command" });
+    // Said before anything is typed (#1143); the local Worker has no model. The whole reason shows on focus.
+    await expect(command).toHaveAttribute("placeholder", /^Commands unavailable/);
+    const note = page.getByTestId("command-rail-unavailable");
+    expect((await note.boundingBox())!.width).toBeLessThanOrEqual(1);
+    await command.focus();
+    await expect(note).toHaveText("Editing by written command is not set up here yet. Type / for actions.");
+    expect((await note.boundingBox())!.width).toBeGreaterThan(200);
     await command.fill("move the bench to 3 m");
     await command.press("Enter");
     const card = page.getByRole("region", { name: "Proposed operations" });

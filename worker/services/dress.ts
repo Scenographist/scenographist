@@ -12,6 +12,7 @@ import { priceFor } from "./pricing";
 import type { ProviderId } from "./providers";
 import { dressSettings, UNDRESSED_KINDS, type Quality } from "../../shared/dress";
 import { paletteConstraint, type Scene, type SceneObject } from "../../shared/scene";
+import { ownsKey } from "../lib/storage-keys";
 
 /** One mapping from quality to provider; a per-object override wins. */
 export const QUALITY_PROVIDER: Record<Quality, ProviderId> = { draft: "meshy", final: "meshy" };
@@ -57,7 +58,7 @@ export function objectJob(
   batchId: string | null,
 ) {
   const provider = providerFor(input.quality, input.provider);
-  if (input.referenceKey && (!input.referenceKey.startsWith(`users/${userId}/`) || input.referenceKey.includes("..")))
+  if (input.referenceKey && !ownsKey(userId, input.referenceKey))
     throw badRequest("Reference image must belong to you");
   const prompt = input.prompt ?? buildObjectPrompt(object, dressSettings(scene).style);
   const sent = withPalette(prompt, scene);
