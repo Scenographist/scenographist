@@ -1,6 +1,7 @@
 import { workspaceCreditBalance } from "../services/workspace-credits";
 import { isMonthlyPlanPrice, paidPlan } from "../../shared/billing-sale";
-import { startBillingCheckout } from "../services/billing-checkout";
+import { pendingCheckout, startBillingCheckout } from "../services/billing-checkout";
+import type { BillingStatus } from "../../shared/billing-status";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
@@ -36,6 +37,20 @@ billing.get("/api/billing/credits", async c => {
   return c.json(balance
     ? { status: "funded", unit: "microcredits", ...balance }
     : { status: "unfunded", unit: "microcredits", available: null, reserved: null, spent: null });
+});
+
+/** The recorded plan, and whether a payment still waits for the webhook, the same on every device. */
+billing.get("/api/billing/status", async (c) => {
+  c.header("Cache-Control", "private, no-store");
+  const userId = c.get("userId");
+  const row = (await c.env.DB.prepare("SELECT subscription_tier, subscription_status, subscription_event_at FROM users WHERE id = ?")
+    .bind(userId)
+    .first<Pick<AccountRow, "subscription_tier" | "subscription_status" | "subscription_event_at">>())!;
+  return c.json({
+    tier: row.subscription_tier,
+    status: row.subscription_status,
+    pendingCheckout: await pendingCheckout(c.env.BUCKET, c.env.STRIPE_SECRET_KEY, { userId, recordedAt: row.subscription_event_at }),
+  } satisfies BillingStatus);
 });
 
 billing.get("/api/stripe/prices", async (c) => {
