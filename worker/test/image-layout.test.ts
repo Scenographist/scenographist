@@ -173,6 +173,13 @@ describe("proposal and apply", () => {
       json("POST", { baseRevision: scene.revision, objectIds: ["sofa"], provenance: "exact" }));
     expect(res.status).toBe(400);
   });
+  it("says why a layout stopped when it was cancelled from the queue (#159)", async () => {
+    const res0 = await call(user, `/api/scenes/${scene.id}/image-layouts`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ assetKey: imageKey }) });
+    const { jobId } = (await res0.json()) as { jobId: string };
+    expect((await call(user, `/api/jobs/${jobId}/cancel`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: "No longer needed" }) })).status).toBe(200);
+    const body = (await (await call(user, `/api/scenes/${scene.id}/image-layouts/${jobId}`)).json()) as { status: string; error: string };
+    expect(body).toMatchObject({ status: "cancelled", error: "No longer needed", objects: [] });
+  });
   it("refuses another user's job and scene", async () => {
     const jobId = await started();
     expect((await call(other, `/api/scenes/${scene.id}/image-layouts/${jobId}`)).status).toBe(404);

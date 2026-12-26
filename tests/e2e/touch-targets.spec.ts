@@ -42,7 +42,7 @@ for (const [width, height] of sizes) {
     await noTargetSizeViolations(page);
   });
 
-  test(`queue and Voice have no small targets at ${width}x${height}`, async ({ page, context }) => {
+  test(`the queue and the spoken brief have no small targets at ${width}x${height}`, async ({ page, context }) => {
     await page.setViewportSize({ width, height });
     await fixtureOwner(context, 'touch-targets');
     await page.goto('/queue');
@@ -50,17 +50,17 @@ for (const [width, height] of sizes) {
     if (await dashboard.count()) expect((await dashboard.boundingBox())!.height).toBeGreaterThanOrEqual(24);
     await noTargetSizeViolations(page);
 
+    // Speaking a brief is part of New scene; the old address opens it there.
     await page.goto('/voice');
-    const brief = page.getByRole('textbox', { name: 'Scene brief' });
+    const brief = page.getByRole('textbox', { name: 'Design brief or script page' });
     const box = (await brief.boundingBox())!;
     expect(box.height).toBeGreaterThanOrEqual(44);
-    if (width < 640) expect(box.width).toBeGreaterThanOrEqual(width - 64);
-    for (const name of ['Send', 'Start voice input']) {
-      const b = (await page.getByRole('button', { name }).boundingBox())!;
-      expect(Math.min(b.width, b.height), name).toBeGreaterThanOrEqual(40);
+    for (const name of ['Speak', 'Sketch']) {
+      const b = (await page.getByRole('button', { name, exact: true }).boundingBox())!;
+      expect(Math.min(b.width, b.height), name).toBeGreaterThanOrEqual(width < 640 ? 44 : 24);
     }
     // Disabled controls let the pointer through by design; the sidebar scrolls under its footer.
-    await hitsItself(page, 'main button:not([disabled])');
+    await hitsItself(page, '[role="dialog"] button:not([disabled])');
     await noTargetSizeViolations(page);
   });
 }

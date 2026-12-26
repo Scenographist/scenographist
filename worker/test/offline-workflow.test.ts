@@ -102,10 +102,19 @@ describe("the rules path", () => {
     expect(widths(run.rows)).toEqual([change]);
   });
 
-  it.each(["Make it feel warmer", "Do not widen the display opening by 20 cm", "Widen the doorway by 20 cm", "Widen the display opening by 20 cm and remove the stage"])(
+  it("asks which object is meant when none has that name", async () => {
+    expect(await rules("Widen the doorway by 20 cm")).toMatchObject({ outcome: "question", question: "unknown-object", rows: [] });
+  });
+
+  it.each(["Make it feel warmer", "Do not widen the display opening by 20 cm"])(
     "abstains: %s", async (request) => {
       expect(await rules(request)).toMatchObject({ outcome: "abstained", rows: [] });
     });
+
+  it("never applies half of a request with two instructions", async () => {
+    const run = await rules("Widen the display opening by 20 cm and remove the stage");
+    expect(run).toMatchObject({ outcome: "question", question: "unsupported-notation", rows: [] });
+  });
 
   it("asks when two objects share the name, or one is named while another is picked", async () => {
     expect(await rules("Widen the stage by 20 cm", ["opening"])).toMatchObject({ outcome: "ambiguous", rows: [{ kind: "choice" }] });
