@@ -34,7 +34,8 @@ export function briefDestination(list: ProjectList, chosenId: string, newName: s
     if (list.error && !list.fetching) return { state: "failed", message: list.error.message };
     return { state: "loading" };
   }
-  if (chosenId) {
+  // With none left there is nothing to choose again: the brief starts in a new one.
+  if (chosenId && projects.length) {
     const chosen = projects.find((p) => p.id === chosenId);
     // An explicit pick survives the list resolving; a removed or inaccessible
     // one is never swapped for another project silently.

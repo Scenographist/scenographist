@@ -8,6 +8,7 @@
  * this module produces a retail tariff. Reservations and balances stay with
  * S06 (#360); this module only attributes what compute cost.
  */
+import { deviceNameKind } from "../device-class";
 import { add, cmp, div, fromInteger, isNegative, mul, parseDecimal, sub, sum, toExactString, type Exact } from "./exact";
 
 export const COST_COMPONENTS = ["boot", "warm-compute", "idle", "retry", "failed-attempt", "storage", "transfer", "teardown"] as const;
@@ -214,14 +215,14 @@ export interface BackendEvidence {
   deviceName: string | null;
 }
 
-const CPU_BACKENDS = new Set(["cpu", "llvmpipe", "swiftshader", "software"]);
-
 /** A GPU VM running a CPU recipe, or a renderer that fell back, is CPU evidence. */
 export function acceleratedEvidence(e: BackendEvidence): { counts: boolean; reason: string } {
   if (!e.actual) return { counts: false, reason: "actual backend not recorded by the run" };
-  if (CPU_BACKENDS.has(e.actual.toLowerCase())) return { counts: false, reason: `actual backend ${e.actual} is CPU evidence` };
+  if (deviceNameKind(e.actual) === "software") return { counts: false, reason: `actual backend ${e.actual} is CPU evidence` };
   if (e.requested !== "gpu") return { counts: false, reason: "recipe requested CPU" };
   if (!e.deviceName) return { counts: false, reason: "accelerator device not recorded" };
+  // A GPU API such as Vulkan can run on the CPU: the device name decides, not the API.
+  if (deviceNameKind(e.deviceName) !== "not-software") return { counts: false, reason: `device ${e.deviceName} is not a known hardware GPU` };
   return { counts: true, reason: `${e.actual} on ${e.deviceName}` };
 }
 

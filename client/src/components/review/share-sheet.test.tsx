@@ -148,6 +148,8 @@ it("does not let an old request unlock a newer request after closing and reopeni
   await waitFor(() => expect(screen.getByTestId("share-create")).toHaveProperty("disabled", false));
   fireEvent.click(screen.getByTestId("share-create"));
   rerender(view(false)); rerender(view(true));
+  // Opening again reads the takes again before one can be pinned.
+  await waitFor(() => expect(screen.getByTestId("share-create")).toHaveProperty("disabled", false));
   fireEvent.click(screen.getByTestId("share-create"));
   await waitFor(() => expect(finishes).toHaveLength(2));
   expect(screen.getByTestId("share-create").textContent).toBe("Creating link…");
@@ -248,4 +250,25 @@ it("does not expose or copy a late comment link after the selected object change
   expect(screen.queryByLabelText("Created review link")).toBeNull();
   expect(writeText).not.toHaveBeenCalled();
   expect(screen.getByTestId("share-create")).toHaveProperty("disabled", true);
+});
+
+it("shares the newest take when another screen kept an older list", async () => {
+  const posts: { takeId?: string }[] = [];
+  let answer = () => {};
+  const wait = new Promise<void>((done) => { answer = done; });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/takes")) { await wait; return respond(200, { takes: [take(1), take(2)] }); }
+    if (init?.method === "POST") { posts.push(JSON.parse(init.body as string)); return respond(201, { path: "/review/abc" }); }
+    return respond(200, []);
+  }));
+  // As Takes or Export left it, before take 2 was saved in another tab.
+  queryClient.setQueryData(["/api/scenes/s1/takes"], { takes: [take(1)] });
+  render(<QueryClientProvider client={queryClient}><ShareSheet open onOpenChange={() => {}} sceneId="s1" /></QueryClientProvider>);
+  const create = screen.getByTestId("share-create") as HTMLButtonElement;
+  expect(create.disabled).toBe(true);
+  answer();
+  await waitFor(() => expect(create.disabled).toBe(false));
+  fireEvent.click(create);
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0].takeId).toBe("take-2");
 });
