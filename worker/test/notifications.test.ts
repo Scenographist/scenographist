@@ -150,7 +150,7 @@ describe("a job that ends", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
   afterEach(() => { restore(); env.TRIPO_API_KEY = key; });
-  const insert = () => insertJob(env, { userId: f.owner.id, sceneId: f.scene.id, request: { kind: "prompt", provider: "tripo", userId: f.owner.id, prompt: "Synthetic" } });
+  const insert = () => insertJob(env, { userId: f.owner.id, sceneId: f.scene.id, request: { kind: "prompt", provider: "tripo", userId: f.owner.id, sceneId: f.scene.id, prompt: "Synthetic" } });
   const alarm = (id: string) => runDurableObjectAlarm(env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(id)));
   const status = (id: string) => env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ?").bind(id).first("status");
 
