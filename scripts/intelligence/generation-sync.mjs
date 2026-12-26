@@ -241,8 +241,10 @@ export class GenerationStore {
     this.#root = realpathSync(root);
     this.#file = join(this.#root, 'generations.json');
     this.#options = options;
-    // A caller may ask for less room, never for more.
-    this.#maxBytes = Math.min(options.maxStoreBytes ?? MAX_STORE_BYTES, MAX_STORE_BYTES);
+    // A caller may ask for less room, never for more. It counts for installs only: turning a package off always fits.
+    const { maxStoreBytes = MAX_STORE_BYTES } = options;
+    requireThat(Number.isSafeInteger(maxStoreBytes) && maxStoreBytes > 0, 'invalid-policy');
+    this.#maxBytes = Math.min(maxStoreBytes, MAX_STORE_BYTES);
     const { checkpoint } = options;
     if (checkpoint instanceof FileCheckpoint) {
       // A checkpoint inside the store would be restored together with it.
@@ -309,7 +311,7 @@ export class GenerationStore {
       const result = change(state);
       if (!result.next) return result.value;
       const bytes = Buffer.from(canonicalJson(result.next));
-      requireThat(bytes.length <= this.#maxBytes, 'store-full');
+      requireThat(bytes.length <= MAX_STORE_BYTES, 'store-full');
       // Check the exact persisted representation before activation.
       parseJson(decodeUtf8(bytes));
       const before = recordDigest(state);
@@ -375,7 +377,9 @@ export class GenerationStore {
       } else requireThat(g.number === 1, 'stale-generation');
       let history = [...state.history, bundle].slice(-KEEP);
       // Large packages: keep fewer earlier ones, rather than refuse every new one from here on.
-      while (history.length > 1 && Buffer.byteLength(canonicalJson({ ...state, active: digest, history })) > this.#maxBytes) history = history.slice(1);
+      const fits = () => Buffer.byteLength(canonicalJson({ ...state, active: digest, history })) <= this.#maxBytes;
+      while (history.length > 1 && !fits()) history = history.slice(1);
+      requireThat(fits(), 'store-full');
       return {
         next: { ...state, active: digest, history },
         value: { digest, duplicate: false },

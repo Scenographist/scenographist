@@ -288,6 +288,9 @@ test('large packages push out the oldest ones, and only one that is too large by
   assert.equal(small.rollback(two.digest), two.digest);
   rejects(() => f.open({ maxStoreBytes: Math.round(size / 2) }).install(f.build([entry], { predecessor: third.generation })), 'store-full');
   assert.equal(small.read('retrieval', RECORD.testedSha).generation.number, 2);
+  assert.equal(f.open({ maxStoreBytes: 1 }).rollback(null), null, 'turning it off always works');
+  assert.equal(small.read('retrieval', RECORD.testedSha), null);
+  for (const maxStoreBytes of [0, NaN, 1.5, '9']) rejects(() => f.open({ maxStoreBytes }), 'invalid-policy');
 });
 
 test('an approval counts for as long as the collector allows, and no longer', (t) => {

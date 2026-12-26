@@ -162,7 +162,8 @@ const answersOf = (oracle) => Object.entries(oracle.answers).flatMap(([taskId, a
  */
 export function contamination(suite, oracle, corpus = null) {
   const places = [
-    ...suite.tasks.map((t) => ({ where: `suite task ${t.id}`, text: t.prompt })),
+    { where: 'suite id', text: suite.id },
+    ...suite.tasks.flatMap((t) => [{ where: `suite task ${t.id}`, text: t.prompt }, { where: `task id ${t.id}`, text: t.id }]),
     // Retrieval hands over a document's id as well as its text.
     ...(corpus ? corpus.docs.flatMap((d) => [{ where: `corpus doc ${d.id}`, text: d.text }, { where: `corpus id ${d.id}`, text: d.id }]) : []),
   ].map((p) => ({ ...p, norm: normalise(p.text) }));

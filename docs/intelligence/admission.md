@@ -128,8 +128,9 @@ CI runs it in `validate` through the existing
   commit, subject and producer, and that id stays refused as `revoked-key`.
   The way out is new evidence, for example from a new run on a later commit.
   A second review of the same item needs a versioned id, which doesn't exist
-  yet. To replace a key that isn't compromised without this loss, destroy its
-  private half and leave the public one `active`.
+  yet. So replacing a reviewer key costs its approvals. The old key can stay
+  `active` for a time, but the registry takes only two active keys per role,
+  and only the old private key can withdraw one of its approvals.
   **No key expires by itself**: a key nobody revokes stays valid. What does run
   out is each approval, after the consumer's `maxApprovalAgeMs`.
 - **Producer names are taken as given.** A producer that isn't in the key

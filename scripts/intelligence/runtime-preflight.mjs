@@ -6,8 +6,8 @@
 //
 //   node scripts/intelligence/runtime-preflight.mjs --weights ./models --runtime /path/to/llama-server
 // Exit 0 when nothing was found, 1 when something was, 2 for unusable input. See docs/intelligence/runtime-verification.md.
-import { accessSync, constants, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { accessSync, constants, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /** Settings that make node or the loader run other code. The launcher clears them for the runtime, not for itself. */
@@ -35,15 +35,26 @@ const canWrite = (path) => { try { accessSync(path, constants.W_OK); return true
  * Whether this account can change a file, or swap it by way of any directory above it. In a directory such as /tmp,
  * which everyone may write to and has the sticky bit, only the owner of an entry can move that entry.
  */
-const changeable = (path) => {
+const swappable = (path) => {
   const mine = (at) => lstatSync(at).uid === process.getuid();
-  let at = realpathSync(path);
-  if (canWrite(at) || mine(at)) return true;
-  while (at !== dirname(at)) {
+  if (canWrite(path) || mine(path)) return true;
+  for (let at = path; at !== dirname(at);) {
     at = dirname(at);
-    if (mine(at) || (canWrite(at) && !(lstatSync(at).mode & 0o1000))) return true;
+    if (mine(at) || (canWrite(at) && !(statSync(at).mode & 0o1000))) return true;
   }
   return false;
+};
+/** The same for a path with links in it: whoever can move a link decides what the path means. */
+const changeable = (path) => {
+  let at = resolve(path);
+  for (let step = 0; step < 40; step++) {
+    if (swappable(at)) return true;
+    const parts = at.split(sep);
+    const link = parts.map((_, i) => parts.slice(0, i + 1).join(sep) || sep).find((part) => lstatSync(part).isSymbolicLink());
+    if (!link) return false;
+    at = resolve(dirname(link), readlinkSync(link), relative(link, at));
+  }
+  return true;
 };
 
 /** A file, or everything in a directory. */

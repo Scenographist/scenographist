@@ -1,7 +1,7 @@
 // Made-up facts for the rules, and this machine for reading them. Nothing is changed or started.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, chownSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -47,13 +47,22 @@ test('a directory further up that the account can write to counts, and a sticky 
     mkdirSync(join(above, 'root/bin'), { recursive: true });
     writeFileSync(runtime, '');
     chmodSync(directory, 0o755);
-    const writable = (mode) => {
+    const writable = (mode, path = runtime) => {
       chmodSync(above, mode);
-      const script = `process.setgroups([65534]);process.setgid(65534);const{gather}=await import(${JSON.stringify(new URL('./runtime-preflight.mjs', import.meta.url).href)});process.setuid(65534);console.log(JSON.stringify(gather({weights:${JSON.stringify(runtime)},runtime:${JSON.stringify(runtime)}}).writable))`;
+      const script = `process.setgroups([65534]);process.setgid(65534);const{gather}=await import(${JSON.stringify(new URL('./runtime-preflight.mjs', import.meta.url).href)});process.setuid(65534);console.log(JSON.stringify(gather({weights:${JSON.stringify(path)},runtime:${JSON.stringify(path)}}).writable))`;
       return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' }));
     };
     assert.deepEqual(writable(0o755), { weights: false, runtime: false });
     assert.deepEqual(writable(0o777), { weights: true, runtime: true });
     assert.deepEqual(writable(0o1777), { weights: false, runtime: false });
+    // A link counts as well: root's own is fine, and one that the account can move is not, also behind another link.
+    symlinkSync(join(above, 'root'), join(directory, 'current'));
+    assert.deepEqual(writable(0o755, join(directory, 'current/bin/server')), { weights: false, runtime: false });
+    const own = join(directory, 'own');
+    mkdirSync(own);
+    chownSync(own, 65534, 65534);
+    symlinkSync(join(above, 'root'), join(own, 'current'));
+    symlinkSync(join(own, 'current'), join(directory, 'latest'));
+    for (const link of [join(own, 'current'), join(directory, 'latest')]) assert.deepEqual(writable(0o755, join(link, 'bin/server')), { weights: true, runtime: true });
   } finally { rmSync(directory, { recursive: true }); }
 });

@@ -444,4 +444,16 @@ test('finished work is kept when the claims stay locked, and nobody takes it for
   const idle = await h.start([...edit, () => { mkdirSync(held); return { action: 'abstain', reason: 'Not sure.' }; }]);
   rmSync(held, { recursive: true });
   assert.deepEqual([idle.status, idle.worktree, git(h.repo, 'branch', '--list', 'agent/*')], ['unconfirmed', undefined, '']);
+
+  // An ignored file next to the change: there is no exact patch, and still nothing is lost.
+  const k = fixture(t);
+  k.teach();
+  writeFileSync(join(k.repo, '.git/info/exclude'), '*.log\n');
+  const extra = await k.start([...edit, () => {
+    const dir = git(k.repo, 'worktree', 'list', '--porcelain').split('\n').filter((line) => line.startsWith('worktree ')).at(-1).slice(9);
+    writeFileSync(join(dir, 'left.log'), 'x');
+    return finish('Changed the gain.', ['c1', 'c2']);
+  }]);
+  assert.deepEqual([extra.status, extra.reason], ['unconfirmed', 'the workspace holds files that git ignores: left.log']);
+  assert.match(readFileSync(join(extra.worktree.dir, FILE), 'utf8'), /0\.25/);
 });

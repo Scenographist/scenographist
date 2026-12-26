@@ -177,7 +177,7 @@ export function createBroker({ root, policy, identity, clock = () => new Date().
     },
     run({ command }) {
       const c = policy.commands[command];
-      if (!Object.hasOwn(policy.commands, command) || !c) return { deny: `command ${command} is not in the policy` };
+      if (!Object.hasOwn(policy.commands, command) || !c) return { deny: `command ${brief(command)} is not in the policy` };
       if (!trustedFixtureCommands && (!Array.isArray(publicFiles) || publicFiles.some((path) => check(path, 'read'))))
         return { deny: 'unsafe public command input' };
       const r = trustedFixtureCommands
@@ -251,10 +251,11 @@ export function worktreeAt(repo, sha, { branch } = {}) {
 /** The workspace's exact change from the start SHA as binary-safe patch bytes, and their digest. */
 export function patchOf(workdir, startSha) {
   // Git leaves ignored files out without a word. The change would then not be the exact one.
-  if (gitOk(workdir, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory']).length) throw new Error('the workspace holds files that git ignores');
+  const ignored = gitOk(workdir, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory']).toString('utf8');
+  if (ignored) throw new Error(`the workspace holds files that git ignores: ${ignored.trim().split('\n').slice(0, 3).join(', ').slice(0, 300)}`);
   gitOk(workdir, ['add', '-A']);
   const bytes = gitOk(workdir, ['diff', '--cached', '--binary', '--full-index', '--no-color', '--no-ext-diff', '--no-renames', startSha]);
-  if (bytes.length === 0) throw new Error('the workspace has no change');
+  if (bytes.length === 0) throw Object.assign(new Error('the workspace has no change'), { code: 'no-change' });
   if (bytes.length > LIMITS.patch) throw new Error('the patch is over the size limit');
   return { bytes, digest: sha256(bytes) };
 }

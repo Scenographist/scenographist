@@ -28,7 +28,7 @@ The Worker accepts a withdrawal signed by a key that has since been revoked, as 
 1. Call `revoke()` from `admission.mjs` with the old key and a copy of the registry from before the revocation. With the current registry it refuses the old key.
 2. Send the result with an active reviewer key, then export the rows and run this again.
 
-If the old private key has been destroyed, the row cannot be corrected this way. So for a planned rotation, withdraw or review each approval again **before** destroying the old key.
+If the old private key has been destroyed, the row cannot be corrected this way. So for a planned rotation, withdraw every doubtful approval **before** destroying the old key.
 
 ## Not covered
 

@@ -107,7 +107,8 @@ test('broker: nested Git files, odd names and malformed arguments are denied and
     for (const path of paths) for (const [tool, args] of [['read', { path }], ['write', { path, content: 'x' }]]) assert.equal(b.handle({ tool, args }).allowed, false);
     for (const tool of [deep, 1 / 0, null, 'y'.repeat(5_000_000)]) assert.equal(b.handle({ tool, args: {} }).allowed, false);
     assert.equal(b.handle({ tool: 'read', args: { ['z'.repeat(5_000_000)]: 1 } }).allowed, false);
-    assert.equal(b.log.length, 2 * paths.length + 5);
+    assert.ok(b.handle({ tool: 'run', args: { command: 'c'.repeat(5_000_000) } }).reason.length < 200);
+    assert.equal(b.log.length, 2 * paths.length + 6);
     assert.ok(JSON.stringify(b.log).length < 20_000);
     assert.equal(verifyAudit(b.log), -1);
   } finally { b.close(); wt.remove(); }
@@ -120,7 +121,7 @@ test('a change with a file that git ignores is refused, since the patch would no
     put(wt.dir, 'src/data.txt', 'x');
     assert.ok(patchOf(wt.dir, START).bytes.length);
     put(wt.dir, 'src/data.log', 'x');
-    assert.throws(() => patchOf(wt.dir, START), /git ignores/);
+    assert.throws(() => patchOf(wt.dir, START), /git ignores: src\/data\.log/);
   } finally { wt.remove(); }
 });
 
