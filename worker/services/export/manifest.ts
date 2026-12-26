@@ -3,6 +3,7 @@
  * contributors' loaded extras to the exact file tree, with fidelity per file
  * and inline warnings. Nothing is written here.
  */
+import { equipmentWarning } from "../../../shared/equipment/catalogue";
 import { effectiveMaterialKey } from "../../../shared/scene";
 import {experienceOf} from '../../../shared/lens/experience/saved';
 import { SOURCE_MATERIAL_WARNING } from "../../../shared/materials";
@@ -133,6 +134,8 @@ export function planPackage(
       cutsOpenings(ifc?.profile) ? { ...ifcBodies(scene, ifc), notice: ifcNotice(ifc!) } : undefined));
   }
   if(scene.objects.some(o=>effectiveMaterialKey(scene,o)!==null)) warnings.push(SOURCE_MATERIAL_WARNING);
+  const equipment = equipmentWarning(scene);
+  if (equipment) warnings.push(equipment);
   const blockout = blockoutWarning(scene,kind);
   if (blockout) warnings.push(blockout);
   const generated = drawnObjects(scene).filter((o) => o.asset);
