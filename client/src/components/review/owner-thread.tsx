@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Textarea } from "@/components/ui/textarea";
@@ -28,6 +28,9 @@ export interface OwnerThreadData {
   playback?: ReviewCueAnchor | null;
   replies: { id: string; authorName?: string; byOwner?: boolean; body?: string }[];
 }
+/** Everything in Studio that counts or lists review comments. */
+export const refreshReview = (client: QueryClient, sceneId: string) =>
+  Promise.all(["review", "takes"].map((part) => client.invalidateQueries({ queryKey: [`/api/scenes/${sceneId}/${part}`] })));
 export const iso = (at: string) => (/^\d{4}-\d{2}-\d{2} \d/.test(at) ? `${at.replace(" ", "T")}Z` : at);
 /** The owner's words carry this mark; a name typed on a link never does. */
 export const OwnerMark = () => <StatusLabel>Owner</StatusLabel>;
@@ -51,7 +54,7 @@ export function OwnerThread({ sceneId, thread: t, onOpenPlayback }: { sceneId: s
       await apiRequest("POST", `/api/scenes/${sceneId}/review/threads/${t.id}/${action}`, action === "replies" ? { body: text } : {},
         action === "replies" ? { "Idempotency-Key": submission.keyFor(t.id, text) } : {});
       if (action === "replies") { submission.release(); setReply(""); }
-      await client.invalidateQueries({ queryKey: [`/api/scenes/${sceneId}/review`] });
+      await refreshReview(client, sceneId);
     } catch (e) {
       const what = { replies: "Reply not confirmed. Your text is kept.", resolve: "Not resolved.", reopen: "Not reopened." }[action];
       setError(`${what} ${serverReason(e instanceof Error ? e.message : "")}`);

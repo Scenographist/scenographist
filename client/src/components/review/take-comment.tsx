@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { apiRequest } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import { RehearsalDock } from "../rehearsal/rehearsal-dock";
+import { refreshReview } from "./owner-thread";
 import { useSubmissionKey } from "./submission-key";
 
 /** Said wherever the owner writes one: no review link shows it (#1091). */
@@ -16,7 +17,7 @@ export const OWNER_ONLY = "Only you see it.";
 
 async function post(client: QueryClient, sceneId: string, takeId: string, body: object, key: string) {
   await apiRequest("POST", `/api/takes/${takeId}/review/comments`, body, { "Idempotency-Key": key });
-  void client.invalidateQueries({ queryKey: [`/api/scenes/${sceneId}/review`] });
+  void refreshReview(client, sceneId);
 }
 const reason = (e: unknown) => serverReason(e instanceof Error ? e.message : "");
 

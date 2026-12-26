@@ -215,6 +215,24 @@ function AfterClose({ run }: { run: () => void }) {
   return null;
 }
 
+/**
+ * #1092: the latest word from a reviewer, beside the owner's own Approved mark
+ * and never in its place.
+ */
+export function TakeReviewLabels({ take }: { take: Take }) {
+  const said = take.review?.latestDecision, open = take.review?.openComments ?? 0;
+  return (
+    <>
+      {said && (
+        <StatusLabel intent={said.decision === "changes_requested" ? "warning" : undefined} className="break-words">
+          {said.decision === "approved" ? "Reviewer approved" : "Reviewer asked for changes"} · {said.reviewerName}
+        </StatusLabel>
+      )}
+      {open > 0 && <StatusLabel>{open} open {open === 1 ? "comment" : "comments"}</StatusLabel>}
+    </>
+  );
+}
+
 function Tile({ take, selected, onToggle }: { take: Take; selected?: boolean; onToggle?: () => void }) {
   return (
     <button
@@ -243,6 +261,7 @@ function Tile({ take, selected, onToggle }: { take: Take; selected?: boolean; on
         </span>
         {take.current && <StatusLabel className="border-primary text-primary">Current</StatusLabel>}
         {take.approved && <StatusLabel>Approved</StatusLabel>}
+        <TakeReviewLabels take={take} />
       </span>
     </button>
   );
@@ -893,6 +912,7 @@ export function TakesPanel({
                         )}
                         {take.current && <StatusLabel className="border-primary text-primary">Current</StatusLabel>}
                         {take.approved && <StatusLabel>Approved</StatusLabel>}
+                        <TakeReviewLabels take={take} />
                         {take.current && working === "changed" && <StatusLabel>Working scene changed</StatusLabel>}
                       </div>
                       {take.current && working === "changed" && (

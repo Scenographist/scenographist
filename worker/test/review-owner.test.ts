@@ -3,12 +3,13 @@
  * (#1091) and what reaches an open Studio (#1094). Synthetic data only.
  */
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PLAYBACK_SETTINGS_KEY } from "../../shared/playback/score";
 import { seconds } from "../../shared/playback/ticks";
 import { threeRoomScore } from "../../tests/fixtures/playback/three-room";
 import { addTo, api, change, keyed, reviewFixture, listen, type ReviewFixture } from "./review-fixture";
 import { json, request, requestAs } from "./helpers";
+import { listTakes } from "../services/takes";
 
 let f: ReviewFixture;
 beforeEach(async () => { f = await reviewFixture(); });
@@ -184,5 +185,57 @@ describe("the owner's own comment on a take (#1091)", () => {
     await post(pin);
     await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(f.owner.id).run();
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM review_take_comments").first<{ n: number }>())!.n).toBe(0);
+  });
+});
+
+describe("what reviewers said, on each take (#1092)", () => {
+  const mine = (takes: any[], id = f.take.id) => takes.find((t) => t.id === id);
+  const list = async () => (await api(f.owner, `/api/scenes/${f.scene.id}/takes`)) as { takes: any[]; settings: any };
+
+  it("shows the latest decision and the open comments, on the list and on the take", async () => {
+    const { token } = await f.link();
+    await f.decide(token, "changes_requested", "Bo");
+    await f.decide(token, "approved", "Ada");
+    const { id } = await f.comment(token);
+    await f.comment(token, { body: "Second" });
+    await request(`/api/review/${token}/comments`, json("POST", { authorName: "Ada", body: "A reply is not a thread", parentId: id }));
+    await requestAs(f.owner, `/api/takes/${f.take.id}/review/comments`, json("POST", { body: "Mine", objectId: "a", anchor: { x: 0, y: 0, z: 0 } }));
+    const expected = { latestDecision: { decision: "approved", reviewerName: "Ada", createdAt: expect.any(String) }, openComments: 3 };
+    expect(mine((await list()).takes).review).toEqual(expected);
+    expect((await api(f.owner, `/api/takes/${f.take.id}`)).review).toEqual(expected);
+    await requestAs(f.owner, `/api/scenes/${f.scene.id}/review/threads/${id}/resolve`, { method: "POST" });
+    expect(mine((await list()).takes).review.openComments).toBe(2);
+  });
+
+  it("keeps each take's own answer, and says nothing where nobody has", async () => {
+    const { token } = await f.link();
+    await f.decide(token);
+    const second = await f.saveTake();
+    const { takes } = await list();
+    expect(mine(takes).review.latestDecision.decision).toBe("approved");
+    expect(mine(takes, second.id)).not.toHaveProperty("review");
+  });
+
+  it("never changes the owner's approved take", async () => {
+    const before = (await list()).settings;
+    await f.decide((await f.link()).token, "approved");
+    const after = await list();
+    expect(after.settings).toEqual(before);
+    expect(after.takes.filter((t) => t.approved)).toEqual([]);
+  });
+
+  it("asks the database as many times for many decided takes as for none", async () => {
+    const count = async () => {
+      const spy = vi.spyOn(env.DB, "prepare");
+      try { await listTakes(env, f.owner.id, f.scene.id); return spy.mock.calls.length; } finally { spy.mockRestore(); }
+    };
+    const before = await count();
+    for (let i = 0; i < 3; i++) await f.saveTake();
+    for (const take of (await list()).takes) await f.decide((await f.link({ takeId: take.id })).token);
+    const decisions = (await list()).takes.map((t) => t.review?.latestDecision.decision);
+    expect(decisions.length).toBeGreaterThanOrEqual(4);
+    expect(decisions.every((d) => d === "approved")).toBe(true);
+    expect(before).toBeGreaterThan(0);
+    expect(await count()).toBe(before);
   });
 });

@@ -34,6 +34,11 @@ their own: `review_comments.link_id` is required, SQLite can only relax that by
 rebuilding the table, and every reviewer read selects by `link_id`. Showing them
 on links later is a change to `threadsForLink`, not to stored data.
 
+`GET /api/scenes/:id/takes` and `GET /api/takes/:id` add `review` to a take that
+has any: `latestDecision` (decision, name, time) and `openComments` (#1092). One
+query reads them for the whole scene. A reviewer's decision never moves the
+owner's Approved take.
+
 The dashboard (#13) reads the review tables directly: `latestReview` on
 `/api/dashboard/scenes` and `reviews` / `comments` on `/api/dashboard/needs-you`.
 There is no separate review-status route.

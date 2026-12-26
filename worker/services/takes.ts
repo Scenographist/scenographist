@@ -21,6 +21,7 @@ import {
   summarise,
   takeLimitViolation,
   takesSettings,
+  type TakeReview,
   type TakesSettings,
 } from "../../shared/takes";
 
@@ -120,6 +121,42 @@ export async function ownedTake(env: Env, userId: string, id: string) {
 const PUBLIC_AUTHOR = `CASE WHEN EXISTS (SELECT 1 FROM admin_grants g WHERE g.user_id = u.id) THEN 'Operator'
   ELSE COALESCE(NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), ''), u.email, 'You') END`;
 
+/**
+ * #1092: the latest reviewer decision and the open threads of each take in a
+ * scene, in one query however many takes there are.
+ */
+async function takeReviews(env: Env, userId: string, sceneId: string) {
+  const { results } = await env.DB.prepare(
+    `WITH said AS (
+       SELECT COALESCE(d.take_id, l.take_id) AS take_id, d.decision, d.reviewer_name, d.created_at,
+              ROW_NUMBER() OVER (PARTITION BY COALESCE(d.take_id, l.take_id) ORDER BY d.created_at DESC, d.rowid DESC) AS place
+       FROM review_decisions d JOIN review_links l ON l.id = d.link_id
+       WHERE d.scene_id = ?1 AND d.user_id = ?2),
+     waiting AS (
+       SELECT take_id, COUNT(*) AS n FROM (
+         SELECT COALESCE(c.take_id, l.take_id) AS take_id FROM review_comments c JOIN review_links l ON l.id = c.link_id
+         WHERE c.scene_id = ?1 AND c.user_id = ?2 AND c.parent_id IS NULL AND c.resolved_at IS NULL
+         UNION ALL
+         SELECT take_id FROM review_take_comments
+         WHERE scene_id = ?1 AND user_id = ?2 AND parent_id IS NULL AND resolved_at IS NULL)
+       GROUP BY take_id)
+     SELECT take_id, decision, reviewer_name, created_at, 0 AS n FROM said WHERE place = 1
+     UNION ALL SELECT take_id, NULL, NULL, NULL, n FROM waiting`,
+  )
+    .bind(sceneId, userId)
+    .all<{ take_id: string; decision: "approved" | "changes_requested" | null; reviewer_name: string; created_at: string; n: number }>();
+  const reviews = new Map<string, TakeReview>();
+  for (const row of results) {
+    const review = reviews.get(row.take_id) ?? { latestDecision: null, openComments: 0 };
+    if (row.decision) review.latestDecision = { decision: row.decision, reviewerName: row.reviewer_name, createdAt: row.created_at };
+    review.openComments += row.n;
+    reviews.set(row.take_id, review);
+  }
+  return reviews;
+}
+const withReview = <T extends { id: string }>(take: T, reviews: Map<string, TakeReview>) =>
+  reviews.has(take.id) ? { ...take, review: reviews.get(take.id) } : take;
+
 export async function getTake(env: Env, userId: string, id: string, withSnapshot = true) {
   const row = await ownedTake(env, userId, id);
   const scene = await readScene(env, userId, row.scene_id);
@@ -129,7 +166,8 @@ export async function getTake(env: Env, userId: string, id: string, withSnapshot
     .bind(userId)
     .first<{ author: string }>();
   const { snapshot, ...rest } = row;
-  return toTake({ ...rest, ...(withSnapshot ? { snapshot } : {}), author: author?.author }, takesSettings(scene));
+  const take = toTake({ ...rest, ...(withSnapshot ? { snapshot } : {}), author: author?.author }, takesSettings(scene));
+  return withReview(take, await takeReviews(env, userId, row.scene_id));
 }
 
 export async function listTakes(env: Env, userId: string, sceneId: string) {
@@ -149,7 +187,8 @@ export async function listTakes(env: Env, userId: string, sceneId: string) {
     return listTakes(env, userId, sceneId);
   }
   const pointers = takesSettings(scene);
-  return { takes: results.map((r) => toTake(r, pointers)), settings: pointers };
+  const reviews = await takeReviews(env, userId, sceneId);
+  return { takes: results.map((r) => withReview(toTake(r, pointers), reviews)), settings: pointers };
 }
 
 /**
