@@ -1,4 +1,6 @@
 /** Client mirror of the export API (#20); see worker/routes/exports.ts. */
+import type { Scene } from "@shared/scene";
+
 export type PackKind = "previs" | "stage" | "engine" | "bim";
 export type Fidelity = "exact" | "visual_only";
 export type TargetStatus = "Built in" | "Add-on" | "Soon" | "Desktop only";
@@ -26,8 +28,17 @@ export interface PackagePlan {
   complete?: boolean;
   totalBytes: number;
 }
+/** What a package was frozen from, as the server recorded it. */
+export interface PackageSource {
+  revision: number;
+  bounds: Scene["bounds"];
+  units: "metric" | "imperial";
+  take: { id: string; number: number | null; name: string | null; revision: number; available: boolean; /** False when the package itself did not record its take. */ recorded?: boolean } | null;
+}
 export interface PackageStatus {
   id: string;
+  /** Absent from an older Worker. */
+  source?: PackageSource | null;
   status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
   error: string | null;
   files: (Omit<PlannedFile, "estimatedBytes"> & {
@@ -50,12 +61,15 @@ export interface PackOptions {
   planScale?: 20 | 25 | 50 | 100 | 200;
   paper?: "A4" | "A3" | "A2" | "A1" | "A0";
   mvrHierarchy?: "nested" | "flat";
+  /** No control sets these two: they come from an earlier package made through the API. */
+  ifcSite?: Record<string, unknown>;
+  usdProfile?: "look-v1";
 }
 const PACK_OPTION_KEYS: Record<PackKind, (keyof PackOptions)[]> = {
-  previs: ["blockout", "visualOnly", "planScale", "paper"],
+  previs: ["blockout", "visualOnly", "planScale", "paper", "usdProfile"],
   stage: ["blockout", "visualOnly", "planScale", "paper", "mvrHierarchy"],
   engine: ["blockout", "visualOnly", "textureSize", "lods", "collision"],
-  bim: ["blockout", "visualOnly"],
+  bim: ["blockout", "visualOnly", "ifcSite"],
 };
 /** The options a pack uses, set ones only, in a fixed order. */
 export function optionsFor(kind: PackKind, options: PackOptions): PackOptions {
@@ -105,7 +119,7 @@ export interface PackageReadiness {
     sceneId: string;
     sceneTitle: string;
     revision: number;
-    take: { id: string; number: number | null; name: string | null; revision: number; available: boolean } | null;
+    take: { id: string; number: number | null; name: string | null; revision: number; available: boolean; /** False when the package itself did not record its take. */ recorded?: boolean } | null;
   };
   destination: { pack: PackKind; target: string | null; formats: string[]; options: Record<string, unknown> };
   units: { scene: string; display: "metric" | "imperial" };

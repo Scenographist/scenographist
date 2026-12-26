@@ -22,7 +22,7 @@ export function ReceivingHelp({ format }: { format: ReceivingFormat }) {
     <div className="text-xs" data-testid={`receiving-help-${format}`}>
       <button
         type="button"
-        className="underline text-muted-foreground"
+        className="min-h-11 text-left text-muted-foreground underline sm:min-h-0"
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((o) => !o)}
@@ -114,7 +114,7 @@ export function ReceivingChooser() {
   return (
     <section
       aria-label="Which file do I need?"
-      className="space-y-2 text-sm"
+      className="space-y-2 text-xs"
       data-testid="receiving-chooser"
     >
       <h3 className="font-medium">Which file do I need?</h3>
@@ -127,7 +127,7 @@ export function ReceivingChooser() {
           <button
             key={a.need}
             type="button"
-            className="text-left underline"
+            className="min-h-11 text-left underline sm:min-h-0"
             aria-pressed={chosen === i}
             aria-controls={answerId}
             onClick={() => setChosen(i)}

@@ -105,13 +105,18 @@ Export files have no expiry or R2 lifecycle rule yet. A file reads `expired` onl
 The Export sheet asks for the destination first. Stage, Engine, Previs and BIM
 are one-word choices, and the scene's discipline marks one as recommended and
 preselects it (stage → Stage, film → Previs, game → Engine, architecture and
-interior → BIM). ← → (and Home/End) move the choice and re-plan. The default
-view then shows four lines only:
+interior → BIM). ← → (and Home/End) move the choice and re-plan. **Export from**
+names the source: the live scene, or any saved take. **Takes › Export…** opens
+the sheet on that take. The default view then shows four lines only:
 
 - **Recipient.** Packages are downloaded by their owner and sent to no one, so
   this reads "Not named". No recipient is stored.
-- **Take.** The live scene and its revision, frozen when Export runs. The sheet
-  sends no `takeId`.
+- **Take.** The live scene and its revision, frozen when Export runs, or the
+  chosen take, already frozen, sent as `options.takeId`. A take's box, object
+  count and exclusions come from its own snapshot, and Export waits until that
+  snapshot is read. The source stays the same while the destination changes, so
+  one frozen take can go to all four, and the sheet names the destinations
+  already written whole from it, with the engine; their options may differ.
 - **Count.** The plan's files, exact and visual-only, the scene's objects, and
   how many objects the options exclude.
 - **Blocking.** Exactly one reason or "None". The order is: a plan the server
@@ -120,7 +125,10 @@ view then shows four lines only:
 **Check files** holds the units paragraph, the pack description, the plan notes,
 the file table with each file's units (`shared/export/file-units.ts`, the same
 table the readiness report uses), size and exact/visual-only geometry, and the
-targets. **Options** holds the engine target, the pack options and Copy as curl.
+targets. It also holds receiving help for the pack's formats (#148, #362): how to
+check the file in the receiving program, and which receivers have a dated record
+in `docs/receiving/`. The build sheet has the same help for STEP. **Options**
+holds the engine target, the pack options and Copy as curl.
 
 When an option leaves objects out, the sheet names them and their parts
 (`shared/export/omitted.ts`, the same function the Worker drops them with) and
@@ -139,5 +147,35 @@ The re-export path stays. Back keeps the destination, options and exclusion
 choice, and Retry export and Export again resend the same request. The last
 package written whole in the open sheet stays available as **Show package …**
 after a later package fails or is cancelled. Focus moves to Retry export when a
-package fails. Closing the sheet still starts a fresh handoff next time, as
-before.
+package fails.
+
+Closing the sheet keeps the destination, engine, options and exclusion choice for
+that scene until the page is reloaded. It does not keep the source or the
+package: the next opening starts from the live scene, and an old ZIP is never
+offered as the current export. A kept exclusion covers only the objects and the
+source it was given for; a different set or source asks again.
+
+### Earlier packages
+
+The sheet lists the scene's packages under **Earlier packages**, from
+`GET /api/scenes/:id/export-history` (`docs/handoff-packages.md`), read when the
+sheet opens and when a package settles. Each row gives the destination, the
+frozen source, whether it was produced, the date, and any written file that is no
+longer stored. The newest package that is whole and still stored is marked **Last
+valid**. **Open** shows that package again, labelled as an earlier one, with its
+files, readiness and ZIP. **Export again with these settings** takes its
+destination, options and source back to the sheet, where planning and exclusions
+are checked as for any new export.
+
+## Receipts
+
+A finished package made from a saved take can have a receipt (#559, #543): who
+it is for, its digest, the files, what the writers do not support, and the
+checks people recorded. "Independently validated" and "opened in a named
+receiver" stay "not yet" until such a check is recorded and still holds, and
+then they quote it. They speak for the receipt shown: when the package has other
+receipts, or the receipts are not read, the sheet says that instead of "no
+checker has run". Text typed in a receipt form stays until it is accepted or the
+page is reloaded. The app verifies nothing by itself, and issuing a receipt
+sends nothing. On a server without the receipts route the sheet says that
+receipts are not available. A package made from the live scene cannot have one.
