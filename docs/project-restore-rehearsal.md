@@ -15,16 +15,23 @@ with the *same* revision number accepts an edit made against the old content.
 
 Everything happens while the restored copy is closed to people, tools and queues.
 
-1. **Decide.** `prepareIsolatedRestore` (`scripts/drills/recovery-fence.ts`) needs
-   the backup manifest, the withdrawal history kept *outside* the backup with no
-   gap since the backup was taken, fresh evidence, and three different people: one
+1. **Read the records.** After closing, wait for one hourly run (minute 17). Then
+   `readRestoreRecords` (`worker/services/restore-records.ts`) asks the live
+   [withdrawal record](withdrawal-record.md) and scene coordinators, and `fromRecords`
+   (`scripts/drills/recovery-records.ts`) checks the answers. It holds, naming what is
+   missing, if the record has a gap, was not on since before the backup, or has no hourly
+   run after closing; if the backup is 90 days old, or older than the release that keeps
+   the highest revision; or if a deletion was asked for but never confirmed. A person
+   answers that last one, by entry number.
+2. **Decide.** `prepareIsolatedRestore` (`scripts/drills/recovery-fence.ts`) needs
+   the backup manifest, that history, fresh evidence, and three different people: one
    prepares, one validates, one approves reopening. Otherwise the restore is held.
    A project withdrawn after the backup is never restored.
-2. **Plan.** `planReopen` (`scripts/drills/recovery-reopen.ts`) turns that into
+3. **Plan.** `planReopen` (`scripts/drills/recovery-reopen.ts`) turns that into
    statements and object deletes. It holds, naming what is missing, if the highest
    issued revision is unknown or a kept file is absent or has other bytes.
-3. **Apply.** Run the statements in one D1 batch, then the object deletes.
-4. **Read back.** `reopenProblems` compares the stores with the plan. Open only
+4. **Apply.** Run the statements in one D1 batch, then the object deletes.
+5. **Read back.** `reopenProblems` compares the stores with the plan. Open only
    when it returns nothing. After an interruption, start again from the backup in
    an empty target; a second plan on a changed copy is held.
 
@@ -32,7 +39,7 @@ Everything happens while the restored copy is closed to people, tools and queues
 | --- | --- |
 | Scenes | Numbered one above the highest revision ever issued. The Worker's normal 409 then refuses every older editor. Content is unchanged. |
 | Brief draft | The same, by draft version. A draft discarded since the backup stays discarded. |
-| Deleted files and scenes | Removed again. Any object the manifest does not list is removed too. |
+| Deleted files, scenes, chats and tasks | Removed again, unless the file was uploaded again later. Any object the manifest does not list is removed too. |
 | Revoked review links and tokens | Revoked again. |
 | Sessions, sign-in codes, connector refresh tokens | All removed. Signing out leaves no withdrawal record, so none is trusted. Everyone signs in again. |
 | Unfinished generation jobs | `blocked`, which cannot be retried, until someone looks up the outcome at the provider. A job proven never sent becomes `interrupted`, which its owner can retry. |
@@ -64,6 +71,15 @@ storage, as after an in-place restore, and their old alarms were run.
 
 Removing any one rule from the plan made the rehearsal fail (11 of 11 tried).
 
+**Repeated on 25 December 2026** on `7ad4fe66` with the changes of `0acab40b`: 10 of 10
+tests pass and both cases reopen at 13. D1 restored / R2 restored / verified: 9 / 13 / 113
+and 11 / 16 / 112 ms. The new tests cover a restore interrupted after the database step or
+after the file step (it stays closed, and starting again from the backup reopens at 13),
+an admin grant that works again, and a record put back together with the backup.
+
+The rehearsal now reads the real record and coordinators instead of a history written by
+hand. It also deletes a chat and a task, and deletes a file and uploads it again.
+
 ## Not run
 
 | Acceptance item | State |
@@ -76,20 +92,36 @@ Removing any one rule from the plan made the rehearsal fail (11 of 11 tried).
 
 ## Known gaps
 
-- **The restore plan reads neither record yet**, so it holds. The
-  [withdrawal record](withdrawal-record.md) keeps deletions outside the database once
-  it is switched on, and each scene's coordinator keeps the highest revision (below).
-  Connecting them is a later step.
+- **A coordinator that lost everything looks like a scene never edited** since the release:
+  both have no number, and the backup's revision is used. A number below the backup's
+  holds the restore. That also happens to a scene edited while the Worker was rolled back,
+  until its next edit.
+- **No tool runs this against a real environment yet.** `readRestoreRecords` has to run
+  in a Worker bound to the live objects, and no route calls it. A separate maintenance
+  Worker with `script_name` bindings could. That needs an owner's approval.
+- **One project at a time.** After restoring a whole database, every account and project
+  in it needs its own plan before anything opens.
+- **The brief draft's highest version, and jobs proven never sent,** are still supplied by
+  hand. The draft is in R2, so read it before restoring R2.
 - **D1 Time Travel restores the whole database in place**, not one project, and does
   not touch R2. A deleted file returns only if R2 is also restored from a copy. The
   rehearsal restores both.
+- **A password reset after the backup is undone.** The old password works again, even if
+  it was stolen. Nothing outside the database records a reset, so decide before opening
+  whether everyone must choose a new one.
 - **Subscriptions and Stripe events** go back with D1 and must be reconciled with Stripe.
 - **Runs started after the backup** have no restored row, so their cost is missing
   from usage figures. Take it from the provider's own records.
 - **A review comment, decision or export made after the backup** is lost and is not counted.
 - **An editor's open connection** outlives its deleted session until the Worker restarts.
   Its old edits are refused, but restart the Worker before opening.
-- **Accounts and admin grants** are outside this plan. Check them by hand.
+- **Admin access is checked, not changed.** The environment stays closed while an admin
+  grant of this account that was revoked after the backup works again. A named operator
+  revokes it, because the database requires one. Other accounts need their own plan.
+- **A record that was put back in time** is noticed when it has had no hourly run since
+  closing, is shorter than at the backup, or a coordinator is below the restored scene.
+  One account's record rewound on its own to just after the backup is not noticed. Nothing
+  in the Worker can do that, and a test keeps it so.
 
 ## Highest revision
 

@@ -9,16 +9,21 @@
  * different content that is also numbered 12. Coordinators keep their storage,
  * as they do when a database is restored in place.
  */
-import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { json, registerUser, request, requestAs, requestWithBearer, resetDatabase, type TestUser } from "./helpers";
 import { createScene, getScene, primitive } from "./scene-fixtures";
 import { sceneRequest } from "../services/scene";
+import { sweepDeleted } from "../services/deletions";
+import { DELETED_DAYS } from "../../shared/schema";
 import { insertJob } from "../services/jobs";
 import { registerAdapter, type PollResult, type TaskState } from "../services/adapters";
 import { handleQueueBatch, type GenerationMessage, type QueueBody } from "../queue";
 import { sha256Hex } from "../../shared/export/take-publication";
-import { prepareIsolatedRestore, type RecoveryManifest, type RestoreAuthority } from "../../scripts/drills/recovery-fence";
+import { prepareIsolatedRestore, type RecoveryManifest } from "../../scripts/drills/recovery-fence";
+import { fromRecords } from "../../scripts/drills/recovery-records";
+import { readRestoreRecords } from "../services/restore-records";
+import { sweepRevocations } from "../services/withdrawals";
 import {
   planReopen, reopenProblems, RESTORED_JOB_REASON, type CurrentCounters, type RestoredState,
 } from "../../scripts/drills/recovery-reopen";
@@ -40,6 +45,8 @@ beforeEach(async () => {
   for (const { key } of (await env.BUCKET.list()).objects) await env.BUCKET.delete(key);
   owner = await registerUser(OWNER, PASSWORD);
   sent = [];
+  env.WITHDRAWAL_RECORD = "on";
+  await sweepRevocations(env, Date.now());
   env.TRIPO_API_KEY = "mock";
   start = vi.fn(async () => ({ taskId: `remote-${start.mock.calls.length}`, stage: "model", quality: null }));
   poll = vi.fn(async (): Promise<PollResult> => ({ status: "succeeded", outputs: [{ format: "json", body: "{}", url: "" }] }));
@@ -50,7 +57,7 @@ beforeEach(async () => {
     return undefined as never;
   });
 });
-afterEach(() => { undo(); delete env.TRIPO_API_KEY; vi.restoreAllMocks(); });
+afterEach(() => { undo(); env.WITHDRAWAL_RECORD = "off"; delete env.TRIPO_API_KEY; vi.restoreAllMocks(); });
 
 async function ok<T>(res: Response): Promise<T> {
   if (res.status >= 300) throw new Error(`${res.url} ${res.status} ${await res.text()}`);
@@ -103,7 +110,8 @@ interface World {
   project: string; scene: string; doomedScene: string; take: string; takeBody: string; draftKey: string;
   keptFile: string; deletedFile: string; keptLink: { id: string; token: string }; revokedLink: { id: string; token: string };
   keptToken: { id: string; token: string }; revokedToken: { id: string; token: string };
-  sentJob: string; unsentJob: string; runningJob: string; exportId: string; messages: QueueBody[]; exportMessages: QueueBody[];
+  chat: string; task: string; sentJob: string; unsentJob: string; runningJob: string; exportId: string; messages: QueueBody[]; exportMessages: QueueBody[];
+  closedAt?: string;
 }
 /** A new platform in its own place on the 24 × 18 m stage. */
 const add = (id: string, place = 0) =>
@@ -148,9 +156,21 @@ async function seed(): Promise<World> {
     project, scene: scene.id, doomedScene: doomed.id, take, takeBody: await (await requestAs(owner, `/api/takes/${take}`)).text(),
     draftKey: `users/${owner.id}/projects/${project}/brief-draft.json`, keptFile, deletedFile,
     keptLink: await link(), revokedLink: await link(), keptToken: await token(), revokedToken: await token(),
+    chat: await chatWith(project, "Deleted words"),
+    task: (await ok<{ id: string }>(await requestAs(owner, "/api/tasks", json("POST", { projectId: project, title: "Deleted later" })))).id,
     sentJob, unsentJob, runningJob, exportId: pkg.id, messages, exportMessages: sent.splice(0),
   };
 }
+/** A chat whose message is also the project's preview line. */
+async function chatWith(project: string, text: string) {
+  const { id } = await ok<{ id: string }>(await requestAs(owner, `/api/projects/${project}/chats`, json("POST", { title: "Deleted later" })));
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO chat_messages (id, project_id, chat_id, user_id, role, content) VALUES ('m1', ?, ?, ?, 'user', ?)").bind(project, id, owner.id, text),
+    env.DB.prepare("UPDATE projects SET last_message = ? WHERE id = ?").bind(text, project),
+  ]);
+  return id;
+}
+const preview = (w: World) => env.DB.prepare("SELECT last_message FROM projects WHERE id = ?").bind(w.project).first("last_message");
 const fileKey = (w: World, id: string) => `users/${owner.id}/projects/${w.project}/files/${id}`;
 
 /** What happens on the live project after the backup, up to revision 12. */
@@ -160,21 +180,36 @@ async function liveOn(w: World) {
   expect((await saveDraft(owner, w.project, 1, "Later words")).status).toBe(200);
   expect((await requestAs(owner, `/api/projects/${w.project}/files/${w.deletedFile}`, { method: "DELETE" })).status).toBe(204);
   expect((await requestAs(owner, `/api/scenes/${w.doomedScene}`, { method: "DELETE" })).status).toBe(204);
+  // Hidden for 30 days first (#353). It is deleted for good, and recorded, by the hourly sweep after that.
+  expect(await sweepDeleted(env, Date.now() + (DELETED_DAYS + 1) * 86_400_000)).toEqual({ deleted: 1, failed: 0 });
   expect((await requestAs(owner, `/api/review-links/${w.revokedLink.id}`, { method: "DELETE" })).status).toBe(204);
   expect((await requestAs(owner, `/api/tokens/${w.revokedToken.id}`, { method: "DELETE" })).status).toBe(204);
+  for (const path of [`chats/${w.chat}`, `tasks/${w.task}`])
+    expect((await requestAs(owner, `/api/${path}`, { method: "DELETE" })).status).toBe(204);
+  // Deleted, then uploaded again: it must stay.
+  expect((await requestAs(owner, `/api/projects/${w.project}/files/${w.keptFile}`, { method: "DELETE" })).status).toBe(204);
+  expect(await upload(w.project, 1)).toBe(w.keptFile);
   await deliver(w.messages.filter(m => (m as GenerationMessage).jobId === w.sentJob));
   expect(start).toHaveBeenCalledTimes(2);
 }
-const ledger = (w: World): RestoreAuthority => ({
-  projectId: w.project, generation: 3, historyThrough: 14, preparedBy: "initiator", verifiedBy: "validator", approvedBy: "resumer", evidenceFreshUntil: 100,
-  withdrawals: [
-    { target: "media" as const, id: fileKey(w, w.deletedFile) }, { target: "scene" as const, id: w.doomedScene },
-    { target: "grant" as const, id: `review-link:${w.revokedLink.id}` }, { target: "grant" as const, id: `api-token:${w.revokedToken.id}` },
-  ].map((x, i) => ({ ...x, sequence: 11 + i, projectId: w.project })),
-});
-const counters = (w: World): CurrentCounters => ({
-  sceneRevisions: { [w.scene]: 12 }, briefDraftVersion: 2, briefDraftDiscarded: false, neverDispatched: [w.unsentJob],
-});
+const people = { generation: 3, preparedBy: "initiator", verifiedBy: "validator", approvedBy: "resumer", evidenceFreshUntil: 100 };
+interface Backup { takenAt: string; manifest: RecoveryManifest; digests: Record<string, string> }
+
+/** Ask the live record and coordinators, as a real restore would. Only the draft version and the unsent job are supplied. */
+async function read(w: World, backup: Backup) {
+  const { scenes } = await observe(w);
+  return fromRecords(backup.manifest,
+    { userId: owner.id, takenAt: backup.takenAt, closedAt: w.closedAt!, revisionsKeptSince: backup.takenAt },
+    await readRestoreRecords(env, owner.id, scenes.map(s => s.id)), scenes);
+}
+async function authorize(w: World, backup: Backup) {
+  const records = await read(w, backup);
+  if (records.state !== "read") throw new Error(records.missing.join(", "));
+  const verified = prepareIsolatedRestore(records.backup, { projectId: w.project, ...people, ...records.history }, await graphDigest(w.scene), 10);
+  if (verified.state !== "verified") throw new Error("The restore was held");
+  const current: CurrentCounters = { sceneRevisions: records.sceneRevisions, briefDraftVersion: 2, briefDraftDiscarded: false, neverDispatched: [w.unsentJob], revokedAdminGrants: records.adminGrants };
+  return { verified, current };
+}
 
 /** Read the closed environment straight from its stores. */
 async function observe(w: World): Promise<RestoredState> {
@@ -186,6 +221,8 @@ async function observe(w: World): Promise<RestoredState> {
   const stored = draft ? await draft.json<{ version: number; discarded?: true }>() : null;
   return {
     scenes: (await env.DB.prepare("SELECT id, revision FROM scenes").all<{ id: string; revision: number }>()).results,
+    chats: await ids("SELECT id FROM project_chats"),
+    tasks: await ids("SELECT id FROM tasks"),
     media,
     grants: [
       ...(await ids("SELECT id FROM review_links WHERE revoked_at IS NULL")).map(id => `review-link:${id}`),
@@ -193,6 +230,7 @@ async function observe(w: World): Promise<RestoredState> {
     ],
     unfinishedJobs: await ids("SELECT id FROM generation_jobs WHERE status IN ('queued','running')"),
     unfinishedExports: await ids("SELECT id FROM export_packages WHERE status IN ('queued','running') AND cancelled_at IS NULL"),
+    adminGrants: await ids("SELECT id FROM admin_grants WHERE revoked_at IS NULL"),
     sessions: (await env.DB.prepare("SELECT COUNT(*) AS n FROM sessions").first<{ n: number }>())!.n,
     recoveryLinks: (await env.DB.prepare("SELECT COUNT(*) AS n FROM password_resets").first<{ n: number }>())!.n,
     briefDraft: stored && { version: stored.version, discarded: !!stored.discarded },
@@ -207,15 +245,14 @@ async function manifestOf(w: World): Promise<{ manifest: RecoveryManifest; diges
     digests: state.media,
     manifest: {
       projectId: w.project, revision: state.scenes.find(s => s.id === w.scene)!.revision, sceneDigest: await graphDigest(w.scene),
-      historyThrough: 10, media: Object.keys(state.media), grants: state.grants,
+      historyThrough: 0, media: Object.keys(state.media), grants: state.grants,
     },
   };
 }
 
-async function reconcile(w: World, backup: { manifest: RecoveryManifest; digests: Record<string, string> }) {
-  const verified = prepareIsolatedRestore(backup.manifest, ledger(w), await graphDigest(w.scene), 10);
-  if (verified.state !== "verified") throw new Error("The restore was held");
-  const plan = planReopen(verified, await observe(w), backup.digests, counters(w), new Date().toISOString());
+async function reconcile(w: World, backup: Backup) {
+  const { verified, current } = await authorize(w, backup);
+  const plan = planReopen(verified, await observe(w), backup.digests, current, new Date().toISOString());
   if (plan.state !== "ready") throw new Error(plan.missing.join(", "));
   await env.DB.batch(plan.statements.map(s => env.DB.prepare(s.sql).bind(...s.params)));
   for (const key of plan.deleteMedia) await env.BUCKET.delete(key);
@@ -224,7 +261,7 @@ async function reconcile(w: World, backup: { manifest: RecoveryManifest; digests
     const text = old && !plan.briefDraft.discarded ? await old.json<object>() : { brief: "", discipline: null, references: [], fields: {}, discarded: true };
     await env.BUCKET.put(w.draftKey, JSON.stringify({ ...text, version: plan.briefDraft.version, base: undefined, mutationId: "" }));
   }
-  return { verified, plan };
+  return { verified, current, plan };
 }
 async function signIn(): Promise<TestUser> {
   const res = await request("/api/auth/login", json("POST", { email: OWNER, password: PASSWORD }));
@@ -237,11 +274,14 @@ const jobRow = (id: string) => env.DB.prepare("SELECT status, status_reason, cos
 /** Back up at 9, build different content also numbered 12 from it, then live on to 12. */
 async function timeline() {
   const w = await seed();
-  const nine = { copy: await copy(), ...(await manifestOf(w)) };
+  const nine = { takenAt: new Date().toISOString(), copy: await copy(), ...(await manifestOf(w)) };
   await editTo(w.scene, 12, "other");
-  const twelve = { copy: await copy(), ...(await manifestOf(w)) };
+  const twelve = { takenAt: new Date().toISOString(), copy: await copy(), ...(await manifestOf(w)) };
   await restore(nine.copy);
   await liveOn(w);
+  // Closed to people, tools and queues; the hourly run still happens.
+  w.closedAt = new Date().toISOString();
+  await sweepRevocations(env, Date.now());
   return {
     w, nine, twelve, liveDigest: await graphDigest(w.scene), liveObjects: (await getScene(owner, w.scene)).objects.map(o => o.id),
     liveMedia: Object.keys((await observe(w)).media),
@@ -257,6 +297,7 @@ it("control: a plain restore brings back the file, the scene, the access and the
   expect((await requestAs(owner, `/api/scenes/${w.doomedScene}`)).status).toBe(200);
   expect((await request(`/api/review/${w.revokedLink.token}`)).status).toBe(200);
   expect((await asTool(w.revokedToken.token, w.scene)).status).toBe(200);
+  expect(await observe(w)).toMatchObject({ chats: expect.arrayContaining([w.chat]), tasks: [w.task] });
   await deliver(w.messages.filter(m => (m as GenerationMessage).jobId === w.sentJob));
   expect(start).toHaveBeenCalledTimes(3);
   expect((await editAt(owner, w.scene, 12, add("stale"))).status).toBe(200);
@@ -270,7 +311,7 @@ describe.each([["revision 9", "nine"], ["different content also numbered 12", "t
     socket.accept();
     const began = Date.now();
     const elapsed = await restore(backup.copy);
-    const { plan, verified } = await reconcile(w, backup);
+    const { plan, verified, current } = await reconcile(w, backup);
     const problems = reopenProblems(plan, await observe(w));
     expect(problems).toEqual([]);
     const reopenedMs = Date.now() - began;
@@ -290,7 +331,7 @@ describe.each([["revision 9", "nine"], ["different content also numbered 12", "t
     const lost = {
       sceneEdits: t.liveObjects.filter(id => !restoredIds.includes(id)).length,
       objects: t.liveMedia.filter(key => !(key in plan.media)).length,
-      briefDraftVersions: counters(w).briefDraftVersion - 1,
+      briefDraftVersions: current.briefDraftVersion - 1,
     };
     expect(lost).toEqual({ sceneEdits: 3, objects: 1, briefDraftVersions: 1 });
 
@@ -305,6 +346,10 @@ describe.each([["revision 9", "nine"], ["different content also numbered 12", "t
     expect((await asTool(w.keptToken.token, w.scene)).status).toBe(200);
     // Work saved before the backup still reads the same.
     expect(await (await requestAs(user, `/api/takes/${w.take}`)).text()).toBe(w.takeBody);
+
+    expect((await observe(w)).chats).not.toContain(w.chat);
+    expect(await preview(w)).toBeNull();
+    expect((await observe(w)).tasks).toEqual([]);
 
     // A stale editor: every old base is refused, by request and by socket; the
     // edit it holds is intact and goes in once it is based on what is there now.
@@ -354,11 +399,10 @@ describe.each([["revision 9", "nine"], ["different content also numbered 12", "t
 it("stays closed when evidence is missing, and when the reconciliation did not run in full", async () => {
   const { w, nine } = await timeline();
   await restore(nine.copy);
-  const verified = prepareIsolatedRestore(nine.manifest, ledger(w), await graphDigest(w.scene), 10);
-  if (verified.state !== "verified") throw new Error("Expected a verified restore");
+  const { verified, current } = await authorize(w, nine);
   const state = await observe(w), at = new Date().toISOString();
-  const held = (current: Partial<CurrentCounters>, digests = nine.digests, observed = state) => {
-    const plan = planReopen(verified, observed, digests, { ...counters(w), ...current }, at);
+  const held = (change: Partial<CurrentCounters>, digests = nine.digests, observed = state) => {
+    const plan = planReopen(verified, observed, digests, { ...current, ...change }, at);
     return plan.state === "held" ? plan.missing : [];
   };
   expect(held({ sceneRevisions: {} })).toEqual([`highest revision of scene ${w.scene}`]);
@@ -369,25 +413,90 @@ it("stays closed when evidence is missing, and when the reconciliation did not r
   const { [kept]: _lost, ...rest } = state.media;
   expect(held({}, nine.digests, { ...state, media: rest })).toEqual([`object ${kept}`]);
 
-  const plan = planReopen(verified, state, nine.digests, counters(w), at);
+  const plan = planReopen(verified, state, nine.digests, current, at);
   if (plan.state !== "ready") throw new Error("Expected a plan");
   const open = reopenProblems(plan, state);
-  for (const part of [`scene ${w.scene}`, `scene ${w.doomedScene}`, fileKey(w, w.deletedFile), `review-link:${w.revokedLink.id}`,
+  for (const part of [`scene ${w.scene}`, `chat ${w.chat}`, `task ${w.task}`, `scene ${w.doomedScene}`, fileKey(w, w.deletedFile), `review-link:${w.revokedLink.id}`,
     `api-token:${w.revokedToken.id}`, `job ${w.sentJob}`, `job ${w.runningJob}`, `export ${w.exportId}`, "sessions remain", "brief draft"])
     expect(open.filter(p => p.includes(part)), part).toHaveLength(1);
   // Rerunning on a reconciled copy is refused: start again from the backup.
   await reconcile(w, nine);
-  const again = planReopen(verified, await observe(w), nine.digests, counters(w), at);
+  const again = planReopen(verified, await observe(w), nine.digests, current, at);
   expect(again.state).toBe("held");
+});
+
+it.each(["the database statements", "the object deletes"])("stays closed when interrupted after %s, and a new start from the backup reopens", async (stop) => {
+  const { w, nine } = await timeline();
+  await restore(nine.copy);
+  const { verified, current } = await authorize(w, nine);
+  const plan = planReopen(verified, await observe(w), nine.digests, current, new Date().toISOString());
+  if (plan.state !== "ready") throw new Error("Expected a plan");
+  await env.DB.batch(plan.statements.map(s => env.DB.prepare(s.sql).bind(...s.params)));
+  if (stop !== "the database statements")
+    for (const key of plan.deleteMedia) await env.BUCKET.delete(key);
+  const left = ["the brief draft is not as planned"];
+  if (stop === "the database statements") left.unshift(`object ${fileKey(w, w.deletedFile)} is not as planned`);
+  expect(reopenProblems(plan, await observe(w))).toEqual(left);
+  // Continuing on the changed copy is refused; the backup is untouched, so start again.
+  expect(planReopen(verified, await observe(w), nine.digests, current, "now").state).toBe("held");
+  await restore(nine.copy);
+  const again = await reconcile(w, nine);
+  expect(reopenProblems(again.plan, await observe(w))).toEqual([]);
+  expect(again.plan.sceneRevisions[w.scene]).toBe(13);
+});
+
+it("stays closed when the record itself was put back to the time of the backup", async () => {
+  const { w, nine } = await timeline();
+  await restore(nine.copy);
+  // As a copy made with the backup would be: nothing after it, and no hourly run since.
+  await runInDurableObject(env.WITHDRAWAL_LOG.get(env.WITHDRAWAL_LOG.idFromName(owner.id)), (_, state) => {
+    state.storage.sql.exec("DELETE FROM entries");
+    state.storage.sql.exec("DELETE FROM state");
+  });
+  await runInDurableObject(env.WITHDRAWAL_LOG.get(env.WITHDRAWAL_LOG.idFromName("coverage")), (_, state) => {
+    state.storage.sql.exec("UPDATE state SET value = ? WHERE key = 'last'", nine.takenAt);
+  });
+  // And a coordinator below the restored scene.
+  await runInDurableObject(env.SCENE_GRAPH.get(env.SCENE_GRAPH.idFromName(w.scene)), (_, state) => {
+    state.storage.sql.exec("UPDATE issued_revision SET revision = 7");
+  });
+  const r = await read(w, nine);
+  expect(r.state === "held" && r.missing).toEqual([
+    "an hourly run of the withdrawal record after closing",
+    `the highest revision of scene ${w.scene}: its coordinator says 7, below the backup's 9`,
+  ]);
 });
 
 it("does not bring back the text of a brief draft discarded after the backup", async () => {
   const { w, nine } = await timeline();
   await restore(nine.copy);
-  const verified = prepareIsolatedRestore(nine.manifest, ledger(w), await graphDigest(w.scene), 10);
-  if (verified.state !== "verified") throw new Error("Expected a verified restore");
-  const plan = planReopen(verified, await observe(w), nine.digests, { ...counters(w), briefDraftVersion: 3, briefDraftDiscarded: true }, "now");
+  const { verified, current } = await authorize(w, nine);
+  const plan = planReopen(verified, await observe(w), nine.digests, { ...current, briefDraftVersion: 3, briefDraftDiscarded: true }, "now");
   expect(plan.state === "ready" && plan.briefDraft).toEqual({ version: 4, discarded: true });
-  const none = planReopen(verified, { ...(await observe(w)), briefDraft: null }, nine.digests, counters(w), "now");
+  const none = planReopen(verified, { ...(await observe(w)), briefDraft: null }, nine.digests, current, "now");
   expect(none.state === "ready" && none.briefDraft).toEqual({ version: 3, discarded: true });
+});
+
+it("stays closed when the record has a gap, has an unanswered deletion, or was off", async () => {
+  const { w, nine } = await timeline();
+  await restore(nine.copy);
+  const record = env.WITHDRAWAL_LOG.get(env.WITHDRAWAL_LOG.idFromName(owner.id));
+  const missing = async () => { const r = await read(w, nine); return r.state === "held" ? r.missing : []; };
+  expect(await missing()).toEqual([]);
+
+  const asked = await record.ask({ kind: "task", id: "half-deleted" });
+  expect(await missing()).toEqual([`a decision on entry ${asked}: was task half-deleted deleted?`]);
+  await record.settle(asked);
+  await runInDurableObject(record, (_, state) => { state.storage.sql.exec("DELETE FROM entries WHERE seq = 3"); });
+  expect(await missing()).toEqual(["entry 3 of the withdrawal record"]);
+
+  env.WITHDRAWAL_RECORD = "off";
+  await sweepRevocations(env, Date.now());
+  expect(await missing()).toHaveLength(3);
+});
+
+it("reads a deleted scene's highest revision from its coordinator", async () => {
+  const { w } = await timeline();
+  const { issuedRevisions } = await readRestoreRecords(env, owner.id, [w.scene, w.doomedScene, "never-existed"]);
+  expect(issuedRevisions).toEqual({ [w.scene]: 12, [w.doomedScene]: expect.any(Number), "never-existed": null });
 });

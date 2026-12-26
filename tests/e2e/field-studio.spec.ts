@@ -272,7 +272,8 @@ test('touch Plan picking mirrors selection and measures actual points without ed
     for(const[x,z]of[[-6,6],[-3,10]])await canvas.tap({position:{x:box.width/2+x*px,y:box.height/2+z*px}});
     await expect(page.getByTestId('field-measurement')).toHaveText('Scene distance 5.00 m');expect((await f.read()).objects).toEqual(f.scene.objects);
     await action(page,'Select').tap();await expect(page.getByRole('button',{name:'Screen',exact:true})).toHaveAttribute('aria-pressed','true');await close(page);
-    expect((await canvas.boundingBox())!.height/844).toBeGreaterThanOrEqual(.6);
+    // The canvas follows the closed sheet one frame later, so wait for it to fit.
+    await fits(page,390,844);
     await info.attach('touch-environment',{body:JSON.stringify({browser:browser.version(),renderer:await rendererInfo(page),physicalDevice:'NOT RUN',spokenVoiceOver:'NOT RUN',spokenTalkBack:'NOT RUN'}),contentType:'application/json'});
   }finally{await context.close();}
 });

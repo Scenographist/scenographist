@@ -48,6 +48,11 @@ const login = (email: string, password: string) => call("/api/auth/login", { ema
 const link = (mail: Mail) => new URL(/https:\/\/\S+/.exec(mail.text)![0]);
 const tokenOf = (mail: Mail) => link(mail).hash.replace("#reset=", "");
 const signedIn = async (user: TestUser) => (await requestAs(user, "/api/auth/user")).status === 200;
+/** The limiter counts per clock minute, so twelve requests that cross into the next one are not limited. */
+const withinOneMinute = async () => {
+  const left = 60_000 - (Date.now() % 60_000);
+  if (left < 2_000) await new Promise((done) => setTimeout(done, left + 20));
+};
 const count = async (sql: string) => (await env.DB.prepare(sql).first<{ n: number }>())!.n;
 
 describe("asking for a link", () => {
@@ -111,6 +116,7 @@ describe("asking for a link", () => {
   });
 
   it("limits one address the way sign-in does", async () => {
+    await withinOneMinute();
     const statuses = [];
     for (let i = 0; i < 12; i++) statuses.push((await forgot("nobody@example.com", {}, { ip: "198.51.100.7" })).status);
     expect(statuses.slice(0, 10)).toEqual(Array(10).fill(202));
@@ -315,6 +321,7 @@ describe("using a link", () => {
   });
 
   it("limits guesses from one address", async () => {
+    await withinOneMinute();
     const statuses = [];
     for (let i = 0; i < 12; i++) statuses.push((await reset(`guess-${i}`, NEW, { ip: "198.51.100.8" })).status);
     expect(statuses[0]).toBe(410);
