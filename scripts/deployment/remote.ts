@@ -430,6 +430,7 @@ export async function verifyRemote(
     "WORLDLABS_API_KEY",
     "SAM3D_API_KEY",
     "SUPER_ADMIN_BOOTSTRAP_SHA256",
+    "READINESS_SECRET",
     "GOOGLE_CLIENT_ID",
     "X_CLIENT_ID",
   ]);

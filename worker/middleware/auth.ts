@@ -19,6 +19,8 @@ import { unauthorized, forbidden } from "../lib/errors";
 /** Paths reachable without a session. Everything else under /api requires one. */
 const PUBLIC_PATHS = new Set([
   "/api/health",
+  // Deep readiness checks its own shared secret, and is a 404 until one is set.
+  "/api/ready",
   // Fleet fixture routes perform their own one-use enrollment or node authentication.
   "/api/fleet/v1/enroll",
   "/api/fleet/v1/rotate",

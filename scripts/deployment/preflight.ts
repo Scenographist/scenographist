@@ -106,6 +106,8 @@ export const SECRET_NAMES = [
   "SAM3D_API_KEY",
   // Optional (#126): hash of the first operator's address; see docs/super-admin.md.
   "SUPER_ADMIN_BOOTSTRAP_SHA256",
+  // Optional (PRD8): shared secret for the deep readiness check, GET /api/ready.
+  "READINESS_SECRET",
   "GOOGLE_CLIENT_ID",
   "X_CLIENT_ID",
 ] as const;
