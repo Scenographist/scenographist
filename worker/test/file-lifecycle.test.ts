@@ -254,6 +254,14 @@ describe("unused reference images", () => {
     expect([await env.BUCKET.head(free), !!(await env.BUCKET.head(used))]).toEqual([null, true]);
   });
 
+  it("reaches an unused image behind many that are used", async () => {
+    const keys = [await asset(), await asset(), await asset()].sort(), start = Date.now() + 31 * DAY;
+    await breakdown(owner, projectId, keys.slice(0, 2));
+    const on = Object.create(env, { ASSET_RETENTION_DAYS: { value: "30" } }) as Env;
+    for (let hour = 0; hour < 3; hour++) await sweepUnusedAssets(on, start + hour * 3_600_000, 1);
+    expect(await Promise.all(keys.map(async (key) => !!(await env.BUCKET.head(key))))).toEqual([true, true, false]);
+  });
+
   it("searches every table that could name a file", async () => {
     // A new table goes here only if it cannot hold a file ID or an image key.
     const CANNOT = /^(_cf_|d1_|sqlite_|fleet_|admin_|api_tokens$|auth_events$|build_dimension_checks$|build_parts$|export_dispatches$|export_files$|export_repairs$|oauth_|password_resets$|project_chats$|project_media_versions$|project_versions$|request_|review_|scene_commands$|scene_links$|sessions$|sprints$|stripe_|tasks$|telemetry_control$|workspace_credit_)/;
