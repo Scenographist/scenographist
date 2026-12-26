@@ -139,6 +139,7 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
     if (!canvas || !sketch || usingNow.current) return;
     usingNow.current = true;
     setUsing(true);
+    cancelDrawing();
     try {
       // Flattened on white: the strokes are drawn on a clear layer.
       const flat = document.createElement("canvas");
@@ -146,6 +147,8 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
       const ctx = flat.getContext("2d")!;
       ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, flat.width, flat.height); ctx.drawImage(canvas, 0, 0);
       const blob = await new Promise<Blob | null>((resolve) => flat.toBlob(resolve, "image/png"));
+      // Discarded while the picture was being made.
+      if (!canvasRef.current) return;
       if (blob) await sketch.onUse(new File([blob], `sketch-${Date.now()}.png`, { type: "image/png" }));
       else toast({ title: "The sketch was not added", description: "This browser could not turn the drawing into an image. Try again.", variant: "destructive" });
     } finally {
@@ -165,7 +168,8 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
   const [strokeWidth, setStrokeWidth] = useState(3);
   const [actions, setActions] = useState<DrawAction[]>([]);
   const onDrawn = sketch?.onDrawn, drawn = actions.length > 0;
-  useLayoutEffect(() => { onDrawn?.(drawn); }, [drawn, onDrawn]);
+  // A board that is gone holds nothing, however it went.
+  useLayoutEffect(() => { onDrawn?.(drawn); return () => onDrawn?.(false); }, [drawn, onDrawn]);
   const [redoStack, setRedoStack] = useState<DrawAction[]>([]);
   const [canvasSize, setCanvasSize] = useState(drawingSize);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -317,6 +321,8 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
   };
 
   const startDrawing = (e: PointerEvent<HTMLCanvasElement>) => {
+    // What is drawn now would not be in the sketch that is being added.
+    if (usingNow.current) return;
     // A palm/second contact or another device cannot take over a live stroke.
     if (!e.isPrimary || e.button !== 0 || activeStroke.current || tool === "select") return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -383,6 +389,7 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
       if (!board || !target || !(board.contains(target) || target.contains(board))) return;
       if (target.closest?.("input,textarea,[contenteditable]:not([contenteditable=false])")) return;
       e.preventDefault();
+      if (usingNow.current) return;
       if (e.shiftKey) history.current.redo();
       else history.current.undo();
     };
@@ -656,7 +663,7 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
                 variant="ghost"
                 size="icon"
                 onClick={undo}
-                disabled={actions.length === 0}
+                disabled={using || actions.length === 0}
                 aria-label={drawActionNames.undo}
                 data-testid="button-undo"
               >
@@ -674,7 +681,7 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
                 variant="ghost"
                 size="icon"
                 onClick={redo}
-                disabled={redoStack.length === 0}
+                disabled={using || redoStack.length === 0}
                 aria-label={drawActionNames.redo}
                 data-testid="button-redo"
               >
@@ -712,7 +719,7 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
                 variant="ghost"
                 size="icon"
                 onClick={clearCanvas}
-                disabled={actions.length === 0}
+                disabled={using || actions.length === 0}
                 aria-label={drawClearName(source ? "photo" : "blank")}
                 data-testid="button-clear"
               >

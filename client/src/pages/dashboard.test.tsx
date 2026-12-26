@@ -346,6 +346,106 @@ it("restores the kept brief on opening, and an untouched empty brief never drops
   localStorage.clear();
 });
 
+it("keeps a resumed draft's details, size and project while the person works elsewhere", async () => {
+  localStorage.clear();
+  serve([]);
+  const page = globalThis.fetch;
+  const draft = (projectId: string, brief: string, audience: string) => ({ projectId, version: 4, brief, discipline: "film", references: [], updatedAt: "",
+    fields: { audience, access: "Step-free" }, fixedDimensions: { width: 12, depth: 8, height: 4 } });
+  const drafts: Record<string, ReturnType<typeof draft>> = { opera: draft("opera", longBrief, "Families"), fair: draft("fair", `${longBrief} For the fair.`, "Trade visitors") };
+  let projects = [{ id: "opera", title: "Opera" }, { id: "fair", title: "Fair" }];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const id = /^\/api\/projects\/(\w+)\/brief-draft$/.exec(url)?.[1];
+    if (url === "/api/projects") return Response.json(projects);
+    if (!id) return page(url, init);
+    if (init?.method !== "PUT") return Response.json(drafts[id]);
+    const { baseVersion, mutationId: _, ...body } = JSON.parse(String(init.body));
+    if (baseVersion !== drafts[id].version) return Response.json({ error: "stale", details: { draft: drafts[id] } }, { status: 409 });
+    drafts[id] = { ...body, projectId: id, version: baseVersion + 1, updatedAt: "" };
+    return Response.json({ draft: drafts[id] });
+  }));
+  const press = async (name: string) => { fireEvent.click(await screen.findByRole("button", { name })); };
+  const first = renderDashboard();
+  const brief = await openBrief();
+  fireEvent.click(await screen.findByText("Saved draft and experience details"));
+  await press("Resume saved draft");
+  await waitFor(() => expect(brief.value).toBe(longBrief));
+  fireEvent.change(brief, { target: { value: `${longBrief} Two long benches.` } });
+  first.unmount();
+  // Work in the other project puts it first in the list.
+  projects = projects.reverse();
+  renderDashboard();
+  fireEvent.click(await screen.findByText("Saved draft and experience details"));
+  expect((screen.getByTestId("input-brief") as HTMLTextAreaElement).value).toBe(`${longBrief} Two long benches.`);
+  expect(screen.getByLabelText("Audience")).toHaveProperty("value", "Families");
+  await press("Save draft");
+  await screen.findByText("Draft saved.");
+  expect(drafts.opera).toMatchObject({ version: 5, brief: `${longBrief} Two long benches.`, fields: { audience: "Families", access: "Step-free" }, fixedDimensions: { width: 12, depth: 8, height: 4 } });
+  expect(drafts.fair.version).toBe(4);
+  // Clearing takes the details and the link to that draft with the text; undo brings them back.
+  fireEvent.click(screen.getByRole("button", { name: "Clear draft" }));
+  expect(screen.getByLabelText("Audience")).toHaveProperty("value", "");
+  fireEvent.click(screen.getByRole("button", { name: "Undo clear" }));
+  expect(screen.getByLabelText("Audience")).toHaveProperty("value", "Families");
+  expect(JSON.parse(localStorage.getItem("scenographist:brief:kept:account-a")!).base).toMatchObject({ projectId: "opera", version: 5 });
+  localStorage.clear();
+});
+
+it("a save answered after Clear draft does not link the next brief to that draft", async () => {
+  localStorage.clear();
+  serve([]);
+  const page = globalThis.fetch;
+  let stored: { version: number; brief: string } | null = null, reply: (() => void) | undefined, held = true;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/projects") return Response.json([{ id: "opera", title: "Opera" }]);
+    if (!url.endsWith("/brief-draft")) return page(url, init);
+    if (init?.method !== "PUT") return stored ? Response.json(stored) : new Response("{}", { status: 404 });
+    const { baseVersion, mutationId: _, ...body } = JSON.parse(String(init.body));
+    if (baseVersion !== (stored?.version ?? 0)) return Response.json({ error: "stale", details: { draft: stored } }, { status: 409 });
+    stored = { ...body, projectId: "opera", version: baseVersion + 1, updatedAt: "" };
+    if (held) await new Promise<void>(resolve => { reply = resolve; });
+    return Response.json({ draft: stored });
+  }));
+  renderDashboard();
+  const brief = await openBrief();
+  fireEvent.change(brief, { target: { value: longBrief } });
+  fireEvent.click(await screen.findByText("Saved draft and experience details"));
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(reply).toBeTruthy());
+  fireEvent.click(screen.getByRole("button", { name: "Clear draft" }));
+  held = false;
+  await act(async () => reply!());
+  fireEvent.change(brief, { target: { value: "Another brief" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(await screen.findByText("Which draft version should you continue with?")).toBeTruthy();
+  expect(stored).toMatchObject({ version: 1, brief: longBrief });
+  localStorage.clear();
+});
+
+it("a save does not take the device copy back from another tab's newer text", async () => {
+  localStorage.clear();
+  serve([]);
+  const page = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/projects") return Response.json([{ id: "opera", title: "Opera" }]);
+    if (!url.endsWith("/brief-draft")) return page(url, init);
+    if (init?.method !== "PUT") return new Response("{}", { status: 404 });
+    const { baseVersion, mutationId: _, ...body } = JSON.parse(String(init.body));
+    return Response.json({ draft: { ...body, projectId: "opera", version: baseVersion + 1, updatedAt: "" } });
+  }));
+  renderDashboard();
+  fireEvent.change(await openBrief(), { target: { value: longBrief } });
+  fireEvent.click(await screen.findByText("Saved draft and experience details"));
+  const key = "scenographist:brief:kept:account-a";
+  const theirs = JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), brief: "Newer text of the other tab" });
+  localStorage.setItem(key, theirs);
+  act(() => { window.dispatchEvent(new StorageEvent("storage", { key })); });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await screen.findByText("Draft saved.");
+  expect(localStorage.getItem(key)).toBe(theirs);
+  localStorage.clear();
+});
+
 it("shows a loading status, then a load failure that R retries", async () => {
   const calls = serve("fail");
   renderDashboard();
