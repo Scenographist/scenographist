@@ -347,8 +347,9 @@ test('a scene name that contains a command\'s word does not take Enter from the 
       const opened = page.getByRole('dialog', { name: dialog, exact: true });
       await expect(opened, `${text} ${how}`).toBeVisible();
       await expect(page).toHaveURL(new RegExp(`/studio/${scene.id}$`));
-      // It is on screen a moment before it listens for keys; once it has the focus, it does.
-      await expect.poll(() => opened.evaluate((el) => el.contains(document.activeElement)), `${text} ${how} has the focus`).toBe(true);
+      // It takes the focus some frames before it handles Esc, while Commands is still closing.
+      // Radix sets this style in the same step in which the dialog becomes the top layer, and then it does.
+      await expect.poll(() => opened.evaluate((el) => el.style.pointerEvents), `${text} ${how} is the top layer`).toBe('auto');
       await page.keyboard.press('Escape');
       await expect(page.getByRole('dialog')).toHaveCount(0);
     }
