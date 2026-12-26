@@ -51,6 +51,7 @@ It must end with `paired smoke passed`. It refuses with:
 | --- | --- | --- |
 | `SMOKE_RELEASE_PAIR` | Front end and API do not belong together, or one does not say what it is | Wait a minute for the rollout, run once more, then go back |
 | `SMOKE_STALE_BUNDLE`, `SMOKE_BUILD_ID` | Other bytes than you built | Do not purge caches and hope. Find out what is being served |
+| `SMOKE_PAGE_HEADERS` | The front end host does not send the security headers | Check that `_headers` was deployed with the front end. After going back, see section 5 |
 | `SMOKE_ANONYMOUS_API` | Someone signed out can read projects | Go back at once and treat it as an incident |
 | `SMOKE_HYDRATION_UNAVAILABLE` | No browser on your machine | Install one. A run without it does not count |
 
@@ -89,6 +90,9 @@ Decide within the time agreed in section 1. Code goes back; **data does not**.
 Afterwards:
 
 1. Run section 3 with the **previous** pair's records. A mix must be refused.
+   Going back to a front end from before #1266: it sends no security headers, so this
+   checkout's smoke stops with `SMOKE_PAGE_HEADERS`. Run the smoke from the previous release's
+   own checkout instead, and record that the headers are missing until you go forward again.
 2. Open the scene and the draft from section 4.
 3. Check queued jobs before anything resumes. Nothing paid may start twice.
 4. Access withdrawn during the release stays withdrawn: a revoked link and a signed-out

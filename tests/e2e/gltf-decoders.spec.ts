@@ -175,3 +175,16 @@ test('retains measured boxes for invalid and disguised OBJ GLBs and recovers wit
   await expect(page.getByText(/Box retained/)).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('shows a model without its KTX2 textures when the decoder file cannot be fetched', async ({ page, context }) => {
+  const { scene } = await setup(context, 'small-mesh-ui'), target = await scene('Missing decoder', true);
+  let refused = 0;
+  await page.route(/\/basis\.worker-[^/]*\.js$/, (route) => { refused++; return route.abort(); });
+  const reported: string[] = [];
+  page.on('console', (message) => { reported.push(message.text()); });
+  await assign(context, target.id, await upload(context, await readFile(new URL('../fixtures/gltf/basis.glb', import.meta.url))));
+  await open(page, target);
+  await expect.poll(async () => Number((await page.getByLabel('Scene viewport').getByText(/fps/).first().textContent())?.match(/([\d,]+) tris/)?.[1].replaceAll(',', '') ?? 0), { timeout: 30_000 }).toBeGreaterThan(5_000);
+  expect(refused).toBeGreaterThan(0);
+  await expect.poll(() => reported.join('\n')).toContain("Couldn't load texture");
+});
