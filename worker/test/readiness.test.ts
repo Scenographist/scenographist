@@ -78,7 +78,7 @@ describe("who may ask", () => {
     expect(res.status).toBe(401);
   });
 
-  it("leaves the liveness check open and unchanged", async () => {
+  it("leaves the liveness check open, and adds nothing to it", async () => {
     const res = await app.fetch(new Request(`${TEST_ORIGIN}/api/health`), { ...env, READINESS_SECRET: SECRET } as Env);
     await flushTelemetry();
     expect(res.status).toBe(200);
