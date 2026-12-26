@@ -144,9 +144,11 @@ export async function probeLimits(config: AgentConfig): Promise<string[]> {
       });
       const took = performance.now() - began, spent = await group.cpuMs();
       const stopped = await group.stopped(), copied = await access(path.join(dir, 'out/copy')).then(() => true, () => false);
+      // What a killed command leaves: GNU's `timeout` ends the same way, the one in Ubuntu 26.04 says 124.
+      const ended = (code === null || code === 124) && took >= 1400;
       const held = { memory: stopped.memory, files: stopped.memory, tasks: stopped.tasks && code === 0, disk: code === SCRATCH_FULL, output: code === OUTPUT_TOO_LARGE && !copied,
-        // Two busy processes would use twice the time that passed. Starting up is throttled too.
-        cpu: spent > 0 && spent < took * 0.5, deadline: code === null && took >= 1400 && took < 5000 && await group.empties() }[what];
+        // Two busy processes would use twice the time that passed. Starting up is throttled too. It must run until the watchdog ends it: a probe that never started also uses little.
+        cpu: ended && spent > 0 && spent < took * 0.5, deadline: ended && took < 5000 && await group.empties() }[what];
       return held ? null : `${what} limit did not hold (exit ${code})`;
     } catch (e) { return `${what} limit: ${(e as Error).message}`; }
     finally {

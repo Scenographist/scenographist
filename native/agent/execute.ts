@@ -201,7 +201,7 @@ export async function runAttempt(a: Assignment, o: RunOptions): Promise<FinalRes
         if (stopReason) reject(stopReason);
         // Even a recipe that then ended well has lost a process, so its result is not trusted.
         else if (held?.memory) reject(memoryReached(limits));
-        else if (group && code === null && performance.now() - began >= a.limits.wallClockMs) reject(new ExecutionError('timeout', `Recipe exceeded ${a.limits.wallClockMs} ms`));
+        else if (group && code !== 0 && performance.now() - began >= a.limits.wallClockMs) reject(new ExecutionError('timeout', `Recipe exceeded ${a.limits.wallClockMs} ms`));
         else if (group && code === SCRATCH_FULL) reject(new ExecutionError('scratch', `Scratch use reached the ${a.limits.scratchBytes}-byte limit`));
         else if (group && code === OUTPUT_TOO_LARGE) reject(new ExecutionError('output', 'An output is over its byte limit'));
         else if (group && code !== 0 && spent >= limits.cpuMs) reject(new ExecutionError('cpu', `Processor time reached the ${limits.cpuMs} ms limit`));
