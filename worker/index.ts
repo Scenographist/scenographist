@@ -78,12 +78,15 @@ export function createApp(
       c.req.header("Upgrade")?.toLowerCase() === "websocket"
     )
       return next();
-    return secureHeaders({
+    await secureHeaders({
       xFrameOptions: "DENY",
       xContentTypeOptions: "nosniff",
       referrerPolicy: "strict-origin-when-cross-origin",
       permissionsPolicy: { geolocation: [], microphone: [], camera: [] },
     })(c, next);
+    // API responses carry customer data, review links and handoff files:
+    // search engines must not list them or follow links found in them.
+    if (c.req.path.startsWith("/api/")) c.res.headers.set("X-Robots-Tag", "noindex, nofollow");
   });
 
   /**
