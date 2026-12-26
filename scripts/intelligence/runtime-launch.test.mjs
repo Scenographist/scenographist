@@ -147,6 +147,14 @@ test('a script, a hidden child and code from elsewhere are refused', { skip }, a
   assert.equal(listeners(i.admission.runtime.endpoint).length, 0, 'what it left behind is gone too');
 });
 
+test('a program that ends before Node has heard of it is said to have ended', { skip }, async (t) => {
+  const f = await setup(t, { mode: 'b' });
+  // Approval is asked for right before each check. Waiting there without letting Node run leaves the ended program unnoticed.
+  const gate = await modelAdmission({ admission: f.admission, licenseText: 'licence', registry: f.models, weightsRoot: f.root, runtimePath: join(f.root, 'server'), hardware, repository, killSwitch: () => false,
+    isApproved: () => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500); return true; } });
+  await refused(f.start({ gate }), /^Refused: runtime: the approved process has ended$/);
+});
+
 test('another program at the endpoint is noticed before and during a run', { skip }, async (t) => {
   const f = await setup(t);
   const port = Number(new URL(f.admission.runtime.endpoint).port);
