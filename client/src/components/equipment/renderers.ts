@@ -1,9 +1,11 @@
 // Viewport shapes for typed equipment (#1147), in the object's local frame. The front is +Z.
 import * as THREE from "three";
-import type { SceneObject } from "@shared/scene";
+import type { Scene, SceneObject } from "@shared/scene";
+import { rotate, sub } from "@shared/lens/geometry";
 import { cabinetLayout, projectedImage } from "@shared/equipment/geometry";
 import { paramsOf } from "@shared/equipment/schema";
-import { objectRenderers } from "@/components/studio/renderers";
+import { FLOOR, sceneThrows, type Patch } from "@shared/equipment/projection";
+import { objectRenderers, sceneOverlays } from "@/components/studio/renderers";
 
 const solid = (color: number, more: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...more });
 const box = (w: number, h: number, d: number, material: THREE.Material) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
@@ -57,3 +59,62 @@ function ledScreen(o: SceneObject) {
 }
 const shapes = { loudspeaker, projector, projection_surface: projectionSurface, led_screen: ledScreen };
 for (const [kind, shape] of Object.entries(shapes)) if (!objectRenderers.has(kind)) objectRenderers.set(kind, shape);
+
+/** A line-up pattern made here: a 16 × 9 grid with a frame, and a different colour in each quarter so a turned image shows. */
+function testPattern() {
+  const w = 640, h = 360, data = new Uint8Array(w * h * 4), quarters = [[70, 130, 255], [255, 190, 60], [80, 220, 140], [240, 90, 120]];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const edge = x < 4 || y < 4 || x >= w - 4 || y >= h - 4, grid = x % 40 < 2 || y % 40 < 2, cross = Math.abs(x - w / 2) < 2 || Math.abs(y - h / 2) < 2;
+    const c = edge || cross ? [255, 255, 255] : quarters[(x < w / 2 ? 0 : 1) + (y < h / 2 ? 0 : 2)], k = edge || cross ? 1 : grid ? 0.8 : 0.35;
+    data.set([c[0] * k, c[1] * k, c[2] * k, 255], (y * w + x) * 4);
+  }
+  const texture = new THREE.DataTexture(data, w, h);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = texture.minFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+/** Just clear of the face it lands on, towards the lens. */
+const LIFT = 0.004;
+export function projectedLight(scene: Scene) {
+  const throws = sceneThrows(scene), byId = new Map(scene.objects.map((o) => [o.id, o])), group = new THREE.Group();
+  let map: THREE.DataTexture | undefined;
+  throws.forEach(({ projectorId, lens, patches }) => {
+    if (!patches.length) return;
+    const position: number[] = [], uv: number[] = [], index: number[] = [];
+    const quad = (p: Patch, along: (distance: number) => number) => {
+      const base = position.length / 3, [u0, v0, u1, v1] = p.uv;
+      for (const q of p.at) {
+        const k = along(Math.hypot(q.x - lens.x, q.y - lens.y, q.z - lens.z));
+        position.push(lens.x + (q.x - lens.x) * k, lens.y + (q.y - lens.y) * k, lens.z + (q.z - lens.z) * k);
+      }
+      uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
+      index.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+    for (const p of patches) {
+      quad(p, (d) => 1 - LIFT / d);
+      // A rear or two-sided surface also shows the image on its far face.
+      const surface = p.id === FLOOR ? undefined : byId.get(p.id), s = surface && paramsOf(surface, "projection_surface");
+      if (s && s.projection !== "front" && (p.face === "+z" || p.face === "-z")) {
+        const n = rotate({ x: 0, y: 0, z: 1 }, surface.rotation), to = sub(lens, surface.position), near = Math.abs(n.x * to.x + n.y * to.y + n.z * to.z) - surface.size.depth / 2;
+        quad(p, () => (near + surface.size.depth + LIFT) / near);
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
+    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    geometry.setIndex(index);
+    map ??= testPattern();
+    // Light adds up, so where two images overlap the surface is brighter.
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+    mesh.userData.projectorId = projectorId;
+    mesh.renderOrder = 2;
+    // Studio's own light would wash the image out, so every lit patch is dimmed first, as with the house lights down.
+    const dim = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide }));
+    dim.renderOrder = 1;
+    mesh.add(dim);
+    group.add(mesh);
+  });
+  return group.children.length ? group : null;
+}
+if (!sceneOverlays.has("projected-light")) sceneOverlays.set("projected-light", projectedLight);
