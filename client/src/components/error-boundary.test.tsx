@@ -1,0 +1,64 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { CLIENT_ERROR_LIMITS, CLIENT_ERROR_PATH } from "@shared/client-error";
+import { resetClientErrorReports } from "@/lib/report-client-error";
+import { ErrorBoundary } from "./error-boundary";
+
+function Crash({ message }: { message: string }): never {
+  throw new TypeError(message);
+}
+
+let fetchMock: ReturnType<typeof vi.fn>;
+beforeEach(() => {
+  resetClientErrorReports();
+  fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+  vi.stubGlobal("fetch", fetchMock);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  document.head.querySelectorAll("script").forEach((s) => s.remove());
+  window.history.replaceState(null, "", "/");
+});
+
+const sentReports = () =>
+  fetchMock.mock.calls.map(([url, init]) => ({ url, init: init as RequestInit, body: JSON.parse(String((init as RequestInit).body)) }));
+
+it("reports a crash with its message, a bounded stack, the route shape and the build id", () => {
+  const entry = document.createElement("script");
+  entry.type = "module";
+  entry.setAttribute("src", "/assets/index-Dk3f9aB2.js?v=1");
+  document.head.append(entry);
+  window.history.replaceState(null, "", "/projects/prj_81fa/scenes?invite=secret-code#top");
+
+  render(<ErrorBoundary><Crash message={"m".repeat(2_000)} /></ErrorBoundary>);
+
+  expect(screen.getByRole("alert")).toBeTruthy();
+  const [report] = sentReports();
+  expect(report.url).toBe(CLIENT_ERROR_PATH);
+  expect(report.init.method).toBe("POST");
+  expect(report.init.credentials).toBe("include");
+  expect(report.body.name).toBe("TypeError");
+  expect(report.body.message).toBe("m".repeat(CLIENT_ERROR_LIMITS.message));
+  expect(report.body.stack.length).toBeLessThanOrEqual(CLIENT_ERROR_LIMITS.stack);
+  expect(report.body.route).toBe("/projects/:id/scenes");
+  expect(report.body.buildId).toBe("index-Dk3f9aB2.js");
+  expect(Object.keys(report.body).sort()).toEqual(["buildId", "message", "name", "route", "stack"]);
+  expect(JSON.stringify(report.body)).not.toContain("secret-code");
+});
+
+it("still shows the error screen when the report cannot be sent", () => {
+  fetchMock.mockImplementation(() => { throw new Error("offline"); });
+  render(<ErrorBoundary><Crash message="boom" /></ErrorBoundary>);
+  expect(screen.getByRole("alert")).toBeTruthy();
+});
+
+it("stops reporting after a few crashes on one page", () => {
+  for (let i = 0; i < 9; i++) {
+    render(<ErrorBoundary><Crash message={`boom ${i}`} /></ErrorBoundary>);
+    cleanup();
+  }
+  expect(fetchMock.mock.calls.length).toBe(5);
+});

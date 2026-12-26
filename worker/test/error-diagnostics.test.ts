@@ -1,0 +1,248 @@
+/**
+ * Failures nobody handled must be findable from the log (class, message, top
+ * of the stack, correlation id, route group) without the log ever holding an
+ * email address, a credential or a signed address.
+ */
+import { env } from "cloudflare:test";
+import { Hono } from "hono";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import worker from "../index";
+import type { AppEnv, Env } from "../env";
+import { onError } from "../lib/errors";
+import { CRON_ROUTE_GROUP, ERROR_LOG_LIMITS, describeError, safeText } from "../lib/error-log";
+import { CLIENT_ERROR_BODY_BYTES, CLIENT_ERROR_LIMITS, CLIENT_ERROR_PATH, routeShape } from "../../shared/client-error";
+import { json, registerUser, request, requestAs, resetDatabase, TEST_ORIGIN } from "./helpers";
+
+/** Values that must never reach the log, each inside ordinary error text. */
+const PRIVATE = {
+  email: "maria.keller@studio-mail.test",
+  bearer: "Bearer eyJhbGciOiJIUzI1NiJ9.abc123def456ghi789",
+  appToken: "sgt_4f9aK2mPq8Zx71LbT0cW",
+  stripeKey: "sk_live_9aB8cD7eF6gH5iJ4kL3m",
+  password: "password=hunter2-Tr0ub4dor",
+  session: "scenographist_session=5f2a9c1e7b3d4f6a8c0e2b4d6f8a1c3e",
+  signedUrl: "https://bucket.r2.cloudflarestorage.com/users/u_91/exports/p_7/set.zip?X-Amz-Signature=3c1f9e&X-Amz-Expires=900",
+  objectKey: "users/3f1c2d4e/models/job_8841.glb",
+};
+const SECRET_PIECES = [
+  "maria.keller", "studio-mail", "eyJhbGciOiJIUzI1NiJ9", "abc123def456ghi789", "sgt_4f9aK2mPq8Zx71LbT0cW",
+  "9aB8cD7eF6gH5iJ4kL3m", "hunter2", "Tr0ub4dor", "5f2a9c1e7b3d4f6a8c0e2b4d6f8a1c3e", "X-Amz-Signature", "3c1f9e",
+  "r2.cloudflarestorage.com", "job_8841",
+];
+const allPrivate = Object.values(PRIVATE).join(" then ");
+const expectClean = (logged: unknown) => {
+  const text = JSON.stringify(logged);
+  for (const piece of SECRET_PIECES) expect(text).not.toContain(piece);
+};
+
+let errors: ReturnType<typeof vi.spyOn>;
+beforeEach(async () => {
+  await resetDatabase();
+  errors = vi.spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => vi.restoreAllMocks());
+
+const logged = (event: string) =>
+  errors.mock.calls.filter((call: unknown[]) => call[0] === event).map((call: unknown[]) => call[1] as Record<string, any>);
+
+describe("describeError", () => {
+  it("keeps the class and a redacted message and stack", () => {
+    class UpstreamTimeout extends Error {
+      name = "UpstreamTimeout";
+    }
+    const detail = describeError(new UpstreamTimeout(`fetch failed for ${allPrivate}`, { cause: new TypeError(`refused ${PRIVATE.email}`) }));
+    expect(detail.name).toBe("UpstreamTimeout");
+    expect(detail.message).toContain("fetch failed for");
+    expect(detail.message).toContain("[redacted]");
+    expect(detail.stack).toContain("UpstreamTimeout");
+    expect(detail.cause).toEqual({ name: "TypeError", message: "refused [redacted]" });
+    expectClean(detail);
+  });
+
+  it("bounds the message, the stack and its line count", () => {
+    const err = new Error("word ".repeat(5_000));
+    err.stack = Array.from({ length: 200 }, (_, i) => `    at frame${i} (worker/lib/thing.ts:${i}:1)`).join("\n");
+    const detail = describeError(err);
+    expect(detail.message.length).toBe(ERROR_LOG_LIMITS.message);
+    expect(detail.stack!.length).toBeLessThanOrEqual(ERROR_LOG_LIMITS.stack);
+    expect(detail.stack!.split("\n").length).toBeLessThanOrEqual(ERROR_LOG_LIMITS.stackLines);
+    expect(detail.stack).toContain("at frame0 (worker/lib/thing.ts:0:1)");
+  });
+
+  it("does not leave half a credential where the text is cut", () => {
+    // The cut lands inside the token, where what is left no longer looks like one.
+    const padded = `${"a ".repeat(95)}token: ${"Zx9".repeat(40)}`;
+    expect(safeText(padded, 50)).not.toContain("Zx9");
+    expect(safeText(`${"https://files.example/a?sig=".padEnd(390, "k")} Bearer abc1234 rest`, 100)).not.toContain("abc123");
+  });
+
+  it("reads a thrown non-error and an odd class name safely", () => {
+    expect(describeError(`denied for ${PRIVATE.email}`)).toEqual({ name: "NonError", message: "denied for [redacted]", stack: null });
+    expect(describeError({ secret: PRIVATE.appToken })).toEqual({ name: "NonError", message: "object", stack: null });
+    const odd = new Error("x");
+    odd.name = `Oops ${PRIVATE.email}`;
+    expect(describeError(odd).name).toBe("Error");
+  });
+});
+
+describe("the terminal API error handler", () => {
+  it("logs class, redacted message, stack, correlation id and route group, and answers an opaque 500", async () => {
+    const app = new Hono<AppEnv>();
+    app.use("*", async (c, next) => {
+      c.set("correlationId", "corr-123");
+      await next();
+    });
+    app.get("/api/projects/boom", () => {
+      throw new RangeError(`could not load ${allPrivate}`);
+    });
+    app.onError(onError);
+
+    const res = await app.request("/api/projects/boom", {}, env);
+    expect(res.status).toBe(500);
+    const body = await res.text();
+    expect(JSON.parse(body)).toEqual({ error: "Internal server error", correlationId: "corr-123" });
+
+    const [record] = logged("Unhandled API error");
+    expect(record.correlationId).toBe("corr-123");
+    expect(record.routeGroup).toBe("/api/projects");
+    expect(record.error.name).toBe("RangeError");
+    expect(record.error.message).toContain("could not load");
+    expect(record.error.stack).toContain("RangeError");
+    expectClean(record);
+    expectClean(body);
+  });
+});
+
+describe("scheduled work", () => {
+  it("logs why each failed job failed, under one id for the run", async () => {
+    const waiting: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (p: Promise<unknown>) => void waiting.push(p), passThroughOnException() {} } as unknown as ExecutionContext;
+    const failing = (what: string) => () => {
+      throw new Error(`${what} unavailable for ${PRIVATE.email} with ${PRIVATE.appToken}`);
+    };
+    const broken = {
+      ...env,
+      DB: { prepare: failing("database"), batch: failing("database") },
+      EXPORTS: { list: failing("storage") },
+    } as unknown as Env;
+
+    worker.scheduled({ scheduledTime: Date.now(), cron: "* * * * *", noRetry() {} } as ScheduledController, broken, ctx);
+    await Promise.all(waiting);
+
+    const deletion = logged("Final deletion sweep failed");
+    expect(deletion).toHaveLength(1);
+    expect(deletion[0].routeGroup).toBe(CRON_ROUTE_GROUP);
+    expect(deletion[0].job).toBe("sweepDeleted");
+    expect(deletion[0].correlationId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(deletion[0].error.name).toBe("Error");
+    expect(deletion[0].error.message).toContain("database unavailable");
+    expect(deletion[0].error.stack).toContain("Error");
+
+    const all: Record<string, any>[] = errors.mock.calls.map((call: unknown[]) => call[1] as Record<string, any>);
+    const records = all.filter((r) => r?.routeGroup === CRON_ROUTE_GROUP);
+    expect(records.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(records.map((r) => r.correlationId)).size).toBe(1);
+    expectClean(errors.mock.calls);
+  });
+});
+
+describe("browser error reports", () => {
+  const report = (over: Record<string, unknown> = {}) => ({
+    name: "TypeError",
+    message: `Cannot read properties of undefined for ${allPrivate}`,
+    stack: `TypeError: Cannot read ${PRIVATE.email}\n    at SceneView (${TEST_ORIGIN}/assets/index-Dk3f9aB2.js:12:3456)\n    at fetch ${PRIVATE.signedUrl}`,
+    route: "/review/9fK3mQ7xT2bL8cW0/scene?token=sgt_4f9aK2mPq8Zx71LbT0cW#frag",
+    buildId: "index-Dk3f9aB2.js",
+    ...over,
+  });
+
+  it("refuses a caller who is not signed in", async () => {
+    const res = await request(CLIENT_ERROR_PATH, json("POST", report()));
+    expect(res.status).toBe(401);
+    expect(logged("Client error report")).toHaveLength(0);
+  });
+
+  it("logs a redacted, bounded report with the build id and stores nothing about the account", async () => {
+    const user = await registerUser("crash-reporter@example.com");
+    const res = await requestAs(user, CLIENT_ERROR_PATH, json("POST", report()));
+    expect(res.status).toBe(204);
+
+    const [record] = logged("Client error report");
+    expect(record.buildId).toBe("index-Dk3f9aB2.js");
+    expect(record.route).toBe("/review/:id/scene");
+    expect(record.routeGroup).toBe("(client)");
+    expect(record.correlationId).toBe(res.headers.get("x-correlation-id"));
+    expect(record.error.name).toBe("TypeError");
+    expect(record.error.message).toContain("Cannot read properties of undefined");
+    expect(record.error.stack).toContain("at SceneView");
+    expectClean(record);
+    const text = JSON.stringify(record);
+    expect(text).not.toContain(user.id);
+    expect(text).not.toContain("crash-reporter");
+    expect(text).not.toContain("9fK3mQ7xT2bL8cW0");
+  });
+
+  it("cuts long fields to their caps", async () => {
+    const user = await registerUser("long-report@example.com");
+    const res = await requestAs(
+      user,
+      CLIENT_ERROR_PATH,
+      json("POST", report({ message: "m ".repeat(3_000), stack: "s\n".repeat(3_000), buildId: `secret ${PRIVATE.email}`, name: "not a class name" })),
+    );
+    expect(res.status).toBe(204);
+    const [record] = logged("Client error report");
+    expect(record.error.message.length).toBe(CLIENT_ERROR_LIMITS.message);
+    expect(record.error.stack.length).toBeLessThanOrEqual(CLIENT_ERROR_LIMITS.stack);
+    expect(record.error.stack.split("\n").length).toBeLessThanOrEqual(ERROR_LOG_LIMITS.stackLines);
+    expect(record.error.name).toBe("Error");
+    expect(record.buildId).toBeNull();
+  });
+
+  it("refuses an oversized body, unknown fields and a body that is not JSON, logging none of them", async () => {
+    const user = await registerUser("bad-report@example.com");
+    const big = await requestAs(user, CLIENT_ERROR_PATH, json("POST", report({ stack: "x".repeat(CLIENT_ERROR_BODY_BYTES) })));
+    expect(big.status).toBe(413);
+    // No Content-Length to go by: the stream itself is cut off at the cap.
+    const streamed = await requestAs(user, CLIENT_ERROR_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: TEST_ORIGIN },
+      body: new Blob([JSON.stringify(report({ stack: "x".repeat(CLIENT_ERROR_BODY_BYTES) }))]).stream(),
+      duplex: "half",
+    } as RequestInit);
+    expect(streamed.status).toBe(413);
+    const extra = await requestAs(user, CLIENT_ERROR_PATH, json("POST", report({ userEmail: PRIVATE.email })));
+    expect(extra.status).toBe(400);
+    expectClean(await extra.text());
+    const notJson = await requestAs(user, CLIENT_ERROR_PATH, { method: "POST", headers: { Origin: TEST_ORIGIN }, body: "{nope" });
+    expect(notJson.status).toBe(400);
+    const empty = await requestAs(user, CLIENT_ERROR_PATH, json("POST", report({ message: "" })));
+    expect(empty.status).toBe(400);
+    expect(logged("Client error report")).toHaveLength(0);
+  });
+
+  it("limits reports per account without spending the sign-in budget", async () => {
+    const user = await registerUser("crash-loop@example.com");
+    const ip = "198.51.100.77";
+    const headers = { "Content-Type": "application/json", Origin: TEST_ORIGIN, "cf-connecting-ip": ip };
+    const statuses: number[] = [];
+    // Fixed 60 s windows of ten: twenty-five always put more than ten in one.
+    for (let i = 0; i < 25; i++) {
+      statuses.push((await requestAs(user, CLIENT_ERROR_PATH, { method: "POST", headers, body: JSON.stringify(report()) })).status);
+    }
+    expect(statuses).toContain(429);
+    expect(statuses.filter((s) => s === 204).length).toBeGreaterThan(0);
+    const login = await request("/api/auth/login", { method: "POST", headers, body: JSON.stringify({ email: user.email, password: "test-password-123" }) });
+    expect(login.status).toBe(200);
+  });
+});
+
+describe("routeShape", () => {
+  it("keeps the words of a path and drops ids, queries and fragments", () => {
+    expect(routeShape("/projects/prj_81fa/scenes/42?share=abc#top")).toBe("/projects/:id/scenes/:id");
+    expect(routeShape("/admin/overview")).toBe("/admin/overview");
+    expect(routeShape("/")).toBe("/");
+    expect(routeShape("/review/AbCdEfGhIjKlMnOp")).toBe("/review/:id");
+    expect(routeShape(`/x/${"a".repeat(30)}`)).toBe("/x/:id");
+    expect(routeShape("/a".repeat(500)).length).toBeLessThanOrEqual(CLIENT_ERROR_LIMITS.route);
+  });
+});
