@@ -54,7 +54,7 @@
     {
       "number": 50,
       "name": "0050_service_operations.sql",
-      "pr": 0,
+      "pr": 1497,
       "summary": "Adds scheduled_runs (when each hourly job last worked) and service_notices.",
       "workerFirst": "The hourly jobs still run, but log that their record failed. /api/ready fails, and /api/notices answers 500, which the app ignores.",
       "workerRollback": "Safe. The older Worker does not read the tables."
