@@ -11,12 +11,10 @@ import type { Assignment } from '../protocol';
 import { MockControlPlane } from './mock-control-plane';
 
 /** Whether this kernel allows what isolate.sh needs. Asked directly: judging by the agent's own probe would make broken isolation look like a machine that has none. */
+export const ISOLATES = ['unshare', '--user', '--map-root-user', '--mount', '--net', '--ipc', '--pid', '--fork', 'sh', '-c',
+  'mount --make-rprivate / && mount -t proc proc /proc && mount -t tmpfs tmpfs /tmp && unshare --user --map-user=65534 --map-group=65534 true'];
 export const kernelIsolates = () => {
-  try {
-    execFileSync('unshare', ['--user', '--map-root-user', '--mount', '--net', '--ipc', '--pid', '--fork', 'sh', '-c',
-      'mount --make-rprivate / && mount -t proc proc /proc && mount -t tmpfs tmpfs /tmp && unshare --user --map-user=65534 --map-group=65534 true'], { stdio: 'ignore' });
-    return true;
-  } catch { return false; }
+  try { execFileSync(ISOLATES[0], ISOLATES.slice(1), { stdio: 'ignore' }); return true; } catch { return false; }
 };
 
 export const fakeProbes: Probes = {

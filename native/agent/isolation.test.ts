@@ -40,9 +40,10 @@ async function intrude(isolated: boolean) {
   return { ...JSON.parse(report) as Seen, config };
 }
 
-test('an isolated recipe reads no agent file, sees no other attempt, reaches nothing and leaves nothing running', async () => {
+test('an isolated recipe reads no agent file, sees no other attempt, reaches nothing and leaves nothing running', async context => {
   if (!available) return assert.rejects(intrude(true), /Recipe isolation failed/);
   const { config, ...seen } = await intrude(true);
+  context.diagnostic('isolation works here');
   assert.deepEqual(seen, { readsIdentity: false, seesAttempts: 1, writesOutside: false, writesAgent: false, readsParentEnvironment: false, reachesHost: false });
   assert.equal(leftBehind(), 0);
   assert.ok(!existsSync(path.join(config.scratchRoot, 'left-behind')));
