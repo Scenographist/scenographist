@@ -265,7 +265,12 @@ export function patchFiles(workdir, bytes) {
     const m = /^(?:-|\d+)\t(?:-|\d+)\t(.+)$/s.exec(rec.replace(/^\n/, ''));
     if (m) files.push(m[1]);
   }
-  const special = /mode 120000|mode 160000/.test(text) ? 'the patch creates a symlink or submodule' : null;
+  // A rename is listed under its new name only, so the file it takes away would go unseen. Git has two spellings for it,
+  // which is why its own summary is asked as well. patchOf() never writes one. An edit of a link has the mode in `index`.
+  const head = bytes.toString('latin1');
+  const special = /mode 1[26]0000/.test(text) ? 'the patch creates a symlink or submodule'
+    : /(?:^|\n)(?:index \S+|old mode|new mode) "?0*1[26]0000/.test(head) ? 'the patch changes a symlink or submodule'
+    : /(?:^|[\n\0]) (?:rename|copy) /.test(text) || /(?:^|\n)(?:rename|copy) (?:from|to|old|new) /.test(head) ? 'the patch renames or copies a file' : null;
   return { files: [...new Set(files)].sort(), special };
 }
 

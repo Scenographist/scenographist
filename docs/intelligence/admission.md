@@ -76,7 +76,20 @@ A store implements `read() → { version, epoch, records }` and
 `write(next, expectedVersion)`. `write` must refuse a stale
 `expectedVersion` (compare-and-swap). `MemoryStore` serves tests.
 `FileStore` writes a temporary file, fsyncs it and renames it over the
-target, so a crash leaves either the old state or the new one.
+target, so a crash leaves either the old state or the new one. Writers take
+turns through a lock directory, `<ledger>.lock`. A writer that was killed
+leaves it behind, and everything that needs it is refused as `store-busy`:
+remove it by hand once no writer is running.
+
+**Give `FileStore` a checkpoint** (`{ checkpoint }`, from
+[checkpoint-authority.md](checkpoint-authority.md) or a `FileCheckpoint`
+outside the ledger's directory). Without one, putting back a copy from before a
+revocation makes the withdrawn approval count again, in the ledger and in every
+generation that relies on it. With one, the copy is refused as
+`store-restored`. A write that was cut short is settled by the first read after
+it, on the side that the file holds. A revocation that was neither reported as
+done nor read since is not protected: revoke again. For a ledger that already exists, the owner reviews it and
+calls `adoptCheckpoint(recordDigest(ledger))` once.
 
 `admissionBatchRequest` and `killSwitchRequest` produce requests that
 `verifyIngestionRequest` (#582) accepts. The tests check this.
@@ -111,6 +124,8 @@ CI runs it in `validate` through the existing
   when a key became valid or invalid, so a record signed before a key was
   revoked also stops verifying. This is deliberate (fail closed), but it
   means an honest record must be signed again after a key is rotated.
+  **No key expires by itself**: a key nobody revokes stays valid. What does run
+  out is each approval, after the consumer's `maxApprovalAgeMs`.
 - **Generation synchronization (#604) is not here.** It needs INT-22 (#602).
 
 ## Rollback

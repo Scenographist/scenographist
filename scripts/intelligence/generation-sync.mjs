@@ -2,7 +2,7 @@
 // verifies it against a separate, trusted admission snapshot on every use.
 import { sign, verify } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { checkRegistry, PURPOSES, signingBytes, verifyAdmission } from './admission.mjs';
 import { authorize, committedMatrix } from './authority.mjs';
 import { decodeUtf8, parseJson } from './bounded-input.mjs';
@@ -11,8 +11,10 @@ import { canonicalJson, recordDigest, validate } from './schemas.mjs';
 const GENERATION = 'sceno.intelligence.generation/v1';
 const MANIFEST = 'sceno.intelligence.generation-manifest/v1';
 const STORE = 'sceno.intelligence.generation-store/v1';
+const CHECKPOINT = 'sceno.intelligence.generation-checkpoint/v1';
 const DIGEST = /^[0-9a-f]{64}$/;
 const MAX_STORE_BYTES = 16 * 1024 * 1024;
+const MAX_CHECKPOINT_BYTES = 4096;
 const KEEP = 4;
 
 export class GenerationError extends Error {
@@ -133,17 +135,18 @@ export function signGeneration({ repository, testedSha, predecessor = null, righ
   return package_;
 }
 
-function readStore(path) {
+/** The parsed JSON of a small regular file, or null when it does not exist. */
+function readDocument(path, maxBytes, code) {
   let fd;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (e) {
     if (e.code !== 'ENOENT') throw e;
-    return { schema: STORE, active: null, history: [] };
+    return null;
   }
   try {
     const stat = fstatSync(fd);
-    requireThat(stat.isFile() && stat.size <= MAX_STORE_BYTES, 'invalid-store');
+    requireThat(stat.isFile() && stat.size <= maxBytes, code);
     const bytes = Buffer.alloc(stat.size + 1);
     let count = 0;
     while (count < bytes.length) {
@@ -151,20 +154,74 @@ function readStore(path) {
       if (read === 0) break;
       count += read;
     }
-    requireThat(count === stat.size, 'invalid-store');
-    const state = parseJson(decodeUtf8(bytes.subarray(0, count)));
-    requireThat(fields(state, ['schema', 'active', 'history']) && state.schema === STORE && Array.isArray(state.history) &&
-      state.history.length <= KEEP && (state.active === null || (typeof state.active === 'string' && DIGEST.test(state.active))), 'invalid-store');
-    for (let i = 0; i < state.history.length; i++) {
-      const bundle = state.history[i];
-      requireThat(fields(bundle, ['generation', 'manifest', 'evidence']), 'invalid-store');
-      shape(bundle.generation);
-      if (i > 0) requireThat(validate('generation', bundle.generation, { predecessor: state.history[i - 1].generation }).length === 0, 'invalid-store');
-    }
-    requireThat(state.active === null || state.history.some((b) => recordDigest(b.generation) === state.active), 'invalid-store');
-    return state;
+    requireThat(count === stat.size, code);
+    return parseJson(decodeUtf8(bytes.subarray(0, count)));
   } finally {
     closeSync(fd);
+  }
+}
+
+function readStore(path) {
+  const state = readDocument(path, MAX_STORE_BYTES, 'invalid-store') ?? { schema: STORE, active: null, history: [] };
+  requireThat(fields(state, ['schema', 'active', 'history']) && state.schema === STORE && Array.isArray(state.history) &&
+    state.history.length <= KEEP && (state.active === null || (typeof state.active === 'string' && DIGEST.test(state.active))), 'invalid-store');
+  for (let i = 0; i < state.history.length; i++) {
+    const bundle = state.history[i];
+    requireThat(fields(bundle, ['generation', 'manifest', 'evidence']), 'invalid-store');
+    shape(bundle.generation);
+    if (i > 0) requireThat(validate('generation', bundle.generation, { predecessor: state.history[i - 1].generation }).length === 0, 'invalid-store');
+  }
+  requireThat(state.active === null || state.history.some((b) => recordDigest(b.generation) === state.active), 'invalid-store');
+  return state;
+}
+
+/** Write a document through a flushed staging file and an atomic rename. `recheck` runs last before the rename. */
+function replaceDocument(directory, path, bytes, recheck) {
+  const staging = mkdtempSync(join(directory, '.generation-'));
+  try {
+    const staged = join(staging, 'state.json');
+    const fd = openSync(staged, 'wx', 0o600);
+    try {
+      writeFileSync(fd, bytes);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    recheck?.();
+    renameSync(staged, path);
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+  const dir = openSync(directory, 'r');
+  try {
+    fsyncSync(dir);
+  } finally {
+    closeSync(dir);
+  }
+}
+
+/**
+ * What the store must currently contain, kept outside the store directory.
+ * `current` and `pending` are digests of the whole store state. `pending` is
+ * set only while one update is in flight, so either side of a crash is known.
+ */
+export class FileCheckpoint {
+  #path;
+
+  constructor(path) {
+    this.#path = join(realpathSync(dirname(path)), basename(path));
+  }
+
+  get path() {
+    return this.#path;
+  }
+
+  read() {
+    return readDocument(this.#path, MAX_CHECKPOINT_BYTES, 'invalid-checkpoint');
+  }
+
+  write(value) {
+    replaceDocument(dirname(this.#path), this.#path, Buffer.from(canonicalJson(value)));
   }
 }
 
@@ -180,46 +237,88 @@ export class GenerationStore {
     this.#root = realpathSync(root);
     this.#file = join(this.#root, 'generations.json');
     this.#options = options;
+    const { checkpoint } = options;
+    if (checkpoint instanceof FileCheckpoint) {
+      // A checkpoint inside the store would be restored together with it.
+      const from = relative(this.#root, checkpoint.path);
+      requireThat(from === '..' || from.startsWith(`..${sep}`) || isAbsolute(from), 'checkpoint-inside-store');
+    }
+  }
+
+  #setCheckpoint(current, pending = null) {
+    this.#options.checkpoint?.write({ schema: CHECKPOINT, current, pending });
+  }
+
+  /**
+   * The store state, once the separate checkpoint (if configured) agrees with it. `settle` is for whoever holds the
+   * lock. Anyone else who meets an update that was cut short takes the lock and settles it before using the state:
+   * otherwise the state before a withdrawal could be put back after the withdrawal had been read.
+   */
+  #load({ settle = false } = {}) {
+    const { checkpoint } = this.#options;
+    // A reader can see the store and the checkpoint on either side of one update, so it looks again before refusing.
+    for (let attempt = 0; ; attempt++) {
+      const state = readStore(this.#file);
+      if (!checkpoint) return state;
+      const mark = checkpoint.read();
+      if (mark === null) {
+        requireThat(state.active === null && state.history.length === 0, 'checkpoint-missing');
+        return state;
+      }
+      requireThat(fields(mark, ['schema', 'current', 'pending']) && mark.schema === CHECKPOINT && typeof mark.current === 'string' && DIGEST.test(mark.current) &&
+        (mark.pending === null || (typeof mark.pending === 'string' && DIGEST.test(mark.pending))), 'invalid-checkpoint');
+      const digest = recordDigest(state);
+      if (digest === mark.current || digest === mark.pending) {
+        if (mark.pending === null) return state;
+        if (!settle) return this.#locked(() => this.#load({ settle: true }), 2_000); // a writer may be at work
+        this.#setCheckpoint(digest);
+        return state;
+      }
+      requireThat(!settle && attempt < 2, 'store-restored');
+    }
+  }
+
+  #locked(work, waitMs = 0) {
+    const lock = join(this.#root, 'generation.lock');
+    for (const until = Date.now() + waitMs; ;) {
+      try {
+        mkdirSync(lock, { mode: 0o700 });
+        break;
+      } catch (e) {
+        if (e.code !== 'EEXIST') throw e;
+        if (Date.now() >= until) throw new GenerationError('store-busy');
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+    try {
+      return work();
+    } finally {
+      rmSync(lock, { recursive: true });
+    }
   }
 
   #update(change) {
-    const lock = join(this.#root, 'generation.lock');
-    try {
-      mkdirSync(lock, { mode: 0o700 });
-    } catch (e) {
-      if (e.code === 'EEXIST') throw new GenerationError('store-busy');
-      throw e;
-    }
-    let staging;
-    try {
-      const result = change(readStore(this.#file));
+    return this.#locked(() => {
+      const state = this.#load({ settle: true });
+      const result = change(state);
       if (!result.next) return result.value;
       const bytes = Buffer.from(canonicalJson(result.next));
       requireThat(bytes.length <= MAX_STORE_BYTES, 'store-full');
       // Check the exact persisted representation before activation.
       parseJson(decodeUtf8(bytes));
-      staging = mkdtempSync(join(this.#root, '.generation-'));
-      const path = join(staging, 'state.json');
-      const fd = openSync(path, 'wx', 0o600);
+      const before = recordDigest(state);
+      const after = recordDigest(result.next);
+      this.#setCheckpoint(before, after);
+      let activated = false;
       try {
-        writeFileSync(fd, bytes);
-        fsyncSync(fd);
+        replaceDocument(this.#root, this.#file, bytes, result.recheck);
+        activated = true;
       } finally {
-        closeSync(fd);
-      }
-      result.recheck?.();
-      renameSync(path, this.#file);
-      const dir = openSync(this.#root, 'r');
-      try {
-        fsyncSync(dir);
-      } finally {
-        closeSync(dir);
+        // On failure the rename may or may not have happened; the store itself says which.
+        if (this.#options.checkpoint) this.#setCheckpoint(activated || recordDigest(readStore(this.#file)) === after ? after : before);
       }
       return result.value;
-    } finally {
-      if (staging) rmSync(staging, { recursive: true, force: true });
-      rmSync(lock, { recursive: true });
-    }
+    });
   }
 
   #verify(bundle, state, action, identity) {
@@ -237,6 +336,20 @@ export class GenerationStore {
     requireThat(authorize({ identity, action, resource: 'local-install',
       context: scopeContext(g, snapshot.epoch, control.killSwitchEngaged) }, options.matrix).allow, 'access-denied');
     return g;
+  }
+
+  /**
+   * Start checking a store that already existed before it had a checkpoint, or
+   * accept a deliberate restore. The caller passes the state digest it reviewed.
+   */
+  adoptCheckpoint(expectedDigest) {
+    requireThat(this.#options.checkpoint, 'checkpoint-missing');
+    return this.#locked(() => {
+      const digest = recordDigest(readStore(this.#file));
+      requireThat(digest === expectedDigest, 'store-changed');
+      this.#setCheckpoint(digest);
+      return digest;
+    });
   }
 
   install(bundle) {
@@ -284,7 +397,7 @@ export class GenerationStore {
   /** Purpose is explicit on every read; a past result is never a current authorization. */
   read(purpose, testedSha) {
     requireThat(PURPOSES.includes(purpose) && purpose !== 'training', 'purpose-denied');
-    const state = readStore(this.#file);
+    const state = this.#load();
     if (state.active === null) return null;
     const bundle = state.history.find((b) => recordDigest(b.generation) === state.active);
     const g = this.#verify(bundle, state, 'read', 'local-agent');

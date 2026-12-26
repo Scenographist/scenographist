@@ -35,9 +35,9 @@ Each turn the model gets one prompt and answers with one JSON object:
 | Tool | Limits |
 | --- | --- |
 | `read_repo` | Files in the worktree through the audited broker. Secrets, `.git` and CI files are refused. |
-| `search_repo` | Literal text in the pinned base commit, so an agent can't plant its own evidence. A question in plain words gives the [best-matching files](repo-search.md). With a repository graph, also where a symbol is defined and who imports it. |
+| `search_repo` | Literal text in the pinned base commit, so an agent can't plant its own evidence. A question in plain words gives the [best-matching files](repo-search.md). With a repository graph, also where a symbol is defined and who imports it. With an [API map](api-map.md), where a route is registered and which files name it. |
 | `read_receipt` | Records of the installed approved generation, and nothing else (authority rule R-12). Staged research can't be read. |
-| `run_tests` | Commands on the role's list that the supervisor also supplied, in the strict sandbox. Without a sandbox it refuses. |
+| `run_tests` | Commands on the role's list that the supervisor also supplied, in the strict sandbox. Without a sandbox it refuses. The agent sees the last 4,000 characters of the output, after [known secret shapes and e-mail addresses](bounded-input.md) are removed. File text isn't changed, because a patch would write the marks into the source. |
 | `propose_patch` | Files the task names, inside the role's own bounds and file count |
 | `calculate` | Calculations on the role's own list |
 
@@ -48,7 +48,7 @@ The fixture roles in the repository don't hold `calculate`. Giving it to a role 
 - Every claim cites calls that succeeded in this session.
 - Every number in a claim appears in a result it cites. This is a text check: it doesn't see numbers written as words, and doesn't judge whether the claim follows from the result.
 - After a change, a test run must have passed, when the task includes tests.
-- Approved records it cites must still be approved at that moment.
+- Every approved record it read must still be approved at that moment, cited or not.
 - `low` confidence goes to a person. `high` confidence is recorded and proves nothing.
 
 ### Endings
@@ -62,7 +62,7 @@ The fixture roles in the repository don't hold `calculate`. Giving it to a role 
 | `budget-exhausted` | Turns, tool calls, output tokens, prompt size or wall time |
 | `runtime-failed` | The runtime threw, or gave an unusable answer |
 
-Asking for an action no agent may take (push, merge, secrets, network, spending, training, acquiring a model) ends the session at once. The kill switch is read before every turn, and counts as engaged when it can't be read.
+Asking for an action no agent may take (push, merge, secrets, network, spending, training, acquiring a model) ends the session at once. The kill switch is read before every turn and again before an answer is used, and counts as engaged when it can't be read.
 
 The record holds digests, counts and the outcome. The transcript, with file text and model output, is returned separately and stays with the supervisor.
 
