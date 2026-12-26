@@ -561,3 +561,25 @@ it("thumbnails: closing and reopening the panel mid-render still uploads one ima
     vi.useRealTimers();
   }
 });
+
+it("Export… on a take closes the panel, then opens the Export sheet on that take (#140)", async () => {
+  const onExport = vi.fn(), onOpenChange = vi.fn();
+  const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false } } });
+  const ui = (open: boolean) => (
+    <QueryClientProvider client={client}><TakesPanel scene={scene} open={open} onOpenChange={onOpenChange} onExport={onExport} /></QueryClientProvider>
+  );
+  const r = render(ui(true));
+  const row = (await screen.findByRole("button", { name: "Take 2 · Take 2" })).closest("li")!;
+  fireEvent.click(within(row).getByRole("button", { name: "Export…" }));
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  expect(onExport).not.toHaveBeenCalled();
+  r.rerender(ui(false));
+  await waitFor(() => expect(onExport).toHaveBeenCalledWith("t2"));
+  // Closing without asking for an export opens nothing.
+  onExport.mockClear();
+  r.rerender(ui(true));
+  await screen.findByRole("button", { name: "Take 2 · Take 2" });
+  r.rerender(ui(false));
+  await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+  expect(onExport).not.toHaveBeenCalled();
+});

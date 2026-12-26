@@ -199,3 +199,13 @@ it("reads a format's version from the bytes, and says when a file does not state
   expect(statedFormat("a.mvr", new Uint8Array(4), () => text('<GeneralSceneDescription verMajor="1" verMinor="6">'))).toBe("MVR 1.6");
   for (const name of ["a.glb", "a.ifc", "a.mvr", "a.ply"]) expect(statedFormat(name, text("nothing"))).toBe(`${name.slice(2).toUpperCase()}, version not stated in the file`);
 });
+
+it("says that an older package did not record its take, not that it came from the live scene", async () => {
+  const id = await pack();
+  await env.DB.prepare("UPDATE export_packages SET take_source = NULL WHERE id = ?").bind(id).run();
+  const got = (await (await requestAs(user, `/api/exports/${id}`)).json()) as { source: { take: { recorded: boolean } } };
+  expect(got.source.take.recorded).toBe(false);
+  const res = await issue(id);
+  expect(res.status).toBe(409);
+  expect(await res.text()).toContain("did not record its take");
+});

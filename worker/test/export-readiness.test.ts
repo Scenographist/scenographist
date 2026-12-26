@@ -229,3 +229,56 @@ describe("packageReadiness", () => {
     expect(packageReadiness({ pkg, scene, files: [row("experience/other.csv", "experience-packs")], stored: new Set(), cancelled: new Set(), assumptions: [] }).files[0].units).toBe("not stated by the writer");
   });
 });
+
+describe("a scene's earlier packages (#140)", () => {
+  type History = { packages: { id: string; kind: string; status: string; options: object; createdAt: string; source: { revision: number; bounds: Scene["bounds"]; units: string; take: { number: number | null; name: string | null; available: boolean } | null }; files: { total: number; written: number; missing: number; missingPaths: string[] } }[]; next: string | null };
+  const history = async (query = "") => (await (await requestAs(user, `/api/scenes/${scene.id}/export-history${query}`)).json()) as History;
+
+  it("lists each package with its destination, frozen source, state, date and files no longer stored, newest first", async () => {
+    const live = await exportAndWrite("stage");
+    const take = (await (await requestAs(user, `/api/scenes/${scene.id}/takes`, json("POST", { name: "Opening" }))).json()) as { id: string; number: number };
+    const saved = scene.revision;
+    const renamed = await requestAs(user, `/api/takes/${take.id}`, json("PATCH", { name: "Later name" }));
+    expect(renamed.status).toBe(200);
+    sent = [];
+    const fromTake = await exportAndWrite("engine", { target: "ue5", takeId: take.id });
+    await env.DB.prepare("UPDATE export_packages SET created_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").bind(live).run();
+    await env.BUCKET.delete(`users/${user.id}/exports/${fromTake}/engine/manifest.json`);
+    const { packages, next } = await history();
+    expect(next).toBeNull();
+    expect(packages.map((p) => [p.id, p.kind, p.status])).toEqual([[fromTake, "engine", "succeeded"], [live, "stage", "succeeded"]]);
+    expect(packages[0]).toMatchObject({
+      options: { target: "ue5", takeId: take.id },
+      source: { revision: saved, bounds: scene.bounds, units: "metric", take: { number: take.number, name: "Later name", available: true } },
+      files: { missing: 1, missingPaths: ["engine/manifest.json"] },
+    });
+    expect(packages[0].files.written).toBe(packages[0].files.total);
+    expect(packages[1]).toMatchObject({ createdAt: "2026-01-01T00:00:00.000Z", source: { revision: saved, take: null }, files: { missing: 0, missingPaths: [] } });
+    // The recorded take is stated even after the take is renamed or gone.
+    await env.DB.prepare("DELETE FROM takes WHERE id = ?").bind(take.id).run();
+    expect((await history()).packages[0].source.take).toMatchObject({ number: take.number, name: "Later name", available: false });
+    const one = (await (await requestAs(user, `/api/exports/${fromTake}`)).json()) as { source: object };
+    expect(one.source).toEqual((await history()).packages[0].source);
+    expect(JSON.stringify(packages)).not.toContain("users/");
+  });
+
+  it("pages with ?before, reads only this scene and is owner only", async () => {
+    expect((await history()).packages).toEqual([]);
+    const first = await exportAndWrite("bim");
+    // The same instant for all: the id still gives one order and no row twice.
+    for (let i = 0; i < 11; i++)
+      await env.DB.prepare(
+        "INSERT INTO export_packages (id, user_id, scene_id, kind, options, snapshot, status, r2_prefix, created_at, updated_at) SELECT ?, user_id, scene_id, kind, options, snapshot, 'failed', ?, created_at, updated_at FROM export_packages WHERE id = ?",
+      ).bind(`exp_copy_${String(i).padStart(2, "0")}`, `users/${user.id}/exports/exp_copy_${i}/`, first).run();
+    const one = await history();
+    expect(one.packages).toHaveLength(10);
+    expect(one.next).toBe(one.packages[9].id);
+    const two = await history(`?before=${one.next}`);
+    expect(two.next).toBeNull();
+    const ids = [...one.packages, ...two.packages].map((p) => p.id);
+    expect(ids).toHaveLength(12);
+    expect(new Set(ids).size).toBe(12);
+    expect((await history("?before=exp_unknown")).packages).toEqual([]);
+    expect((await requestAs(other, `/api/scenes/${scene.id}/export-history`)).status).toBe(404);
+  });
+});

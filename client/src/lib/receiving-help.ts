@@ -208,6 +208,7 @@ export const RECEIVING_HELP: ReceivingHelpEntry[] = [
       "If Deck reads 8000 wide instead of 8, the program assumed millimetres; set the project unit to metres or check the import unit option.",
     limits: [
       "Scenographist checks the file with IfcOpenShell, a parser and geometry kernel. That shows the file is valid and placed as the scene says; it does not show how a BIM application imports it.",
+      "A door or window does not cut its wall in this file: read back by a parser on 23 December, the wall kept its full volume. Tell the receiver where the openings are.",
       "Every object is a generic building-element proxy: no wall, slab or stair classes, and no engineering certification.",
       NOT_ROUND_TRIP,
     ],
@@ -363,6 +364,17 @@ export const RECEIVING_HELP: ReceivingHelpEntry[] = [
           "All 9 objects in place to 1 µm, ids, provenance, materials by name, metres, Z up.",
         didNot: "Duplicate names are renamed.",
       },
+      {
+        kind: "receiver",
+        tool: "Godot",
+        version: "4.7.2",
+        date: "2026-12-21",
+        record: "docs/receiving/2026-12-21-engine-handoff.json",
+        cameAcross:
+          "Every visible object as its own mesh, run without the interface. The Godot package's collision.glb became physics bodies with both name-suffix import settings on.",
+        didNot:
+          "Door openings in collision: the test walk stopped at the doorway, because an opening does not cut its wall's collider.",
+      },
     ],
     aliases: [
       "glb",
@@ -474,10 +486,10 @@ export const RECEIVING_HELP: ReceivingHelpEntry[] = [
         kind: "receiver",
         tool: "BlenderDMX",
         version: "2.3.2 in Blender 5.3.1",
-        date: "2026-12-09",
-        record: "docs/receiving/2026-12-09-blenderdmx.json",
+        date: "2026-12-21",
+        record: "docs/receiving/2026-12-21-stage-sparse.json",
         cameAcross:
-          "Flat rigs: fixture positions, addresses and moving-head aims.",
+          "Flat rigs: fixture positions within 1 mm, DMX modes, addresses and aims.",
         didNot:
           "Nested rigs' fixture positions, and the mounting rotation of static fixtures.",
       },
@@ -521,7 +533,7 @@ export const RECEIVING_CHOOSER: ChooserAnswer[] = [
   {
     need: "An object I expected is not in the file",
     answer:
-      "Review it in the Export dialog: step 2 lists warnings such as objects left out by the package options, and the readiness panel lists visual proxies and assumptions. Hidden objects, parts and worlds are never written.",
+      "In the Export sheet, Check files lists notes such as objects left out by the package options. After the export, the readiness report lists visual proxies and assumptions. Hidden objects, parts and worlds are never written.",
     formats: [],
   },
   {

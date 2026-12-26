@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { formatWorkshop, formatArea, useDisplayUnits } from "@/lib/units";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
+import { ReceivingHelp } from "@/components/receiving-help/receiving-help";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LengthInput } from "@/components/ui/length-input";
@@ -271,6 +272,7 @@ function BuildSheetSession({ sceneId, objectId, onSceneChanged }: BuildSheetProp
           return null;
         })}
         <p className="text-xs text-muted-foreground">STEP: {sheet.step.available ? sheet.step.note : sheet.step.reason}</p>
+        <ReceivingHelp format="step" />
       </div>
       <aside className="space-y-4">
         <TitleBlock sheet={sheet} />
