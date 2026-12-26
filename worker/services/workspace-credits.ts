@@ -114,10 +114,14 @@ export async function settleWorkspaceCredits(
   return row.settlement_event_id === eventId && row.settled_microcredits === actualMicrocredits ? 'unchanged' : 'conflict';
 }
 
-type TerminalEvidence =
+export type TerminalEvidence =
   | { kind: "usage-pending" }
   | { kind: "accepted"; providerOperationId: string; finishedAt: string; actualMicrocredits: number }
-  | { kind: "cancelled-before-start"; finishedAt: string };
+  | { kind: "cancelled-before-start"; finishedAt: string }
+  /** The provider refused it, or it was never sent. */
+  | { kind: "failed-before-start"; finishedAt: string }
+  /** The provider's final answer was a failure, or its result could not be stored. */
+  | { kind: "ended-without-result"; providerOperationId: string; finishedAt: string };
 
 /**
  * Reconcile a funded reservation against the existing job's terminal decision.
@@ -130,16 +134,24 @@ export async function reconcileWorkspaceJob(
   if (evidence.kind === "usage-pending") return "pending";
   const actual = evidence.kind === "accepted" ? evidence.actualMicrocredits : 0;
   if (!Number.isSafeInteger(actual) || actual < 0) throw new RangeError("Invalid credit charge");
-  if (!eventId || !evidence.finishedAt || (evidence.kind === "accepted" && !evidence.providerOperationId)) return "stale-evidence";
+  const operation = "providerOperationId" in evidence ? [evidence.providerOperationId] : [];
+  if (!eventId || !evidence.finishedAt || operation.includes("")) return "stale-evidence";
+  // Not charged, but the provider may have done the work: it counts towards the ceiling.
+  const incurred = evidence.kind === "ended-without-result" ? quote.capMicrocredits : actual;
 
   const terminalCondition = evidence.kind === "accepted"
     ? "g.status = 'succeeded' AND g.provider_job_id = ? AND g.r2_key IS NOT NULL AND g.r2_key <> ''"
+    : evidence.kind === "ended-without-result"
+    ? "g.status = 'failed' AND g.provider_job_id = ? AND g.status_reason IS NULL AND g.error IS NOT 'Cancelled'"
+    : evidence.kind === "failed-before-start"
+    ? `g.status = 'failed' AND g.status_reason IS NULL AND g.error IS NOT 'Cancelled'
+       AND g.started_at IS NULL AND g.provider_job_id IS NULL AND g.r2_key IS NULL AND g.output_keys = '[]'`
     : `g.status = 'cancelled' AND g.cancellation_disposition IN ('before-dispatch', 'provider-refused')
        AND g.started_at IS NULL AND g.provider_job_id IS NULL AND g.r2_key IS NULL AND g.output_keys = '[]'`;
   const [updated, saved] = await db.batch<Reservation>([
     db.prepare(`
       UPDATE workspace_credit_reservations
-      SET settlement_event_id = ?, settled_microcredits = ?
+      SET settlement_event_id = ?, settled_microcredits = ?, incurred_microcredits = ?
       WHERE user_id = ? AND job_id = ? AND settlement_event_id IS NULL
         AND quote_id = ? AND quote_version = ? AND cap_microcredits = ? AND cap_microcredits >= ?
         AND NOT EXISTS (
@@ -148,8 +160,8 @@ export async function reconcileWorkspaceJob(
         AND EXISTS (
           SELECT 1 FROM generation_jobs g WHERE g.user_id = ? AND g.id = ? AND g.finished_at = ? AND ${terminalCondition}
         )
-    `).bind(eventId, actual, userId, jobId, quote.id, quote.version, quote.capMicrocredits, actual, userId, eventId,
-      userId, jobId, evidence.finishedAt, ...(evidence.kind === "accepted" ? [evidence.providerOperationId] : [])),
+    `).bind(eventId, actual, incurred, userId, jobId, quote.id, quote.version, quote.capMicrocredits, actual, userId, eventId,
+      userId, jobId, evidence.finishedAt, ...operation),
     reservation(db, userId, jobId),
   ]);
   if (updated.meta.changes === 1) return "settled";
@@ -177,6 +189,14 @@ export async function workspaceCreditBalance(db: D1Database, userId: string) {
 export const HELD_AFTER_SECONDS = 15 * 60;
 
 /**
+ * An unsettled reservation, bound with the time above, that no running work
+ * explains. A Studio job can wait or run for longer; until it ends it is not held.
+ */
+export const HELD = `settlement_event_id IS NULL AND (created_at IS NULL OR created_at <= ?)
+  AND NOT EXISTS (SELECT 1 FROM generation_jobs g WHERE g.id = workspace_credit_reservations.job_id
+    AND g.user_id = workspace_credit_reservations.user_id AND g.status IN ('queued','running'))`;
+
+/**
  * Reservations nobody settled (#547): the Worker stopped midway, or settling
  * failed. The outcome is unknown, so they are shown, never released here.
  */
@@ -184,7 +204,7 @@ export async function heldReservations(db: D1Database, userId: string, limit = 2
   const { results } = await db.prepare(`
     SELECT quote_id AS capability, cap_microcredits AS reserved, created_at AS at, COUNT(*) OVER () AS total
     FROM workspace_credit_reservations
-    WHERE user_id = ? AND settlement_event_id IS NULL AND (created_at IS NULL OR created_at <= ?)
+    WHERE user_id = ? AND ${HELD}
     ORDER BY created_at, job_id LIMIT ?
   `).bind(userId, Math.floor(Date.now() / 1000) - HELD_AFTER_SECONDS, limit)
     .all<{ capability: string; reserved: number; at: number | null; total: number }>();

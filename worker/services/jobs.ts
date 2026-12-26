@@ -14,6 +14,7 @@ import { requiresReconciliation } from "../lib/job-reconciliation";
 import { assertProvider, isProviderId, type ProviderId } from "./providers";
 import { findAdapter, requireAdapter } from "./adapters";
 import { priceFor } from "./pricing";
+import { releaseUnwrittenJob, requireStudioPrice, reserveJobCredits, settleJobCredits } from "./job-credits";
 
 export interface JobInput {
   userId: string;
@@ -42,6 +43,7 @@ export function quoteJob(env: Env, request: GenerationRequest) {
   assertProvider(provider, undefined, kind);
   requireAdapter(env, kind, provider);
   const q = quality(request);
+  requireStudioPrice({ kind, provider, quality: q });
   return {
     kind,
     provider,
@@ -53,6 +55,27 @@ export async function insertJob(env: Env, input: JobInput) {
   const { kind, provider, cost } = quoteJob(env, input.request);
   const jobId = id("job"),
     time = now();
+  const priced = { kind, provider, quality: quality(input.request) };
+  await reserveJobCredits(env, input.userId, jobId, priced);
+  let written = true;
+  try {
+    const job = await writeJob(env, input, { jobId, time, kind, provider, cost });
+    // Another request already made this retry or split; its own reservation stands.
+    written = job.id === jobId;
+    return job;
+  } catch (error) {
+    written = !!(await env.DB.prepare("SELECT 1 FROM generation_jobs WHERE id = ?").bind(jobId).first());
+    throw error;
+  } finally {
+    if (!written) await releaseUnwrittenJob(env, input.userId, jobId, priced);
+  }
+}
+
+async function writeJob(
+  env: Env,
+  input: JobInput,
+  { jobId, time, kind, provider, cost }: { jobId: string; time: string; kind: string; provider: string; cost: number | null },
+) {
   // Register durable recovery before INSERT, closing the insert-to-send
   // interruption window. Only a small identity is stored in the coordinator.
   const recovery = await env.GENERATION_JOB.get(
@@ -240,6 +263,7 @@ export async function cancelJob(
         taskId: row.provider_job_id ?? "", stage: "cancelled", quality: null, attempts: 0,
       }, reason)
       .catch((e) => console.error(`Scene update after cancel of ${jobId} failed:`, e));
+  await settleJobCredits(env, userId, jobId);
   return getJob(env, userId, jobId);
 }
 

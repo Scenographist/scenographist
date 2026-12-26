@@ -10,7 +10,7 @@ nothing to settle yet.
 - The admin must state what the provider's records show, and where they looked.
 - The settlement and its audit row are saved together or not at all.
 - A settlement cannot be changed, and only one can win.
-- The most one settlement can move is the fixed price of one image.
+- The most one settlement can move is the fixed price of one image or Studio job.
 
 What it does not prevent: one admin settling for a friend, or a careless reading of the
 provider's records. The audit trail shows both afterwards.
