@@ -128,8 +128,8 @@ export interface Variables {
   sessionAuth?: SessionAuth;
   /** Set by the telemetry middleware (#127) on every /api request. */
   correlationId?: string;
-  /** The image model returned an image during this request, whether or not it could be saved. */
-  imageMade?: boolean;
+  /** The image model was asked during this request: whether it answered, or nobody knows. Unset when it was never asked. */
+  imageCall?: "answered" | "unknown";
   /** Explicit server-derived incident context only. Never populate from raw path/body values. */
   incident?: { jobId?: string; exportId?: string };
 }
