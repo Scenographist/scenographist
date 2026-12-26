@@ -56,8 +56,8 @@ Use an Experience scene with at least four stops, one zone visited twice.
 | 1 | Open the scene. | The plan first, the numbered journey beside it (below it on a phone). |
 | 2 | Select a stop in the journey. | Its zone is selected on the plan. |
 | 3 | Select a zone on the plan. | Its stop is selected. In a zone visited twice, the visit you were on stays selected. |
-| 4 | On a stop, Alt+↓, then reload. | The new order is saved. Focus stayed on that stop. |
-| 5 | Ctrl/⌘+Z on the stop. | The first order is back, with each visit's cue. |
+| 4 | On a stop, Alt+↓. | The stop moves down one place. Focus stays on it. |
+| 5 | Ctrl/⌘+Z on the stop, then reload. | The first order is back, with each visit's cue, and still there after the reload. Undo itself does not survive one. |
 | 6 | Open **Creative beat** on a stop with a cue, **Open cue in Rehearsal**. | Rehearsal opens on that stop and cue. |
 | 7 | Preview an older take. | Selecting stops moves nothing in the take's picture, and nothing can be changed. |
 
