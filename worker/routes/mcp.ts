@@ -7,8 +7,9 @@ import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { rateLimit } from "../middleware/rateLimit";
 import { unauthorized, correlateRpcError } from "../lib/errors";
-import { handleRpc, OAuthWriteScopeRequired, SUPPORTED_PROTOCOLS } from "../services/mcp/server";
-import { audit, bearerChallenge, scopeFor, serverOrigin } from "../services/oauth";
+import { handleRpc, SUPPORTED_PROTOCOLS } from "../services/mcp/server";
+import { OAuthScopeRequired } from "../services/mcp/access";
+import { audit, bearerChallenge, serverOrigin } from "../services/oauth";
 
 const mcp = new Hono<AppEnv>();
 mcp.use("/api/mcp", rateLimit("RL_MCP"));
@@ -42,14 +43,14 @@ mcp.post("/api/mcp", async (c) => {
     );
   const userId = c.get("userId");
   try {
-    const response = await handleRpc({ env: c.env, userId, token }, message);
+    const response = await handleRpc({ env: c.env, userId, token, origin: serverOrigin(c.env, c.req.url) }, message);
     if (!response) return c.body(null, 202);
     const correlationId = c.get("correlationId");
     if (response.error && correlationId)
       return c.json({ ...response, error: correlateRpcError(response.error, correlationId) });
     return c.json(response);
   } catch (error) {
-    if (!(error instanceof OAuthWriteScopeRequired)) throw error;
+    if (!(error instanceof OAuthScopeRequired)) throw error;
     await audit(c.env, {
       event: "access",
       outcome: "refused",
@@ -64,8 +65,8 @@ mcp.post("/api/mcp", async (c) => {
       {
         "WWW-Authenticate": bearerChallenge(serverOrigin(c.env, c.req.url), {
           error: "insufficient_scope",
-          scope: scopeFor("write"),
-          description: "Editing scenes needs the scenes:write scope",
+          scope: error.scope,
+          description: error.message,
         }),
       },
     );

@@ -76,4 +76,17 @@ describe("Live link token access and scope (#142)", () => {
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toMatchObject({ sceneId: "s1", access: "write" });
   });
+
+  it("gives an extra permission only when it is switched on, and shows it on the token (#1287)", async () => {
+    const posts: unknown[] = [];
+    mount([token({ id: "a", label: "Exporter", scopes: ["export"] })], posts);
+    expect((await screen.findByTestId("row-token-a")).textContent).toContain("make export packages and download them");
+    fireEvent.click(screen.getByTestId("button-create-token"));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({ scopes: [] });
+    fireEvent.click(screen.getByLabelText("Make export packages and download them"));
+    fireEvent.click(screen.getByTestId("button-create-token"));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toMatchObject({ scopes: ["export"] });
+  });
 });

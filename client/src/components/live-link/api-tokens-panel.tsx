@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { EXTRA_SCOPES, extraScopes, type ExtraScope } from "@shared/connector-scopes";
 import { McpProposalsList } from "./mcp-proposals";
 import {
   Select,
@@ -24,6 +25,8 @@ export interface ApiToken {
   projectId?: string | null;
   /** #142: "read" lists and reads scenes only. */
   access?: "read" | "write";
+  /** #1287: permissions beyond scenes. */
+  scopes?: ExtraScope[];
   /** The token may confirm calls that spend credits itself (#21). */
   allowSpending: boolean;
   createdAt: string;
@@ -54,6 +57,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
   const [secret, setSecret] = useState<string | null>(null);
   const [allowSpending, setAllowSpending] = useState(false);
   const [access, setAccess] = useState<"read" | "write">("write");
+  const [asked, setAsked] = useState<ExtraScope[]>([]);
   const [projectId, setProjectId] = useState<string>("all");
   // A scene-limited panel already has its scope; otherwise offer projects.
   const projects = useQuery<{ id: string; title: string }[]>({
@@ -70,6 +74,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
           label: label.trim() || CLIENT_LABELS[kind],
           clientKind: kind,
           access,
+          scopes: extraScopes(asked, access),
           allowSpending: access === "write" && allowSpending,
           ...(sceneId ? { sceneId } : {}),
           ...(!sceneId && projectId !== "all" ? { projectId } : {}),
@@ -80,6 +85,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
       setLabel("");
       setAllowSpending(false);
       setAccess("write");
+      setAsked([]);
       setProjectId("all");
       void client.invalidateQueries({ queryKey: ["/api/tokens"] });
       void client.invalidateQueries({ queryKey: ["/api/live-links"] });
@@ -185,6 +191,24 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
           and the request waits below for you to approve it.
         </Label>
       </div>
+      {EXTRA_SCOPES.map((scope) => {
+        const blocked = access === "read" && scope.needsWrite;
+        const id = `token-scope-${scope.id.replace(":", "-")}`;
+        return (
+          <div key={scope.id} className="flex items-start gap-2">
+            <Switch
+              id={id}
+              checked={!blocked && asked.includes(scope.id)}
+              disabled={blocked}
+              onCheckedChange={(on) => setAsked((now) => (on ? [...now, scope.id] : now.filter((s) => s !== scope.id)))}
+              data-testid={`switch-${id}`}
+            />
+            <Label htmlFor={id} className="text-sm font-normal leading-snug">
+              {scope.label}
+            </Label>
+          </div>
+        );
+      })}
       {create.isError && (
         <p className="text-sm text-destructive" role="alert">
           Could not create the token: {(create.error as Error).message}
@@ -235,6 +259,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
                   {t.access === "read" ? " · read only" : ""}
                   {t.sceneId ? " · one scene" : t.projectId ? ` · ${projectTitle(t.projectId)}` : ""}
                   {t.allowSpending ? " · may spend credits" : ""}
+                  {EXTRA_SCOPES.filter((s) => t.scopes?.includes(s.id)).map((s) => ` · ${s.label.toLowerCase()}`)}
                   {t.expiresAt && <> · expires <time dateTime={t.expiresAt}>{new Date(t.expiresAt).toLocaleDateString()}</time></>}
                 </p>
               </div>

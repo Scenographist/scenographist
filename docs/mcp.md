@@ -65,7 +65,7 @@ and `regenerate`. The old name `set material` is still accepted in `tools/call`,
 in `submit_ops` and in stored proposals, but is not listed: some assistants
 refuse a tool name with a space. The scene operation is still `set material`. Each tool's `inputSchema` is that tool's `jsonSchema` with one
 property added, `sceneId` (required); `worker/test/mcp.test.ts` checks the
-names and schemas are equal. Six MCP tools sit beside them:
+names and schemas are equal. The MCP tools beside them:
 
 - Read: `list_scenes`, `get_scene` (same JSON as `GET /api/scenes/:id`,
   positions and sizes in metres, status, `provenance` and `revision`),
@@ -83,6 +83,35 @@ names and schemas are equal. Six MCP tools sit beside them:
   last exchange time and revision where the last read or applied write left
   them, so the Connect directory's "last exchange" stays the last successful one (#141).
 - `apply_proposal` `{ proposalId, rows? }`: the second step of a paid call.
+- Around the scene (#1287, `worker/services/mcp/workspaceTools.ts`):
+
+  | Tool | Permission | Runs |
+  | --- | --- | --- |
+  | `list_projects` | `scenes:read` | `listProjects`, as the projects page |
+  | `create_project` | `projects:write` | `createProject`, as `POST /api/projects` |
+  | `create_scene` | `projects:write` | `createSceneWithTake`, as `POST /api/projects/:id/scenes` |
+  | `list_takes` | `scenes:read` | `listTakes`, without the author |
+  | `plan_export` | `export` | `planExport`, writes nothing |
+  | `create_export` | `export` | `createExport`, returns the package id at once |
+  | `get_export` | `export` | `packageView`, plus a download link when finished |
+  | `get_job` | `scenes:read` | `getJob`, without the prompt or file addresses |
+
+  `create_export` spends the same request budget (`RL_GENERATION`) and obeys
+  the same open-package bound as the Export button. An optional `requestId`
+  makes a repeat return the first package; it belongs to that connection only.
+  A connection limited to a project cannot start projects and starts scenes in
+  its own project only; one limited to a scene can do neither.
+
+  Plan rules for connectors (#1277) are not decided. `assertPlanAllowsTool` in
+  `worker/services/mcp/planGate.ts` is the one place to add them; it allows
+  everything today. Checks the app's services make already apply.
+
+**Download links.** `GET /api/package-links/:token` (`HEAD` too) gives one
+package as a ZIP. The signed token names the package, the account and the
+connection that asked, and lasts ten minutes. Each use checks again that the
+connection is live, still has `export`, still reaches the scene, and that the
+scene is not deleted. Every refusal is the same 404. The link is a credential
+while it lasts: anyone who has it can download that one package.
 
 Every call runs through `applyCommand` in `worker/services/sceneCommands.ts`
 (#11) with source `mcp`: the same re-plan against the current scene and
@@ -135,14 +164,19 @@ returns `{ resync: true }`: re-read the scene with `get_scene`.
 
 Session-cookie routes only (a bearer token cannot mint another token):
 
-- `POST /api/tokens` `{ label, clientKind: blender|unreal|unity|other, sceneId?, projectId?, access?: read|write, allowSpending?, expiresInDays? }`
+- `POST /api/tokens` `{ label, clientKind: blender|unreal|unity|other, sceneId?, projectId?, access?: read|write, scopes?, allowSpending?, expiresInDays? }`
   returns the token once; only its SHA-256 is stored. New tokens expire after 30 days by default, or after a specified whole number of days from 1 to 30. Existing indefinite tokens remain valid until revoked.
 - Scope (#142, migration `0017_api_token_scopes.sql`):
-  - `access: "read"` can call only `list_scenes`, `get_scene`, `get_object`
-    and `changes_since`; `tools/list` offers only those, and any other tool
-    is a 403 tool error. A read token cannot have `allowSpending`.
+  - `access: "read"` can call only the tools that need `scenes:read`;
+    `tools/list` offers only what the token may call, and any other tool is a
+    403 tool error. A read token cannot have `allowSpending`.
   - `access: "write"` is the default, so tokens created before the migration
     keep exactly what they had.
+    - `scopes` (#1287, migration `0062_connector_scopes.sql`) adds
+    `projects:write` and `export`, listed in `shared/connector-scopes.ts`.
+    None is given unless asked for, and tokens made before have none.
+    `projects:write` needs `access: "write"`. A tool called without its
+    permission is a 403 tool error whose `details.permission` names it.
   - `projectId` limits the token to that project's scenes (404 elsewhere,
     like another user's scene); `sceneId` still limits it to one scene, and
     must belong to `projectId` when both are given.
@@ -188,13 +222,15 @@ The supported flow is the minimum the profile requires:
   authorize path). The consent page names the client and the redirect host,
   and lets the user pick All my projects or one project, and narrow
   write to read. The form post must come from the app's own origin.
-- **Scopes.** `scenes:read` maps to a read grant (the four read tools);
+- **Scopes.** `scenes:read` maps to a read grant (the read tools);
   `scenes:write` to a write grant. An OAuth read token calling an editing tool
   gets HTTP 403 with `error="insufficient_scope", scope="scenes:read scenes:write"`.
   Unknown tool names and malformed RPC calls receive protocol errors without a
   scope challenge. Authenticated notifications have no response body or scope challenge.
-  `offline_access` is ignored; there is no other scope, and nothing maps to
-  admin or account routes.
+  `offline_access` is ignored. `projects:write` and `export` (#1287) are the
+  only others; the consent page shows a box for each one asked for, and the
+  grant holds those left ticked. A refresh can drop a permission, never add
+  one. Nothing maps to admin or account routes.
 - **Tokens.** `POST /api/oauth/token` (`authorization_code`, `refresh_token`).
   The access token (`sgo_…`) lives one hour, the refresh token (`sgr_…`) 30
   days and rotates on every use. A grant is one `api_tokens` row (label = the

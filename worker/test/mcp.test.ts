@@ -13,7 +13,6 @@ import {
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 import { z } from "zod";
 import { findTool, sceneTools } from "../../shared/scene-tools";
-import { READ_TOOLS } from "../services/mcp/server";
 import { toolList } from "../services/mcp/tools";
 import type { SceneLog } from "../../shared/scene";
 
@@ -206,11 +205,14 @@ describe("MCP protocol", () => {
     expect(byName.get("set_material").inputSchema.properties.partId).toEqual({ type: "string", minLength: 1, maxLength: 100 });
     for (const name of ["list_scenes", "get_scene", "get_object", "changes_since", "submit_ops", "apply_proposal"])
       expect(byName.has(name)).toBe(true);
-    expect(byName.size).toBe(sceneTools.length + 6);
+    for (const name of ["list_projects", "list_takes", "get_job"]) expect(byName.has(name)).toBe(true);
+    expect(byName.size).toBe(sceneTools.length + 9);
   });
 
   it("gives every tool a safe name, a title, hints and an output schema (#1284)", async () => {
     const { tools } = ((await (await rpc(token, "tools/list")).json()) as any).result;
+    const reader = (await makeToken(user, "other", { access: "read" })).token;
+    const offeredToReaders = new Set(((await (await rpc(reader, "tools/list")).json()) as any).result.tools.map((t: any) => t.name));
     for (const tool of tools) {
       expect(tool.name).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
       expect(tool.title, tool.name).toMatch(/^[A-Z][^_]+$/);
@@ -222,7 +224,7 @@ describe("MCP protocol", () => {
         openWorldHint: false,
       });
       // The read-only hint is the same promise as the read-only token.
-      expect(tool.annotations.readOnlyHint, tool.name).toBe(READ_TOOLS.has(tool.name));
+      expect(tool.annotations.readOnlyHint, tool.name).toBe(offeredToReaders.has(tool.name));
       if (tool.annotations.readOnlyHint) expect(tool.annotations.destructiveHint, tool.name).toBe(false);
     }
     const hints = new Map<string, any>(tools.map((t: any) => [t.name, t.annotations]));
@@ -423,7 +425,7 @@ describe("token access and project scope (#142)", () => {
   it("lets a read token list and read, offers it only read tools and refuses every write", async () => {
     const read = (await makeToken(user, "other", { access: "read", sceneId })).token;
     const listed = (await (await rpc(read, "tools/list")).json()) as { result: { tools: { name: string }[] } };
-    expect(listed.result.tools.map((t) => t.name).sort()).toEqual(["changes_since", "get_object", "get_scene", "list_scenes"]);
+    expect(listed.result.tools.map((t) => t.name).sort()).toEqual(["changes_since", "get_job", "get_object", "get_scene", "list_projects", "list_scenes", "list_takes"]);
     expect((await call(read, "list_scenes", {})).result!.structuredContent.scenes.map((s: any) => s.id)).toEqual([sceneId]);
     const before = await sceneJson(user);
     expect((await call(read, "get_scene", { sceneId })).result!.structuredContent.revision).toBe(before.revision);

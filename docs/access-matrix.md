@@ -12,7 +12,7 @@ that file; this page explains it and says what it does not prove.
 | `own-credential` | No session; the handler checks a signature, OAuth code, fleet node key or the readiness check's shared secret itself |
 | `link-token` | The holder of a live review link |
 | `bearer` | The holder of an API token, on `/api/mcp` only |
-| `signed-url` | The holder of a signed file URL, on `/api/host-files/` only |
+| `signed-url` | The holder of a signed file URL, on `/api/host-files/` and `/api/package-links/` only |
 | `node-key` | The fleet node holding the lease on the named attempt, on `/api/fleet/v1/attempts/` only; test environment only |
 | `admin` | A super admin's session |
 | `session` | Any signed-in user, answered from their own records |

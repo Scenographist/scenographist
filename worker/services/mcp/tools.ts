@@ -3,7 +3,10 @@
  * every tool. The scene tools come from shared/scene-tools.ts and are not
  * described a second time. server.ts runs the calls.
  */
-import { sceneTools, type SceneTool } from "../../../shared/scene-tools";
+import { z } from "zod";
+import { findTool, sceneTools, type SceneTool } from "../../../shared/scene-tools";
+import type { Needs } from "./access";
+import { workspaceInputs, type WorkspaceTool } from "./workspaceTools";
 
 type JsonSchema = Record<string, unknown>;
 
@@ -27,6 +30,8 @@ export interface McpTool {
   inputSchema: JsonSchema;
   outputSchema: JsonSchema;
   annotations: ToolHints;
+  /** What the connection must be allowed to do. Not sent to clients. */
+  needs: Needs;
 }
 
 /** Changes nothing the user would see. */
@@ -120,9 +125,140 @@ export function sceneToolSchema(tool: SceneTool) {
 const sceneToolHints = (tool: SceneTool) =>
   tool.spendsCredits || tool.operation === "add" ? ADDS : tool.operation === "remove" ? ONCE : REPLACES;
 
+/** The listed schema is the one the call is checked against. */
+const inputOf = (name: WorkspaceTool): JsonSchema => {
+  const { $schema: _s, ...schema } = z.toJSONSchema(workspaceInputs[name], { io: "input" }) as JsonSchema;
+  return schema;
+};
+const projectOut = { id: text, title: text, category: text, status: text };
+
+/** Projects, takes, exports and jobs (#1287); run by workspaceTools.ts. */
+const workspaceTools: readonly (McpTool & { name: WorkspaceTool })[] = [
+  {
+    name: "list_projects",
+    needs: "read",
+    title: "List projects",
+    description: "List the projects this connection can read. Free.",
+    inputSchema: inputOf("list_projects"),
+    outputSchema: result(fields({ projects: list(fields({ ...projectOut, sceneCount: count, updatedAt: text })) })),
+    annotations: READS,
+  },
+  {
+    name: "create_project",
+    needs: "projects:write",
+    title: "Start a project",
+    description: "Start an empty project. Free. Use create_scene to add a scene to it.",
+    inputSchema: inputOf("create_project"),
+    outputSchema: result(fields(projectOut)),
+    annotations: ADDS,
+  },
+  {
+    name: "create_scene",
+    needs: "projects:write",
+    title: "Start a scene",
+    description: "Start an empty scene in a project, with sizes in metres. Free. Use add and submit_ops to fill it.",
+    inputSchema: inputOf("create_scene"),
+    outputSchema: result(
+      fields({
+        id: text,
+        projectId: text,
+        title: text,
+        discipline: text,
+        bounds: fields({ width: { type: "number" }, depth: { type: "number" }, height: { type: "number" } }),
+        revision: count,
+      }),
+    ),
+    annotations: ADDS,
+  },
+  {
+    name: "list_takes",
+    needs: "read",
+    title: "List takes",
+    description: "List the saved takes of a scene, oldest first, with which one is current and which is approved. Free.",
+    inputSchema: inputOf("list_takes"),
+    outputSchema: result(
+      fields({
+        takes: list(
+          fields({ id: text, number: count, name: text, summary: text, sceneRevision: count, createdAt: text, current: yesNo, approved: yesNo }),
+        ),
+      }),
+    ),
+    annotations: READS,
+  },
+  {
+    name: "plan_export",
+    needs: "export",
+    title: "Preview an export",
+    description:
+      "List the files an export would hold, and its warnings, without making it. Kinds: previs, stage, engine, bim. Set options.takeId to export a saved take. Free.",
+    inputSchema: inputOf("plan_export"),
+    outputSchema: result(
+      fields({ kind: text, files: list(fields({ path: text, fidelity: text })), warnings: list(text), complete: yesNo }),
+    ),
+    annotations: READS,
+  },
+  {
+    name: "create_export",
+    needs: "export",
+    title: "Make an export package",
+    description:
+      "Start an export package and return its id at once. The files are written afterwards: ask get_export for progress and the download link. Free.",
+    inputSchema: inputOf("create_export"),
+    outputSchema: result(fields({ packageId: text, status: text, next: text })),
+    annotations: ADDS,
+  },
+  {
+    name: "get_export",
+    needs: "export",
+    title: "Check an export package",
+    description:
+      "Read the state of an export package. When it is finished, download.url is a link to this package only, as a ZIP. It works for ten minutes; call again for a new one. Free.",
+    inputSchema: inputOf("get_export"),
+    outputSchema: result(
+      fields({
+        packageId: text,
+        sceneId: text,
+        kind: text,
+        status: text,
+        error: nullableText,
+        sceneRevision: { type: ["integer", "null"] },
+        progress: fields({ done: count, total: count }),
+        files: list(
+          fields({ path: text, sizeBytes: { type: ["integer", "null"] }, fidelity: text, status: text, error: nullableText }),
+        ),
+        download: { anyOf: [{ type: "null" }, fields({ url: text, expiresAt: text })] },
+      }),
+    ),
+    annotations: READS,
+  },
+  {
+    name: "get_job",
+    needs: "read",
+    title: "Check a job",
+    description: "Read the state of a generation job: its status, progress in per cent and any error. Free.",
+    inputSchema: inputOf("get_job"),
+    outputSchema: result(
+      fields({
+        jobId: text,
+        kind: text,
+        status: text,
+        progress: { type: "number" },
+        sceneId: nullableText,
+        objectId: nullableText,
+        costCredits: { type: ["integer", "null"] },
+        error: nullableText,
+        createdAt: text,
+        finishedAt: nullableText,
+      }),
+    ),
+    annotations: READS,
+  },
+];
+
 export const mcpTools: readonly McpTool[] = [
   {
     name: "list_scenes",
+    needs: "read",
     title: "List scenes",
     description: "List the scenes this token can read, with their revisions. Free.",
     inputSchema: input({}),
@@ -137,6 +273,7 @@ export const mcpTools: readonly McpTool[] = [
   },
   {
     name: "get_scene",
+    needs: "read",
     title: "Read a scene",
     description:
       "Get one scene as JSON: objects with position and size in metres, status, provenance ('exact' or 'visual only') and the scene revision. Free.",
@@ -146,6 +283,7 @@ export const mcpTools: readonly McpTool[] = [
   },
   {
     name: "get_object",
+    needs: "read",
     title: "Read one object",
     description: "Get one object of a scene. Free.",
     inputSchema: input({ ...sceneArg, objectId: { type: "string", minLength: 1, maxLength: 100 } }),
@@ -154,6 +292,7 @@ export const mcpTools: readonly McpTool[] = [
   },
   {
     name: "changes_since",
+    needs: "read",
     title: "Read changes since a revision",
     description:
       "Batches accepted since a revision, read from the scene log. Returns resync: true when the revision is older than the log; then call get_scene. Free.",
@@ -169,6 +308,7 @@ export const mcpTools: readonly McpTool[] = [
   },
   {
     name: "submit_ops",
+    needs: "write",
     title: "Edit a scene",
     description:
       "Submit scene tool calls made against baseRevision, applied as one batch. If an object a call touches changed in the scene since then, nothing is applied and a conflict naming the objects is returned. A batch with a regenerate call is priced and proposed, not applied.",
@@ -182,6 +322,7 @@ export const mcpTools: readonly McpTool[] = [
   },
   {
     name: "apply_proposal",
+    needs: "write",
     title: "Apply an approved proposal",
     description:
       "Second step of a paid call: apply the rows of a proposal (indexes; all when omitted) and spend its credits. Only a token created with 'allow spending' may apply; for any other token the user approves the proposal in Scenographist and this returns its status.",
@@ -195,14 +336,23 @@ export const mcpTools: readonly McpTool[] = [
     outputSchema: result(APPLIED, APPLIED_BEFORE),
     annotations: ONCE,
   },
+  ...workspaceTools,
 ];
 export const MCP_TOOL_NAMES = mcpTools.map((t) => t.name);
+
+const byName = new Map<string, McpTool>();
+/** The listed tool a name means, old names included. */
+export function toolNamed(name: string): McpTool | undefined {
+  if (!byName.size) for (const tool of toolList()) byName.set(tool.name, tool);
+  return byName.get(findTool(name)?.name ?? name);
+}
 
 export function toolList(): McpTool[] {
   return [
     ...mcpTools,
     ...(sceneTools as readonly SceneTool[]).map((t) => ({
       name: t.name,
+      needs: "write" as const,
       title: t.title,
       description: `${t.description} ${t.spendsCredits ? "Two-step: the first call returns the cost in credits and changes nothing." : "Free."}`,
       inputSchema: sceneToolSchema(t),

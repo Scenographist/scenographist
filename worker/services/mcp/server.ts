@@ -9,7 +9,6 @@
  * scene_commands row the Console undoes. No operation is reimplemented here,
  * no validator rule is re-checked and no applied operation is stored here.
  */
-import type { Env, Variables } from "../../env";
 import type { Scene, SceneLog } from "../../../shared/scene";
 import {
   callTarget,
@@ -35,19 +34,27 @@ import {
   tokenMaySpend,
   type ProposalRow,
 } from "./proposals";
-import { MCP_TOOL_NAMES, toolList } from "./tools";
-import { ApiError } from "../../lib/errors";
+import {
+  allows,
+  checkSceneScope,
+  int,
+  invalidInput,
+  OAuthScopeRequired,
+  requireScope,
+  service,
+  str,
+  tokenGrant,
+  ToolError,
+  type Caller,
+} from "./access";
+import { assertPlanAllowsTool } from "./planGate";
+import { toolList, toolNamed } from "./tools";
+import { isWorkspaceTool, runWorkspaceTool } from "./workspaceTools";
 import { id as prefixedId, now } from "../../lib/ids";
 
 /** Newest first: a client that asks for anything else is offered the first. */
 export const SUPPORTED_PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 export const SERVER_INFO = { name: "scenographist", title: "Scenographist", version: "0.3.0" };
-
-interface Caller {
-  env: Env;
-  userId: string;
-  token: NonNullable<Variables["apiToken"]>;
-}
 
 interface RpcRequest {
   jsonrpc: "2.0";
@@ -64,94 +71,6 @@ export class RpcError extends Error {
   ) {
     super(message);
   }
-}
-
-/** The HTTP transport turns a valid OAuth scope refusal into a challenge. */
-export class OAuthWriteScopeRequired extends Error {
-  constructor(readonly requestId: string | number | null) {
-    super("This tool needs the scenes:write scope");
-  }
-}
-
-/** A tool-level failure: returned as a result with isError, per the MCP spec. */
-class ToolError extends Error {
-  constructor(
-    message: string,
-    readonly details?: unknown,
-  ) {
-    super(message);
-  }
-}
-
-/** A wrong value is a tool error, so the assistant can read it and correct the call (2025-11-25). */
-const invalidInput = (message: string) => new ToolError(message, { status: 400 });
-
-function str(args: Record<string, unknown>, key: string) {
-  const value = args[key];
-  if (typeof value !== "string" || !value) throw invalidInput(`${key} must be a non-empty string`);
-  return value;
-}
-function int(args: Record<string, unknown>, key: string) {
-  const value = args[key];
-  if (!Number.isSafeInteger(value) || (value as number) < 0)
-    throw invalidInput(`${key} must be a non-negative integer`);
-  return value as number;
-}
-
-/** ApiErrors from the services become tool errors carrying the status and the validator's violations. */
-async function service<T>(work: () => Promise<T>): Promise<T> {
-  try {
-    return await work();
-  } catch (e) {
-    if (e instanceof ApiError)
-      throw new ToolError(e.message, {
-        status: e.status,
-        ...(e.details !== undefined ? { violations: e.details } : {}),
-      });
-    throw e;
-  }
-}
-
-/** Tools a read-only token may call (#142). Everything else can change a scene. */
-export const READ_TOOLS: ReadonlySet<string> = new Set(["list_scenes", "get_scene", "get_object", "changes_since"]);
-
-/** What a token may do (#142): read or write, on all scenes, one project or one scene. */
-interface TokenGrant {
-  access: "read" | "write";
-  projectId: string | null;
-}
-const grants = new WeakMap<Caller, Promise<TokenGrant>>();
-/** Read per request from the token row, so a changed grant applies on the next call. */
-function tokenGrant(caller: Caller): Promise<TokenGrant> {
-  let grant = grants.get(caller);
-  if (!grant) {
-    grant = caller.env.DB.prepare(
-      `SELECT access, project_id FROM api_tokens
-       WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`,
-    )
-      .bind(caller.token.id, caller.userId, new Date().toISOString())
-      .first<{ access: string; project_id: string | null }>()
-      .then((row) => {
-        if (!row) throw new ToolError("Connector access ended", { status: 401 });
-        return { access: row.access === "write" ? "write" : "read", projectId: row.project_id };
-      });
-    grants.set(caller, grant);
-  }
-  return grant;
-}
-
-/**
- * A scene-limited token reaches only its scene, a project-limited token only
- * that project's scenes; anything else is 404, like another user's scene.
- */
-async function checkSceneScope(caller: Caller, sceneId: string) {
-  if (caller.token.sceneId && caller.token.sceneId !== sceneId) throw new ToolError("Scene not found", { status: 404 });
-  const { projectId } = await tokenGrant(caller);
-  if (!projectId) return;
-  const inProject = await caller.env.DB.prepare("SELECT 1 AS ok FROM scenes WHERE id = ? AND user_id = ? AND project_id = ?")
-    .bind(sceneId, caller.userId, projectId)
-    .first();
-  if (!inProject) throw new ToolError("Scene not found", { status: 404 });
 }
 
 async function readScene(caller: Caller, sceneId: string): Promise<Scene> {
@@ -306,12 +225,12 @@ async function callTool(
   args: Record<string, unknown>,
   requestId: string | number | null,
 ): Promise<unknown> {
-  if (!MCP_TOOL_NAMES.includes(name) && !findTool(name)) throw new RpcError(-32602, `Unknown tool: ${name}`);
+  const tool = toolNamed(name);
+  if (!tool) throw new RpcError(-32602, `Unknown tool: ${name}`);
   const grant = await tokenGrant(caller);
-  if (grant.access === "read" && !READ_TOOLS.has(name)) {
-    if (caller.token.oauthClientId) throw new OAuthWriteScopeRequired(requestId);
-    throw new ToolError("This token is read-only. Create a write token in Live link to change scenes.", { status: 403 });
-  }
+  requireScope(caller, grant, tool.needs, requestId);
+  await assertPlanAllowsTool(caller, tool.name);
+  if (isWorkspaceTool(name)) return runWorkspaceTool(caller, name, args);
   if (name === "list_scenes") {
     const binds: unknown[] = [caller.userId];
     if (caller.token.sceneId) binds.push(caller.token.sceneId);
@@ -478,9 +397,9 @@ export async function handleRpc(
         result = {};
         break;
       case "tools/list": {
-        // A read-only token is offered only the tools it may call.
-        const { access } = await tokenGrant(caller);
-        result = { tools: access === "read" ? toolList().filter((t) => READ_TOOLS.has(t.name)) : toolList() };
+        // A connection is offered only the tools it may call.
+        const grant = await tokenGrant(caller);
+        result = { tools: toolList().filter((t) => allows(grant, t.needs)).map(({ needs: _needs, ...listed }) => listed) };
         break;
       }
       case "tools/call": {
@@ -506,7 +425,7 @@ export async function handleRpc(
     return isNotification ? null : { jsonrpc: "2.0", id: req.id, result };
   } catch (e) {
     if (isNotification) return null;
-    if (e instanceof OAuthWriteScopeRequired) throw e;
+    if (e instanceof OAuthScopeRequired) throw e;
     if (e instanceof RpcError)
       return {
         jsonrpc: "2.0",
