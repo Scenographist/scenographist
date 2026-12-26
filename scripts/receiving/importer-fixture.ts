@@ -21,6 +21,9 @@ import { defaultGamesSettings } from "../../shared/lens/games/schema";
 import { writeLayoutGlb } from "../../worker/services/export/glb";
 import "../../worker/services/export/contributors";
 
+/** A fixed time, so that the same code writes the same ZIP and a record's digests can be checked. */
+const zip = (files: Record<string, Uint8Array>) => zipSync(files, { mtime: "1980-01-01T00:00:00" });
+
 const [out] = process.argv.slice(2);
 if (!out) throw new Error("Usage: importer-fixture.ts OUT");
 mkdirSync(out, { recursive: true });
@@ -88,14 +91,14 @@ for (const [label, scene, number] of [["A", a, 3], ["B", b, 4], ["C", c, 5]] as 
       units: "scene in metres, Y up; each file states its own", files: rows, limitations: ["Synthetic."],
       receiverResult: "not run", productionApproval: "not given",
     });
-    writeFileSync(join(out, `engine-${target}-${label}.zip`), zipSync(pack));
+    writeFileSync(join(out, `engine-${target}-${label}.zip`), zip(pack));
     json(`engine-${target}-${label}.receipt.json`, { receipt, digest: await receiptDigest(receipt), revoked: null });
     layout = pack["engine/scene.glb"];
   }
   // Publish seals the bytes the engine export stored; it never renders them again.
   const rendered = await publishFrozenTake(take, scene);
   const { publication, files } = await publishFrozenTake(take, scene, { ...rendered.files, "engine/scene.glb": layout });
-  writeFileSync(join(out, `take-${label}.zip`), zipSync({
+  writeFileSync(join(out, `take-${label}.zip`), zip({
     "publication.json": strToU8(JSON.stringify(publication, null, 2)), "receipt.json": strToU8("{}"),
     ...Object.fromEntries(Object.entries(files).map(([path, bytes]) => [`files/${path}`, bytes])),
   }));
