@@ -308,8 +308,9 @@ the dress job row whose `r2_key` or `output_keys` holds the object's asset.
 
 Objects drawn are visible objects excluding part nodes and splat worlds. IFC4
 reconstructs supported authored boxes and ramp/stair/stepped-platform profiles;
-other bodies remain explicitly labelled bounding-box proxies. Products retain
-generic `IfcBuildingElementProxy` BIM classes and source provenance. Native named
+other bodies remain explicitly labelled bounding-box proxies. Authored walls are
+`IfcWall`, cut by their through-openings (writer profile 2); other products retain
+generic `IfcBuildingElementProxy` BIM classes. All keep source provenance. Native named
 material associations and `bim/schedule-map.json` link finishes and CSV records to
 source/IFC IDs without changing metre schedule columns. Full names remain in
 IfcText/descriptions; bounded native material labels are explained in warnings.

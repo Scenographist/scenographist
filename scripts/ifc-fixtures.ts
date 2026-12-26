@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Scene, SceneObject } from "../shared/scene";
 import { writeIfc, writeIfcScheduleMap } from "../worker/services/export/ifc";
+import { ifcVoidScene, voidExpectations } from "../tests/fixtures/exports/ifc-voids";
 import { writeSchedule } from "../worker/services/export/contributors";
 const object = (id: string, patch: Partial<SceneObject> = {}): SceneObject => ({
   id,
@@ -147,6 +148,14 @@ export const ifcGeometryScene: Scene = {
     }),
   ],
 };
+/** Default BIM file with real wall voids (#566), its scene and the hand-written expectation. */
+export function writeIfcVoidFixtures(directory: string) {
+  mkdirSync(directory, { recursive: true });
+  const scene = ifcVoidScene();
+  writeFileSync(join(directory, "voids.ifc"), writeIfc(scene, "2026-12-08T00:00:00Z", undefined, 2));
+  writeFileSync(join(directory, "scene.json"), JSON.stringify(scene, null, 2));
+  writeFileSync(join(directory, "expected.json"), JSON.stringify(voidExpectations, null, 2));
+}
 export function writeIfcGeometryFixtures(directory: string) {
   mkdirSync(directory, { recursive: true });
   writeFileSync(
