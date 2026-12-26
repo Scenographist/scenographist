@@ -130,10 +130,13 @@ describe.each([true, false])("world placement in a frozen handoff, flipY %s (#14
     // No stored file in either package carries the placement or the world's own collider.
     const all = [...previs.files, ...engine.files];
     for (const [path, bytes] of all) {
-      if (path.endsWith(".ply")) continue;
+      if (path.endsWith(".ply") || path === "package-info.json") continue;
       const t = text(bytes);
       for (const field of ["metricScale", "groundOffset", "flipY", "yaw", "metric_scale", "ground_plane"]) expect(t, `${path} ${field}`).not.toContain(field);
     }
+    // The previs package details say so: they repeat the warning, which names the values the plate was not given.
+    const { limitations } = JSON.parse(text(previs.files.get("package-info.json")!)) as { limitations: string[] };
+    expect(limitations.some((l) => l.includes("yaw") && l.includes(stored.name))).toBe(true);
     expect(all.some(([, b]) => text(b).includes("Synthetic collider"))).toBe(false);
     // The USD layout leaves the world out (it is not a box).
     expect(text(previs.files.get("previs/layout.usda")!)).not.toMatch(/\bscan\b/);
