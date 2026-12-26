@@ -25,7 +25,28 @@ export function lineProblem(line) {
   return null;
 }
 
-const checklist = doc.split('\n').filter((line) => /^\s*[-*] \[/.test(line));
+const OTHER_PLANS = 'The other plans, one line each';
+/** Any list item, however it is written: "- x", "* x", "+ x", "3. x" or "3) x". */
+const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s/;
+
+/**
+ * The lines that must be well formed: every list item inside the six groups and the
+ * other-plans section, ticked or not, with or without a box. A bullet that drops the
+ * box is still a checklist entry, so it is checked and fails instead of being skipped.
+ * Outside those sections only lines that look like a checkbox count.
+ */
+export function checklistLines(text) {
+  const sections = new Set([...GROUPS, OTHER_PLANS]);
+  const lines = [];
+  let inside = false;
+  for (const line of text.split('\n')) {
+    if (line.startsWith('## ')) inside = sections.has(line.slice(3).trim());
+    else if (inside ? LIST_ITEM.test(line) : /^\s*[-*+] \[/.test(line)) lines.push(line);
+  }
+  return lines;
+}
+
+const checklist = checklistLines(doc);
 
 test('every checklist line has an id and an owner role', () => {
   assert.ok(checklist.length >= 38, `only ${checklist.length} checklist lines`);
@@ -43,6 +64,11 @@ test('the six groups come in launch order and none is empty', () => {
     const body = doc.split(`\n## ${group}\n`)[1].split('\n## ')[0];
     assert.match(body, /^- \[ \] /m, `${group} has no line`);
   }
+});
+
+test('the other plans have their own section after the six groups', () => {
+  const headings = doc.split('\n').filter((line) => line.startsWith('## ')).map((line) => line.slice(3));
+  assert.equal(headings[GROUPS.length], OTHER_PLANS);
 });
 
 test('the document says it is an unapproved draft for the owner', () => {
@@ -64,4 +90,25 @@ test('control: a line without an id, without a role or with an unknown role is r
     '- [x] 1. Sign the go or no-go. [PRD15] (owner)',
     '- [ ] Sign the go or no-go. [PRD15] (owner)',
   ]) assert.notEqual(lineProblem(line), null, line);
+});
+
+test('control: a list item without a box inside a group is still checked and refused', () => {
+  const good = '- [ ] 1. Sign the go or no-go. [PRD15] (owner)';
+  const withLine = (line) => `# Title\n\n- How to read a line.\n\n## Launch\n\nSome prose.\n\n${good}\n${line}\n\n## ${OTHER_PLANS}\n\n${line}\n\n## Still open in this draft\n\n- A note.\n`;
+  assert.deepEqual(checklistLines(withLine('More prose.')), [good]);
+  for (const line of [
+    '- Ship it on Friday.',
+    '39. Ship it.',
+    '+ [ ] 39. Ship it.',
+    '* Ship it.',
+    '2) Ship it.',
+    '  - [ ] 2. Ship it. [PRD15] (owner)',
+    '- [x] 2. Ship it. [PRD15] (owner)',
+  ]) {
+    const found = checklistLines(withLine(line));
+    assert.deepEqual(found, [good, line, line], line);
+    assert.notEqual(lineProblem(line), null, line);
+  }
+  // Outside the checklist sections a plain bullet is a note, but a box is still a checklist line.
+  assert.deepEqual(checklistLines('# Title\n\n- A note.\n+ [ ] Ship it.\n'), ['+ [ ] Ship it.']);
 });
