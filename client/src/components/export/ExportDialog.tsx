@@ -245,8 +245,9 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
   const copied = copiedCommand === curl;
   const copyError = failedCommand === curl;
   const failed = status.data?.status === "failed";
-  // An earlier package settled before the list that opened it was read.
-  const settled = status.data && !running && !past ? packageId : null;
+  // Read the list again unless it already shows how this package ended.
+  const listed = past && past.status !== "queued" && past.status !== "running";
+  const settled = status.data && !running && !listed ? packageId : null;
   useEffect(() => {
     if (settled) void queryClient.invalidateQueries({ queryKey: historyKey(scene.id) });
   }, [settled, queryClient, scene.id]);
@@ -299,7 +300,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
       const expired = readiness.files.filter((f) => f.state === "expired").map((f) => f.path);
       if (expired.length)
         throw new ExpiredFilesError(
-          `${expired.length === 1 ? "1 written file is" : `${expired.length} written files are`} no longer stored (link expired) in package ${id}: ${expired.join(", ")}. This package cannot be downloaded whole; use Back, then Export, to write a new package.`,
+          `${expired.length === 1 ? "1 written file is" : `${expired.length} written files are`} no longer stored (link expired) in package ${id}: ${expired.join(", ")}. This package cannot be downloaded whole; use ${past ? "Export again with these settings" : "Back"}, then Export, to write a new package.`,
         );
       const a = document.createElement("a");
       a.href = url;
@@ -357,7 +358,8 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
   const reuse = ({ kind: k, options, source: from }: PastPackage) => {
     const { target: engine, takeId: _take, ...rest } = options;
     setKind(k);
-    if (engine) setTarget(engine as typeof target);
+    // The writer's own default when the package names no engine.
+    if (k === "engine") setTarget((engine as typeof target | undefined) ?? "godot4");
     setPackOptions(rest as PackOptions);
     setConfirmedExclusion(null);
     setTakeId(from.take?.id ?? null);
@@ -754,7 +756,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                 )}
                 {status.data && <DeliveryStates status={status.data} scene={scene} receipts={receipts} />}
                 {packageId && status.data?.status === "succeeded" && status.data.source && (
-                  <PackageReceipts key={packageId} packageId={packageId} fromTake={!!status.data.source.take} receipts={receipts} />
+                  <PackageReceipts key={packageId} packageId={packageId} take={status.data.source.take} receipts={receipts} />
                 )}
                 {packageKind === "engine" && status.data?.status === "succeeded" && status.data.files.length > 0 && (
                   <p className="rounded-sm border px-3 py-2 text-xs" data-testid="export-collision-delivery">
@@ -787,8 +789,8 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                 {packageId && status.data && !running && <PackageReadinessPanel packageId={packageId} />}
                 {cancelled && (
                   <p role="status" className="text-sm text-muted-foreground" data-testid="export-cancelled">
-                    Cancelled. No further files are written; files written before cancelling stay available. Back keeps
-                    this pack and its options.
+                    Cancelled. No further files are written; files written before cancelling stay available.
+                    {past ? "" : " Back keeps this pack and its options."}
                   </p>
                 )}
                 {zip.isSuccess && (
@@ -919,7 +921,13 @@ function PackOptionsFields({
   return (
     <fieldset className="flex min-w-0 flex-wrap gap-x-4 gap-y-2 text-sm" aria-label="Package options" data-testid="export-options">
       {keys.map((key) =>
-        key === "collision" ? (
+        key === "ifcSite" || key === "usdProfile" ? (
+          // Set only through the API: shown when an earlier package brings one, so it is neither lost nor hidden.
+          value[key] !== undefined && <label key={key} className="flex min-h-11 items-center gap-2 sm:min-h-8">
+            <input type="checkbox" checked disabled={disabled} onChange={() => onChange(key, undefined)} />
+            {key === "ifcSite" ? "Map position from the earlier package" : "USD look profile from the earlier package"}
+          </label>
+        ) : key === "collision" ? (
           <label key={key} className="flex min-h-11 items-center gap-2 sm:min-h-8">
             <input
               type="checkbox"

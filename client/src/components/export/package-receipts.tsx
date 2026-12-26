@@ -6,6 +6,7 @@ import { packageDate } from "./export-history";
 import { takeLabel } from "./export-source";
 import { IssueReceiptForm, RecordCheckForm, RevokeForm } from "./receipt-forms";
 import { receiverName, type JudgedClaim, type ReceiptDetail, type Receipts } from "./receipt-data";
+import type { PackageSource } from "./types";
 
 const STATE = {
   current: { label: "Current", intent: "neutral" },
@@ -108,7 +109,7 @@ function Receipt({ detail }: { detail: ReceiptDetail }) {
  * and the differences, unsupported items and result people recorded. An older
  * Worker has no receipts route, and the section says so.
  */
-export function PackageReceipts({ packageId, fromTake, receipts }: { packageId: string; fromTake: boolean; receipts: Receipts }) {
+export function PackageReceipts({ packageId, take, receipts }: { packageId: string; take: PackageSource["take"]; receipts: Receipts }) {
   const [reprint, setReprint] = useState<number | null>(null);
   const { list, issued, detail, sequence } = receipts;
   const issue = (
@@ -123,7 +124,9 @@ export function PackageReceipts({ packageId, fromTake, receipts }: { packageId: 
   return (
     <section aria-label="Receipt" className="space-y-2 rounded-sm border p-3 text-xs" data-testid="package-receipts">
       <h3 className="font-mono text-muted-foreground">Receipt</h3>
-      {!fromTake ? (
+      {take?.recorded === false ? (
+        <p>No receipt: this older package did not record its take. Use Export again with these settings to write one that does.</p>
+      ) : !take ? (
         <p>A receipt needs a package made from a saved take. This one came from the live scene: use Back, choose a take under Export from, and export that.</p>
       ) : list.isPending || (issued && sequence !== null && detail.isPending) ? (
         <p role="status">Reading receipts…</p>

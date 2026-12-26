@@ -44,7 +44,7 @@ function show({ held = [] as ReceiptDetail[], route = true, fromTake = true, ref
     return n ? Response.json(held[Number(n) - 1]) : Response.json({ latest: held.length || null, receipts: held.map(row) });
   }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  function Sheet() { return <PackageReceipts packageId="exp_1" fromTake={fromTake} receipts={usePackageReceipts("exp_1", fromTake)} />; }
+  function Sheet() { return <PackageReceipts packageId="exp_1" take={fromTake ? { id: "t1", number: 1, name: "Opening night", revision: 4, available: true, recorded: true } : null} receipts={usePackageReceipts("exp_1", fromTake)} />; }
   const ui = (open: boolean) => <QueryClientProvider client={client}>{open && <Sheet />}</QueryClientProvider>;
   const view = render(ui(true));
   return { close: () => view.rerender(ui(false)), reopen: () => view.rerender(ui(true)), calls, posts: () => calls.filter((c) => c.method === "POST") };

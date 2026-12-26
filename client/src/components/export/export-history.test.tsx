@@ -271,3 +271,59 @@ it("shows receiving help for the chosen pack under Check files (#148, #362)", as
   expect(names()).toEqual(["How to check the IFC file"]);
   expect(help.getByTestId("receiving-chooser")).toBeTruthy();
 });
+
+it("shows an earlier package as produced once it finishes", async () => {
+  let done = false;
+  const s = setup((url) => {
+    if (url.includes("/export-history")) return Response.json({ packages: [past({ id: "exp-r", status: done ? "succeeded" : "running", files: { total: 1, written: done ? 1 : 0, missing: 0, missingPaths: [] } })], next: null });
+    if (url.endsWith("/api/exports/exp-r")) return Response.json({ id: "exp-r", status: done ? "succeeded" : "running", error: null, source: takeSource, files: [{ path: "a", writer: "w", fidelity: "exact", sizeBytes: 1, status: done ? "succeeded" : "queued", error: null, url: null }] });
+  });
+  render(s.ui(true));
+  fireEvent.click(await screen.findByRole("button", { name: "Open package exp-r" }));
+  await waitFor(() => expect(screen.getByTestId("delivery-produced").getAttribute("data-state")).toBe("pending"));
+  done = true;
+  await waitFor(() => expect(screen.getByTestId("delivery-produced").getAttribute("data-state")).toBe("produced"), { timeout: 4000 });
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  await waitFor(() => expect(screen.getByTestId("export-past-exp-r").textContent).toContain("Produced"));
+}, 12000);
+it("exports again with the map position the package was made with, and says so", async () => {
+  const site = { crs: "EPSG:2056", east: 1, north: 2, elevation: 3, rotation: 0, scale: 1 };
+  const s = setup(undefined, [past({ id: "exp-b", kind: "bim", options: { takeId: "take-7", ifcSite: site } })]);
+  render(s.ui(true));
+  fireEvent.click(await screen.findByRole("button", { name: "Open package exp-b" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Export again with these settings" }));
+  await waitFor(() => expect(exportButton().disabled).toBe(false));
+  await waitFor(() => expect(s.plans.some((p: any) => p.kind === "bim")).toBe(true));
+  expect((screen.getByLabelText("Map position from the earlier package") as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(exportButton());
+  await waitFor(() => expect(s.creates).toHaveLength(1));
+  expect(s.creates).toEqual([{ kind: "bim", options: { ifcSite: site, takeId: "take-7" } }]);
+});
+it("does not promise that Back keeps the settings of a cancelled earlier package", async () => {
+  const s = setup((url) => url.endsWith("/api/exports/exp-c") ? Response.json({ id: "exp-c", status: "cancelled", error: "x", source: takeSource, files: [] }) : undefined, [past({ id: "exp-c", kind: "bim", status: "cancelled" })]);
+  render(s.ui(true));
+  fireEvent.click(await screen.findByRole("button", { name: "Open package exp-c" }));
+  expect((await screen.findByTestId("export-cancelled")).textContent).not.toContain("Back keeps");
+});
+it("sends an earlier package with expired files to Export again with these settings", async () => {
+  const ready = { id: "exp-d", kind: "bim", status: "succeeded", ready: false, blockers: [], createdAt: "2026-12-14T16:20:00Z", source: { sceneId: "scene-1", sceneTitle: "t", revision: 4, take: takeSource.take }, destination: { pack: "bim", target: null, formats: [], options: {} }, units: { scene: "m", display: "metric" }, counts: { files: 1, exact: 1, visualOnly: 0, ready: 0, expired: 1, failed: 0, cancelled: 0, pending: 0 }, objects: { drawn: 0, exact: 0, proxies: [] }, assumptions: [], files: [{ path: "stage/plan.dxf", writer: "w", fidelity: "exact", units: "m", state: "expired", detail: null, sizeBytes: 1 }] };
+  const s = setup((url) => url.endsWith("/readiness") ? Response.json(ready) : url.endsWith("/archive") ? new Response(null) : undefined, [past({ id: "exp-d", kind: "bim", options: { takeId: "take-7" } })]);
+  render(s.ui(true));
+  fireEvent.click(await screen.findByRole("button", { name: "Open package exp-d" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Download ZIP" }));
+  expect((await screen.findByTestId("export-zip-error")).textContent).toContain("use Export again with these settings, then Export, to write a new package");
+  fireEvent.click(screen.getByRole("button", { name: "Export again with these settings" }));
+  await waitFor(() => expect(exportButton().disabled).toBe(false));
+  fireEvent.click(exportButton());
+  await waitFor(() => expect(s.creates).toHaveLength(1));
+  expect(s.creates).toEqual([{ kind: "bim", options: { takeId: "take-7" } }]);
+});
+it("exports an engine package that named no engine again for the default one", async () => {
+  const s = setup(undefined, [past({ id: "exp-e", kind: "engine", options: {} })]);
+  render(s.ui(true));
+  fireEvent.click(await screen.findByTestId("pack-engine"));
+  fireEvent.change(screen.getByRole("combobox", { name: "Engine", hidden: true }), { target: { value: "unity6" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Open package exp-e" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Export again with these settings" }));
+  expect((screen.getByRole("combobox", { name: "Engine", hidden: true }) as HTMLSelectElement).value).toBe("godot4");
+});

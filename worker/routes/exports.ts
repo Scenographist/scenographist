@@ -230,6 +230,7 @@ function frozenSource(row: FrozenRow) {
           name: take?.name ?? row.take_name,
           revision: take?.revision ?? row.take_revision ?? row.source_revision,
           available: row.take_number !== null,
+          recorded: !!take,
         }
       : null,
   };
