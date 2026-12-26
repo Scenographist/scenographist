@@ -123,6 +123,7 @@ it("shows a manual render preview from the selected frozen camera without submit
     position: { x: 2, y: 3, z: 8 }, size: { width: .2, depth: .3, height: .2 }, rotation: { x: 0, y: 0, z: 0 },
     asset: null, material: null, notes: null, visible: true, locked: false, status: "draft", provenance: "exact",
   };
+  replies["GET /api/capabilities"] = { body: { contract: "scenographist.capabilities/v1", capabilities: [{ id: "render.still", state: "disabled", message: "No machine is ready." }] } };
   replies["GET /api/takes/t1"] = { body: { ...takes[0], snapshot: { ...scene, revision: 1, objects: [camera] } } };
   await setup("t1");
   fireEvent.click(screen.getByText("Render still"));
@@ -130,6 +131,7 @@ it("shows a manual render preview from the selected frozen camera without submit
   expect(screen.getByText("Take 1 · Take 1 · Revision 1")).toBeTruthy();
   expect(screen.getByText("1280 × 720 px")).toBeTruthy();
   expect((screen.getByRole("button", { name: /^Render$/ }) as HTMLButtonElement).disabled).toBe(true);
+  await waitFor(() => expect(screen.getByTestId("still-availability").textContent).toBe("Render unavailable. No machine is ready."));
   fireEvent.change(select, { target: { value: camera.id } });
   fireEvent.click(screen.getByRole("button", { name: "Show manual preview" }));
   const viewport = screen.getByTestId("viewport");
