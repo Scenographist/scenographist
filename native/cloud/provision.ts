@@ -18,10 +18,10 @@ import type { FixturePeriodBudget } from './period-budget';
 export interface CreateRequest { instanceId: string; farmTag: string; endsAtMs: number }
 export interface ProvisionProvider {
   /** Must be idempotent on instanceId: a repeat returns the same machine. */
-  createInstance(request: CreateRequest): void;
+  createInstance(request: CreateRequest): void | Promise<void>;
   /** True once nothing billable remains for this instance. */
-  destroyInstance(instanceId: string): boolean;
-  isRunning(instanceId: string): boolean;
+  destroyInstance(instanceId: string): boolean | Promise<boolean>;
+  isRunning(instanceId: string): boolean | Promise<boolean>;
 }
 export interface NodeState { tenantId: string | null; leased: boolean; revoked: boolean }
 /** The registry and scheduler, as the control plane sees them. */
@@ -82,13 +82,14 @@ export class FixtureProvisioner {
 
   private async pass() {
     for (const instance of this.instances.values()) {
-      if (instance.state === 'stopping') { this.destroy(instance, 'retry'); continue; }
+      if (instance.state === 'stopping') { await this.destroy(instance, 'retry'); continue; }
       const ended = this.deps.clock.now() >= instance.endsAtMs;
-      if (!ended && instance.state === 'creating') { this.create(instance); continue; }
-      if (ended || !this.deps.provider.isRunning(instance.instanceId)) {
+      if (!ended && instance.state === 'creating') { await this.create(instance); continue; }
+      // No answer is not a stopped node: it keeps its identity until its lifetime ends.
+      if (ended || !(await this.running(instance.instanceId))) {
         await this.deps.fleet.revoke(instance.instanceId);
         this.record('expired', instance.instanceId, ended ? 'maximum lifetime' : 'provider no longer runs it');
-        this.destroy(instance, 'ended');
+        await this.destroy(instance, 'ended');
       }
     }
     const queued = await this.deps.fleet.queued();
@@ -116,10 +117,13 @@ export class FixtureProvisioner {
       else if (instance.state === 'running') await this.retire(instance, 'queue empty');
     }
     let missing = [...waiting.values()].reduce((sum, count) => sum + count, 0);
-    while (missing-- > 0 && this.add());
+    while (missing-- > 0 && await this.add());
   }
 
-  private add(): boolean {
+  private async running(instanceId: string) {
+    try { return await this.deps.provider.isRunning(instanceId); } catch { return true; }
+  }
+  private async add(): Promise<boolean> {
     const plan = this.deps.provisioning, now = this.deps.clock.now();
     if (plan?.approval !== 'synthetic-fixture' || !positive(plan.lifetimeMs)) {
       this.record('create-refused', null, 'no approved limits');
@@ -132,13 +136,13 @@ export class FixtureProvisioner {
     });
     if (!reserved) { this.record('create-refused', null, 'spend, node or lifetime limit'); return false; }
     this.instances.set(instance.instanceId, instance);
-    this.create(instance);
+    await this.create(instance);
     return true;
   }
-  private create(instance: Instance) {
+  private async create(instance: Instance) {
     const { instanceId, farmTag, endsAtMs } = instance;
     try {
-      this.deps.provider.createInstance({ instanceId, farmTag, endsAtMs });
+      await this.deps.provider.createInstance({ instanceId, farmTag, endsAtMs });
       instance.state = 'running';
       this.record('created', instanceId, 'queued work');
     } catch { this.record('create-unconfirmed', instanceId, 'no provider answer; the same request is repeated'); }
@@ -146,12 +150,12 @@ export class FixtureProvisioner {
   private async retire(instance: Instance, reason: string, revoked = false) {
     // The scheduler may have leased this node since it was read.
     if (!revoked && !(await this.deps.fleet.revokeIfIdle(instance.instanceId))) return;
-    this.destroy(instance, reason);
+    await this.destroy(instance, reason);
   }
-  private destroy(instance: Instance, reason: string) {
+  private async destroy(instance: Instance, reason: string) {
     instance.state = 'stopping';
     let gone = false;
-    try { gone = this.deps.provider.destroyInstance(instance.instanceId); } catch { /* recorded below, retried next pass */ }
+    try { gone = await this.deps.provider.destroyInstance(instance.instanceId); } catch { /* recorded below, retried next pass */ }
     if (!gone) { this.record('destroy-failed', instance.instanceId, 'retried next pass'); return; }
     this.instances.delete(instance.instanceId);
     this.deps.budget.closeCapacity(instance.instanceId, this.deps.clock.now());

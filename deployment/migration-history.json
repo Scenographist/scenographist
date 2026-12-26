@@ -148,6 +148,18 @@
     {
       "name": "0041_recently_deleted.sql",
       "sha256": "05135d58112fe2279fd557e99b8cbea714271390ad64bf420012a9a9eed49cb6"
+    },
+    {
+      "name": "0044_fleet_control.sql",
+      "sha256": "c28f4de40acd1fcbed91a867eb1a768a1254af86015caf0461fd9eabd220620b"
+    },
+    {
+      "name": "0045_fleet_receipts.sql",
+      "sha256": "6c35d1a60c6cedec35174df6143c4e97a313cdf660b5343743cd98a6183d28ec"
+    },
+    {
+      "name": "0046_fleet_keys_and_shares.sql",
+      "sha256": "29f9512dabd3ab6f5f3bdcec9319d08ccf1760873d50a07d7d298a05f1dd9f4a"
     }
   ],
   "durableObjects": [

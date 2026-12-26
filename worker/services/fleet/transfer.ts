@@ -7,13 +7,14 @@
  * Uploads are keyed by attempt and digest, so neither a late nor a replaced
  * upload can change a result that was accepted.
  */
+import type { z } from "zod";
 import type { Env } from "../../env";
 import { ApiError, notFound } from "../../lib/errors";
 import {
-  fleetAssignmentSchema, fleetRecipeDigest, sha256Hex,
-  type FleetAssignment, type FleetResult,
+  FLEET_EVIDENCE, fleetAssignmentSchema, fleetRecipeDigest, sha256Hex, verifyFleetReceipt,
+  type FleetAssignment, type FleetFailure, type FleetReceipt, type FleetResult, type fleetProgressSchema,
 } from "../../../shared/fleet";
-import { admitFixtureJob, completeFixtureLease, credential, validCredential } from "./leases";
+import { admitFixtureJob, approvedRelease, completeFixtureLease, credential, validCredential } from "./leases";
 import { requireLocalFleet, type FleetIdentity } from "./registry";
 
 const tenantRoot = (env: Env, tenant: string) => `fleet-fixture/${env.ENVIRONMENT}/${tenant}`;
@@ -27,8 +28,10 @@ interface Attempt {
   attempt_id: string;
   tenant_id: string;
   manifest_digest: string;
+  runtime_digest: string;
+  receipt_key: string | null;
   deadline_ms: number | null;
-  /** 1 while this attempt holds the lease. */
+  /** 1 while this attempt holds the lease and its bundle is still approved. */
   live: number;
   /** 1 once this attempt's result was accepted. */
   accepted: number;
@@ -38,8 +41,8 @@ interface Attempt {
 async function ownAttempt(env: Env, node: FleetIdentity, jobId: string, attemptId: string, now: number) {
   requireLocalFleet(env);
   const row = await env.DB.prepare(
-    `SELECT j.id AS job_id, a.id AS attempt_id, j.tenant_id, j.manifest_digest, j.deadline_ms,
-            (j.status='leased' AND j.attempt_id=a.id AND j.node_id=n.id AND j.deadline_ms > ?) AS live,
+    `SELECT j.id AS job_id, a.id AS attempt_id, j.tenant_id, j.manifest_digest, j.runtime_digest, n.receipt_key, j.deadline_ms,
+            (j.status='leased' AND j.attempt_id=a.id AND j.node_id=n.id AND j.deadline_ms > ? AND ${approvedRelease("j")}) AS live,
             (j.status='succeeded' AND j.attempt_id=a.id) AS accepted
        FROM fleet_fixture_attempts a JOIN fleet_fixture_jobs j ON j.id=a.job_id JOIN fleet_nodes n ON n.id=a.node_id
       WHERE a.id=? AND j.id=? AND j.environment=n.environment AND ${validCredential}`,
@@ -99,9 +102,40 @@ export async function storeOutput(
  * and the stored bytes first; the lease then decides, in one statement,
  * whether this attempt may still finish. Repeating the same result succeeds.
  */
-export async function finishAttempt(env: Env, node: FleetIdentity, jobId: string, attemptId: string, result: FleetResult, now = Date.now()) {
-  const attempt = await ownAttempt(env, node, jobId, attemptId, now);
-  if (result.status !== "succeeded") return releaseAttempt(env, node, attempt, result.status, now);
+export async function finishAttempt(env: Env, node: FleetIdentity, jobId: string, attemptId: string, signed: FleetResult & { signature?: string }, now = Date.now()) {
+  const attempt = await ownAttempt(env, node, jobId, attemptId, now), { signature, ...result } = signed;
+  if (!attempt.receipt_key) return settleAttempt(env, node, attempt, result, now);
+  const receipt: FleetReceipt = { schema: "scenographist.fleet-receipt/v1", nodeId: node.id, jobId, attemptId,
+    assignmentSha256: attempt.manifest_digest, runtimeSha256: attempt.runtime_digest, result };
+  if (!signature || !await verifyFleetReceipt(receipt, attempt.receipt_key, signature)) throw new ApiError(422, "Result is not signed by this node");
+  const settled = await settleAttempt(env, node, attempt, result, now);
+  // Only an accepted result keeps its receipt. A lost reply is repeated, and so is this.
+  await env.DB.prepare("UPDATE fleet_fixture_attempts SET receipt=? WHERE id=? AND receipt IS NULL")
+    .bind(JSON.stringify({ receipt, publicKey: attempt.receipt_key, signature }), attemptId).run();
+  return settled;
+}
+
+/** First bytes of each binary kind; null matches any byte (a WAV file holds its length there). */
+const SIGNATURES = {
+  "image/png": [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  "image/x-exr": [0x76, 0x2f, 0x31, 0x01],
+  "audio/wav": [0x52, 0x49, 0x46, 0x46, null, null, null, null, 0x57, 0x41, 0x56, 0x45],
+} as const;
+/** A first look before release: the bytes must at least be the assigned kind of file. It does not decode them or scan for malware. */
+async function looksLike(env: Env, key: string, mediaType: FleetAssignment["outputs"][number]["mediaType"]) {
+  if (mediaType !== "application/json") {
+    const expected = SIGNATURES[mediaType];
+    const start = await env.BUCKET.get(key, { range: { offset: 0, length: expected.length } });
+    const bytes = start && new Uint8Array(await start.arrayBuffer());
+    return !!bytes && expected.every((value, i) => value === null ? i < bytes.length : bytes[i] === value);
+  }
+  const object = await env.BUCKET.get(key);
+  return !!object && await object.json().then(() => true, () => false);
+}
+
+async function settleAttempt(env: Env, node: FleetIdentity, attempt: Attempt, result: FleetResult, now: number) {
+  const { job_id: jobId, attempt_id: attemptId } = attempt;
+  if (result.status !== "succeeded") return releaseAttempt(env, node, attempt, result.status, result.failure ?? null, now);
   if (!attempt.live && !attempt.accepted) throw notCurrent();
   const assignment = (await assignmentOf(env, attempt))?.assignment;
   if (!assignment) throw notFound();
@@ -110,9 +144,12 @@ export async function finishAttempt(env: Env, node: FleetIdentity, jobId: string
   for (const output of outputs) {
     const head = await env.BUCKET.head(attemptKey(env, attempt, output!.name, output!.sha256));
     if (head?.size !== output!.bytes) throw new ApiError(422, "An output was not uploaded");
+    const { mediaType } = assignment.outputs.find(item => item.name === output!.name)!;
+    if (!await looksLike(env, attemptKey(env, attempt, output!.name, output!.sha256), mediaType)) throw new ApiError(422, "An output is not the type it was assigned");
   }
   const record = JSON.stringify({
     schema: "scenographist.fleet-result/v1", jobId, attemptId, assignmentSha256: attempt.manifest_digest,
+    device: assignment.device, evidence: FLEET_EVIDENCE[assignment.device],
     outputs: outputs.map(item => ({ name: item!.name, bytes: item!.bytes, sha256: item!.sha256 })),
   });
   const digest = await sha256Hex(record);
@@ -120,21 +157,35 @@ export async function finishAttempt(env: Env, node: FleetIdentity, jobId: string
   return completeFixtureLease(env, node, jobId, attemptId, digest, now);
 }
 
-/** Gives the job back at once, instead of holding it until the lease runs out. */
-async function releaseAttempt(env: Env, node: FleetIdentity, attempt: Attempt, outcome: "failed" | "cancelled", now: number) {
-  const [released, recorded] = await env.DB.batch<{ outcome: string }>([
+/** The latest step a running attempt reported. A repeated or late report changes nothing. */
+export async function recordProgress(env: Env, node: FleetIdentity, jobId: string, attemptId: string,
+  progress: z.infer<typeof fleetProgressSchema>, now = Date.now()) {
+  await liveAttempt(env, node, jobId, attemptId, now);
+  await env.DB.prepare("UPDATE fleet_fixture_attempts SET progress_sequence=?,progress_phase=? WHERE id=? AND progress_sequence<? AND finished_ms IS NULL")
+    .bind(progress.sequence, progress.checkpoint, attemptId, progress.sequence).run();
+}
+
+/**
+ * Gives the job back at once, instead of holding it until the lease runs out.
+ * The first retry is immediate; later ones wait, so a job that always fails
+ * does not occupy a node in a loop.
+ */
+async function releaseAttempt(env: Env, node: FleetIdentity, attempt: Attempt, outcome: "failed" | "cancelled", failure: FleetFailure | null, now: number) {
+  const [released, recorded] = await env.DB.batch<{ outcome: string; failure: string | null }>([
     env.DB.prepare(
       `UPDATE fleet_fixture_jobs
-          SET status=CASE WHEN attempt_number >= max_attempts THEN 'exhausted' ELSE 'queued' END,
+          SET status=CASE WHEN attempt_number - attempt_base >= max_attempts THEN 'exhausted' ELSE 'queued' END,
+              not_before_ms=? + CASE attempt_number - attempt_base WHEN 1 THEN 0 WHEN 2 THEN 15000 ELSE 60000 END,
               deadline_ms=NULL,node_id=NULL,slot_id=NULL,finished_ms=?
         WHERE id=? AND attempt_id=? AND node_id=? AND environment=? AND status='leased' AND deadline_ms>?
           AND EXISTS (SELECT 1 FROM fleet_nodes n WHERE ${validCredential})`,
-    ).bind(now, attempt.job_id, attempt.attempt_id, node.id, env.ENVIRONMENT, now, ...credential(node, now)),
+    ).bind(now, now, attempt.job_id, attempt.attempt_id, node.id, env.ENVIRONMENT, now, ...credential(node, now)),
     // The trigger has just written 'expired' for this attempt; the node said why it ended.
-    env.DB.prepare("UPDATE fleet_fixture_attempts SET outcome=? WHERE id=? AND changes()>0").bind(outcome, attempt.attempt_id),
-    env.DB.prepare("SELECT outcome FROM fleet_fixture_attempts WHERE id=?").bind(attempt.attempt_id),
+    env.DB.prepare("UPDATE fleet_fixture_attempts SET outcome=?,failure=? WHERE id=? AND changes()>0").bind(outcome, failure, attempt.attempt_id),
+    env.DB.prepare("SELECT outcome,failure FROM fleet_fixture_attempts WHERE id=?").bind(attempt.attempt_id),
   ]).then(([a, , c]) => [a, c] as const);
-  if (!released.meta.changes && recorded.results[0]?.outcome !== outcome) throw notCurrent();
+  const stored = recorded.results[0];
+  if (!released.meta.changes && (stored?.outcome !== outcome || stored.failure !== failure)) throw notCurrent();
   return { jobId: attempt.job_id, attemptId: attempt.attempt_id, status: outcome };
 }
 
@@ -162,7 +213,15 @@ export async function admitRenderJob(env: Env, tenantId: string, job: {
     id: job.id, pool: job.pool, requestId: job.requestId, manifestSha256, runtimeSha256: job.runtimeSha256,
     recipeSha256: await fleetRecipeDigest(assignment.recipe, job.runtimeSha256),
     minimumVram: job.minimumVram, slots: 1, maxAttempts: job.maxAttempts,
+    deviceClass: assignment.device, wallClockMs: assignment.limits.wallClockMs,
   }, now);
+}
+
+/** The signed receipt of one finished attempt, successful or not. */
+export async function attemptReceipt(env: Env, attemptId: string) {
+  requireLocalFleet(env);
+  const text = await env.DB.prepare("SELECT receipt FROM fleet_fixture_attempts WHERE id=?").bind(attemptId).first<string | null>("receipt");
+  return text ? JSON.parse(text) as { receipt: FleetReceipt; publicKey: string; signature: string } : null;
 }
 
 /** The accepted output of a tenant's finished job. Unfinished, foreign and unknown jobs look the same. */

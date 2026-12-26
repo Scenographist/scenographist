@@ -6,6 +6,12 @@
  * worker/routes/fleet.ts, which answer only in the test environment.
  */
 
+import type { FleetDeviceClass, FleetFailure, FleetAttemptLog } from '../../shared/fleet';
+import type { ReceiptKey } from './receipt';
+
+/** What a result is about: the exact assignment and the bundle that ran it. Part of the signed receipt. */
+export interface ReceiptBinding { assignmentSha256: string; runtimeSha256: string }
+
 export const PROTOCOL_SOURCE = {
   f1: { issue: 376, status: 'fleet/v1: test environment only' },
   f2: { issue: 381, status: 'fleet/v1: test environment only' },
@@ -26,6 +32,12 @@ export interface NodeIdentity {
   /** Opaque bearer secret. Never logged, never in progress events or restart state. */
   credential: string;
   credentialExpiresAt: string;
+  /** When to replace the credential: half way through its life. */
+  renewAfter?: string;
+  /** Saved before a renewal is asked for, so a lost reply cannot lock the node out. */
+  nextCredential?: string;
+  /** Signs this node's results. The private half never leaves the identity file. */
+  receiptKey?: ReceiptKey;
 }
 
 export type Probed<T> = { state: 'available'; value: T } | { state: 'unavailable'; reason: string };
@@ -57,11 +69,16 @@ export interface Assignment {
   attemptId: string;
   leaseExpiresAt: string;
   recipe: { id: string; version: string };
+  /** What the recipe computes on. Checked against the node's own registry. */
+  device?: FleetDeviceClass;
   inputs: ArtifactRef[];
   outputs: OutputSlot[];
-  limits: { wallClockMs: number; scratchBytes: number; inputBytes: number };
+  limits: { wallClockMs: number; scratchBytes: number; inputBytes: number;
+    /** Refuse this work on a node where the kernel does not enforce the limits. */
+    enforced?: true };
   /** Recipe parameters; validated by the recipe, never executed. */
   params: Record<string, unknown>;
+  binding?: ReceiptBinding;
 }
 export interface ProgressEvent {
   jobId: string;
@@ -76,7 +93,11 @@ export interface FinalResult {
   attemptId: string;
   status: 'succeeded' | 'failed' | 'cancelled';
   outputs: { name: string; bytes: number; sha256: string }[];
+  /** Kind of failure, safe to send. `reason` can quote recipe output and stays in the node's log. */
+  failure?: FleetFailure;
   reason?: string;
+  /** Copied from the assignment, so a result resent after a restart is signed the same way. */
+  binding?: ReceiptBinding;
 }
 
 export class ProtocolError extends Error {
@@ -88,7 +109,8 @@ export class ProtocolError extends Error {
 /** The only surface the agent uses. Every call is outbound from the agent. */
 export interface ControlPlane {
   enroll(request: EnrollmentRequest): Promise<NodeIdentity>;
-  rotate(identity: NodeIdentity): Promise<NodeIdentity>;
+  /** Replaces the credential with `next`. Asking again with `next` as the credential repeats the answer. */
+  rotate(identity: NodeIdentity, next: string): Promise<NodeIdentity>;
   /** null: no compatible work right now. */
   claim(identity: NodeIdentity, capabilities: Capabilities): Promise<Assignment | null>;
   renew(identity: NodeIdentity, jobId: string, attemptId: string): Promise<{ leaseExpiresAt: string }>;
@@ -97,5 +119,7 @@ export interface ControlPlane {
   progress(identity: NodeIdentity, event: ProgressEvent): Promise<void>;
   download(identity: NodeIdentity, ref: ArtifactRef, signal: AbortSignal): Promise<AsyncIterable<Uint8Array>>;
   upload(identity: NodeIdentity, assignment: Assignment, name: string, bytes: Uint8Array): Promise<void>;
+  /** Optional and best effort: a lost log never changes a result. */
+  attemptLog?(identity: NodeIdentity, attempt: Pick<Assignment, 'jobId' | 'attemptId'>, log: FleetAttemptLog): Promise<void>;
   complete(identity: NodeIdentity, result: FinalResult): Promise<void>;
 }

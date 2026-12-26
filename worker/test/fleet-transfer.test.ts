@@ -6,14 +6,15 @@ import { env } from "cloudflare:test";
 import { beforeEach, expect, it } from "vitest";
 import { createApp } from "../index";
 import { generateToken, hashToken } from "../auth/session";
-import { fleetAssignmentSchema, fleetRecipeDigest, sha256Hex, type FleetAssignment } from "../../shared/fleet";
+import { fleetAssignmentSchema, fleetRecipeDigest, sha256Hex, verifyFleetReceipt, type FleetAssignment, type FleetReceipt } from "../../shared/fleet";
 import { cancelFixtureJob } from "../services/fleet/leases";
-import { admitRenderJob, openRenderOutput, storeOutput } from "../services/fleet/transfer";
+import { admitRenderJob, attemptReceipt, openRenderOutput, storeOutput } from "../services/fleet/transfer";
 import { authenticateFleetNode } from "../services/fleet/registry";
+import { createReceiptKey, signReceipt, type ReceiptKey } from "../../native/agent/receipt";
 import { json, request } from "./helpers";
 
 const v1 = "/api/fleet/v1", runtime = "a".repeat(64);
-const take = new TextEncoder().encode("synthetic scene package"), image = new TextEncoder().encode("synthetic image");
+const take = new TextEncoder().encode("synthetic scene package"), image = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 interface Node { id: string; secret: string }
 interface Lease { jobId: string; attemptId: string }
 
@@ -28,18 +29,18 @@ const finish = (node: Node, lease: Lease, outputs: unknown[], status = "succeede
 const attempts = async () => (await env.DB.prepare("SELECT number,outcome FROM fleet_fixture_attempts ORDER BY started_ms,number").all()).results;
 const jobStatus = (id: string) => env.DB.prepare("SELECT status FROM fleet_fixture_jobs WHERE id=?").bind(id).first("status");
 
-async function rig(): Promise<Node> {
+async function rig(receiptKey?: string): Promise<Node> {
   const code = generateToken();
   await env.DB.prepare("INSERT INTO fleet_enrollment_grants VALUES (?, 'test', 'local', ?)").bind(await hashToken(code), Date.now() + 60_000).run();
-  const enrolled = await (await request(`${v1}/enroll`, json("POST", { code, environment: "test", pool: "local", name: "Rig", agentBuild: "test" }))).json() as { nodeId: string; credential: string };
+  const enrolled = await (await request(`${v1}/enroll`, json("POST", { code, environment: "test", pool: "local", name: "Rig", agentBuild: "test", runtimeSha256: runtime, receiptKey }))).json() as { nodeId: string; credential: string };
   const node = { id: enrolled.nodeId, secret: enrolled.credential };
-  expect((await post(node, "/heartbeat", { sequence: 1, agentBuild: "test", slots: [{ id: "slot-0", deviceId: "cpu", vramBytes: 0, runtimeDigests: [runtime],
+  expect((await post(node, "/heartbeat", { sequence: 1, agentBuild: "test", slots: [{ id: "slot-0", deviceId: "cpu", deviceClass: "cpu", vramBytes: 0, runtimeDigests: [runtime],
     recipeDigests: [await fleetRecipeDigest({ id: "render.still", version: "1" }, runtime)] }] })).status).toBe(204);
   return node;
 }
 async function assignment(patch: Partial<FleetAssignment> = {}): Promise<FleetAssignment> {
   return {
-    schema: "scenographist.fleet-assignment/v1", recipe: { id: "render.still", version: "1" }, params: {},
+    schema: "scenographist.fleet-assignment/v1", device: "cpu", recipe: { id: "render.still", version: "1" }, params: {},
     inputs: [{ name: "take", kind: "scene-package", bytes: take.length, sha256: await sha256Hex(take) }],
     outputs: [{ name: "still", maxBytes: 64, mediaType: "image/png" }],
     limits: { wallClockMs: 1000, scratchBytes: 1024, inputBytes: 1024 }, ...patch,
@@ -58,7 +59,9 @@ beforeEach(async () => {
   await env.DB.batch([
     ...["fleet_fixture_attempts", "fleet_fixture_jobs", "fleet_fixture_quotas", "fleet_nodes", "fleet_enrollment_grants", "fleet_pools"].map(t => env.DB.prepare(`DELETE FROM ${t}`)),
     env.DB.prepare("INSERT INTO fleet_pools VALUES ('test','local','studio',1)"),
-    env.DB.prepare("INSERT INTO fleet_fixture_quotas VALUES ('test','tenant-a',5),('test','tenant-b',5)"),
+    env.DB.prepare("DELETE FROM fleet_releases"),
+    env.DB.prepare("INSERT INTO fleet_releases VALUES ('test',?,'approved')").bind(runtime),
+    env.DB.prepare("INSERT INTO fleet_fixture_quotas VALUES ('test','tenant-a',5,86400000),('test','tenant-b',5,86400000)"),
   ]);
 });
 
@@ -88,6 +91,8 @@ const attemptRoutes: Record<string, (node: Node, lease: Lease) => Promise<Respon
   "GET /api/fleet/v1/attempts/:jobId/:attemptId/inputs/:name": (n, l) => call(n, `${at(l)}/inputs/take`),
   "PUT /api/fleet/v1/attempts/:jobId/:attemptId/outputs/:name": async (n, l) => put(n, l, "still", image, (await still()).sha256),
   "POST /api/fleet/v1/attempts/:jobId/:attemptId/result": async (n, l) => finish(n, l, [await still()]),
+  "POST /api/fleet/v1/attempts/:jobId/:attemptId/log": (n, l) => post(n, `${at(l)}/log`, { entries: [] }),
+  "POST /api/fleet/v1/attempts/:jobId/:attemptId/progress": (n, l) => post(n, `${at(l)}/progress`, { sequence: 1, checkpoint: "running" }),
   "POST /api/fleet/v1/renew": (n, l) => post(n, "/renew", { jobId: l.jobId, attemptId: l.attemptId }),
   "POST /api/fleet/v1/complete": (n, l) => post(n, "/complete", { jobId: l.jobId, attemptId: l.attemptId, resultSha256: "c".repeat(64) }),
 };
@@ -199,4 +204,43 @@ it("admits only matching scene packages: datasets and weights have no way in", a
     expect(fleetAssignmentSchema.safeParse({ ...base, inputs: [{ ...base.inputs[0], kind }] }).success).toBe(false);
   expect(fleetAssignmentSchema.safeParse({ ...base, inputs: [base.inputs[0], base.inputs[0]] }).success).toBe(false);
   expect(await env.DB.prepare("SELECT count(*) AS n FROM fleet_fixture_jobs").first("n")).toBe(0);
+});
+
+it("keeps a signed receipt of success and of failure, and refuses an unsigned, altered or foreign one", async () => {
+  const key = createReceiptKey(), node = await rig(key.publicKey);
+  const send = async (lease: Lease, result: FleetReceipt["result"], signer: ReceiptKey | null, patch: Partial<FleetReceipt> = {}) => {
+    const { manifestSha256 } = lease as unknown as { manifestSha256: string };
+    const receipt: FleetReceipt = { schema: "scenographist.fleet-receipt/v1", nodeId: node.id, jobId: lease.jobId, attemptId: lease.attemptId, assignmentSha256: manifestSha256, runtimeSha256: runtime, result, ...patch };
+    return post(node, `${at(lease)}/result`, { ...result, ...(signer ? { signature: signReceipt(receipt, signer) } : {}) });
+  };
+  await admit("tenant-a", "one");
+  const first = await claim(node), failed = { status: "failed", failure: "timeout", outputs: [] } as const;
+  expect((await send(first, { ...failed, outputs: [] }, null)).status).toBe(422);
+  expect((await send(first, { ...failed, outputs: [] }, createReceiptKey())).status).toBe(422);
+  expect((await send(first, { ...failed, outputs: [] }, key, { attemptId: "another" })).status).toBe(422);
+  expect(await attemptReceipt(env, first.attemptId)).toBeNull();
+  expect((await send(first, { ...failed, outputs: [] }, key)).status).toBe(200);
+  expect(await attemptReceipt(env, first.attemptId)).toMatchObject({ receipt: { result: failed, nodeId: node.id }, publicKey: key.publicKey });
+
+  const second = await claim(node), output = await still();
+  await put(node, second, "still", image, output.sha256);
+  // A signed claim of success is still checked against the stored bytes.
+  expect((await send(second, { status: "succeeded", outputs: [{ ...output, bytes: 1 }] }, key)).status).toBe(422);
+  expect(await attemptReceipt(env, second.attemptId)).toBeNull();
+  expect((await send(second, { status: "succeeded", outputs: [output] }, key)).status).toBe(200);
+  const kept = (await attemptReceipt(env, second.attemptId))!;
+  expect(await verifyFleetReceipt(kept.receipt, kept.publicKey, kept.signature)).toBe(true);
+  kept.receipt.result.outputs[0].sha256 = "0".repeat(64);
+  expect(await verifyFleetReceipt(kept.receipt, kept.publicKey, kept.signature)).toBe(false);
+});
+
+it("does not release bytes that are not the assigned kind of file", async () => {
+  const node = await rig();
+  await admit("tenant-a", "one", { outputs: [{ name: "still", maxBytes: 64, mediaType: "image/png" }, { name: "meta", maxBytes: 64, mediaType: "application/json" }] });
+  const lease = await claim(node), script = new TextEncoder().encode("<script>"), json = new TextEncoder().encode('{"ok":true}');
+  const file = async (name: string, bytes: Uint8Array) => { const sha256 = await sha256Hex(bytes); await put(node, lease, name, bytes, sha256); return { name, bytes: bytes.length, sha256 }; };
+  expect((await finish(node, lease, [await file("still", script), await file("meta", json)])).status).toBe(422);
+  expect((await finish(node, lease, [await file("still", image), await file("meta", script)])).status).toBe(422);
+  await expect(openRenderOutput(env, "tenant-a", "one", "still")).rejects.toMatchObject({ status: 404 });
+  expect((await finish(node, lease, [await file("still", image), await file("meta", json)])).status).toBe(200);
 });

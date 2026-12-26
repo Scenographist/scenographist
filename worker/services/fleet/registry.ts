@@ -2,12 +2,15 @@ import type { z } from "zod";
 import type { Env } from "../../env";
 import { generateToken, hashToken } from "../../auth/session";
 import { ApiError, notFound, unauthorized } from "../../lib/errors";
+import { failingNode } from "./health";
 import {
   FLEET_ROSTER_LIMIT, fleetRegistrySlotsSchema, fleetSecret,
   type fleetEnrollmentSchema, type fleetHeartbeatSchema, type FleetRegistrySnapshot,
 } from "../../../shared/fleet";
 
 export const FRESHNESS_MS = 45_000;
+/** A node lives and dies with the bundle it enrolled with. For a row of fleet_nodes named `n`. */
+export const validRelease = "EXISTS (SELECT 1 FROM fleet_releases nr WHERE nr.environment=n.environment AND nr.digest=n.release_digest AND nr.state='approved')";
 const CREDENTIAL_LIFETIME_MS = 24 * 60 * 60_000;
 
 export function requireLocalFleet(env: Env) {
@@ -30,13 +33,15 @@ export async function enrollFleetNode(env: Env, input: z.infer<typeof fleetEnrol
   const expires = now + CREDENTIAL_LIFETIME_MS;
   const result = await env.DB.prepare(
     `INSERT INTO fleet_nodes
-      (id, environment, pool_id, display_name, enrollment_digest, credential_digest, credential_expires_ms, agent_build)
-     SELECT ?, environment, pool_id, ?, digest, ?, ?, ?
+      (id, environment, pool_id, display_name, enrollment_digest, credential_digest, credential_expires_ms, agent_build, receipt_key, release_digest)
+     SELECT ?, environment, pool_id, ?, digest, ?, ?, ?, ?, ?
        FROM fleet_enrollment_grants
       WHERE digest = ? AND environment = ? AND pool_id = ? AND expires_ms > ?
+        AND EXISTS (SELECT 1 FROM fleet_releases r WHERE r.environment = fleet_enrollment_grants.environment AND r.digest = ? AND r.state = 'approved')
      ON CONFLICT(enrollment_digest) DO NOTHING`,
-  ).bind(id, input.name, await hashToken(credential), expires, input.agentBuild, await hashToken(input.code),
-    env.ENVIRONMENT, input.pool, now).run();
+  ).bind(id, input.name, await hashToken(credential), expires, input.agentBuild, input.receiptKey ?? null, input.runtimeSha256, await hashToken(input.code),
+    env.ENVIRONMENT, input.pool, now, input.runtimeSha256).run();
+  // One answer for a bad code and an unapproved bundle; the code stays unused.
   if (result.meta.changes !== 1) throw unauthorized("Enrollment refused");
   return { nodeId: id, environment: env.ENVIRONMENT, pool: input.pool, credential, credentialExpiresAt: new Date(expires).toISOString() };
 }
@@ -47,34 +52,54 @@ export async function authenticateFleetNode(env: Env, header: string | undefined
   if (!parsed.success) throw unauthorized("Node authentication refused");
   const row = await env.DB.prepare(
     `SELECT id, environment, pool_id, credential_version, credential_digest
-       FROM fleet_nodes WHERE credential_digest = ? AND environment = ?
-         AND credential_expires_ms > ? AND desired_state <> 'revoked'`,
+       FROM fleet_nodes n WHERE credential_digest = ? AND environment = ?
+         AND credential_expires_ms > ? AND desired_state <> 'revoked' AND ${validRelease}`,
   ).bind(await hashToken(parsed.data), env.ENVIRONMENT, now).first<FleetIdentity>();
   if (!row) throw unauthorized("Node authentication refused");
   return row;
 }
 
-export async function rotateFleetNode(env: Env, node: FleetIdentity, now = Date.now()) {
+/**
+ * Replaces the node's credential. A node that sends the digest of one it chose can repeat the request with that
+ * credential when the reply is lost; one the service makes would be lost with the reply, and the node with it.
+ */
+export async function rotateFleetNode(env: Env, node: FleetIdentity, now = Date.now(), chosenDigest?: string) {
   requireLocalFleet(env);
-  const credential = generateToken();
+  const answer = (expires: number, credential?: string) =>
+    ({ nodeId: node.id, environment: node.environment, pool: node.pool_id, ...(credential ? { credential } : {}), credentialExpiresAt: new Date(expires).toISOString() });
+  // The reply to this renewal was lost. The same secret must not last longer for being sent twice.
+  if (chosenDigest === node.credential_digest) {
+    const current = await env.DB.prepare(
+      "SELECT credential_expires_ms AS expires FROM fleet_nodes n WHERE id=? AND environment=? AND credential_digest=? AND credential_expires_ms>? AND desired_state<>'revoked' AND " + validRelease,
+    ).bind(node.id, env.ENVIRONMENT, chosenDigest, now).first<number>("expires");
+    if (current === null) throw unauthorized("Node authentication refused");
+    return answer(current);
+  }
+  const credential = chosenDigest ? undefined : generateToken();
   const expires = now + CREDENTIAL_LIFETIME_MS;
   const result = await env.DB.prepare(
-    `UPDATE fleet_nodes SET credential_digest = ?, credential_expires_ms = ?, credential_version = credential_version + 1
+    `UPDATE fleet_nodes AS n SET credential_digest = ?, credential_expires_ms = ?, credential_version = credential_version + 1
        WHERE id = ? AND environment = ? AND credential_version = ? AND credential_digest = ?
-         AND credential_expires_ms > ? AND desired_state <> 'revoked'`,
-  ).bind(await hashToken(credential), expires, node.id, env.ENVIRONMENT, node.credential_version, node.credential_digest, now).run();
+         AND credential_expires_ms > ? AND desired_state <> 'revoked' AND ${validRelease}`,
+  ).bind(chosenDigest ?? await hashToken(credential!), expires, node.id, env.ENVIRONMENT, node.credential_version, node.credential_digest, now).run()
+    .catch((e: Error) => { throw /UNIQUE/.test(e.message) ? new ApiError(409, "Choose another credential") : e; });
   if (result.meta.changes !== 1) throw unauthorized("Node authentication refused");
-  return { nodeId: node.id, environment: node.environment, pool: node.pool_id, credential, credentialExpiresAt: new Date(expires).toISOString() };
+  return answer(expires, credential);
 }
 
 export async function heartbeatFleetNode(env: Env, node: FleetIdentity, input: z.infer<typeof fleetHeartbeatSchema>, now = Date.now()) {
   requireLocalFleet(env);
-  const result = await env.DB.prepare(
-    `UPDATE fleet_nodes SET heartbeat_sequence = ?, last_seen_ms = ?, agent_build = ?, slots = ?
+  const [, result] = await env.DB.batch([
+    // The first word of a new node: one node given up for another tenant has now been replaced.
+    env.DB.prepare(`UPDATE fleet_nodes SET replacement_due_ms = NULL WHERE id = (SELECT gone.id FROM fleet_nodes gone JOIN fleet_nodes n ON n.environment = gone.environment AND n.pool_id = gone.pool_id
+       WHERE n.id = ? AND n.environment = ? AND n.credential_digest = ? AND n.heartbeat_sequence = -1 AND gone.replacement_due_ms > ? ORDER BY gone.replacement_due_ms, gone.id LIMIT 1)`)
+      .bind(node.id, env.ENVIRONMENT, node.credential_digest, now),
+    env.DB.prepare(
+    `UPDATE fleet_nodes AS n SET heartbeat_sequence = ?, last_seen_ms = ?, agent_build = ?, slots = ?
        WHERE id = ? AND environment = ? AND credential_version = ? AND credential_digest = ?
-         AND credential_expires_ms > ? AND desired_state <> 'revoked' AND heartbeat_sequence < ?`,
-  ).bind(input.sequence, now, input.agentBuild, JSON.stringify(input.slots), node.id, env.ENVIRONMENT,
-    node.credential_version, node.credential_digest, now, input.sequence).run();
+         AND credential_expires_ms > ? AND desired_state <> 'revoked' AND heartbeat_sequence < ? AND ${validRelease}`,
+    ).bind(input.sequence, now, input.agentBuild, JSON.stringify(input.slots), node.id, env.ENVIRONMENT,
+    node.credential_version, node.credential_digest, now, input.sequence)]);
   if (result.meta.changes !== 1) throw new ApiError(409, "Heartbeat did not advance");
 }
 
@@ -86,6 +111,8 @@ interface RegistryNodeRow {
   agent_build: string;
   slots: string;
   credential_expires_ms: number;
+  failing: number;
+  released: number;
 }
 
 export async function fleetOverview(env: Env, now = Date.now()): Promise<FleetRegistrySnapshot> {
@@ -94,8 +121,8 @@ export async function fleetOverview(env: Env, now = Date.now()): Promise<FleetRe
   const [pools, nodes] = await Promise.all([
     env.DB.prepare(`SELECT id, site_class, dispatch_enabled FROM fleet_pools WHERE environment = ? ORDER BY id LIMIT ?`)
       .bind(env.ENVIRONMENT, probeLimit).all<FleetRegistrySnapshot["pools"][number]>(),
-    env.DB.prepare(`SELECT id, pool_id, desired_state, last_seen_ms, agent_build, slots, credential_expires_ms
-      FROM fleet_nodes WHERE environment = ? ORDER BY id LIMIT ?`)
+    env.DB.prepare(`SELECT id, pool_id, desired_state, last_seen_ms, agent_build, slots, credential_expires_ms, ${failingNode} AS failing, ${validRelease} AS released
+      FROM fleet_nodes n WHERE environment = ? ORDER BY id LIMIT ?`)
       .bind(env.ENVIRONMENT, probeLimit).all<RegistryNodeRow>(),
   ]);
   return {
@@ -107,13 +134,13 @@ export async function fleetOverview(env: Env, now = Date.now()): Promise<FleetRe
       const desiredState = row.desired_state;
       const lastSeen = row.last_seen_ms;
       const heartbeatStatus = lastSeen === null ? "unreported" : now - lastSeen >= FRESHNESS_MS ? "stale" : "fresh";
-      const credentialStatus = desiredState === "revoked" ? "revoked" : row.credential_expires_ms <= now ? "expired" : "valid";
+      const credentialStatus = desiredState === "revoked" || !row.released ? "revoked" : row.credential_expires_ms <= now ? "expired" : "valid";
       const online = heartbeatStatus === "fresh" && credentialStatus === "valid";
       return {
         id: row.id, pool: row.pool_id, agentBuild: row.agent_build,
         lastSeen: lastSeen === null ? null : new Date(lastSeen).toISOString(),
         status: desiredState === "active" ? online ? "online" : "offline" : desiredState,
-        desiredState, heartbeatStatus, credentialStatus,
+        desiredState, heartbeatStatus, credentialStatus, failing: !!row.failing,
         slots: fleetRegistrySlotsSchema.parse(JSON.parse(row.slots)),
       };
     }),

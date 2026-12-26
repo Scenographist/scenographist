@@ -29,8 +29,9 @@ node --import tsx --test native/agent/*.test.ts
 | Agent, transport policy, execution limits, restart | S07 | This directory. |
 
 The agent loop, executor and most tests use only the `ControlPlane` interface.
-The service leases one job to a node at a time, whatever `slots` says, and
-keeps no progress checkpoints yet.
+The service leases one job to a node at a time, whatever `slots` says. It
+keeps the latest step of each attempt, not partial results: an interrupted recipe
+starts again from its inputs.
 
 ## What the agent guarantees
 
@@ -38,12 +39,19 @@ keeps no progress checkpoints yet.
   HTTPS origin; redirects off it are refused before the credential is resent.
 - **Credentials.** The identity is stored mode 0600, apart from restart state.
   Logs redact it by key and by value. Input URLs with a query, fragment or
-  userinfo are refused, so assignments in restart state hold no secret.
+  userinfo are refused, so assignments in restart state hold no secret. The
+  agent renews the credential half way through its life, between attempts. It
+  saves the new one before asking, so a lost reply does not lock the node out.
 - **Recipes.** A recipe id and version map to one fixed entry point. Unregistered
   versions are refused before any input is fetched.
 - **Limits.** Node limits, input totals and output limits are checked before
-  scratch is allocated. Scratch is private (0700) per job and attempt. Wall-clock
-  and scratch-budget limits kill the recipe's process group.
+  scratch is allocated. Scratch is private (0700) per job and attempt. Passing a
+  time, scratch, memory, process or processor limit kills the recipe's process
+  group. The last four are sampled, so a recipe can pass one briefly. Set them
+  under `limits.recipe`; `usage.ts` holds the defaults. With a
+  `recipeCgroup` the kernel enforces them, with a limit on processors, and a
+  watchdog holds the run time without the agent; see
+  [Limits on a recipe](../../docs/fleet-boot-posture.md#limits-on-a-recipe).
 - **Inputs and outputs.** Inputs are length- and sha256-checked before the
   recipe starts. Only contract-named outputs, regular files inside the attempt's
   `out/`, are uploaded.
@@ -56,7 +64,8 @@ keeps no progress checkpoints yet.
   with a fresh digest. Uploads are attempt-scoped and retried in place. A lost
   completion reply is retried with the same body, and the final is stored in
   restart state before it is sent. If retries run out, the completion remains
-  on disk for the next start. Startup replays it before claiming work and
+  on disk and is sent again before the next claim, or at the next start. Startup
+  replays it before claiming work and
   clears it once the control plane acknowledges it or reports that the lease
   expired or the attempt is no longer current. If the replay is also
   unavailable, startup fails and leaves the record for another restart.

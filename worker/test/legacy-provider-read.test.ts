@@ -124,21 +124,17 @@ it("reads an old price-card version and the receipts that name it", () => {
   expect(outbound).toEqual([]);
 });
 
-/**
- * Not ready for #453 yet: opening a breakdown a model wrote quotes a new run
- * from the live price table, so it is refused once the Workers AI rows are
- * gone. The change that removes those rows must turn this into a 200.
- */
-it("shows that a model-written breakdown still needs the live Workers AI price to open", async () => {
+it("opens a breakdown a model wrote without a live Workers AI price", async () => {
   await env.DB.prepare(
     `INSERT INTO breakdowns (id, user_id, project_id, brief, discipline, header, rows, status, model_id, quoted_credits, created_at, updated_at)
      VALUES ('legacy-breakdown', ?, ?, 'A plinth', 'stage', '{}', '[]', 'draft', '@cf/meta/llama-3.1-8b-instruct', 1, ?, ?)`,
   ).bind(user.id, scene.projectId, WHEN, WHEN).run();
   const open = () => requestAs(user, "/api/breakdowns/legacy-breakdown");
-  const refused = await open();
-  expect(refused.status).toBe(400);
-  expect(await refused.text()).toContain("No price for breakdown");
+  const opened = await open();
+  expect(opened.status).toBe(200);
+  // The old charge is kept; the price of a new run is unknown, not zero.
+  expect(await opened.json()).toMatchObject({ quotedCredits: 1, price: { state: "unavailable", reason: "price_missing" } });
   priceTable.splice(0, priceTable.length, ...livePrices);
-  expect((await open()).status).toBe(200);
+  expect(await (await open()).json()).toMatchObject({ price: { state: "known" } });
   expect(outbound).toEqual([]);
 });
