@@ -112,7 +112,7 @@ export function breaksPrevious(before: Database, after: Database): string[] {
       if (!was.has(name) && n.notnull && n.dflt_value === null && !n.hidden) problems.push(`${table}.${name} is required, and the previous Worker does not fill it in`);
     const oldChecks = checks(sql!), newSql = now.find(n => n.type === "table" && n.name === table)!.sql!;
     for (const check of checks(newSql))
-      if (!oldChecks.includes(check) && [...was.keys()].some(c => new RegExp(`\\b${c}\\b`, "i").test(check))) problems.push(`${table} checks more than before: ${check}`);
+      if (!oldChecks.includes(check) && [...was.keys()].some(c => new RegExp(`\\b${c}\\b`, "i").test(check.replace(/'(?:[^']|'')*'/g, "")))) problems.push(`${table} checks more than before: ${check}`);
     const oldLinks = links(before, table), newLinks = links(after, table);
     for (const l of newLinks) if (was.has(l.from) && !oldLinks.some(o => o.key === l.key)) problems.push(`${table}.${l.from} has a new or changed reference`);
     // The previous Worker may count on a delete reaching these rows.

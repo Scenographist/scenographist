@@ -213,7 +213,7 @@ test("adding is compatible with the previous Worker", () => {
   assert.deepEqual(breaks(`ALTER TABLE places ADD COLUMN floor INTEGER NOT NULL DEFAULT 0 CHECK (floor >= 0);
     CREATE TABLE doors (id TEXT PRIMARY KEY, place_id TEXT NOT NULL REFERENCES places(id) ON DELETE CASCADE);
     CREATE INDEX places_name ON places (name);
-    ALTER TABLE places ADD COLUMN code TEXT;
+    ALTER TABLE places ADD COLUMN code TEXT CHECK (code IN ('by-name', 'other'));
     CREATE UNIQUE INDEX places_code ON places (name, code);
     CREATE UNIQUE INDEX doors_place ON doors (place_id);`), []);
 });
