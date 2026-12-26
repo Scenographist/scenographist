@@ -1,4 +1,4 @@
-import { workspaceCreditBalance } from "../services/workspace-credits";
+import { heldReservations, workspaceCreditBalance } from "../services/workspace-credits";
 import { isMonthlyPlanPrice, paidPlan } from "../../shared/billing-sale";
 import { startBillingCheckout } from "../services/billing-checkout";
 import { Hono } from "hono";
@@ -34,7 +34,7 @@ billing.get("/api/billing/credits", async c => {
   c.header("Cache-Control", "private, no-store");
   const balance = await workspaceCreditBalance(c.env.DB, c.get("userId"));
   return c.json(balance
-    ? { status: "funded", unit: "microcredits", ...balance }
+    ? { status: "funded", unit: "microcredits", ...balance, held: await heldReservations(c.env.DB, c.get("userId")) }
     : { status: "unfunded", unit: "microcredits", available: null, reserved: null, spent: null });
 });
 

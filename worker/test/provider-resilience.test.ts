@@ -8,7 +8,7 @@ import { registerUser, resetDatabase } from "./helpers";
 import { insertJob, retryJob } from "../services/jobs";
 import { registerAdapter } from "../services/adapters";
 import { overrideProvider } from "../services/providers";
-import { startJob, RUNNING_CAP, type GenerationMessage } from "../queue";
+import { startJob, RUNNING_CAP, type GenerationMessage, type GenerationRequest } from "../queue";
 import { handleGenerationBatch } from "../queue";
 import { SubmissionBusy } from "../lib/providerHttp";
 
@@ -237,8 +237,20 @@ it("preserves a cancellation when a non-host output write fails late", async () 
       .first(),
   ).toEqual({ status: "failed", error: "Cancelled" });
 });
-it("creates only one continuation for concurrent manual retry requests", async () => {
+it("does not retry an old job that has no approved price", async () => {
   const { message } = await setup();
+  await env.DB.prepare("UPDATE generation_jobs SET status = 'failed' WHERE id = ?").bind(message.jobId).run();
+  await expect(retryJob(env, userId, message.jobId)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/no approved price/) });
+  expect(await env.DB.prepare("SELECT count(*) AS n FROM generation_jobs").first<number>("n")).toBe(1);
+});
+
+it("creates only one continuation for concurrent manual retry requests", async () => {
+  await setup();
+  // A priced job: 3D from a prompt has no approved price and is not retried (#838).
+  const message = { jobId: (await insertJob(env, {
+    userId, request: { kind: "object", provider: "tripo", userId, prompt: "Authored mock", quality: "draft", sceneId: "scene", objectId: "deck" } as GenerationRequest,
+  })).id };
+  await env.DB.prepare("DELETE FROM generation_jobs WHERE id != ?").bind(message.jobId).run();
   await env.DB.prepare(
     "UPDATE generation_jobs SET status = 'failed' WHERE id = ?",
   )

@@ -102,7 +102,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 import { planAction, planActionMessage, runPlanAction, type BillingUser, type PlanAction } from "@/lib/plan-checkout";
 import { usePlanPrices } from "@/components/billing/plan-prices";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { ApiResponseError, apiRequest, queryClient } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import { categoryInfo, chatTypeInfo, styleOptions, materialOptions, lightingOptions, cameraOptions, colorPaletteOptions, densityOptions } from "@shared/schema";
 import { Download, Eye, Link as LinkIcon, Copy, Upload } from "lucide-react";
@@ -142,6 +142,13 @@ import { useAppContext } from "@/App";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { OutputChoice, OutputConfirm, OutputStatus, outputLabel, isComposerOutput, useOutputGate, type ComposerOutput } from "@/components/project/composer-output";
 
+/** The price the person agreed to, and one id for that action (docs/capabilities.md). */
+interface SendConfirmation { credits: number; operationId: string }
+interface OutgoingMessage { content: string; attachments?: FileAttachment[]; confirm: SendConfirmation }
+/** What the server compares when an operation is repeated. */
+const sameRequest = (a: Omit<OutgoingMessage, "confirm">, b: Omit<OutgoingMessage, "confirm">) =>
+  a.content === b.content && JSON.stringify(a.attachments) === JSON.stringify(b.attachments);
+
 export default function ProjectDetail() {
   const [, params] = useRoute("/projects/:id");
   const projectId = params?.id;
@@ -158,7 +165,7 @@ export default function ProjectDetail() {
   const [resourcesTab, setResourcesTab] = useState<"conversations" | "sources">("conversations");
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
-  const [pendingMessage, setPendingMessage] = useState<string | null>(null);
+  const [pendingMessage, setPendingMessage] = useState<OutgoingMessage | null>(null);
   const [tierPopoverOpen, setTierPopoverOpen] = useState(false);
   const [output, setOutput] = useState<ComposerOutput>("image");
   const { gate, recheck } = useOutputGate(output);
@@ -261,22 +268,30 @@ export default function ProjectDetail() {
     },
   });
 
+  const unanswered = useRef<OutgoingMessage | null>(null);
   const sendMessageMutation = useMutation({
-    mutationFn: async ({ content, attachments }: { content: string; attachments?: FileAttachment[] }) => {
+    mutationFn: async ({ content, attachments, confirm }: OutgoingMessage) => {
       const response = await apiRequest("POST", `/api/chats/${selectedChatId}/messages`, {
         content,
         attachments,
+        confirm,
       });
       return response.json();
     },
     onSuccess: () => {
+      unanswered.current = null;
       queryClient.invalidateQueries({ queryKey: ["/api/chats", selectedChatId, "messages"] });
       queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId, "chats"] });
       queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
       setMessage("");
       setPendingAttachments([]);
     },
-    onError: (error: Error) => {
+    onError: (error: Error, sent) => {
+      // No answer at all: the image may exist. Sending the same message again
+      // repeats the operation, so the server cannot charge for it twice.
+      const answered = error instanceof ApiResponseError && error.status < 504;
+      unanswered.current = answered ? null : sent;
+      queryClient.invalidateQueries({ queryKey: ["/api/chats", selectedChatId, "messages"] });
       toast({
         title: "Generation failed",
         description: serverReason(error.message),
@@ -342,7 +357,7 @@ export default function ProjectDetail() {
 
   useEffect(() => {
     if (pendingMessage && selectedChatId && !createChatMutation.isPending) {
-      sendMessageMutation.mutate({ content: pendingMessage });
+      sendMessageMutation.mutate(pendingMessage);
       setPendingMessage(null);
     }
   }, [pendingMessage, selectedChatId, createChatMutation.isPending]);
@@ -610,17 +625,17 @@ export default function ProjectDetail() {
     setPendingAttachments(prev => prev.filter(a => a.id !== id));
   };
 
-  const dispatch = () => {
+  const dispatch = (credits: number) => {
+    const request = { content: message, attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined };
+    const repeat = unanswered.current && sameRequest(unanswered.current, request) ? unanswered.current.confirm.operationId : null;
+    const outgoing = { ...request, confirm: { credits, operationId: repeat ?? crypto.randomUUID() } };
     if (!selectedChatId) {
-      setPendingMessage(message);
+      // Sent whole once the chat exists, attachments included.
+      setPendingMessage(outgoing);
       createChatMutation.mutate("New Chat");
       return;
     }
-    
-    sendMessageMutation.mutate({ 
-      content: message,
-      attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined,
-    });
+    sendMessageMutation.mutate(outgoing);
   };
 
   const sending = sendMessageMutation.isPending || createChatMutation.isPending || pendingMessage !== null;
@@ -652,7 +667,7 @@ export default function ProjectDetail() {
         toast({ title: "The price changed", description: "Check it and confirm again. Nothing was used." });
       } else {
         setConfirmPrice(null);
-        dispatch();
+        dispatch(now.credits);
       }
     } finally {
       if (mine === attempt.current) submitting.current = false;

@@ -26,7 +26,7 @@ States are evaluated in this order; the first that applies wins.
 
 | State | Reasons | Meaning | `since` |
 | --- | --- | --- | --- |
-| `disabled` | `terms_blocked`, `terms_unconfirmed`, `not_offered`, `price_missing` | Off on purpose, the same in every environment. Each is a refusal a route already enforces. | Date the provider register row was checked, else null |
+| `disabled` | `terms_blocked`, `terms_unconfirmed`, `not_offered`, `price_missing`, `ceiling_missing` | Off on purpose, the same in every environment. Each is a refusal a route already enforces. | Date the provider register row was checked, else null |
 | `unconfigured` | `setting_missing`, `binding_missing` | A setting (secret or variable) or a binding this environment needs is absent. | null |
 | `disabled` | `runtime_not_permitted`, `model_retired`, `model_not_allowed` | The binding is present, but the runtime policy forbids hosted inference (the #372 draft of 2026-12-12; the local adapter refuses every hosted host), or the model it would be asked for is retired at the catalog or is not on the assistance model list (`assistanceModels.ts`, [assistance-models.md](assistance-models.md)). Checked after the binding, so an absent binding still reads `binding_missing`. The message names the manual path: "You can still write it by hand." | null |
 | `unavailable` | `provider_failing` | Allowed and configured, but the provider's last 3 finished jobs in the last 30 minutes all failed. Informational: requests are not refused because of it. | Finish time of the first of those failures |
@@ -36,11 +36,42 @@ States are evaluated in this order; the first that applies wins.
 
 Nothing is configured twice. Each state comes from a check that already exists:
 
-- `disabled`: the assistance model list (`assistanceModels.ts`), the provider register (`providers.ts`), the price table (`pricing.ts`; image to layout and split into parts need an approved row, and split has none yet) and the video routes, which are not offered yet.
+- `disabled`: the assistance model list (`assistanceModels.ts`), the provider register (`providers.ts`), the price table (`pricing.ts`; images from a message, 3D from a prompt, image to layout and split into parts need an approved row, and none of them has one yet) and the video routes, which are not offered yet.
 - `unconfigured`: the adapter registry's required settings (`adapters.ts`), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, the Google and X sign-in settings, the password recovery sender ([password-recovery.md](password-recovery.md)), and the `AI` binding.
 - `unavailable`: `generation_jobs` rows. Only provider, status and finish time are read.
 
-Generation capabilities are listed per registered adapter (`generation.<kind>.<provider>`), so a new adapter appears without a change here.
+Generation capabilities are listed per registered adapter (`generation.<kind>.<provider>`), so a new adapter appears without a change here. `generation.image` is listed by hand because images use the `AI` binding, not an adapter.
+
+`credits` appears only on an available capability that asks for confirmation. Today that is `generation.image`, once its price is approved.
+
+## Confirming an image (#838)
+
+`POST /api/chats/:chatId/messages`, `POST /api/generate` and `POST /api/iterate` make an image only when the request carries
+
+```json
+{ "confirm": { "credits": 3, "operationId": "a new id for each action, 16 to 100 letters, digits, - or _" } }
+```
+
+`credits` must equal the price in this inventory (3 is only an example). Send the same `operationId` when retrying the same action. The server checks in this order, before it saves or sends anything:
+
+| Refusal | `details.reason` |
+| --- | --- |
+| 503: not offered here, or no approved price | the inventory's reason, `price_missing` today |
+| 503: no approved spend ceiling | `ceiling_missing` |
+| 409: no confirmation | `confirmation_required` |
+| 409: the price is not the current one | `price_changed` |
+| 402: no funded balance, or too little left | `unfunded`, `insufficient` |
+| 429: the account, or everyone together, reached the spend ceiling | `spend_ceiling` |
+| 409: the id was used for a different request | `operation_reused` |
+| 409: the same request again | `already_submitted` while it is unresolved, `already_finished` after |
+
+The credits are reserved first. A usable image settles the full price. A failure after the model answered charges nothing. If the Worker stops midway, or the call to the model fails without an answer, nobody knows whether it was billed: the credits stay reserved until someone resolves them, and nothing clears them automatically. After 15 minutes the account sees them under Settings, and the admin recovery report counts them. An admin can settle one once the provider's own records show what happened ([credits left reserved](super-admin.md#credits-left-reserved)).
+
+**Spend ceiling (#547).** `spendCeiling` in `worker/services/pricing.ts` holds the most credits one account, and all accounts together, may spend in a rolling number of days. It is checked in the statement that reserves the credits, so simultaneous requests cannot pass it together. Unresolved reservations always count, however old, so one that nobody settles uses up part of the ceiling and keeps the admin recovery report at "degraded". A request the model answered counts even when no image could be saved, though the person is not charged. Breakdown and scene-command requests reserve no credits, so the ceiling does not cover them. None is approved, so images stay off even with a price.
+
+3D from a prompt (`mode` 3D or CAD) is refused, and an old job of that kind cannot be retried. Object generation in Studio is unchanged.
+
+To offer images, the owner approves a price, adds one `image` / `workersai` row to `worker/services/pricing.ts`, approves a spend ceiling there, and funds balances.
 
 ## Route refusals
 
@@ -79,4 +110,4 @@ Event ids, customers and amounts are never returned. Checking the live Stripe ac
 
 - **Admin panel: wired.** The operations overview has a `capabilities` section, "Environment readiness" in the console (`adminCapabilitySection`; `docs/super-admin.md`). It is the admin view, with setting names but never values. `disabled` never degrades the section, while `unconfigured` and `unavailable` do. If provider runs cannot be read, the section still reports settings states and says that provider failures are not shown. Acceptance against a real account's settings (for example live Stripe keys) is still open.
 - **Client.** The billing messages from #183/#199 still read the Stripe routes directly. Moving them to this endpoint is a later, separate change.
-- **Unchanged behaviour.** Cost preview, refusals and retries are unchanged: no route reads the inventory.
+- **Other routes.** Only the image and prompt-to-3D routes read the inventory. Every other route keeps its own checks.

@@ -64,6 +64,26 @@ export function priceFor(
   return row;
 }
 
+/**
+ * The most that may be spent in a rolling period, by one account and by
+ * everyone together (#547). The owner has approved none, so work that needs a
+ * confirmed price stays off. Both limits count reserved and unresolved credits.
+ */
+export interface SpendCeiling {
+  accountCredits: number;
+  totalCredits: number;
+  days: number;
+}
+export const spendCeiling: { approved: SpendCeiling | null } = { approved: null };
+
+/** The approved ceiling, or null when there is none or a value in it is not usable. */
+export function approvedCeiling(): SpendCeiling | null {
+  const ceiling = spendCeiling.approved;
+  return ceiling && [ceiling.accountCredits, ceiling.totalCredits, ceiling.days].every((n) => Number.isSafeInteger(n) && n > 0)
+    ? ceiling
+    : null;
+}
+
 export interface EstimateItem {
   objectId: string;
   kind: string;

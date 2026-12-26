@@ -148,6 +148,10 @@
     {
       "name": "0041_recently_deleted.sql",
       "sha256": "05135d58112fe2279fd557e99b8cbea714271390ad64bf420012a9a9eed49cb6"
+    },
+    {
+      "name": "0047_credit_reservation_time.sql",
+      "sha256": "20211f1c973993bc076dc1a4983256da80fd73f698f2c308ee922826f4346a39"
     }
   ],
   "durableObjects": [
