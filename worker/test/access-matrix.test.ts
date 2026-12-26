@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import app, { createApp } from "../index";
 import { handleQueueBatch, type QueueBody } from "../queue";
 import { AUTHENTICATORS, authenticatorFor } from "../middleware/auth";
+import { packageForRunner, recordValidation } from "../services/export/validation";
 import { flushTelemetry } from "../middleware/telemetry";
 import { NATIVE_COMPOSITION_KEY } from "../../shared/native/composition";
 import { calibratedPhotoPng } from "./fixtures/calibrated-photo";
@@ -28,8 +29,8 @@ type Access =
   | "public"
   /** No session; the handler checks its own credential (signature, code, node key). */
   | "own-credential"
-  /** Review-link token, MCP bearer token, signed file URL or fleet node credential; never the session cookie. */
-  | "link-token" | "bearer" | "signed-url" | "node-key"
+  /** Review-link token, MCP bearer token, signed file URL, fleet node credential or package checker's secret; never the session cookie. */
+  | "link-token" | "bearer" | "signed-url" | "node-key" | "runner-key"
   /** A super admin's session. */
   | "admin"
   /** Any session; answers from the caller's own records and names no stored record in its path. */
@@ -183,6 +184,12 @@ const ACCESS: Record<string, Access> = {
   "GET /api/exports/:id": "owner",
   "GET /api/exports/:id/readiness": "owner",
   "GET /api/exports/:id/archive": "owner",
+  "GET /api/exports/:id/validation": "owner",
+  "POST /api/exports/:id/validation": "owner",
+  "GET /api/exports/:id/validation/:result": "owner",
+  "GET /api/validation-runner/exports/:id": "runner-key",
+  "GET /api/validation-runner/exports/:id/files/*": "runner-key",
+  "POST /api/validation-runner/exports/:id/results": "runner-key",
   "GET /api/exports/:id/receipts": "owner",
   "POST /api/exports/:id/receipts": "owner",
   "GET /api/exports/:id/receipts/:sequence": "owner",
@@ -310,6 +317,7 @@ const unlimited = Object.create(env, {
       (name) => [name, { value: undefined }],
     ),
   ),
+  EXPORT_VALIDATION_SECRET: { value: "synthetic-checker-secret-0123456789" },
 }) as typeof env;
 async function send(path: string, init: RequestInit = {}, user?: TestUser) {
   const headers = new Headers(init.headers);
@@ -446,6 +454,12 @@ async function ownerFixture(user: TestUser) {
   const pkg = (await ok(await send(`/api/scenes/${scene.id}/exports`, json("POST", { kind: "engine", options: { target: "ue5", takeId: take } }), user), "export")).id;
   await runQueue();
   await ok(await send(`/api/exports/${pkg}/receipts`, json("POST", { recipient: MARK, purpose: "Review" }), user), "receipt");
+  await ok(await send(`/api/exports/${pkg}/validation`, { method: "POST" }, user), "validation request");
+  const forRunner = await packageForRunner(env, pkg), checked = forRunner.files[0].path;
+  const validation = (await recordValidation(env, pkg, {
+    path: checked, sha256: forRunner.digests.get(checked)!.sha256, packageSha256: forRunner.packageSha256, tool: MARK, toolVersion: "1",
+    ranAt: new Date().toISOString(), checks: [{ name: "Errors", expected: 0, observed: 0 }], findings: [],
+  })).id;
   const publication = await ok<{ files: { url: string }[] }>(
     await send(`/api/takes/${take}/publication`, json("POST", {}), user), "publication");
   const sheet = await ok<{ dimensions: { key: string }[] }>(
@@ -483,7 +497,7 @@ async function ownerFixture(user: TestUser) {
     requestId: creation, project: { kind: "existing", id: project }, title: MARK, discipline: "stage",
   }), user), "creation receipt");
   return {
-    creation,
+    creation, validation,
     edit: { id: edit1.id, digest: edit1.digest, quotedCredits: 0 }, publicationFile: publication.files[0].url, dimension: sheet.dimensions[0].key,
     project, estimate: estimateId, scene: scene.id, take, take2, cadObject, chat, task, sprint: "sprint-a", token: token.id, secret: token.token,
     file: file.id, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
@@ -521,7 +535,7 @@ function ownerPath(route: string, f: Ids): string {
   if (!id) throw new Error(`No fixture for ${route}`);
   return path
     .replace(/:(id|sceneId|chatId)\b/, id)
-    .replace(":sequence", "1").replace(":fileId", f.file).replace(":objectId", "deck").replace(":worldId", "deck")
+    .replace(":sequence", "1").replace(":result", f.validation).replace(":fileId", f.file).replace(":objectId", "deck").replace(":worldId", "deck")
     .replace(":jobId", "job-layout").replace(":other", f.take2).replace(":digest", f.nativeFile)
     .replace(":estimateId", f.estimate).replace(":format", "csv");
 }
@@ -692,7 +706,7 @@ describe("no session", () => {
   });
 
   it("does not accept the owner's session where a token is required", async () => {
-    for (const route of routesOf("link-token", "bearer", "signed-url", "node-key")) {
+    for (const route of routesOf("link-token", "bearer", "signed-url", "node-key", "runner-key")) {
       const { method, path } = split(route);
       const res = await send(placeholder(path), body(method), alice);
       expect([400, 401, 403, 404, 405], `${route}: ${res.status}`).toContain(res.status);

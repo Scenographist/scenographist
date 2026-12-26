@@ -112,6 +112,8 @@ export const claimRequestSchema = z.object({
 }).strict();
 export const packageClaimSchema = z.object({
   request: claimRequestSchema,
+  /** Who typed it: the package's owner, or the recipient through a package link. Never a tool. */
+  source: z.enum(["owner", "recipient"]).default("owner"),
   recordedAt: z.iso.datetime(),
   basis: z.object({
     receipt: digest, files: z.record(path, digest), settingsSha256: digest, profile: z.number().int().nullable(),

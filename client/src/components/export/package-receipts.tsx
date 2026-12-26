@@ -29,6 +29,7 @@ function Check({ claim }: { claim: JudgedClaim }) {
     <li data-state={claim.state}>
       <span aria-hidden>{r.result === "passed" ? "✓ " : r.result === "failed" ? "✕ " : "~ "}</span>
       {r.aspect} {r.result} · {receiverName(r.receiver)} · {r.evidence} · {r.reviewer}, {packageDate(claim.recordedAt)}
+      <span className="block text-muted-foreground">Typed in by the package owner. Not a tool result.</span>
       <span className="block text-muted-foreground">
         Test: {r.test} Files: {r.files.join(", ")}
       </span>

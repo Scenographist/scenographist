@@ -50,6 +50,8 @@ export interface ClaimRequest {
 }
 export interface JudgedClaim {
   request: ClaimRequest;
+  /** Who typed it. Absent from an older Worker, where only the owner could. */
+  source?: "owner" | "recipient";
   recordedAt: string;
   state: "current" | "expired" | "suspended";
   reasons: string[];
@@ -90,7 +92,7 @@ export function usePackageReceipts(packageId: string | null, enabled: boolean) {
   });
   const issued = list.data && list.data !== "unavailable" ? list.data : null;
   const sequence = chosen?.packageId === packageId ? chosen!.sequence : (issued?.latest ?? null);
-  // Reading a receipt hashes every stored file again, so only the one shown is read.
+  // Only the receipt shown is read in full.
   const detail = useQuery<ReceiptDetail>({
     queryKey: ["package-receipts", packageId, sequence],
     enabled: enabled && !!packageId && !!issued && sequence !== null,

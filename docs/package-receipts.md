@@ -6,7 +6,7 @@ A receipt says exactly what was handed over, to whom and for what (#559). It is 
 | --- | --- |
 | `POST /receipts` with `recipient`, `purpose`, optional `receiver` and `requires` | Reads and hashes every stored file, then writes the receipt once. The same request again returns the same receipt with `reprint: true`. |
 | `GET /receipts` | Every receipt in the order issued, and the latest number. |
-| `GET /receipts/{n}` | The receipt and its digest, after hashing the stored files again. `state` is `current`, `held` or `revoked`. |
+| `GET /receipts/{n}` | The receipt and its digest, compared with the stored files as they are now. A file is hashed again only when it was replaced. `state` is `current`, `held` or `revoked`. |
 | `POST /receipts/{n}/claims` | Records one check somebody made. |
 | `POST /receipts/{n}/revoke` with `reason` | Marks it revoked. The receipt stays readable, and the first reason stands. |
 
@@ -28,6 +28,24 @@ No receipt is issued when a file is missing, failed, a different size or no long
 A claim covers one aspect, such as geometry or sound, on named files in a named receiver build and environment. It states the test, the result, what was lost, who checked it, and whether the evidence is `software`, `professional review` or `physical installation`. A geometry claim says nothing about openings, materials, sound or cues.
 
 `GET /receipts/{n}?claimsFrom={package}/{n}` judges an earlier receipt's claims against this one. A claim expires, with the reason, when one of its own files, the writer profile, the settings, the named receiver or its validity date has changed. Other claims stay current.
+
+Every claim is something a person typed. Its `source` says who: `owner`, or `recipient`. It is never shown as a separate check.
+
+## Separate checks (#1099)
+
+A separate check is a result a registered tool sent, with the tool's name and version, what it expected, what it found, and the SHA-256 of the file and of the whole package. A result stops counting when either digest changes.
+
+| Route | Who | Result |
+| --- | --- | --- |
+| `POST /api/exports/{id}/validation` | Owner | Asks for a check. The checker can read the package for 24 hours. |
+| `GET /api/exports/{id}/validation` | Owner | Results that still hold, and their `summary`. |
+| `GET /api/exports/{id}/validation/{result}` | Owner | The report as the tool sent it. |
+| `/api/validation-runner/exports/{id}`, `/files/*`, `/results` | Checker | Paths and digests, one file, and sending a result. |
+
+- The checker sends `EXPORT_VALIDATION_SECRET` as a bearer token. While that secret is unset or shorter than 32 characters, asking for a check and every checker route answer 503.
+- The server works out passed or failed from the expected and found values. The checker cannot state it.
+- `summary.state` is `validated` only when every required file passed. Required files are those in `requires` on the current receipt, or every file when it names none. One failed file makes it `failed`. Some files passed is `partial`. No result is `not-yet`.
+- `summary` is also `validation` in the package status and in readiness.
 
 ## Checking a delivery offline
 

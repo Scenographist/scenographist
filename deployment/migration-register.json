@@ -43,6 +43,14 @@
       "workerRollback": "Safe. The older Worker does not read the table."
     },
     {
+      "number": 59,
+      "name": "0059_export_validations.sql",
+      "pr": 0,
+      "summary": "Adds export_validations, export_validation_requests and cached file digests on export_files.",
+      "workerFirst": "Opening a package, its readiness and its receipts fail. Exporting still works.",
+      "workerRollback": "Safe. The older Worker does not read the tables or columns."
+    },
+    {
       "number": 60,
       "name": "0060_package_lifetime.sql",
       "pr": 0,

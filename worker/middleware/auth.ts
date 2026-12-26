@@ -64,15 +64,18 @@ const PUBLIC_PATHS = new Set([
  *    path and sets nothing. Only the GPU host's file reads and uploads.
  *  - /api/fleet/v1/attempts/ : node credential (#381); the route checks it and
  *    the attempt's lease, and sets nothing.
+ *  - /api/validation-runner/ : the package checker's secret (#1099); the route
+ *    checks it, and that the package's owner asked for a check.
  */
 export const AUTHENTICATORS: ReadonlyArray<{
   prefix: string;
-  name: "link-token" | "bearer" | "signed-url" | "node-key";
+  name: "link-token" | "bearer" | "signed-url" | "node-key" | "runner-key";
   authenticate: MiddlewareHandler<AppEnv>;
 }> = [
   { prefix: "/api/review/", name: "link-token", authenticate: reviewLinkAuth },
   { prefix: "/api/mcp", name: "bearer", authenticate: bearerAuth },
   { prefix: "/api/host-files/", name: "signed-url", authenticate: (_c, next) => next() },
+  { prefix: "/api/validation-runner/", name: "runner-key", authenticate: (_c, next) => next() },
   { prefix: "/api/fleet/v1/attempts/", name: "node-key", authenticate: (_c, next) => next() },
 ];
 

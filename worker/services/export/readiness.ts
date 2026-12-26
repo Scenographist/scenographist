@@ -12,6 +12,7 @@ import type { Scene } from "../../../shared/scene";
 import { displayUnitsFor } from "../../../shared/units";
 import { fileUnits } from "../../../shared/export/file-units";
 import { drawnObjects } from "./geometry";
+import type { ValidationSummary } from "./validation";
 import { expiredMessage, type PackageExpiry } from "./lifetime";
 import { EXPORT_TARGETS } from "./targets";
 
@@ -42,6 +43,8 @@ export interface ReadinessInput {
     created_at: string;
     /** Its date and whether it has passed (#1098). */
     expiry?: PackageExpiry;
+    /** What a separate checker reported (#1099). This report is the app's own and never counts as one. */
+    validation?: ValidationSummary;
   };
   /** The frozen snapshot stored on the package. */
   scene: Scene;
@@ -147,6 +150,7 @@ export function packageReadiness(input: ReadinessInput) {
     blockers,
     createdAt: pkg.created_at,
     expiry: pkg.expiry ?? { at: null, expired: false, held: false },
+    validation: pkg.validation ?? null,
     source: {
       sceneId: pkg.scene_id,
       sceneTitle: scene.title,

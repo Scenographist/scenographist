@@ -162,6 +162,10 @@
       "sha256": "29f9512dabd3ab6f5f3bdcec9319d08ccf1760873d50a07d7d298a05f1dd9f4a"
     },
     {
+      "name": "0059_export_validations.sql",
+      "sha256": "145ddda568db6108767d3b8e827a1628b3dc41c44742f01260a11c1807a2cb93"
+    },
+    {
       "name": "0060_package_lifetime.sql",
       "sha256": "3ecf2baba8be2b83f2633bd7138efbfb273751ed36915402add44417e70668ee"
     }

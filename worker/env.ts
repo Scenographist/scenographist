@@ -113,6 +113,12 @@ export interface Env {
   /** Whole days a new handoff package is kept (#1098). Unset means for ever. See services/export/lifetime.ts. */
   EXPORT_PACKAGE_LIFETIME_DAYS?: string;
 
+  /**
+   * Secret held by the one registered checker of handoff packages (#1099). Unset,
+   * or shorter than 32 characters, means no result can be recorded (503).
+   */
+  EXPORT_VALIDATION_SECRET?: string;
+
   /** Kill switch (#127): "off" stops request telemetry writes without a deploy. */
   TELEMETRY?: string;
 

@@ -24,6 +24,7 @@ import { keepSettings, keptSettings } from "./kept-settings";
 import { ReceivingFiles } from "./receiving-files";
 import { PackageReceipts } from "./package-receipts";
 import { recordedStates, usePackageReceipts, type ReceiptsRead } from "./receipt-data";
+import { PackageValidation, validatedState } from "./package-validation";
 import { DeletePackage, expiryText } from "./package-lifetime";
 import { PackageReadinessPanel, isReadiness, sourceLabel } from "./package-readiness";
 import {
@@ -757,6 +758,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                   </p>
                 )}
                 {status.data && <DeliveryStates status={status.data} scene={scene} receipts={receipts} />}
+                {packageId && status.data?.status === "succeeded" && <PackageValidation packageId={packageId} />}
                 {packageId && status.data?.status === "succeeded" && status.data.source && (
                   <PackageReceipts key={packageId} packageId={packageId} take={status.data.source.take} receipts={receipts} />
                 )}
@@ -857,12 +859,12 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
 
 /**
  * Produced, independently validated and opened in a named receiver are three
- * states, never merged (#140). This app writes packages; it runs no separate
- * checker and hears from no receiver, so the last two stay "not yet" unless
- * the package's receipt holds a check somebody recorded; then they quote it.
+ * states, never merged (#140). Only results from a registered checker (#1099)
+ * make a package independently validated. Without one, the last two stay "not
+ * yet" or quote a check somebody typed into the package's receipt.
  */
 export function DeliveryStates({ status, scene, receipts }: { status: PackageStatus; scene: Scene; receipts: ReceiptsRead }) {
-  const recorded = recordedStates(receipts);
+  const recorded = recordedStates(receipts), tool = validatedState(status.validation);
   const total = status.files.length;
   const written = status.files.filter((f) => f.status === "succeeded").length;
   // The box that was exported, not the live scene's as it is now.
@@ -884,8 +886,8 @@ export function DeliveryStates({ status, scene, receipts }: { status: PackageSta
           <span aria-hidden>{produced.mark} </span>
           {produced.text}
         </li>
-        <li data-testid="delivery-validated" data-state={recorded?.checked.state ?? "not-yet"}>
-          {recorded ? <><span aria-hidden>{recorded.checked.mark} </span>{recorded.checked.text}</> : <>
+        <li data-testid="delivery-validated" data-state={tool?.state ?? recorded?.checked.state ?? "not-yet"} data-source={tool ? "tool" : recorded ? "person" : undefined}>
+          {tool ? <><span aria-hidden>{tool.mark} </span>{tool.text}</> : recorded ? <><span aria-hidden>{recorded.checked.mark} </span>{recorded.checked.text}{recorded.checked.state !== "not-yet" && <span className="block text-muted-foreground">Typed in by a person. Not independently validated.</span>}</> : <>
           <span aria-hidden>○ </span>Not independently validated · no separate checker has run on this package; the readiness check below is
           this app's own</>}
         </li>

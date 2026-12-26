@@ -13,6 +13,7 @@ that file; this page explains it and says what it does not prove.
 | `link-token` | The holder of a live review link |
 | `bearer` | The holder of an API token, on `/api/mcp` only |
 | `signed-url` | The holder of a signed file URL, on `/api/host-files/` only |
+| `runner-key` | The registered package checker, on `/api/validation-runner/` only, for a package whose owner asked for a check |
 | `node-key` | The fleet node holding the lease on the named attempt, on `/api/fleet/v1/attempts/` only; test environment only |
 | `admin` | A super admin's session |
 | `session` | Any signed-in user, answered from their own records |

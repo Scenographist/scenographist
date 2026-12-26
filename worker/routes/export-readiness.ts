@@ -13,19 +13,13 @@ import { exportScene, optionWarnings } from "../services/export/options";
 import { requestedOptions } from "./exports";
 import { CANCELLED_FILE } from "../services/export/handler";
 import { packageReadiness } from "../services/export/readiness";
-import { packageExpiry, type LifetimeRow } from "../services/export/lifetime";
+import { packageExpiry } from "../services/export/lifetime";
+import { packageValidation } from "../services/export/validation";
+import type { PackageRow as StoredPackage } from "../services/export/receipts";
 import { parseTakeSource, type PackKind } from "../services/export/registry";
 
-type PackageRow = LifetimeRow & {
-  user_id: string;
-  scene_id: string;
-  kind: string;
-  options: string;
-  snapshot: string;
-  status: string;
+type PackageRow = StoredPackage & {
   error: string | null;
-  cancelled_at: string | null;
-  take_source?: string | null;
   created_at: string;
 };
 type FileRow = {
@@ -103,6 +97,7 @@ app.get("/api/exports/:id/readiness", async (c) => {
       pkg: {
         ...pkg,
         expiry,
+        validation: (await packageValidation(c.env, pkg)).summary,
         options: requestedOptions(pkg.options),
         status: pkg.cancelled_at ? "cancelled" : pkg.status,
       },

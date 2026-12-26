@@ -26,6 +26,8 @@ import { contentType } from "../services/export/handler";
 import { dispatchIntent, dispatchPackage, packageForRequest, registerExportRecovery } from "../services/export/dispatch";
 import { ownedTake } from "../services/takes";
 import { exportScene, optionWarnings, packOptionFields } from "../services/export/options";
+import { packageValidation } from "../services/export/validation";
+import type { PackageRow } from "../services/export/receipts";
 import { zipSize, zipStream, ZipTooLargeError, ZipEntryNameError, type ZipEntry } from "../lib/zip";
 import { CANCELLED_FILE, CANCELLED_PACKAGE } from "../services/export/handler";
 import { expiredMessage, expiryStatements, packageExpiry, type LifetimeRow } from "../services/export/lifetime";
@@ -300,7 +302,7 @@ async function ownedPackage(db: D1Database, packageId: string, userId: string) {
   const row = await db
     .prepare("SELECT * FROM export_packages WHERE id = ? AND user_id = ?")
     .bind(packageId, userId)
-    .first<LifetimeRow & { scene_id: string; kind: string; options: string; status: string; error: string | null; cancelled_at?: string | null; created_at: string; updated_at: string }>();
+    .first<PackageRow & { error: string | null; created_at: string; updated_at: string }>();
   if (!row) throw notFound("Package not found");
   return row;
 }
@@ -404,6 +406,7 @@ exportsApp.get("/api/exports/:id", async (c) => {
     .bind(pkg.id)
     .first<FrozenRow>();
   const expiry = await packageExpiry(c.env, pkg);
+  const { summary: validation } = await packageValidation(c.env, pkg);
   return c.json({
     id: pkg.id,
     sceneId: pkg.scene_id,
@@ -414,6 +417,7 @@ exportsApp.get("/api/exports/:id", async (c) => {
     createdAt: pkg.created_at,
     updatedAt: pkg.updated_at,
     expiry,
+    validation,
     source: frozen && frozenSource(frozen),
     files: results.map((f) => ({
       path: f.path,
