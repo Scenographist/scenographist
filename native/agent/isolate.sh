@@ -42,7 +42,8 @@ fi
 # A new process list, so the agent's environment cannot be read through /proc.
 mount -t proc proc "$new/proc"
 cd "$new"
-PATH=/usr/sbin:/sbin pivot_root . .old
+# Ubuntu 26.04 keeps this program in /usr/bin, in the package util-linux-extra.
+PATH=/usr/sbin:/sbin:/usr/bin:/bin pivot_root . .old
 cd /
 umount -l /.old
 rmdir /.old
