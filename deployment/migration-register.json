@@ -46,7 +46,7 @@
     {
       "number": 63,
       "name": "0063_project_files.sql",
-      "pr": 791,
+      "pr": 1481,
       "summary": "Adds project_files, the paged list of each project's files, and projects.files_indexed_at.",
       "workerFirst": "Listing, saving and deleting project files fails.",
       "workerRollback": "Safe. The older Worker lists the stored files themselves; the hourly recheck repairs the table later."
