@@ -123,15 +123,12 @@ What each decision waits for, what it holds up, and what changes in operation wh
 
 ### Merge order for the fleet (D11)
 
-Two pull requests both add a migration numbered 0038, and the repository refuses a new migration that is numbered below an existing one. This order needs only one change of number:
+The repository refuses a new migration that is numbered below one already in `main`. `main` has 0041.
 
-1. [#960](https://github.com/Scenographist/scenographist/pull/960) (0038 and 0039; it contains #961, which was merged into its branch and never reached `main`)
-2. [#977](https://github.com/Scenographist/scenographist/pull/977) (no migration; it contains #960)
-3. [#979](https://github.com/Scenographist/scenographist/pull/979) (0040)
-4. [#965](https://github.com/Scenographist/scenographist/pull/965) (0041)
-5. [#791](https://github.com/Scenographist/scenographist/pull/791), renumbered from 0038 to 0042
+1. [#960](https://github.com/Scenographist/scenographist/pull/960): 0044 and 0045.
+2. [#977](https://github.com/Scenographist/scenographist/pull/977): 0046. It contains #960 and the combined fleet work of [#1065](https://github.com/Scenographist/scenographist/pull/1065).
 
-#859, #913, #914 and #956 are in `main`. Checked on 25 December 2026. If #791 merges first, #960 has to be renumbered instead, and #979 and #965 after it.
+[#943](https://github.com/Scenographist/scenographist/pull/943) (0040) needs a number above 0045 or 0046, whichever is in `main` when it merges. [#791](https://github.com/Scenographist/scenographist/pull/791) can keep 0042 only if it merges before #960. Checked on 26 December 2026.
 
 ## What the software already assumes
 
