@@ -102,6 +102,18 @@ The static checks read the HTML with patterns, not a browser. A page that keeps 
 
 `scripts/deployment/smoke.test.ts` (in `npm run test:deployment`) runs the smoke against a local stub server: a correct deployment passes, and a maintenance page at the root, a stale bundle, a broken script, the wrong build id and the wrong environment each fail with their own code. The five real-browser cases (hydrates; throws; mounts nothing; renders then throws; hidden `#root`) run when `SCENOGRAPHIST_SMOKE_HYDRATE=1` or `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` names a Chromium, and are skipped otherwise. `scripts/deployment/ci-smoke.ts` runs the same smoke against the compiled local Worker; it is static-only unless `SCENOGRAPHIST_SMOKE_HYDRATE=1`, and says which. The `deployment-preflight` CI job installs Chromium and sets `SCENOGRAPHIST_SMOKE_HYDRATE=1`, so there the browser cases cannot be skipped and the compiled Worker's deep link must hydrate.
 
+### Deep readiness check
+
+`/api/health` says only that the Worker answers. `GET /api/ready` asks what a request depends on: one fixed database query, a storage listing of at most one object, and whether the queue is bound (nothing is sent to it). Each check has a 2 second limit.
+
+- It is closed by default. Until `READINESS_SECRET` is set with `wrangler secret put READINESS_SECRET` (32 characters or more, random), it answers 404.
+- The caller sends the same value in the `X-Readiness-Secret` header. A missing or wrong value is a 401. The value is never accepted in the address.
+- All ok is a 200; any failure is a 503. Both carry `status`, `environment`, `timestamp` and `checks.database`, `checks.storage`, `checks.queue`, each with `status` (`ok` or `failed`) and `durationMs`. No error text, resource name or setting is included.
+- It spends the ordinary request limit, so probe it about once a minute, not faster.
+- Like `/api/health`, it is not counted in request telemetry, including refused calls. A 503 here is the probe's report, not a request error, so watch the probe's own result.
+
+Setting the secret is an owner step and has not been done in any environment. Nothing calls this endpoint yet: the outside probe and status page are separate work. The runtime smoke above does not use it.
+
 ### Sketch and Speak accessibility readback
 
 Run the same Chromium check against a served `main` build and the deployed preview to compare their public build IDs and accessibility states. Pass the expected public build ID when it is known.
@@ -233,6 +245,32 @@ npx wrangler rollback OWNER_REVIEWED_VERSION --env production --config wrangler.
 ```
 
 These are owner operations. Verify the target, preserve the incident/change record and repeat smoke/queue/data acceptance. If an old version cannot understand current schema or assets, use a reviewed forward fix. GPU worker rollback is separate: pin the previous reviewed image digest/model manifest/contract and reconcile any in-flight RunPod task before re-enabling it. Neither the preflight nor CI performs rollback.
+
+## Rotating SESSION_SECRET
+
+`SESSION_SECRET` signs two kinds of short-lived token: the 12-hour grant a reviewer gets after unlocking a password-protected review link, and the 2-hour file addresses given to a GPU host for one job. Sign-ins are not affected; they are database sessions. Review links themselves are stored as hashes and do not depend on this secret.
+
+The Worker signs new tokens with `SESSION_SECRET` only. When `SESSION_SECRET_PREVIOUS` is also set, it still accepts tokens signed with that older value.
+
+Before you start, you need the old value in hand. Cloudflare cannot show a stored secret: neither `wrangler` nor the dashboard reads one back. Step 1 therefore takes the old value from your own secret store. If you do not have it there, a rotation that breaks nothing is not possible; do not start at step 2 expecting a window. Use the leak path at the end of this section instead, and expect its cost: reviewers of password-protected links enter the password again, and GPU jobs in flight are retried.
+
+To rotate without breaking tokens that are already out:
+
+1. Set `SESSION_SECRET_PREVIOUS` to the value currently in `SESSION_SECRET`, copied from your own secret store.
+2. Set `SESSION_SECRET` to a new random value (at least 32 random bytes, for example `openssl rand -hex 32`). From now on everything new is signed with it.
+3. Wait at least 12 hours, the longest life of any token signed with the old value.
+4. Delete `SESSION_SECRET_PREVIOUS`. Tokens signed with the old value are refused from this point.
+
+```sh
+npx wrangler secret put SESSION_SECRET_PREVIOUS --env production --config wrangler.toml
+npx wrangler secret put SESSION_SECRET --env production --config wrangler.toml
+# at least 12 hours later
+npx wrangler secret delete SESSION_SECRET_PREVIOUS --env production --config wrangler.toml
+```
+
+These are owner operations. Enter values at the prompt, never as shell arguments, and keep them out of `wrangler.toml`, tickets and chat. Do steps 1 and 2 in that order: between them both names hold the same value, which is harmless. Rehearse on preview first.
+
+If the old value has leaked, or you do not hold a copy of it, skip the window: set the new `SESSION_SECRET` and make sure `SESSION_SECRET_PREVIOUS` is not set. Reviewers of password-protected links enter the password again, and a GPU job in flight fails its file transfer and must be retried.
 
 ## Owner readiness checklist
 

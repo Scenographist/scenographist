@@ -209,11 +209,11 @@ describe("architectural sheets from one take, across takes A and B (#140 H3)", (
     }
     expect(first.readiness.source.take).toMatchObject({ id: a.id, revision: a.revision });
 
-    // IFC4: a wall hosting an opening stays a proxy without a void relationship (a recorded loss).
+    // IFC4: the hosting wall is cut, once per opening (#566).
     const ifc = text(first.files.ifc);
     expect(ifc).toContain("FILE_SCHEMA(('IFC4'))");
-    expect(ifc).not.toMatch(/IFCRELVOIDSELEMENT|IFCOPENINGELEMENT/);
-    expect(ifc).toContain("Partition A/B: bounding-box proxy; opening cuts and host relationships are unsupported.");
+    for (const type of ["IFCOPENINGELEMENT", "IFCRELVOIDSELEMENT"]) expect(ifc.split(`=${type}(`)).toHaveLength(3 + 1);
+    expect(ifc).not.toContain("bounding-box proxy; opening cuts");
   });
 
   it("measures each stored plan's walls and openings at 1:50 against its take's scene, apart from the label (B110)", async () => {

@@ -421,6 +421,7 @@ export async function verifyRemote(
   // Ignore unknown secret names: never echo account metadata into a report.
   const known = new Set([
     "SESSION_SECRET",
+    "SESSION_SECRET_PREVIOUS",
     "GOOGLE_CLIENT_SECRET",
     "X_CLIENT_SECRET",
     "STRIPE_SECRET_KEY",
@@ -430,6 +431,7 @@ export async function verifyRemote(
     "WORLDLABS_API_KEY",
     "SAM3D_API_KEY",
     "SUPER_ADMIN_BOOTSTRAP_SHA256",
+    "READINESS_SECRET",
     "GOOGLE_CLIENT_ID",
     "X_CLIENT_ID",
   ]);

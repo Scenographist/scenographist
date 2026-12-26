@@ -2,7 +2,8 @@
  * Bindings available to every Worker request.
  *
  * Anything secret (SESSION_SECRET, GOOGLE_CLIENT_SECRET, STRIPE_*, MESHY_API_KEY,
- * TRIPO_API_KEY, WORLDLABS_API_KEY, SAM3D_API_KEY, SUPER_ADMIN_BOOTSTRAP_SHA256)
+ * TRIPO_API_KEY, WORLDLABS_API_KEY, SAM3D_API_KEY, SUPER_ADMIN_BOOTSTRAP_SHA256,
+ * READINESS_SECRET)
  * is set via `wrangler secret put` and arrives here as a plain string; it is
  * never checked into wrangler.toml.
  */
@@ -38,8 +39,15 @@ export interface Env {
   RL_MCP: RateLimiter;
 
   ENVIRONMENT: string;
+  /** Local fleet fixture: seconds until a tenant counts as starving, a node's turn, and time to replace it. Unset: off. */
+  FLEET_REBALANCE?: string;
 
   SESSION_SECRET: string;
+  /**
+   * The secret that SESSION_SECRET replaced, set only during a rotation.
+   * Tokens signed with it are still accepted; nothing new is signed with it.
+   */
+  SESSION_SECRET_PREVIOUS?: string;
 
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
@@ -83,6 +91,13 @@ export interface Env {
    * grant exists. Unset means nobody can be bootstrapped. See docs/super-admin.md.
    */
   SUPER_ADMIN_BOOTSTRAP_SHA256?: string;
+
+  /**
+   * Shared secret for the deep readiness check, GET /api/ready (PRD8). The
+   * caller sends it in X-Readiness-Secret. Unset, or shorter than 32
+   * characters, means the endpoint answers 404. See services/readiness.ts.
+   */
+  READINESS_SECRET?: string;
 
   /**
    * First-party execution policy (#372): "first-party-only" refuses every

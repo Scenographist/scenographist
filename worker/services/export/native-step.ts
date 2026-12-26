@@ -50,7 +50,7 @@ export async function nativeStepBundle(raw:unknown,timestamp:string){
     if(n.definitionId===null&&!input.nodes.some(child=>child.parentId===n.id))throw new Error('Empty native assembly group');
   }
   if(input.definitions.some(d=>!input.nodes.some(n=>n.definitionId===d.id)))throw new Error('Unused native definition');
-  const evaluated=input.definitions.map(d=>({definition:d,result:d.recipe.version===2?evaluatePlanarCad(d.recipe):evaluateAnalyticCad(d.recipe)}));
+  const evaluated=input.definitions.map(d=>({definition:d,result:d.recipe.version===2?evaluatePlanarCad(d.recipe,{saved:true}):evaluateAnalyticCad(d.recipe)}));
   // Bound topology independently of input byte count and display tessellation.
   if(evaluated.reduce((sum,d)=>sum+d.result.vertices.length,0)>20000||evaluated.reduce((sum,d)=>sum+d.result.triangles.length,0)>32768)throw new Error('Native STEP topology budget exceeded');
   const lines:string[]=[];let serial=0;

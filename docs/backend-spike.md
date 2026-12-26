@@ -33,6 +33,33 @@ The limits in `tolerances.json` were committed before either candidate was built
 
 **Controls.** Changing A's depth rule to "greater or equal" failed both equal-depth cases. Removing B's y-axis correction failed the texture and still cases. `native/render/backend-spike.test.ts` also checks that the comparison rejects holes, extra pixels, blended texels, flipped images and empty images.
 
+## All twelve kernels
+
+On 25 December 2026 both candidates also ran all twelve kernels of [the kernel specification](render-kernels.md) as compute shaders, on the same software device. The limits were committed first. Both passed every case, with identical results.
+
+| Kernel | Records | Scored | Largest difference, as a share of its limit |
+| --- | --- | --- | --- |
+| world-to-view | 512 | 512 | 34% |
+| near-clip | 261 | 261 | 15% |
+| perspective-project | 320 | 320 | 12% |
+| coverage | 1,033 | 1,022 | below 1% |
+| depth-test | 515 | 515 | exact |
+| perspective-correct-interpolation | 256 | 256 | 8% |
+| texture-nearest | 518 | 515 | exact |
+| lambert-point-lights | 260 | 260 | 3% |
+| proxy-hatch | 2,986 | 2,986 | 12% |
+| sample-accumulate | 128 | 128 | exact |
+| id-pass | 516 | 516 | exact |
+| display-encode | 259 | 259 | exact |
+
+Coverage includes 6 records that lie on a side shared by two triangles. They are checked in pairs, so they do not count as scored.
+
+**Controls.** Five deliberate mistakes were put into the shader, one at a time. Four failed as they should: camera subtracted last, the later of two equal depths, a light at the point not skipped, and ids stored as floats. The fifth, a stripe without its remainder correction, still passed, because this device divides exactly on those values. The CPU test does reject that mistake.
+
+**What this does not show.** These shaders compute coverage and depth themselves. The product's renderer would use the device's own rasteriser, which only the first table exercises. This device reports 4 bits of sub-pixel precision, below the 8 that the specification asks of a real GPU.
+
+[The record](evidence/native-render/backend-kernels.json)
+
 ## What each candidate brings
 
 | Item | A | B | Origin | Stated licence |
@@ -67,7 +94,7 @@ df8a67373ad2d0afbef58ae10896796deb11419e7538cd1d32885eb41d0733b2  libvk_swiftsha
 ## Still open in #444
 
 - **CI.** #444 needs both candidates to run in CI and every binary to be registered first. The register now lists them as `unverified`, so no CI job is added here. It needs the licences and prebuilt files above accepted in #441, or SwiftShader and the loader built from pinned source.
-- **D5** is the owner's decision. The twelve kernels (#446) start after it.
+- **D5** is the owner's decision. This result does not favour either candidate. The product's own kernels (#446) start after D5.
 
 ## Run it
 
@@ -82,5 +109,7 @@ DEVICE=<folder with libvk_swiftshader.so and vk_swiftshader_icd.json>
 for c in webgpu vulkan; do
   LD_LIBRARY_PATH=$DEVICE VK_DRIVER_FILES=$DEVICE/vk_swiftshader_icd.json \
     node --import tsx scripts/backend-spike/compare.ts /tmp/backend-spike/debug/backend-spike $c
+  LD_LIBRARY_PATH=$DEVICE VK_DRIVER_FILES=$DEVICE/vk_swiftshader_icd.json \
+    node --import tsx scripts/backend-spike/conformance.ts /tmp/backend-spike/debug/backend-spike $c
 done
 ```

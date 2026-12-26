@@ -12,6 +12,7 @@ import type { AppEnv } from "../env";
 import { hashToken } from "../auth/session";
 import { ApiError, notFound } from "../lib/errors";
 import { verifyGrant } from "./grant";
+import { verifySecrets } from "../lib/signingSecrets";
 import { liveScene } from "../db/deleted";
 
 export interface ReviewLinkRow {
@@ -77,7 +78,7 @@ export const reviewLinkAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   let validUntil = link.expires_at ? Date.parse(link.expires_at) : null;
   if (link.password_hash && !isUnlock) {
     const grant = c.req.header("X-Review-Grant") ?? c.req.query("grant");
-    if (!(await verifyGrant(c.env.SESSION_SECRET, link.id, grant)))
+    if (!(await verifyGrant(verifySecrets(c.env), link.id, grant)))
       throw new ApiError(401, "This review link needs a password", { passwordRequired: true });
     // verifyGrant checked the link, integer deadline and HMAC before this read.
     const grantDeadline = Number(grant!.split(".")[1]) * 1000;
