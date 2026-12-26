@@ -68,8 +68,9 @@ export function rawKeys(source) {
     const name = /^(?:await\s+)?([A-Za-z_$][\w$]*)/.exec(key)?.[1];
     const values = [key];
     if (name) {
-      for (const d of code.matchAll(new RegExp(`\\b(?:const|let)\\s+${name.replace(/\$/g, '\\$')}\\b[^=;]*=\\s*(?:(?:async\\s*)?\\([^)]*\\)[^=]*=>\\s*)?`, 'g'))) values.push(code.slice(d.index + d[0].length));
-      const body = new RegExp(`function\\s+${name.replace(/\$/g, '\\$')}\\b[\\s\\S]*?\\breturn\\s+`).exec(code);
+      const literal = name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+      for (const d of code.matchAll(new RegExp(`\\b(?:const|let)\\s+${literal}\\b[^=;]*=\\s*(?:(?:async\\s*)?\\([^)]*\\)[^=]*=>\\s*)?`, 'g'))) values.push(code.slice(d.index + d[0].length));
+      const body = new RegExp(`function\\s+${literal}\\b[\\s\\S]*?\\breturn\\s+`).exec(code);
       if (body) values.push(code.slice(body.index + body[0].length));
     }
     const raw = values.find((v) => RAW.test(v));
