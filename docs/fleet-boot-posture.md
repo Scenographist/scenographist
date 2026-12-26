@@ -50,7 +50,7 @@ A recipe also stops when the service has not answered a renewal for a whole leas
 Where this was tested:
 
 - **Version 1:** every test in `native/agent/limits.test.ts`, on the file systems of Ubuntu 24.04 and 26.04 in a Linux container, as root and as an ordinary user who owns only the delegated groups.
-- **Version 2:** the seven overruns of the start-up probe, with Linux 6.8 and the same two file systems in an emulated machine, as root and as an ordinary user. All held and nothing was left behind. Emulation is slow, so that run had longer time limits (12 seconds for run time instead of 1.5). The full test file runs on version 2 in CI only.
+- **Version 2:** the seven overruns of the start-up probe, with Linux 6.8 and the same two file systems in an emulated machine, as root and as an ordinary user. All held and nothing was left behind. Emulation is slow, so that run had longer time limits (12 seconds for run time instead of 1.5). In CI, on Ubuntu 26.04 with version 2, every other limit test passed as root on 26 December 2026. An ordinary user is refused there, as described above.
 
 GPU memory has no such limit here. Nothing ran on a rented machine or a GPU.
 

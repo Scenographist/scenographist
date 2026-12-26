@@ -22,7 +22,7 @@ import { limitedGroup, needsEnforcedLimits, probeLimits } from './limits';
 import { inspectCloudBoot } from './posture';
 import { RECIPES, type RecipeEntry } from './recipes';
 import { cgroupVersion, testCgroup } from './testing/cgroup';
-import { copyJob, enrolledAgent, kernelIsolates, tempConfig } from './testing/harness';
+import { copyJob, enrolledAgent, ISOLATES, kernelIsolates, tempConfig } from './testing/harness';
 import { MockControlPlane } from './testing/mock-control-plane';
 import type { RecipeLimits } from './usage';
 
@@ -171,8 +171,12 @@ describe(`limits enforced by control groups, version ${cgroupVersion}`, { skip: 
       'sh', String(uid), base, ...inside, '--', process.execPath, '--import', 'tsx', '--input-type=module', '-e', probe], { cwd: path.join(import.meta.dirname, '../..'), encoding: 'utf8', env: { PATH: process.env.PATH, HOME: base, TMPDIR: base, TSX_DISABLE_CACHE: '1' } });
     for (const f of inside) await rmdir(f).catch(() => {});
     await rm(base, { recursive: true, force: true });
-    context.diagnostic(run.stdout.trim());
-    assert.equal(run.stdout.trim(), '[]', run.stderr);
+    // Ubuntu's AppArmor setting lets root isolate a recipe and refuses an ordinary user. Then no limit may count as held.
+    const allowed = spawnSync('setpriv', [`--reuid=${uid}`, `--regid=${uid}`, '--clear-groups', '--bounding-set=-all', '--inh-caps=-all', '--', ...ISOLATES]).status === 0;
+    context.diagnostic(`an ordinary user ${allowed ? 'can' : 'cannot'} isolate here: ${run.stdout.trim()}`);
+    const failures = JSON.parse(run.stdout) as string[];
+    if (allowed) assert.deepEqual(failures, [], run.stderr);
+    else assert.deepEqual(failures.map(f => f.split(' ')[0]), ['memory', 'files', 'tasks', 'disk', 'output', 'cpu', 'deadline'], failures.join());
   });
   it('a process left behind cannot change the output after the recipe ends', async () => {
     const { agent, mock, bodies } = await node();
