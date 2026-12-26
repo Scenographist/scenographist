@@ -49,9 +49,11 @@ export function evaluateBootPosture(
   return { state: failures.length ? "refused" : "ready", sources, uid, effectiveCapabilities, failures };
 }
 
-/** The proxy and isolated recipe launcher are not installed by the application.
- * Missing namespace evidence must block startup before any credential is read. */
-export async function inspectCloudBoot(): Promise<BootPosture> {
+/** The hostname-restricted proxy is not installed by the application, so a
+ * cloud node is refused even when `measure` shows that recipes are isolated.
+ * Missing evidence must block startup before any credential is read. */
+export async function inspectCloudBoot(measure?: () => Promise<{ posture: BootPosture }>): Promise<BootPosture> {
+  if (measure) return (await measure()).posture;
   const status = process.platform === "linux" ? await readFile("/proc/self/status", "utf8").catch(() => null) : null;
   return evaluateBootPosture(status, {}, "unavailable");
 }

@@ -4,6 +4,14 @@ The disposable-cloud agent refuses to start before reading an enrollment code wh
 
 Run the software checks with `node --import tsx --test native/agent/*.test.ts native/render/*agent.test.ts native/cloud/*.test.ts`. These tests use fixture traffic and do not contact metadata endpoints. The Linux VM checks must run from the actual recipe namespace before activating a cloud node.
 
+## Recipe isolation
+
+With `"recipeIsolation": "required"` in its configuration, the agent runs each recipe through `native/agent/isolate.sh` in fresh Linux user, mount, network, IPC and process namespaces. The recipe has no network at all, runs as user 65534 without capabilities, can write only to its own attempt folder, and cannot see the agent's identity, other attempts or the agent's processes. Everything it starts ends with it.
+
+Before enrolling, the agent runs a probe in the same way. It must fail to reach a port that is open on the host, both metadata addresses and an outside address, and fail to read a file placed beside the identity. If the probe fails or cannot run, the agent does not start.
+
+This is stricter than the proxy rule in #448 for recipes, because the agent moves their files for them. It does not replace the proxy: the agent's own traffic still needs it, so a cloud node stays refused with the three proxy checks unmeasured. It sets no memory or process limit, is not a VM boundary, and was tested on a Linux container, not on a rented machine.
+
 | Baseline item | Gate | Evidence required |
 | --- | --- | --- |
 | Hostname-restricted proxy, direct egress block | Before first VM | Exact approved control plane and R2 origins pass through the proxy. Both origins and another Cloudflare-fronted host fail when contacted directly; the proxy refuses that third host. |

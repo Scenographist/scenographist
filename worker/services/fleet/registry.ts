@@ -2,6 +2,7 @@ import type { z } from "zod";
 import type { Env } from "../../env";
 import { generateToken, hashToken } from "../../auth/session";
 import { ApiError, notFound, unauthorized } from "../../lib/errors";
+import { failingNode } from "./health";
 import {
   FLEET_ROSTER_LIMIT, fleetRegistrySlotsSchema, fleetSecret,
   type fleetEnrollmentSchema, type fleetHeartbeatSchema, type FleetRegistrySnapshot,
@@ -30,13 +31,15 @@ export async function enrollFleetNode(env: Env, input: z.infer<typeof fleetEnrol
   const expires = now + CREDENTIAL_LIFETIME_MS;
   const result = await env.DB.prepare(
     `INSERT INTO fleet_nodes
-      (id, environment, pool_id, display_name, enrollment_digest, credential_digest, credential_expires_ms, agent_build)
-     SELECT ?, environment, pool_id, ?, digest, ?, ?, ?
+      (id, environment, pool_id, display_name, enrollment_digest, credential_digest, credential_expires_ms, agent_build, receipt_key)
+     SELECT ?, environment, pool_id, ?, digest, ?, ?, ?, ?
        FROM fleet_enrollment_grants
       WHERE digest = ? AND environment = ? AND pool_id = ? AND expires_ms > ?
+        AND EXISTS (SELECT 1 FROM fleet_releases r WHERE r.environment = fleet_enrollment_grants.environment AND r.digest = ? AND r.state = 'approved')
      ON CONFLICT(enrollment_digest) DO NOTHING`,
-  ).bind(id, input.name, await hashToken(credential), expires, input.agentBuild, await hashToken(input.code),
-    env.ENVIRONMENT, input.pool, now).run();
+  ).bind(id, input.name, await hashToken(credential), expires, input.agentBuild, input.receiptKey ?? null, await hashToken(input.code),
+    env.ENVIRONMENT, input.pool, now, input.runtimeSha256).run();
+  // One answer for a bad code and an unapproved bundle; the code stays unused.
   if (result.meta.changes !== 1) throw unauthorized("Enrollment refused");
   return { nodeId: id, environment: env.ENVIRONMENT, pool: input.pool, credential, credentialExpiresAt: new Date(expires).toISOString() };
 }
@@ -86,6 +89,7 @@ interface RegistryNodeRow {
   agent_build: string;
   slots: string;
   credential_expires_ms: number;
+  failing: number;
 }
 
 export async function fleetOverview(env: Env, now = Date.now()): Promise<FleetRegistrySnapshot> {
@@ -94,8 +98,8 @@ export async function fleetOverview(env: Env, now = Date.now()): Promise<FleetRe
   const [pools, nodes] = await Promise.all([
     env.DB.prepare(`SELECT id, site_class, dispatch_enabled FROM fleet_pools WHERE environment = ? ORDER BY id LIMIT ?`)
       .bind(env.ENVIRONMENT, probeLimit).all<FleetRegistrySnapshot["pools"][number]>(),
-    env.DB.prepare(`SELECT id, pool_id, desired_state, last_seen_ms, agent_build, slots, credential_expires_ms
-      FROM fleet_nodes WHERE environment = ? ORDER BY id LIMIT ?`)
+    env.DB.prepare(`SELECT id, pool_id, desired_state, last_seen_ms, agent_build, slots, credential_expires_ms, ${failingNode} AS failing
+      FROM fleet_nodes n WHERE environment = ? ORDER BY id LIMIT ?`)
       .bind(env.ENVIRONMENT, probeLimit).all<RegistryNodeRow>(),
   ]);
   return {
@@ -113,7 +117,7 @@ export async function fleetOverview(env: Env, now = Date.now()): Promise<FleetRe
         id: row.id, pool: row.pool_id, agentBuild: row.agent_build,
         lastSeen: lastSeen === null ? null : new Date(lastSeen).toISOString(),
         status: desiredState === "active" ? online ? "online" : "offline" : desiredState,
-        desiredState, heartbeatStatus, credentialStatus,
+        desiredState, heartbeatStatus, credentialStatus, failing: !!row.failing,
         slots: fleetRegistrySlotsSchema.parse(JSON.parse(row.slots)),
       };
     }),

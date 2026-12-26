@@ -8,6 +8,14 @@ Offline part only. No bundle has been built from real inputs, stored, signed or 
 2. The bundle's own SHA-256 is its identity. It is the value to publish as `runtimeSha256`, which the scheduler already matches when it leases work.
 3. `native/cloud/bootstrap.sh` downloads one object, checks its exact size and SHA-256, unpacks it and starts the agent. The agent enrols, so a refused bundle never reaches enrolment.
 
+## Review before approval
+
+`native/cloud/bundle-review.ts` decides whether a bundle may be approved. It rebuilds the tar from its own manifest and requires the same bytes, refuses links, repeated names and anything after the end, looks for secrets and hosted registries, and checks an Ed25519 signature against a list of trusted keys. A bundle with any finding stays in quarantine. Findings name the file and the kind of problem, never the value.
+
+**The list of trusted keys is empty.** No release key exists, so no bundle can pass until the owner decides who holds one (D12). The tests use throwaway keys made in the test process. The secret check matches known patterns and can miss a secret in another form. It is not a malware scan.
+
+The control plane keeps its own list of approved digests in `fleet_releases` (local fixture only). A node enrols and gets work only for a digest on it, and withdrawing one ends its running leases. Approving a digest there does not yet require a passed review.
+
 ## What the digest covers
 
 | Item | Covered |
@@ -31,7 +39,7 @@ Offline part only. No bundle has been built from real inputs, stored, signed or 
 | --- | --- |
 | D10b | Whether hosted CI may build and hold the bundle |
 | D24 | NVIDIA driver and runtime terms. No layer is stored before it. |
-| D12 | Signing. Nothing here creates or uses a signing key. |
+| D12 | Signing. The check exists, but no release key does, so nothing can be approved. |
 | D17b | Storage budget and removal of old bundles |
 | D5, then #446 | The GPU renderer inside the final bundle |
 

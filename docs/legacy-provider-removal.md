@@ -22,7 +22,7 @@ the advisory provider scan lists it. That line leaves with the binding.
 
 ## Blockers found
 
-1. **A breakdown written by a model cannot be opened without the Workers AI price rows.** `response()` in `worker/routes/breakdown.ts` quotes a new run on every read, and `priceFor()` answers 400 when the row is gone. The change that removes the rows must let the read report an unavailable price. The last test in the file pins today's behaviour.
+1. **Resolved: a breakdown written by a model now opens without the Workers AI price rows.** The read reports the price of a new run as unavailable and keeps the old charge. The last test in the file checks it.
 2. **`worker/services/generation.ts` also holds `storeAsset()`,** which `worker/routes/assets.ts` uses for uploads. Move it before deleting the Workers AI code around it.
 3. **`scripts/security-smoke.test.mjs` imports `server/auth/twitter-strategy.ts`.** Deleting `server/` removes the subject of that check, so its removal needs to be stated in the pull request.
 

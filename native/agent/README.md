@@ -29,8 +29,9 @@ node --import tsx --test native/agent/*.test.ts
 | Agent, transport policy, execution limits, restart | S07 | This directory. |
 
 The agent loop, executor and most tests use only the `ControlPlane` interface.
-The service leases one job to a node at a time, whatever `slots` says, and
-keeps no progress checkpoints yet.
+The service leases one job to a node at a time, whatever `slots` says. It
+keeps the latest step of each attempt, not partial results: an interrupted recipe
+starts again from its inputs.
 
 ## What the agent guarantees
 
