@@ -164,6 +164,10 @@
     {
       "name": "0064_connector_connections.sql",
       "sha256": "eb666f4f4bcf11c0bfb092817dca668ef42bdc3bcf260b773b5a0717fd90e7a8"
+    },
+    {
+      "name": "0065_live_link_inbox.sql",
+      "sha256": "0cd7d56bf0a0e18fad0a867805b83ffdfe5f9f58aeaf2c5ddb9af7d0718134a7"
     }
   ],
   "durableObjects": [

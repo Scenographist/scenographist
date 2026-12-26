@@ -19,7 +19,8 @@ import {
 } from "../services/mcp/proposals";
 import { ownedScene } from "../services/scene";
 import { liveProject, liveScene } from "../db/deleted";
-import { liveLinkState } from "../services/mcp/linkState";
+import { LIVE_CLIENT_KINDS, liveLinkState, type LiveClientKind } from "../services/mcp/linkState";
+import { acceptInbound, listInbound, offerChanges, rejectInbound } from "../services/mcp/liveExchange";
 import { audit, revokeGrant } from "../services/oauth";
 
 const TOKEN_MAX_DAYS = 30;
@@ -41,6 +42,15 @@ const createTokenSchema = z
   .strict();
 const approveSchema = z
   .object({ rows: z.array(z.number().int().min(0)).min(1).max(50).optional() })
+  .strict();
+
+const exchangeSchema = z.object({ sceneId: z.string().min(1).max(200) }).strict();
+const acceptSchema = z
+  .object({
+    revision: z.number().int().nonnegative(),
+    returnDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    changes: z.array(z.object({ id: z.string().min(1).max(100), field: z.enum(["name", "position_m", "rotation_deg", "materialId"]) }).strict()).min(1).max(1000),
+  })
   .strict();
 
 interface TokenRow {
@@ -197,6 +207,32 @@ tokens.get("/api/live-links", async (c) => {
   if (sceneId) await ownedScene(c.env.DB, sceneId, userId);
   return c.json({ clients: await liveLinkState(c.env, userId, sceneId) });
 });
+
+/**
+ * #1126. push: tell the tool that the scene's changes since its last read are
+ * waiting for it. pull: read what the tool returned, compared with the scene as
+ * it is now. Neither changes the scene.
+ */
+const liveKind = (value: string): LiveClientKind => {
+  if (!(LIVE_CLIENT_KINDS as readonly string[]).includes(value)) throw notFound("Unknown tool");
+  return value as LiveClientKind;
+};
+tokens.post("/api/live-links/:kind/push", async (c) => {
+  const kind = liveKind(c.req.param("kind"));
+  const { sceneId } = await parseBody(await c.req.json().catch(() => null), exchangeSchema);
+  return c.json(await offerChanges(c.env, c.get("userId"), kind, sceneId));
+});
+tokens.post("/api/live-links/:kind/pull", async (c) => {
+  const kind = liveKind(c.req.param("kind"));
+  const { sceneId } = await parseBody(await c.req.json().catch(() => null), exchangeSchema);
+  c.header("Cache-Control", "private, no-store");
+  return c.json(await listInbound(c.env, c.get("userId"), kind, sceneId));
+});
+tokens.post("/api/live-links/changes/:id/accept", async (c) => {
+  const body = await parseBody(await c.req.json().catch(() => null), acceptSchema);
+  return c.json(await acceptInbound(c.env, c.get("userId"), c.req.param("id"), body));
+});
+tokens.post("/api/live-links/changes/:id/reject", async (c) => c.json(await rejectInbound(c.env, c.get("userId"), c.req.param("id"))));
 
 // Paid MCP calls waiting for the user (tokens without allowSpending).
 tokens.get("/api/live-links/proposals", async (c) => {

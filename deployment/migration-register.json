@@ -50,6 +50,14 @@
       "summary": "Speckle import: connections, open previews and receipts.",
       "workerFirst": "The Speckle routes fail once switched on, and the hourly preview sweep logs a warning. Nothing else reads it.",
       "workerRollback": "Safe. The older Worker does not read the tables. Imported scenes need the Worker that knows their element kind to be edited."
+    },
+    {
+      "number": 65,
+      "name": "0065_live_link_inbox.sql",
+      "pr": 0,
+      "summary": "Live link: changes returned by a tool, and one record per receiver.",
+      "workerFirst": "The Live link tab, list_scenes over MCP and the new push, pull, accept and reject routes fail.",
+      "workerRollback": "Safe. The older Worker does not read the tables. Waiting changes are not shown until it is replaced."
     }
   ]
 }

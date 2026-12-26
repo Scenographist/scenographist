@@ -122,6 +122,9 @@ const ACCESS: Record<string, Access> = {
   "GET /api/deleted": "session",
   "POST /api/tokens": "session",
   "GET /api/live-links": "session",
+  // These two name a kind of tool; the scene is in the body and is the caller's own.
+  "POST /api/live-links/:kind/push": "session",
+  "POST /api/live-links/:kind/pull": "session",
   "GET /api/connections": "session",
   "POST /api/connections": "session",
   "GET /api/live-links/proposals": "session",
@@ -175,6 +178,8 @@ const ACCESS: Record<string, Access> = {
   "PUT /api/tasks/:id/active-sprint": "owner",
   "GET /api/sprints/:id": "owner",
   "DELETE /api/tokens/:id": "owner",
+  "POST /api/live-links/changes/:id/accept": "owner",
+  "POST /api/live-links/changes/:id/reject": "owner",
   "DELETE /api/connections/:id": "owner",
   "POST /api/connections/:id/previews": "owner",
   "POST /api/connections/:id/previews/:previewId/decision": "owner",
@@ -487,6 +492,8 @@ async function ownerFixture(user: TestUser) {
   }), user), "connection")).connectionId;
   await env.DB.batch([
     env.DB.prepare("INSERT INTO connector_previews (id, user_id, connection_id, scene_id, plan, expires_at) VALUES ('preview-a', ?, ?, ?, '{}', '2999-01-01')").bind(user.id, connection, scene.id),
+    env.DB.prepare(`INSERT INTO live_link_inbox (id, user_id, scene_id, token_id, client_kind, take_id, return_digest, document, created_at)
+      VALUES ('inbound-a', ?, ?, ?, 'blender', ?, ?, ?, ?)`).bind(user.id, scene.id, token.id, take, HEX, JSON.stringify({ note: MARK }), time),
   ]);
   const revision = (await getScene(user, scene.id)).revision;
   const edit1 = await ok<{ id: string; digest: string }>(
@@ -526,7 +533,7 @@ function ownerPath(route: string, f: Ids): string {
   const first: [string, string][] = [
     ["/api/deleted/projects/", f.project], ["/api/deleted/scenes/", f.scene],
     ["/api/projects/", f.project], ["/api/scenes/", f.scene], ["/api/scene-creations/", f.creation], ["/api/takes/", f.take], ["/api/tasks/", f.task],
-    ["/api/sprints/", f.sprint], ["/api/tokens/", f.token], ["/api/live-links/proposals/", "prop-a"], ["/api/connections/", f.connection],
+    ["/api/sprints/", f.sprint], ["/api/tokens/", f.token], ["/api/live-links/proposals/", "prop-a"], ["/api/live-links/changes/", "inbound-a"], ["/api/connections/", f.connection],
     ["/api/breakdowns/", f.breakdown], ["/api/commands/", f.command], ["/api/exports/", f.pkg],
     ["/api/generate/jobs/", "job-done"], ["/api/jobs/", "job-done"], ["/api/review-links/", f.link], ["/api/chats/", f.chat],
   ];
@@ -543,6 +550,7 @@ function ownerPath(route: string, f: Ids): string {
 function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
   const bodies: Record<string, unknown> = {
     "PATCH /api/projects/:id": { title: "changed" },
+    "POST /api/live-links/changes/:id/accept": { revision, returnDigest: HEX, changes: [{ id: "deck", field: "name" }] },
     "POST /api/connections/:id/previews": {
       sceneId: f.scene, projectId: "a1b2c3d4e5", modelId: "0f1e2d3c4b", versionId: "1111aaaa01", originOffset: { x: 0, y: 0, z: 0 },
     },

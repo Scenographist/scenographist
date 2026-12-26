@@ -11,7 +11,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 - Files in object storage, logs, analytics and data held by outside services are not in this file.
 - No retention period has been set for any column.
 
-## Columns that can hold personal data (136)
+## Columns that can hold personal data (138)
 
 | Table | Column | Why it is personal | Retention |
 | --- | --- | --- | --- |
@@ -74,6 +74,8 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `generation_jobs` | `request_json` | structured data that can contain text a person typed | retention to be decided |
 | `generation_jobs` | `output_keys` | reference to a stored or uploaded file | retention to be decided |
 | `generation_jobs` | `status_reason` | free text typed by a person | retention to be decided |
+| `live_link_inbox` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `live_link_receivers` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `mcp_proposals` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `mcp_proposals` | `calls` | structured data that can contain text a person typed | retention to be decided |
 | `mcp_proposals` | `rows` | structured data that can contain text a person typed | retention to be decided |
@@ -152,7 +154,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `workspace_credit_reservations` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `workspace_credit_wallets` | `user_id` | links the row to an account or names a person | retention to be decided |
 
-## Every table (59)
+## Every table (61)
 
 | Table | Created in | Flagged columns | Columns not flagged |
 | --- | --- | --- | --- |
@@ -184,6 +186,8 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `fleet_revoked_keys` | `migrations/0046_fleet_keys_and_shares.sql` | 0 | `environment`, `key_id` |
 | `fleet_sweep_events` | `migrations/0045_fleet_receipts.sql` | 1 | `environment`, `at_ms`, `resource_id`, `action`, `kind` |
 | `generation_jobs` | `migrations/0014_job_cancel_statuses.sql` | 10 | `id`, `project_id`, `chat_id`, `kind`, `mode`, `status`, `provider`, `provider_job_id`, `scene_id`, `object_id`, `quality`, `cost_credits`, `candidate_index`, `batch_id`, `progress`, `triangle_count`, `bbox_width`, `bbox_depth`, `bbox_height`, `started_at`, `finished_at`, `created_at`, `updated_at`, `dedupe_key`, `retry_of`, `cancellation_disposition` |
+| `live_link_inbox` | `migrations/0065_live_link_inbox.sql` | 1 | `id`, `scene_id`, `token_id`, `client_kind`, `take_id`, `return_digest`, `document`, `status`, `created_at`, `decided_at`, `applied_revision` |
+| `live_link_receivers` | `migrations/0065_live_link_inbox.sql` | 1 | `token_id`, `scene_id`, `offered_revision`, `offered_at`, `application`, `application_version`, `reported_revision`, `reported_result`, `reported_at` |
 | `mcp_proposals` | `migrations/0009_mcp.sql` | 3 | `id`, `scene_id`, `token_id`, `client_kind`, `credits`, `revision`, `status`, `command_id`, `created_at`, `decided_at` |
 | `oauth_audit` | `migrations/0019_mcp_oauth.sql` | 2 | `id`, `at`, `client_id`, `token_id`, `event`, `outcome` |
 | `oauth_clients` | `migrations/0019_mcp_oauth.sql` | 2 | `id`, `created_at` |

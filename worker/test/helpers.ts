@@ -64,6 +64,8 @@ export async function resetDatabase(): Promise<void> {
     "connector_receipts",
     "connector_previews",
     "connector_connections",
+    "live_link_receivers",
+    "live_link_inbox",
     "mcp_proposals",
     "scene_links",
     "oauth_audit",
