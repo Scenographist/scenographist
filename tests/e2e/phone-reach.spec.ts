@@ -115,8 +115,9 @@ for (const size of phones) test(`the status line leaves the scene its height in 
           expect((await action.boundingBox())!.height, name).toBeGreaterThanOrEqual(43.9);
         }
         if (state === 'expired') await info.attach(`${layout}-${state}`, { body: await page.screenshot(), contentType: 'image/png' });
-        // The panel listens for Esc once it has taken focus.
+        // The panel handles Esc from the frame after it takes focus: one sent in the same frame is ignored.
         await expect.poll(() => panel.evaluate((e) => e.contains(document.activeElement))).toBe(true);
+        await settle(page);
         await page.keyboard.press('Escape');
         await expect(panel).toHaveCount(0);
         await expect(details).toBeFocused();
@@ -137,6 +138,7 @@ for (const size of phones) test(`the status line leaves the scene its height in 
       await page.getByRole('option', { name: /^Workspace status/ }).tap();
       await expect(panel.getByRole('link', { name: 'Sign in in a new tab' })).toBeVisible();
       await expect.poll(() => panel.evaluate((e) => e.contains(document.activeElement))).toBe(true);
+      await settle(page);
       await page.keyboard.press('Escape');
       await expect(panel).toHaveCount(0);
       await context.setOffline(true);
@@ -163,6 +165,7 @@ for (const size of phones) test(`the status line leaves the scene its height in 
         await expect(words).toHaveText(/^Signed in/);
         await expect(panel).toContainText('Signed in');
         await expect.poll(() => panel.evaluate((e) => e.contains(document.activeElement))).toBe(true);
+        await settle(page);
         await page.keyboard.press('Escape');
         await expect(details).toHaveCount(0);
         await expect.poll(async () => (await (await context.request.get(`/api/scenes/${scene.id}`)).json() as Scene).objects[0].size.width).toBe(2);
