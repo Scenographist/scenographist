@@ -12,6 +12,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { ApiError } from "../lib/errors";
 import { verifyHostGrant, type HostGrant } from "../lib/hostUrls";
+import { verifySecrets } from "../lib/signingSecrets";
 import type { Env } from "../env";
 import { hostAssetBody } from "../lib/hostAsset";
 import { liveScene } from "../db/deleted";
@@ -59,7 +60,7 @@ async function active(env: Env, grant: HostGrant) {
 
 hostFiles.get("/api/host-files/:token", async (c) => {
   const grant = await verifyHostGrant(
-    c.env.SESSION_SECRET,
+    verifySecrets(c.env),
     c.req.param("token"),
   );
   if (!grant || grant.m !== "GET")
@@ -80,7 +81,7 @@ hostFiles.get("/api/host-files/:token", async (c) => {
 
 hostFiles.put("/api/host-files/:token/:name", async (c) => {
   const grant = await verifyHostGrant(
-    c.env.SESSION_SECRET,
+    verifySecrets(c.env),
     c.req.param("token"),
   );
   if (!grant || grant.m !== "PUT")

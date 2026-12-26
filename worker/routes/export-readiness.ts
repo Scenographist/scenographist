@@ -10,6 +10,7 @@ import type { Scene } from "../../shared/scene";
 import { notFound } from "../lib/errors";
 import { loadExtras, planPackage } from "../services/export/manifest";
 import { exportScene, optionWarnings } from "../services/export/options";
+import { requestedOptions } from "./exports";
 import { CANCELLED_FILE } from "../services/export/handler";
 import { packageReadiness } from "../services/export/readiness";
 import { parseTakeSource, type PackKind } from "../services/export/registry";
@@ -101,7 +102,7 @@ app.get("/api/exports/:id/readiness", async (c) => {
     packageReadiness({
       pkg: {
         ...pkg,
-        options,
+        options: requestedOptions(pkg.options),
         status: pkg.cancelled_at ? "cancelled" : pkg.status,
       },
       scene,

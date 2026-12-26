@@ -195,6 +195,7 @@ it("stops polling a job the provider had accepted and keeps its evidence for rec
   policy("first-party-only");
   await runDurableObjectAlarm(stub(job.id));
   expect(await jobRows()).toEqual([{ ...running, status: "failed", error: HOSTED_OFF_RUNNING }]);
+  expect(await env.DB.prepare("SELECT status_reason FROM generation_jobs WHERE id=?").bind(job.id).first("status_reason")).toBe("provider-outcome-unknown");
   // A late wake-up or delivery cannot publish a result or poll again.
   await runDurableObjectAlarm(stub(job.id));
   await deliver(sent[0], 2);

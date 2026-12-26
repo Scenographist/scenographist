@@ -448,7 +448,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                   {takeId ? <TakeSourceRows source={source} /> : <>
                   <dt className="text-muted-foreground">Take</dt>
                   <dd data-testid="export-take">Live scene · revision {scene.revision} · frozen when you export</dd>
-                  <dt className="text-muted-foreground">Box</dt>
+                  <dt className="text-muted-foreground">{scene.discipline === "stage" ? "Playing area" : "Box"}</dt>
                   <dd data-testid="export-box">
                     {formatLengthIn(scene.bounds.width, units)} × {formatLengthIn(scene.bounds.depth, units)} × {formatLengthIn(scene.bounds.height, units)} · box volume {formatVolume(scene.bounds.width * scene.bounds.depth * scene.bounds.height, units)} · exchange files keep their declared units
                   </dd>

@@ -125,6 +125,12 @@ describe('the #496 mutations fail the measurement they break', () => {
     for (const [layout, schedule] of [[12, 27], [27, 12], [null, 12], [12, '']]) assert.deepEqual(run(layout, schedule), ['route.route-0.assumed-travel']);
   });
 
+  test('the scenes CI exports include routes with and without an authored speed', () => {
+    // A travel time is only calculated, and so only checked on product output, where a speed was authored.
+    const speeds = ROUTE_FIXTURES.flatMap((name) => readJson(fileURLToPath(new URL(`../../tests/fixtures/experience/${name.replace('authored-', '')}.json`, import.meta.url))).plan.routes.map((r) => r.assumedSpeedMps));
+    assert.ok(speeds.includes(null) && speeds.filter((v) => v > 0).length >= 2, `${speeds}`);
+  });
+
   test('a wrong clearance or target, or an extra row, in the schedule only', () => {
     const edit = (from, to) => {
       const root = copy();

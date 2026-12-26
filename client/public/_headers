@@ -1,0 +1,4 @@
+# Headers for pages served straight from static assets (see [assets] in wrangler.toml).
+# A review link opens a client's scene: search engines must not list it or follow its links.
+/review/*
+  X-Robots-Tag: noindex, nofollow

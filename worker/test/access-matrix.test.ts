@@ -62,6 +62,8 @@ const ACCESS: Record<string, Access> = {
   // The emailed link's one-use token.
   "POST /api/auth/password/reset": "own-credential",
   "POST /api/stripe/webhook": "own-credential",
+  // The operator's shared secret; a 404 until one is set.
+  "GET /api/ready": "own-credential",
   "GET /api/oauth/authorize": "own-credential",
   "POST /api/oauth/authorize": "own-credential",
   "GET /api/oauth/resume": "own-credential",
@@ -77,7 +79,9 @@ const ACCESS: Record<string, Access> = {
   "GET /api/fleet/v1/attempts/:jobId/:attemptId": "node-key",
   "GET /api/fleet/v1/attempts/:jobId/:attemptId/inputs/:name": "node-key",
   "PUT /api/fleet/v1/attempts/:jobId/:attemptId/outputs/:name": "node-key",
+  "POST /api/fleet/v1/attempts/:jobId/:attemptId/progress": "node-key",
   "POST /api/fleet/v1/attempts/:jobId/:attemptId/result": "node-key",
+  "POST /api/fleet/v1/attempts/:jobId/:attemptId/log": "node-key",
 
   "GET /api/review/:token": "link-token",
   "POST /api/review/:token/unlock": "link-token",
@@ -120,6 +124,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/live-links": "session",
   "GET /api/live-links/proposals": "session",
   "GET /api/billing/credits": "session",
+  "GET /api/billing/status": "session",
   "POST /api/stripe/checkout": "session",
   "POST /api/stripe/portal": "session",
   "GET /api/dress/options": "session",

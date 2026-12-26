@@ -43,6 +43,7 @@ const FRONT_RELEASE = {...releaseBuild("frontend","a".repeat(40),"2026-12-15T00:
 const API_RELEASE = releaseBuild("api","b".repeat(40),"2026-12-15T00:00:00.000Z");
 
 interface Deployment {
+  schema?: string;
   environment: string;
   projectsStatus: number;
   stamps?: Record<string, string>;
@@ -82,7 +83,7 @@ before(async () => {
       res.end(body);
     };
     if (path === "/api/health")
-      return send(200, "application/json", JSON.stringify({ status: "ok", environment: deployment.environment, timestamp: "2026-12-13T00:00:00.000Z" }));
+      return send(200, "application/json", JSON.stringify({ status: "ok", environment: deployment.environment, schema: deployment.schema, timestamp: "2026-12-13T00:00:00.000Z" }));
     const file = deployment.files[path];
     if (file) return send(200, file[0], file[1]);
     if (path.startsWith("/api/"))
@@ -202,6 +203,11 @@ test("negative control: the wrong build id fails as SMOKE_BUILD_ID", async () =>
 test("negative control: the wrong environment fails as SMOKE_ENVIRONMENT", async () => {
   await failsWith(run({ ...correct(), environment: "development" }), "SMOKE_ENVIRONMENT");
   await failsWith(run(correct(), "preview"), "SMOKE_ENVIRONMENT");
+});
+
+test("a database without this Worker's migrations fails as SMOKE_SCHEMA, and an earlier Worker's silence does not", async () => {
+  await failsWith(run({ ...correct(), schema: "behind" }), "SMOKE_SCHEMA");
+  for (const schema of ["current", "unknown", undefined]) assert.equal((await run({ ...correct(), schema })).health, true);
 });
 
 test("each negative control has its own message", () => {
