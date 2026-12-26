@@ -32,6 +32,20 @@ export interface RestoreRecords {
   readAt: string;
   history: WithdrawalHistory;
   coverage: Coverage | null;
+  /** Highest entry the account's second object saw. Null when it saw none. */
+  witnessedThrough: number | null;
   /** By scene id. Null when the coordinator has no number. */
   issuedRevisions: Record<string, number | null>;
+  /** Scenes the account's record knows were edited while it was on. Written before a scene's first number. */
+  editedScenes: string[];
+  /** Asked scenes whose coordinator remembers writing itself into that list. */
+  registeredScenes: string[];
+  /** Revision in the database that is being replaced, by scene id. Null when it could not be read. */
+  liveRevisions: Record<string, number> | null;
+  /**
+   * "project <id>" and "scene <id>" in the account's Recently deleted (#353) in that database.
+   * Such a deletion can still be undone, so the withdrawal record has no entry for it.
+   * Null when the database could not be read.
+   */
+  recentlyDeleted: string[] | null;
 }

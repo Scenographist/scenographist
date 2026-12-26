@@ -14,6 +14,8 @@ const DAY = 86_400_000;
 export const COVERAGE_GAP_DAYS = 2;
 /** The one object that says since when every account has been recorded. */
 export const COVERAGE_OBJECT = "coverage";
+/** A second object per account, which holds one number. User ids contain no colon. */
+export const witnessObject = (userId: string) => `witness:${userId}`;
 
 type Row = {
   seq: number; kind: WithdrawalTarget["kind"]; id: string; project_id: string;
@@ -74,14 +76,15 @@ export class WithdrawalLog extends DurableObject<Env> {
   settle(sequence: number): void {
     this.sql.exec("UPDATE entries SET settled_at = ? WHERE seq = ? AND settled_at IS NULL", new Date().toISOString(), sequence);
   }
-  /** Already withdrawn, as a revocation is. Recording it again changes nothing. */
-  withdrawn(targets: WithdrawalTarget[]): void {
+  /** Already withdrawn, as a revocation is. Recording it again changes nothing. Returns the last entry. */
+  withdrawn(targets: WithdrawalTarget[]): number {
     const at = new Date().toISOString();
     for (const target of targets) {
       const last = this.latest(target);
       if (last?.change !== "withdrawn") this.append(target, "withdrawn", at, at);
       else if (!last.settled_at) this.settle(last.seq);
     }
+    return this.number("through");
   }
   /** Before a withdrawn target exists again; settle it after. Null when there is nothing to record. */
   returning(target: WithdrawalTarget): number | null {
@@ -90,6 +93,19 @@ export class WithdrawalLog extends DurableObject<Env> {
     if (last?.change !== "withdrawn") return null;
     return this.append(target, "returned", new Date().toISOString(), null);
   }
+  /**
+   * A scene is about to be edited for the first time since recording began. Its
+   * coordinator then keeps the highest revision; this keeps the fact that there
+   * is one, so a coordinator that lost it does not look like an unedited scene.
+   */
+  sceneEdited(id: string): void {
+    this.sql.exec("CREATE TABLE IF NOT EXISTS edited_scenes (id TEXT PRIMARY KEY, at TEXT NOT NULL)");
+    this.sql.exec("INSERT INTO edited_scenes VALUES (?, ?) ON CONFLICT(id) DO NOTHING", id, new Date().toISOString());
+  }
+  editedScenes(): string[] {
+    this.sql.exec("CREATE TABLE IF NOT EXISTS edited_scenes (id TEXT PRIMARY KEY, at TEXT NOT NULL)");
+    return this.sql.exec<{ id: string }>("SELECT id FROM edited_scenes ORDER BY id").toArray().map(r => r.id);
+  }
   history(): WithdrawalHistory {
     const entries = this.sql.exec<Row>("SELECT * FROM entries ORDER BY seq").toArray().map((r): WithdrawalEntry => ({
       sequence: r.seq, kind: r.kind, id: r.id, ...(r.project_id ? { projectId: r.project_id } : {}),
@@ -97,6 +113,16 @@ export class WithdrawalLog extends DurableObject<Env> {
     }));
     return { entries, through: this.number("through"), prunedThrough: this.number("prunedThrough") };
   }
+
+  /**
+   * On an account's witness object only: the record had reached this entry. A
+   * record later put back in time on its own is then shorter than its witness.
+   */
+  witness(sequence: number): void {
+    if (sequence > this.number("witnessed")) this.write("witnessed", sequence);
+  }
+  /** On the witness object only. Null when it has seen nothing. */
+  witnessed(): number | null { return this.number("witnessed") || null; }
 
   /** On the coverage object only. */
   covered(): Coverage | null {
