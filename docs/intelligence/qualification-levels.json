@@ -19,7 +19,7 @@
             "kind": "ratio",
             "metric": "research evidence rows with a resolved source and catalogue row",
             "min": 1,
-            "minTrials": 1
+            "minTrials": 429
           },
           "software": [
             "scripts/intelligence/research-catalogue.py"
@@ -42,7 +42,7 @@
             "kind": "ratio",
             "metric": "catalogue rows with a recorded decision for each use, where a right that nobody verified is a denial",
             "min": 1,
-            "minTrials": 1
+            "minTrials": 162
           },
           "software": [
             "scripts/intelligence/research-catalogue.py",
