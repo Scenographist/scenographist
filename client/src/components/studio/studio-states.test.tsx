@@ -53,15 +53,25 @@ it("explains a failed scene load with Retry, All scenes and New empty scene", ()
   expect(onNewScene).toHaveBeenCalledTimes(1);
 });
 
-it("keeps 'Scene not found' for a 404 and disables Retry while retrying", () => {
-  render(<SceneLoadFailed error={new Error("404: Not found")} onRetry={vi.fn()} onNewScene={vi.fn()} retrying />);
-  expect(screen.getByRole("heading", { name: "Scene not found" })).toBeTruthy();
+it.each([403, 404])("says the scene cannot be opened after a %i and disables Retry while retrying", (status) => {
+  render(<SceneLoadFailed error={new Error(`${status}: Not found`)} onRetry={vi.fn()} onNewScene={vi.fn()} retrying />);
+  expect(screen.getByRole("heading", { name: "You cannot open this scene" })).toBeTruthy();
+  expect(screen.getByText("It was deleted, or it belongs to another account.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "All projects" }).getAttribute("href")).toBe("/projects");
+  expect(screen.getByRole("link", { name: "Recently deleted" }).getAttribute("href")).toBe("/recently-deleted");
+  expect(screen.queryByText(/not saved yet/)).toBeNull();
   expect((screen.getByRole("button", { name: "Retrying…" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("does not call a scene gone when no answer has come", () => {
+  render(<SceneLoadFailed error={null} onRetry={vi.fn()} onNewScene={vi.fn()} />);
+  expect(screen.getByRole("heading", { name: "Scene could not be opened" })).toBeTruthy();
+  expect(screen.getByText("Scenographist could not be reached. Check your connection.")).toBeTruthy();
 });
 
 it("says that held edits are kept when the scene is not open to this account", () => {
   render(<SceneLoadFailed error={new Error("404: Not found")} onRetry={vi.fn()} onNewScene={vi.fn()} unsaved />);
-  expect(screen.getByRole("heading", { name: "Scene not open to this account" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "You cannot open this scene" })).toBeTruthy();
   expect(screen.getByText(/not saved yet are kept on this page\. Sign back in/)).toBeTruthy();
 });
 

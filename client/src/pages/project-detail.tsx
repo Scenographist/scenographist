@@ -1,6 +1,7 @@
 import { openDelete, openRename } from "@/components/lists/item-dialogs";
 import { ParameterChoices } from "@/components/studio/generate-controls";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
+import { LoadFailed } from "@/components/no-access";
 import { ConnectDirectory } from "@/components/connect/directory";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useRoute, Link } from "wouter";
@@ -223,7 +224,7 @@ export default function ProjectDetail() {
   const recognitionRef = useRef<any>(null);
   const finalTranscriptRef = useRef<string>("");
 
-  const { data: project, isLoading: projectLoading } = useQuery<Project>({
+  const { data: project, isLoading: projectLoading, error: projectError, refetch: readProject } = useQuery<Project>({
     queryKey: ["/api/projects", projectId],
     enabled: !!projectId,
   });
@@ -783,15 +784,12 @@ export default function ProjectDetail() {
 
   if (!project) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center p-8">
-        <h2 className="text-xl font-semibold mb-2">Project not found</h2>
-        <p className="text-muted-foreground mb-4">
-          The project you're looking for doesn't exist.
-        </p>
-        <Link href="/projects">
-          <Button data-testid="button-back-to-projects">Back to Projects</Button>
-        </Link>
-      </div>
+      <LoadFailed
+        thing="project"
+        error={projectError}
+        onRetry={() => void readProject()}
+        others={<Link href="/projects" className="inline-flex items-center underline touch:min-h-11">All projects</Link>}
+      />
     );
   }
 
