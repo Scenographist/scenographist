@@ -40,6 +40,11 @@ export interface Env {
   ENVIRONMENT: string;
 
   SESSION_SECRET: string;
+  /**
+   * The secret that SESSION_SECRET replaced, set only during a rotation.
+   * Tokens signed with it are still accepted; nothing new is signed with it.
+   */
+  SESSION_SECRET_PREVIOUS?: string;
 
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;

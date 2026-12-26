@@ -234,6 +234,28 @@ npx wrangler rollback OWNER_REVIEWED_VERSION --env production --config wrangler.
 
 These are owner operations. Verify the target, preserve the incident/change record and repeat smoke/queue/data acceptance. If an old version cannot understand current schema or assets, use a reviewed forward fix. GPU worker rollback is separate: pin the previous reviewed image digest/model manifest/contract and reconcile any in-flight RunPod task before re-enabling it. Neither the preflight nor CI performs rollback.
 
+## Rotating SESSION_SECRET
+
+`SESSION_SECRET` signs two kinds of short-lived token: the 12-hour grant a reviewer gets after unlocking a password-protected review link, and the 2-hour file addresses given to a GPU host for one job. Sign-ins are not affected; they are database sessions. Review links themselves are stored as hashes and do not depend on this secret.
+
+The Worker signs new tokens with `SESSION_SECRET` only. When `SESSION_SECRET_PREVIOUS` is also set, it still accepts tokens signed with that older value. To rotate without breaking tokens that are already out:
+
+1. Set `SESSION_SECRET_PREVIOUS` to the value currently in `SESSION_SECRET`.
+2. Set `SESSION_SECRET` to a new random value (at least 32 random bytes, for example `openssl rand -hex 32`). From now on everything new is signed with it.
+3. Wait at least 12 hours, the longest life of any token signed with the old value.
+4. Delete `SESSION_SECRET_PREVIOUS`. Tokens signed with the old value are refused from this point.
+
+```sh
+npx wrangler secret put SESSION_SECRET_PREVIOUS --env production --config wrangler.toml
+npx wrangler secret put SESSION_SECRET --env production --config wrangler.toml
+# at least 12 hours later
+npx wrangler secret delete SESSION_SECRET_PREVIOUS --env production --config wrangler.toml
+```
+
+These are owner operations. Enter values at the prompt, never as shell arguments, and keep them out of `wrangler.toml`, tickets and chat. Do steps 1 and 2 in that order: between them both names hold the same value, which is harmless. Rehearse on preview first.
+
+If the old value has leaked, skip the window: set the new `SESSION_SECRET` and make sure `SESSION_SECRET_PREVIOUS` is not set. Reviewers of password-protected links enter the password again, and a GPU job in flight fails its file transfer and must be retried.
+
 ## Owner readiness checklist
 
 > **Historical notice (22 December 2026, #440).** The rows for SAM 3D on an endpoint,

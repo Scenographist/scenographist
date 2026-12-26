@@ -317,6 +317,17 @@ test("the optional super admin bootstrap secret is a known name and never a plai
     parseSecretNames([{ name: "SUPER_ADMIN_BOOTSTRAP_SHA256", type: "secret_text" }]),
     ["SUPER_ADMIN_BOOTSTRAP_SHA256"],
   );
+  // The rotation window secret must not make the preflight refuse the account.
+  assert(
+    !codes({
+      ...f.options,
+      secretNames: ["SESSION_SECRET", "SESSION_SECRET_PREVIOUS"],
+    }).includes("SECRET_METADATA"),
+  );
+  assert.deepEqual(
+    parseSecretNames([{ name: "SESSION_SECRET_PREVIOUS", type: "secret_text" }]),
+    ["SESSION_SECRET_PREVIOUS"],
+  );
   f.env.vars = { ...f.env.vars, SUPER_ADMIN_BOOTSTRAP_SHA256: "0".repeat(64) };
   f.save();
   assert(codes(f.options).includes("SECRET_IN_CONFIG"));
