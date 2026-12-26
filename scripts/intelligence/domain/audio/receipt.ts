@@ -243,13 +243,14 @@ function caseList(p: Product) {
       start = e as Error;
     }
     const frames = Math.floor(rate / 2);
-    const impulses: Array<[number, number]> = [[0, 1], [100, 0.5], [1000, 0.25]];
-    const samples = new Float32Array(1001);
+    const impulses: Array<[number, number]> = [[0, 1], [100, 0.5], [1000, 0.25], [1128, 0.5]];
+    const samples = new Float32Array(1129);
     for (const [k, a] of impulses) samples[k] = a;
     const blockSize = 128;
-    // The listener steps 4 m to the right at the sample of the last impulse, which is not on a
+    // The listener steps 4 m to the right at the sample of the third impulse, which is not on a
     // block boundary at any of the three rates: block-held (k-rate) control keeps the old gain
-    // for that impulse, a per-sample control would not.
+    // for that impulse, a per-sample control would not. The fourth impulse is one block later, so it
+    // is heard from the new place: a listener that never moves gets it wrong.
     const step = expStart + 1000;
     if (step % blockSize === 0) throw new Error('fixture: step must fall inside a block');
     const at = (x: number) => p.listenerFromCamera({ position: [x, 1.6, 0], target: [x, 1.6, -1] });

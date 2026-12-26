@@ -26,7 +26,7 @@ const world = (params: Partial<WorldParams>): SceneObject => ({
 });
 const sceneWith = (objects: SceneObject[]): Scene =>
   ({ id: "s1", projectId: "p1", title: "Lounge", discipline: "interior", revision: 3, settings: {}, bounds, objects }) as Scene;
-function mount(object: SceneObject, calls: string[] = [], priceFailure = false) {
+function mount(object: SceneObject, calls: string[] = [], priceFailure = false, unresolved = false) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -35,7 +35,10 @@ function mount(object: SceneObject, calls: string[] = [], priceFailure = false) 
         ? new Response(JSON.stringify({ error: "price unavailable" }), { status: 503 })
         : Response.json(estimate);
       if (url.endsWith("/w1/jobs"))
-        return Response.json([{ id: "job-9", kind: "world", status: "failed", supersededBy: null, costCredits: 13 }]);
+        return Response.json([
+          ...(unresolved ? [{ id: "job-10", kind: "world", status: "failed", supersededBy: null, costCredits: 13, reconciliationRequired: true }] : []),
+          { id: "job-9", kind: "world", status: "failed", supersededBy: null, costCredits: 13 },
+        ]);
       if (url.endsWith("/worlds") && init?.method === "POST")
         return new Response(JSON.stringify({ error: "worldlabs generation is not configured (WORLDLABS_API_KEY is not set)" }), { status: 503 });
       return Response.json({});
@@ -100,6 +103,15 @@ describe("with a verified World price", () => {
     expect(screen.getByTestId("world-failed").textContent).toContain("Prompt was refused");
     fireEvent.click(await screen.findByRole("button", { name: "Retry · 13 credits" }));
     await waitFor(() => expect(calls).toContain("POST /api/jobs/job-9/retry"));
+  });
+
+  it("offers no retry, not even of an older run, while the latest outcome is unknown", async () => {
+    const calls: string[] = [];
+    mount(world({ state: "failed", error: "Generation timed out; inspect the provider before retrying" }), calls, false, true);
+    await waitFor(() => expect(calls.some((c) => c.endsWith("/w1/jobs"))).toBe(true));
+    await screen.findByText("13 credits · $0.26");
+    expect(screen.getByTestId("world-failed").textContent).toContain("inspect the provider");
+    expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull();
   });
 });
 

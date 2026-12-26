@@ -6,7 +6,7 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../index";
-import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { expireDeleted, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { breakdownRequestFromDraft, type BriefDraft } from "../../shared/brief-draft";
 import cases from "../../evals/breakdown/cases.json";
 
@@ -235,6 +235,8 @@ describe("ownership and reference resolution", () => {
     await put(body(0, "mut-create-1"));
     expect(await env.BUCKET.head(`users/${owner.id}/projects/${projectId}/brief-draft.json`)).not.toBeNull();
     expect((await requestAs(owner, `/api/projects/${projectId}`, { method: "DELETE" })).status).toBe(204);
+    expect(await env.BUCKET.head(`users/${owner.id}/projects/${projectId}/brief-draft.json`)).not.toBeNull();
+    await expireDeleted();
     expect(await env.BUCKET.head(`users/${owner.id}/projects/${projectId}/brief-draft.json`)).toBeNull();
   });
 

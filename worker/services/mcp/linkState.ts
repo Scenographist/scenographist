@@ -7,6 +7,7 @@
  *  - out of sync:   behind the current revision, or holding a conflict
  */
 import type { Env } from "../../env";
+import { liveScene } from "../../db/deleted";
 
 export const LIVE_CLIENT_KINDS = ["blender", "unreal", "unity"] as const;
 export type LiveClientKind = (typeof LIVE_CLIENT_KINDS)[number];
@@ -58,7 +59,7 @@ export async function liveLinkState(
          FROM scene_links l
          JOIN api_tokens t ON t.id = l.token_id
          JOIN scenes s ON s.id = l.scene_id AND s.user_id = l.user_id
-        WHERE l.user_id = ? AND l.client_kind = ? AND t.user_id = l.user_id
+        WHERE l.user_id = ? AND l.client_kind = ? AND t.user_id = l.user_id AND ${liveScene("s.id")}
           AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)
           AND (t.scene_id IS NULL OR t.scene_id = l.scene_id)
           AND (t.project_id IS NULL OR t.project_id = s.project_id)

@@ -285,7 +285,7 @@ export function WorldInspector({
       {params.state === "failed" && (
         <div className="text-xs border border-destructive p-2 space-y-2" data-testid="world-failed">
           <p>Generation failed: {params.error ?? "no reason given"}</p>
-          {latestFailed && (
+          {latestFailed && !latestFailed.reconciliationRequired && (
             <Button size="sm" variant="outline" disabled={disabled || busy || !priceReady} onClick={() => void retry(latestFailed.id)}>
               Retry{!priceVerified ? " · price unavailable" : retryPrice && !estimate.isError ? ` · ${retryPrice.credits} ${estimate.data!.unit}` : " · estimate unavailable"}
             </Button>

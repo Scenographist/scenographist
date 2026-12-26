@@ -1,0 +1,18 @@
+[
+  {"number": 192, "status": "recovered", "by": [1024, 1034], "note": "Statuses replaced on purpose by #787. #1024 brings the late paid stage and the retry rules, #1034 the page."},
+  {"number": 193, "status": "recovered", "by": [345], "note": "Only one verification page differs."},
+  {"number": 198, "status": "not-needed", "by": [], "note": "Five lines of a page and two of a browser test were reworded."},
+  {"number": 201, "status": "not-needed", "by": [], "note": "Three lines of one file were rewritten."},
+  {"number": 409, "status": "not-needed", "by": [], "note": "One small file was replaced; three lines of two pages were reworded."},
+  {"number": 413, "status": "not-needed", "by": [], "note": "Two lines of one page were reworded."},
+  {"number": 684, "status": "recovered", "by": [763, 813], "note": "Adapted on the way."},
+  {"number": 685, "status": "recovered", "by": [775, 786], "note": "Adapted on the way."},
+  {"number": 732, "status": "recovered", "by": [859], "note": "Adapted on the way."},
+  {"number": 749, "status": "recovery-open", "by": [1022], "note": "Pages release check."},
+  {"number": 750, "status": "recovery-open", "by": [1012], "note": "Drive version check."},
+  {"number": 754, "status": "recovery-open", "by": [1017], "note": "Saved views and cues for journey visits."},
+  {"number": 756, "status": "recovery-open", "by": [1009], "note": "Local edits when a brief draft is resumed."},
+  {"number": 757, "status": "superseded", "by": [870], "note": "Other code. Left over: no readiness check at the moment of purchase (noted on #132), and a subscriber whose prices fail to load is not sent to the billing portal."},
+  {"number": 778, "status": "recovered", "by": [858], "note": "One line differs."},
+  {"number": 1019, "status": "recovery-open", "by": [1042], "note": "Settling held credits."}
+]

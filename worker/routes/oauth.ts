@@ -14,6 +14,7 @@ import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import type { AppEnv } from "../env";
 import { currentSessionId, getSessionUser } from "../auth/session";
 import { rateLimit } from "../middleware/rateLimit";
+import { liveProject } from "../db/deleted";
 import {
   OAUTH_RESUME_COOKIE,
   OAuthError,
@@ -220,7 +221,7 @@ oauth.get("/api/oauth/authorize", async (c) => {
     return c.redirect("/login?next=oauth", 302);
   }
   const { results: projects } = await c.env.DB.prepare(
-    "SELECT id, title FROM projects WHERE user_id = ? ORDER BY updated_at DESC LIMIT 200",
+    `SELECT id, title FROM projects WHERE user_id = ? AND ${liveProject("projects.id")} ORDER BY updated_at DESC LIMIT 200`,
   )
     .bind(user.id)
     .all<{ id: string; title: string }>();
@@ -263,7 +264,7 @@ oauth.post("/api/oauth/authorize", async (c) => {
   }
   const projectId = field("project_id") || null;
   if (projectId) {
-    const owned = await c.env.DB.prepare("SELECT 1 AS ok FROM projects WHERE id = ? AND user_id = ?").bind(projectId, user.id).first();
+    const owned = await c.env.DB.prepare(`SELECT 1 AS ok FROM projects WHERE id = ? AND user_id = ? AND ${liveProject("projects.id")}`).bind(projectId, user.id).first();
     if (!owned) return errorPage("That project is not yours.");
   }
   // The user may narrow write to read here, never widen read to write.

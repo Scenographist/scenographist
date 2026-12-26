@@ -22,6 +22,7 @@ import {
 } from "../../../shared/scene-tools";
 import { sceneRequest } from "../scene";
 import { readScene as readSceneSnapshot } from "../takes";
+import { liveScene } from "../../db/deleted";
 import {
   applyCommand,
   planCommands,
@@ -413,7 +414,7 @@ async function callTool(
     if (grant.projectId) binds.push(grant.projectId);
     const { results } = await caller.env.DB.prepare(
       `SELECT id, project_id, title, discipline, revision, updated_at FROM scenes
-        WHERE user_id = ? ${caller.token.sceneId ? "AND id = ?" : ""} ${grant.projectId ? "AND project_id = ?" : ""}
+        WHERE user_id = ? AND ${liveScene("scenes.id")} ${caller.token.sceneId ? "AND id = ?" : ""} ${grant.projectId ? "AND project_id = ?" : ""}
         ORDER BY updated_at DESC`,
     )
       .bind(...binds)

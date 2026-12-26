@@ -81,7 +81,7 @@ only once its PR has merged, and record it as **not merged** otherwise.
 | Files (#173) | `tests/e2e/files-upload.spec.ts` | Take a photo with the rear camera. Upload a HEIC photo from the library: the picker converts it to JPEG, or it is refused with "can't be uploaded". Interrupt an upload with airplane mode, then Retry: exactly one file results |
 | Tasks (#178) | `tests/e2e/tasks-tablet.spec.ts` | Create a task with the software keyboard open, in portrait and landscape, at 768 and 844 px |
 | Apps and Settings (#180) | `tests/e2e/phone-strips.spec.ts` | VoiceOver and TalkBack reach every Apps category and Settings section |
-| Voice (#182) | `tests/e2e/touch-targets.spec.ts`, `client/src/pages/voice.test.tsx` | Deny the microphone in the real prompt: the inline message appears, the brief takes focus, and Enter on the software keyboard sends |
+| Speak in New scene (#182) | `tests/e2e/touch-targets.spec.ts`, `tests/e2e/brief-speak-sketch.spec.ts`, `client/src/hooks/use-dictation.test.tsx` | Deny the microphone in the real prompt: the message under the brief says so, the brief keeps what was typed and takes typing. Speak stays refused on every origin until the `Permissions-Policy` header allows the microphone (owner decision) |
 | Studio (#188) | `tests/e2e/studio-a11y.spec.ts` | Background Studio for over 5 minutes, then return. A live view, or the "The 3D view stopped after a graphics reset." notice with Restart 3D view, passes. A blank canvas fails |
 | Draw (#164) | — | Flick quickly, then tap Undo at once. Chromium emulation drops that tap as fling cancellation; record whether a real device does too |
 

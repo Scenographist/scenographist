@@ -589,3 +589,15 @@ it("#159: a running job in the detail panel offers Cancel; a succeeded one does 
   await openCollapsed("done-000");
   expect(within(await screen.findByRole("dialog")).queryByRole("button", { name: "Cancel job" })).toBeNull();
 });
+
+it("#159: a layout or split its owner cancelled, stored as a failure, offers no Retry", async () => {
+  serve({
+    "/api/jobs/tree": tree([group("s1", "Lobby", [job({ id: "stop-0001", objectName: "Sofa", status: "failed", error: "Cancelled" })])], { active: false }),
+    "/api/generate/jobs/stop-0001/detail": detail({ id: "stop-0001" }),
+  });
+  withClient(<RenderQueue />);
+  await openCollapsed("stop-000");
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("A cancelled job cannot be retried.")).toBeTruthy();
+  expect(within(dialog).queryByRole("button", { name: /^Retry/ })).toBeNull();
+});

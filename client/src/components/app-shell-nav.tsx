@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useSearch } from "wouter";
 import {
   ArrowLeft,
-  AudioLines,
+  Command,
   Check,
   CircleHelp,
   ChevronDown,
+  FileText,
   FolderOpen,
   LayoutGrid,
   ListTodo,
@@ -14,27 +16,38 @@ import {
   LogOut,
   MoreHorizontal,
   PenLine,
-  PenTool,
   Settings,
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { accountDisplayName, accountInitials } from "@/lib/account-identity";
 import { Button } from "@/components/ui/button";
+import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { AppClock } from "@/components/app-chrome";
+import { openCommands } from "@/components/command-palette";
+import { useLargeText } from "@/hooks/use-large-text";
+import { connectionState, type TokenConnection } from "@/components/connect/directory";
 import { useAuth } from "@/hooks/use-auth";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { creditAmount } from "@/lib/credits";
 import { isSuperAdmin } from "@/components/admin/api";
-import { registerShortcut, useShortcut } from "@/lib/shortcuts";
+import { registerCommandSource } from "@/lib/command-sources";
+import { errorStatus } from "@/lib/request-reason";
+import { SCENE_BRIEF_COMMAND, registerShortcut, useShortcut, useShortcuts } from "@/lib/shortcuts";
+import type { DashboardScene } from "@shared/schema";
 import {
   WORKSPACES,
   currentWorkspace,
+  forgetScene,
   locationLabel,
   onScenes,
   readLastWorkspace,
+  readOpenScene,
   sceneIdOf,
   workspace,
   workspaceHref,
   writeLastWorkspace,
+  writeOpenScene,
   type LastWorkspace,
   type WorkspaceId,
 } from "@/lib/workspaces";
@@ -43,24 +56,52 @@ import {
 export function useShellLocation() {
   const [location] = useLocation();
   const search = useSearch();
+  const { user } = useAuth();
   const current = currentWorkspace(location, search);
-  return { location, search, current, sceneId: sceneIdOf(location), label: locationLabel(location, search) };
+  // Connect keeps the scene that was open: its address does not name one.
+  const sceneId = sceneIdOf(location) ?? (current === "connect" ? readOpenScene(user?.id) : undefined);
+  return { location, search, current, sceneId, label: locationLabel(location, search) };
+}
+
+/** What reading a scene here came to. "gone" is what Studio shows as not found. */
+function useSceneRead(id: string | undefined): "loaded" | "gone" | undefined {
+  const client = useQueryClient();
+  return useSyncExternalStore(
+    useCallback((changed) => client.getQueryCache().subscribe(changed), [client]),
+    () => {
+      const read = id ? client.getQueryState(["/api/scenes", id]) : undefined;
+      if ([403, 404].includes(errorStatus(read?.error) ?? 0)) return "gone";
+      return read?.data !== undefined ? "loaded" : undefined;
+    },
+  );
 }
 
 /**
  * The returning user's last workspace (#149). Written whenever a workspace
  * route is open; read by the rail when the route is Scenes or a More page.
+ * Connect is not written: its rail link is the way back to the scene. Nor is a
+ * scene that has not loaded, and one that is gone is forgotten.
  */
 export function useLastWorkspace(): LastWorkspace | null {
   const { location, search, current } = useShellLocation();
-  const [last, setLast] = useState<LastWorkspace | null>(() => readLastWorkspace());
+  const account = useAuth().user?.id;
+  const open = sceneIdOf(location);
+  const read = useSceneRead(open);
+  const [last, setLast] = useState(() => ({ account, value: readLastWorkspace(account) }));
   useEffect(() => {
-    if (!current) return;
+    if (!account || !open || !read) return;
+    if (read === "loaded") return writeOpenScene(account, open);
+    forgetScene(account, open);
+    setLast({ account, value: readLastWorkspace(account) });
+  }, [account, open, read]);
+  useEffect(() => {
+    if (!account || !current || current === "connect" || (open && read !== "loaded")) return;
     const value = { id: current, href: `${location}${search ? `?${search}` : ""}` };
-    writeLastWorkspace(value);
-    setLast(value);
-  }, [current, location, search]);
-  return last;
+    writeLastWorkspace(account, value);
+    setLast({ account, value });
+  }, [account, current, location, search, open, read]);
+  // Another account signed in here: what this one remembers, not the last one's.
+  return last.account === account ? last.value : readLastWorkspace(account);
 }
 
 /** Moves focus to an element on the page that is about to render. */
@@ -117,7 +158,11 @@ const rowClass =
 export function WorkspaceChooser() {
   const { location, current, sceneId, label: routeLabel } = useShellLocation();
   // On Scenes the breadcrumb already names the page; the chooser names its job.
-  const label = onScenes(location) ? "Workspace" : routeLabel;
+  const label = onScenes(location) ? "Workspace" : routeLabel, large = useLargeText();
+  // Below lg the bar has no room for the longer names; the rail's shorter
+  // ones are read whole, and the button's name keeps the full one.
+  const narrow = useIsMobile(1024);
+  const shown = narrow && current ? workspace(current).railLabel : label;
   const { user } = useAuth();
   const operator = isSuperAdmin(user);
   const [open, setOpen] = useState(false);
@@ -146,7 +191,7 @@ export function WorkspaceChooser() {
           data-testid="button-workspace-chooser"
           className="inline-flex min-w-0 h-11 md:h-8 items-center gap-1.5 rounded-sm border border-border bg-card px-2 text-xs text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >
-          <span className="truncate">{label}</span>
+          <span className="truncate">{large ? shown.replace(/^Experience /, "") : shown}</span>
           <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
         </button>
       </PopoverTrigger>
@@ -264,7 +309,8 @@ export function AppBreadcrumb({ scene }: { scene?: ReactNode }) {
             <BreadcrumbSeparator className="hidden sm:block">/</BreadcrumbSeparator>
           </>
         )}
-        <BreadcrumbItem className="min-w-0">
+        {/* A long scene name gives way first; the workspace name stays whole. */}
+        <BreadcrumbItem className={scene ? "min-w-0 sm:shrink-0" : "min-w-0"}>
           <WorkspaceChooser />
         </BreadcrumbItem>
       </BreadcrumbList>
@@ -276,11 +322,12 @@ export function displayNameFor(user: { firstName?: string | null; lastName?: str
   return accountDisplayName(user);
 }
 
+/** No dialog or sheet is open over the page. The command list is one itself and does not count, so its own rows stay available. */
+const noDialogOpen = () => !Array.from(document.querySelectorAll('[role="dialog"]')).some((dialog) => !dialog.querySelector("[cmdk-root]"));
+
 /** Destinations that left the rail for More (#149), in the order More lists them. */
 export const MORE_ITEMS = [
   { id: "apps", label: "Apps", note: "Integrations", href: "/apps", testId: "link-apps", icon: LayoutGrid },
-  { id: "draw", label: "Draw", note: "Over a plan or photo", href: "/draw", testId: "link-draw", icon: PenTool },
-  { id: "voice", label: "Voice", note: "Typed or spoken brief", href: "/voice", testId: "link-voice", icon: AudioLines },
   { id: "jobs", label: "Jobs", note: "Render queue", href: "/queue", testId: "link-render-queue", icon: ListTree },
   { id: "files", label: "Files", note: "Project uploads", href: "/files", testId: "link-files", icon: FolderOpen },
   { id: "tasks", label: "Tasks", note: "Kanban", href: "/tasks", testId: "menu-tasks", icon: ListTodo },
@@ -300,18 +347,51 @@ function MoreLink({ href, testId, children, onPick, current }: { href: string; t
   );
 }
 
+/** The jobs list holds the newest 50; older ones may be active too. */
+const JOBS_LISTED = 50;
+
 /**
- * More (#149): the one disclosure for Apps, Draw, Voice, Jobs, Files, Tasks
+ * Live notes load when More opens: these mount with its panel and nowhere else.
+ * Offline, a read waits for the connection without an error (isPaused).
+ */
+function JobsNote() {
+  const jobs = useQuery<{ status: string }[]>({ queryKey: ["/api/generate/jobs"], staleTime: 0 });
+  if (jobs.isError || (jobs.isPaused && !jobs.data)) return <>Count unavailable</>;
+  const count = (status: string) => (jobs.data ?? []).filter((job) => job.status === status).length;
+  const least = (jobs.data?.length ?? 0) >= JOBS_LISTED ? "+" : "";
+  const active = ["running", "queued"].filter(count).map((status) => `${count(status)}${least} ${status}`);
+  return <>{active.join(" · ") || "Render queue"}</>;
+}
+function AppsNote() {
+  const tokens = useQuery<TokenConnection[]>({ queryKey: ["/api/tokens"], staleTime: 0 });
+  if (tokens.isError || (tokens.isPaused && !tokens.data)) return <>Count unavailable</>;
+  if (!tokens.data) return <>Integrations</>;
+  const n = tokens.data.filter((token) => !["revoked", "expired"].includes(connectionState(token))).length;
+  return <>{n ? `${n} ${n === 1 ? "connection" : "connections"}` : "No connections"}</>;
+}
+function CreditsNote() {
+  const balance = useQuery<{ status: "funded" | "unfunded"; available: number | null }>({ queryKey: ["/api/billing/credits"], staleTime: 0 });
+  if (balance.isError || (balance.isPaused && !balance.data)) return <>Credit balance unavailable</>;
+  if (!balance.data) return <>Loading credits…</>;
+  return <>{balance.data.status === "funded" ? `Credits ${creditAmount(balance.data.available)}` : "No credit balance in this workspace"}</>;
+}
+const LIVE_NOTES: Partial<Record<(typeof MORE_ITEMS)[number]["id"], () => JSX.Element>> = { apps: AppsNote, jobs: JobsNote };
+
+/**
+ * More (#149): the one disclosure for Apps, Jobs, Files, Tasks
  * and the account (settings, local clock, sign out). On phones it also starts
  * with New scene, because a page's own actions take its place in the top bar.
+ * Below 900 px it also has the open scene's brief, when there is one.
  */
 export function MoreMenu() {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const toNewScene = useRef(false);
+  const toSheet = useRef(false);
+  const sceneBrief = useShortcuts().find((c) => c.id === SCENE_BRIEF_COMMAND && c.enabled?.() !== false);
+  const large = useLargeText();
   const [location, navigate] = useLocation();
   const { user } = useAuth();
-  useShortcut({ id: "shell-more", label: "Open More: apps, draw, voice, jobs, account", key: "", run: useCallback(() => setOpen(true), []), group: "Shell" });
+  useShortcut({ id: "shell-more", label: "Open More: apps, jobs, files, account", key: "", run: useCallback(() => setOpen(true), []), group: "Shell" });
   // Every destination in More is also a palette command. New scene already has
   // one: Workspace: First project (G F) opens the same /projects/new flow.
   useEffect(() => {
@@ -325,19 +405,25 @@ export function MoreMenu() {
           group: "Shell",
         }),
       ),
+      // Speaking and sketching a brief are part of New scene (they were Voice and Draw).
+      // Named so that typing "new scene" still finds plain New scene first. Off while a
+      // dialog is open: over New scene itself they would start it again and empty its brief.
+      registerShortcut({ id: "shell-new-scene-speak", label: "Speak a brief (New scene)", key: "", run: () => openNewScene({ brief: "", speak: true }), enabled: noDialogOpen, group: "Shell" }),
+      registerShortcut({ id: "shell-new-scene-sketch", label: "Sketch a reference (New scene)", key: "", run: () => openNewScene({ brief: "", sketch: true }), enabled: noDialogOpen, group: "Shell" }),
       registerShortcut({ id: "shell-open-settings", label: "Open Settings", key: "", run: () => navigate("/settings"), group: "Shell" }),
     ];
     return () => offs.forEach((off) => off());
   }, [navigate]);
   const close = () => setOpen(false);
-  // The sheet returns focus to whatever had it when it opened. This row is
+  // A sheet returns focus to whatever had it when it opened. Its row is
   // gone by then, so hand focus to More first, and do not let the closing
   // panel take it back from the sheet.
-  const pickNewScene = () => {
-    toNewScene.current = true;
+  const pickSheet = () => {
+    toSheet.current = true;
     trigger.current?.focus();
     close();
   };
+  const pickCommands = () => { pickSheet(); openCommands(); };
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -353,7 +439,7 @@ export function MoreMenu() {
           <MoreHorizontal className="h-4 w-4" aria-hidden />
           {/* The name lists what the panel holds at this width. */}
           <span className="sr-only">
-            More: <span className="md:hidden">new scene, </span>apps, draw, voice, jobs, account
+            More: {large && <span className="lg:hidden">commands, </span>}<span className="md:hidden">new scene, </span>{sceneBrief && <span className="min-[900px]:hidden">scene brief, </span>}apps, jobs, files, account
           </span>
         </Button>
       </PopoverTrigger>
@@ -368,22 +454,31 @@ export function MoreMenu() {
         // Radix skips links when it picks the first focus, which would land on
         // Sign out. Start on the first row shown at this width instead.
         onOpenAutoFocus={(e) => {
-          const rows = (e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>("nav a");
+          const rows = (e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>("nav a, nav button");
           for (const row of Array.from(rows)) {
             row.focus();
             if (document.activeElement === row) return e.preventDefault();
           }
         }}
         onCloseAutoFocus={(e) => {
-          if (toNewScene.current) e.preventDefault();
-          toNewScene.current = false;
+          if (toSheet.current) e.preventDefault();
+          toSheet.current = false;
         }}
       >
         <nav aria-label="More">
           <ul className="flex flex-col gap-0.5">
+            {/* At large text on a phone its button leaves the bar (#137). */}
+            {large && <li className="lg:hidden">
+              <button type="button" className={rowClass} aria-haspopup="dialog" data-testid="menu-commands" onClick={pickCommands}>
+                <span className="flex items-center gap-2">
+                  <Command className="h-4 w-4 text-muted-foreground" aria-hidden />
+                  Commands
+                </span>
+              </button>
+            </li>}
             {/* Phones only: from md up New scene is always in the top bar. */}
             <li className="md:hidden">
-              <MoreLink href="/projects/new" testId="menu-new-scene" onPick={pickNewScene}>
+              <MoreLink href="/projects/new" testId="menu-new-scene" onPick={pickSheet}>
                 <span className="flex items-center gap-2">
                   <PenLine className="h-4 w-4 text-muted-foreground" aria-hidden />
                   New scene
@@ -391,17 +486,29 @@ export function MoreMenu() {
                 <span className="text-[11px] text-muted-foreground">Blank, sample or brief</span>
               </MoreLink>
             </li>
-            {MORE_ITEMS.map((item) => (
-              <li key={item.id}>
+            {sceneBrief && (
+              <li className="min-[900px]:hidden">
+                <button type="button" className={`${rowClass} text-foreground`} data-testid="menu-scene-brief" onClick={() => { pickSheet(); sceneBrief.run(); }}>
+                  <span className="flex items-center gap-2">
+                    <FileText className="h-4 w-4 text-muted-foreground" aria-hidden />
+                    Scene brief
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">What this scene started from</span>
+                </button>
+              </li>
+            )}
+            {MORE_ITEMS.map((item) => {
+              const Live = LIVE_NOTES[item.id];
+              return <li key={item.id}>
                 <MoreLink href={item.href} testId={item.testId} onPick={close} current={location === item.href}>
                   <span className="flex items-center gap-2">
                     <item.icon className="h-4 w-4 text-muted-foreground" aria-hidden />
                     {item.label}
                   </span>
-                  <span className="text-[11px] text-muted-foreground">{item.note}</span>
+                  <span className="text-[11px] text-muted-foreground" data-testid={`more-note-${item.id}`}>{Live ? <Live /> : item.note}</span>
                 </MoreLink>
-              </li>
-            ))}
+              </li>;
+            })}
           </ul>
         </nav>
         <section aria-label="Account" data-testid="more-account" className="mt-1.5 border-t border-border pt-1.5">
@@ -416,6 +523,7 @@ export function MoreMenu() {
           </div>
           <div className="px-2.5 pb-1 text-[11px] text-muted-foreground">
             <AppClock />
+            <p data-testid="more-credits"><CreditsNote /></p>
           </div>
           <ul className="flex flex-col gap-0.5">
             <li>
@@ -461,16 +569,32 @@ export function MoreMenu() {
 }
 
 /**
- * Workspace commands (#149): G then F, R or C, and Go to Scenes. Studio keeps
+ * Workspace commands (#149): G then F, R or C, Go to Scenes and Projects. Studio keeps
  * its existing S; Operations keeps its operator-only palette command.
  */
 export function ShellCommands() {
   const [, navigate] = useLocation();
   const { sceneId } = useShellLocation();
   const openWorkspace = useOpenWorkspace();
+  const client = useQueryClient();
+  // Scenes by name in Commands (#362), from the list Scenes itself shows.
+  useEffect(() => {
+    const queryKey = ["/api/dashboard/scenes"];
+    return registerCommandSource({
+      id: "scene",
+      heading: "Scenes",
+      // Offline the read would wait without a word; refuse it, so Commands says so.
+      load: () => onlineManager.isOnline() ? client.fetchQuery({ queryKey, staleTime: 30_000 }) : Promise.reject(new Error("Offline")),
+      items: () => (client.getQueryData<DashboardScene[]>(queryKey) ?? []).map((s) => ({
+        id: s.id, name: s.title, detail: "Open in Studio", run: () => navigate(`/studio/${encodeURIComponent(s.id)}`),
+      })),
+    });
+  }, [client, navigate]);
   useEffect(() => {
     const offs = [
       registerShortcut({ id: "shell-scenes", label: "Go to Scenes", key: "", run: () => navigate("/dashboard"), group: "Shell" }),
+      registerShortcut({ id: "shell-projects", label: "Go to Projects", key: "", run: () => navigate("/projects"), group: "Shell" }),
+      registerShortcut({ id: "shell-deleted", label: "Go to Recently deleted", key: "", run: () => navigate("/recently-deleted"), group: "Shell" }),
       ...(["first-project", "review", "connect"] as const).map((id) =>
         registerShortcut({
           id: `shell-workspace-${id}`,

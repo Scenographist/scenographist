@@ -2,6 +2,7 @@ import { partVisible } from "../../part-tree";
 import type { Scene } from "../../scene";
 import { validateExperiencePlan } from "./schema";
 import { distance, objectFootprint, routeClearance } from "./geometry";
+import { openingsByHost, standingOutlines } from "./passages";
 import {
   checkAnalysisScene,
   checkWork,
@@ -49,6 +50,7 @@ export function analyzeJourneys(
       !["world", "lights", "cameras", "people"].includes(o.group) &&
       !["volume", "opening"].includes(o.kind),
   );
+  const openings = openingsByHost(scene.objects.filter((o) => partVisible(scene.objects, o, objects)));
   const routes = plan.routes.map((route) => {
     let lengthM = 0;
     const waypoints = route.points.map((position, index) => {
@@ -94,8 +96,8 @@ export function analyzeJourneys(
     );
     const conflicts = obstacles.flatMap((o) => {
       const footprint = objectFootprint(o),
-        clearanceM = routeClearance(route.points, [footprint.outline])!;
-      return clearanceM <= route.targetWidthM / 2 + PLAN_EPSILON_M
+        clearanceM = routeClearance(route.points, standingOutlines(o, openings.get(o.id) ?? []));
+      return clearanceM !== null && clearanceM <= route.targetWidthM / 2 + PLAN_EPSILON_M
         ? [
             {
               objectId: o.id,

@@ -3,8 +3,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { PLAYBACK_SETTINGS_KEY, emptyScore } from "@shared/playback/score";
 import { useShortcuts } from "@/lib/shortcuts";
+import { GuidedObjectList } from "./guided-object-list";
 import { GuidedStudio } from "./guided-studio";
-import { clearGap, cueCaptions, footprint, outlineExtent } from "./object-list-model";
+import { exhibitionPlan } from "../../../../tests/fixtures/experience/second-revision";
+import { experienceOf, experienceOp } from "@shared/lens/experience/saved";
+import { clearGap, cueCaptions, objectsByRoom, roomLine, footprint, outlineExtent } from "./object-list-model";
 import { OutlinePlan } from "./outline-plan";
 
 // #137: the synchronized object list, Options and the outline plan.
@@ -55,6 +58,12 @@ it("reads the stored score's cues in playback order as captions naming their obj
   const captions = cueCaptions(scene(benches, { [PLAYBACK_SETTINGS_KEY]: score() }));
   expect(captions.map((c) => c.label)).toEqual(["Arrival", "Archive"]);
   expect(captions[1].objects).toEqual([{ id: "Bench 2", name: "Bench 2" }]);
+  // A light is a scene object too; a zone is not one.
+  for (const [kind, names] of [["light", ["Bench 2"]], ["zone", []]] as const) {
+    const lit = score();
+    lit.tracks[0] = { ...lit.tracks[0], target: { kind, id: "Bench 2" } };
+    expect(cueCaptions(scene(benches, { [PLAYBACK_SETTINGS_KEY]: lit }))[1].objects.map((o) => o.name)).toEqual(names);
+  }
   expect(cueCaptions(scene(benches))).toEqual([]);
   expect(cueCaptions(scene(benches, { [PLAYBACK_SETTINGS_KEY]: { version: 999 } }))).toEqual([]);
 });
@@ -68,7 +77,7 @@ function renderGuided(selected: string[] = [], settings: Scene["settings"] = {},
     history: { pending: false, canUndo: false, canRedo: false, undo: async () => {}, redo: async () => {} },
     connection: "live", view: "plan" as const, onViewChange: vi.fn(), onCamera: vi.fn(), onWorkspace: vi.fn(), onNext: vi.fn(),
     tools: { onRehearse: vi.fn(), onExport: vi.fn(), onShare: vi.fn(), onTakes: vi.fn(), onField: vi.fn(), onNewScene: vi.fn(), onDraw: vi.fn() },
-    placeKeyAvailable: true, guidedRef: { current: null }, walkAvailable: false, edited,
+    placeKeyAvailable: true, guidedRef: { current: null }, edited,
   };
   const view = render(<GuidedStudio {...props} />);
   return { ...view, props, edits, selections };
@@ -162,4 +171,65 @@ it("draws a view-only outline plan with the selection named in text", () => {
   expect(screen.getByRole("img").getAttribute("aria-label")).toBe("Outline plan, drawn without 3D, view only. Bench 2 selected, 1.8 m.");
   expect(document.querySelector('[data-outline="Bench 2"]')!.getAttribute("data-selected")).toBe("true");
   expect(screen.getByTestId("outline-plan").textContent).toContain("Bench 2 · 1.8 m · selected");
+});
+
+// #137: rooms in the order of the visit. Three rooms side by side, 4 m each; B holds a small one, C.
+const zone = (id: string, name: string, x: number, width: number, objectIds: string[] = [], z = 4) => ({ id, name, kind: "experience", objectIds, notes: "",
+  outline: [{ x, z: -z }, { x: x + width, z: -z }, { x: x + width, z }, { x, z }] });
+const rooms = () => {
+  const plan = exhibitionPlan();
+  const op = experienceOp({ ...plan, venue: [{ x: -20, z: -10 }, { x: 20, z: -10 }, { x: 20, z: 10 }, { x: -20, z: 10 }], pointsOfInterest: [], equipment: [], sequence: [],
+    zones: [zone("a", "Arrival", -6, 4), zone("b", "Archive", -2, 4, ["Lamp"]), zone("c", "Niche", -1, 0.8, [], 1), zone("d", "Store", 8, 4)],
+    routes: [{ ...plan.routes[0], beats: undefined, zoneIds: ["b", "a", "b"], stopIds: ["s1", "s2", "s3"], points: [{ x: 0, z: 0 }, { x: -4, z: 0 }, { x: 0, z: 3 }], waypointIds: ["w1", "w2", "w3"], segmentIds: ["g1", "g2"] }],
+  } as never) as { key: string; value: unknown };
+  return { [op.key]: op.value } as Scene["settings"];
+};
+
+it("groups objects by the room they stand in, in the order of the visit", () => {
+  const objects = [object("Crate", 9), object("Bench 1", -4), object("Bench 2", 1), object("Vase", -0.5), object("Lamp", 30), object("Van", 40)];
+  expect(experienceOf({ settings: rooms() } as Scene)?.zones).toHaveLength(4);
+  const read = (settings: Scene["settings"]) => objectsByRoom({ settings }, objects);
+  expect(read(rooms())!.groups.map((g) => [roomLine(g) || g.label, g.objects.map((o) => o.id)])).toEqual([
+    // Lamp stands in no room and was saved with the Archive; Vase stands in the room inside it.
+    ["Room 2 · Archive · stops 1 and 3", ["Bench 2", "Lamp"]], ["Room 1 · Arrival · stop 2", ["Bench 1"]],
+    ["Room 3 · Niche", ["Vase"]], ["Room 4 · Store", ["Crate"]], ["Not in a room", ["Van"]]]);
+  expect(read(rooms())!.routed).toBe(true);
+  expect(read({})).toBeNull();
+  expect(objectsByRoom({ settings: rooms() }, [object("Van", 40)])).toBeNull();
+});
+
+it("shows, finds, steps through and announces the list by room", () => {
+  const selections: unknown[] = [], said: string[] = [];
+  render(<GuidedObjectList scene={scene(benches, rooms())} objects={benches} selected={["Bench 1"]} edited={new Set()} mobile={false}
+    onSelect={(id, extend) => selections.push([id, extend])} onOpen={() => {}} announce={(text) => said.push(text)} />);
+  const names = () => screen.getAllByRole("option").map((row) => row.getAttribute("aria-label"));
+  expect(screen.getAllByRole("group").map((g) => g.getAttribute("aria-label")).filter((l) => /^(Room|Not)/.test(l ?? ""))).toEqual(["Room 2 · Archive · stops 1 and 3", "Room 1 · Arrival · stop 2", "Not in a room"]);
+  expect(names()).toEqual(["Bench 2", "Bench 1", "Opening B"]);
+  expect(screen.getByTestId("guided-list-status").textContent).toBe("Bench 1 selected · 2 of 3 · Room 1 · Arrival · stop 2");
+  const row = screen.getByRole("option", { name: "Bench 1" });
+  row.focus();
+  fireEvent.keyDown(row, { key: "ArrowUp" });
+  expect(selections.at(-1)).toEqual(["Bench 2", false]);
+  expect(said.at(-1)).toBe("Bench 2, Room 2 · Archive · stops 1 and 3, 1.8 m, 1 of 3.");
+  fireEvent.change(screen.getByLabelText("Find objects by name or room"), { target: { value: "arrival" } });
+  expect(names()).toEqual(["Bench 1"]);
+  fireEvent.change(screen.getByLabelText("Find objects by name or room"), { target: { value: "bench" } });
+  expect(names()).toEqual(["Bench 2", "Bench 1"]);
+  // As the heading writes it; the word alone, or "not", is no room.
+  fireEvent.change(screen.getByLabelText("Find objects by name or room"), { target: { value: "room 1" } });
+  expect(names()).toEqual(["Bench 1"]);
+  for (const value of ["room", "not in"]) {
+    fireEvent.change(screen.getByLabelText("Find objects by name or room"), { target: { value } });
+    expect(screen.queryAllByRole("option")).toEqual([]);
+  }
+});
+
+it("selects an object named in a phone's caption quietly, so the visit plays on", () => {
+  const picks: unknown[] = [];
+  render(<GuidedObjectList scene={scene(benches, { [PLAYBACK_SETTINGS_KEY]: score() })} objects={benches} selected={[]} edited={new Set()} mobile
+    onSelect={(...pick) => picks.push(pick)} onOpen={() => {}} announce={() => {}} />);
+  const captions = screen.getByRole("group", { name: "Cue captions" });
+  for (let i = 0; i < 3 && !Array.from(captions.querySelectorAll("button")).some((b) => b.textContent === "Bench 2"); i++) fireEvent.click(screen.getByRole("button", { name: "Next cue caption" }));
+  fireEvent.click(Array.from(captions.querySelectorAll("button")).find((b) => b.textContent === "Bench 2")!);
+  expect(picks).toEqual([["Bench 2", false, true]]);
 });

@@ -1,5 +1,10 @@
 # Draw pointer and resize contract (#151)
 
+The board is no longer a destination. A blank board opens inside New scene from
+**Sketch** and returns one reference image to the brief with **Add to brief**;
+`/draw` without a photo opens New scene with the board ready. Marking up a
+project photo still opens the board on its own page from that photo.
+
 Draw accepts one primary mouse, pen or touch contact at a time and captures its
 pointer until completion. Pointer IDs isolate additional contacts. Tool, colour
 and width are captured at stroke start. A pointer leaving the board continues
@@ -43,8 +48,8 @@ behaves as before. Evidence: `tests/e2e/site-visit-handoff.spec.ts`.
 
 `tests/e2e/draw-pointers.spec.ts` uses the production client/local Worker server.
 Read-only authored user/project responses supply the shell; any API write fails
-the fixture. Generate Vector is enabled using the completed stroke but never
-submitted. Automatic failure captures and Playwright trace artifacts are off.
+the fixture. Add to brief is enabled using the completed stroke but never
+pressed. Automatic failure captures and Playwright trace artifacts are off.
 In-memory compositor frame fences are discarded; they are never saved, attached
 or uploaded. The independent probe emits only aggregate native input-event
 name counts, not raw trace data or arguments.
@@ -66,7 +71,7 @@ cases at 320/390 portrait and 844×320/390 landscape:
 
 | Criterion | Browser evidence |
 | --- | --- |
-| Same stroke enables Generate Vector | Identical nine-point/eight-move route via trusted touch/pen/mouse at both widths; visible ink at a known buffer coordinate, captured movement and rotation to landscape and back |
+| Same stroke enables Add to brief | Identical nine-point/eight-move route via trusted touch/pen/mouse at both widths; visible ink at a known buffer coordinate, captured movement and rotation to landscape and back |
 | Board fits | Positive canvas bounds inside the viewport, actual CSS width equals the configured viewport and no horizontal document overflow; repeat after rotation and return |
 | Touch edges and undo/redo | Captured strokes extend beyond all four edges; edge pixels contain ink; touch undo/redo works after rotation |
 | Resize/rotation retention | Buffer dimensions and native drawing commands/coordinates/styles stay identical; rendered ink remains; line/rectangle/circle/eraser history replays |
@@ -83,7 +88,7 @@ head/full-suite CI evidence is recorded in the PR and issue.
 ## Verification history and limits
 
 Two baseline checks failed before implementation: overflow at 320 px and touch
-leaving Generate Vector disabled at 390 px. Earlier Linux runs failed native
+leaving Generate Vector (Add to brief today) disabled at 390 px. Earlier Linux runs failed native
 touch Undo activation, including an independent plain canvas/button. Full
 Chromium, one CDP session, foreground/stability and compositor readiness alone
 did not resolve this. Those runs are not acceptance passes. At `e07ff9e`, the

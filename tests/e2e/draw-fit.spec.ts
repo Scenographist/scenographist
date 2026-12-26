@@ -3,13 +3,13 @@ import { fixtureOwner } from './fixture-auth';
 
 // #151 (production QA, 23 December 2026): at 390 px the canvas ran to x=473 and
 // Generate Image to x=463. Each size must hold the whole canvas and both
-// generation actions, and a stroke must land where the pointer is at each edge.
+// actions (Cancel and Add to brief, since the board became part of New scene), and a stroke must land where the pointer is at each edge.
 for (const [width, height] of [[320, 568], [390, 844], [430, 932], [568, 320], [844, 390], [932, 430]] as const) {
   test(`Draw fits and draws edge to edge at ${width}x${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await fixtureOwner(page.context(), `draw-fit-${width}`);
     await page.goto('/draw');
-    const canvas = page.locator('canvas').first();
+    const canvas = page.getByTestId('canvas-drawing');
     await expect(canvas).toBeVisible();
     const inside = async (label: string, target = canvas) => {
       await target.scrollIntoViewIfNeeded();
@@ -18,7 +18,7 @@ for (const [width, height] of [[320, 568], [390, 844], [430, 932], [568, 320], [
       expect(b.x + b.width, label).toBeLessThanOrEqual(width);
       return b;
     };
-    for (const name of [/^Generate Vector/, /^Generate Image/]) {
+    for (const name of [/^Cancel$/, /^Add to brief$/]) {
       const b = await inside(String(name), page.getByRole('button', { name }));
       expect(b.height).toBeGreaterThanOrEqual(24);
     }
@@ -37,6 +37,6 @@ for (const [width, height] of [[320, 568], [390, 844], [430, 932], [568, 320], [
     await page.mouse.up();
     const [l, t, r, b] = await ink();
     for (const [value, want, size] of [[l, 3, box.width], [t, 3, box.height], [r, w, box.width], [b, h, box.height]] as const) expect(Math.abs(value * size - want)).toBeLessThanOrEqual(4);
-    await expect(page.getByRole('button', { name: /^Generate Vector/ })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Add to brief', exact: true })).toBeEnabled();
   });
 }

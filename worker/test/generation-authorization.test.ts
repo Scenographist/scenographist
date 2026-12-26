@@ -5,10 +5,10 @@
  */
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { json, makeSuperAdmin, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { priceTable, spendCeiling } from "../services/pricing";
 import { recoverySection } from "../services/recovery/consistency";
-import { settleWorkspaceCredits, workspaceCreditBalance } from "../services/workspace-credits";
+import { HELD_AFTER_SECONDS, settleWorkspaceCredits, workspaceCreditBalance } from "../services/workspace-credits";
 
 const PRICE = 3, MICRO = 1_000_000;
 const originalAi = env.AI;
@@ -104,13 +104,25 @@ describe.each(names)("%s", (name) => {
     expect(await balance()).toEqual({ available: 97 * MICRO, reserved: 0, spent: PRICE * MICRO });
   });
 
-  it("releases the credits when no image comes back", async () => {
+  it("charges nothing when the model answers without an image", async () => {
     offer(); await fund(100);
-    for (const broken of [async () => ({}), async () => { throw new Error("synthetic outage"); }]) {
-      image = broken;
-      await send({ confirm: confirm() });
-    }
+    image = async () => ({});
+    await send({ confirm: confirm() });
     expect(await balance()).toEqual({ available: 100 * MICRO, reserved: 0, spent: 0 });
+  });
+
+  it("keeps the credits reserved when the model call fails without an answer", async () => {
+    offer(); await fund(100);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    image = async () => { throw new Error("synthetic outage"); };
+    const once = { confirm: confirm() };
+    const res = await send(once);
+    expect(await res.text()).not.toContain("synthetic outage");
+    const HELD = { available: 97 * MICRO, reserved: PRICE * MICRO, spent: 0 };
+    expect(await balance()).toEqual(HELD);
+    const again = await send(once);
+    expect([again.status, await reason(again)]).toEqual([409, "already_submitted"]);
+    expect(await balance()).toEqual(HELD);
   });
 
   it("is refused to a visitor, an ended session and another account, and charges nobody", async () => {
@@ -272,13 +284,21 @@ describe("the spend ceiling (#547)", () => {
     expect([res.status, await reason(res)]).toEqual([402, "insufficient"]);
   });
 
-  it("frees the ceiling when a request fails or its period ends, but never for an unknown outcome", async () => {
+  it("frees the ceiling when an admin finds the model never ran or its period ends, but never for an unknown outcome", async () => {
     offer(); await fund(100);
     spendCeiling.approved = { accountCredits: PRICE, totalCredits: 1000, days: 30 };
     const works = image;
     image = async () => { throw new Error("synthetic outage"); };
-    await routes.generate({ confirm: confirm() });
+    const failed = confirm();
+    await routes.generate({ confirm: failed });
     image = works;
+    // The service gave no answer, so the credits still count.
+    expect((await routes.generate({ confirm: confirm() })).status).toBe(429);
+    const admin = await makeSuperAdmin(await registerUser("settles@example.test"), "sub-settles");
+    await age(HELD_AFTER_SECONDS + 1);
+    expect((await requestAs(admin, "/api/admin/credits/settle", json("POST", {
+      userId: user.id, jobId: `image:${failed.operationId}`, outcome: "not-run", evidence: "Checked the provider log",
+    }))).status).toBe(200);
     expect((await routes.generate({ confirm: confirm() })).status).toBe(200);
     await age(29 * DAY);
     expect((await routes.generate({ confirm: confirm() })).status).toBe(429);

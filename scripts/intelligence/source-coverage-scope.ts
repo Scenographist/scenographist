@@ -15,3 +15,6 @@ export const notMeasured = (kind: CollectorKind) => [kind === "workerd"
 
 export const inScope = (kind: CollectorKind, file: string) => SCOPES[kind].some((s) => file.startsWith(`${s}/`)) && /\.tsx?$/.test(file) && !file.endsWith(".d.ts") &&
   !/\.test\.tsx?$/.test(file) && !/^(client\/src|worker)\/test\//.test(file);
+
+/** How many tests really ran. A skipped or todo test did not, and Vitest calls a file with only those passed. */
+export const ranTests = (tests: Iterable<{ result(): { state: string } }>) => [...tests].filter((t) => ["passed", "failed"].includes(t.result().state)).length;

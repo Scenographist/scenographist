@@ -58,7 +58,7 @@ export const MAX_PLACEHOLDER_HEX_RUN = 7;
 export const MAX_PLACEHOLDER_HEX_TOTAL = 8;
 /** The most decimal digits a placeholder may contain. */
 export const MAX_PLACEHOLDER_DIGITS = 4;
-export const KILL_SWITCH_MUST_DISABLE = ['ingestion-endpoint', 'queue-consumer', 'cron-triggers', 'gpu-consumption'];
+export const KILL_SWITCH_MUST_DISABLE = ['ingestion-endpoint', 'queue-consumer', 'cron-triggers', 'gpu-consumption', 'local-install'];
 /** The ingestion kind of the reviewer's signed, engage-only kill switch request. */
 export const KILL_SWITCH_KIND = 'kill-switch';
 /** The authority resource of the public key registry, and the longest the Worker may cache it. */
@@ -920,7 +920,8 @@ export function checkPlan(plan, { production, matrix, exampleSource = null, metr
     if (n === 0) f('approval-step-missing', '/approvals/steps', `no provision step covers ${JSON.stringify(id)}`);
     if (n > 1) f('approval-step-invalid', '/approvals/steps', `${n} provision steps cover ${JSON.stringify(id)}; exactly one is required`);
   }
-  for (const [action, resource] of [['spend', 'budget'], ['store-secret', 'secrets']]) {
+  const deployed = [...[plan.worker, plan.metricsWorker].map((w) => w?.id).filter((id) => typeof id === 'string'), 'crons', 'kill-switch'];
+  for (const [action, resource] of [['spend', 'budget'], ['store-secret', 'secrets'], ...deployed.map((id) => ['deploy', id])]) {
     if (resource === 'secrets' && list(plan.secrets).length === 0) continue;
     if (!steps.some((s) => s?.action === action && list(s.resources).includes(resource))) f('approval-step-missing', '/approvals/steps', `no ${action} step covers ${resource}`);
   }

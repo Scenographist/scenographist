@@ -18,7 +18,7 @@ import { requireAdapter, updateWorldNode } from "../services/adapters";
 import { CREDIT, estimate } from "../services/pricing";
 import { blockoutLayout, layoutPrompt } from "../services/worldLayout";
 import type { GenerationRequest } from "../queue";
-import { qualitySchema } from "../../shared/dress";
+import { qualitySchema, RECONCILIATION_REQUIRED } from "../../shared/dress";
 import {
   defaultWorldParams,
   newWorldObject,
@@ -124,6 +124,10 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
     throw badRequest("The image must be one of your uploads");
   // The key first, so a missing key reads "not configured" whatever else is set.
   requireAdapter(c.env, "world", PROVIDER);
+  if (input.worldId) {
+    const [latest] = await objectJobs(c.env, userId, c.req.param("id"), input.worldId);
+    if (latest?.reconciliationRequired) throw new ApiError(409, RECONCILIATION_REQUIRED);
+  }
   const scene = await readScene(c.env, userId, c.req.param("id"));
   const name =
     input.name ?? (input.prompt ? input.prompt.slice(0, 60) : "World");

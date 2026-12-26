@@ -137,7 +137,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       await page.getByRole('dialog').getByRole('button', { name: 'Bench 2', exact: true }).click();
       await expect(strip).toContainText('Bench 2 · selected');
       await info.attach(`field-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
-      for (const [tool, action] of [['Measure', 'Measure coordinates'], ['Note', 'Save draft']]) {
+      for (const [tool, action] of [['Measure', 'Pick in viewport'], ['Note', 'Save draft']]) {
         await nav.getByRole('button', { name: new RegExp(`^${tool}`) }).click();
         await expect.poll(() => mint(page)).toEqual([action]);
         await page.keyboard.press('Escape');

@@ -432,7 +432,8 @@ export function sceneAssetKeys(scene: Pick<Scene, "settings">) {
 }
 export class SceneValidationError extends Error {
   constructor(readonly violations: SceneViolation[]) {
-    super(violations.map((v) => v.message).join("; "));
+    // One rule can be broken against several objects: say its sentence once.
+    super(Array.from(new Set(violations.map((v) => v.message))).join("; "));
   }
 }
 export function bytes(value: unknown) {
@@ -802,6 +803,17 @@ export function replacementOps(
   // first, then restore the explicit part params, independent of node order.
   return [...ops.filter(o=>o.type==='add'||o.type==='remove'), ...ops.filter(o=>o.type==='set asset'), ...ops.filter(o=>o.type!=='add'&&o.type!=='remove'&&o.type!=='set asset'), ...tail];
 }
+/** Conservative rotated AABBs. Only sibling objects of the same group collide;
+ * parent/child and cross-group intersections are intentional. */
+export const mayCollide = (a: SceneObject, b: SceneObject) =>
+  a.group === b.group && a.parentId === b.parentId && !!kindRegistry.get(a.kind)?.overlap && !!kindRegistry.get(b.kind)?.overlap;
+/** Touching is allowed. */
+export const boxesOverlap = (a: Box, b: Box) =>
+  (["x", "y", "z"] as const).every((k) => Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k]) > 1e-7);
+export const outsideBounds = (box: Box, b: Scene["bounds"], eps = 1e-7) =>
+  box.min.x < -b.width / 2 - eps || box.max.x > b.width / 2 + eps ||
+  box.min.z < -b.depth / 2 - eps || box.max.z > b.depth / 2 + eps ||
+  box.min.y < -eps || box.max.y > b.height + eps;
 /** Whether objects of this kind must stay inside the scene boundary. */
 export const takesBounds = (kind: string) => kindRegistry.get(kind)?.bounds === true;
 export function validateScene(scene: Scene): SceneViolation[] {
@@ -865,50 +877,23 @@ export function validateScene(scene: Scene): SceneViolation[] {
       seen.add(parent);
       parent = ids.get(parent)!.parentId;
     }
-    const box = objectBox(o),
-      b = scene.bounds,
-      eps = 1e-7;
+    const box = objectBox(o);
     if (![...Object.values(box.min), ...Object.values(box.max)].every(Number.isFinite)) {
       add("non-finite", "Transform produces non-finite world bounds", o.id);
       continue;
     }
-    if (
-      kindRegistry.get(o.kind)?.bounds &&
-      (box.min.x < -b.width / 2 - eps ||
-        box.max.x > b.width / 2 + eps ||
-        box.min.z < -b.depth / 2 - eps ||
-        box.max.z > b.depth / 2 + eps ||
-        box.min.y < -eps ||
-        box.max.y > b.height + eps)
-    )
+    if (takesBounds(o.kind) && outsideBounds(box, scene.bounds))
       add("out-of-bounds", "Object lies outside the footprint or height", o.id);
   }
   // Calculate each rotated box once. The pairwise loop is bounded by the
   // object budget, but recomputing trigonometry for every pair made large
   // scene edits unnecessarily expensive.
   const boxes = new Map(scene.objects.map((o) => [o.id, objectBox(o)]));
-  // Conservative rotated AABBs. Only sibling objects of the same group collide;
-  // parent/child and cross-group intersections are intentional. Touching is allowed.
   for (let i = 0; i < scene.objects.length; i++)
     for (let j = i + 1; j < scene.objects.length; j++) {
       const a = scene.objects[i],
         b = scene.objects[j];
-      if (
-        a.group !== b.group ||
-        a.parentId !== b.parentId ||
-        !kindRegistry.get(a.kind)?.overlap ||
-        !kindRegistry.get(b.kind)?.overlap
-      )
-        continue;
-      const aa = boxes.get(a.id)!,
-        bb = boxes.get(b.id)!;
-      if (
-        (["x", "y", "z"] as const).every(
-          (k) =>
-            Math.min(aa.max[k], bb.max[k]) - Math.max(aa.min[k], bb.min[k]) >
-            1e-7,
-        )
-      )
+      if (mayCollide(a, b) && boxesOverlap(boxes.get(a.id)!, boxes.get(b.id)!))
         add("overlap", "Sibling objects in the same group overlap", a.id, b.id);
     }
   errors.push(...authoringViolations(scene));

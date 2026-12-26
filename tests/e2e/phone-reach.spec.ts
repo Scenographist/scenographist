@@ -146,7 +146,7 @@ for (const size of phones) test(`the status line leaves the scene its height in 
         await page.getByRole('button', { name: /^Select/ }).tap();
         await page.getByRole('dialog').getByRole('button', { name: 'Bench', exact: true }).tap();
         await page.getByRole('button', { name: 'Dimensions', exact: true }).tap();
-        const sheet = page.getByRole('dialog', { name: 'More tools' }), width = sheet.getByLabel('size width', { exact: true });
+        const sheet = page.getByRole('dialog', { name: 'Dimensions of Bench' }), width = sheet.getByLabel('Width', { exact: true });
         await width.fill('2');await width.press('Enter');
         await expect(words).toContainText('1 change not saved yet');
         await sheet.getByRole('button', { name: 'Close', exact: true }).tap();
@@ -181,7 +181,8 @@ for (const size of phones) test(`first run: Try a sample, Create and a refusal a
     const sample = page.getByTestId('button-try-sample');
     await expect(sample).toBeFocused();
     await thumb(sample, 'Try a sample');
-    await expect(page.getByRole('list', { name: 'Sample rooms' }).getByRole('listitem')).toHaveText(['1Entrance', '2Projection', '3Quiet exit']);
+    // The sample's rooms, drawn as its plan (#362).
+    await expect(page.getByTestId('sample-plan').getByRole('img', { name: /plan: Arrival, Archive, Reveal,/ })).toBeVisible();
     await info.attach('first-run', { body: await page.screenshot(), contentType: 'image/png' });
     await sample.tap();
     const sheet = page.getByRole('dialog', { name: 'New scene' }), create = sheet.getByRole('button', { name: /^Create project and scene/ });

@@ -14,13 +14,15 @@ product files on disk are not changed.
 
 ```bash
 SHA="$(git rev-parse HEAD)"
-node --import tsx scripts/intelligence/source-coverage.ts vitest --commit "$SHA" --out client.json client/src/lib/lod-core.test.ts
-node --import tsx scripts/intelligence/source-coverage.ts browser --commit "$SHA" --out browser.json /dev/gallery
-node --import tsx scripts/intelligence/source-coverage.ts worker --commit "$SHA" --out worker.json worker/test/scenes.test.ts
+node --import tsx scripts/intelligence/source-coverage.ts vitest --commit "$SHA" --out /tmp/client.json client/src/lib/lod-core.test.ts
+node --import tsx scripts/intelligence/source-coverage.ts browser --commit "$SHA" --out /tmp/browser.json /dev/gallery
+node --import tsx scripts/intelligence/source-coverage.ts worker --commit "$SHA" --out /tmp/worker.json worker/test/scenes.test.ts
 ```
 
 Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to use an installed Chromium. Exit
-codes: 0 written; 1 written, but a run failed; 2 refused, nothing written.
+codes: 0 written; 1 written, but a run failed; 2 refused, nothing written. A report
+covers only the files it was given: compare `runs` with the full list before
+calling it a full run.
 
 ## Denominators
 
@@ -30,7 +32,8 @@ function it never compiled:
 - **functions:** every function with a body. Two functions with the same name
   on one line are one symbol.
 - **lines:** every line where a statement starts, without imports, function
-  declarations, types and directives such as `"use client"`.
+  declarations, types and directives such as `"use client"`. A line counts when
+  any statement on it ran, so `if (!x) return` counts although it never returned.
 - **files:** every `.ts` and `.tsx` file except tests, in `client/src` and
   `shared` for the client collectors, in `worker` and `shared` for the Worker
   collector. A file that no run loaded is listed in `notLoaded` and counts as not
@@ -43,9 +46,11 @@ not add the client and Worker totals together.
 
 ## What is refused
 
-A script made from text other than the commit's, an untracked file, a missing
-source map, a counter for a site that does not exist, a test of the other suite, and a report whose totals, symbols or
-digest disagree. A page that shows nothing, throws, or fails to load a module is
+A checkout that is not at the commit or has changes, test files included; a test
+file in which no test ran (all skipped, todo or none); a script made from text
+other than the commit's; an untracked file; a missing source map; a counter for
+a site that does not exist; a test of the other suite; and a report whose
+totals, symbols or digest disagree. A page that shows nothing, throws, or fails to load a module is
 recorded as `passed: false`. In the browser only the local dev server is
 reachable, and it has no API, so pages that need data show their empty state.
 

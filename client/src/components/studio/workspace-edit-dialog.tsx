@@ -6,16 +6,18 @@ import { Input } from "@/components/ui/input";
 import { apiRequest } from "@/lib/queryClient";
 import { useShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
-import type { Scene } from "@shared/scene";
+import type { Scene, SceneOp, SceneViolation } from "@shared/scene";
 import type { SpatialQuantity } from "@shared/spatial-intent";
+import type { Direction, Observer } from "@shared/spatial-meaning";
 import type { WorkspaceAction } from "@shared/workspace-edit";
 import type { WorkspaceHelp } from "@shared/workspace-repairs";
+import { ConflictPlan } from "./conflict-plan";
 
 type Approval = { id: string; digest: string; quotedCredits: 0 };
 type Preview =
   | ({ state: "ready"; before: number; after: number; revision: number; evidence: SpatialQuantity } & Approval)
   | { state: "clarify"; reason: string }
-  | { state: "blocked"; violations: { message: string }[]; help?: WorkspaceHelp | null };
+  | { state: "blocked"; revision: number; op?: SceneOp; violations: SceneViolation[]; help?: WorkspaceHelp | null };
 
 /** Why nothing is offered, in the designer's terms. */
 function noAlternative(help: Exclude<WorkspaceHelp, { state: "alternatives" }>): string {
@@ -23,10 +25,12 @@ function noAlternative(help: Exclude<WorkspaceHelp, { state: "alternatives" }>):
     case "conflict": return `Inside the scene boundary, no value here can meet: ${help.requirements.join("; ")}.`;
     case "no-room": return "This object does not fit inside the scene boundary at any value here.";
     case "keep-current": return `The current ${formatLength(help.current, undefined, 3)} is the closest value that passes.`;
-    case "other-checks": return `The closest values that meet your requirements fail another check: ${help.messages.join("; ")}.`;
+    case "in-the-way": return `Inside the scene boundary, every value here is blocked. In the way: ${help.objects.join(", ")}.${help.requirements.length ? ` Not met: ${help.requirements.join("; ")}.` : ""}`;
+    case "other-checks": return `The closest values that meet your requirements fail another check: ${help.messages.join("; ")}. Values further away were not tried.`;
     case "locked": return "It is locked. Unlock it before changing it.";
     case "unknown": return `Some requirements can't be measured${help.requirements.length ? `: ${help.requirements.join("; ")}` : ""}. Fix them first.`;
     case "inconclusive": return "No checked alternative was found. One may still exist.";
+    case "not-searched": return "Other values were not tried for this kind of change. A different one may still pass.";
   }
 }
 
@@ -35,9 +39,12 @@ export function WorkspaceEditDialog({ scene }: { scene: Scene }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState("");
-  const [operation, setOperation] = useState<"width" | "x" | "left" | "right">("width");
+  const [operation, setOperation] = useState<"width" | "x" | "left" | "right" | "offset">("width");
   const [reference, setReference] = useState("");
   const [observer, setObserver] = useState<"facing-positive-z" | "facing-negative-z" | null>(null);
+  const [direction, setDirection] = useState<Direction | "">("");
+  const [side, setSide] = useState<Observer | "">("");
+  const [measure, setMeasure] = useState<"centres" | "clear-gap" | "">("");
   const [text, setText] = useState("");
   const [locale, setLocale] = useState<SpatialQuantity["locale"]>("en");
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -47,7 +54,8 @@ export function WorkspaceEditDialog({ scene }: { scene: Scene }) {
   const [pending, setPending] = useState(false);
   const input = useId();
   const base = `/api/scenes/${scene.id}/workspace-edit`;
-  const relative = operation === "left" || operation === "right";
+  const relative = operation === "left" || operation === "right", offset = operation === "offset";
+  const sided = direction === "left" || direction === "right" || direction === "front" || direction === "behind";
 
   const openFromPalette = useCallback(() => trigger.current?.click(), []);
   useShortcut({ id: "studio-workspace-edit", label: "Preview a spatial edit", key: "", run: openFromPalette });
@@ -58,7 +66,9 @@ export function WorkspaceEditDialog({ scene }: { scene: Scene }) {
     const action: WorkspaceAction = alternative ? alternative : operation === "width"
       ? { kind: "resize", axis: "width", mode: "delta", target, quantity }
       : operation === "x" ? { kind: "position", axis: "x", target, quantity }
-        : { kind: "relative", target, reference, observer, direction: operation, quantity };
+        : operation === "offset" ? { kind: "offset", target, anchor: reference || null, direction: direction as Direction,
+          observer: sided ? side || null : null, measure: reference ? measure || null : null, quantity }
+          : { kind: "relative", target, reference, observer, direction: operation, quantity };
     setPending(true);
     resetPreview();
     try {
@@ -115,6 +125,7 @@ export function WorkspaceEditDialog({ scene }: { scene: Scene }) {
               onChange={e => { setOperation(e.target.value as typeof operation); resetPreview(); }}>
               <option value="width">Change width by</option><option value="x">Set world X to</option>
               <option value="left">Move left of</option><option value="right">Move right of</option>
+              <option value="offset">Move in a direction</option>
             </select></label>
             {relative && <>
               <label className="space-y-1 text-sm">Reference object<select className={selectClass} value={reference}
@@ -124,6 +135,29 @@ export function WorkspaceEditDialog({ scene }: { scene: Scene }) {
                 <option value="">Choose whose direction</option><option value="facing-positive-z">Performer, facing the audience (+Z)</option>
                 <option value="facing-negative-z">Audience, facing the stage (−Z)</option>
               </select></label>
+            </>}
+            {offset && <>
+              <label className="space-y-1 text-sm">Direction<select className={selectClass} value={direction} required
+                onChange={e => { setDirection(e.target.value as Direction); resetPreview(); }}>
+                <option value="">Choose direction</option>
+                <option value="upstage">Upstage</option><option value="downstage">Downstage</option>
+                <option value="left">Left</option><option value="right">Right</option>
+                <option value="front">In front</option><option value="behind">Behind</option>
+                <option value="above">Up</option><option value="below">Down</option>
+              </select></label>
+              <label className="space-y-1 text-sm">Measured from<select className={selectClass} value={reference}
+                onChange={e => { setReference(e.target.value); resetPreview(); }}><option value="">Where it is now</option>{objects}</select></label>
+              {sided && <label className="space-y-1 text-sm">Whose side<select className={selectClass} value={side}
+                onChange={e => { setSide(e.target.value as Observer); resetPreview(); }}>
+                <option value="">Choose whose side</option><option value="audience">Audience, facing the stage</option>
+                <option value="performer">Performer, facing the audience</option>
+                <option value="object">{reference ? "The measured object's own side" : "The object's own side"}</option>
+              </select></label>}
+              {reference && <label className="space-y-1 text-sm">Distance is<select className={selectClass} value={measure}
+                onChange={e => { setMeasure(e.target.value as typeof measure); resetPreview(); }}>
+                <option value="">Choose how to measure</option><option value="centres">Between centres</option>
+                <option value="clear-gap">Clear gap between them</option>
+              </select></label>}
             </>}
             <label htmlFor={input} className="space-y-1 text-sm">Quantity with units
               <Input id={input} className="h-11 sm:h-9" value={text} dir="auto" placeholder="20 cm" required maxLength={140}
@@ -139,7 +173,8 @@ export function WorkspaceEditDialog({ scene }: { scene: Scene }) {
         </form>
         {preview?.state === "ready" && (
           <section aria-label="Previewed edit" className="space-y-2 border p-3">
-            <p><bdi>{preview.evidence.text}</bdi> · {formatLength(preview.before, undefined, 3)} → {formatLength(preview.after, undefined, 3)}</p>
+            <p><bdi>{preview.evidence.text}</bdi> · {offset && "centre distance in this direction "}{formatLength(preview.before, undefined, 3)} → {formatLength(preview.after, undefined, 3)}</p>
+            {offset && <p className="text-muted-foreground">Only this direction changes. The object keeps its place in the others.</p>}
             <p className="text-muted-foreground">{preview.evidence.evidence === "checked-alternative" ? "Checked alternative you chose" : "Designer-supplied"} · revision {preview.revision} · 0 credits</p>
             {preview.revision !== scene.revision && <p role="status">The scene changed. Preview again.</p>}
             <div className="flex flex-wrap gap-2">
@@ -153,6 +188,8 @@ export function WorkspaceEditDialog({ scene }: { scene: Scene }) {
           <ul aria-label="Conflicting requirements" className="list-inside list-disc text-destructive">
             {preview.violations.map((item, index) => <li key={index}>{item.message}</li>)}
           </ul>
+          {preview.op && preview.revision === scene.revision && <ConflictPlan scene={scene} asked={preview.op} violations={preview.violations}
+            closest={preview.help?.state === "alternatives" ? preview.help.alternatives[0]?.op : undefined} />}
           {preview.help?.state === "alternatives" ? (
             <section aria-label="Checked alternatives" className="space-y-2 border p-3">
               <p>You asked for {formatLength(preview.help.requested, undefined, 3)}. The closest values that pass every check:</p>

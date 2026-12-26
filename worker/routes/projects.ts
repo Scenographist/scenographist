@@ -6,7 +6,9 @@ import { sceneRequest } from "../services/scene";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
+import type { ProjectListItem } from "../../shared/schema";
 import { toProject, toProjectChat, toProjectVersion, type ProjectRow, type ProjectChatRow, type ProjectVersionRow } from "../db/rows";
+import { liveProject, liveScene, seesDeleted } from "../db/deleted";
 import { badRequest, notFound, ApiError } from "../lib/errors";
 import { projectId, chatId, versionId, now } from "../lib/ids";
 
@@ -92,7 +94,7 @@ async function ownedProject(
   userId: string,
 ): Promise<ProjectRow> {
   const row = await db
-    .prepare("SELECT * FROM projects WHERE id = ? AND user_id = ?")
+    .prepare(`SELECT * FROM projects WHERE id = ? AND user_id = ?${seesDeleted(db) ? "" : ` AND ${liveProject("projects.id")}`}`)
     .bind(id, userId)
     .first<ProjectRow>();
   if (!row) throw notFound("Project not found");
@@ -100,18 +102,33 @@ async function ownedProject(
 }
 
 projects.get("/api/projects", async (c) => {
+  // Work in a scene is work in its project (#353): the project's updated time
+  // is its own or its newest scene's, whichever is later. Read, not written, so
+  // an edit costs no second write and a project without scenes keeps its time.
   const { results } = await c.env.DB.prepare(
-    "SELECT * FROM projects WHERE user_id = ? ORDER BY updated_at DESC",
+    // SQLite takes the bare title and bounds from the row that holds the MAX.
+    `SELECT p.*, MAX(p.updated_at, COALESCE(w.at, '')) AS worked_at, COALESCE(w.scenes, 0) AS scenes, w.title AS last_title, w.bounds AS last_bounds
+     FROM projects p
+     LEFT JOIN (SELECT project_id, MAX(updated_at) AS at, COUNT(*) AS scenes, title, bounds FROM scenes
+       WHERE user_id = ?1 AND ${liveScene("scenes.id")} GROUP BY project_id) w ON w.project_id = p.id
+     WHERE p.user_id = ?1 AND ${liveProject("p.id")} ORDER BY worked_at DESC`,
   )
     .bind(c.get("userId"))
-    .all<ProjectRow>();
+    .all<ProjectRow & { worked_at: string; scenes: number; last_title: string | null; last_bounds: string | null }>();
 
-  return c.json(results.map(toProject));
+  return c.json(results.map((row): ProjectListItem => ({
+    ...toProject({ ...row, updated_at: row.worked_at }),
+    sceneCount: row.scenes,
+    lastScene: row.last_title === null ? null : { title: row.last_title, footprint: JSON.parse(row.last_bounds!) },
+  })));
 });
 
 projects.get("/api/projects/:id", async (c) => {
   const row = await ownedProject(c.env.DB, c.req.param("id"), c.get("userId"));
-  return c.json(toProject(row));
+  const scene = await c.env.DB.prepare(`SELECT MAX(updated_at) AS at FROM scenes WHERE project_id = ? AND user_id = ? AND ${liveScene("scenes.id")}`)
+    .bind(row.id, row.user_id)
+    .first<{ at: string | null }>();
+  return c.json(toProject(scene?.at && scene.at > row.updated_at ? { ...row, updated_at: scene.at } : row));
 });
 
 /** Plan ordering, for comparing a requested chatType against what's paid for. */
@@ -216,7 +233,8 @@ projects.delete("/api/projects/:id", async (c) => {
     const scenes = await c.env.DB.prepare("SELECT id FROM scenes WHERE project_id=? AND user_id=?").bind(projectId, userId).all<{id:string}>();
     for (const scene of scenes.results) {
       const res = await sceneRequest(c.env,userId,scene.id,"/delete","DELETE");
-      if (!res.ok) throw new ApiError(503,"Could not clear scene state; retry deletion");
+      // 404: another deletion of this project cleared that scene a moment ago, so it has no state left.
+      if (!res.ok && res.status !== 404) throw new ApiError(503,"Could not clear scene state; retry deletion");
     }
     await deleteProjectFiles(c.env, userId, projectId);
     await deleteProjectCadMeshes(c.env, userId, projectId);

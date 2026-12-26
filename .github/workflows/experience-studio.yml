@@ -5,7 +5,10 @@ on:
       - '.github/workflows/experience-studio.yml'
       - 'client/src/components/experience/**'
       - 'client/src/components/studio/**'
+      - 'client/src/components/rehearsal/**'
+      - 'client/src/pages/studio.tsx'
       - 'shared/lens/experience/**'
+      - 'shared/lens/film/optics.ts'
       - 'tests/e2e/experience-journey*.spec.ts'
       - 'tests/fixtures/experience/**'
       # Shared browser harness the journey specs run through.
@@ -23,7 +26,10 @@ on:
       - '.github/workflows/experience-studio.yml'
       - 'client/src/components/experience/**'
       - 'client/src/components/studio/**'
+      - 'client/src/components/rehearsal/**'
+      - 'client/src/pages/studio.tsx'
       - 'shared/lens/experience/**'
+      - 'shared/lens/film/optics.ts'
       - 'tests/e2e/experience-journey*.spec.ts'
       - 'tests/fixtures/experience/**'
       # Shared browser harness the journey specs run through.

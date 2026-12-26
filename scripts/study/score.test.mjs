@@ -37,6 +37,15 @@ test('a complete human cohort of five successes is valid and passes', () => {
   assert.equal(out.criteria.journeys.yes, 5);
 });
 
+test('first sessions on different samples are never one cohort', () => {
+  const r = record();
+  for (const s of r.sessions.slice(2)) s.sampleFixture = 'harbour-light/1';
+  assert.match(validate(r).errors.join(), /different samples \(empty-scene, harbour-light\/1\)/);
+  assert.notEqual(score(r).status, 'pass');
+  for (const s of r.sessions) s.sampleFixture = 'harbour-light/1';
+  assert.deepEqual(validate(r).errors, []);
+});
+
 test('four complete journeys out of five meet the #362 threshold', () => {
   const r = record();
   r.sessions[2] = setTask(r.sessions[2], 'T7-handoff', { status: 'failed' });
@@ -249,7 +258,8 @@ test('compare pairs only the same code on the same device and fixture', () => {
   const after = record();
   after.build = { commit: 'abc1234', ref: 'pull/400' };
   after.sessions[1].device = { class: 'phone', label: 'D9' };
-  after.sessions[2].sampleFixture = 'sha256:aa11';
+  // A retest on other content: allowed in the record, never paired.
+  after.sessions.push({ ...after.sessions[2], attempt: 2, previousAttempt: 1, sampleFixture: 'harbour-light/1' });
   after.sessions[3].pairingCode = 'ZZ22';
   after.sessions[0] = setTask(after.sessions[0], 'T2-place', { perf: { load: 'repeat', sampleId: 'R3' } });
   before.sessions[0] = setTask(before.sessions[0], 'T2-place', { perf: { load: 'cold', sampleId: 'R3' } });

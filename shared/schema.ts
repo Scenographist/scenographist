@@ -115,6 +115,31 @@ export interface Project {
   updatedAt: string;
 }
 
+/** GET /api/projects: a project with what the list says about its scenes (#353). */
+export interface ProjectListItem extends Project {
+  sceneCount: number;
+  /** The scene saved last; null without scenes. */
+  lastScene: { title: string; footprint: { width: number; depth: number; height: number } } | null;
+}
+
+/** How long a deleted project or scene can be restored. */
+export const DELETED_DAYS = 30;
+/** One row of Recently deleted. */
+export interface DeletedItem {
+  kind: "project" | "scene";
+  id: string;
+  title: string;
+  /** A scene's project. */
+  projectTitle?: string;
+  /** The scene's project is deleted too, so that one is restored first. */
+  projectDeleted?: boolean;
+  /** A project's scenes that were deleted with it. */
+  sceneCount?: number;
+  deletedAt: string;
+  /** Restore works until then; after it the item is deleted for good. */
+  expiresAt: string;
+}
+
 export interface InsertProject {
   title: string;
   category: ProjectCategory;

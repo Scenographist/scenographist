@@ -43,9 +43,9 @@ This tracker maps L0–L5 to the phases in the local implementation-readiness ro
 Use Python 3 and the seven approved local archives named `SCENO-CHATGPT2-LOCAL-INTEL-Wave01-Bundle.zip` through `Wave07`. Only the selected TSV members are read.
 
 ```sh
-python3 -I scripts/intelligence/research-catalogue.py --source /path/to/local/bundles --out /path/to/private/catalogue.json
-python3 -I scripts/intelligence/research-catalogue.py --source /path/to/local/bundles --verify /path/to/private/catalogue.json
+python3 -I scripts/intelligence/research-catalogue.py --source /path/to/local/bundles --out /path/to/private/catalogue.json --ids 162
+python3 -I scripts/intelligence/research-catalogue.py --source /path/to/local/bundles --verify /path/to/private/catalogue.json --ids 162
 node --test scripts/intelligence/research-catalogue.test.mjs
 ```
 
-Identical import returns the same bytes and counts. A changed source requires a new output path. A conflicting existing report is refused. Roll back by using a previously verified report with its original source archives; this has no effect on admission or active generations. Missing originals, malformed input outside the recorded legacy case and ambiguous archives fail before publication. Independent rights review and resolution of remaining historical associations stay open.
+Identical import returns the same bytes and counts. A changed source requires a new output path. A conflicting existing report is refused. Roll back by using a previously verified report with its original source archives; this has no effect on admission or active generations. An original row whose ID can't be read is refused by its place in the source, and `--ids` refuses any other number of originals. It counts them, so compare the later IDs with the earlier report. A revision row with a misspelled ID is kept as it is, but it is missing from that ID's history. Both checks are newer than the readback above, and nobody has run them on the seven archives yet. Evidence is joined by its ID across all archives, so an ID used for two different things would share one link. Missing originals, malformed input outside the recorded legacy case and ambiguous archives fail before publication. Independent rights review and resolution of remaining historical associations stay open.

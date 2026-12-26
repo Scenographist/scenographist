@@ -3,36 +3,15 @@ import type { Scene, SceneObject, SceneOp } from "../scene";
 import { FIT_INSIDE, openingFit } from "../lens/arch/openings";
 import { boxOf, rotate, type Vec2 } from "../lens/geometry";
 import { distance, objectFootprint, polygonsIntersect, routeClearance, routeDistance } from "../lens/experience/geometry";
+import { horizontal, wallFrame } from "../lens/experience/passages";
 import { PLAN_EPSILON_M, pointLocation } from "../lens/experience/planar";
 import { experienceOf, experienceOp, routeVenueViolations, validateSavedExperience, type SavedExperiencePlan } from "../lens/experience/saved";
 import { PLAN_SCHEMA, type SpatialPlan } from "./contract";
 import { generateAlternatives } from "./generate";
 import { box, openingWidths, routePath } from "./evaluate";
 
-function frame(wall: SceneObject) {
-  const longX = wall.size.width >= wall.size.depth;
-  const length = longX ? wall.size.width : wall.size.depth;
-  const thickness = longX ? wall.size.depth : wall.size.width;
-  const forward = rotate({ x: Number(longX), y: 0, z: Number(!longX) }, { x: 0, y: wall.rotation.y, z: 0 });
-  const point = (along: number, across = 0) => ({
-    x: wall.position.x + forward.x * along - forward.z * across,
-    z: wall.position.z + forward.z * along + forward.x * across,
-  });
-  const local = (p: Vec2) => {
-    const x = p.x - wall.position.x, z = p.z - wall.position.z;
-    return { along: forward.x * x + forward.z * z, across: -forward.z * x + forward.x * z };
-  };
-  const strip = (start: number, end: number) => [
-    point(start, -thickness / 2), point(end, -thickness / 2),
-    point(end, thickness / 2), point(start, thickness / 2),
-  ];
-  return { length, thickness, point, local, strip };
-}
-
-const horizontal = (o: SceneObject) => Math.abs(o.rotation.x) <= PLAN_EPSILON_M && Math.abs(o.rotation.z) <= PLAN_EPSILON_M;
-
 function splitPassages(wall: SceneObject, doors: SceneObject[], rooms: SpatialPlan["rooms"]) {
-  const w = frame(wall);
+  const w = wallFrame(wall);
   const portals = doors.flatMap(door => {
     if (!horizontal(door) || door.provenance !== "exact" || openingFit(door, wall) !== FIT_INSIDE ||
       Math.abs(boxOf(door).min.y - boxOf(wall).min.y) > 0.001) return [];

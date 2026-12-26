@@ -14,6 +14,7 @@
  */
 import type { Env } from "../../env";
 import { ApiError, badRequest, notFound } from "../../lib/errors";
+import { liveScene } from "../../db/deleted";
 import { id as prefixedId, now } from "../../lib/ids";
 import { applyCommand, type OperationRow } from "../sceneCommands";
 import type { ToolCall } from "../../../shared/scene-tools";
@@ -115,7 +116,7 @@ export async function createProposal(
 }
 
 export async function getProposal(env: Env, userId: string, proposalId: string) {
-  const row = await env.DB.prepare("SELECT * FROM mcp_proposals WHERE id = ? AND user_id = ?")
+  const row = await env.DB.prepare(`SELECT * FROM mcp_proposals WHERE id = ? AND user_id = ? AND ${liveScene("mcp_proposals.scene_id")}`)
     .bind(proposalId, userId)
     .first<Row>();
   if (!row) throw notFound("Proposal not found");
@@ -129,7 +130,7 @@ export async function listProposals(
   status: ProposalStatus = "pending",
 ) {
   const { results } = await env.DB.prepare(
-    `SELECT * FROM mcp_proposals WHERE user_id = ? AND status = ? ${sceneId ? "AND scene_id = ?" : ""}
+    `SELECT * FROM mcp_proposals WHERE user_id = ? AND status = ? AND ${liveScene("mcp_proposals.scene_id")} ${sceneId ? "AND scene_id = ?" : ""}
       ORDER BY created_at DESC LIMIT 50`,
   )
     .bind(...[userId, status, ...(sceneId ? [sceneId] : [])])

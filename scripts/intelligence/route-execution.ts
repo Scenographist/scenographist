@@ -96,13 +96,14 @@ export function buildRouteExecution(raw: RawRun, expectedFiles: readonly string[
   return { ...doc, digest: digestOf(doc) };
 }
 
-/** Problems in a stored report. It shows the report agrees with itself, not that the run took place. */
-export function validateRouteExecution(doc: any): string[] {
+/** Problems in a stored report. It shows the report agrees with itself, not that the run took place. A report of any commit but `commit` is stale. */
+export function validateRouteExecution(doc: any, commit: string | null = null): string[] {
   const keys = (o: unknown) => (o && typeof o === "object" && !Array.isArray(o) ? Object.keys(o).join() : "");
   if (keys(doc) !== "schema,claim,testedSha,complete,problems,run,summary,routes,digest") return ["fields"];
   const out: string[] = [];
   if (doc.schema !== SCHEMA || doc.claim !== "execution-only") out.push("schema or claim");
   if (!/^[0-9a-f]{40}$/.test(doc.testedSha)) out.push("testedSha");
+  if (commit !== null && doc.testedSha !== commit) out.push("another commit");
   if (!Array.isArray(doc.problems) || doc.complete !== (doc.problems.length === 0)) out.push("complete");
   const list = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === "string" && x) && JSON.stringify(v) === JSON.stringify(sorted(v));
   if (keys(doc.run) !== "files,tests,passed,discardedEvents" || Object.values(doc.run).some((n) => !Number.isSafeInteger(n) || (n as number) < 0)
@@ -123,8 +124,9 @@ const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encodi
 function main(argv: string[]): number {
   const at = argv.indexOf("--verify");
   if (at !== -1) {
-    const problems = validateRouteExecution(JSON.parse(readFileSync(argv[at + 1], "utf8")));
-    console.log(problems.length ? `refused: ${problems.join(", ")}` : "valid");
+    const c = argv.indexOf("--commit"), doc = JSON.parse(readFileSync(argv[at + 1], "utf8"));
+    const problems = validateRouteExecution(doc, c === -1 ? null : argv[c + 1] ?? "");
+    console.log(problems.length ? `refused: ${problems.join(", ")}` : `valid, for ${doc.testedSha}${doc.complete ? "" : ", partial"}`);
     return problems.length ? 2 : 0;
   }
   const o = argv.indexOf("--out"), out = o === -1 ? "" : resolve(argv[o + 1] ?? "");
