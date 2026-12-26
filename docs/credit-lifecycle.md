@@ -36,6 +36,31 @@ What a person sees: `GET /api/billing/credits` (balance, reserved, lots, debt) a
 `GET /api/billing/credits/history`. An admin can add or take back unused credits, once
 the owner approves a limit (`adjustmentLimitCredits` in `credit-policy.ts`; none is).
 
+## Credits from payments
+
+`services/stripe-credits.ts` turns signed Stripe events into ledger rows. Everything the
+owner has to decide is in `services/credit-policy.ts`, where null means undecided: no
+monthly credits are granted and nothing is sold until those values exist.
+
+| Stripe event | Effect | Counts once per |
+| --- | --- | --- |
+| `invoice.paid`, first or renewal | The plan's monthly credits. Not for a trial at zero or a change of plan in mid-month | invoice |
+| `checkout.session.completed` or `async_payment_succeeded`, paid | The bought amount, if amount, currency, pack and account all match | payment |
+| `refund.*`, succeeded | Takes back the same share of the credits as of the money, less what already expired | refund |
+| `refund.*`, failed | Gives those credits back | refund |
+| `charge.dispute.*` | Open: no new paid work. Lost: takes the credits back. Won: nothing | dispute |
+
+- **The return page grants nothing.** Only a signed event does, and only in the Stripe
+  mode (test or live) of the Worker's own key.
+- **Whose credits:** the account linked to the Stripe customer, or the one our checkout
+  named if that account has no other customer. Anything else grants nothing.
+- **Order:** a refund, dispute or invoice that arrives before what it depends on is
+  answered 503, so Stripe sends it again. Search the log for `Stripe credits:`; those
+  lines carry Stripe ids and no personal data.
+- **Before going live,** the webhook in Stripe must also send `invoice.paid`,
+  `checkout.session.async_payment_succeeded`, `refund.created`, `refund.updated`,
+  `refund.failed`, and `charge.dispute.created`, `.updated` and `.closed`.
+
 ## States
 
 A reservation is one row in `workspace_credit_reservations`. It is **open** until
