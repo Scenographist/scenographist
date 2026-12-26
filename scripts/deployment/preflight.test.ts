@@ -453,6 +453,23 @@ test("every migration a feature doc says to apply before its Worker is in the de
   assert(required.has("0025_export_dispatch.sql"), "the doc scan found nothing");
   for (const migration of required) assert(order.includes(`\`${migration}\``), `${migration} is missing from docs/deployment.md`);
 });
+test("the SESSION_SECRET rotation steps say where the old value has to come from", () => {
+  // Cloudflare stores Worker secrets write-only, so step 1 (copy the current
+  // value into SESSION_SECRET_PREVIOUS) only works for an owner who already
+  // holds that value. The section has to say so before the steps, and say
+  // what happens otherwise, or the reader skips to step 2 and breaks every
+  // token that is already out.
+  const text = readFileSync(join(project, "docs", "deployment.md"), "utf8");
+  const start = text.indexOf("\n## Rotating SESSION_SECRET\n");
+  assert(start >= 0, "docs/deployment.md has no rotation section");
+  const section = text.slice(start + 1, text.indexOf("\n## ", start + 1));
+  const firstStep = section.indexOf("\n1. ");
+  assert(firstStep >= 0, "the rotation section has no numbered steps");
+  const before = section.slice(0, firstStep).replace(/\s+/g, " ");
+  assert.match(before, /Cloudflare cannot show/, "say that the stored value cannot be read back");
+  assert.match(before, /your own secret store/, "say where the old value must come from");
+  assert.match(before, /do not have it/i, "say what to do without the old value");
+});
 function fakeApi(
   f: ReturnType<typeof fixture>,
   override?: (url: URL) => Response | undefined,

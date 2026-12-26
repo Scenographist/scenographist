@@ -238,9 +238,13 @@ These are owner operations. Verify the target, preserve the incident/change reco
 
 `SESSION_SECRET` signs two kinds of short-lived token: the 12-hour grant a reviewer gets after unlocking a password-protected review link, and the 2-hour file addresses given to a GPU host for one job. Sign-ins are not affected; they are database sessions. Review links themselves are stored as hashes and do not depend on this secret.
 
-The Worker signs new tokens with `SESSION_SECRET` only. When `SESSION_SECRET_PREVIOUS` is also set, it still accepts tokens signed with that older value. To rotate without breaking tokens that are already out:
+The Worker signs new tokens with `SESSION_SECRET` only. When `SESSION_SECRET_PREVIOUS` is also set, it still accepts tokens signed with that older value.
 
-1. Set `SESSION_SECRET_PREVIOUS` to the value currently in `SESSION_SECRET`.
+Before you start, you need the old value in hand. Cloudflare cannot show a stored secret: neither `wrangler` nor the dashboard reads one back. Step 1 therefore takes the old value from your own secret store. If you do not have it there, a rotation that breaks nothing is not possible; do not start at step 2 expecting a window. Use the leak path at the end of this section instead, and expect its cost: reviewers of password-protected links enter the password again, and GPU jobs in flight are retried.
+
+To rotate without breaking tokens that are already out:
+
+1. Set `SESSION_SECRET_PREVIOUS` to the value currently in `SESSION_SECRET`, copied from your own secret store.
 2. Set `SESSION_SECRET` to a new random value (at least 32 random bytes, for example `openssl rand -hex 32`). From now on everything new is signed with it.
 3. Wait at least 12 hours, the longest life of any token signed with the old value.
 4. Delete `SESSION_SECRET_PREVIOUS`. Tokens signed with the old value are refused from this point.
@@ -254,7 +258,7 @@ npx wrangler secret delete SESSION_SECRET_PREVIOUS --env production --config wra
 
 These are owner operations. Enter values at the prompt, never as shell arguments, and keep them out of `wrangler.toml`, tickets and chat. Do steps 1 and 2 in that order: between them both names hold the same value, which is harmless. Rehearse on preview first.
 
-If the old value has leaked, skip the window: set the new `SESSION_SECRET` and make sure `SESSION_SECRET_PREVIOUS` is not set. Reviewers of password-protected links enter the password again, and a GPU job in flight fails its file transfer and must be retried.
+If the old value has leaked, or you do not hold a copy of it, skip the window: set the new `SESSION_SECRET` and make sure `SESSION_SECRET_PREVIOUS` is not set. Reviewers of password-protected links enter the password again, and a GPU job in flight fails its file transfer and must be retried.
 
 ## Owner readiness checklist
 
