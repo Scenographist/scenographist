@@ -55,6 +55,10 @@ The password is checked once, by `unlock`, with bcrypt (cost 10, roughly
 WebSocket). No other anonymous request runs bcrypt. A grant for one link does
 not open another.
 
+Rotating `SESSION_SECRET` does not lock out a reviewer who already unlocked a
+link, as long as the old value is kept as `SESSION_SECRET_PREVIOUS` for the
+window described in [deployment.md](deployment.md#rotating-session_secret).
+
 ## Comments, pins and "out of date"
 
 A pin stores the object id and the anchor in that object's local space, in

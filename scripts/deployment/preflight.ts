@@ -96,6 +96,7 @@ export interface Inspection {
 }
 export const SECRET_NAMES = [
   "SESSION_SECRET",
+  "SESSION_SECRET_PREVIOUS",
   "GOOGLE_CLIENT_SECRET",
   "X_CLIENT_SECRET",
   "STRIPE_SECRET_KEY",
