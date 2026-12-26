@@ -332,7 +332,9 @@ export const telemetry = createMiddleware<AppEnv>(async (c, next) => {
     console.warn("Correlation id not attached");
   }
 
-  if (pathname === "/api/health" || !telemetryEnabled(c.env)) return;
+  // The probes are not user traffic. A readiness 503 is the probe's own report
+  // of an outage, not a request error to store in the database that may be down.
+  if (pathname === "/api/health" || pathname === "/api/ready" || !telemetryEnabled(c.env)) return;
 
   const nowMs = Date.now();
   const durationMs = Math.max(0, nowMs - started);

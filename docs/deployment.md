@@ -102,6 +102,18 @@ The static checks read the HTML with patterns, not a browser. A page that keeps 
 
 `scripts/deployment/smoke.test.ts` (in `npm run test:deployment`) runs the smoke against a local stub server: a correct deployment passes, and a maintenance page at the root, a stale bundle, a broken script, the wrong build id and the wrong environment each fail with their own code. The five real-browser cases (hydrates; throws; mounts nothing; renders then throws; hidden `#root`) run when `SCENOGRAPHIST_SMOKE_HYDRATE=1` or `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` names a Chromium, and are skipped otherwise. `scripts/deployment/ci-smoke.ts` runs the same smoke against the compiled local Worker; it is static-only unless `SCENOGRAPHIST_SMOKE_HYDRATE=1`, and says which. The `deployment-preflight` CI job installs Chromium and sets `SCENOGRAPHIST_SMOKE_HYDRATE=1`, so there the browser cases cannot be skipped and the compiled Worker's deep link must hydrate.
 
+### Deep readiness check
+
+`/api/health` says only that the Worker answers. `GET /api/ready` asks what a request depends on: one fixed database query, a storage listing of at most one object, and whether the queue is bound (nothing is sent to it). Each check has a 2 second limit.
+
+- It is closed by default. Until `READINESS_SECRET` is set with `wrangler secret put READINESS_SECRET` (32 characters or more, random), it answers 404.
+- The caller sends the same value in the `X-Readiness-Secret` header. A missing or wrong value is a 401. The value is never accepted in the address.
+- All ok is a 200; any failure is a 503. Both carry `status`, `environment`, `timestamp` and `checks.database`, `checks.storage`, `checks.queue`, each with `status` (`ok` or `failed`) and `durationMs`. No error text, resource name or setting is included.
+- It spends the ordinary request limit, so probe it about once a minute, not faster.
+- Like `/api/health`, it is not counted in request telemetry, including refused calls. A 503 here is the probe's report, not a request error, so watch the probe's own result.
+
+Setting the secret is an owner step and has not been done in any environment. Nothing calls this endpoint yet: the outside probe and status page are separate work. The runtime smoke above does not use it.
+
 ### Sketch and Speak accessibility readback
 
 Run the same Chromium check against a served `main` build and the deployed preview to compare their public build IDs and accessibility states. Pass the expected public build ID when it is known.

@@ -62,6 +62,8 @@ const ACCESS: Record<string, Access> = {
   // The emailed link's one-use token.
   "POST /api/auth/password/reset": "own-credential",
   "POST /api/stripe/webhook": "own-credential",
+  // The operator's shared secret; a 404 until one is set.
+  "GET /api/ready": "own-credential",
   "GET /api/oauth/authorize": "own-credential",
   "POST /api/oauth/authorize": "own-credential",
   "GET /api/oauth/resume": "own-credential",
