@@ -14,6 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import { json, registerUser, request, requestAs, requestWithBearer, resetDatabase, type TestUser } from "./helpers";
 import { createScene, getScene, primitive } from "./scene-fixtures";
 import { sceneRequest } from "../services/scene";
+import { sweepDeleted } from "../services/deletions";
+import { DELETED_DAYS } from "../../shared/schema";
 import { insertJob } from "../services/jobs";
 import { registerAdapter, type PollResult, type TaskState } from "../services/adapters";
 import { handleQueueBatch, type GenerationMessage, type QueueBody } from "../queue";
@@ -178,6 +180,8 @@ async function liveOn(w: World) {
   expect((await saveDraft(owner, w.project, 1, "Later words")).status).toBe(200);
   expect((await requestAs(owner, `/api/projects/${w.project}/files/${w.deletedFile}`, { method: "DELETE" })).status).toBe(204);
   expect((await requestAs(owner, `/api/scenes/${w.doomedScene}`, { method: "DELETE" })).status).toBe(204);
+  // Hidden for 30 days first (#353). It is deleted for good, and recorded, by the hourly sweep after that.
+  expect(await sweepDeleted(env, Date.now() + (DELETED_DAYS + 1) * 86_400_000)).toEqual({ deleted: 1, failed: 0 });
   expect((await requestAs(owner, `/api/review-links/${w.revokedLink.id}`, { method: "DELETE" })).status).toBe(204);
   expect((await requestAs(owner, `/api/tokens/${w.revokedToken.id}`, { method: "DELETE" })).status).toBe(204);
   for (const path of [`chats/${w.chat}`, `tasks/${w.task}`])
