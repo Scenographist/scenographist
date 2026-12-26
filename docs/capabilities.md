@@ -29,6 +29,7 @@ States are evaluated in this order; the first that applies wins.
 | `disabled` | `terms_blocked`, `terms_unconfirmed`, `not_offered`, `price_missing` | Off on purpose, the same in every environment. Each is a refusal a route already enforces. | Date the provider register row was checked, else null |
 | `unconfigured` | `setting_missing`, `binding_missing` | A setting (secret or variable) or a binding this environment needs is absent. | null |
 | `disabled` | `runtime_not_permitted`, `model_retired`, `model_not_allowed` | The binding is present, but the runtime policy forbids hosted inference (the #372 draft of 2026-12-12; the local adapter refuses every hosted host), or the model it would be asked for is retired at the catalog or is not on the assistance model list (`assistanceModels.ts`, [assistance-models.md](assistance-models.md)). Checked after the binding, so an absent binding still reads `binding_missing`. The message names the manual path: "You can still write it by hand." | null |
+| `disabled` | `no_machine` | It runs only on a machine Scenographist operates, and none is ready. Checked after the first-party policy and before the other reasons. Expected until machines are approved, so it never degrades the admin section. | null |
 | `unavailable` | `provider_failing` | Allowed and configured, but the provider's last 3 finished jobs in the last 30 minutes all failed. Informational: requests are not refused because of it. | Finish time of the first of those failures |
 | `available` | `ok` | | null |
 
@@ -41,6 +42,15 @@ Nothing is configured twice. Each state comes from a check that already exists:
 - `unavailable`: `generation_jobs` rows. Only provider, status and finish time are read.
 
 Generation capabilities are listed per registered adapter (`generation.<kind>.<provider>`), so a new adapter appears without a change here.
+
+### Command rail, stills and our own machines (#1143)
+
+| Id | Read by | Today |
+| --- | --- | --- |
+| `analysis.commands` | The command rail, which says so before anyone types | Model retired and hosted models refused |
+| `render.still` | **Render still** in Takes | `no_machine`; with a machine, `not_offered` until a render route exists (#1112, #391) |
+| `render.sequence`, `inference.first-party` | Nothing yet | As `render.still` |
+| `render.machine` | Nothing yet | Whether any machine is ready: active, in an open pool, seen in the last 45 seconds, with a valid credential and release, and not failing. Only yes or no is shown. Machines can enrol only in the test environment, so elsewhere it is always no |
 
 ## Route refusals
 
@@ -84,4 +94,5 @@ Event ids, customers and amounts are never returned. Checking the live Stripe ac
 
 - **Admin panel: wired.** The operations overview has a `capabilities` section, "Environment readiness" in the console (`adminCapabilitySection`; `docs/super-admin.md`). It is the admin view, with setting names but never values. `disabled` never degrades the section, while `unconfigured` and `unavailable` do. If provider runs cannot be read, the section still reports settings states and says that provider failures are not shown. Acceptance against a real account's settings (for example live Stripe keys) is still open.
 - **Client.** The billing messages from #183/#199 still read the Stripe routes directly. Moving them to this endpoint is a later, separate change.
+- **The command rail only informs.** Send still asks the server, which refuses for itself.
 - **Unchanged behaviour.** Cost preview, refusals and retries are unchanged: no route reads the inventory.

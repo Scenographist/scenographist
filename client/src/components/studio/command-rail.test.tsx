@@ -451,3 +451,25 @@ it("ignores answers for a scene that is no longer open", async () => {
   await act(async () => {});
   expect(applied).not.toHaveBeenCalled();
 });
+
+it("says before anyone types that commands are unavailable, and still sends what is typed (#1143)", () => {
+  const message = "Editing by written command does not run here. You can still change objects directly.";
+  const at = (state: string) => {
+    const client = new QueryClient();
+    client.setQueryData(["/api/capabilities"], { contract: "scenographist.capabilities/v1", capabilities: [{ id: "analysis.commands", state, message }] });
+    render(<QueryClientProvider client={client}><CommandRail scene={scene} onGhosts={() => {}} onApplied={() => {}} /></QueryClientProvider>);
+    return screen.getByLabelText("Command") as HTMLInputElement;
+  };
+  const input = at("disabled");
+  const note = screen.getByTestId("command-rail-unavailable");
+  expect(input.value).toBe("");
+  expect(note.textContent).toBe(`${message} Type / for actions.`);
+  expect(input.getAttribute("aria-describedby")).toBe(note.id);
+  expect(input.placeholder).toBe("Commands unavailable · / action");
+  // The server has the last word: the note does not lock the field.
+  fireEvent.change(input, { target: { value: "lower the truss" } });
+  expect((screen.getByRole("button", { name: /Send/ }) as HTMLButtonElement).disabled).toBe(false);
+  cleanup();
+  expect(at("available").placeholder).toMatch(/ring truss/);
+  expect(screen.queryByTestId("command-rail-unavailable")).toBeNull();
+});

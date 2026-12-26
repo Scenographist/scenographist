@@ -2,6 +2,8 @@ import { expect, test } from "@playwright/test";
 import { build } from "esbuild";
 import type { browserPortalFixture } from "../fixtures/sound/browser-portal";
 
+// The page only holds the test's own code, which is written into it: the app's content policy forbids that (#1266).
+test.use({ bypassCSP: true });
 test("native audio renders the gated doorway impulse at the independently expected sample and gain", async ({ page, browser }, info) => {
   const bundle = await build({
     entryPoints: ["tests/fixtures/sound/browser-portal.ts"], bundle: true, write: false,

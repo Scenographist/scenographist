@@ -108,7 +108,7 @@ test('Take B widens the aperture, reorders the route, moves the emitter and shif
   // The four packages come from B. Record what each one carries, including what it leaves out.
   const packages: { kind: string; sha256: string; files: string[]; route: true; cue: boolean; emitter: boolean; assumptions: string[] }[] = [];
   for (const [kind, file] of Object.entries(primary)) {
-    const { id } = await payload<{ id: string }>(await api.post(`/api/scenes/${scene.id}/exports`, { data: { kind, options: { takeId: b.id, ...(kind === 'stage' ? { mvrHierarchy: 'flat' } : {}) } } }), 202);
+    const { id } = await payload<{ id: string }>(await api.post(`/api/scenes/${scene.id}/exports`, { data: { kind, options: { takeId: b.id, ...(kind === 'stage' ? { mvrHierarchy: 'flat' } : kind === 'engine' ? { target: 'godot4' } : {}) } } }), 202);
     await expect.poll(async () => (await payload<{ status: string }>(await api.get(`/api/exports/${id}`))).status, { timeout: 30_000 }).toBe('succeeded');
     const readiness = await payload<{ source: { take: unknown; revision: number }; assumptions: string[] }>(await api.get(`/api/exports/${id}/readiness`));
     expect(readiness.source).toMatchObject({ take: { id: b.id, name: 'B' }, revision: b.sceneRevision });
@@ -117,15 +117,31 @@ test('Take B widens the aperture, reorders the route, moves the emitter and shif
     const bytes = await archive.body(), files = unzipSync(bytes);
     expect(files[file]?.byteLength, file).toBeGreaterThan(0);
     expect(JSON.parse(strFromU8(files['experience/plan.json'])).routes[0].stopIds, kind).toEqual(revisedStops);
+    // Every package holds B's cue, 48 frames in, and the emitter where the speaker now stands.
+    const timing = JSON.parse(strFromU8(files['timing/timing.json']));
+    expect(timing.source, kind).toEqual({ sceneId: scene.id, takeId: b.id, sceneRevision: b.sceneRevision });
+    expect([timing.score, timing.sound], kind).toEqual([revised.settings[PLAYBACK_SETTINGS_KEY], revised.settings[SOUND_KEY]]);
+    expect(timing.worldPositions, kind).toEqual([{ emitterId: Q1_FIXTURE.emitters[0].id, state: 'placed', position: to }]);
+    const sheet = strFromU8(files['timing/cue-sheet.csv']).split('\r\n')[1];
+    expect(sheet, kind).toContain(`"00:00:02:00",${hold.B.frame},24,2,${cueAt(revised)},${hold.B.sample},`);
     // The MVR is itself a compressed archive, so read inside it as well.
     const entries = [...Object.values(files), ...(kind === 'stage' ? Object.values(unzipSync(files[file])) : [])];
     const mentions = (needle: string) => entries.some(entry => Buffer.from(entry).includes(needle));
     packages.push({ kind, sha256: hash(bytes), files: Object.keys(files).sort(), route: true, cue: mentions(cueId), emitter: mentions(Q1_FIXTURE.emitters[0].id), assumptions: readiness.assumptions });
     await testInfo.attach(`${kind}-B.zip`, { body: bytes, contentType: 'application/zip' });
   }
-  // Known gap (#543): no package carries the score or the sound layout, but every plan says so.
-  // When either changes, this fails: replace it with a check of the 48-frame hold and the moved emitter.
-  expect(packages.map(({ kind, cue, emitter }) => ({ kind, cue, emitter }))).toEqual(Object.keys(primary).map(kind => ({ kind, cue: false, emitter: false })));
+  // The same four from A, exported after B is the working scene, so a receiver can measure 2.00 m against 2.20 m.
+  for (const [kind, file] of Object.entries(primary)) {
+    const { id } = await payload<{ id: string }>(await api.post(`/api/scenes/${scene.id}/exports`, { data: { kind, options: { takeId: a.id, ...(kind === 'stage' ? { mvrHierarchy: 'flat' } : kind === 'engine' ? { target: 'godot4' } : {}) } } }), 202);
+    await expect.poll(async () => (await payload<{ status: string }>(await api.get(`/api/exports/${id}`))).status, { timeout: 30_000 }).toBe('succeeded');
+    const readiness = await payload<{ source: { take: unknown; revision: number } }>(await api.get(`/api/exports/${id}/readiness`));
+    expect(readiness.source).toMatchObject({ take: { id: a.id, name: 'A' }, revision: a.sceneRevision });
+    const bytes = await (await api.get(`/api/exports/${id}/archive`)).body(), files = unzipSync(bytes);
+    expect(files[file]?.byteLength, file).toBeGreaterThan(0);
+    expect(JSON.parse(strFromU8(files['experience/plan.json'])).routes[0].stopIds, kind).toEqual(experienceOf(original)!.routes[0].stopIds);
+    await testInfo.attach(`${kind}-A.zip`, { body: bytes, contentType: 'application/zip' });
+  }
+  expect(packages.map(({ kind, cue, emitter }) => ({ kind, cue, emitter }))).toEqual(Object.keys(primary).map(kind => ({ kind, cue: true, emitter: true })));
 
   const disclosing = (pattern: RegExp) => packages.filter(row => row.assumptions.some(text => pattern.test(text))).map(row => row.kind);
   expect({ cues: disclosing(/\bcues?\b/i), sound: disclosing(/\b(sounds?|audio|emitters?)\b/i) }).toEqual({ cues: Object.keys(primary), sound: Object.keys(primary) });

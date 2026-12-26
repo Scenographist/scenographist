@@ -155,7 +155,9 @@ test(`a brief becomes a scene, a shared take and a pinned review comment (${touc
       // With reduced motion that change must be settled at once: a transition,
       // however short, leaves the button at half opacity for the rest of the
       // frame, and an axe run in that frame measured #112723 on #2d806c, 3.29:1.
-      await review.addScriptTag({ path: createRequire(import.meta.url).resolve('axe-core/axe.min.js') });
+      // From the app's own address: the content policy refuses a script written into the page.
+      await review.route('**/axe.min.js', route => route.fulfill({ path: createRequire(import.meta.url).resolve('axe-core/axe.min.js'), contentType: 'text/javascript' }));
+      await review.addScriptTag({ url: '/axe.min.js' });
       const settled = await approve.evaluate(async (button: HTMLButtonElement) => {
         button.disabled = true;
         for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
