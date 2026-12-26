@@ -3,15 +3,18 @@
     python integrations/blender/tests/run_blender.py FIXTURES OUT
 
 FIXTURES is what scripts/receiving/importer-fixture.ts wrote. OUT gets the return file, the comparison
-made by script/compare-external-return.ts, and record.json. No network: Blender stays offline, and the
-scene list is refused for that reason.
+made by script/compare-external-return.ts, and record.json. Blender starts offline, and the scene list is
+refused for that reason. One part goes online, to a stub on this computer that stands in for Scenographist.
 """
 import hashlib
+import http.server
 import json
 import os
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -69,7 +72,7 @@ for data in scene.values():
     data["objects"] = [o for o in data["objects"] if o["visible"]]  # A hidden object is not in a take.
 ops = bpy.ops.scenographist
 
-check("offline Blender does not list scenes", "offline" in refused(ops.list_scenes))
+check("offline Blender does not list scenes or takes", all("offline" in refused(op) for op in (ops.list_scenes, ops.list_takes)))
 damaged = out / "damaged.zip"
 damaged.write_bytes(Path(take["A"]).read_bytes()[:-400])
 check("a cut-off ZIP is refused and brings nothing", refused(lambda: ops.open_take(filepath=str(damaged))) and not bpy.data.objects)
@@ -92,6 +95,64 @@ check("Blender's own corners put the wall where the scene has it",
       all(abs(a - b) < 1e-5 for a, b in zip([min(c[i] for c in corners) for i in range(3)] + [max(c[i] for c in corners) for i in range(3)], [-3, 4.9, 0, 3, 5.1, 3])))
 check("the door is an opening, not a box", first["door"].type == "EMPTY" and len(wall.data.polygons) > 12)
 check("the take again changes nothing", set(actions().values()) == {"unchanged"})
+
+
+def studio(entries):
+    """Answers like /api/mcp and its download links, over HTTPS on this computer only."""
+    seen = []
+
+    class Stub(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            call = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["params"]
+            seen.append((call["name"], self.headers["Authorization"]))
+            rows = [{"takeId": k, "sceneId": "s", "takeNumber": 1, "takeName": f"Take {k}", "sceneRevision": 1, "publicationId": "p",
+                     "digest": digest, "publishedAt": "2026-12-26T00:00:00.000Z"} for k, (digest, _) in entries.items()]
+            answer = {"publications": rows} if call["name"] == "list_publications" else {"download": {"url": f"{address}/api/package-downloads/{call['arguments']['takeId']}"}}
+            self.answer(json.dumps({"result": {"structuredContent": answer}}).encode())
+
+        def do_GET(self):
+            seen.append((self.path, self.headers["Authorization"]))
+            self.answer(entries[self.path.rsplit("/", 1)[1]][1])
+
+        def answer(self, data):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *_):
+            pass
+
+    key, cert = f"{home.name}/key.pem", f"{home.name}/cert.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert, "-days", "2",
+                    "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"], check=True, capture_output=True)
+    server = http.server.HTTPServer(("127.0.0.1", 0), Stub)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    os.environ["SSL_CERT_FILE"] = cert
+    address = f"https://localhost:{server.server_port}"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, address, seen
+
+
+data = Path(take["A"]).read_bytes()
+server, address, seen = studio({"good": (digest, data), "other": ("0" * 64, data)})
+bpy.context.preferences.system.use_online_access = True
+settings = bpy.context.preferences.addons[name].preferences
+settings.address, settings.token = address, "scn_made_up_token"
+ops.list_takes()
+check("published takes are listed", [t.take_id for t in bpy.context.window_manager.scenographist_takes] == ["good", "other"])
+ops.download_take(take_id="good")
+check("a listed take is downloaded and checked", addon.opened["package"].digest == digest and set(actions().values()) == {"unchanged"}, actions())
+check("the token is not sent with the download", seen[-1] == ("/api/package-downloads/good", None) and seen[0][1] == "Bearer scn_made_up_token")
+check("a take that is not the one listed is refused", "does not match the digest" in refused(lambda: ops.download_take(take_id="other")) and not addon.opened)
+server.shutdown()
+server.server_close()
+del os.environ["SSL_CERT_FILE"]
+settings.token = ""
+bpy.context.preferences.system.use_online_access = False
+ops.open_take(filepath=take["A"])
 
 pointers = {k: o.as_pointer() for k, o in first.items()}
 ops.open_take(filepath=take["B"])
