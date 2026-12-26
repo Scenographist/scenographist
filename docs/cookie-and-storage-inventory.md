@@ -7,6 +7,9 @@ This is an engineering list for legal review, not a policy. What it covers and w
 
 - Scanned: `client/src/`, `worker/`, `shared/`, without test files. Static pages, the native apps and anything a third-party script would set are not scanned.
 - Listed: cookies the code sets and browser storage keys the code writes. Keys that are only read or removed are not listed.
+- Detected forms: `setCookie` and `setSignedCookie`, `document.cookie = ...`, `cookieStore.set(...)`, a `Set-Cookie` header written by hand, `.setItem(...)`, `localStorage[key] = ...` and `localStorage.key = ...` (the same for `sessionStorage`), `indexedDB.open(...)` and `caches.open(...)`. A cookie or key written any other way is not in this file.
+- A cookie's lifetime is read from `maxAge` or `expires` where it is set. "to be confirmed" means the scan could not read the options; it does not mean the cookie ends with the browser session.
+- A key passed into a small function that does the writing is listed once for each call of that function the scan can find.
 - `<...>` in a name is a part filled in when the app runs (for example an account or scene id).
 - "as written" means the scan could not follow the key to its text and prints the code instead.
 - A purpose is the code comment on the name (for a cookie, else the comment above the line that sets it), copied as it stands. Nobody has reviewed these as descriptions for the public.
@@ -22,11 +25,12 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `scenographist_session` | server (Set-Cookie) | `worker/auth/session.ts` | purpose to be confirmed | 7 days (max-age 604800 seconds) |
 | `sidebar_state` | browser (document.cookie) | `client/src/components/ui/sidebar.tsx` | This sets the cookie to keep the sidebar state. | 7 days (max-age 604800 seconds) |
 
-## Local and session storage (37)
+## Local and session storage (38)
 
 | Key | Storage | Where | Purpose (from code comment) | Kept |
 | --- | --- | --- | --- | --- |
-| `as written: key` | sessionStorage | `client/src/components/new-scene/new-scene-sheet.tsx` | purpose to be confirmed | until the tab is closed |
+| `breakdown-draft:<draft.projectId>` | sessionStorage | `client/src/components/new-scene/new-scene-sheet.tsx` | purpose to be confirmed | until the tab is closed |
+| `breakdown-draft:<id>` | sessionStorage | `client/src/components/new-scene/new-scene-sheet.tsx` | purpose to be confirmed | until the tab is closed |
 | `free-breakdown-request:<user?.id ?? "unknown">` | sessionStorage | `client/src/components/new-scene/new-scene-sheet.tsx` | purpose to be confirmed | until the tab is closed |
 | `free-scene-creation:<user?.id??'unknown'>` | sessionStorage | `client/src/lib/free-scene-recovery.ts` | purpose to be confirmed | until the tab is closed |
 | `project_<projectId>_initial_output` | sessionStorage | `client/src/pages/project-detail.tsx` | Draw and Voice hand their text over here. It waits in the composer: a message that asks for an output is sent only by a person (#838). The text stays stored until it is sent or cleared, so a reload cannot lose it. | until the tab is closed |

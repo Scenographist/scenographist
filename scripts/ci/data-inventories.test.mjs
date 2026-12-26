@@ -134,3 +134,137 @@ test('the cookie inventory names the cookies and keys the issue points at', () =
   for (const name of ['scenographist_session', 'scenographist_oauth_resume', 'oauth_state', 'oauth_verifier', 'sidebar_state']) assert.ok(page.includes(`| \`${name}\` |`), name);
   assert.ok(page.includes('| `reviewer-name` | localStorage | `client/src/pages/review.tsx` |'));
 });
+
+test('token columns whose name does not say so are flagged by table', () => {
+  assert.equal(personal.reasonFor('id', 'sessions'), 'sign-in secret or token (or its hash)');
+  assert.equal(personal.reasonFor('id', 'password_resets'), 'sign-in secret or token (or its hash)');
+  assert.equal(personal.reasonFor('target', 'admin_audit'), 'subject of an admin action (can name an account)');
+  assert.equal(personal.reasonFor('id', 'users'), null);
+  assert.equal(personal.reasonFor('target', 'export_repairs'), null);
+  const page = committed(personal.OUTPUT);
+  for (const row of ['| `sessions` | `id` | sign-in secret or token (or its hash) |', '| `password_resets` | `id` | sign-in secret or token (or its hash) |', '| `admin_audit` | `target` | subject of an admin action (can name an account) |']) assert.ok(page.includes(row), row);
+  const flagged = Object.fromEntries(['phone', 'billing_address', 'session_id', 'error', 'last_error', 'detail', 'options', 'params', 'redirect_uris'].map((c) => [c, personal.reasonFor(c)]));
+  assert.deepEqual(flagged, {
+    phone: 'phone number',
+    billing_address: 'postal address',
+    session_id: 'links the row to a sign-in session',
+    error: 'error or detail text that can repeat what a person typed',
+    last_error: 'error or detail text that can repeat what a person typed',
+    detail: 'error or detail text that can repeat what a person typed',
+    options: 'structured data that can contain text a person typed',
+    params: 'structured data that can contain text a person typed',
+    redirect_uris: 'web address supplied by a connecting app',
+  });
+});
+
+test('quoted names, quoted text and names in another case are read as SQLite reads them', () => {
+  const tables = personal.schemaOf([
+    { file: '0001_a.sql', sql: 'create table T (Email text);\nALTER TABLE t ADD COLUMN ip TEXT;\nCREATE TABLE "q" ("first name" TEXT, a TEXT DEFAULT "x,y(", email TEXT, note TEXT DEFAULT \'CREATE TABLE ghost (\', [last name] TEXT);\nCREATE TABLE main.m (email TEXT, Gone TEXT, was TEXT);' },
+    { file: '0002_b.sql', sql: 'ALTER TABLE M DROP COLUMN gone;\nALTER TABLE "m" RENAME COLUMN WAS TO now;\nCREATE TABLE IF NOT EXISTS t (other TEXT);\nCREATE TABLE d (id TEXT);\nDROP TABLE IF EXISTS D;\nDROP TABLE IF EXISTS never_there;' },
+  ]);
+  assert.deepEqual([...tables].map(([name, t]) => [name, t.file, t.columns]), [
+    ['T', '0001_a.sql', ['Email', 'ip']],
+    ['q', '0001_a.sql', ['first name', 'a', 'email', 'note', 'last name']],
+    ['m', '0001_a.sql', ['email', 'now']],
+  ]);
+});
+
+test('a table statement the script cannot read stops it instead of being skipped', () => {
+  for (const sql of [
+    'CREATE VIRTUAL TABLE f USING fts5(body, email);',
+    'CREATE TEMP TABLE x (email TEXT);',
+    'CREATE TEMPORARY TABLE x (email TEXT);',
+    'CREATE TABLE temp.x (email TEXT);',
+    'CREATE TABLE a (id TEXT, email TEXT);\nCREATE TABLE b AS SELECT id, email FROM a;',
+    'CREATE TABLE a (id TEXT);\nALTER TABLE a ALTER COLUMN id TYPE INTEGER;',
+    'ALTER TABLE nowhere ADD COLUMN email TEXT;',
+  ]) assert.throws(() => personal.schemaOf([{ file: '0001_a.sql', sql }]), /migrations\/0001_a\.sql: .*personal-data\.mjs/s, sql);
+  // The same words inside a comment or a text value are not statements.
+  assert.doesNotThrow(() => personal.schemaOf([{ file: '0001_a.sql', sql: "-- CREATE VIRTUAL TABLE f USING fts5(a);\nCREATE TABLE a (note TEXT DEFAULT 'CREATE TEMP TABLE x (y)');\nCREATE INDEX a_note ON a (note);" }]));
+});
+
+test('cookies set through the signed helper, cookieStore or a call over several lines are found', () => {
+  const source = [
+    'export async function a(c) { await setSignedCookie(c, "signed", v, secret, { maxAge: 99 }); }',
+    'export function b() { cookieStore.set("plain", "1"); cookieStore.set({ name: "timed", value: "1", expires: Date.now() + DAY }); }',
+    'export function d(c) {',
+    '  setCookie(',
+    '    c,',
+    '    "spread_out", // the name',
+    '    value,',
+    '    { path: "/", maxAge: 60 },',
+    '  );',
+    '}',
+  ].join('\n');
+  const { cookies } = storage.inventory([{ path: 'worker/x.ts', source }]);
+  assert.deepEqual(cookies.map((r) => [r.name, r.set, r.lifetime]), [
+    ['plain', 'browser (cookieStore)', 'not stated in code (ends with the browser session unless set elsewhere)'],
+    ['signed', 'server (Set-Cookie)', '99 seconds (max-age 99 seconds)'],
+    ['spread_out', 'server (Set-Cookie)', '1 minutes (max-age 60 seconds)'],
+    ['timed', 'browser (cookieStore)', 'set by expires: `Date.now() + DAY`'],
+  ]);
+});
+
+test('a cookie lifetime is never called a browser session when the code may say otherwise', () => {
+  const source = [
+    'const opts = { maxAge: 31536000 };',
+    'const cookieOptions = (c) => ({ httpOnly: true, maxAge: 600 });',
+    'const maxAge = 120;',
+    'export function a(c) { setCookie(c, "by_date", v, { expires: new Date(Date.now() + 1e12) }); }',
+    'export function b(c) { setCookie(c, "by_constant", v, opts); }',
+    'export function d(c) { setCookie(c, "by_arrow", v, cookieOptions(c)); }',
+    'export function e(c, given) { setCookie(c, "by_caller", v, given); }',
+    'export function f(c) { setCookie(c, "by_spread", v, { ...base, path: "/" }); }',
+    'export function g(c) { setCookie(c, "by_shorthand", v, { maxAge }); }',
+    'export function h(c) { setCookie(c, "plain", v, { path: "/" }); }',
+    'export function i() { document.cookie = "by_text=1; expires=Fri, 31 Dec 9999 23:59:59 GMT"; }',
+    'export function j(c) { setCookie(c, "twice", v, { maxAge: 31536000 }); setCookie(c, "twice", v, { maxAge: 60 }); setCookie(c, "twice", v, { maxAge: 60 }); }',
+  ].join('\n');
+  const { cookies } = storage.inventory([{ path: 'worker/x.ts', source }]);
+  assert.deepEqual(cookies.map((r) => [r.name, r.lifetime]), [
+    ['by_arrow', '10 minutes (max-age 600 seconds)'],
+    ['by_caller', 'lifetime to be confirmed (options: `given`)'],
+    ['by_constant', '365 days (max-age 31536000 seconds)'],
+    ['by_date', 'set by expires: `new Date(Date.now() + 1e12)`'],
+    ['by_shorthand', '2 minutes (max-age 120 seconds)'],
+    ['by_spread', 'lifetime to be confirmed (options: `{ ...base, path: "/" }`)'],
+    ['by_text', 'set by expires: `Fri, 31 Dec 9999 23:59:59 GMT`'],
+    ['plain', 'not stated in code (ends with the browser session unless set elsewhere)'],
+    ['twice', '1 minutes (max-age 60 seconds)'],
+    ['twice', '365 days (max-age 31536000 seconds)'],
+  ]);
+});
+
+test('storage keys written by indexing or by property are found; reads are not', () => {
+  const source = [
+    'const KEY = "by-constant";',
+    'export function a() { localStorage["by-index"] = "1"; localStorage.byProperty = "x"; window.sessionStorage[KEY] ??= "1"; }',
+    'export function b() { if (localStorage["only-read"] === "1" || localStorage.alsoRead == null) return sessionStorage.length; }',
+  ].join('\n');
+  const { storage: rows } = storage.inventory([{ path: 'client/src/x.ts', source }]);
+  assert.deepEqual(rows.map((r) => [r.name, r.kind]), [['by-constant', 'sessionStorage'], ['by-index', 'localStorage'], ['byProperty', 'localStorage']]);
+});
+
+test('a key handed to a function that does the writing is listed for each call of that function', () => {
+  const wrapper = [
+    'const remember = useCallback((key: string, id: string) => {',
+    '  if (!sessionStorage.getItem(key)) sessionStorage.setItem(key, id);',
+    '}, []);',
+    'export function keep(value: string, key = "kept:default") { localStorage.setItem(key, value); }',
+    'export function a(id: string) { remember(`draft:${id}`, "1"); remember("draft:last", "2"); keep("v"); }',
+  ].join('\n');
+  const elsewhere = 'import { keep } from "./x";\nexport function b(n: string) { keep("v", `kept:${n}`); }';
+  const unrelated = 'function keep(a, b) {}\nexport function c() { keep("v", "not-a-key"); }';
+  const files = [{ path: 'client/src/x.ts', source: wrapper }, { path: 'client/src/y.ts', source: elsewhere }, { path: 'client/src/z.ts', source: unrelated }];
+  assert.deepEqual(storage.inventory(files).storage.map((r) => [r.name, r.kind, r.where]), [
+    ['draft:<id>', 'sessionStorage', 'client/src/x.ts'],
+    ['draft:last', 'sessionStorage', 'client/src/x.ts'],
+    ['kept:<n>', 'localStorage', 'client/src/x.ts'],
+    ['kept:default', 'localStorage', 'client/src/x.ts'],
+  ]);
+  // Another call with a new key is a new row, so the committed page goes stale.
+  const more = storage.inventory([{ path: 'client/src/x.ts', source: `${wrapper}\nexport function d() { remember("anything", "3"); }` }]).storage.map((r) => r.name);
+  assert.ok(more.includes('anything'));
+  // The key the issue's reviewer found missing by name.
+  assert.ok(committed(storage.OUTPUT).includes('| `breakdown-draft:<id>` | sessionStorage | `client/src/components/new-scene/new-scene-sheet.tsx` |'));
+});

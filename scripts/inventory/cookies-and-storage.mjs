@@ -1,16 +1,23 @@
 // Which cookies and browser storage keys does the app set? (LEG2)
 //
 // Scans client/src, worker and shared (tests left out) for:
-//   - cookies: setCookie(c, NAME, ...) on the server, `document.cookie = ...`
-//     in the browser, and any Set-Cookie header written by hand;
+//   - cookies: setCookie(c, NAME, ...) and setSignedCookie(c, NAME, ...) on
+//     the server, `document.cookie = ...` and cookieStore.set(...) in the
+//     browser, and any Set-Cookie header written by hand;
 //   - storage: every .setItem(KEY, ...) call (localStorage, sessionStorage or
-//     a storage object handed in), plus indexedDB.open() and caches.open().
+//     a storage object handed in), localStorage[KEY] = ... and
+//     localStorage.key = ... (the same for sessionStorage), plus
+//     indexedDB.open() and caches.open().
 // Writes docs/cookie-and-storage-inventory.md.
 // scripts/ci/data-inventories.test.mjs fails when that file no longer matches
-// the code, so a new cookie or key cannot land without showing up in it.
+// the code, so a new cookie or key written in one of these forms shows up in
+// it. A write in any other form (through a library, or a storage object under
+// another name that is indexed directly) is not seen.
 //
 // Names are followed through constants and one-line key helpers in the same
-// file (or an exported constant elsewhere). A key the scan cannot follow is
+// file (or an exported constant elsewhere). A key that is a parameter of the
+// function around the write is followed to that function's calls, in the same
+// file and in files that import it. A key the scan cannot follow is
 // printed as the code spells it. Purposes are the comment on the name's
 // declaration (for a cookie, else the comment above the call that sets it);
 // where there is none the page says "purpose to be confirmed". Keys only read or removed are not listed.
@@ -66,17 +73,17 @@ function expressionAt(src, from) {
   return src.slice(from, j).trim();
 }
 
-/** The arguments of the call whose opening bracket is at `open`. */
+/** The arguments of the call whose opening bracket is at `open`, split at the commas outside any bracket, over as many lines as the call takes. */
 function argumentsAt(src, open) {
+  const end = closeOf(src, open);
   const out = [];
-  for (let j = open + 1; j < src.length && src[j - 1] !== ')'; ) {
-    const arg = expressionAt(src, j);
-    out.push(arg);
-    j += src.slice(j).indexOf(arg) + arg.length + 1;
-    while (/\s/.test(src[j] ?? '')) j++;
-    if (!arg) break;
+  let start = open + 1;
+  for (let j = start; j < end; j++) {
+    if ('"\'`([{'.includes(src[j])) j = closeOf(src, j);
+    else if (src[j] === ',') { out.push(src.slice(start, j)); start = j + 1; }
   }
-  return out.filter(Boolean);
+  out.push(src.slice(start, end));
+  return out.map((arg) => arg.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '').trim()).filter(Boolean);
 }
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -163,24 +170,94 @@ function seconds(expr, src, before) {
   return value.replace(/_/g, '').split('*').reduce((total, n) => total * Number(n), 1);
 }
 
+const UNSTATED = 'not stated in code (ends with the browser session unless set elsewhere)';
+
 function lifetime(expr, src, before) {
-  if (!expr) return 'not stated in code (ends with the browser session unless set elsewhere)';
+  if (!expr) return UNSTATED;
   const s = seconds(expr, src, before);
   if (s === null) return `max-age \`${expr}\``;
   const span = s % 86400 === 0 ? `${s / 86400} day${s === 86400 ? '' : 's'}` : s % 60 === 0 ? `${s / 60} minutes` : `${s} seconds`;
   return `${span} (max-age ${s} seconds)`;
 }
 
-/** The max-age written in the options of a setCookie call, following one options helper in the same file. */
-function maxAgeOf(options, src) {
-  let text = options ?? '';
-  const helper = /^([\w$]+)\(/.exec(text);
-  if (helper) {
-    const fn = new RegExp(String.raw`\bfunction\s+${escape(helper[1])}\s*\([^)]*\)\s*(?::[^{\n]+)?\{`).exec(src);
-    if (fn) text = src.slice(fn.index, closeOf(src, fn.index + fn[0].length - 1));
+/**
+ * The text that holds a cookie's options: the object itself, the object a
+ * constant stands for, or the body of a helper in the same file. `known` is
+ * false when the options cannot be followed to something this can read.
+ */
+function optionsText(expr, src, before, depth = 0) {
+  if (!expr) return { text: '', known: true };
+  if (expr[0] === '{') return { text: expr, known: true };
+  if (depth < 3 && /^[\w$]+$/.test(expr)) {
+    const local = declared(src, expr, before);
+    return local?.value ? optionsText(local.value, src, local.at, depth + 1) : { text: '', known: false };
   }
-  const m = /\bmaxAge\s*:\s*/.exec(text);
-  return m ? expressionAt(text, m.index + m[0].length) : '';
+  const helper = /^([\w$]+)\(/.exec(expr);
+  if (helper && closeOf(expr, helper[1].length) === expr.length - 1) {
+    const fn = new RegExp(String.raw`\bfunction\s+${escape(helper[1])}\s*\([^)]*\)\s*(?::[^{\n]+)?\{`).exec(src);
+    if (fn) return { text: src.slice(fn.index + fn[0].length - 1, closeOf(src, fn.index + fn[0].length - 1) + 1), known: true };
+    const arrow = new RegExp(String.raw`(?:\b(?:const|let|var)\s+|,\s*)${escape(helper[1])}\s*(?::[^=\n]+)?=\s*(?:async\s+)?(?:\([^)]*\)|[\w$]+)\s*(?::[^=\n]+)?=>\s*`).exec(src);
+    if (arrow) {
+      const from = arrow.index + arrow[0].length;
+      return { text: '({'.includes(src[from]) ? src.slice(from, closeOf(src, from) + 1) : expressionAt(src, from), known: true };
+    }
+  }
+  return { text: '', known: false };
+}
+
+/**
+ * How long a cookie lasts, from the options it is set with (maxAge or
+ * expires). When the options cannot be read, the answer says so instead of
+ * calling it a session cookie.
+ */
+function optionsLifetime(options, src, before) {
+  const { text, known } = optionsText(options, src, before);
+  for (const [word, say] of [['maxAge', (expr) => lifetime(expr, src, before)], ['expires', (expr) => `set by expires: \`${expr.replace(/\s+/g, ' ')}\``]]) {
+    const m = new RegExp(String.raw`(?<![\w$.])${word}\b\s*(:\s*)?`).exec(text);
+    if (m) return say(m[1] ? expressionAt(text, m.index + m[0].length) : word);
+  }
+  // A spread, or a helper that hands back something made elsewhere, can carry a lifetime this did not see.
+  if (!known || /\.\.\.|\breturn\s+[\w$.]+\s*[;}]/.test(text)) return `lifetime to be confirmed (options: \`${String(options).replace(/\s+/g, ' ')}\`)`;
+  return UNSTATED;
+}
+
+/**
+ * The function around `at` that takes `param`: its name, which argument
+ * `param` is, the value it falls back to, and whether it is exported. Null
+ * when `param` is not a parameter of a named function there.
+ */
+function enclosing(src, at, param) {
+  const heads = [...src.matchAll(/\bfunction\s+([\w$]+)\s*(?:<[^>(]*>)?\(|\b(?:const|let|var)\s+([\w$]+)\s*(?::[^=\n]+)?=\s*(?:async\s+)?(?:[\w$.]+\(\s*)?(?:async\s+)?\(/g)];
+  for (const head of heads.reverse()) {
+    const open = head.index + head[0].length - 1, close = closeOf(src, open);
+    if (close >= at) continue;
+    const params = argumentsAt(src, open);
+    const index = params.findIndex((p) => new RegExp(String.raw`^${escape(param)}\??\s*(?:[:=]|$)`).test(p));
+    if (index === -1) continue;
+    const start = close + 1 + /^\s*(?::[^={]+?)?\s*(?:=>)?\s*/.exec(src.slice(close + 1))[0].length;
+    const end = src[start] === '{' ? closeOf(src, start) : start + expressionAt(src, start).length;
+    if (end < at) continue;
+    const fallback = /=(?![=>])\s*([\s\S]+)$/.exec(params[index].replace(/^[\w$]+\??\s*(?::[^=]+)?/, ''))?.[1] ?? '';
+    return { name: head[1] ?? head[2], index, fallback, at: head.index, body: start, exported: /\bexport\s+(?:default\s+)?(?:async\s+)?$/.test(src.slice(Math.max(0, head.index - 40), head.index)) };
+  }
+  return null;
+}
+
+/**
+ * The keys a wrapper is called with: one { expr, src, at } for each call of
+ * `fn.name` in this file, and, when it is exported, in the files that import it.
+ */
+function callsOf(fn, path, src, files) {
+  const calls = [];
+  const within = [{ path, source: src }, ...(fn.exported ? files.filter((f) => f.path !== path && new RegExp(String.raw`\bimport\b[^;]*\b${escape(fn.name)}\b[^;]*\bfrom\b`).test(f.source)) : [])];
+  for (const file of within)
+    for (const m of file.source.matchAll(new RegExp(String.raw`(?<![\w$.])${escape(fn.name)}\s*\(`, 'g'))) {
+      if (file.path === path && m.index + m[0].length - 1 === fn.at + src.slice(fn.at).indexOf('(')) continue;
+      if (/\bfunction\s+$/.test(file.source.slice(Math.max(0, m.index - 12), m.index))) continue;
+      const expr = argumentsAt(file.source, m.index + m[0].length - 1)[fn.index] ?? fn.fallback;
+      if (expr) calls.push({ expr, src: expr === fn.fallback ? src : file.source, at: expr === fn.fallback ? fn.at : m.index });
+    }
+  return calls;
 }
 
 /** Which storage a .setItem receiver is, from its own text or from how the file gives it a value. */
@@ -217,26 +294,53 @@ export function inventory(files) {
   for (const { path, source: src } of files) {
     // A comment above a setCookie call is about the cookie. One above a setItem call is often about the code around it, so storage keys take only the comment on their own declaration.
     const purpose = (key, at) => (key.at !== null && commentAbove(src, key.at)) || (at === null ? '' : commentAbove(src, at)) || UNKNOWN_PURPOSE;
-    for (const m of src.matchAll(/(?<![\w$.])setCookie\s*\(/g)) {
-      const [, nameExpr, , options] = argumentsAt(src, m.index + m[0].length - 1);
+    for (const m of src.matchAll(/(?<![\w$.])set(Signed)?Cookie\s*\(/g)) {
+      // setCookie(c, name, value, options); setSignedCookie(c, name, value, secret, options).
+      const args = argumentsAt(src, m.index + m[0].length - 1);
+      const nameExpr = args[1], options = args[m[1] ? 4 : 3];
       if (!nameExpr || /^(?:function|async)\b/.test(src.slice(Math.max(0, m.index - 9), m.index).trim())) continue;
       const key = resolveKey(nameExpr, src, m.index, exported);
-      cookies.push({ name: key.name, where: path, set: 'server (Set-Cookie)', purpose: purpose(key, m.index), lifetime: lifetime(maxAgeOf(options, src), src, m.index) });
+      cookies.push({ name: key.name, where: path, set: 'server (Set-Cookie)', purpose: purpose(key, m.index), lifetime: optionsLifetime(options, src, m.index) });
     }
     for (const m of src.matchAll(/\bdocument\.cookie\s*=(?!=)\s*/g)) {
-      const value = resolveKey(expressionAt(src, m.index + m[0].length), src, m.index, exported).name;
-      const key = { name: value.split('=')[0], at: declared(src, /^`\$\{([\w$]+)\}/.exec(expressionAt(src, m.index + m[0].length))?.[1] ?? '\0', m.index)?.at ?? null };
+      const written = expressionAt(src, m.index + m[0].length);
+      const resolved = resolveKey(written, src, m.index, exported);
+      const value = resolved.name;
+      const key = { name: value.split('=')[0], at: declared(src, /^`\$\{([\w$]+)\}/.exec(written)?.[1] ?? '\0', m.index)?.at ?? null };
       const age = /max-age=([^;]+)/i.exec(value)?.[1].replace(/^<|>$/g, '') ?? '';
-      cookies.push({ name: key.name, where: path, set: 'browser (document.cookie)', purpose: purpose(key, m.index), lifetime: lifetime(age, src, m.index) });
+      const expires = /expires=([^;]+)/i.exec(value)?.[1].trim();
+      const lasts = age ? lifetime(age, src, m.index) : expires ? `set by expires: \`${expires}\`` : resolved.unresolved ? `lifetime to be confirmed (value: \`${value}\`)` : UNSTATED;
+      cookies.push({ name: key.name, where: path, set: 'browser (document.cookie)', purpose: purpose(key, m.index), lifetime: lasts });
+    }
+    for (const m of src.matchAll(/\bcookieStore\s*\.\s*set\s*\(/g)) {
+      // cookieStore.set(name, value) or cookieStore.set({ name, value, expires }).
+      const [first] = argumentsAt(src, m.index + m[0].length - 1);
+      if (!first) continue;
+      const named = first[0] === '{' ? /(?<![\w$.])name\b\s*(:\s*)?/.exec(first) : null;
+      const nameExpr = first[0] !== '{' ? first : named ? (named[1] ? expressionAt(first, named.index + named[0].length) : 'name') : first;
+      const key = resolveKey(nameExpr, src, m.index, exported);
+      cookies.push({ name: key.name, where: path, set: 'browser (cookieStore)', purpose: purpose(key, m.index), lifetime: first[0] === '{' ? optionsLifetime(first, src, m.index) : UNSTATED });
     }
     for (const m of src.matchAll(/(["'`])set-cookie\1/gi))
       cookies.push({ name: 'written as a raw Set-Cookie header (name to be confirmed)', where: path, set: 'server (Set-Cookie)', purpose: UNKNOWN_PURPOSE, lifetime: 'to be confirmed' });
+    const stored = (key, kind) => storage.push({ name: key.unresolved ? `as written: ${key.name}` : key.name, kind, where: path, purpose: purpose(key, null), lifetime: KEPT[kind.split(' ')[0]] ?? 'depends on the kind of storage' });
     for (const m of src.matchAll(/([\w$.]+(?:\([^()]*\))?\??)\s*\.\s*setItem\s*\(/g)) {
       const [keyExpr] = argumentsAt(src, m.index + m[0].length - 1);
       if (!keyExpr) continue;
-      const key = resolveKey(keyExpr, src, m.index, exported);
       const kind = storageKind(m[1], src);
-      storage.push({ name: key.unresolved ? `as written: ${key.name}` : key.name, kind, where: path, purpose: purpose(key, null), lifetime: KEPT[kind.split(' ')[0]] ?? 'depends on the kind of storage' });
+      // A key that is a parameter of the function around this write: the real keys are at that function's calls.
+      const wrapper = /^[\w$]+$/.test(keyExpr) ? enclosing(src, m.index, keyExpr) : null;
+      const local = wrapper && declared(src, keyExpr, m.index);
+      const calls = wrapper && !(local && local.at >= wrapper.body && local.at < m.index) ? callsOf(wrapper, path, src, files) : [];
+      for (const call of calls) stored(resolveKey(call.expr, call.src, call.at, exported), kind);
+      if (!calls.length) stored(resolveKey(keyExpr, src, m.index, exported), kind);
+    }
+    // localStorage[KEY] = ... and localStorage.key = ... write a key too.
+    for (const m of src.matchAll(/\b(local|session)Storage\s*(?:\[\s*|\.\s*([A-Za-z_$][\w$]*)\s*(?:\|\||&&|\?\?|\+)?=(?![=>]))/g)) {
+      if (m[2]) { if (!/^(?:setItem|getItem|removeItem|clear|key|length)$/.test(m[2])) stored({ name: m[2], at: null }, `${m[1]}Storage`); continue; }
+      const from = m.index + m[0].length, keyExpr = expressionAt(src, from);
+      const after = src.slice(from).indexOf(keyExpr) + from + keyExpr.length;
+      if (keyExpr && /^\s*\]\s*(?:\|\||&&|\?\?|\+)?=(?![=>])/.test(src.slice(after))) stored(resolveKey(keyExpr, src, m.index, exported), `${m[1]}Storage`);
     }
     for (const m of src.matchAll(/\b(indexedDB|caches)\s*\.\s*open\s*\(/g)) {
       const [nameExpr] = argumentsAt(src, m.index + m[0].length - 1);
@@ -247,7 +351,8 @@ export function inventory(files) {
   const tidy = (rows) => {
     const seen = new Map();
     for (const row of rows) {
-      const id = [row.name, row.kind ?? row.set, row.where].join('\n');
+      // Two writes of one cookie with different lifetimes are two rows.
+      const id = [row.name, row.kind ?? row.set, row.where, row.set ? row.lifetime : ''].join('\n');
       if (!seen.has(id) || seen.get(id).purpose === UNKNOWN_PURPOSE) seen.set(id, row);
     }
     return [...seen].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, row]) => row);
@@ -272,6 +377,9 @@ export function render(files) {
     '',
     `- Scanned: ${ROOTS.map((r) => `\`${r}/\``).join(', ')}, without test files. Static pages, the native apps and anything a third-party script would set are not scanned.`,
     '- Listed: cookies the code sets and browser storage keys the code writes. Keys that are only read or removed are not listed.',
+    '- Detected forms: `setCookie` and `setSignedCookie`, `document.cookie = ...`, `cookieStore.set(...)`, a `Set-Cookie` header written by hand, `.setItem(...)`, `localStorage[key] = ...` and `localStorage.key = ...` (the same for `sessionStorage`), `indexedDB.open(...)` and `caches.open(...)`. A cookie or key written any other way is not in this file.',
+    '- A cookie\'s lifetime is read from `maxAge` or `expires` where it is set. "to be confirmed" means the scan could not read the options; it does not mean the cookie ends with the browser session.',
+    '- A key passed into a small function that does the writing is listed once for each call of that function the scan can find.',
     '- `<...>` in a name is a part filled in when the app runs (for example an account or scene id).',
     '- "as written" means the scan could not follow the key to its text and prints the code instead.',
     '- A purpose is the code comment on the name (for a cookie, else the comment above the line that sets it), copied as it stands. Nobody has reviewed these as descriptions for the public.',
