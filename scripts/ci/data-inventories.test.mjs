@@ -268,3 +268,10 @@ test('a key handed to a function that does the writing is listed for each call o
   // The key the issue's reviewer found missing by name.
   assert.ok(committed(storage.OUTPUT).includes('| `breakdown-draft:<id>` | sessionStorage | `client/src/components/new-scene/new-scene-sheet.tsx` |'));
 });
+
+test('a backslash before a pipe in a key does not split its table row', () => {
+  const page = storage.render([{ path: 'client/src/a.ts', source: "localStorage.setItem('left\\|right', v);" }]);
+  const row = page.split('\n').find((line) => line.includes('left'));
+  // Take out escaped pairs, as a table reader does; what is left are the cell borders.
+  assert.equal(row.replace(/\\[\s\S]/g, '').match(/\|/g).length, 6, row);
+});

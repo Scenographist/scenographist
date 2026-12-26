@@ -360,8 +360,9 @@ export function inventory(files) {
   return { cookies: tidy(cookies), storage: tidy(storage), other: tidy(other) };
 }
 
-const cell = (text) => String(text).replace(/\|/g, '\\|');
-const code = (text) => `\`${String(text).replace(/`/g, "'").replace(/\|/g, '\\|')}\``;
+// Backslashes too: a table reads "\\|" as an escaped backslash and then a new cell.
+const cell = (text) => String(text).replace(/[\\|]/g, '\\$&');
+const code = (text) => `\`${cell(text).replace(/`/g, "'")}\``;
 
 /** The inventory page for these files. */
 export function render(files) {
