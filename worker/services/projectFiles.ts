@@ -8,10 +8,11 @@ import { ApiError } from "../lib/errors";
 import { indexProjectFile } from "./project-file-index";
 import { deleteQuarantinedProject } from "./project-quarantine";
 import { requireStorageRoom } from "./storage-limit";
+import { userRoot } from "../lib/storage-keys";
 
 /** R2 prefix of a project's uploaded files (#152). */
 export const projectFilePrefix = (userId: string, projectId: string) =>
-  `users/${userId}/projects/${projectId}/files/`;
+  `${userRoot(userId)}projects/${projectId}/files/`;
 
 /** The small picture of a file, outside the Files prefix so no listing counts it as a file. */
 export const projectThumbnailKey = (userId: string, projectId: string, fileId: string) =>
@@ -26,10 +27,10 @@ export async function usableProjectFile(env: Env, userId: string, projectId: str
 
 /** R2 key of a project's brief draft (#134), outside the Files listing. */
 export const briefDraftKey = (userId: string, projectId: string) =>
-  `users/${userId}/projects/${projectId}/brief-draft.json`;
+  `${userRoot(userId)}projects/${projectId}/brief-draft.json`;
 
 export const nativeTakeProjectPrefix = (userId: string, projectId: string) =>
-  `users/${userId}/projects/${projectId}/takes/`;
+  `${userRoot(userId)}projects/${projectId}/takes/`;
 
 /** Remove project uploads, native take files and private copies held for a scan, page by page. */
 export async function deleteProjectFiles(env: Env, userId: string, projectId: string): Promise<void> {

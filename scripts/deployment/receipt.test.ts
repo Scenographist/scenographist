@@ -3,6 +3,7 @@
  * in for a loopback deployment and temporary Git repositories hold the
  * migration history. Nothing leaves the process; nothing is deployed.
  */
+import { pageHeaders } from "./page-headers";
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -42,6 +43,7 @@ interface Stub {
   projects: number;
   shell: string;
   files: Record<string, [string, string]>;
+  headers?: Record<string, string>;
 }
 const FRONT = { ...releaseBuild("frontend", "a".repeat(40), "2026-12-19T00:00:00.000Z"), artifactId: BUILD.buildId };
 const API = releaseBuild("api", "b".repeat(40), "2026-12-19T00:00:00.000Z");
@@ -63,13 +65,13 @@ function stubFetch(stub: Stub, methods: string[] = []): typeof fetch {
     methods.push(init?.method ?? "GET");
     const url = new URL(String(input instanceof Request ? input.url : input));
     assert.ok(loopbackOrigin(url.origin + "/"), "the stub only answers loopback URLs");
-    const reply = (status: number, type: string, body: string) => new Response(body, { status, headers: { "Content-Type": type } });
+    const reply = (status: number, type: string, body: string, headers = {}) => new Response(body, { status, headers: { "Content-Type": type, ...headers } });
     if (url.pathname === "/api/health")
       return reply(stub.health, "application/json", JSON.stringify({ status: "ok", environment: stub.environment }));
     const file = stub.files[url.pathname];
     if (file) return reply(200, file[0], file[1]);
     if (url.pathname.startsWith("/api/")) return reply(stub.projects, "application/json", "{}");
-    return reply(200, "text/html; charset=utf-8", stub.shell);
+    return reply(200, "text/html; charset=utf-8", stub.shell, stub.headers ?? pageHeaders());
   }) as typeof fetch;
 }
 
@@ -177,6 +179,7 @@ test("each broken deployment fails with its own smoke code and keeps only the ea
     ["wrong environment", (s) => (s.environment = "preview"), "SMOKE_ENVIRONMENT", []],
     ["open API", (s) => (s.projects = 200), "SMOKE_ANONYMOUS_API", ["health"]],
     ["maintenance page", (s) => (s.shell = "<!doctype html><title>Maintenance</title>"), "SMOKE_SHELL", ["health", "unauthorized"]],
+    ["page without security headers", (s) => (s.headers = {}), "SMOKE_PAGE_HEADERS", ["health", "unauthorized"]],
     ["other build id", (s) => (s.files["/build.json"][1] = JSON.stringify({ ...BUILD, buildId: "build-old" })), "SMOKE_BUILD_ID", ["health", "unauthorized", "spa"]],
     ["stale bundle", (s) => (s.files[BUILD.entry][1] = "void 0;\n"), "SMOKE_STALE_BUNDLE", ["health", "unauthorized", "spa", "buildId"]],
   ];

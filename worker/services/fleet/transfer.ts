@@ -16,8 +16,9 @@ import {
 } from "../../../shared/fleet";
 import { admitFixtureJob, approvedRelease, completeFixtureLease, credential, validCredential } from "./leases";
 import { requireLocalFleet, type FleetIdentity } from "./registry";
+import { fleetRoot } from "../../lib/storage-keys";
 
-const tenantRoot = (env: Env, tenant: string) => `fleet-fixture/${env.ENVIRONMENT}/${tenant}`;
+const tenantRoot = (env: Env, tenant: string) => fleetRoot(env.ENVIRONMENT, tenant);
 const blobKey = (env: Env, tenant: string, digest: string) => `${tenantRoot(env, tenant)}/inputs/${digest}`;
 const attemptKey = (env: Env, a: { tenant_id: string; job_id: string; attempt_id: string }, name: string, digest: string) =>
   `${tenantRoot(env, a.tenant_id)}/attempts/${a.job_id}/${a.attempt_id}/${name}/${digest}`;
