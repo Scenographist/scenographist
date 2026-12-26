@@ -18,7 +18,9 @@ import { ApiError, capabilityRefused, notFound } from "../lib/errors";
 import { now } from "../lib/ids";
 import { ownedScene } from "../services/scene";
 import { readScene } from "../services/takes";
-import { insertJob } from "../services/jobs";
+import { confirmationSchema } from "../../shared/confirmation";
+import { confirmedRun } from "../services/job-credits";
+import { insertJob, jobsById, pricedJob } from "../services/jobs";
 import { findAdapter } from "../services/adapters";
 import { executionRefused, HOSTED_OFF } from "../services/executionPolicy";
 import { CREDIT, priceTable } from "../services/pricing";
@@ -35,7 +37,7 @@ export const SPLIT_NOTICE =
   "Parts are found by a segmentation model. Their boxes are visual only and their names are guesses: check them before building.";
 
 const startSchema = z
-  .object({ granularity: z.enum(GRANULARITIES).optional() })
+  .object({ granularity: z.enum(GRANULARITIES).optional(), confirm: confirmationSchema.optional() })
   .strict();
 
 /** The approved product quote, separate from Tripo's published provider price. */
@@ -174,12 +176,7 @@ export function createPartRoutes() {
         }
       }
       const scene = await ownedScene(c.env.DB, sceneId, userId);
-      const job = await insertJob(c.env, {
-        userId,
-        projectId: scene.project_id,
-        sceneId,
-        objectId,
-        request: {
+      const splitRequest = {
           kind: "segmentation",
           provider: SEGMENTATION_PROVIDER,
           quality: "draft",
@@ -196,8 +193,10 @@ export function createPartRoutes() {
         } satisfies Omit<
           SegmentationMessage,
           "jobId"
-        > as unknown as GenerationRequest,
-      });
+        > as unknown as GenerationRequest;
+      const job = await confirmedRun(c.env, userId, input.confirm, { split: objectId, sceneId, granularity: input.granularity ?? null }, [pricedJob(c.env, splitRequest)],
+        (run) => insertJob(c.env, { userId, projectId: scene.project_id, sceneId, objectId, run, request: splitRequest }),
+        async (ids) => (await jobsById(c.env, userId, ids))[0]);
       return c.json({ job, notice: SPLIT_NOTICE }, 202);
     },
   );

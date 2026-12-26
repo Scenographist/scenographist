@@ -33,6 +33,8 @@ import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 
 interface Estimate {
+  /** The owner approved these prices. Until then the server refuses a world. */
+  approved: boolean;
   unit: string;
   usdPerCredit: number;
   draft: { credits: number; usd: number; minutes: number };
@@ -61,17 +63,6 @@ const NOT_A_SPLAT: { exts: string[]; reason: string }[] = [
 ];
 
 /** Message for a file over the recorded limit, or with a format Spark cannot load. */
-
-/**
- * World generation spends credits, so it stays off until its price is
- * verified. worker/services/pricing.ts marks the World rows (13 and 124
- * credits) "provisional until the register row for worldlabs is confirmed",
- * and GET /worlds/estimate does not say whether a price is verified. Set
- * `verified` to true once the owner confirms the World Labs price; the
- * estimate is still shown, labelled as not verified. Local scan import is
- * free and is not affected.
- */
-export const WORLD_PRICING = { verified: false };
 
 export function scanFileProblem(file: { name: string; size: number }): string | null {
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
@@ -114,22 +105,38 @@ export function WorldInspector({
     onEdit([{ type: "set params", id: object.id, params: { ...params, ...change } }]);
   const working = params.state === "queued" || params.state === "running";
   const price = estimate.data?.[quality];
-  const priceVerified = WORLD_PRICING.verified;
+  // Unknown until the estimate is read; without one, priceReady is false anyway.
+  const priceVerified = !estimate.data || estimate.data.approved === true;
   const priceReady = priceVerified && !!price && !estimate.isError && !estimate.isFetching;
 
+  /** The price shown and one id per press. Only a press that got no reply keeps its id, so sending it again cannot pay twice. */
+  const unanswered = useRef<{ key: string; operationId: string } | null>(null);
+  async function paid(path: string, body: Record<string, unknown>, credits: number) {
+    const key = JSON.stringify([path, body, credits]);
+    const operationId = unanswered.current?.key === key ? unanswered.current.operationId : crypto.randomUUID();
+    unanswered.current = { key, operationId };
+    try {
+      await apiRequest("POST", path, { ...body, confirm: { credits, operationId } });
+      unanswered.current = null;
+    } catch (e) {
+      // A failed fetch is a TypeError: nobody knows whether the server had it.
+      if (!(e instanceof TypeError)) unanswered.current = null;
+      throw e;
+    }
+  }
   async function generate() {
     if (!priceReady) return;
     setBusy(true);
     setMessage("");
     try {
-      await apiRequest("POST", `/api/scenes/${scene.id}/worlds`, {
+      await paid(`/api/scenes/${scene.id}/worlds`, {
         source,
         quality,
         worldId: object.id,
         name: object.name,
         ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
         ...(referenceKey ? { referenceKey } : {}),
-      });
+      }, price.credits);
     } catch (e) {
       setMessage(errorText(e instanceof Error ? e.message : "Could not start the world"));
     } finally {
@@ -141,7 +148,7 @@ export function WorldInspector({
     setBusy(true);
     setMessage("");
     try {
-      await apiRequest("POST", `/api/jobs/${jobId}/retry`, {});
+      await paid(`/api/jobs/${jobId}/retry`, {}, retryPrice!.credits);
       await client.invalidateQueries({ queryKey: [`/api/scenes/${scene.id}/worlds/${object.id}/jobs`] });
     } catch (e) {
       setMessage(errorText(e instanceof Error ? e.message : "Retry failed"));

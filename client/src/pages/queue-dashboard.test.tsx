@@ -34,6 +34,7 @@ const job = (over: Partial<JobChild>): JobChild => ({
   progress: null,
   durationMs: null,
   cost: 2,
+  charge: { state: "none", credits: null, reason: null },
   retryCost: 2,
   superseded: false,
   supersededBy: null,

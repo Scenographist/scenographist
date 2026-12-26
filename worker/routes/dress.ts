@@ -24,6 +24,9 @@ import {
 import {
   getJob,
   insertJob,
+  jobsById,
+  pricedJob,
+  latestRequest,
   objectJobs,
   quoteJob,
   regenerateObject,
@@ -31,7 +34,8 @@ import {
   MAX_CANDIDATES,
 } from "../services/jobs";
 import { estimate, CREDIT } from "../services/pricing";
-import { requireBalance } from "../services/job-credits";
+import { confirmationSchema } from "../../shared/confirmation";
+import { confirmedRun } from "../services/job-credits";
 import { providers, type ProviderId } from "../services/providers";
 import { findAdapter } from "../services/adapters";
 import { qualitySchema } from "../../shared/dress";
@@ -48,8 +52,10 @@ const objectRequest = z
     referenceKey: z.string().max(1024).nullable().optional(),
   })
   .strict();
+const confirm = confirmationSchema.optional();
+const confirmOnly = z.object({ confirm }).strict();
 const dressAllSchema = z
-  .object({ objects: z.array(objectRequest).min(1).max(500) })
+  .object({ objects: z.array(objectRequest).min(1).max(500), confirm })
   .strict();
 const estimateSchema = z
   .object({
@@ -135,11 +141,13 @@ dress.post("/api/scenes/:id/estimate", async (c) => {
 });
 
 dress.post("/api/scenes/:id/dress", async (c) => {
-  const body = await parseBody(await c.req.json().catch(() => null), objectRequest);
+  const { confirm, ...body } = await parseBody(await c.req.json().catch(() => null), objectRequest.extend({ confirm: confirmationSchema.optional() }));
   const userId = c.get("userId");
   const scene = await loadScene(c.env, c.req.param("id"), userId);
   const object = sceneObject(scene, body.objectId);
-  const job = await dressObject(c.env, userId, scene, object, body);
+  const job = await confirmedRun(c.env, userId, confirm, { dress: scene.id, ...body }, [pricedJob(c.env, objectJob(userId, scene, object, body, null).request)],
+    (run) => dressObject(c.env, userId, scene, object, body, null, run),
+    async (ids) => (await jobsById(c.env, userId, ids))[0]);
   return c.json(job, 202);
 });
 
@@ -153,19 +161,24 @@ dress.post("/api/scenes/:id/dress-all", async (c) => {
     objectJob(userId, scene, sceneObject(scene, input.objectId), input, null),
   );
   // Refuse the whole run before any row when a provider is not configured.
-  await requireBalance(c.env, userId, planned.map((p) => ({ ...quoteJob(c.env, p.request), quality: p.request.quality })));
-  const batchId = id("batch");
-  const jobs = [];
-  for (const p of planned)
-    jobs.push(
-      await insertJob(c.env, {
-        ...p,
-        batchId,
-        candidateIndex: await nextCandidate(c.env, userId, scene.id, p.objectId),
-      }),
-    );
+  const jobs = await confirmedRun(c.env, userId, body.confirm, { dressAll: scene.id, objects: body.objects }, planned.map((p) => pricedJob(c.env, p.request)),
+    async (run) => {
+      const batchId = id("batch");
+      const started = [];
+      for (const p of planned)
+        started.push(
+          await insertJob(c.env, {
+            ...p,
+            batchId,
+            run,
+            candidateIndex: await nextCandidate(c.env, userId, scene.id, p.objectId),
+          }),
+        );
+      return started;
+    },
+    (ids) => jobsById(c.env, userId, ids));
   return c.json(
-    { batchId, jobs, totalCredits: jobs.reduce((s, j) => s + (j.costCredits ?? 0), 0) },
+    { batchId: jobs[0].batchId, jobs, totalCredits: jobs.reduce((s, j) => s + (j.costCredits ?? 0), 0) },
     202,
   );
 });
@@ -240,16 +253,22 @@ dress.post("/api/jobs/:id/choose", async (c) => {
   return response;
 });
 
-dress.post("/api/jobs/:id/retry", async (c) =>
-  c.json(await retryJob(c.env, c.get("userId"), c.req.param("id")), 202),
-);
+dress.post("/api/jobs/:id/retry", async (c) => {
+  const { confirm } = await parseBody(await c.req.json().catch(() => ({})), confirmOnly);
+  return c.json(await retryJob(c.env, c.get("userId"), c.req.param("id"), confirm), 202);
+});
 
 dress.post("/api/jobs/:id/regenerate", async (c) => {
   const userId = c.get("userId");
   const job = await getJob(c.env, userId, c.req.param("id"));
   if (!job.sceneId || !job.objectId) throw badRequest("Job is not an object candidate");
   await ownedScene(c.env.DB, job.sceneId, userId);
-  return c.json(await regenerateObject(c.env, userId, job.sceneId, job.objectId), 202);
+  const { confirm } = await parseBody(await c.req.json().catch(() => ({})), confirmOnly);
+  const { sceneId, objectId } = job;
+  const { request } = await latestRequest(c.env, userId, sceneId, objectId);
+  return c.json(await confirmedRun(c.env, userId, confirm, { regenerate: job.id }, [pricedJob(c.env, request)],
+    (run) => regenerateObject(c.env, userId, sceneId, objectId, {}, run),
+    async (ids) => (await jobsById(c.env, userId, ids))[0]), 202);
 });
 
 /** The client measures the loaded mesh and records it; the Worker measures nothing. */

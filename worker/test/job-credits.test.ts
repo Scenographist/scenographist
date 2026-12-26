@@ -3,15 +3,16 @@
  * charging on, a synthetic ceiling and synthetic providers; nothing is paid.
  */
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { fundWallet, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { JobDetail, JobTree } from "../../shared/schema";
+import { TEST_ORIGIN, fundWallet, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, primitive } from "./scene-fixtures";
 import { providerGlb } from "./fixtures/provider-assets";
-import worker from "../index";
+import worker, { createApp } from "../index";
 import { registerAdapter, type PollResult } from "../services/adapters";
 import { evaluateCapabilities } from "../services/capabilities";
-import { jobEvidence, sweepJobCredits } from "../services/job-credits";
-import { cancelJob, insertJob, retryJob } from "../services/jobs";
+import { confirmedRun, jobEvidence, sweepJobCredits } from "../services/job-credits";
+import { cancelJob, insertJob, jobsById, retryJob } from "../services/jobs";
 import { spendCeiling, studioJobs } from "../services/pricing";
 import { overrideProvider } from "../services/providers";
 import { recoveryReport } from "../services/recovery/consistency";
@@ -42,7 +43,11 @@ const fund = (who: TestUser, amount = FUNDED) =>
   fundWallet(who.id, amount);
 const request = (): GenerationRequest =>
   ({ kind: "object", provider: "tripo", quality: "draft", userId: user.id, sceneId, objectId: "deck", prompt: "Synthetic" }) as GenerationRequest;
-const insert = () => insertJob(env, { userId: user.id, sceneId, objectId: "deck", request: request() });
+/** A new press at the price shown. */
+const confirm = (credits = PRICE / 1_000_000) => ({ credits, operationId: crypto.randomUUID() });
+const insert = (agreed: ReturnType<typeof confirm> | undefined = confirm()) =>
+  confirmedRun(env, user.id, agreed, { deck: true }, [{ kind: "object", provider: "tripo", quality: "draft" }],
+    (run) => insertJob(env, { userId: user.id, sceneId, objectId: "deck", run, request: request() }), async (ids) => (await jobsById(env, user.id, ids))[0]);
 async function deliver(body = sent[0], attempts = 1) {
   const outcome: string[] = [];
   await handleGenerationBatch({ messages: [{ id: body.jobId, timestamp: new Date(), body, attempts,
@@ -112,7 +117,7 @@ it("refuses with nothing written: unfunded, too little, over a ceiling, or no ce
 
 it("never reserves more than the balance for requests at the same moment", async () => {
   await fund(user, PRICE * 2);
-  const all = await Promise.allSettled(Array.from({ length: 5 }, insert));
+  const all = await Promise.allSettled(Array.from({ length: 5 }, () => insert()));
   expect(all.filter((r) => r.status === "fulfilled")).toHaveLength(2);
   expect([await balance(), await jobs(), sent.length]).toEqual([{ available: 0, reserved: PRICE * 2, spent: 0 }, 2, 2]);
 });
@@ -120,7 +125,7 @@ it("never reserves more than the balance for requests at the same moment", async
 it("refuses a whole run before its first job when the balance cannot cover it", async () => {
   expect((await edit(user, sceneId, [{ type: "add", object: primitive("platform", "second", { position: { x: 5, y: 0.5, z: 0 } }) }])).status).toBe(200);
   await fund(user, PRICE * 2 - 1);
-  const run = () => requestAs(user, `/api/scenes/${sceneId}/dress-all`, json("POST", { objects: ["deck", "second"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo" })) }));
+  const run = () => requestAs(user, `/api/scenes/${sceneId}/dress-all`, json("POST", { objects: ["deck", "second"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo" })), confirm: confirm(10) }));
   expect((await run()).status).toBe(402);
   expect([await jobs(), await reservations()]).toEqual([0, 0]);
   await fund(user, PRICE * 2);
@@ -135,7 +140,7 @@ it("returns the credits when the row cannot be written, and when a second retry 
   const job = await running();
   poll.mockResolvedValue({ status: "failed", error: "Synthetic refusal" });
   await alarm(job.id);
-  const [a, b] = await Promise.all([retryJob(env, user.id, job.id), retryJob(env, user.id, job.id)].map((p) => p.catch((e) => e)));
+  const [a, b] = await Promise.all([retryJob(env, user.id, job.id, confirm()), retryJob(env, user.id, job.id, confirm())].map((p) => p.catch((e) => e)));
   const made = [a, b].filter((r) => !(r instanceof Error)).map((r) => r.id);
   expect(new Set(made).size).toBe(1);
   expect(await balance()).toEqual(HELD);
@@ -244,6 +249,142 @@ it("keeps accounts apart: the same job id elsewhere is another reservation", asy
   await cancelJob(env, user.id, job.id);
   await sweepJobCredits(env, Date.now() + HOUR);
   expect([await balance(), await balance(other)]).toEqual([FREE, HELD]);
+});
+
+describe("one confirmed press (#1196)", () => {
+  const post = (path: string, body: object) => requestAs(user, path, json("POST", body));
+  const dress = (body: object) => post(`/api/scenes/${sceneId}/dress`, { objectId: "deck", quality: "draft", provider: "tripo", ...body });
+  const reason = async (r: Response) => [r.status, ((await r.json()) as { details?: { reason?: string } }).details?.reason];
+
+  it("starts one job and one reservation, however often and however close together it is sent", async () => {
+    const agreed = confirm();
+    const first = (await (await dress({ confirm: agreed })).json()) as { id: string };
+    expect(((await (await dress({ confirm: agreed })).json()) as { id: string }).id).toBe(first.id);
+    const twice = confirm();
+    const both = await Promise.all([dress({ confirm: twice }), dress({ confirm: twice })]);
+    const ids = await Promise.all(both.filter((r) => r.status === 202).map(async (r) => ((await r.json()) as { id: string }).id));
+    expect([ids.length >= 1, new Set(ids).size]).toEqual([true, 1]);
+    expect([await jobs(), await reservations(), sent.length]).toEqual([2, 2, 2]);
+  });
+
+  it("refuses without a price, at another price, or for another request, with nothing written", async () => {
+    expect(await reason(await dress({}))).toEqual([409, "confirmation_required"]);
+    expect(await reason(await dress({ confirm: confirm(4) }))).toEqual([409, "price_changed"]);
+    expect([await jobs(), await reservations()]).toEqual([0, 0]);
+    const agreed = confirm();
+    await dress({ confirm: agreed });
+    expect(await reason(await dress({ confirm: agreed, prompt: "Something else" }))).toEqual([409, "operation_reused"]);
+    await expect(insertJob(env, { userId: user.id, sceneId, objectId: "deck", request: request() })).rejects.toMatchObject({ status: 409, details: { reason: "confirmation_required" } });
+    expect(await jobs()).toBe(1);
+  });
+
+  it("does not let one account use another's operation id", async () => {
+    const agreed = confirm();
+    await insert(agreed);
+    const elsewhere = (await createScene(other)).id;
+    await edit(other, elsewhere, [{ type: "add", object: primitive("platform", "deck") }]);
+    expect((await requestAs(other, `/api/scenes/${elsewhere}/dress`, json("POST", { objectId: "deck", quality: "draft", provider: "tripo", confirm: agreed }))).status).toBe(202);
+    expect([await jobs(), await reservations()]).toEqual([2, 2]);
+  });
+
+  it("gives back only the jobs of a run that were never started", async () => {
+    await edit(user, sceneId, [{ type: "add", object: primitive("platform", "second", { position: { x: 5, y: 0.5, z: 0 } }) }]);
+    await env.DB.prepare("CREATE TRIGGER refuse_second BEFORE INSERT ON generation_jobs WHEN NEW.object_id = 'second' BEGIN SELECT RAISE(ABORT, 'synthetic'); END").run();
+    const body = { objects: ["deck", "second"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo" })), confirm: confirm(10) };
+    try { expect((await post(`/api/scenes/${sceneId}/dress-all`, body)).status).toBe(500); } finally { await env.DB.prepare("DROP TRIGGER refuse_second").run(); }
+    expect([await balance(), await jobs()]).toEqual([HELD, 1]);
+    // The same press again reports the job that did start, and starts nothing.
+    const again = (await (await post(`/api/scenes/${sceneId}/dress-all`, body)).json()) as { jobs: unknown[]; totalCredits: number };
+    expect([again.jobs.length, again.totalCredits, await jobs()]).toEqual([1, 5, 1]);
+  });
+
+  it("covers retry and regenerate, and a repeated retry returns the job it made", async () => {
+    const job = await running();
+    poll.mockResolvedValue({ status: "failed", error: "Synthetic refusal" });
+    await alarm(job.id);
+    expect(await reason(await post(`/api/jobs/${job.id}/retry`, {}))).toEqual([409, "confirmation_required"]);
+    const agreed = confirm();
+    const next = (await (await post(`/api/jobs/${job.id}/retry`, { confirm: agreed })).json()) as { id: string };
+    expect(((await (await post(`/api/jobs/${job.id}/retry`, { confirm: agreed })).json()) as { id: string }).id).toBe(next.id);
+    expect((await post(`/api/jobs/${job.id}/retry`, { confirm: confirm() })).status).toBe(409);
+    expect(await reason(await post(`/api/jobs/${next.id}/regenerate`, {}))).toEqual([409, "confirmation_required"]);
+    expect((await post(`/api/jobs/${next.id}/regenerate`, { confirm: confirm() })).status).toBe(202);
+    expect(await jobs()).toBe(3);
+  });
+
+  it("covers a command that regenerates: no scene change without the credits, and one charge (#1079)", async () => {
+    const calls = [{ tool: "move", input: { id: "deck", position: { x: 1, y: 0.5, z: 0 } } }, { tool: "regenerate", input: { id: "deck", quality: "draft" } }];
+    // The deck's provider is the one that made it before.
+    studioJobs.charge = false; await insert(); studioJobs.charge = true;
+    const revision = async () => (await env.DB.prepare("SELECT revision FROM scenes WHERE id = ?").bind(sceneId).first<number>("revision"))!;
+    const before = await revision(), operationId = crypto.randomUUID();
+    const apply = (guard: object) => post(`/api/scenes/${sceneId}/commands/apply`, { instruction: "Move and remake the deck", calls, guard: { operationId, baseRevision: before, ...guard } });
+    expect(await reason(await apply({}))).toEqual([409, "confirmation_required"]);
+    await fund(user, PRICE - 1);
+    expect(await reason(await apply({ credits: 5 }))).toEqual([402, "insufficient"]);
+    expect([await revision(), await jobs()]).toEqual([before, 1]);
+    await fund(user);
+    const done = await apply({ credits: 5 });
+    expect(done.status).toBeLessThan(300);
+    expect((await apply({ credits: 5 })).status).toBeLessThan(300);
+    expect([await jobs(), await balance()]).toEqual([2, HELD]);
+  });
+
+  it("shows in Queue what each job was charged (#1080)", async () => {
+    const charge = async (id: string) => {
+      const tree = (await (await requestAs(user, "/api/jobs/tree")).json()) as JobTree;
+      const detail = (await (await requestAs(user, `/api/generate/jobs/${id}/detail`)).json()) as JobDetail;
+      const child = tree.scenes.flatMap((s) => s.jobs).find((j) => j.id === id)!;
+      expect(detail.charge).toEqual(child.charge);
+      return child.charge;
+    };
+    const paid = await running();
+    expect(await charge(paid.id)).toEqual({ state: "reserved", credits: 5, reason: null });
+    poll.mockResolvedValue(done); await alarm(paid.id);
+    expect(await charge(paid.id)).toEqual({ state: "settled", credits: 5, reason: null });
+    const stopped = await insert(); await cancelJob(env, user.id, stopped.id);
+    expect(await charge(stopped.id)).toEqual({ state: "released", credits: 0, reason: "Stopped before it was made. Not charged." });
+    studioJobs.charge = false; const free = await insert(); studioJobs.charge = true;
+    expect(await charge(free.id)).toEqual({ state: "none", credits: null, reason: null });
+  });
+});
+
+describe("a breakdown (#1079)", () => {
+  const good = { header: { period: "", mood: "", palette: [], performerCount: 0 }, missing: [],
+    rows: [{ element: "Oak table", type: "set", quantity: 1, size: { width: 2, depth: 1, height: 0.8 }, material: "oak", sourcePhrase: "long oak table" }] };
+  const run = async (model: () => Promise<unknown>) => {
+    const app = createApp(async () => { calls++; return model(); });
+    const project = (await (await requestAs(user, "/api/projects", json("POST", { title: "Set", category: "stage-design", chatType: "concept" }))).json()) as { id: string };
+    const headers = { "Content-Type": "application/json", Origin: TEST_ORIGIN, Cookie: user.cookie };
+    return app.fetch(new Request(`${TEST_ORIGIN}/api/breakdowns`, { method: "POST", headers, body: JSON.stringify({ projectId: project.id, brief: "A small stage kitchen with one long oak table in the centre.", discipline: "stage" }) }), env);
+  };
+  let calls = 0;
+  beforeEach(() => { calls = 0; });
+  const all = () => env.DB.prepare("SELECT settled_microcredits AS settled, incurred_microcredits AS incurred FROM workspace_credit_reservations").all().then((r) => r.results);
+
+  it("is refused before the model without credits", async () => {
+    await fund(user, 0);
+    const r = await run(async () => good);
+    expect([r.status, calls]).toEqual([402, 0]);
+    expect((await r.json()) as object).toMatchObject({ details: { credits: 1 } });
+  });
+  it("is charged once when it succeeds", async () => {
+    expect((await run(async () => good)).status).toBe(201);
+    expect([await all(), await balance()]).toEqual([[{ settled: 1_000_000, incurred: 1_000_000 }], { available: FUNDED - 1_000_000, reserved: 0, spent: 1_000_000 }]);
+  });
+  it("is not charged for an unusable answer, but that counts as spent", async () => {
+    expect((await run(async () => ({ nonsense: true }))).status).toBe(502);
+    expect(await all()).toEqual([{ settled: 0, incurred: 1_000_000 }]);
+  });
+  it("stays reserved when the model gave no answer", async () => {
+    expect((await run(async () => { throw new Error("synthetic outage"); })).status).toBe(503);
+    expect(await all()).toEqual([{ settled: null, incurred: 0 }]);
+  });
+  it("charges nothing while no price is approved", async () => {
+    studioJobs.approved = false;
+    try { expect((await run(async () => good)).status).toBe(201); } finally { studioJobs.approved = true; }
+    expect(await all()).toEqual([]);
+  });
 });
 
 it("reads only what a row proves", () => {

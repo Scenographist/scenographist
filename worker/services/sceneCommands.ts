@@ -15,8 +15,9 @@ import { gatewayOptions } from "./generation";
 import { readScene, createTake } from "./takes";
 import { carryMounted } from "../../shared/lens/stage/mounting";
 import { writeScene, sceneRequest } from "./scene";
+import { confirmedRun, type Priced } from "./job-credits";
 import { candidateCredits, candidateProvider, dressableObject, newCandidate } from "./dress";
-import { quoteJob } from "./jobs";
+import { pricedJob } from "./jobs";
 import {
   applyOps,
   blockoutSettings,
@@ -471,6 +472,8 @@ export type CommandSource = "rail" | "mcp";
 export interface CommandGuard {
   operationId: string;
   baseRevision: number;
+  /** The credits the preview showed. Needed when a call costs credits. */
+  credits?: number;
 }
 export interface CommandInput {
   instruction: string;
@@ -559,17 +562,19 @@ export async function applyCommand(
   const operations = rows.filter((r): r is OperationRow => r.kind === "operation");
   const ops = carryMounted(scene, operations.flatMap((r) => (r.op ? [r.op] : [])));
   const regenerate = operations.filter((r) => !r.op);
-  // Refuse before any write when a provider is not configured.
+  // Refuse before any write when a provider is not configured, or the credits are not there.
+  const paid: Priced[] = [];
   for (const r of regenerate) {
     const object = dressableObject(scene, r.objectId);
     const quality = (r.call.input.quality as Quality) ?? "draft";
-    quoteJob(env, {
+    paid.push(pricedJob(env, {
       kind: "object",
       provider: await candidateProvider(env, userId, scene.id, object.id, quality),
       quality,
-    } as never);
+    } as never));
   }
-
+  const confirm = guard?.credits ? { credits: guard.credits, operationId: guard.operationId } : undefined;
+  return confirmedRun(env, userId, confirm, { commandId }, paid, async (run) => {
   if (ops.length && !resumed) {
     const response = await writeScene(
       env, userId, sceneId, { baseRevision: scene.revision, ops }, source, "drawn", guard && commandId,
@@ -601,7 +606,7 @@ export async function applyCommand(
       await newCandidate(env, userId, scene, object, {
         quality: (r.call.input.quality as Quality) ?? "draft",
         ...(typeof r.call.input.prompt === "string" ? { prompt: r.call.input.prompt } : {}),
-      }),
+      }, run),
     );
     await env.DB.prepare("UPDATE scene_commands SET credits_charged = credits_charged + ? WHERE id = ?")
       .bind(jobs[jobs.length - 1].costCredits ?? 0, commandId)
@@ -622,6 +627,7 @@ export async function applyCommand(
     rows: operations.map(({ op: _op, ...r }) => r),
     replayed: false,
   };
+  }, async () => (await appliedCommand(env, userId, commandId))!);
 }
 
 async function commandRow(env: Env, userId: string, commandId: string) {

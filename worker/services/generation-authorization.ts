@@ -12,11 +12,13 @@
  * The reservation is also the replay record: the same operation id never
  * runs twice, and reusing it for a different request is refused.
  */
-import { z } from "zod";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
+import { confirmationSchema, type Confirmation } from "../../shared/confirmation";
 import type { Context } from "hono";
+import type { AIOutput } from "../../shared/schema";
 import type { AppEnv, Env } from "../env";
 import { ApiError, capabilityRefused } from "../lib/errors";
+import { now } from "../lib/ids";
 import { evaluateCapabilities } from "./capabilities";
 import { approvedCeiling } from "./pricing";
 import { assertExecution } from "./executionPolicy";
@@ -24,10 +26,35 @@ import { cannotPay, isCannotPay, reserveWorkspaceCredits, settleWorkspaceCredits
 
 const MICRO = 1_000_000;
 
-/** What the designer agreed to. `operationId` is new per action and repeated on a retry. */
-export const confirmationSchema = z
-  .object({ credits: z.number().int().positive(), operationId: z.string().regex(/^[A-Za-z0-9_-]{16,100}$/) })
-  .strict();
+export { confirmationSchema };
+
+/** One id for the reservation and the Queue row. Unique across accounts, although the browser chose its part. */
+export const imageJobId = async (userId: string, operationId: string) =>
+  `image-${(await sha256Hex(canonicalJson([userId, operationId]))).slice(0, 40)}`;
+
+/** The stored files behind an image result. */
+export const imageKeys = (outputs: AIOutput | AIOutput[] | undefined) =>
+  (Array.isArray(outputs) ? outputs : outputs ? [outputs] : []).map((o) => o.url.replace(/^\/api\/assets\//, ""));
+
+/** What Queue shows about an image. Written when it has ended: nothing polls, retries or cancels it. */
+export interface ImageRecord { prompt: string; projectId: string | null }
+
+async function recordImage(env: Env, userId: string, id: string, image: ImageRecord, credits: number, startedAt: string,
+  end: { asked: boolean; known: boolean; outputs: string[] }) {
+  const at = now(), done = end.outputs.length > 0;
+  try {
+    await env.DB.prepare(
+      `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, provider, cost_credits, r2_key, output_keys,
+         error, status_reason, created_at, started_at, finished_at, updated_at)
+       VALUES (?, ?, ?, 'image', 'Image', ?, ?, 'workersai', ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+    ).bind(id, userId, image.projectId, done ? "succeeded" : "failed", image.prompt.slice(0, 2000), credits, end.outputs[0] ?? null,
+      JSON.stringify(end.outputs), done ? null : end.known ? "No image was made" : "The image service did not answer",
+      end.known ? null : "provider-outcome-unknown", startedAt, end.asked ? startedAt : null, at, at).run();
+  } catch {
+    // The image and its credits are already decided; only its line in Queue is missing.
+    console.error(`Image ${id} is not listed in Queue`);
+  }
+}
 
 /** Refuse with the inventory's own reason, so the route and /api/capabilities cannot disagree. */
 export function requireCapability(env: Env, id: string, provider: string) {
@@ -50,9 +77,11 @@ export async function runConfirmedImage<T>(
   c: Context<AppEnv>,
   userId: string,
   request: unknown,
-  confirm: z.infer<typeof confirmationSchema> | undefined,
+  confirm: Confirmation | undefined,
+  image: ImageRecord,
   work: () => Promise<T>,
-  usable: (result: T) => boolean,
+  /** The stored files; none means there is no usable image. */
+  outputs: (result: T) => string[],
 ): Promise<T> {
   const env = c.env;
   const capability = "generation.image";
@@ -66,7 +95,8 @@ export async function runConfirmedImage<T>(
   if (confirm.credits !== credits)
     throw new ApiError(409, "The price changed. Check it and confirm again. Nothing was sent or charged.", { ...price, reason: "price_changed" });
 
-  const operation = `image:${confirm.operationId}`;
+  const operation = await imageJobId(userId, confirm.operationId);
+  const startedAt = now();
   const status = await reserveWorkspaceCredits(env.DB, userId, operation, {
     id: capability,
     version: `${credits}:${await sha256Hex(canonicalJson(request))}`,
@@ -101,13 +131,18 @@ export async function runConfirmedImage<T>(
       console.error("Image credit settlement deferred; the reservation is still held");
     }
   };
+  const record = (files: string[]) => recordImage(env, userId, operation, image, credits, startedAt,
+    { asked: !!c.get("imageCall"), known: c.get("imageCall") !== "unknown", outputs: files });
   let result: T;
   try {
     result = await work();
   } catch (error) {
     await settle(0);
+    await record([]);
     throw error;
   }
-  await settle(usable(result) ? credits * MICRO : 0);
+  const files = outputs(result);
+  await settle(files.length ? credits * MICRO : 0);
+  await record(files);
   return result;
 }

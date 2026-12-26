@@ -31,7 +31,7 @@ const applySchema = z
     calls: z.array(toolCallSchema).min(1).max(50),
     // Optional so a tab opened before this release can still apply.
     guard: z
-      .object({ operationId: z.string().uuid(), baseRevision: z.number().int().nonnegative() })
+      .object({ operationId: z.string().uuid(), baseRevision: z.number().int().nonnegative(), credits: z.number().int().positive().optional() })
       .strict()
       .optional(),
   })

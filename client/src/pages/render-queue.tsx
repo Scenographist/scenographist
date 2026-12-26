@@ -30,7 +30,7 @@ import { nothingFocused } from "@/lib/return-focus";
 import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { StatusLabel } from "@/components/ui/status-label";
-import type { JobChild, JobDetail, JobSceneGroup, JobTree } from "@shared/schema";
+import type { JobCharge, JobChild, JobDetail, JobSceneGroup, JobTree } from "@shared/schema";
 import { RECONCILIATION_REQUIRED } from "@shared/dress";
 
 const statuses = ["queued", "running", "succeeded", "failed", "blocked", "interrupted", "cancelled"] as const;
@@ -49,6 +49,9 @@ export function formatDuration(ms: number | null) {
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 const credits = (v: number | null) => (v === null ? "—" : `${v}`);
+/** What the account was charged, from its reservation. A job that never had one says so. */
+const charged = (charge: JobCharge | undefined) =>
+  !charge ? "unavailable" : charge.state === "none" ? "—" : charge.state === "reserved" ? `${charge.credits} reserved` : `${charge.credits}`;
 interface FlatRow {
   id: string;
   mode: string | null;
@@ -173,7 +176,7 @@ function SceneRow({
                 </TableCell>
                 <TableCell>{formatDuration(j.durationMs)}</TableCell>
                 <TableCell>{credits(j.cost)}</TableCell>
-                <TableCell className="text-muted-foreground">unavailable</TableCell>
+                <TableCell className="text-muted-foreground" title={j.charge?.reason ?? undefined}>{charged(j.charge)}</TableCell>
                 <TableCell>{j.triangleCount !== null ? j.triangleCount.toLocaleString() : j.status === "succeeded" ? "not yet measured" : "—"}</TableCell>
                 <TableCell onClick={(e) => e.stopPropagation()}>
                   {retryable(j) && (
@@ -284,7 +287,7 @@ function JobPanel({
     ["Credits est.", job && job.cost !== null ? `${job.cost}` : "unavailable"],
     ["Retry est.", job && retryable(job) ? (job.retryCost !== null ? `${job.retryCost} credits` : "price unavailable") : "—"],
     ["Provider USD", "unavailable"],
-    ["Settled", "unavailable"],
+    ["Settled", job ? [charged(job.charge), job.charge?.reason].filter(Boolean).join(" · ") : "unavailable"],
   ];
   return (
     <Sheet open={!!id} onOpenChange={(open) => !open && onClose()}>
@@ -313,7 +316,7 @@ function JobPanel({
             </div>
           ))}
         </dl>
-        <p className="mt-1 text-[11px] text-muted-foreground">Credits are platform estimates. Provider USD cost and settled billing are unavailable.</p>
+        <p className="mt-1 text-[11px] text-muted-foreground">Provider USD cost is unavailable.</p>
         <div className="mt-3 flex items-center gap-2">
           {reconciliationRequired ? (
             <p className="text-xs text-muted-foreground">{RECONCILIATION_REQUIRED}</p>
@@ -748,7 +751,7 @@ export default function RenderQueue() {
           <p className="text-[11px] text-muted-foreground">The flat table filters by scene and status; provider and kind filter the tree.</p>
         )}
         <p className="text-[11px] font-mono text-muted-foreground" data-testid="provider-gates">
-          Provider gates · unavailable · the API reports no verified provider quotes. Credits are platform estimates; provider USD cost and settled billing are unavailable.
+          Provider gates · unavailable · the API reports no verified provider quotes. Credits est. is the price before a job runs; Settled is what was charged. Provider USD cost is unavailable.
         </p>
         {view === "tree" ? (
           tree.isLoading ? (

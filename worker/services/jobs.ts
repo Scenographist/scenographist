@@ -14,7 +14,8 @@ import { requiresReconciliation } from "../lib/job-reconciliation";
 import { assertProvider, isProviderId, type ProviderId } from "./providers";
 import { findAdapter, requireAdapter } from "./adapters";
 import { priceFor } from "./pricing";
-import { releaseUnwrittenJob, requireStudioPrice, reserveJobCredits, settleJobCredits } from "./job-credits";
+import type { Confirmation } from "../../shared/confirmation";
+import { confirmedRun, requireStudioPrice, settleJobCredits, takeReservation, type PaidRun, type Priced } from "./job-credits";
 
 export interface JobInput {
   userId: string;
@@ -28,6 +29,8 @@ export interface JobInput {
   batchId?: string | null;
   candidateIndex?: number | null;
   retryOf?: string;
+  /** The confirmed run this job belongs to. A job that costs credits is refused without one. */
+  run?: PaidRun | null;
 }
 
 const quality = (request: GenerationRequest): Quality | null =>
@@ -51,24 +54,25 @@ export function quoteJob(env: Env, request: GenerationRequest) {
   };
 }
 
+/** What a request costs, in the form a confirmed run needs. */
+export function pricedJob(env: Env, request: GenerationRequest): Priced {
+  const { kind, provider } = quoteJob(env, request);
+  return { kind, provider, quality: quality(request) };
+}
+
+/** The jobs of an earlier delivery of the same confirmed press, in the order they were started. */
+export async function jobsById(env: Env, userId: string, ids: string[]) {
+  const { results } = await env.DB.prepare("SELECT * FROM generation_jobs WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))")
+    .bind(userId, JSON.stringify(ids)).all<JobRow>();
+  return results.sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id)).map(toJob);
+}
+
 export async function insertJob(env: Env, input: JobInput) {
   const { kind, provider, cost } = quoteJob(env, input.request);
-  const jobId = id("job"),
-    time = now();
-  const priced = { kind, provider, quality: quality(input.request) };
-  await reserveJobCredits(env, input.userId, jobId, priced);
-  let written = true;
-  try {
-    const job = await writeJob(env, input, { jobId, time, kind, provider, cost });
-    // Another request already made this retry or split; its own reservation stands.
-    written = job.id === jobId;
-    return job;
-  } catch (error) {
-    written = !!(await env.DB.prepare("SELECT 1 FROM generation_jobs WHERE id = ?").bind(jobId).first());
-    throw error;
-  } finally {
-    if (!written) await releaseUnwrittenJob(env, input.userId, jobId, priced);
-  }
+  // Another request may already have made this retry or split. That job is then
+  // returned, and the run releases what it reserved for this one.
+  const jobId = takeReservation({ kind, provider, quality: quality(input.request) }, input.run) ?? id("job");
+  return writeJob(env, input, { jobId, time: now(), kind, provider, cost });
 }
 
 async function writeJob(
@@ -175,7 +179,7 @@ async function jobRow(env: Env, userId: string, jobId: string) {
  * A new row from the old row's request; the old row is marked superseded.
  * Other rows of the same batch are not touched and not charged again.
  */
-export async function retryJob(env: Env, userId: string, jobId: string) {
+async function retryRow(env: Env, userId: string, jobId: string) {
   const old = await jobRow(env, userId, jobId);
   if (requiresReconciliation(old)) throw new ApiError(409, RECONCILIATION_REQUIRED);
   if (old.superseded_by) throw new ApiError(409, "Job was already retried");
@@ -192,9 +196,31 @@ export async function retryJob(env: Env, userId: string, jobId: string) {
   // A job from before prices were required has none to confirm (#838).
   if ((request.kind ?? "prompt") === "prompt")
     throw new ApiError(409, "This job has no approved price, so it cannot be retried. Nothing was sent or charged.");
+  return { old, request };
+}
+
+/** Retry one job. With charging on, the person confirms the price again. */
+export async function retryJob(env: Env, userId: string, jobId: string, confirm?: Confirmation) {
+  // A repeat of the same press finds the job already retried; it gets the retry it made.
+  const plan = await retryRow(env, userId, jobId).catch(async (error: unknown) => {
+    const row = confirm && await env.DB.prepare("SELECT request_json FROM generation_jobs WHERE id = ? AND user_id = ? AND superseded_by IS NOT NULL")
+      .bind(jobId, userId).first<{ request_json: string | null }>();
+    if (!row?.request_json) throw error;
+    return { old: null, request: JSON.parse(row.request_json) as GenerationRequest, error };
+  });
+  return confirmedRun(env, userId, confirm, { retry: jobId }, [pricedJob(env, plan.request)],
+    (run) => {
+      if (!plan.old) throw plan.error;
+      return writeRetry(env, userId, plan.old, plan.request, run);
+    },
+    async (ids) => (await jobsById(env, userId, ids))[0]);
+}
+
+async function writeRetry(env: Env, userId: string, old: JobRow, request: GenerationRequest, run: PaidRun | null) {
   const next = await insertJob(env, {
     userId,
     request,
+    run,
     projectId: old.project_id,
     sceneId: old.scene_id,
     objectId: old.object_id,
@@ -288,13 +314,8 @@ export async function objectJobs(
  * Another candidate for an object: same request with a new seed. Exported for
  * the command rail's regenerate tool (#11).
  */
-export async function regenerateObject(
-  env: Env,
-  userId: string,
-  sceneId: string,
-  objectId: string,
-  overrides: { quality?: Quality; provider?: ProviderId; prompt?: string } = {},
-) {
+/** The latest run of an object, whose stored request a new candidate repeats. */
+export async function latestRequest(env: Env, userId: string, sceneId: string, objectId: string) {
   const [latest] = await objectJobs(env, userId, sceneId, objectId);
   const row = latest ? await jobRow(env, userId, latest.id) : null;
   if (row && requiresReconciliation(row)) throw new ApiError(409, RECONCILIATION_REQUIRED);
@@ -303,9 +324,18 @@ export async function regenerateObject(
       409,
       "Object has no generation to regenerate; dress it first",
     );
-  const request = JSON.parse(row.request_json) as GenerationRequest & {
-    seed?: number;
-  };
+  return { row, request: JSON.parse(row.request_json) as GenerationRequest & { seed?: number } };
+}
+
+export async function regenerateObject(
+  env: Env,
+  userId: string,
+  sceneId: string,
+  objectId: string,
+  overrides: { quality?: Quality; provider?: ProviderId; prompt?: string } = {},
+  run: PaidRun | null = null,
+) {
+  const { row, request } = await latestRequest(env, userId, sceneId, objectId);
   const next = {
     ...request,
     ...(overrides.quality ? { quality: overrides.quality } : {}),
@@ -321,6 +351,7 @@ export async function regenerateObject(
   return insertJob(env, {
     userId,
     request: next,
+    run,
     projectId: row.project_id,
     sceneId,
     objectId,

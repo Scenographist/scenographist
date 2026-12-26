@@ -61,6 +61,28 @@ monthly credits are granted and nothing is sold until those values exist.
   `checkout.session.async_payment_succeeded`, `refund.created`, `refund.updated`,
   `refund.failed`, and `charge.dispute.created`, `.updated` and `.closed`.
 
+## One press, one charge
+
+Every paid Studio action (dress, dress all, world, split, layout, retry, regenerate) takes
+`confirm: { credits, operationId }`: the price the person saw and a new id for that press.
+Images already did. A command sends `credits` in its `guard`.
+
+| Answer | Reason | Meaning |
+| --- | --- | --- |
+| 409 | `confirmation_required`, `price_changed` | Show `details.credits` and ask again |
+| 409 | `operation_reused` | The id belongs to another request. Use a new one |
+| 409 | `already_submitted` | The first press is still being started. Look in Queue |
+| 409 | `already_finished` | It ended. For a Studio job: nothing started and nothing was charged |
+| 402 | `unfunded`, `insufficient`, `debt`, `frozen` | The account cannot pay |
+| 429 | `spend_ceiling` | The approved spending limit is reached |
+
+Repeat the id only when no reply arrived. The first run's jobs then come back. All credits of
+a run are reserved before anything is written, and a job that was not started gives its back.
+
+A scene breakdown is one charged call without a job row. Its id is the breakdown and the
+time of that run. Queue shows each job's charge from its reservation (`charge`), and images
+appear there once they have ended.
+
 ## States
 
 A reservation is one row in `workspace_credit_reservations`. It is **open** until
