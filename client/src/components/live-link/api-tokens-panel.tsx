@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { APPLICATION_NAMES, type ConnectionKind } from "@shared/connector-applications";
 import { EXTRA_SCOPES, extraScopes, type ExtraScope } from "@shared/connector-scopes";
 import { McpProposalsList } from "./mcp-proposals";
 import {
@@ -19,7 +20,7 @@ import {
 export interface ApiToken {
   id: string;
   label: string;
-  clientKind: "blender" | "unreal" | "unity" | "other";
+  clientKind: ConnectionKind;
   sceneId: string | null;
   /** #142: limited to one project's scenes. */
   projectId?: string | null;
@@ -36,15 +37,12 @@ export interface ApiToken {
 }
 
 export const CLIENT_LABELS: Record<ApiToken["clientKind"], string> = {
-  blender: "Blender",
-  unreal: "Unreal Engine",
-  unity: "Unity",
   other: "Other MCP client",
+  ...APPLICATION_NAMES,
 };
 
 /**
- * Create, list and revoke the API tokens an MCP client (Blender, Unreal
- * Engine, Unity or any other) uses to reach /api/mcp (#21). The secret is
+ * Create, list and revoke the API tokens an MCP client uses to reach /api/mcp (#21). The secret is
  * shown once, right after creation.
  */
 export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
@@ -53,7 +51,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
     queryKey: ["/api/tokens"],
   });
   const [label, setLabel] = useState("");
-  const [kind, setKind] = useState<ApiToken["clientKind"]>("blender");
+  const [kind, setKind] = useState<ApiToken["clientKind"]>("other");
   const [secret, setSecret] = useState<string | null>(null);
   const [allowSpending, setAllowSpending] = useState(false);
   const [access, setAccess] = useState<"read" | "write">("write");
@@ -106,7 +104,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
         <div>
           <p className="font-medium">Live link tokens</p>
           <p className="text-sm text-muted-foreground">
-            Lets Blender, Unreal Engine, Unity or another MCP client read and edit
+            Lets Claude, ChatGPT or another MCP client read and edit
             your scenes through <code className="font-mono text-xs">{endpoint}</code>. New tokens expire after 30 days.
           </p>
         </div>
@@ -244,7 +242,7 @@ export function ApiTokensPanel({ sceneId }: { sceneId?: string }) {
       ) : error ? (
         <p className="text-sm text-destructive">Could not load tokens.</p>
       ) : live.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No tokens yet. Every client reads “not installed”.</p>
+        <p className="text-sm text-muted-foreground">No tokens yet. Assistants that signed in are listed here too.</p>
       ) : (
         <ul className="divide-y text-sm">
           {live.map((t) => (

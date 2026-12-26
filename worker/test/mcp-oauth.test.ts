@@ -594,3 +594,32 @@ describe("permissions beyond scenes (#1287)", () => {
     expect(await names(narrowed.access_token)).not.toContain("create_export");
   });
 });
+
+describe("a sign-in in the scene's link rows (#1283)", () => {
+  const rows = async (sceneId: string) =>
+    ((await (await requestAs(user, `/api/live-links?sceneId=${sceneId}`)).json()) as { clients: any[] }).clients;
+
+  it("appears while its sign-in can be renewed, in the project it was given, and goes when revoked", async () => {
+    const t = await connect({ project: projectA });
+    expect(await rows(sceneA)).toMatchObject([{ kind: "other", label: "Synthetic MCP client", signIn: true, state: "waiting" }]);
+    expect(await rows(sceneB)).toEqual([]);
+    await rpc(t.access_token, "tools/call", { name: "get_scene", arguments: { sceneId: sceneA } });
+    const [row] = await rows(sceneA);
+    expect(row).toMatchObject({ state: "connected", sceneTitle: "Scene A" });
+    // The hour-long access token has ended; the sign-in has not.
+    await env.DB.prepare("UPDATE api_tokens SET expires_at = '2000-01-01T00:00:00.000Z' WHERE id = ?").bind(row.id).run();
+    expect(await rows(sceneA)).toHaveLength(1);
+    expect((await requestAs(user, `/api/tokens/${row.id}`, { method: "DELETE" })).status).toBe(204);
+    expect(await rows(sceneA)).toEqual([]);
+  });
+
+  it("is named Claude when its code goes to claude.ai, whatever it calls itself", async () => {
+    const redirect = "https://claude.ai/api/mcp/auth_callback";
+    doc = clientDoc({ client_name: "Something else", redirect_uris: [redirect] });
+    const { verifier, challenge } = await pkce();
+    const res = await consent(user, authorizeQuery(challenge, { redirect_uri: redirect }), { decision: "allow", project_id: "" });
+    const code = new URL(res.headers.get("Location")!).searchParams.get("code")!;
+    expect((await tokenRequest({ grant_type: "authorization_code", code, redirect_uri: redirect, client_id: CLIENT, code_verifier: verifier, resource: RESOURCE })).status).toBe(200);
+    expect(await rows(sceneA)).toMatchObject([{ kind: "claude", label: "Something else", signIn: true }]);
+  });
+});

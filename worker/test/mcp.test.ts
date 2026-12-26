@@ -650,25 +650,30 @@ describe("Live link state", () => {
       const body = await (await requestAs(user, `/api/live-links?sceneId=${id}`)).json() as { clients: { kind: string; state: string }[] };
       return body.clients.find(client => client.kind === "unreal");
     };
-    expect(await row(elsewhere)).toMatchObject({ state: "not installed" });
+    expect(await row(elsewhere)).toBeUndefined();
     expect(await row(sceneId)).toMatchObject({ state: "waiting" });
     expect((await call(grant.token, "get_scene", { sceneId })).result?.isError).toBeUndefined();
     expect(await row(sceneId)).toMatchObject({ state: "connected" });
     // A fixture clock boundary: the next HTTP read uses the same grant policy.
     await env.DB.prepare("UPDATE api_tokens SET expires_at = ? WHERE id = ?").bind("2000-01-01T00:00:00.000Z", grant.id).run();
     expect((await rpc(grant.token, "tools/call", { name: "get_scene", arguments: { sceneId } })).status).toBe(401);
-    expect(await row(sceneId)).toMatchObject({ state: "not installed" });
+    expect(await row(sceneId)).toBeUndefined();
     const list = await requestAs(user, "/api/tokens");
     expect(list.headers.get("Cache-Control")).toBe("private, no-store");
     expect(await list.text()).not.toContain(grant.token);
   });
 
-  it("passes through not installed, waiting, connected and out of sync", async () => {
+  it("has one row per connection, passing through waiting, connected and out of sync", async () => {
     const state = async () =>
       ((await (await requestAs(user, `/api/live-links?sceneId=${sceneId}`)).json()) as any).clients as any[];
     let rows = await state();
-    expect(rows.map((r) => r.kind)).toEqual(["blender", "unreal", "unity"]);
-    expect(rows.find((r) => r.kind === "unreal").state).toBe("not installed");
+    expect(rows).toMatchObject([{ kind: "blender", label: "Blender", signIn: false }]);
+    // Two connections of one kind are two rows; the newer kinds are kept as asked.
+    for (const kind of ["claude", "chatgpt", "godot"]) await makeToken(user, kind);
+    expect((await state()).map((r) => r.kind)).toEqual(["godot", "chatgpt", "claude", "blender"]);
+    expect((await env.DB.prepare("SELECT DISTINCT client_kind FROM api_tokens WHERE application IS NOT NULL").all()).results).toEqual([{ client_kind: "other" }]);
+    const listed = (await (await requestAs(user, "/api/tokens")).json()) as any[];
+    expect(listed.map((t) => t.clientKind)).toEqual(["godot", "chatgpt", "claude", "blender"]);
     expect(rows.find((r) => r.kind === "blender").state).toBe("waiting");
     await call(token, "get_scene", { sceneId });
     rows = await state();

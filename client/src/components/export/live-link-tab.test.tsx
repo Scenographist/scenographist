@@ -32,26 +32,31 @@ it("recovers a failed connection read on Retry", async () => {
   await screen.findByRole("alert");
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ clients: [] })));
   fireEvent.click(screen.getByText("Retry connections"));
-  await waitFor(() => expect(screen.getAllByText("No token")).toHaveLength(3));
+  await waitFor(() => expect(screen.getByText(/Nothing is connected to your scenes yet/)).toBeTruthy());
   expect(screen.queryByRole("alert")).toBeNull();
-  for (const b of screen.getAllByRole("button")) expect((b as HTMLButtonElement).disabled).toBe(true);
+  // No row for an application that is not connected.
+  expect(screen.queryByText(/Unreal|Unity|Blender/)).toBeNull();
 });
 
 it("shows state, pending counts and a conflict row from the live-links route", async () => {
   renderTab(
     Response.json({
       clients: [
-        { kind: "blender", state: "out of sync", sceneId: "s", sceneTitle: "Main stage", pendingIn: 2, pendingOut: 1, conflicts: [{ objectId: "truss", objectName: "Truss" }] },
-        { kind: "unreal", state: "waiting", sceneId: null, sceneTitle: null, pendingIn: 0, pendingOut: 0, conflicts: [] },
-        { kind: "unity", state: "connected", sceneId: "s", sceneTitle: "Main stage", pendingIn: 0, pendingOut: 0, conflicts: [] },
+        { id: "a", label: "Desk", signIn: false, kind: "blender", state: "out of sync", sceneId: "s", sceneTitle: "Main stage", pendingIn: 2, pendingOut: 1, conflicts: [{ objectId: "truss", objectName: "Truss" }] },
+        { id: "b", label: "Level desk", signIn: false, kind: "unreal", state: "waiting", sceneId: null, sceneTitle: null, pendingIn: 0, pendingOut: 0, conflicts: [] },
+        { id: "c", label: "My assistant", signIn: true, kind: "claude", state: "connected", sceneId: "s", sceneTitle: "Main stage", pendingIn: 0, pendingOut: 0, conflicts: [] },
       ],
     }),
   );
   await waitFor(() => expect(screen.getByText("Needs synchronization")).toBeTruthy());
   expect(screen.getByText("Waiting for scene read")).toBeTruthy();
   expect(screen.getByText("Scene read recently")).toBeTruthy();
-  expect(screen.getByText(/Connection states reflect token activity/)).toBeTruthy();
+  expect(screen.getByText(/what each connection last read/)).toBeTruthy();
   expect(screen.queryByText("connected", { exact: true })).toBeNull();
+  // An assistant that signed in is a row, without the add-on buttons.
+  const claude = screen.getByTestId("live-link-c");
+  expect(claude.textContent).toContain("Claude · signed in");
+  expect(claude.querySelector("button")).toBeNull();
   expect(screen.getByText("Pull changes (2)")).toBeTruthy();
   expect(screen.getByText("Push changes (1)")).toBeTruthy();
   expect(screen.getByText(/Truss moved on both sides/)).toBeTruthy();
@@ -66,6 +71,6 @@ it("reports that connections are being checked while the first read is pending",
     </QueryClientProvider>,
   );
   expect(screen.getByRole("status").textContent).toBe("Checking connections…");
-  expect(screen.queryByText("No token")).toBeNull();
+  expect(screen.queryByText(/Nothing is connected/)).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
 });

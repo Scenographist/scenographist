@@ -63,7 +63,7 @@ describe("Live link token access and scope (#142)", () => {
     mount([], posts);
     fireEvent.click(await screen.findByTestId("button-create-token"));
     await waitFor(() => expect(posts).toHaveLength(1));
-    expect(posts[0]).toMatchObject({ access: "write", allowSpending: false });
+    expect(posts[0]).toMatchObject({ access: "write", allowSpending: false, clientKind: "other", label: "Other MCP client" });
     expect(posts[0]).not.toHaveProperty("projectId");
   });
 

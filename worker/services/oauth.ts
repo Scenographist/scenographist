@@ -32,6 +32,7 @@ import { hashToken } from "../auth/session";
 import { codeChallenge, randomToken } from "../auth/oauth";
 import { id as prefixedId } from "../lib/ids";
 import { unauthorized } from "../lib/errors";
+import { applicationForRedirect } from "../../shared/connector-applications";
 import { EXTRA_SCOPE_IDS, extraScopes, isExtraScope, storedScopes, type ExtraScope } from "../../shared/connector-scopes";
 
 export type Access = "read" | "write";
@@ -501,15 +502,16 @@ export async function exchangeCode(
   // an exchange that was already under way issues nothing.
   const [issued] = await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, scene_id, project_id, access, scopes, allow_spending,
+      `INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, application, scene_id, project_id, access, scopes, allow_spending,
                                created_at, expires_at, oauth_client_id, oauth_resource)
-       SELECT ?, ?, ?, ?, 'other', NULL, ?, ?, ?, 0, ?, ?, ?, ?
+       SELECT ?, ?, ?, ?, 'other', ?, NULL, ?, ?, ?, 0, ?, ?, ?, ?
         WHERE EXISTS (SELECT 1 FROM oauth_codes WHERE code_hash = ?)`,
     ).bind(
       tokenId,
       row.user_id,
       await hashToken(access),
       row.client_name.slice(0, 100),
+      applicationForRedirect(input.redirectUri),
       row.project_id,
       row.access,
       row.scopes,

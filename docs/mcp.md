@@ -1,5 +1,8 @@
 # Remote MCP server (#21)
 
+Steps for testing with a real Claude or ChatGPT account are in
+[connector-runs.md](connector-runs.md). None of those runs has been done.
+
 ## First task: transport and authorisation per target client
 
 Primary-source recheck on **2026-12-08** replaces the original knowledge-only
@@ -37,9 +40,8 @@ Conclusion used for this implementation:
   discovery, consent, token and revocation routes already in `run_worker_first`.
   A recorded Claude Code model session or a claude.ai receiving-client run
   is still required before claiming those receiving-client workflows verified.
-- In-tool add-ons that reach this server (the "installed" in "not installed")
-  are not built here. The historical API value `not installed` means there is no live token for
-  that client kind; the UI displays **No token** and never infers installation.
+- In-tool add-ons that reach this server
+  are not built here. The UI never infers that anything is installed.
 
 ## Endpoint
 
@@ -190,7 +192,7 @@ returns `{ resync: true }`: re-read the scene with `get_scene`.
 
 Session-cookie routes only (a bearer token cannot mint another token):
 
-- `POST /api/tokens` `{ label, clientKind: blender|unreal|unity|other, sceneId?, projectId?, access?: read|write, scopes?, allowSpending?, expiresInDays? }`
+- `POST /api/tokens` `{ label, clientKind: claude|chatgpt|unreal|blender|unity|godot|other, sceneId?, projectId?, access?: read|write, scopes?, allowSpending?, expiresInDays? }`
   returns the token once; only its SHA-256 is stored. New tokens expire after 30 days by default, or after a specified whole number of days from 1 to 30. Existing indefinite tokens remain valid until revoked.
 - Scope (#142, migration `0017_api_token_scopes.sql`):
   - `access: "read"` can call only the tools that need `scenes:read`;
@@ -281,15 +283,23 @@ client metadata document.
 
 ## Link state
 
-`GET /api/live-links?sceneId=` (session cookie) returns one row per client kind
-(Blender, Unreal Engine, Unity): `not installed` (no live token),
-`waiting` (no recent scene read), `connected` (seen within 5 minutes at the
-current revision), `out of sync` (behind the revision, or with a conflict).
-These legacy API values remain compatible. UI labels are No token, Waiting for scene
-read, Scene read recently and Needs synchronization. They describe recorded token
-activity, with a fresh read on tab opening and a five-second refresh while the
-tab is mounted; a successful scene read does not prove a receiving application imported
-the scene or that an add-on is installed.
+`GET /api/live-links?sceneId=` (session cookie) returns one row per live
+connection that can reach the scene (#1283), app token or sign-in, newest first
+and at most 50. No connection means no row. Each has its `id`, `kind`, `label`,
+`signIn` and `state`: `waiting` (no recent scene read), `connected` (seen
+within 5 minutes at the current revision) or `out of sync` (behind the
+revision, or with a conflict). The UI says Waiting for scene read, Scene read
+recently and Needs synchronization. A row describes what the connection last
+read. It does not prove that an application imported the scene.
+
+`kind` is claude, chatgpt, unreal, blender, unity, godot or other. A person
+picks it for a token. For a sign-in it comes from the web address the code is
+sent to (`applicationForRedirect`), never from the name the client gives. The
+addresses for Claude and ChatGPT are not yet confirmed by a real sign-in; if
+one is wrong the row reads Other MCP client, and nothing else changes. The
+database keeps the newer kinds in `api_tokens.application`, because the check
+on `client_kind` allows four values.
+
 `pendingOut` = revisions the tool has not read; `pendingIn` = changes the tool
 sent that were refused as conflicts.
 

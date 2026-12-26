@@ -18,9 +18,10 @@ import {
   rejectProposal,
 } from "../services/mcp/proposals";
 import { ownedScene } from "../services/scene";
+import { CONNECTION_KINDS } from "../../shared/connector-applications";
 import { EXTRA_SCOPE_IDS, extraScopes, storedScopes } from "../../shared/connector-scopes";
 import { liveProject, liveScene } from "../db/deleted";
-import { liveLinkState } from "../services/mcp/linkState";
+import { CONNECTION_ENDS, liveLinkState, shownKind, storedKind } from "../services/mcp/linkState";
 import { audit, revokeGrant } from "../services/oauth";
 
 const TOKEN_MAX_DAYS = 30;
@@ -29,7 +30,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const createTokenSchema = z
   .object({
     label: z.string().trim().min(1).max(100),
-    clientKind: z.enum(["blender", "unreal", "unity", "other"]),
+    clientKind: z.enum(CONNECTION_KINDS),
     sceneId: z.string().min(1).max(200).nullable().optional(),
     /** #142: limit the token to one project's scenes. */
     projectId: z.string().min(1).max(200).nullable().optional(),
@@ -50,6 +51,7 @@ interface TokenRow {
   id: string;
   label: string;
   client_kind: string;
+  application: string | null;
   scene_id: string | null;
   project_id: string | null;
   access: "read" | "write";
@@ -65,7 +67,7 @@ interface TokenRow {
 const toToken = (r: TokenRow) => ({
   id: r.id,
   label: r.label,
-  clientKind: r.client_kind,
+  clientKind: shownKind(r),
   sceneId: r.scene_id,
   projectId: r.project_id,
   access: r.access,
@@ -112,7 +114,7 @@ tokens.post("/api/tokens", async (c) => {
   const row: TokenRow = {
     id: prefixedId("tok"),
     label: body.label,
-    client_kind: body.clientKind,
+    ...storedKind(body.clientKind),
     scene_id: body.sceneId ?? null,
     project_id: body.projectId ?? null,
     access,
@@ -125,7 +127,7 @@ tokens.post("/api/tokens", async (c) => {
   };
   // Ending all of a person's access must not leave a token made at that moment.
   const inserted = await c.env.DB.prepare(
-    "INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, scene_id, project_id, access, scopes, allow_spending, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)",
+    "INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, application, scene_id, project_id, access, scopes, allow_spending, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)",
   )
     .bind(
       row.id,
@@ -133,6 +135,7 @@ tokens.post("/api/tokens", async (c) => {
       await hashToken(secret),
       row.label,
       row.client_kind,
+      row.application,
       row.scene_id,
       row.project_id,
       row.access,
@@ -159,12 +162,9 @@ tokens.post("/api/tokens", async (c) => {
 tokens.get("/api/tokens", async (c) => {
   c.header("Cache-Control", "private, no-store");
   const { results } = await c.env.DB.prepare(
-    `SELECT t.id, t.label, t.client_kind, t.scene_id, t.project_id, t.access, t.scopes, t.allow_spending,
+    `SELECT t.id, t.label, t.client_kind, t.application, t.scene_id, t.project_id, t.access, t.scopes, t.allow_spending,
             t.created_at, t.last_used_at, t.revoked_at, t.oauth_client_id,
-            CASE WHEN t.oauth_client_id IS NULL THEN t.expires_at
-                 ELSE COALESCE((SELECT MAX(r.expires_at) FROM oauth_refresh_tokens r
-                                 WHERE r.token_id = t.id AND r.used_at IS NULL), t.expires_at)
-            END AS expires_at,
+            ${CONNECTION_ENDS} AS expires_at,
             (SELECT MAX(l.last_seen_at) FROM scene_links l WHERE l.token_id = t.id AND l.user_id = t.user_id) AS last_exchange_at,
             (SELECT COUNT(*) FROM scene_links l WHERE l.token_id = t.id AND l.user_id = t.user_id AND l.conflicts <> '[]' AND ${liveScene("l.scene_id")}) AS conflict_scenes
        FROM api_tokens t WHERE t.user_id = ? ORDER BY t.created_at DESC`,
