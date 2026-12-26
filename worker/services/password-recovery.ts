@@ -117,3 +117,23 @@ export async function sendPasswordChangedNotice(env: Env, email: string): Promis
     console.error("Password change notice was not sent");
   }
 }
+
+/** Tell the account that linking Google removed its password (#1259). A failure changes nothing: the link is already made. */
+export async function sendGoogleLinkedNotice(env: Env, email: string): Promise<void> {
+  if (!env.AUTH_EMAIL || !env.AUTH_EMAIL_FROM) return;
+  try {
+    await env.AUTH_EMAIL.send({
+      to: email,
+      from: env.AUTH_EMAIL_FROM,
+      subject: "Your Scenographist account now signs in with Google",
+      text: [
+        "Someone signed in to Scenographist with the Google account for this address, and it is now linked to your Scenographist account.",
+        "The earlier password no longer works, other devices were signed out and connected apps were disconnected. Your projects are unchanged.",
+        "",
+        "If this was not you, someone else can use your Google account. Secure it first.",
+      ].join("\n"),
+    });
+  } catch {
+    console.error("Google link notice was not sent");
+  }
+}

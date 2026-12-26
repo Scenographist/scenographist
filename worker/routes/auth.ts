@@ -9,10 +9,11 @@ import { rateLimit } from "../middleware/rateLimit";
 import { badRequest, unauthorized, capabilityRefused, ApiError } from "../lib/errors";
 import { secureId, now } from "../lib/ids";
 import { recordAuthEvent } from "../middleware/telemetry";
+import { linkGoogle } from "../services/google-link";
 import { bootstrapSuperAdmin, isSuperAdminSession } from "../services/admin/grants";
 import { deleteCookie, getCookie } from "hono/cookie";
 import { OAUTH_RESUME_COOKIE } from "../services/oauth";
-import { recoveryOrigin, resetPassword, sendPasswordChangedNotice, sendRecoveryLink } from "../services/password-recovery";
+import { recoveryOrigin, resetPassword, sendGoogleLinkedNotice, sendPasswordChangedNotice, sendRecoveryLink } from "../services/password-recovery";
 import { isAppPage } from "../../shared/sign-in-return";
 
 const auth = new Hono<AppEnv>();
@@ -309,13 +310,9 @@ auth.get("/api/auth/google/callback", async (c) => {
       // address: that would hand it (and any grant bound to its identity) to
       // whoever now holds the address at Google. The condition is part of the
       // UPDATE so a concurrent link cannot slip between check and write.
-      const linked = await c.env.DB.prepare(
-        `UPDATE users SET google_id = ?, profile_image_url = COALESCE(?, profile_image_url), updated_at = ?
-          WHERE id = ? AND google_id IS NULL`,
-      )
-        .bind(profile.sub, profile.picture ?? null, now(), user.id)
-        .run();
-      if (!linked.meta.changes) return failed();
+      const linked = await linkGoogle(c.env.DB, user.id, profile.sub, profile.picture ?? null);
+      if (!linked) return failed();
+      if (user.password_hash && c.env.AUTH_EMAIL) c.executionCtx.waitUntil(sendGoogleLinkedNotice(c.env, email));
     }
   }
 

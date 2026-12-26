@@ -46,9 +46,12 @@ The admin overview lists this as "not configured" until then.
 - **Connected apps must be connected again.** A reset ends every API token and MCP
   connection, because someone who had the old password could have created one. This
   is the owner's decision of 24 December 2026.
-- **Registration does not verify email.** That is existing behaviour, not changed here.
+- **Registration does not verify email.** Whoever registers an address may not own it. So
+  the first Google sign-in with that address (#1259) removes the password, signs the
+  account out everywhere and disconnects its apps. From then on it signs in with Google,
+  and no recovery email is sent for it. Projects, scenes and review links stay as they are.
 - **After a database restore**, all recovery links are deleted and everyone signs in
-  again, but a password changed after the backup goes back to the old one. Affected
+  again, but a password changed or removed after the backup goes back to the old one. Affected
   people need to reset it again.
 
 ## Tests
