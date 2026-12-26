@@ -357,9 +357,13 @@ test('the proposed name waits for the names in use, and a list that fails is sai
   await expect(create).toBeEnabled();
   await page.goto('/projects/new');
   await expect(name).toHaveValue('');
+  // It arrives while the field is in use: what is typed next takes its place.
+  await name.focus();
   answer();
   await expect(name).toHaveValue('Scene 2');
   await expect(create).toBeEnabled();
+  await page.keyboard.type('Entry court');
+  await expect(name).toHaveValue('Entry court');
   await page.unroute('**/api/dashboard/scenes');
   await page.route('**/api/dashboard/scenes', route => route.fulfill({ status: 503, json: { error: 'down' } }));
   await page.goto('/projects/new');

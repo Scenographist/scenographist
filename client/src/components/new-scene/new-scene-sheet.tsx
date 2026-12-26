@@ -1044,6 +1044,7 @@ function BreakdownFlow({
         onProjectNameChange={setNewProjectTitle}
         sceneName={sceneName}
         onSceneNameChange={setTypedName}
+        nameProposed={typedName === null}
         nameNote={nameNote}
         start={creationStart}
         onStartChange={setCreationStart}
