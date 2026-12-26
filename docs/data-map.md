@@ -52,7 +52,8 @@ Every `residualRisk` is marked `awaiting owner approval`. Only the owner changes
 
 ## What this does not prove
 
-- The checks read source text. A table name or folder that is put together in an unusual way can be missed.
+- The checks read source text. A table name or folder that is put together in an unusual way can be missed,
+  such as a file added to a variable that holds the whole project folder.
 - Nothing here was compared with the live Cloudflare account. Retention there can be set differently.
 - Data in backups, and data held by outside services, is not listed.
 - Planned stores, such as sessions (#1368) and the model farm (#452), get entries when they exist.

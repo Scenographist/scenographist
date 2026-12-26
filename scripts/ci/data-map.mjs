@@ -27,7 +27,11 @@ export function userFolders(sources) {
   for (const [, source] of sources)
     for (const [, rest] of source.matchAll(/\$\{userRoot\([^)]*\)\}([^`]*)/g)) {
       if (rest.startsWith('${new Date()')) found.add('<date>');
-      else if (rest.startsWith('projects/')) found.add(rest.replace(/^projects\/\$\{[^}]*\}\/([\w.-]+).*$/s, 'projects/*/$1'));
+      else if (rest.startsWith('projects/')) {
+        // The whole project folder is the parent of those below, not one more.
+        const folder = /^projects\/\$\{[^}]*\}\/([\w.-]+)/.exec(rest);
+        if (folder) found.add(`projects/*/${folder[1]}`);
+      }
       else if (/^[a-z]/.test(rest)) found.add(rest.split('/')[0]);
       else if (rest) found.add(rest);
     }

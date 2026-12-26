@@ -61,6 +61,6 @@ test('every trust boundary names code and running tests, and no residual risk is
 
 test('control: the scans see a new table, folder, class and queue', () => {
   assert.deepEqual(deleters([['a.ts', '"DELETE FROM notes WHERE id=?"; "DELETE FROM entries"']], new Set(['notes'])), { notes: ['a.ts'] });
-  assert.deepEqual(userFolders([['a.ts', '`${userRoot(u)}notes/${id}` `${userRoot(u)}projects/${p}/plans/${id}` `${userRoot(a.id)}${new Date().getTime()}/x` `${userRoot(u)}`']]), ['<date>', 'notes', 'projects/*/plans']);
+  assert.deepEqual(userFolders([['a.ts', '`${userRoot(u)}notes/${id}` `${userRoot(u)}projects/${p}/plans/${id}` `${userRoot(a.id)}${new Date().getTime()}/x` `${userRoot(u)}` `${userRoot(u)}projects/${p}/`']]), ['<date>', 'notes', 'projects/*/plans']);
   assert.deepEqual(platform('new_sqlite_classes = ["A", "B"]\nnew_classes = ["C"]\n[[queues.consumers]]\nqueue = "scenographist-preview-mail"\ndead_letter_queue = "scenographist-mail-dlq"'), { objects: ['A', 'B', 'C'], queues: ['mail', 'mail-dlq'] });
 });
