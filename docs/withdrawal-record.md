@@ -5,7 +5,8 @@ backup. This record says what they were. It lives in a Durable Object per accoun
 (`WithdrawalLog`, named by user id), which a D1 restore does not touch.
 
 **Status: built, off by default, not deployed.** The
-[restore plan](project-restore-rehearsal.md) does not read it yet.
+[restore plan](project-restore-rehearsal.md) reads it in the local rehearsal; no tool
+runs that plan against a real environment yet.
 
 ## What it holds
 
@@ -44,11 +45,18 @@ for good, and never if it is restored.
   front only, when the account next records something. Do not restore an older backup.
 - **No gap:** every sequence after `prunedThrough` up to `through` must be present.
 
+It also lists the scenes edited while recording was on, by id. That tells a coordinator that
+lost its data from a scene nobody edited:
+[how it is used](project-restore-rehearsal.md#no-number-never-edited-or-lost).
+
 The object named `coverage` holds `since`: recording has been on, with revocations caught
 up, from then to `last`. Hold a restore to any earlier point. `since` starts again if the
 hourly job fails for more than two days, and is cleared when it finds recording off.
 
 ## Turning it on
+
+The staged procedure, with checks and what to do when a stage fails, is in
+[withdrawal-record-rollout.md](withdrawal-record-rollout.md). In short:
 
 1. Deploy with `WITHDRAWAL_RECORD = "off"`. This adds the Durable Object class, and
    Cloudflare does not allow rolling back to a version from before it.
@@ -77,3 +85,12 @@ recorded stays. Do not remove the class: that deletes the record.
   that account.
 - The remote preflight does not check for the deployed `WITHDRAWAL_LOG` binding, because
   that check would block the release that adds it.
+
+## The witness
+
+After each entry the Worker also tells a second object of the same account
+(`witness:{user id}`, same class, no new migration) how long the record is. If the
+record alone is later put back in time, it is shorter than its witness and a restore
+stays closed. Telling it is best effort: if that fails, the deletion still counts, and
+the witness is behind until the next entry. It can miss a rewind, but never report one
+that did not happen.

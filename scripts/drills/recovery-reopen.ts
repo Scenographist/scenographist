@@ -18,14 +18,18 @@ type VerifiedRestore = Extract<ReturnType<typeof prepareIsolatedRestore>, { stat
 /** Read from the restored copy. */
 export interface RestoredState {
   scenes: { id: string; revision: number }[];
+  chats: string[];
+  tasks: string[];
   /** Every object of the project but the brief draft, by R2 key, with the SHA-256 of its bytes. */
   media: Record<string, string>;
-  /** Grants that still work, as `review-link:<id>` or `api-token:<id>`. */
+  /** Grants that still work, as `review-link:<id>`, `package-link:<id>` or `api-token:<id>`. */
   grants: string[];
   /** Generation jobs still queued or running. */
   unfinishedJobs: string[];
   /** Export packages still queued or running and not cancelled. */
   unfinishedExports: string[];
+  /** Admin grants that still work, by id. */
+  adminGrants: string[];
   sessions: number;
   /** Password recovery links, used or not (#844). */
   recoveryLinks: number;
@@ -43,6 +47,8 @@ export interface CurrentCounters {
   briefDraftDiscarded: boolean;
   /** Unfinished jobs proven never to have reached a provider. */
   neverDispatched: readonly string[];
+  /** Admin grants the withdrawal record says were revoked: `adminGrants` from `fromRecords`. */
+  revokedAdminGrants: readonly string[];
 }
 
 export interface Statement { sql: string; params: (string | number)[] }
@@ -53,10 +59,14 @@ export interface ReopenPlan {
   deleteMedia: string[];
   /** Restored scene id to the revision it reopens at. */
   sceneRevisions: Record<string, number>;
+  chats: string[];
+  tasks: string[];
   /** What the draft object must become; a discarded one keeps no text. Null when there never was a draft. */
   briefDraft: RestoredState["briefDraft"];
   media: Record<string, string>;
   grants: string[];
+  /** Must be revoked before opening. The plan does not do it: the database wants a named operator for that. */
+  revokedAdminGrants: string[];
   /** Jobs whose outcome at the provider must be looked up by a person. */
   unresolvedJobs: string[];
 }
@@ -87,9 +97,27 @@ export function planReopen(
     const next = above(scene.revision, current.sceneRevisions[scene.id]);
     if (next === null) { missing.push(`highest revision of scene ${scene.id}`); continue; }
     sceneRevisions[scene.id] = next;
-    run("UPDATE scenes SET revision = ?, graph = json_set(graph, '$.revision', ?), updated_at = ? WHERE id = ? AND revision = ?",
-      next, next, at, scene.id, scene.revision);
+    // Not updated_at: nobody worked on it, and the sweep of Recently deleted takes a later save for work and brings the item back.
+    run("UPDATE scenes SET revision = ?, graph = json_set(graph, '$.revision', ?) WHERE id = ? AND revision = ?",
+      next, next, scene.id, scene.revision);
   }
+
+  const keep = (table: string, ids: string[], gone: string[]) => ids.filter(id => {
+    if (!gone.includes(id)) return true;
+    run(`DELETE FROM ${table} WHERE id = ?`, id);
+    return false;
+  });
+  // As when the chat was first deleted, the project's preview line follows what is left.
+  for (const id of restored.chats.filter(id => restore.deletedChats.includes(id)))
+    run(`UPDATE projects SET last_message = (SELECT substr(content, 1, 200) FROM chat_messages
+      WHERE project_id = projects.id AND role = 'user' AND chat_id NOT IN (SELECT value FROM json_each(?))
+      ORDER BY created_at DESC LIMIT 1) WHERE id = (SELECT project_id FROM project_chats WHERE id = ?)`,
+      JSON.stringify(restore.deletedChats), id);
+  const chats = keep("project_chats", restored.chats, restore.deletedChats);
+  const tasks = keep("tasks", restored.tasks, restore.deletedTasks);
+
+  // Its files leave with the media below.
+  for (const id of restore.deletedPackages) run("DELETE FROM export_packages WHERE id = ?", id);
 
   // What the backup listed is what was reviewed: anything else in the copy goes too.
   const media: Record<string, string> = {};
@@ -106,6 +134,7 @@ export function planReopen(
     if (keepGrants.has(grant)) { grants.push(grant); continue; }
     const [kind, id] = [grant.slice(0, grant.indexOf(":")), grant.slice(grant.indexOf(":") + 1)];
     if (kind === "review-link") run("UPDATE review_links SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", at, id);
+    else if (kind === "package-link") run("UPDATE package_share_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", at, id);
     else if (kind === "api-token") run("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", at, id);
     else missing.push(`a way to revoke ${grant}`);
   }
@@ -140,7 +169,7 @@ export function planReopen(
     else briefDraft = { version, discarded: !restored.briefDraft || restored.briefDraft.discarded || current.briefDraftDiscarded };
   }
   if (missing.length) return { state: "held", missing };
-  return { state: "ready", statements, deleteMedia, sceneRevisions, briefDraft, media, grants, unresolvedJobs };
+  return { state: "ready", statements, deleteMedia, sceneRevisions, chats, tasks, briefDraft, media, grants, revokedAdminGrants: [...current.revokedAdminGrants], unresolvedJobs };
 }
 
 /** Compare the environment, read back after the plan ran, with the plan. Empty means it may open. */
@@ -151,7 +180,11 @@ export function reopenProblems(plan: ReopenPlan, observed: RestoredState): strin
     if (seen[id] !== plan.sceneRevisions[id]) problems.push(`scene ${id} is at ${seen[id]}, expected ${plan.sceneRevisions[id]}`);
   for (const key of new Set([...Object.keys(plan.media), ...Object.keys(observed.media)]))
     if (observed.media[key] !== plan.media[key]) problems.push(`object ${key} is not as planned`);
+  for (const kind of ["chats", "tasks"] as const)
+    for (const id of new Set([...plan[kind], ...observed[kind]]))
+      if (!plan[kind].includes(id) || !observed[kind].includes(id)) problems.push(`${kind.slice(0, -1)} ${id} is not as planned`);
   for (const grant of observed.grants) if (!plan.grants.includes(grant)) problems.push(`${grant} still works`);
+  for (const id of observed.adminGrants) if (plan.revokedAdminGrants.includes(id)) problems.push(`admin grant ${id} still works`);
   for (const id of observed.unfinishedJobs) problems.push(`job ${id} can still run`);
   for (const id of observed.unfinishedExports) problems.push(`export ${id} can still run`);
   if (observed.recoveryLinks) problems.push(`${observed.recoveryLinks} password recovery links remain`);

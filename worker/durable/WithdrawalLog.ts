@@ -1,43 +1,21 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env";
+import {
+  WITHDRAWAL_RETENTION_DAYS, type Coverage, type WithdrawalEntry, type WithdrawalHistory, type WithdrawalTarget,
+} from "../../shared/withdrawal-history";
 
 /**
  * What an account has deleted or revoked (#548), kept outside D1 so that a
  * database restore cannot undo it. One object per account, named by user id.
  * Holds ids and times only. See docs/withdrawal-record.md.
  */
-export const WITHDRAWAL_KINDS = [
-  "project", "scene", "file", "chat", "task", "review-link", "api-token", "admin-grant", "export-package", "package-link",
-] as const;
-
-export interface WithdrawalTarget {
-  kind: (typeof WITHDRAWAL_KINDS)[number];
-  id: string;
-  /** Required for a file: its id is a hash of its bytes, so two projects can share one. */
-  projectId?: string;
-}
-export interface WithdrawalEntry extends WithdrawalTarget {
-  sequence: number;
-  /** The last entry for a target decides: a deleted file can be uploaded again. */
-  change: "withdrawn" | "returned";
-  askedAt: string;
-  /** Null while the change was asked for but never confirmed: a person decides. */
-  settledAt: string | null;
-}
-export interface WithdrawalHistory {
-  entries: WithdrawalEntry[];
-  /** Last sequence issued. Every sequence after prunedThrough up to here is in entries. */
-  through: number;
-  prunedThrough: number;
-}
-export interface Coverage { since: string; last: string }
-
 const DAY = 86_400_000;
-export const WITHDRAWAL_RETENTION_DAYS = 90;
 /** Longer than this without an hourly sweep and revocations may have been missed. */
 export const COVERAGE_GAP_DAYS = 2;
 /** The one object that says since when every account has been recorded. */
 export const COVERAGE_OBJECT = "coverage";
+/** A second object per account, which holds one number. User ids contain no colon. */
+export const witnessObject = (userId: string) => `witness:${userId}`;
 
 type Row = {
   seq: number; kind: WithdrawalTarget["kind"]; id: string; project_id: string;
@@ -45,7 +23,7 @@ type Row = {
 };
 
 export class WithdrawalLog extends DurableObject<Env> {
-  /** Created on first use, so an object that is only asked a question stores nothing. */
+  /** Created on first use. */
   private get sql() {
     this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS entries (
       seq INTEGER PRIMARY KEY, kind TEXT NOT NULL, id TEXT NOT NULL, project_id TEXT NOT NULL,
@@ -98,14 +76,15 @@ export class WithdrawalLog extends DurableObject<Env> {
   settle(sequence: number): void {
     this.sql.exec("UPDATE entries SET settled_at = ? WHERE seq = ? AND settled_at IS NULL", new Date().toISOString(), sequence);
   }
-  /** Already withdrawn, as a revocation is. Recording it again changes nothing. */
-  withdrawn(targets: WithdrawalTarget[]): void {
+  /** Already withdrawn, as a revocation is. Recording it again changes nothing. Returns the last entry. */
+  withdrawn(targets: WithdrawalTarget[]): number {
     const at = new Date().toISOString();
     for (const target of targets) {
       const last = this.latest(target);
       if (last?.change !== "withdrawn") this.append(target, "withdrawn", at, at);
       else if (!last.settled_at) this.settle(last.seq);
     }
+    return this.number("through");
   }
   /** Before a withdrawn target exists again; settle it after. Null when there is nothing to record. */
   returning(target: WithdrawalTarget): number | null {
@@ -113,6 +92,19 @@ export class WithdrawalLog extends DurableObject<Env> {
     if (last?.change === "returned" && !last.settled_at) return last.seq;
     if (last?.change !== "withdrawn") return null;
     return this.append(target, "returned", new Date().toISOString(), null);
+  }
+  /**
+   * A scene is about to be edited for the first time since recording began. Its
+   * coordinator then keeps the highest revision; this keeps the fact that there
+   * is one, so a coordinator that lost it does not look like an unedited scene.
+   */
+  sceneEdited(id: string): void {
+    this.sql.exec("CREATE TABLE IF NOT EXISTS edited_scenes (id TEXT PRIMARY KEY, at TEXT NOT NULL)");
+    this.sql.exec("INSERT INTO edited_scenes VALUES (?, ?) ON CONFLICT(id) DO NOTHING", id, new Date().toISOString());
+  }
+  editedScenes(): string[] {
+    this.sql.exec("CREATE TABLE IF NOT EXISTS edited_scenes (id TEXT PRIMARY KEY, at TEXT NOT NULL)");
+    return this.sql.exec<{ id: string }>("SELECT id FROM edited_scenes ORDER BY id").toArray().map(r => r.id);
   }
   history(): WithdrawalHistory {
     const entries = this.sql.exec<Row>("SELECT * FROM entries ORDER BY seq").toArray().map((r): WithdrawalEntry => ({
@@ -122,6 +114,21 @@ export class WithdrawalLog extends DurableObject<Env> {
     return { entries, through: this.number("through"), prunedThrough: this.number("prunedThrough") };
   }
 
+  /**
+   * On an account's witness object only: the record had reached this entry. A
+   * record later put back in time on its own is then shorter than its witness.
+   */
+  witness(sequence: number): void {
+    if (sequence > this.number("witnessed")) this.write("witnessed", sequence);
+  }
+  /** On the witness object only. Null when it has seen nothing. */
+  witnessed(): number | null { return this.number("witnessed") || null; }
+
+  /** On the coverage object only. */
+  covered(): Coverage | null {
+    const since = this.read("since"), last = this.read("last");
+    return since && last ? { since, last } : null;
+  }
   /** Hourly, on the coverage object only: recording is on and revocations are caught up, or it is off. */
   cover(recording: boolean, at: string): Coverage | null {
     const since = this.read("since"), last = this.read("last");

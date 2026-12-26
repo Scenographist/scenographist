@@ -31,6 +31,10 @@ func _read(path: String) -> Dictionary:
 		if n is Node3D:
 			var origin := _to_scene(n, scene).origin
 			row["position"] = [origin.x, origin.y, origin.z]
+		# An opening that is cut out of its wall is a node with a size and no mesh.
+		if n is Node3D and not n is MeshInstance3D and row.get("extras", {}).get("opensWall") != null:
+			var hole := _to_scene(n, scene)
+			row["basisX"] = [hole.basis.x.x, hole.basis.x.y, hole.basis.x.z]
 		if n is MeshInstance3D and n.mesh != null:
 			row["visible"] = _shown(n, scene)
 			var pose := _to_scene(n, scene)

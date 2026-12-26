@@ -10,7 +10,8 @@
 import type { Env } from "../../env";
 import type { Scene } from "../../../shared/scene";
 import "./contributors";
-import { contributor, parseTakeSource } from "./registry";
+import "./package-info";
+import { contributor, parseTakeSource, type PackKind } from "./registry";
 import { recomputeStage } from "../stage";
 import { exportScene } from "./options";
 import { discardObject, failUnconfirmedStorage } from "./cleanup";
@@ -25,6 +26,7 @@ interface PackageRow {
   id: string;
   user_id: string;
   scene_id: string;
+  kind: string;
   options: string;
   snapshot: string;
   status: string;
@@ -103,7 +105,7 @@ export async function handleExportMessage(
     if (!writer) throw new Error(`No writer is registered for ${file.path}`);
     const options = JSON.parse(pkg.options) as Record<string, unknown>;
     // The package options (#160) apply to the frozen snapshot as they did at plan time.
-    const scene = exportScene(JSON.parse(pkg.snapshot) as Scene, options);
+    const original = JSON.parse(pkg.snapshot) as Scene, scene = exportScene(original, options);
     const ctx = {
       env,
       userId: pkg.user_id,
@@ -112,6 +114,8 @@ export async function handleExportMessage(
       scene,
       // Every file of the package states the take as it was captured (#488).
       take: parseTakeSource(pkg.take_source),
+      kind: pkg.kind as PackKind,
+      original,
     };
     const extra = writer.load ? await writer.load(ctx) : undefined;
     const output = await writer.write(file.path, scene, extra, ctx);

@@ -1,4 +1,20 @@
-# Headers for pages served straight from static assets (see [assets] in wrangler.toml).
+# Security headers for what is served straight from static assets: the app shell and the
+# static pages, which never reach the Worker (#1266). API responses get theirs in worker/index.ts.
+# No other site may frame the app. The app itself may: the device collector measures it in a frame.
+# Everything the app loads is its own; pictures may also come from Google and X accounts.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: data:; img-src 'self' blob: data: https:; media-src 'self' blob: data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'
+  X-Frame-Options: SAMEORIGIN
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Strict-Transport-Security: max-age=15552000; includeSubDomains
+  Permissions-Policy: geolocation=(), camera=()
+
+# three's KTX2 transcoder builds functions from text. Only its own worker may (basis.worker.ts).
+/assets/basis.worker-*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'unsafe-eval'
+
 # A review link opens a client's scene, and a package link their files: search engines must not list them or follow their links.
 /review/*
   X-Robots-Tag: noindex, nofollow

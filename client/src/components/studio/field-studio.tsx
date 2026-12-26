@@ -250,7 +250,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
               <legend className="sr-only">Size of {name}</legend>
               {([["Width", "width"], ["Depth", "depth"], ["Height", "height"]] as const).map(([label, axis]) => (
                 <label key={axis} className="text-xs">{label}
-                  <LengthInput className="h-11 text-base" aria-label={label} value={primary.size[axis]} min={Number.MIN_VALUE} readOnly={disabled || undefined}
+                  <LengthInput className="h-11 text-base" aria-label={label} value={primary.size[axis]} positive readOnly={disabled || undefined}
                     onCommit={value => onEdit(resizeOps(primary, axis, value))} />
                 </label>
               ))}
