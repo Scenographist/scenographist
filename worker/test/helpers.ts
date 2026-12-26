@@ -9,6 +9,8 @@ import { env } from "cloudflare:test";
 import app from "../index";
 import { generateToken, hashToken, SESSION_COOKIE } from "../auth/session";
 import { flushTelemetry } from "../middleware/telemetry";
+import { DELETED_DAYS } from "../../shared/schema";
+import { sweepDeleted } from "../services/deletions";
 
 /**
  * admin_audit is append-only and admin_grants history is permanent in every
@@ -91,6 +93,12 @@ export async function resetDatabase(): Promise<void> {
   for (const table of tables) {
     await env.DB.prepare(`DELETE FROM ${table}`).run();
   }
+}
+
+/** Let the recovery period of everything in Recently deleted pass, and delete it for good. */
+export async function expireDeleted(): Promise<void> {
+  const { failed } = await sweepDeleted(env, Date.now() + (DELETED_DAYS + 1) * 86_400_000);
+  if (failed) throw new Error(`${failed} final deletions failed`);
 }
 
 export interface TestUser {

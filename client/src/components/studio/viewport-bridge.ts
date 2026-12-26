@@ -17,6 +17,8 @@ export interface ViewOverride extends Pose {
   /** Frame aspect ratio to draw with guides; omitted for no frame. */
   aspect?: number;
   label?: string;
+  /** Go back to the camera from before this view when it ends (walking, #5). */
+  restore?: boolean;
 }
 export interface SunLight {
   /** Unit vector towards the sun in scene coordinates. */

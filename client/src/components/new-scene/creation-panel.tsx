@@ -5,14 +5,15 @@ import { Input } from "@/components/ui/input";
 import { LengthInput } from "@/components/ui/length-input";
 import { CostLine } from "@/components/ui/cost-line";
 import { disciplineSchema, type Discipline } from "@shared/scene";
-import { FREE_SAMPLES, type FreeSample, type SceneCreation } from "@shared/scene-creation";
+import { CURRENT_SAMPLE, FREE_SAMPLES, type FreeSample, type SceneCreation } from "@shared/scene-creation";
 import type { Project } from "@shared/schema";
+import type { CreationCheck } from "@/lib/free-scene-recovery";
 import { cn } from "@/lib/utils";
 
 /** Value of the destination control for a project created with the scene. */
 export const NEW_DESTINATION = "new";
 export type CreationStart = "blank" | FreeSample;
-export const SAMPLE: FreeSample = "three-room";
+export const SAMPLE: FreeSample = CURRENT_SAMPLE;
 
 /** Where the scene goes: only a known destination can be created into (#514). */
 export type DestinationState =
@@ -65,11 +66,15 @@ export function CreationPanel(props: {
   onProjectNameChange: (name: string) => void;
   sceneName: string;
   onSceneNameChange: (name: string) => void;
+  /** What the proposed name waits for, or cannot promise. */
+  nameNote?: string;
   start: CreationStart;
   onStartChange: (start: CreationStart) => void;
   discipline: Discipline;
   onDisciplineChange: (d: Discipline) => void;
   sizeFields: ReactNode;
+  /** The brief of the choices shown, when they came from one (#362). */
+  brief?: string;
   unitsLabel: string;
   busy: boolean;
   error: string;
@@ -105,7 +110,7 @@ export function CreationPanel(props: {
   };
   const action = destination.state === "empty" ? "Create project and scene" : "Create scene";
   const startOptions: { value: CreationStart; label: string; detail: string }[] = [
-    { value: "blank", label: "Start blank", detail: `Empty plan in ${props.unitsLabel}, no rooms. Opens in Studio.` },
+    { value: "blank", label: "Start blank", detail: `Empty plan in ${props.unitsLabel}, no rooms. Opens in Studio, plan view.` },
     { value: SAMPLE, label: "Try a sample", detail: `${FREE_SAMPLES[SAMPLE].label}: ${FREE_SAMPLES[SAMPLE].summary}.` },
   ];
   return (
@@ -158,7 +163,9 @@ export function CreationPanel(props: {
       {destination.state !== "failed" && (
         <div>
           <span className="flex justify-between"><label htmlFor={`${id}-scene`}>Scene name</label>{together && <span className="font-mono text-xs text-muted-foreground">new</span>}</span>
-          <Input id={`${id}-scene`} className="h-11 sm:h-9" value={props.sceneName} maxLength={200} onChange={e => props.onSceneNameChange(e.target.value)} />
+          <Input id={`${id}-scene`} className="h-11 sm:h-9" value={props.sceneName} maxLength={200} onChange={e => props.onSceneNameChange(e.target.value)}
+            aria-describedby={props.nameNote ? `${id}-name-note` : undefined} />
+          {props.nameNote && <p id={`${id}-name-note`} role="status" className="mt-1 font-mono text-xs text-muted-foreground">{props.nameNote}</p>}
         </div>
       )}
 
@@ -189,6 +196,7 @@ export function CreationPanel(props: {
         </div>
       )}
 
+      {props.brief && <BriefKept brief={props.brief} />}
       <p className="text-muted-foreground">Both free. No brief, credit balance or render queue needed.</p>
 
       <details className="border p-3">
@@ -232,6 +240,13 @@ export function CreationPanel(props: {
   );
 }
 
+function BriefKept({ brief }: { brief: string }) {
+  return <p className="border p-3 font-mono text-xs" data-testid="creation-brief">Brief · {brief.length} characters · kept with the scene</p>;
+}
+
+/** The last attempt: `lost` while a scene may exist, `status` when the server turned it away. */
+export interface CreationFailure { at: Date; lost: boolean; status?: number }
+
 /**
  * A creation that sent but has no acknowledgement (#353). The choices are
  * kept, and Retry resends the same request id, so it can never make two.
@@ -239,7 +254,9 @@ export function CreationPanel(props: {
 export function InterruptedCreation(props: {
   request: SceneCreation;
   projects: Project[] | undefined;
-  failure: { at: Date; lost: boolean } | null;
+  failure: CreationFailure | null;
+  /** Whether the server has a saved scene for a request found on opening (#543). */
+  check?: CreationCheck;
   failures: number;
   busy: boolean;
   error: string;
@@ -260,9 +277,19 @@ export function InterruptedCreation(props: {
         <span aria-hidden>▲ </span>
         {props.failure?.lost === false
           ? `Not created · refused ${clock(props.failure.at)}`
-          : `Not confirmed · ${props.failure ? `connection lost ${clock(props.failure.at)}` : "the last attempt had no reply"}`}
+          : `Not confirmed · ${props.failure
+            ? props.failure.status ? `last attempt refused ${clock(props.failure.at)}` : `connection lost ${clock(props.failure.at)}`
+            : props.busy ? "asking Scenographist…"
+              : props.check === "sending" ? "still being created, no reply yet"
+              : props.check === "checking" ? "checking whether it was saved…"
+              : props.check === "none" ? "no saved scene was found" : "whether it was saved could not be checked"}`}
       </p>
-      <p>Retry sends the same request once, so it cannot make two. If the reply was lost after saving, retry opens that scene. No credits are used.</p>
+      <p>
+        {props.failure?.lost === false
+          ? "Retry sends the same choices again. No credits are used."
+          : "Retry sends the same request once, so it cannot make two. If the reply was lost after saving, retry opens that scene. No credits are used."}
+        {props.failure?.status === 401 && <>{" "}<a href="/login" target="_blank" rel="noopener" className="underline inline-flex min-h-11 sm:min-h-0 items-center">Sign in in a new tab</a></>}
+      </p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border p-3">
         <dt className="text-muted-foreground">Start from</dt>
         <dd>{request.sample ? `Try a sample · ${FREE_SAMPLES[request.sample].label}` : "Start blank"} · Free</dd>
@@ -270,6 +297,7 @@ export function InterruptedCreation(props: {
         <dd>{destination}</dd>
         <dt className="text-muted-foreground">Scene name</dt>
         <dd>{request.title}</dd>
+        {request.brief && <><dt className="text-muted-foreground">Brief</dt><dd>{request.brief.length} characters · kept with the scene</dd></>}
       </dl>
       {props.error && (
         <div ref={refusal.alert} role="alert" className={refusalClass}>

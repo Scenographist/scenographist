@@ -84,11 +84,13 @@ export type GuidedNextAction =
   | { id: "export"; label: string; reason: string };
 
 /** One contextual next action for the Guided selection bar. */
-export function guidedNextAction(scene: Pick<Scene, "discipline" | "objects">): GuidedNextAction {
+export function guidedNextAction(scene: Pick<Scene, "discipline" | "objects">, { walked = false, canWalk = true } = {}): GuidedNextAction {
   if (!scene.objects.some(editable))
     return { id: "place", label: "Place a platform", reason: "Adds a 0-credit grey platform at the centre and selects it." };
-  if (scene.discipline === "game")
-    return { id: "walk", label: "Walk the scene", reason: "Opens Advanced Blockout with the game walk; Esc stops walking." };
+  const reason = "See it from inside at eye height. Changes nothing; Esc stops.";
+  if (canWalk && scene.discipline === "game") return { id: "walk", label: "Walk the scene", reason };
+  // A stage is walked before it is handed off; once walked, the handoff is next.
+  if (canWalk && !walked && scene.discipline === "stage") return { id: "walk", label: "Walk the stage", reason };
   return { id: "export", label: "Export handoff", reason: "Opens the export dialog; nothing is generated or charged." };
 }
 

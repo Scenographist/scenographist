@@ -9,7 +9,7 @@ import { emptyScore48, frameToTick48, makeReplay48, replayScore48, type Input48,
 import { TICKS_PER_SECOND } from '../../shared/playback/ticks';
 import type { PlaybackManifest } from '../../shared/playback/targets';
 import { PARTS_MATERIALS_KEY } from '../../shared/scene';
-import { json, registerUser, requestAs, resetDatabase } from './helpers';
+import { expireDeleted, json, registerUser, requestAs, resetDatabase } from './helpers';
 import { createScene, getScene, primitive } from './scene-fixtures';
 
 const world = (openingWidth = 2, revision = 0): NativeComposition => ({
@@ -158,6 +158,7 @@ it('seals the editable A/B inputs and regenerates compiled bytes from frozen fil
   // Summaries remain available when a detail asset cannot be read.
   expect((await requestAs(owner, path(a) + '/cells')).status).toBe(200);
   expect((await requestAs(owner, `/api/projects/${created.projectId}`, { method: 'DELETE' })).status).toBe(204);
+  await expireDeleted();
   expect(await env.BUCKET.head(key)).toBeNull();
 });
 

@@ -130,7 +130,8 @@ Each scene's coordinator keeps the highest revision the scene may have used, in 
 
 - It is saved **before** the edit reaches D1. If it cannot be saved, the edit fails and
   nothing changes. If the edit then fails, the number is one too high, which is safe.
-- It never goes down, and it stays after the scene is deleted. Only that number stays.
+- It never goes down, and it stays after the scene is deleted for good. Only that number stays.
+  While a scene is in [Recently deleted](recently-deleted.md), all of it is kept.
 - **A scene with no number has not been edited or deleted since this was released.** Its
   revision in any backup taken after the release is right. For an older backup, hold the
   restore.

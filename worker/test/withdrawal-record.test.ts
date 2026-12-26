@@ -3,6 +3,8 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene } from "./scene-fixtures";
+import { DELETED_DAYS } from "../../shared/schema";
+import { sweepDeleted } from "../services/deletions";
 import { revokeGrant } from "../services/oauth";
 import { revokeAdmin } from "../services/admin/grants";
 import { sweepRevocations } from "../services/withdrawals";
@@ -27,6 +29,9 @@ async function ok<T>(res: Response): Promise<T> {
   return res.json();
 }
 const del = (path: string) => requestAs(user, path, { method: "DELETE" });
+/** A project or scene is hidden first, and deleted for good, and recorded, by the sweep 30 days later (#353). */
+const waits = (kind: string) => kind === "scene" || kind === "project";
+const sweep = () => sweepDeleted(env, Date.now() + (DELETED_DAYS + 1) * DAY);
 const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
 const upload = async (project: string) => (await ok<{ id: string }>(await requestAs(user, `/api/projects/${project}/files`, {
   method: "POST", headers: { "Content-Type": "image/png", "X-Filename": "a.png" }, body: bytes,
@@ -56,7 +61,12 @@ async function everything() {
 
 it("records each deletion and revocation once, in order, with ids and times only", async () => {
   const things = await everything();
-  for (const { path } of things) expect((await del(path)).status, path).toBe(204);
+  for (const [i, { kind, path }] of things.entries()) {
+    expect((await del(path)).status, path).toBe(204);
+    if (!waits(kind)) continue;
+    expect(await brief(), `${kind} can still be restored`).toHaveLength(i);
+    expect(await sweep()).toEqual({ deleted: 1, failed: 0 });
+  }
   expect(await brief()).toEqual(things.map((t, i) => `${i + 1} withdrawn ${t.kind} ${t.id}`));
   const history = await log().history();
   expect([history.through, history.prunedThrough]).toEqual([things.length, 0]);
@@ -69,10 +79,24 @@ it("records each deletion and revocation once, in order, with ids and times only
   expect((await log().history()).through).toBe(things.length);
 });
 
+it("a scene or project that is restored is never recorded, and a project's entry covers its scenes", async () => {
+  const { id, projectId } = await createScene(user);
+  for (const [kind, target] of [["scenes", id], ["projects", projectId]]) {
+    expect((await del(`/api/${kind}/${target}`)).status).toBe(204);
+    expect((await requestAs(user, `/api/deleted/${kind}/${target}/restore`, { method: "POST" })).ok).toBe(true);
+  }
+  expect(await sweep()).toEqual({ deleted: 0, failed: 0 });
+  expect(await brief()).toEqual([]);
+  expect((await del(`/api/projects/${projectId}`)).status).toBe(204);
+  expect(await sweep()).toEqual({ deleted: 1, failed: 0 });
+  expect(await brief()).toEqual([`1 withdrawn project ${projectId}`]);
+});
+
 it("records nothing while switched off, and everything still deletes", async () => {
   env.WITHDRAWAL_RECORD = "off";
   const get = vi.spyOn(env.WITHDRAWAL_LOG, "get");
   for (const { path } of await everything()) expect((await del(path)).status, path).toBe(204);
+  expect(await sweep()).toMatchObject({ failed: 0 });
   expect(get).not.toHaveBeenCalled();
 });
 
@@ -89,11 +113,14 @@ describe("when the record is unavailable", () => {
     for (const { kind, path, id } of await everything()) {
       const spy = down(), quiet = vi.spyOn(console, "error").mockImplementation(() => {});
       const revoking = kind === "api-token" || kind === "review-link";
-      expect((await del(path)).status, path).toBe(revoking ? 204 : 503);
+      expect((await del(path)).status, path).toBe(revoking || waits(kind) ? 204 : 503);
+      // Hiding needs no record. Deleting for good does, so it waits for the next sweep.
+      if (waits(kind)) expect(await sweep()).toEqual({ deleted: 0, failed: 1 });
       spy.mockRestore(); quiet.mockRestore();
       if (kind === "api-token") expect(await revokedAt(id)).not.toBeNull();
       // Everything refused is still there to delete.
-      if (!revoking) expect((await del(path)).status, path).toBe(204);
+      if (waits(kind)) expect(await sweep()).toEqual({ deleted: 1, failed: 0 });
+      else if (!revoking) expect((await del(path)).status, path).toBe(204);
     }
   });
 

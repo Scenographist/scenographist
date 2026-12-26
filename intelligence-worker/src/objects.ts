@@ -107,8 +107,9 @@ async function ageSummary(bucket: Pick<R2Readable, 'list'>, prefix: string, now:
     const page = await bucket.list({ prefix, cursor, limit: 250 });
     if (page.objects.length > 250) throw new Error('invalid retention listing');
     for (const object of page.objects) {
+      // `now` is the planned time of the run. An object that arrived since then is new, not an error.
       const age = now - Math.floor(new Date(object.uploaded).valueOf() / 1_000);
-      if (!Number.isFinite(age) || age < 0) throw new Error('invalid retention timestamp');
+      if (!Number.isFinite(age) || age < -86_400) throw new Error('invalid retention timestamp');
       objects++;
       oldestAgeSeconds = Math.max(oldestAgeSeconds ?? 0, age);
       if (maxAge !== null && age >= maxAge) pastReviewAge++;

@@ -7,7 +7,7 @@
  * review takes over again with the same take.
  */
 import type { Input } from "../playback/engine";
-import { floorKind, pickStop, presence, referenceSpacePreference, rigAt, snapTurn, spotForViewpoint, teleport, viewerInWorld, type Posture, type Space, type XrStop, type XrWorld } from "./navigation";
+import { floorHit, floorKind, pickStop, presence, referenceSpacePreference, rigAt, snapTurn, spotForViewpoint, teleport, teleportProblem, viewerInWorld, type Posture, type Space, type XrStop, type XrWorld } from "./navigation";
 import { rotateY, toWorld, vec, wrapAngle, type Rig, type Vec3 } from "./space";
 
 export interface PoseLike { transform: { position: { x: number; y: number; z: number }; orientation: { x: number; y: number; z: number; w: number } }; emulatedPosition?: boolean }
@@ -69,7 +69,9 @@ export class VrController {
 
   constructor(
     readonly world: XrWorld,
-    private readonly opts: { xr?: XrSystemLike | null; playback?: { apply(input: Input): void }; focusDesktop?: () => void; snapStep?: number } = {},
+    private readonly opts: { xr?: XrSystemLike | null; playback?: { apply(input: Input): void }; focusDesktop?: () => void; snapStep?: number;
+      /** Draws the take into the headset. Entry fails, and the session ends, when it can't. */
+      present?: (session: SessionLike, space: unknown, kind: Space) => Promise<void> } = {},
   ) {}
 
   /** Whether immersive VR can be offered at all; the desktop review is always available. */
@@ -106,11 +108,16 @@ export class VrController {
         if (space != null) { kind = k; break; }
       } catch { /* try the next */ }
     }
+    let drawn = true;
+    if (kind && this.opts.present && epoch === this.entryEpoch && !endedDuringEntry) {
+      try { await this.opts.present(session, space, kind); } catch { drawn = false; }
+    }
     session.removeEventListener("end", ended);
-    if (epoch !== this.entryEpoch || endedDuringEntry || !kind) {
+    if (epoch !== this.entryEpoch || endedDuringEntry || !kind || !drawn) {
       if (!endedDuringEntry) await session.end().catch(() => undefined);
       if (epoch !== this.entryEpoch) return false;
       return this.fail(endedDuringEntry ? "VR ended during entry; the desktop review is unchanged" :
+        kind ? "The headset view could not be drawn; the desktop review is unchanged" :
         "This headset offers no usable reference space; the desktop review is unchanged");
     }
     this.session = session; this.space = space; this.origin = returnTo;
@@ -233,6 +240,14 @@ export class VrController {
     if (!stop) return { ok: false, error: "Point at a review stop on the floor" };
     const moved = this.teleport({ x: stop.position.x, z: stop.position.z });
     return moved.ok ? { ok: true, stop } : { ok: false, error: moved.error ?? "That stop can't be reached" };
+  }
+
+  /** Where a ray (in the reference space) would take the viewer: a named stop, or open walkable floor. */
+  aim(rayOrigin: Vec3, rayDir: Vec3): { x: number; z: number; stop: XrStop | null } | null {
+    if (this.state !== "immersive" || !this.rig) return null;
+    const origin = toWorld(this.rig, rayOrigin), dir = rotateY(rayDir, this.rig.yaw);
+    const stop = pickStop(this.world, origin, dir), hit = stop ? { x: stop.position.x, z: stop.position.z } : floorHit(this.world, origin, dir);
+    return hit && !teleportProblem(this.world, hit) ? { ...hit, stop } : null;
   }
 
   /** The visible Exit control. */
