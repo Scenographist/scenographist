@@ -81,13 +81,13 @@ const MACHINES = /^\/api\/(host-files|fleet\/v1)\//;
  * decides it. The others ask assertGeneration once they know.
  */
 export const GENERATES: [RegExp, string?][] = [
-  [/^\/api\/(iterate|breakdowns)$/, "workersai"],
+  [/^\/api\/breakdowns$/, "workersai"],
   [/^\/api\/breakdowns\/[^/]+\/retry$/, "workersai"],
   [/^\/api\/chats\/[^/]+\/messages$/, "workersai"],
   [/^\/api\/scenes\/[^/]+\/commands\/propose$/, "workersai"],
   [/^\/api\/scenes\/[^/]+\/worlds$/, "worldlabs"],
   [/^\/api\/scenes\/[^/]+\/objects\/[^/]+\/split$/, "tripo"],
-  [/^\/api\/(generate|animate)$/],
+  [/^\/api\/(generate|iterate|animate)$/],
   [/^\/api\/scenes\/[^/]+\/(dress|dress-all|image-layouts|jobs\/retry-failed)$/],
   [/^\/api\/jobs\/[^/]+\/(retry|regenerate)$/],
 ];

@@ -1,3 +1,4 @@
+import { assertGeneration } from "../services/switches";
 import { liveScene } from "../db/deleted";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
@@ -180,6 +181,7 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       userId = c.get("userId");
     await ownedProject(c.env.DB, input.projectId, userId);
     assertModel(c.env, input.referenceKeys.length);
+    await assertGeneration(c.env, userId, breakdownProvider(input.referenceKeys.length));
     await validateBreakdownReferences(c.env, userId, input.referenceKeys);
     const id = `breakdown-${crypto.randomUUID()}`,
       time = new Date().toISOString();
@@ -222,6 +224,7 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
     if (current.status !== "failed")
       throw new ApiError(409, "Only a failed breakdown can be retried");
     assertModel(c.env, current.referenceKeys.length);
+    await assertGeneration(c.env, userId, breakdownProvider(current.referenceKeys.length));
     const claimed = await c.env.DB.prepare(
       "UPDATE breakdowns SET status='working', error=NULL, updated_at=? WHERE id=? AND user_id=? AND status='failed'",
     )

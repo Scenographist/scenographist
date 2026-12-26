@@ -74,12 +74,13 @@ describe("pause switches", () => {
       const chat = await (await requestAs(user, `/api/projects/${made.id}/chats`, json("POST", {}))).json() as { id: string };
       await set({ name: "generation.workersai" });
       const image = { prompt: "A chair", mode: "Image" };
-      for (const [path, body] of [["/api/generate", image], ["/api/iterate", {}], [`/api/chats/${chat.id}/messages`, { content: "A chair" }],
+      for (const [path, body] of [["/api/generate", image], ["/api/iterate", { projectId: made.id, basePrompt: "A chair", changes: "Red" }], [`/api/chats/${chat.id}/messages`, { content: "A chair" }],
         ["/api/breakdowns", {}], [`/api/scenes/${scene.id}/commands/propose`, {}]] as const)
         expect(await refused(await requestAs(user, path, json("POST", body))), path).toMatchObject({ status: 503, details: { capability: "generation.workersai", reason: "paused" } });
       // Drafts written by hand and other generators are not Workers AI.
       expect((await requestAs(user, "/api/breakdowns/manual", json("POST", {}))).status).toBe(400);
       expect((await send("/api/generate", { ...image, mode: "3D" })).status).toBe(202);
+      expect((await send("/api/iterate", { projectId: made.id, basePrompt: "A chair", changes: "Red", mode: "3D" })).status).toBe(202);
       expect(calls).toEqual([]);
 
       await set({ name: "generation.workersai", paused: null });

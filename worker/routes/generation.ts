@@ -244,6 +244,7 @@ generation.post("/api/iterate", async (c) => {
   }
 
   assertExecution(c.env, "workersai", null);
+  await assertGeneration(c.env, userId, "workersai");
   const result = await generateImage(c, { ...options, colorPalette: "" });
   if (!result.success) {
     throw new ApiError(result.retryable ? 503 : 502, result.error ?? "Iteration failed");

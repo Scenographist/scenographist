@@ -762,6 +762,7 @@ Planned maintenance shows from 7 days before it starts.
   in and out, this console, review passwords, accepted jobs with the results render machines send, and the
   other hourly jobs still write. So do two reads: opening a review link counts the visit, and opening a
   breakdown that stopped long ago marks it failed. So it is **not** the closed state that a [restore](restore-maintenance.md) needs.
+- A pause of `generation.workersai-vision` stops only breakdowns that read images.
 - Every change is in the audit trail (`switch.set`), in the same transaction.
 - A Worker from before this feature ignores every pause. Check them before going back.
 - If the table cannot be read, requests that change something fail instead of ignoring a pause.
