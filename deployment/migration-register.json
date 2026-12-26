@@ -41,6 +41,14 @@
       "summary": "Adds project_media_versions: one row per scanned upload version.",
       "workerFirst": "Uploads fail once scanning is on, and the hourly quarantine sweep fails.",
       "workerRollback": "Safe. The older Worker does not read the table."
+    },
+    {
+      "number": 60,
+      "name": "0060_package_lifetime.sql",
+      "pr": 0,
+      "summary": "Adds expires_at, expired_at and cleared_at to export_packages.",
+      "workerFirst": "The list of earlier packages and the recovery report fail, and the hourly expiry job does nothing. Exporting still works while no lifetime is set.",
+      "workerRollback": "Safe. The older Worker lists an expired package as one whose files are missing."
     }
   ]
 }

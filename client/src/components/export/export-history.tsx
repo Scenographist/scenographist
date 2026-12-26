@@ -5,7 +5,8 @@ import { StatusLabel } from "@/components/ui/status-label";
 import { apiRequest } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import { frozenLabel } from "./export-source";
-import { ENGINES, PACKS, type PackKind, type PackageSource, type PackageStatus } from "./types";
+import { expiryText } from "./package-lifetime";
+import { ENGINES, PACKS, type PackKind, type PackageExpiry, type PackageSource, type PackageStatus } from "./types";
 
 /** One row of GET /api/scenes/:id/export-history; see worker/routes/exports.ts. */
 export interface PastPackage {
@@ -16,6 +17,7 @@ export interface PastPackage {
   error: string | null;
   createdAt: string;
   updatedAt: string;
+  expiry?: PackageExpiry;
   source: PackageSource;
   files: { total: number; written: number; missing: number; missingPaths: string[] };
 }
@@ -49,7 +51,7 @@ export type ExportHistory = ReturnType<typeof useExportHistory>;
 const packName = (kind: PackKind) => PACKS.find((p) => p.kind === kind)!.short;
 export const packageDate = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const engineOf = (p: PastPackage) => ENGINES.find((e) => e.value === p.options.target)?.label;
-const whole = (p: PastPackage) => p.status === "succeeded" && p.files.total > 0 && p.files.missing === 0;
+const whole = (p: PastPackage) => p.status === "succeeded" && p.files.total > 0 && p.files.missing === 0 && !p.expiry?.expired;
 
 /** Destinations already written whole from exactly this source, in the order made. */
 export function alreadyExported(packages: PastPackage[], source: { takeId: string | null; revision: number }) {
@@ -120,7 +122,8 @@ export function ExportHistoryList({ history, onOpen }: { history: ExportHistory;
                     <span aria-hidden>{s.mark} </span>
                     {s.text} · <time dateTime={p.createdAt}>{packageDate(p.createdAt)}</time>
                   </p>
-                  {p.files.missing > 0 && (
+                  {expiryText(p.expiry) && <p className="text-muted-foreground">{expiryText(p.expiry)}</p>}
+                  {p.files.missing > 0 && !p.expiry?.expired && (
                     <p className="text-destructive">
                       <span aria-hidden>! </span>
                       {missing(p)}

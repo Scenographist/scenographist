@@ -24,6 +24,7 @@ import { keepSettings, keptSettings } from "./kept-settings";
 import { ReceivingFiles } from "./receiving-files";
 import { PackageReceipts } from "./package-receipts";
 import { recordedStates, usePackageReceipts, type ReceiptsRead } from "./receipt-data";
+import { DeletePackage, expiryText } from "./package-lifetime";
 import { PackageReadinessPanel, isReadiness, sourceLabel } from "./package-readiness";
 import {
   ENGINES,
@@ -723,6 +724,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                 {status.data?.source && (
                   <p className="text-xs" data-testid="export-frozen-source">Source: {frozenLabel(status.data.source)}</p>
                 )}
+                {expiryText(status.data?.expiry) && <p className="text-xs" data-testid="export-expiry">{expiryText(status.data?.expiry)}</p>}
                 {past && <EarlierPackageNote past={past} liveRevision={scene.revision} disabled={create.isPending} onReuse={() => reuse(past)} />}
                 {status.isError && (
                   <p role="alert" className="text-sm text-destructive">
@@ -767,7 +769,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                 )}
                 <ul className="font-mono text-xs space-y-0.5">
                   {status.data?.files.map((f) => {
-                    const expired = expiredPaths.has(f.path);
+                    const expired = expiredPaths.has(f.path) || !!status.data?.expiry?.expired;
                     return (
                     <li key={f.path} className="flex justify-between gap-2" data-state={expired ? "expired" : f.status}>
                       {f.url && !expired ? (
@@ -814,7 +816,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                       {cancel.isPending ? "Cancelling…" : "Cancel export"}
                     </Button>
                   )}
-                  {status.data?.status === "succeeded" && status.data.files.length > 0 && (
+                  {status.data?.status === "succeeded" && status.data.files.length > 0 && !status.data.expiry?.expired && (
                     <Button className="min-h-11 sm:min-h-9" disabled={zip.isPending || zipError instanceof ExpiredFilesError} onClick={startZip} data-testid="export-zip">
                       {zip.isPending ? "Preparing ZIP…" : zipError && !(zipError instanceof ExpiredFilesError) ? "Retry ZIP" : "Download ZIP"}
                     </Button>
@@ -828,6 +830,14 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                     <Button ref={retryRef} className="min-h-11 sm:min-h-9" disabled={create.isPending} onClick={() => create.mutate()}>
                       {create.isPending ? "Starting…" : "Retry export"}
                     </Button>
+                  )}
+                  {packageId && status.data && !running && (
+                    <DeletePackage key={packageId} packageId={packageId} onDeleted={() => {
+                      setLastValid((v) => (v?.id === packageId ? null : v));
+                      setPackageId(null);
+                      setPast(null);
+                      setView("setup");
+                    }} />
                   )}
                 </div>
               </div>

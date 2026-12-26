@@ -110,6 +110,9 @@ export interface Env {
   /** Most bytes one account may store (#580). Unset means no limit. See services/storage-limit.ts. */
   ACCOUNT_STORAGE_LIMIT_BYTES?: string;
 
+  /** Whole days a new handoff package is kept (#1098). Unset means for ever. See services/export/lifetime.ts. */
+  EXPORT_PACKAGE_LIFETIME_DAYS?: string;
+
   /** Kill switch (#127): "off" stops request telemetry writes without a deploy. */
   TELEMETRY?: string;
 

@@ -13,10 +13,10 @@ import { exportScene, optionWarnings } from "../services/export/options";
 import { requestedOptions } from "./exports";
 import { CANCELLED_FILE } from "../services/export/handler";
 import { packageReadiness } from "../services/export/readiness";
+import { packageExpiry, type LifetimeRow } from "../services/export/lifetime";
 import { parseTakeSource, type PackKind } from "../services/export/registry";
 
-type PackageRow = {
-  id: string;
+type PackageRow = LifetimeRow & {
   user_id: string;
   scene_id: string;
   kind: string;
@@ -76,9 +76,9 @@ app.get("/api/exports/:id/readiness", async (c) => {
     captured?.id === takeId && takeId
       ? { id: captured.id, number: captured.number, name: captured.name, scene_revision: captured.revision, available: !!row }
       : row;
-  const stored = new Set<string>();
+  const stored = new Set<string>(), expiry = await packageExpiry(c.env, pkg);
   for (const f of files)
-    if (f.status === "succeeded" && (await c.env.BUCKET.head(f.r2_key)))
+    if (!expiry.expired && f.status === "succeeded" && (await c.env.BUCKET.head(f.r2_key)))
       stored.add(f.path);
   const cancelled = new Set(
     pkg.cancelled_at
@@ -102,6 +102,7 @@ app.get("/api/exports/:id/readiness", async (c) => {
     packageReadiness({
       pkg: {
         ...pkg,
+        expiry,
         options: requestedOptions(pkg.options),
         status: pkg.cancelled_at ? "cancelled" : pkg.status,
       },

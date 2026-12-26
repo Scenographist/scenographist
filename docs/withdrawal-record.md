@@ -16,7 +16,7 @@ two times. No names, text or file bytes. A file's id is the SHA-256 of its bytes
 | --- | --- |
 | `project` | A project is deleted for good. Its entry covers its scenes and files. |
 | `scene` | One is deleted for good on its own. |
-| `file`, `chat`, `task` | One is deleted on its own. |
+| `file`, `chat`, `task`, `export-package` | One is deleted on its own. |
 | `review-link`, `api-token`, `admin-grant` | Access is revoked, including a connected app's grant ended for any reason. |
 
 A project or scene in Recently deleted (#353) has no entry yet: it gets one when the

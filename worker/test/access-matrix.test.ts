@@ -191,6 +191,7 @@ const ACCESS: Record<string, Access> = {
   "HEAD /api/exports/:id/archive": "owner",
   "GET /api/exports/:id/files/*": "owner",
   "POST /api/exports/:id/cancel": "owner",
+  "DELETE /api/exports/:id": "owner",
   "GET /api/generate/jobs/:id": "owner",
   "GET /api/generate/jobs/:id/detail": "owner",
   "POST /api/jobs/:id/choose": "owner",
