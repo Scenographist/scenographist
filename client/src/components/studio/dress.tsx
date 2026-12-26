@@ -21,6 +21,7 @@ import { uploadFailure } from "@/lib/upload-failure";
 import { apiRequest } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import { formatLength } from "@/lib/units";
+import { postAsset } from "@/lib/post-asset";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -300,12 +301,7 @@ export function DressControls({
     try {
       if (!["image/png", "image/jpeg", "image/webp"].includes(file.type))
         throw new Error("Use a PNG, JPEG or WebP image");
-      const res = await fetch("/api/assets", {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": file.type },
-        body: file,
-      });
+      const res = await postAsset(file, file.type);
       if (!res.ok) throw await uploadFailure(res);
       setReference((await res.json()).key);
     } catch (e) {
