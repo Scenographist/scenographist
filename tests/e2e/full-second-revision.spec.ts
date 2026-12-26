@@ -18,6 +18,10 @@ import { fixtureOwner } from './fixture-auth';
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1440, height: 900 } });
 
 const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
+/** The rule docs/handoff-packages.md gives a receiver for the snapshot's digest, written without the exporter's code. */
+const sorted = (value: unknown): unknown => Array.isArray(value) ? value.map(sorted)
+  : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, inner]) => [key, sorted(inner)])) : value;
+const snapshotDigest = (snapshot: unknown) => hash(JSON.stringify(sorted(snapshot)));
 const cueId = Q1_FIXTURE.transition.cue;
 const revisedStops = [stopIds[0], stopIds[2], stopIds[1], stopIds[3]];
 const primary = { engine: 'engine/scene.glb', previs: 'previs/cameras.usda', stage: 'stage/rig.mvr', bim: 'bim/scene.ifc' } as const;
@@ -124,6 +128,7 @@ test('Take B widens the aperture, reorders the route, moves the emitter and shif
     expect(timing.worldPositions, kind).toEqual([{ emitterId: Q1_FIXTURE.emitters[0].id, state: 'placed', position: to }]);
     const sheet = strFromU8(files['timing/cue-sheet.csv']).split('\r\n')[1];
     expect(sheet, kind).toContain(`"00:00:02:00",${hold.B.frame},24,2,${cueAt(revised)},${hold.B.sample},`);
+    expect(JSON.parse(strFromU8(files['package-info.json'])).source.snapshotSha256, kind).toBe(snapshotDigest(revised));
     // The MVR is itself a compressed archive, so read inside it as well.
     const entries = [...Object.values(files), ...(kind === 'stage' ? Object.values(unzipSync(files[file])) : [])];
     const mentions = (needle: string) => entries.some(entry => Buffer.from(entry).includes(needle));
@@ -139,6 +144,7 @@ test('Take B widens the aperture, reorders the route, moves the emitter and shif
     const bytes = await (await api.get(`/api/exports/${id}/archive`)).body(), files = unzipSync(bytes);
     expect(files[file]?.byteLength, file).toBeGreaterThan(0);
     expect(JSON.parse(strFromU8(files['experience/plan.json'])).routes[0].stopIds, kind).toEqual(experienceOf(original)!.routes[0].stopIds);
+    expect(JSON.parse(strFromU8(files['package-info.json'])).source.snapshotSha256, kind).toBe(snapshotDigest(original));
     await testInfo.attach(`${kind}-A.zip`, { body: bytes, contentType: 'application/zip' });
   }
   expect(packages.map(({ kind, cue, emitter }) => ({ kind, cue, emitter }))).toEqual(Object.keys(primary).map(kind => ({ kind, cue: true, emitter: true })));
@@ -148,6 +154,6 @@ test('Take B widens the aperture, reorders the route, moves the emitter and shif
 
   expect(hash(JSON.stringify((await payload<Take>(await api.get(`/api/takes/${a.id}`))).snapshot))).toBe(aDigest);
   await testInfo.attach('full-second-revision-local', { contentType: 'application/json', body: JSON.stringify({
-    scope: 'local', a: { revision: a.sceneRevision, digest: aDigest, ...at(original), emitter: from }, b: { revision: b.sceneRevision, digest: hash(JSON.stringify(revised)), ...at(revised), emitter: to, stopIds: revisedStops }, packages,
+    scope: 'local', a: { revision: a.sceneRevision, digest: snapshotDigest(original), ...at(original), emitter: from }, b: { revision: b.sceneRevision, digest: snapshotDigest(revised), ...at(revised), emitter: to, stopIds: revisedStops }, packages,
   }, null, 2) });
 });
