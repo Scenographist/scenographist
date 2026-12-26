@@ -16,8 +16,8 @@ import { Input } from "@/components/ui/input";
 import { StatusLabel } from "@/components/ui/status-label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CostLine } from "@/components/ui/cost-line";
-import { SavedBrief } from "@/components/dashboard/saved-brief";
-import type { BriefDraft, DraftReference } from "@shared/brief-draft";
+import { SavedBrief, type DraftBase } from "@/components/dashboard/saved-brief";
+import { hasFields, normalizeFields, type BriefDraft, type BriefFields, type DraftReference } from "@shared/brief-draft";
 import { SceneCard, takeLabel } from "@/components/dashboard/scene-card";
 import { ItemMenu } from "@/components/lists/item-menu";
 import { openNewScene, type BreakdownPrice } from "@/components/new-scene/new-scene-sheet";
@@ -35,7 +35,7 @@ import { nothingFocused, onceFocusReturned } from "@/lib/return-focus";
 import { useShortcut } from "@/lib/shortcuts";
 import { relativeTime } from "@/lib/relative-time";
 import { shownAccount } from "@/lib/shown-account";
-import { keepBrief, onKeptBriefChanged, onKeptBriefElsewhere, readKeptBrief } from "@/lib/kept-brief";
+import { keepBrief, onKeptBriefChanged, onKeptBriefElsewhere, readKeptBrief, type KeptBrief } from "@/lib/kept-brief";
 import { briefDestination, destinationKnown, destinationReason, type BriefDestination } from "@/lib/brief-destination";
 import { cn } from "@/lib/utils";
 import { disciplineSchema, type Discipline } from "@shared/scene";
@@ -80,6 +80,9 @@ const keptTime = (iso: string) => {
     ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
     : at.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 };
+/** Everything a kept brief says, so two tabs can tell whether they hold the same one. */
+const says = (one: Omit<KeptBrief, "base" | "open" | "savedAt">) => JSON.stringify([one.brief, one.discipline, one.references.map(({ ref }) => ref),
+  one.projectId, one.newName, one.dimensions, Object.entries(normalizeFields(one.fields ?? {})).sort()]);
 /** Letter shortcuts stay off while a dialog or sheet is open over the page. */
 const noDialogOpen = () => !document.querySelector('[role="dialog"]');
 
@@ -95,49 +98,69 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
     [references, setReferences] = useState<{ key: string | null; name: string; ref: DraftReference; projectId?: string }[]>(kept?.references ?? []),
     [uploading, setUploading] = useState(false),
     [projectId, setProjectId] = useState(kept?.projectId ?? ""),
-    [newName, setNewName] = useState<string | null>(kept?.newName ?? null);
-  const written = !!brief.trim() || references.length > 0;
+    [newName, setNewName] = useState<string | null>(kept?.newName ?? null),
+    // The details typed with the text, and the saved draft it belongs to (#134).
+    [fields, setFields] = useState<BriefFields>(kept?.fields ?? {}),
+    [base, setBase] = useState<DraftBase | undefined>(kept?.base),
+    // Clear, Undo clear and a scene made from the text start another one: a reply about the earlier text is not for it.
+    [textNumber, setTextNumber] = useState(0);
+  const written = !!brief.trim() || references.length > 0 || hasFields(fields);
   const [keptAt, setKeptAt] = useState<string | null>(kept?.savedAt ?? null);
   // Another tab of this account holds one draft with this one: its text took this one's place.
   const [replaced, setReplaced] = useState(false);
-  const content = JSON.stringify({ brief, discipline, references, projectId, newName, dimensions: savedDimensions });
-  const last = useRef({ content, open, written, savedAt: kept?.savedAt ?? new Date().toISOString() });
+  const form = { brief, discipline, references, projectId, newName, dimensions: savedDimensions, fields };
+  const typed = JSON.stringify(form), link = JSON.stringify(base);
+  const last = useRef({ typed, link, open, written, fields, savedAt: kept?.savedAt ?? new Date().toISOString() });
+  /** The details a save brought back from the draft it was saved over. */
+  const filled = useRef<BriefFields>();
   useEffect(() => {
-    // Only an edit takes the draft back from another tab, not showing or hiding the brief.
-    if (content === last.current.content && (open === last.current.open || replaced)) return;
-    // An empty brief that stays empty is not a clear, and a clear here is not one of another tab's text.
-    if (!written && (replaced || !last.current.written)) { last.current = { ...last.current, content, open }; return; }
-    // Showing or hiding the brief does not make its text any newer.
-    const savedAt = content === last.current.content ? last.current.savedAt : new Date().toISOString();
-    last.current = { content, open, written, savedAt };
-    setKeptAt(keepBrief(user?.id, { ...JSON.parse(content), open, savedAt }) ? savedAt : null);
+    const was = last.current, changed = typed !== was.typed;
+    if (!changed && link === was.link && open === was.open) return;
+    // Showing or hiding the brief, or saving it, does not make its text any newer.
+    const savedAt = changed ? new Date().toISOString() : was.savedAt;
+    last.current = { typed, link, open, written, fields, savedAt };
+    // Only an edit takes the draft back from another tab, and a clear here is not one of another tab's text.
+    const edited = changed && written && (fields === was.fields || fields !== filled.current);
+    // An empty brief that stays empty is not a clear.
+    if (replaced ? !edited : !written && !was.written) return;
+    setKeptAt(keepBrief(user?.id, { ...JSON.parse(typed), base, open, savedAt }) ? savedAt : null);
     setReplaced(false);
-  }, [content, open, written, replaced, user?.id]);
+  }, [typed, link, open, written, fields, replaced, user?.id]);
   // Clear is one press from losing a long text, so it can be taken back until something new is written.
   const [cleared, setCleared] = useState<(() => void) | null>(null);
   useEffect(() => { if (written) setCleared(null); }, [written]);
-  const empty = useCallback(() => { setBrief(""); setReferences([]); setProjectId(""); setNewName(null); setSavedDimensions(undefined); }, []);
+  /** What was written and saved with a text goes with it. */
+  const forget = useCallback(() => { setFields({}); setSavedDimensions(undefined); setBase(undefined); setTextNumber(n => n + 1); }, []);
+  const empty = useCallback(() => { setBrief(""); setReferences([]); setProjectId(""); setNewName(null); forget(); }, [forget]);
   const clearDraft = () => {
     if (!written || uploading) return;
-    setCleared(() => () => { setBrief(brief); setReferences(references); setProjectId(projectId); setNewName(newName); setSavedDimensions(savedDimensions); });
+    setCleared(() => () => {
+      setBrief(brief); setReferences(references); setProjectId(projectId); setNewName(newName); setSavedDimensions(savedDimensions);
+      setFields(fields); setBase(base); setTextNumber(n => n + 1);
+    });
     empty();
     briefRef.current?.focus({ preventScroll: true });
   };
   const clearRef = useRef(clearDraft);
   clearRef.current = clearDraft;
   // The New scene sheet sent this text edited, or a scene now holds it (also by a recovered reply).
-  const now = useRef({ brief, references });
-  now.current = { brief, references };
+  const now = useRef(form);
+  now.current = form;
   useEffect(() => onKeptBriefChanged(user?.id, (matches, to, left) => {
     if (!matches(now.current.brief)) return;
     const stay = left(now.current.references);
     if (!to && !stay.length) return empty();
+    if (!to) forget();
     setBrief(to);
     setReferences(stay);
-  }), [user?.id, empty]);
+  }), [user?.id, empty, forget]);
   useEffect(() => onKeptBriefElsewhere(user?.id, () => {
-    const there = readKeptBrief(user?.id), refs = (list: { ref: DraftReference }[]) => JSON.stringify(list.map(({ ref }) => ref));
-    setReplaced(there?.brief !== now.current.brief || refs(there.references) !== refs(now.current.references));
+    const there = readKeptBrief(user?.id);
+    if (!there || says(there) !== says(now.current)) return setReplaced(true);
+    // The same brief: the draft that tab saved it to is this one's too.
+    last.current = { ...last.current, link: JSON.stringify(there.base) };
+    setBase(there.base);
+    setReplaced(false);
   }), [user?.id]);
   // The row that stays in view must not cover what the keyboard reaches: index.css
   // scrolls each control clear of it by its height, which changes with its state.
@@ -153,7 +176,8 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
   const projectControl = useRef<HTMLSelectElement | HTMLInputElement | HTMLButtonElement | null>(null);
   const destination = briefDestination(
     { data: projects.data, error: projects.error, fetching: projects.isFetching },
-    projectId,
+    // A saved draft stays with its project when another becomes the most recent one.
+    projectId || base?.projectId || "",
     newName,
     brief,
   );
@@ -162,18 +186,19 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
   // anything opens instead of after.
   const reason = missing ?? (brief.trim() ? briefLengthRefusal(brief) : null);
   const existingProject = destination.state === "chosen" ? destination.projectId : undefined;
-  const scopedReferences = references.filter(reference => !reference.projectId || reference.projectId === existingProject);
+  // A project's own file stays with that project; an uploaded picture goes with the text.
+  const scopedReferences = references.filter(({ ref, projectId }) => ref.kind === "asset" || !projectId || projectId === existingProject);
   const fixedDimensions = existingProject && savedDimensions?.projectId === existingProject ? savedDimensions.dimensions : undefined;
-  function resumeDraft(draft: BriefDraft) {
+  function resumeDraft(draft: BriefDraft, base: DraftBase) {
     setBrief(draft.brief);
     setDiscipline(draft.discipline ?? "stage");
     setSavedDimensions({ projectId: draft.projectId, dimensions: draft.fixedDimensions });
-    setReferences(current => [...current.filter(item => item.projectId && item.projectId !== draft.projectId),
-      ...draft.references.map(({ ref, key, status }, index) => ({
-        ref, key, projectId: draft.projectId,
-        name: `Saved reference ${index + 1}${status === "missing" ? " · unavailable" : ""}`,
-      })),
-    ]);
+    setFields(draft.fields);
+    setBase(base);
+    setReferences(draft.references.map(({ ref, key, status }, index) => ({
+      ref, key, projectId: draft.projectId,
+      name: `Saved reference ${index + 1}${status === "missing" ? " · unavailable" : ""}`,
+    })));
   }
   async function upload(files: File[]) {
     const room = MAX_REFERENCES - scopedReferences.length;
@@ -189,7 +214,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
         });
         if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `Upload failed (${res.status})`);
         const { key } = (await res.json()) as { key: string };
-        setReferences((r) => [...r, { key, name: f.name, ref: { kind: "asset", key }, projectId: existingProject }]);
+        setReferences((r) => [...r, { key, name: f.name, ref: { kind: "asset", key } }]);
       }
     } catch (e) {
       toast({ title: "Upload failed", description: serverReason(e instanceof Error ? e.message : String(e)), variant: "destructive" });
@@ -319,8 +344,15 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
           <Paperclip className="h-4 w-4 mr-1" /> {uploading ? "Uploading…" : `Attach · ${scopedReferences.length}/${MAX_REFERENCES}`}
         </Button>
       </div>
-      {existingProject && <SavedBrief key={`${user?.id}:${existingProject}`} projectId={existingProject}
-        content={{ brief, discipline, references: scopedReferences.map(ref => ref.ref) }}
+      {destination.state === "chosen" && <SavedBrief key={`${user?.id}:${destination.projectId}:${textNumber}`} projectId={destination.projectId} projectName={destination.title}
+        content={{ brief, discipline, references: scopedReferences.map(ref => ref.ref), fields, fixedDimensions }}
+        base={base?.projectId === destination.projectId ? base : undefined} onBase={setBase}
+        onDetails={(details, reply) => {
+          if (reply) filled.current = details.fields;
+          setFields(details.fields);
+          // The size of another project's draft is not this one's to change.
+          if (details.fixedDimensions || fixedDimensions) setSavedDimensions({ projectId: destination.projectId, dimensions: details.fixedDimensions });
+        }}
         onResume={resumeDraft} disabled={uploading} active={open} />}
       <details className="text-sm" data-testid="brief-options">
         <summary className={`cursor-pointer text-xs font-mono text-muted-foreground inline-flex items-center ${touch}`}>

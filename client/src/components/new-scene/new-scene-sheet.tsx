@@ -55,6 +55,7 @@ import { boundsSchema, disciplineSchema, type Discipline, type Scene } from "@sh
 import type { DashboardScene, Project } from "@shared/schema";
 import { beginFirstSteps } from "@/components/studio/first-steps-model";
 import { useAuth } from "@/hooks/use-auth";
+import { useToast } from "@/hooks/use-toast";
 import { useDictation } from "@/hooks/use-dictation";
 import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { deterministicBreakdown, THREE_ROOM_BRIEF } from "@shared/deterministic-breakdown";
@@ -171,13 +172,22 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
       setInput(null);
     }
   },[accountId]);
+  // Asked for again over a drawing that is not in the brief yet, the sheet stays as it
+  // is: starting again would drop it. Commands, Help and keys all come through here.
+  const drawn = useRef(false);
+  const { toast } = useToast();
   useEffect(() => {
     const open = (e: Event) => {
-      setInput({ value: (e as CustomEvent<NewSceneInput>).detail, id: ++sequence.current,accountId:activeAccount.current });
+      const value = (e as CustomEvent<NewSceneInput>).detail;
+      if (drawn.current) {
+        toast({ title: "Your sketch is still open", description: "Add it to the brief or discard it, then start something else." });
+        return;
+      }
+      setInput({ value, id: ++sequence.current,accountId:activeAccount.current });
     };
     window.addEventListener("scenographist:new-scene", open);
     return () => window.removeEventListener("scenographist:new-scene", open);
-  }, []);
+  }, [toast]);
   return (
     <Sheet
       open={input !== null && input.accountId===accountId}
@@ -192,6 +202,7 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
     >
       <SheetContent
         className="w-full sm:max-w-5xl overflow-y-auto"
+        data-new-scene
         // Opened to speak (#155): start on Speak. Here, not in an effect, so the
         // sheet has already noted where focus returns to when it closes.
         onOpenAutoFocus={(event) => {
@@ -213,7 +224,7 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
         {input && input.accountId===accountId &&
           (children ?? (
             <BreakdownFlow key={input.id} initial={input.value}
-              beforeClose={beforeClose}
+              beforeClose={beforeClose} drawn={drawn}
               isCurrent={() => sequence.current === input.id && activeAccount.current===input.accountId}
               onClose={() => setInput(current => current?.id === input.id ? null : current)} />
           ))}
@@ -226,11 +237,14 @@ function BreakdownFlow({
   onClose,
   isCurrent,
   beforeClose,
+  drawn,
 }: {
   initial: NewSceneInput;
   onClose: () => void;
   isCurrent: () => boolean;
   beforeClose: MutableRefObject<(() => Promise<boolean>) | null>;
+  /** Whether the sketch board holds a drawing that is not in the brief. A ref: Escape right after a stroke must already see it. */
+  drawn: MutableRefObject<boolean>;
 }) {
   const mounted = useRef(true);
   useEffect(() => {
@@ -900,18 +914,23 @@ function BreakdownFlow({
   const writeBrief = (text: string) => { dictation.stop(); setBrief(text); setPrecheck(null); };
   const [sketching, setSketching] = useState(!!initial.sketch);
   // The board keeps its drawing nowhere else, so leaving one that holds a drawing asks first.
-  // A ref: Escape right after a stroke must already see it.
-  const drawn = useRef(false), [discarding, setDiscarding] = useState(false);
-  const setDrawn = useCallback((now: boolean) => { drawn.current = now; }, []);
-  const leaveBoard = () => (drawn.current ? setDiscarding(true) : setSketching(false));
-  const closeBoard = () => { drawn.current = false; setSketching(false); };
+  const [discarding, setDiscarding] = useState(false);
+  const setDrawn = useCallback((now: boolean) => { drawn.current = now; }, [drawn]);
+  // Counts the boards that were left, so a sketch still being added when it is discarded stays out of the brief.
+  const boardsLeft = useRef(0);
+  const closeBoard = () => { boardsLeft.current += 1; drawn.current = false; setDiscarding(false); setSketching(false); };
+  const leaveBoard = () => (drawn.current ? setDiscarding(true) : closeBoard());
+  const addSketch = async (file: File) => {
+    const board = boardsLeft.current, wanted = () => mounted.current && boardsLeft.current === board;
+    if (await upload([file], wanted) && wanted()) closeBoard();
+  };
   // The first reply of a creation this sheet just sent is still due: the brief stays on screen meanwhile.
   const firstReplyDue = busy && !attempt && holds(pendingCreation?.requestId);
   // A recording ends whenever its Stop button is not on screen: another step or
   // view, a creation that lost its reply, or the sketch board over the brief.
   const speakShown = mode === "brief" && step === 0 && !sketching && !(pendingCreation && !firstReplyDue);
   useEffect(() => { if (!speakShown) dictation.stop(); }, [speakShown]);
-  const upload = async (files: File[]) => {
+  const upload = async (files: File[], wanted = () => true) => {
     if (files.length + references.length > 6) {
       setError("Choose up to six reference images");
       return false;
@@ -940,11 +959,11 @@ function BreakdownFlow({
           throw new Error("Upload failed: missing asset receipt");
         // Keep each acknowledged upload if a later file is interrupted, so
         // retrying that file does not discard or upload its siblings again.
-        setReferences((values) => [...values, receipt.key]);
+        if (wanted()) setReferences((values) => [...values, receipt.key]);
       }
       return true;
     } catch (e) {
-      setError(e instanceof Error ? serverReason(e.message) : "Upload failed");
+      if (wanted()) setError(e instanceof Error ? serverReason(e.message) : "Upload failed");
       return false;
     } finally {
       setUploading(false);
@@ -1044,6 +1063,7 @@ function BreakdownFlow({
         onProjectNameChange={setNewProjectTitle}
         sceneName={sceneName}
         onSceneNameChange={setTypedName}
+        nameProposed={typedName === null}
         nameNote={nameNote}
         start={creationStart}
         onStartChange={setCreationStart}
@@ -1306,7 +1326,7 @@ function BreakdownFlow({
           {error && <p role="alert" className="border-b border-destructive px-4 py-2 text-xs text-destructive">{error}</p>}
           <div className="min-h-0 flex-1">
             <Suspense fallback={<p role="status" className="p-4 text-sm">Opening the board…</p>}>
-              <SketchBoard sketch={{ onDrawn: setDrawn, onCancel: leaveBoard, onUse: async (file) => { if (await upload([file])) closeBoard(); } }} />
+              <SketchBoard sketch={{ onDrawn: setDrawn, onCancel: leaveBoard, onUse: addSketch }} />
             </Suspense>
           </div>
           <AlertDialog open={discarding} onOpenChange={setDiscarding}>

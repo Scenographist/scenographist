@@ -95,6 +95,39 @@ test("save, reopen and complete an interrupted experiential draft using the real
   }
 });
 
+test("an edited draft keeps its details, size and project after work in another project", async ({ page, context }) => {
+  await fixtureOwner(context, "draft-kept-elsewhere");
+  const api = context.request;
+  const project = async (title: string) => {
+    const made = await api.post("/api/projects", { data: { title, category: "stage-design", chatType: "concept" } });
+    expect(made.status()).toBe(201);
+    return (await made.json() as { id: string }).id;
+  };
+  const fair = await project("Fair"), opera = await project("Opera");
+  const fields = { audience: "Families", access: "Step-free", units: "ft" }, fixedDimensions = { width: 12, depth: 8, height: 4 };
+  const saved = await api.put(`/api/projects/${opera}/brief-draft`, { data: { baseVersion: 0, mutationId: crypto.randomUUID(), brief, discipline: "film", references: [], fields, fixedDimensions } });
+  expect(saved.status(), await saved.text()).toBe(201);
+  const form = await editor(page);
+  await expect(form.getByRole("combobox", { name: "Project" })).toHaveValue(opera);
+  await form.getByRole("button", { name: "Resume saved draft" }).press("Enter");
+  const text = form.getByRole("textbox", { name: "Brief", exact: true });
+  await expect(text).toHaveValue(brief);
+  await text.fill(`${brief} Deux longs bancs.`);
+  await expect(form.getByTestId("brief-kept")).toContainText("Draft kept");
+  // Work in the other project makes it the most recent one.
+  await page.goto("/files");
+  const scene = await api.post(`/api/projects/${fair}/scenes`, { data: { title: "Fair stand", discipline: "stage", bounds: fixedDimensions } });
+  expect(scene.status(), await scene.text()).toBe(201);
+  const again = await editor(page);
+  await expect(again.getByRole("combobox", { name: "Project" })).toHaveValue(opera);
+  await expect(again.getByRole("textbox", { name: "Brief", exact: true })).toHaveValue(`${brief} Deux longs bancs.`);
+  await expect(again.getByRole("textbox", { name: "Audience" })).toHaveValue("Families");
+  await again.getByRole("button", { name: "Save draft", exact: true }).press("Enter");
+  await expect(again.getByText("Draft saved.", { exact: true })).toBeVisible();
+  expect(await (await api.get(`/api/projects/${opera}/brief-draft`)).json()).toMatchObject({ version: 2, brief: `${brief} Deux longs bancs.`, discipline: "film", fields, fixedDimensions });
+  expect((await api.get(`/api/projects/${fair}/brief-draft`)).status()).toBe(404);
+});
+
 for (const [width, height] of [[1440, 900], [390, 844]] as const) {
   test(`conflicting sources show where each value was read at ${width} px`, async ({ page, context }) => {
     await page.setViewportSize({ width, height });

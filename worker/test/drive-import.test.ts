@@ -105,7 +105,8 @@ describe("selected-file import (fixture drive-selected-vs-unselected)", () => {
     expect(r.name).toBe("Venue brief — Hall B");
     expect(fileId).toMatch(/^[0-9a-f]{64}$/);
     expect(attached).toEqual([{ name: "Venue brief — Hall B", mimeType: "application/pdf", text: fixture.files.selected.content, versionId: "v:41", fileId }]);
-    expect(drive.calls).toEqual([`get:${fixture.files.selected.id}`, `export:${fixture.files.selected.id}:application/pdf`]);
+    const selectedId = fixture.files.selected.id;
+    expect(drive.calls).toEqual([`get:${selectedId}`, `export:${selectedId}:application/pdf`, `get:${selectedId}`]);
   });
 
   it("never fetches the unselected file in the same folder, not even its metadata", async () => {
@@ -125,7 +126,7 @@ describe("selected-file import (fixture drive-selected-vs-unselected)", () => {
     const drive = fakeDrive(folder()), { sink } = fakeSink();
     expect(await run(drive, sink, fixture.files.selected.id, [], later(SELECTION_TTL_MS))).toEqual({ ok: false, error: "selection_expired", status: 410 });
     expect(await run(drive, sink, fixture.files.selected.id, [], later(SELECTION_TTL_MS - 1))).toMatchObject({ ok: true });
-    expect(drive.calls.filter((c) => c.startsWith("get:"))).toHaveLength(1);
+    expect(drive.calls.filter((c) => c.startsWith("get:"))).toHaveLength(2);
   });
 
   it("refuses a selection used by another user or for another project", async () => {
@@ -174,6 +175,61 @@ describe("selected-file import (fixture drive-selected-vs-unselected)", () => {
     expect(r.reference).toBeNull();
     expect(attached).toHaveLength(0);
     expect(lastImport([r.receipt], fixture.files.selected.id)).toBeNull();
+  });
+
+  it("keeps the previous import when a Doc changes during export and accepts a stable retry", async () => {
+    const drive = fakeDrive(folder()), { sink, attached } = fakeSink();
+    const id = fixture.files.selected.id;
+    const first = await run(drive, sink, id);
+    if (!first.ok) throw new Error(first.error);
+    const receipts = [first.receipt];
+    const before = lastImport(receipts, id);
+    drive.files[0] = { ...drive.files[0], version: "42", content: "Revised venue brief" };
+
+    const exportFile = drive.client.exportFile;
+    drive.client.exportFile = (fileId, mimeType) => {
+      drive.files[0] = { ...drive.files[0], version: "43", content: "Latest venue brief" };
+      return exportFile(fileId, mimeType);
+    };
+    const changed = await run(drive, sink, id, receipts, later(120_000));
+    if (!changed.ok) throw new Error(changed.error);
+    receipts.push(changed.receipt);
+    expect(changed).toMatchObject({ reference: null, receipt: { status: "refused", error: "source_unavailable", source: { versionId: "v:42" } } });
+    expect(attached).toHaveLength(1);
+    expect(lastImport(receipts, id)).toEqual(before);
+    expect(lastSuccessfulExchange(receipts)?.exchangeId).toBe(first.receipt.exchangeId);
+
+    drive.client.exportFile = exportFile;
+    const retry = await run(drive, sink, id, receipts, later(180_000));
+    if (!retry.ok) throw new Error(retry.error);
+    expect(retry.receipt).toMatchObject({ status: "applied", source: { versionId: "v:43" } });
+    expect(attached.map(({ versionId, text }) => ({ versionId, text }))).toEqual([
+      { versionId: "v:41", text: fixture.files.selected.content },
+      { versionId: "v:43", text: "Latest venue brief" },
+    ]);
+  });
+
+  it("refuses a checksum-less download if Drive no longer returns its metadata", async () => {
+    const id = fixture.files.selected.id;
+    const drive = fakeDrive([{
+      id, name: "Hall B plan.pdf", mimeType: "application/pdf", version: "3",
+      headRevisionId: "0Bsynthetic", modifiedTime: "2026-12-08T10:00:00.000Z", content: "%PDF-synthetic",
+    }]);
+    const { sink, attached } = fakeSink();
+    const download = drive.client.download;
+    drive.client.download = async (fileId) => {
+      const bytes = await download(fileId);
+      drive.files.length = 0;
+      return bytes;
+    };
+
+    expect(await run(drive, sink, id)).toMatchObject({
+      ok: true,
+      reference: null,
+      receipt: { status: "refused", error: "source_unavailable", source: { versionId: "rev:0Bsynthetic" } },
+    });
+    expect(drive.calls).toEqual([`get:${id}`, `download:${id}`, `get:${id}`]);
+    expect(attached).toEqual([]);
   });
 
   it("a Google Doc export that failed is retried at the same version: applied once, then unchanged with no second export", async () => {

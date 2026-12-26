@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useShortcut } from "@/lib/shortcuts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -66,6 +66,8 @@ export function CreationPanel(props: {
   onProjectNameChange: (name: string) => void;
   sceneName: string;
   onSceneNameChange: (name: string) => void;
+  /** The name shown is the sheet's proposal, not one the person typed. */
+  nameProposed: boolean;
   /** What the proposed name waits for, or cannot promise. */
   nameNote?: string;
   start: CreationStart;
@@ -86,6 +88,12 @@ export function CreationPanel(props: {
   const [changing, setChanging] = useState(false);
   const picker = useRef<HTMLSelectElement>(null);
   useEffect(() => { if (changing) picker.current?.focus(); }, [changing]);
+  // The proposed name can arrive while its field is in use. Select it then, so
+  // what is typed next takes its place ("Entry court", never "Scene 2Entry court").
+  const nameField = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (props.nameProposed && nameField.current === document.activeElement) nameField.current?.select();
+  }, [props.nameProposed, props.sceneName]);
   const { destination } = props;
   const refusal = useRefusal(props.error, props.busy);
   // Palette commands for the sheet's controls (design system: every control
@@ -163,7 +171,7 @@ export function CreationPanel(props: {
       {destination.state !== "failed" && (
         <div>
           <span className="flex justify-between"><label htmlFor={`${id}-scene`}>Scene name</label>{together && <span className="font-mono text-xs text-muted-foreground">new</span>}</span>
-          <Input id={`${id}-scene`} className="h-11 sm:h-9" value={props.sceneName} maxLength={200} onChange={e => props.onSceneNameChange(e.target.value)}
+          <Input ref={nameField} id={`${id}-scene`} className="h-11 sm:h-9" value={props.sceneName} maxLength={200} onChange={e => props.onSceneNameChange(e.target.value)}
             aria-describedby={props.nameNote ? `${id}-name-note` : undefined} />
           {props.nameNote && <p id={`${id}-name-note`} role="status" className="mt-1 font-mono text-xs text-muted-foreground">{props.nameNote}</p>}
         </div>
