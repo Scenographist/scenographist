@@ -230,7 +230,7 @@ async function dispute(db: D1Database, event: StripeEvent): Promise<CreditPlan> 
         args: [id, lot.user_id, ref, state, at, closed, id],
       },
       ...(closed === null ? [] : [{
-        sql: "UPDATE credit_disputes SET status = ?, closed_at = ? WHERE id = ? AND status = 'open'", args: [state, closed, id],
+        sql: "UPDATE credit_disputes SET status = ?, closed_at = ? WHERE id = ? AND user_id = ? AND status = 'open'", args: [state, closed, id, lot.user_id],
       }]),
       ...(state === "lost" ? [takeBack("dispute_lost", `dispute:${id}`, ref!, amount, at)] : []),
     ],
