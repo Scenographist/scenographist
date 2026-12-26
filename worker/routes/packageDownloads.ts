@@ -8,7 +8,7 @@
 import { Hono } from "hono";
 import type { AppEnv, Env } from "../env";
 import { ApiError, notFound } from "../lib/errors";
-import { readPackageLink, type PackageLink } from "../lib/packageLinks";
+import { readPackageLink, type PackageLink } from "../lib/packageDownloads";
 import { verifySecrets } from "../lib/signingSecrets";
 import { liveGrant } from "../services/mcp/access";
 import { ownedScene } from "../services/scene";
@@ -25,8 +25,8 @@ async function allowed(env: Env, link: PackageLink, sceneId: string) {
   return (!grant.sceneId || grant.sceneId === scene.id) && (!grant.projectId || grant.projectId === scene.project_id);
 }
 
-const packageLinks = new Hono<AppEnv>();
-packageLinks.on(["GET", "HEAD"], "/api/package-links/:token", async (c) => {
+const packageDownloads = new Hono<AppEnv>();
+packageDownloads.on(["GET", "HEAD"], "/api/package-downloads/:token", async (c) => {
   const link = await readPackageLink(verifySecrets(c.env), c.req.param("token"));
   if (!link) throw gone();
   try {
@@ -41,4 +41,4 @@ packageLinks.on(["GET", "HEAD"], "/api/package-links/:token", async (c) => {
   return (link.kind === "export" ? packageArchive : publicationArchive)(c.env, link.userId, link.id, c.req.method);
 });
 
-export default packageLinks;
+export default packageDownloads;

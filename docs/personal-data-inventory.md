@@ -11,7 +11,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 - Files in object storage, logs, analytics and data held by outside services are not in this file.
 - No retention period has been set for any column.
 
-## Columns that can hold personal data (132)
+## Columns that can hold personal data (133)
 
 | Table | Column | Why it is personal | Retention |
 | --- | --- | --- | --- |
@@ -95,6 +95,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `projects` | `spatial_constraints` | structured data that can contain text a person typed | retention to be decided |
 | `projects` | `instructions` | free text typed by a person | retention to be decided |
 | `projects` | `last_message` | free text typed by a person | retention to be decided |
+| `publication_acknowledgements` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `review_comments` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `review_comments` | `author_name` | a person's name | retention to be decided |
 | `review_comments` | `body` | free text typed by a person | retention to be decided |
@@ -148,13 +149,13 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `workspace_credit_reservations` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `workspace_credit_wallets` | `user_id` | links the row to an account or names a person | retention to be decided |
 
-## Every table (56)
+## Every table (57)
 
 | Table | Created in | Flagged columns | Columns not flagged |
 | --- | --- | --- | --- |
 | `admin_audit` | `migrations/0013_admin.sql` | 3 | `id`, `at`, `action`, `outcome`, `correlation_id` |
 | `admin_grants` | `migrations/0013_admin.sql` | 6 | `id`, `granted_at`, `revoked_at` |
-| `api_tokens` | `migrations/0009_mcp.sql` | 3 | `id`, `client_kind`, `scene_id`, `allow_spending`, `created_at`, `last_used_at`, `revoked_at`, `access`, `project_id`, `expires_at`, `oauth_client_id`, `oauth_resource` |
+| `api_tokens` | `migrations/0009_mcp.sql` | 3 | `id`, `client_kind`, `scene_id`, `allow_spending`, `created_at`, `last_used_at`, `revoked_at`, `access`, `project_id`, `expires_at`, `oauth_client_id`, `oauth_resource`, `scopes`, `application` |
 | `auth_events` | `migrations/0013_admin.sql` | 0 | `minute`, `kind`, `count` |
 | `breakdowns` | `migrations/0003_breakdowns.sql` | 7 | `id`, `project_id`, `scene_id`, `discipline`, `fixed_dimensions`, `header`, `status`, `model_id`, `duration_ms`, `quoted_credits`, `created_at`, `updated_at`, `request_id` |
 | `build_dimension_checks` | `migrations/0010_build_sheet.sql` | 1 | `piece_id`, `dim_key`, `value_m`, `checked`, `checked_at` |
@@ -180,12 +181,13 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `mcp_proposals` | `migrations/0009_mcp.sql` | 3 | `id`, `scene_id`, `token_id`, `client_kind`, `credits`, `revision`, `status`, `command_id`, `created_at`, `decided_at` |
 | `oauth_audit` | `migrations/0019_mcp_oauth.sql` | 2 | `id`, `at`, `client_id`, `token_id`, `event`, `outcome` |
 | `oauth_clients` | `migrations/0019_mcp_oauth.sql` | 2 | `id`, `created_at` |
-| `oauth_codes` | `migrations/0019_mcp_oauth.sql` | 5 | `client_id`, `resource`, `access`, `project_id`, `expires_at`, `used_at`, `token_id` |
+| `oauth_codes` | `migrations/0019_mcp_oauth.sql` | 5 | `client_id`, `resource`, `access`, `project_id`, `expires_at`, `used_at`, `token_id`, `scopes` |
 | `oauth_refresh_tokens` | `migrations/0019_mcp_oauth.sql` | 1 | `token_id`, `expires_at`, `used_at`, `created_at` |
 | `password_resets` | `migrations/0037_password_resets.sql` | 2 | `created_at`, `expires_at`, `used_at` |
 | `project_chats` | `migrations/0001_initial_schema.sql` | 2 | `id`, `project_id`, `created_at`, `updated_at` |
 | `project_versions` | `migrations/0001_initial_schema.sql` | 2 | `id`, `project_id`, `version`, `model_version`, `timestamp` |
 | `projects` | `migrations/0001_initial_schema.sql` | 6 | `id`, `category`, `chat_type`, `status`, `created_at`, `updated_at`, `deleted_at` |
+| `publication_acknowledgements` | `migrations/0062_connector_scopes.sql` | 1 | `id`, `take_id`, `token_id`, `publication_id`, `digest`, `receipt`, `created_at` |
 | `request_errors` | `migrations/0013_admin.sql` | 0 | `correlation_id`, `at`, `route`, `status`, `duration_ms`, `job_id`, `export_id` |
 | `request_rollups` | `migrations/0013_admin.sql` | 0 | `minute`, `route`, `status_class`, `count`, `total_ms`, `max_ms` |
 | `review_comments` | `migrations/0007_review.sql` | 3 | `id`, `link_id`, `scene_id`, `take_id`, `object_id`, `anchor_x`, `anchor_y`, `anchor_z`, `pin_number`, `parent_id`, `resolved_at`, `created_at`, `stop_id`, `operation_id`, `cue_id`, `cue_tick`, `cue_scene_revision`, `cue_rate_num`, `cue_rate_den` |

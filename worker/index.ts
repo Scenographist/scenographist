@@ -20,7 +20,7 @@ import { requireShownAccount } from "./lib/shown-account";
 import { rateLimit, exemptFromDefaultLimit } from "./middleware/rateLimit";
 import reviewRoutes from "./routes/review";
 import exportRoutes from "./routes/exports";
-import packageLinkRoutes from "./routes/packageLinks";
+import packageDownloadRoutes from "./routes/packageDownloads";
 import exportReadinessRoutes from "./routes/export-readiness";
 import exportReceiptRoutes from "./routes/export-receipts";
 import tokenRoutes from "./routes/tokens";
@@ -202,7 +202,7 @@ export function createApp(
   app.route("/", generationRoutes);
   app.route("/", reviewRoutes);
   app.route("/", exportRoutes);
-  app.route("/", packageLinkRoutes);
+  app.route("/", packageDownloadRoutes);
   app.route("/", exportReadinessRoutes);
   app.route("/", exportReceiptRoutes);
   app.route("/", tokenRoutes);

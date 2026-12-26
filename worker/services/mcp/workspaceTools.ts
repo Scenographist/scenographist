@@ -8,7 +8,7 @@ import { z } from "zod";
 import { createProject, createProjectSchema, listProjects, ownedProject } from "../../routes/projects";
 import { createSceneSchema, createSceneWithTake } from "../../routes/scenes";
 import { createExport, exportRequestSchema, ownedPackage, packageView, planExport } from "../../routes/exports";
-import { packageLink } from "../../lib/packageLinks";
+import { packageLink } from "../../lib/packageDownloads";
 import { withinLimit } from "../../middleware/rateLimit";
 import { ApiError } from "../../lib/errors";
 import { getJob } from "../jobs";

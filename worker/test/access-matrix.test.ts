@@ -97,8 +97,8 @@ const ACCESS: Record<string, Access> = {
   "DELETE /api/mcp": "bearer",
   "GET /api/host-files/:token": "signed-url",
   "PUT /api/host-files/:token/:name": "signed-url",
-  "GET /api/package-links/:token": "signed-url",
-  "HEAD /api/package-links/:token": "signed-url",
+  "GET /api/package-downloads/:token": "signed-url",
+  "HEAD /api/package-downloads/:token": "signed-url",
 
   "GET /api/admin/overview": "admin",
   "GET /api/admin/recovery": "admin",

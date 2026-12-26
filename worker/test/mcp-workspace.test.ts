@@ -7,7 +7,7 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { handleQueueBatch, type QueueBody } from "../queue";
-import { PACKAGE_LINK_TTL_MS, packageLink } from "../lib/packageLinks";
+import { PACKAGE_LINK_TTL_MS, packageLink } from "../lib/packageDownloads";
 import { signHostGrant } from "../lib/hostUrls";
 import { MAX_OPEN_EXPORTS_PER_PROJECT } from "../routes/exports";
 import { toolList } from "../services/mcp/tools";
@@ -220,11 +220,11 @@ describe("download links", () => {
     expect(await status(a.path)).toBe(200);
     // One link's signature does not carry another package's name.
     const [payload] = b.path.split("/").pop()!.split("."), [, signature] = a.path.split("/").pop()!.split(".");
-    expect(await status(`/api/package-links/${payload}.${signature}`)).toBe(404);
+    expect(await status(`/api/package-downloads/${payload}.${signature}`)).toBe(404);
     // Nor does the link open anything else, or a host-files link open a package.
     expect((await requestWithBearer(a.path.split("/").pop()!, `/api/exports/${a.id}`)).status).toBe(401);
     const host = await signHostGrant(env.SESSION_SECRET, { m: "GET", k: `users/${owner.id}/x`, e: Date.now() + 60_000, u: owner.id, j: "job" });
-    expect(await status(`/api/package-links/${host}`)).toBe(404);
+    expect(await status(`/api/package-downloads/${host}`)).toBe(404);
   });
 
   it("expires after ten minutes", async () => {

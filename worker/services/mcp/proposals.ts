@@ -157,8 +157,8 @@ async function assertPriceShown(env: Env, userId: string, proposal: Proposal, in
     return next ? { ...r, credits: next.credits, summary: next.summary } : r;
   });
   const credits = rows.reduce((sum, r) => sum + r.credits, 0);
-  await env.DB.prepare("UPDATE mcp_proposals SET rows = ?, credits = ? WHERE id = ? AND status = 'pending'")
-    .bind(JSON.stringify(rows), credits, proposal.id)
+  await env.DB.prepare("UPDATE mcp_proposals SET rows = ?, credits = ? WHERE id = ? AND user_id = ? AND status = 'pending'")
+    .bind(JSON.stringify(rows), credits, proposal.id, userId)
     .run();
   throw new ApiError(409, `The price is now ${credits} credits. Nothing was applied or spent. Check the new price and approve it again.`, {
     proposalId: proposal.id,

@@ -5,12 +5,12 @@
  *
  * A link names one account, one package and the connection that asked. It is
  * signed with SESSION_SECRET and a purpose of its own, so it opens nothing
- * else. routes/packageLinks.ts checks again, on every use, that the connection
+ * else. routes/packageDownloads.ts checks again, on every use, that the connection
  * is still allowed to export and the package is still the owner's.
  */
 import { signValue, verifyValue, type VerifySecrets } from "./signingSecrets";
 
-const PURPOSE = "package-link:v1:";
+const PURPOSE = "package-download:v1:";
 export const PACKAGE_LINK_TTL_MS = 10 * 60 * 1000;
 
 export interface PackageLink {
@@ -34,7 +34,7 @@ export async function packageLink(
   const expires = now + PACKAGE_LINK_TTL_MS;
   const { kind, id, userId, tokenId } = grant;
   const token = await signValue(PURPOSE, secret, { kind, id, userId, tokenId, expires } satisfies PackageLink);
-  return { url: `${origin}/api/package-links/${token}`, expiresAt: new Date(expires).toISOString() };
+  return { url: `${origin}/api/package-downloads/${token}`, expiresAt: new Date(expires).toISOString() };
 }
 
 /** What the link names, or null when it is malformed, forged or expired. */

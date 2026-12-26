@@ -111,7 +111,7 @@ names and schemas are equal. The MCP tools beside them:
   `worker/services/mcp/planGate.ts` is the one place to add them; it allows
   everything today. Checks the app's services make already apply.
 
-**Download links.** `GET /api/package-links/:token` (`HEAD` too) gives one package or one publication as a ZIP. The signed token names the package, the account and the
+**Download links.** `GET /api/package-downloads/:token` (`HEAD` too) gives one package or one publication as a ZIP. The signed token names the package, the account and the
 connection that asked, and lasts ten minutes. Each use checks again that the
 connection is live, still has `export`, still reaches the scene, and that the
 scene is not deleted. Every refusal is the same 404. The link is a credential
