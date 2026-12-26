@@ -7,11 +7,11 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import type { ProjectListItem } from "../../shared/schema";
-import { pageQuery, readCursor, takePage, titleHas, type Page } from "../../shared/paging";
 import { toProject, toProjectChat, toProjectVersion, type ProjectRow, type ProjectChatRow, type ProjectVersionRow } from "../db/rows";
 import { liveProject, liveScene, seesDeleted } from "../db/deleted";
 import { badRequest, notFound, ApiError } from "../lib/errors";
 import { projectId, chatId, versionId, now } from "../lib/ids";
+import { pageQuery, readCursor, takePage, titleHas, type Page } from "../../shared/paging";
 
 const projects = new Hono<AppEnv>();
 
