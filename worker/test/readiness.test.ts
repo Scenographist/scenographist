@@ -145,6 +145,25 @@ describe("what it reports", () => {
   });
 });
 
+describe("what it leaves behind", () => {
+  const count = async (table: string) =>
+    (await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())?.n;
+
+  it("keeps the probe's own answers out of request telemetry, like the liveness check", async () => {
+    expect((await withSecret()).status).toBe(200);
+    // Storage is down but the database works, so anything recorded would show here.
+    for (let i = 0; i < 3; i++) expect((await withSecret({ BUCKET: brokenBucket })).status).toBe(503);
+    expect((await withSecret({}, "wrong")).status).toBe(401);
+    expect(await count("request_rollups")).toBe(0);
+    expect(await count("request_errors")).toBe(0);
+
+    // An ordinary request is still recorded, so the check above is not vacuous.
+    await app.fetch(new Request(`${TEST_ORIGIN}/api/no-such-route`), env as unknown as Env);
+    await flushTelemetry();
+    expect(await count("request_rollups")).toBe(1);
+  });
+});
+
 describe("the checks themselves", () => {
   it("never send to the queue and read storage with a limit of one", async () => {
     let sent = 0;
