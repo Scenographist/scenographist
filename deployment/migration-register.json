@@ -56,7 +56,7 @@
     {
       "number": 67,
       "name": "0067_project_evidence.sql",
-      "pr": 0,
+      "pr": 1489,
       "summary": "Adds the private evidence of a project: evidence_sources, evidence_versions, evidence_items, evidence_approvals and evidence_pins.",
       "workerFirst": "The evidence routes fail, and asking what still uses a file fails.",
       "workerRollback": "Safe. The older Worker does not read the tables."
