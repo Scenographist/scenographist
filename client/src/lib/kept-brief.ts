@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { draftReferenceSchema } from "@shared/brief-draft";
+import { briefFieldsSchema, draftReferenceSchema, hasFields } from "@shared/brief-draft";
 import { boundsSchema, disciplineSchema } from "@shared/scene";
 
 // #514: the brief typed on Scenes, kept in this browser until it is used or
@@ -15,10 +15,14 @@ const keptBriefSchema = z.object({
     ref: draftReferenceSchema,
     projectId: z.string().optional(),
   })),
-  /** The project picked by hand; empty follows the most recent one. */
+  /** The project picked by hand; empty follows the saved draft it belongs to, else the most recent one. */
   projectId: z.string(),
   newName: z.string().nullable(),
   dimensions: z.object({ projectId: z.string(), dimensions: boundsSchema.optional() }).optional(),
+  /** The experience details typed with the text (#134). */
+  fields: briefFieldsSchema.optional(),
+  /** The saved draft this text belongs to: the version it continues (0 before one is known) and what that said. */
+  base: z.object({ projectId: z.string(), version: z.number().int().min(0), parts: z.array(z.string()) }).optional(),
   /** Whether the brief was showing, so a reload brings back the same page. */
   open: z.boolean(),
   savedAt: z.string(),
@@ -49,7 +53,7 @@ export function readKeptBrief(accountId: string | null | undefined): KeptBrief |
 export function keepBrief(accountId: string | null | undefined, kept: KeptBrief): boolean {
   if (!accountId) return false;
   try {
-    if (kept.brief.trim() || kept.references.length) localStorage.setItem(keyFor(accountId), JSON.stringify(kept));
+    if (kept.brief.trim() || kept.references.length || hasFields(kept.fields ?? {})) localStorage.setItem(keyFor(accountId), JSON.stringify(kept));
     else localStorage.removeItem(keyFor(accountId));
     return true;
   } catch {
@@ -64,7 +68,9 @@ const left = <T extends { key: string | null }>(references: T[], change: KeptBri
 function changeKept(accountId: string | null | undefined, change: KeptBriefChange) {
   if (!accountId || !change.from.trim()) return;
   const kept = readKeptBrief(accountId);
-  if (kept && kept.brief === change.from) keepBrief(accountId, { ...kept, brief: change.to, references: left(kept.references, change) });
+  // The details, the size and the saved draft belong to the text: they go with it.
+  if (kept && kept.brief === change.from) keepBrief(accountId, { ...kept, brief: change.to, references: left(kept.references, change),
+    ...(change.to ? {} : { fields: undefined, dimensions: undefined, base: undefined }) });
   window.dispatchEvent(new CustomEvent(CHANGED, { detail: { accountId, change } }));
 }
 

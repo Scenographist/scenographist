@@ -54,8 +54,10 @@ brief in More. It asks for the text only when the person opens it: `GET
 in the scene itself. The receipt gets the text in the batch that completes the
 creation, so one that never completes keeps none of it. A deleted scene hides its
 brief at once and gives it back if the scene is restored; the final deletion,
-after 30 days, removes scene and text together. The receipt itself stays, so a
-replay is still refused, as a deleted scene and not as a changed request.
+after 30 days, removes the scene and the receipt's text together. The receipt
+itself stays, so a replay is still refused, as a deleted scene and not as a
+changed request. A breakdown is not part of its scene: it keeps its own brief
+until its project is deleted.
 
 The sheet proposes a scene name the destination does not already hold (#353).
 It waits for the scene list to do so unless a name is typed, and says when the
