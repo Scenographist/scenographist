@@ -7,7 +7,10 @@ import { Mail, Loader2 } from "lucide-react";
 import logoUrl from "@assets/logo-light@2x_1768842611247.webp";
 import { useEffect, useRef, useState } from "react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { cn } from "@/lib/utils";
 import { RequestRecovery, ResetPassword, authErrorMessage } from "@/components/auth/password-recovery";
+import { useQuery } from "@tanstack/react-query";
+import { signInErrorMessage } from "@shared/sign-in-errors";
 import { isAppPage, signInReturn, type SignInReturn } from "@shared/sign-in-return";
 import { clearPlanIntent, peekPlanIntent, planIntentFromSearch, rememberPlanIntent } from "@/lib/plan-checkout";
 
@@ -187,6 +190,13 @@ export default function LoginPage({ resetToken = null, onResetEnd }: { resetToke
   const [lastName, setLastName] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  // Why Google or X sent the visitor back (/login?error=…), until they choose email.
+  const [providerError, setProviderError] = useState(() => signInErrorMessage(window.location.search));
+  const inventory = useQuery<{ capabilities?: { id: string; state: string }[] }>({ queryKey: ["/api/capabilities"] });
+  // Left out once the server says it is off. If that cannot be read the button stays: the server answers for it.
+  const off = (id: string) => inventory.data?.capabilities?.some((c) => c.id === id && (c.state === "unconfigured" || c.state === "disabled")) ?? false;
+  // Keeps its place while the answer is on its way, so nothing shows and then goes.
+  const waiting = inventory.isLoading ? "invisible" : "";
   // A plan chosen on the landing page (/login?next=checkout&tier=…) is kept
   // through sign-in, including the Google redirect; checkout starts after.
   // A plain /login visit forgets an older choice; an OAuth error return
@@ -433,34 +443,44 @@ export default function LoginPage({ resetToken = null, onResetEnd }: { resetToke
             />
           </div>
           <p className="text-sm text-muted-foreground mt-1">Sign in to continue</p>
+          {providerError && (
+            <p className="text-sm text-destructive mt-3" role="alert" data-testid="text-provider-error">{providerError}</p>
+          )}
           {planNote}
         </div>
 
         <div className="space-y-3">
-          <Button 
-            variant="outline"
-            className="w-full gap-3 h-12 bg-white hover:bg-gray-50 text-gray-900 border-gray-300" 
-            onClick={handleGoogleLogin}
-            data-testid="button-login-google"
-          >
-            <SiGoogle className="h-5 w-5 text-[#4285F4]" />
-            Continue with Google
-          </Button>
+          {!off("sign-in.google") && (
+            <Button 
+              variant="outline"
+              className={cn("w-full gap-3 h-12 bg-white hover:bg-gray-50 text-gray-900 border-gray-300", waiting)} 
+              onClick={handleGoogleLogin}
+              data-testid="button-login-google"
+            >
+              <SiGoogle className="h-5 w-5 text-[#4285F4]" />
+              Continue with Google
+            </Button>
+          )}
           
-          <Button 
-            variant="outline"
-            className="w-full gap-3 h-12 bg-black hover:bg-gray-900 text-white border-black" 
-            onClick={handleTwitterLogin}
-            data-testid="button-login-x"
-          >
-            <SiX className="h-5 w-5" />
-            Continue with X
-          </Button>
+          {!off("sign-in.x") && (
+            <Button 
+              variant="outline"
+              className={cn("w-full gap-3 h-12 bg-black hover:bg-gray-900 text-white border-black", waiting)} 
+              onClick={handleTwitterLogin}
+              data-testid="button-login-x"
+            >
+              <SiX className="h-5 w-5" />
+              Continue with X
+            </Button>
+          )}
           
           <Button 
             variant="outline"
             className="w-full gap-3 h-12" 
-            onClick={() => setIsEmailMode(true)}
+            onClick={() => {
+              setProviderError(null);
+              setIsEmailMode(true);
+            }}
             data-testid="button-login-email"
           >
             <Mail className="h-5 w-5" />

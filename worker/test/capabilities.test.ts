@@ -211,14 +211,12 @@ describe("route refusals carry the inventory's capability and reason", () => {
   const inventoryReason = (name: EnvName, id: string) =>
     byId(evaluateCapabilities(envFor(name), [], AT).capabilities)[id];
 
-  it("matches for billing, sign-in and video, keeping the existing message", async () => {
+  it("matches for billing and video, keeping the existing message", async () => {
     await resetDatabase();
     const user = await registerUser("capability-refusals@example.test");
     const cases: [EnvName, string, RequestInit, string, string][] = [
       ["production", "/api/stripe/prices", {}, "billing.checkout", "Billing is not configured"],
       ["production", "/api/stripe/webhook", { method: "POST", body: "{}" }, "billing.webhook", "Billing is not configured"],
-      ["staging", "/api/auth/google", {}, "sign-in.google", "Google sign-in is not configured"],
-      ["development", "/api/auth/twitter", {}, "sign-in.x", "X sign-in is not configured"],
       ["staging", "/api/animate", { method: "POST" }, "generation.video", ""],
       ["staging", "/api/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "3D", prompt: "a chair" }) }, "generation.prompt.meshy", "3D generation is not configured"],
     ];
@@ -232,6 +230,19 @@ describe("route refusals carry the inventory's capability and reason", () => {
       expect(listed.state, path).not.toBe("available");
       expect(JSON.stringify(body)).not.toContain(MARK);
     }
+  });
+
+  // Opened as pages, so the refusal is a return to the form (#1120).
+  it.each([
+    ["staging", "google", "sign-in.google"],
+    ["development", "twitter", "sign-in.x"],
+  ] as const)("in %s sends an unconfigured %s sign-in back to the form", async (name, provider, capability) => {
+    for (const path of ["", "/callback?code=c&state=s"]) {
+      const res = await call(name, `/api/auth/${provider}${path}`);
+      expect([res.status, res.headers.get("Location")], path).toEqual([302, `/login?error=${provider}_unavailable`]);
+      expect(await res.text(), path).toBe("");
+    }
+    expect(inventoryReason(name, capability)).toMatchObject({ state: "unconfigured", reason: "setting_missing" });
   });
 
   it("names the job capability when the provider register refuses it", async () => {
