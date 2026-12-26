@@ -7,13 +7,15 @@
  * counters of its own, and a small body. Nothing is stored: the report is
  * redacted like a server error (lib/error-log.ts) and written to the log
  * with the correlation id. No account id, address or request header is
- * logged, and the page address is reduced to its shape.
+ * logged, and the page address is reduced to its shape. Addresses of the
+ * app's own script files are kept as bare file names, so a frame in a
+ * minified build can be traced to its chunk.
  */
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { ApiError, badRequest } from "../lib/errors";
-import { safeName, safeStack, safeText } from "../lib/error-log";
+import { assetFileNames, safeName, safeStack, safeText } from "../lib/error-log";
 import { servingApiBuild } from "../lib/release";
 import { rateLimit } from "../middleware/rateLimit";
 import {
@@ -76,14 +78,17 @@ clientErrors.post(CLIENT_ERROR_PATH, rateLimit("RL_AUTH", "client-error"), async
   if (!parsed.success) throw badRequest("Invalid error report");
   const report = parsed.data;
 
+  // The app's own script addresses are cut to their file names first, so the
+  // chunk a minified frame points into survives the redaction.
+  const ownFiles = assetFileNames(new URL(c.req.url).origin);
   const buildId = report.buildId ? safeText(report.buildId, LIMITS.buildId) : null;
   console.error("Client error report", {
     correlationId: (c.get("correlationId") as string | undefined) ?? null,
     routeGroup: "(client)",
     error: {
       name: safeName(report.name),
-      message: safeText(report.message, LIMITS.message),
-      stack: safeStack(report.stack, LIMITS.stack),
+      message: safeText(report.message, LIMITS.message, ownFiles),
+      stack: safeStack(report.stack, LIMITS.stack, ownFiles),
     },
     route: routeShape(report.route),
     buildId: buildId && /^[A-Za-z0-9._@:-]+$/.test(buildId) ? buildId : null,

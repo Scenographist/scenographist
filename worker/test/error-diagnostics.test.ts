@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../index";
 import type { AppEnv, Env } from "../env";
 import { onError } from "../lib/errors";
-import { CRON_ROUTE_GROUP, ERROR_LOG_LIMITS, describeError, safeText } from "../lib/error-log";
+import { CRON_ROUTE_GROUP, ERROR_LOG_LIMITS, LONG_RUN_REMOVED, describeError, safeText } from "../lib/error-log";
 import { CLIENT_ERROR_BODY_BYTES, CLIENT_ERROR_LIMITS, CLIENT_ERROR_PATH, routeShape } from "../../shared/client-error";
 import { json, registerUser, request, requestAs, resetDatabase, TEST_ORIGIN } from "./helpers";
 
@@ -75,6 +75,26 @@ describe("describeError", () => {
     expect(safeText(padded, 50)).not.toContain("Zx9");
     expect(safeText(`${"https://files.example/a?sig=".padEnd(390, "k")} Bearer abc1234 rest`, 100)).not.toContain("abc123");
   });
+
+  it("does not leave half a value when the text has no spaces to cut at", () => {
+    const email = safeText(`${"A1b2".repeat(497)},${PRIVATE.email} and more`, 500);
+    expect(email).not.toContain("maria");
+    expect(email).not.toContain("kelle");
+    const secret = safeText(`${"A1b2".repeat(494)},password=correcthorsebattery9staple and more`, 500);
+    expect(secret).not.toContain("correcthorse");
+    expect(secret).not.toContain("password=");
+    // Uncut text with one very long unbroken run: the run goes, the words around it stay.
+    const run = safeText(`upload failed ${"k".repeat(300)},${PRIVATE.email} for scene`, 500);
+    expect(run).toBe(`upload failed ${LONG_RUN_REMOVED} for scene`);
+    // Spellings the redaction would join into one long run are treated the same way.
+    const joined = safeText(`${"ab / ".repeat(120)}${PRIVATE.email}`, 2_000);
+    expect(joined).not.toContain("maria");
+    expect(joined.length).toBeLessThan(200);
+  });
+
+  // How long the largest report takes is timed in
+  // client/src/lib/error-log-speed.test.ts: the clock here stands still
+  // while code runs, so a time bound in this file would always pass.
 
   it("reads a thrown non-error and an odd class name safely", () => {
     expect(describeError(`denied for ${PRIVATE.email}`)).toEqual({ name: "NonError", message: "denied for [redacted]", stack: null });
@@ -182,6 +202,34 @@ describe("browser error reports", () => {
     expect(text).not.toContain("9fK3mQ7xT2bL8cW0");
   });
 
+  it("keeps the file name of the app's own scripts in a minified stack and message", async () => {
+    const user = await registerUser("minified@example.com");
+    const stack = [
+      "TypeError: e is not a function",
+      `    at a (${TEST_ORIGIN}/assets/scene-view-Dk3f9aB2.js:12:3456)`,
+      `    at ${TEST_ORIGIN}/assets/vendor-B7xQ2m9L.js?v=4f9aK2mPq8Zx71LbT0cW:1:99`,
+      `b@${TEST_ORIGIN}/assets/studio-Dk3f9aB2.js:3:77`,
+      "    at c (https://cdn.elsewhere.test/lib/users/u_91/widget-9f3k.js:1:2)",
+      `    at d (${TEST_ORIGIN}/users/u_91/exports/p_7/set.zip:1:1)`,
+    ].join("\n");
+    const res = await requestAs(
+      user,
+      CLIENT_ERROR_PATH,
+      json("POST", report({ message: `Failed to fetch dynamically imported module: ${TEST_ORIGIN}/assets/studio-Dk3f9aB2.js`, stack })),
+    );
+    expect(res.status).toBe(204);
+    const [record] = logged("Client error report");
+    expect(record.error.message).toBe("Failed to fetch dynamically imported module: studio-Dk3f9aB2.js");
+    expect(record.error.stack).toContain("at a (scene-view-Dk3f9aB2.js:12:3456)");
+    expect(record.error.stack).toContain("at vendor-B7xQ2m9L.js:1:99");
+    expect(record.error.stack).toContain("b studio-Dk3f9aB2.js:3:77");
+    // Another site's script and a file that is not a script are still removed.
+    expect(record.error.stack).not.toContain("widget-9f3k");
+    expect(record.error.stack).not.toContain("u_91");
+    expect(record.error.stack).not.toContain("set.zip");
+    expect(record.error.stack).not.toContain("4f9aK2mPq8Zx71LbT0cW");
+  });
+
   it("cuts long fields to their caps", async () => {
     const user = await registerUser("long-report@example.com");
     const res = await requestAs(
@@ -231,6 +279,10 @@ describe("browser error reports", () => {
     }
     expect(statuses).toContain(429);
     expect(statuses.filter((s) => s === 204).length).toBeGreaterThan(0);
+    // A refused report is not a refused sign-in: the admin overview sums
+    // "rate_limited.RL_AUTH" as sign-in attempts, so nothing is counted there.
+    const { results } = await env.DB.prepare("SELECT kind, SUM(count) AS n FROM auth_events WHERE kind LIKE 'rate_limited.%' GROUP BY kind").all();
+    expect(results).toEqual([]);
     const login = await request("/api/auth/login", { method: "POST", headers, body: JSON.stringify({ email: user.email, password: "test-password-123" }) });
     expect(login.status).toBe(200);
   });

@@ -74,7 +74,10 @@ export function rateLimit(binding: LimiterName, scope?: string) {
     const { success } = await limiter.limit({ key: `${binding}:${scope ? `${scope}:` : ""}${key}` });
     if (!success) {
       // Counted by limiter name only (#127); the key never leaves this function.
-      recordAuthEvent(c, `rate_limited.${binding}`);
+      // A scoped route is not counted: the count would read as the routes it
+      // shares the limiter with (the admin overview shows RL_AUTH as refused
+      // sign-ins), and the table accepts no other names.
+      if (!scope) recordAuthEvent(c, `rate_limited.${binding}`);
       throw tooManyRequests();
     }
 

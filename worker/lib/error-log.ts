@@ -7,26 +7,72 @@
  * every piece goes through the same redaction the admin console uses
  * (shared/admin.ts): email addresses, credentials, storage keys and addresses
  * with a query string are replaced before anything is written. Each piece is
- * cut to a fixed size as well.
+ * cut to a fixed size as well, and very long unbroken runs are removed.
  */
-import { redactPrivate } from "../../shared/admin";
+import { normalizeForScan, redactPrivate } from "../../shared/admin";
 
 export const ERROR_LOG_LIMITS = { name: 80, message: 500, stack: 2_000, stackLines: 12 } as const;
 
+/** What a very long run of characters without a space is replaced with. */
+export const LONG_RUN_REMOVED = "[long text removed]";
+/** How far past `max` the text is read, so a value that straddles `max` is seen whole. */
+const SCAN_MARGIN = 256;
+const MAX_RUN = 200;
+const LONG_RUN = new RegExp(`\\S{${MAX_RUN + 1},}`, "g");
+const hasLongRun = (text: string) => new RegExp(LONG_RUN.source).test(text);
+
 /**
- * Redact, then cut to `max`. The text is first cut to a few times `max` so a
- * huge value costs little to scan; the word that cut lands in is dropped,
- * because half a credential no longer looks like one.
+ * Replace every run of more than MAX_RUN characters without a space. Nothing
+ * worth reading in an error is that long, the redaction patterns get slow on
+ * such runs, and a run that was cut short could be the first half of a
+ * credential. The redaction also reads the text in a normalized spelling
+ * ("a / b" as "a/b", "%41" as "A"), which can join short runs into a long
+ * one; when it does, the normalized text is used instead.
  */
-export function safeText(value: unknown, max: number): string {
+function dropLongRuns(text: string): string {
+  let out = text.replace(LONG_RUN, LONG_RUN_REMOVED);
+  for (let round = 0; round < 3; round++) {
+    const normalized = normalizeForScan(out);
+    if (!hasLongRun(normalized)) return out;
+    out = normalized.replace(LONG_RUN, LONG_RUN_REMOVED);
+  }
+  return hasLongRun(normalizeForScan(out)) ? LONG_RUN_REMOVED : out;
+}
+
+/**
+ * Redact, then cut to `max`. Only a little more than `max` is ever scanned,
+ * so a huge value costs little. The word the first cut lands in is dropped,
+ * and so is any very long unbroken run, because half a credential no longer
+ * looks like one. `prepare` may shorten the text before it is redacted.
+ */
+export function safeText(value: unknown, max: number, prepare?: (text: string) => string): string {
   let text = typeof value === "string" ? value : String(value);
-  const ceiling = max * 4;
+  const ceiling = max + SCAN_MARGIN;
   if (text.length > ceiling) {
     text = text.slice(0, ceiling);
     const lastGap = Math.max(text.lastIndexOf(" "), text.lastIndexOf("\n"), text.lastIndexOf("\t"));
-    if (lastGap > 0) text = text.slice(0, lastGap);
+    text = lastGap > 0 ? text.slice(0, lastGap) : LONG_RUN_REMOVED;
   }
-  return redactPrivate(text).slice(0, max);
+  if (prepare) text = prepare(text);
+  return redactPrivate(dropLongRuns(text)).slice(0, max);
+}
+
+/**
+ * For a browser report: addresses of the app's own script and style files
+ * ("https://app.example/assets/scene-view-Dk3f9aB2.js?v=1") become the bare
+ * file name, which is what tells one chunk of a minified build from another.
+ * Only files on `origin` with a plain name are kept; the path and any query
+ * are dropped, and the name still goes through the redaction. A leading "@"
+ * (the Firefox and Safari frame format) becomes a space so the name is not
+ * read as an email address.
+ */
+export function assetFileNames(origin: string): (text: string) => string {
+  const escaped = origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(
+    `(@?)${escaped}/(?:[A-Za-z0-9._~-]+/){0,8}([A-Za-z0-9_-][A-Za-z0-9._-]{0,79}\\.(?:m?js|css))(?:[?#][^\\s:()]*)?(?![A-Za-z0-9._~/%-])`,
+    "g",
+  );
+  return (text) => text.replace(pattern, (_match, at: string, file: string) => `${at ? " " : ""}${file}`);
 }
 
 /** A class name as written in code; anything else reads as "Error". */
@@ -35,9 +81,13 @@ export function safeName(value: unknown): string {
 }
 
 /** The first lines of a stack, redacted and cut. Null when there is none. */
-export function safeStack(value: unknown, max: number = ERROR_LOG_LIMITS.stack): string | null {
+export function safeStack(
+  value: unknown,
+  max: number = ERROR_LOG_LIMITS.stack,
+  prepare?: (text: string) => string,
+): string | null {
   if (typeof value !== "string" || !value) return null;
-  return safeText(value, max).split("\n").slice(0, ERROR_LOG_LIMITS.stackLines).join("\n");
+  return safeText(value, max, prepare).split("\n").slice(0, ERROR_LOG_LIMITS.stackLines).join("\n");
 }
 
 export interface ErrorDetail {
