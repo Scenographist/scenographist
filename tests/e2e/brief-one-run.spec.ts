@@ -51,6 +51,8 @@ test("one brief goes through a conflict, a missing scale, a cancel and two lost 
   const sheet = page.getByRole("dialog", { name: "New scene" });
   const open = async () => {
     await page.getByTestId("button-new-scene-header").press("Enter");
+    // The button is a link whose page opens the sheet on a timer, so the sheet can arrive after the key press.
+    await expect(sheet.getByText("More options").or(sheet.getByRole("combobox", { name: "Project", exact: true })).first()).toBeVisible();
     if (await sheet.getByText("More options").isVisible()) {
       await sheet.getByText("More options").press("Enter");
       await sheet.getByRole("button", { name: "Write a brief instead" }).press("Enter");

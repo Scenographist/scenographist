@@ -96,6 +96,40 @@ it("shows the handoff formats on each card in API order, or a dash when none", a
   expect(within(terrace).getByRole("list", { name: "Stage: Handed off" })).toBeTruthy();
 });
 
+it("finds scenes by name in All scenes, with / to reach the field and X to clear it", async () => {
+  serve(fourScenes);
+  renderDashboard();
+  await screen.findByTestId("scene-card-a");
+  const field = screen.getByLabelText("Search scenes by name", { selector: "input" }) as HTMLInputElement;
+  const all = screen.getByTestId("all-scenes") as HTMLDetailsElement;
+  // Above the list it narrows, so it does not move while the person types.
+  expect(field.compareDocumentPosition(within(all).getByTestId("scene-card-a")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  key("/");
+  await waitFor(() => expect(document.activeElement).toBe(field));
+  expect(all.open).toBe(true);
+  const title = fourScenes[0].title;
+  fireEvent.change(field, { target: { value: `  ${title.toUpperCase()} ` } });
+  expect(screen.getByTestId("scene-count").textContent).toBe("1 of 4 scenes");
+  expect(screen.getByTestId(`scene-card-${fourScenes[0].id}`)).toBeTruthy();
+  expect((screen.getByTestId("all-scenes") as HTMLDetailsElement).open).toBe(true);
+  fireEvent.change(field, { target: { value: "zz-none" } });
+  expect(screen.getByTestId("all-scenes").textContent).toContain("No scenes match “zz-none”.");
+  // Typing x in the field is text; on the page it clears.
+  key("x", field);
+  expect(screen.getByTestId("scene-count").textContent).toBe("0 of 4 scenes");
+  // Clear filters goes with its message; the field has the focus instead of the page.
+  const clear = within(all).getByRole("button", { name: "Clear filters" });
+  clear.focus();
+  fireEvent.click(clear);
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe("");
+  fireEvent.change(field, { target: { value: "zz-none" } });
+  field.blur();
+  key("x");
+  expect(field.value).toBe("");
+  expect(screen.getByTestId("scene-count").textContent).toBe("4 of 4 scenes");
+});
+
 it("counts filtered scenes and clears filters with the button, the no-match message and X", async () => {
   serve(fourScenes);
   renderDashboard();
@@ -157,11 +191,52 @@ it("offers a newcomer Try a sample first, then Start blank and From brief, with 
     expect.stringContaining("Handed off"),
   ]);
   expect(within(screen.getByTestId("beside-this-step")).getByTestId("beside-spend").textContent).toContain("Spend on this path · 0 credits");
+  // The sample's own plan, and its first edit named beside it.
+  const plan = within(firstRun).getByRole("img", { name: /^Harbour light exhibition plan: Arrival, Archive, Reveal, with Opening A and Opening B/ });
+  expect(plan.querySelectorAll("[data-room]")).toHaveLength(3);
+  expect(plan.querySelectorAll("[data-opening]")).toHaveLength(2);
+  expect(within(firstRun).getByText("Sample · 3 rooms · 1 route · 3 stops")).toBeTruthy();
+  expect(within(screen.getByRole("list", { name: "First scene steps" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+    "1Open the sample · Try a sample · ↵",
+    "2One edit: widen Opening B to 2.20 m · Adjust · Length",
+    "3Undo it · Undo scene edit · ⌘Z",
+    "4Saved as you go · Studio header",
+    "5Reopen from Scenes · Resume",
+    "6Hand off a revision · Studio · Export",
+  ]);
   expect(screen.getByRole("link", { name: "Studio tool guide" }).getAttribute("href")).toBe("/help");
   fireEvent.click(sample);
   fireEvent.click(within(firstRun).getByRole("button", { name: /^Start blank/ }));
-  expect(opened).toEqual([{ projectId: "p1", start: "three-room" }, { projectId: "p1", start: "blank" }]);
+  expect(opened).toEqual([{ projectId: "p1", start: "harbour-light" }, { projectId: "p1", start: "blank" }]);
   stop();
+});
+
+it("draws the newest scene's objects inside its Resume plan, and only the footprint without them", async () => {
+  const room: [number, number][] = [[-5, -4], [0, -4], [0, 0], [-5, 0]];
+  serve([scene({ id: "planned", footprint: { width: 10, depth: 8, height: 6 }, plan: [room, room.map(([x, z]) => [x + 5, z] as [number, number])] })]);
+  renderDashboard();
+  const shapes = Array.from((await screen.findByTestId("resume-preview")).querySelectorAll("polygon"));
+  // 10 m across 100 units, centred: the first room fills the upper left quarter.
+  expect(shapes.map((shape) => shape.getAttribute("points"))).toEqual(["0,10 50,10 50,50 0,50", "50,10 100,10 100,50 50,50"]);
+  cleanup();
+  serve([scene({ id: "older-server" })]);
+  renderDashboard();
+  const preview = await screen.findByTestId("resume-preview");
+  expect(preview.querySelectorAll("polygon")).toHaveLength(0);
+  expect(preview.querySelector("rect")).toBeTruthy();
+});
+
+it.each([
+  ["a JSON body", () => Response.json({ error: "Database unavailable" }, { status: 503 }), "Database unavailable"],
+  ["an HTML page", () => new Response("<html>Bad gateway</html>", { status: 502 }), "Scenographist is not answering right now."],
+  ["no reply", () => Promise.reject(new TypeError("Failed to fetch")), "Scenographist could not be reached. Check your connection."],
+])("says why a list failed in plain words for %s", async (_name, answer, text) => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+    url === "/api/auth/user" ? Response.json({ id: "account-plain", email: "account-plain@example.test" }) : answer()));
+  renderDashboard();
+  const failed = await screen.findByTestId("scenes-failed");
+  expect(failed.textContent).toContain(text);
+  expect(failed.textContent).not.toMatch(/Failed to fetch|\{"|<html|50[23]:/);
 });
 
 it("shows a returning artist Resume on the last saved scene, then New scene, four recent rows and All scenes", async () => {
@@ -242,6 +317,133 @@ it("states the brief's price before it runs, and continues free when assisted br
   expect(screen.queryByRole("region", { name: "Brief" })).toBeNull();
   fireEvent.click(within(choice).getByRole("button", { name: /from brief/i }));
   expect(brief.value).toBe(longBrief);
+});
+
+it("restores the kept brief on opening, and an untouched empty brief never drops one another tab keeps (#514)", async () => {
+  localStorage.clear();
+  serve([]);
+  const first = renderDashboard();
+  const empty = await openBrief();
+  expect(empty.value).toBe("");
+  // Another tab of this account keeps a brief; this one is only folded and opened.
+  const other = { brief: longBrief, discipline: "film", references: [], projectId: "", newName: null, open: true, savedAt: "2026-01-01T10:00:00.000Z" };
+  localStorage.setItem("scenographist:brief:kept:account-a", JSON.stringify(other));
+  fireEvent.click(screen.getByTestId("button-from-brief"));
+  fireEvent.click(screen.getByTestId("button-from-brief"));
+  expect(JSON.parse(localStorage.getItem("scenographist:brief:kept:account-a")!)).toEqual(other);
+  first.unmount();
+  renderDashboard();
+  await waitFor(() => expect((screen.getByTestId("input-brief") as HTMLTextAreaElement).value).toBe(longBrief));
+  expect(screen.getByRole("region", { name: "Brief" })).toBeTruthy();
+  // Not kept today, so its time comes with its date; an edit now is today's.
+  expect(screen.getByTestId("brief-kept").textContent).toContain("2026");
+  // Folding it keeps the text and its time.
+  fireEvent.click(await screen.findByTestId("button-from-brief"));
+  expect(JSON.parse(localStorage.getItem("scenographist:brief:kept:account-a")!)).toMatchObject({ brief: longBrief, open: false, savedAt: other.savedAt });
+  fireEvent.change(screen.getByTestId("input-brief"), { target: { value: `${longBrief} More.` } });
+  await waitFor(() => expect(screen.getByTestId("brief-kept").textContent).toMatch(/^Draft kept \D{0,3}\d{1,2}\D\d{2}\D/));
+  expect(screen.getByTestId("brief-kept").textContent).not.toContain(String(new Date().getFullYear()));
+  localStorage.clear();
+});
+
+it("keeps a resumed draft's details, size and project while the person works elsewhere", async () => {
+  localStorage.clear();
+  serve([]);
+  const page = globalThis.fetch;
+  const draft = (projectId: string, brief: string, audience: string) => ({ projectId, version: 4, brief, discipline: "film", references: [], updatedAt: "",
+    fields: { audience, access: "Step-free" }, fixedDimensions: { width: 12, depth: 8, height: 4 } });
+  const drafts: Record<string, ReturnType<typeof draft>> = { opera: draft("opera", longBrief, "Families"), fair: draft("fair", `${longBrief} For the fair.`, "Trade visitors") };
+  let projects = [{ id: "opera", title: "Opera" }, { id: "fair", title: "Fair" }];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const id = /^\/api\/projects\/(\w+)\/brief-draft$/.exec(url)?.[1];
+    if (url === "/api/projects") return Response.json(projects);
+    if (!id) return page(url, init);
+    if (init?.method !== "PUT") return Response.json(drafts[id]);
+    const { baseVersion, mutationId: _, ...body } = JSON.parse(String(init.body));
+    if (baseVersion !== drafts[id].version) return Response.json({ error: "stale", details: { draft: drafts[id] } }, { status: 409 });
+    drafts[id] = { ...body, projectId: id, version: baseVersion + 1, updatedAt: "" };
+    return Response.json({ draft: drafts[id] });
+  }));
+  const press = async (name: string) => { fireEvent.click(await screen.findByRole("button", { name })); };
+  const first = renderDashboard();
+  const brief = await openBrief();
+  fireEvent.click(await screen.findByText("Saved draft and experience details"));
+  await press("Resume saved draft");
+  await waitFor(() => expect(brief.value).toBe(longBrief));
+  fireEvent.change(brief, { target: { value: `${longBrief} Two long benches.` } });
+  first.unmount();
+  // Work in the other project puts it first in the list.
+  projects = projects.reverse();
+  renderDashboard();
+  fireEvent.click(await screen.findByText("Saved draft and experience details"));
+  expect((screen.getByTestId("input-brief") as HTMLTextAreaElement).value).toBe(`${longBrief} Two long benches.`);
+  expect(screen.getByLabelText("Audience")).toHaveProperty("value", "Families");
+  await press("Save draft");
+  await screen.findByText("Draft saved.");
+  expect(drafts.opera).toMatchObject({ version: 5, brief: `${longBrief} Two long benches.`, fields: { audience: "Families", access: "Step-free" }, fixedDimensions: { width: 12, depth: 8, height: 4 } });
+  expect(drafts.fair.version).toBe(4);
+  // Clearing takes the details and the link to that draft with the text; undo brings them back.
+  fireEvent.click(screen.getByRole("button", { name: "Clear draft" }));
+  expect(screen.getByLabelText("Audience")).toHaveProperty("value", "");
+  fireEvent.click(screen.getByRole("button", { name: "Undo clear" }));
+  expect(screen.getByLabelText("Audience")).toHaveProperty("value", "Families");
+  expect(JSON.parse(localStorage.getItem("scenographist:brief:kept:account-a")!).base).toMatchObject({ projectId: "opera", version: 5 });
+  localStorage.clear();
+});
+
+it("a save answered after Clear draft does not link the next brief to that draft", async () => {
+  localStorage.clear();
+  serve([]);
+  const page = globalThis.fetch;
+  let stored: { version: number; brief: string } | null = null, reply: (() => void) | undefined, held = true;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/projects") return Response.json([{ id: "opera", title: "Opera" }]);
+    if (!url.endsWith("/brief-draft")) return page(url, init);
+    if (init?.method !== "PUT") return stored ? Response.json(stored) : new Response("{}", { status: 404 });
+    const { baseVersion, mutationId: _, ...body } = JSON.parse(String(init.body));
+    if (baseVersion !== (stored?.version ?? 0)) return Response.json({ error: "stale", details: { draft: stored } }, { status: 409 });
+    stored = { ...body, projectId: "opera", version: baseVersion + 1, updatedAt: "" };
+    if (held) await new Promise<void>(resolve => { reply = resolve; });
+    return Response.json({ draft: stored });
+  }));
+  renderDashboard();
+  const brief = await openBrief();
+  fireEvent.change(brief, { target: { value: longBrief } });
+  fireEvent.click(await screen.findByText("Saved draft and experience details"));
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(reply).toBeTruthy());
+  fireEvent.click(screen.getByRole("button", { name: "Clear draft" }));
+  held = false;
+  await act(async () => reply!());
+  fireEvent.change(brief, { target: { value: "Another brief" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(await screen.findByText("Which draft version should you continue with?")).toBeTruthy();
+  expect(stored).toMatchObject({ version: 1, brief: longBrief });
+  localStorage.clear();
+});
+
+it("a save does not take the device copy back from another tab's newer text", async () => {
+  localStorage.clear();
+  serve([]);
+  const page = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/projects") return Response.json([{ id: "opera", title: "Opera" }]);
+    if (!url.endsWith("/brief-draft")) return page(url, init);
+    if (init?.method !== "PUT") return new Response("{}", { status: 404 });
+    const { baseVersion, mutationId: _, ...body } = JSON.parse(String(init.body));
+    return Response.json({ draft: { ...body, projectId: "opera", version: baseVersion + 1, updatedAt: "" } });
+  }));
+  renderDashboard();
+  fireEvent.change(await openBrief(), { target: { value: longBrief } });
+  fireEvent.click(await screen.findByText("Saved draft and experience details"));
+  const key = "scenographist:brief:kept:account-a";
+  const theirs = JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), brief: "Newer text of the other tab" });
+  localStorage.setItem(key, theirs);
+  act(() => { window.dispatchEvent(new StorageEvent("storage", { key })); });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await screen.findByText("Draft saved.");
+  expect(localStorage.getItem(key)).toBe(theirs);
+  localStorage.clear();
 });
 
 it("shows a loading status, then a load failure that R retries", async () => {

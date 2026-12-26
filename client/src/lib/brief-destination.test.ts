@@ -27,6 +27,8 @@ it("offers a named new project only for a confirmed empty list", () => {
   expect(d).toEqual({ state: "new", name: "Harbour light exhibition, three rooms, one way, op" });
   expect(destinationKnown(d)).toBe(true);
   expect(briefDestination({ data: [], fetching: false }, "", "Harbour light", "anything")).toEqual({ state: "new", name: "Harbour light" });
+  // Also when the project the brief belonged to was the last one.
+  expect(briefDestination({ data: [], fetching: false }, "p9", "Harbour light", "anything")).toEqual({ state: "new", name: "Harbour light" });
   const unnamed = briefDestination({ data: [], fetching: false }, "", " ", "anything");
   expect(destinationKnown(unnamed)).toBe(false);
   expect(destinationReason(unnamed)).toBe("Name the new project before starting.");

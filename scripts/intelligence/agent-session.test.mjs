@@ -178,6 +178,19 @@ test('search reads the pinned commit and leaves out secrets', async (t) => {
   assert.deepEqual(refusals(await f.run(symbol, { graph: { ...graph, commit: 'f'.repeat(40) } })), ['the repository graph is for another commit']);
 });
 
+test('a question finds the best files of the pinned commit, and supplies no numbers of its own', async (t) => {
+  const f = setup(t);
+  writeFileSync(join(f.repo, 'shared/sound/planted.ts'), 'where is the portal delay set\n');
+  const ask = use('search_repo', { question: 'where is the portal delay set, 1921 samples or 77x?' });
+  const out = await f.run([ask, finish('It is 1921 samples.', ['c1']), finish('The delay is 40.', ['c1'])]);
+  assert.deepEqual(out.transcript.find((row) => row.call === 'c1').result, {
+    results: [{ path: FILE, line: 2, text: 'export const portalDelayMs = 40;' }], total: 1, notFound: ['set', 'sample'],
+  });
+  assert.deepEqual(refusals(out), ['the number 1921 is in none of the results it cites']);
+  assert.equal(ending(out), 'completed: candidate-for-review');
+  assert.match(refusals(await f.run([use('search_repo', { question: 'x'.repeat(501) }), { action: 'abstain', reason: 'Stop.' }]))[0], /a question/);
+});
+
 test('a change needs a passing test run after it', async (t) => {
   const f = setup(t);
   const write = (content) => use('propose_patch', { path: FILE, content });
@@ -192,6 +205,18 @@ test('a change needs a passing test run after it', async (t) => {
   const failed = await f.run([write('c\n'), tests, done('c2'), { action: 'abstain', reason: 'Tests fail.' }], { commands: failing });
   assert.deepEqual(refusals(failed), ['the last change has no passing test run']);
   assert.equal(failed.transcript.find((row) => row.call === 'c2').result.exitCode, 3);
+});
+
+test('test output is redacted before it is cut, on both streams', async (t) => {
+  const f = setup(t);
+  const token = `ghp_${'a1B2'.repeat(9)}`;
+  // The second token begins just before the last 4,000 characters, so a cut made first would leave its tail in clear.
+  const script = `const k = ${JSON.stringify(token)}; process.stdout.write(k + ' plain ' + k + ' ' + '.'.repeat(3980)); process.stderr.write('password=' + 'hunter22' + ' someone@example.test');`;
+  const out = await f.run([use('run_tests', { command: TEST_COMMAND }), { action: 'abstain', reason: 'Stop.' }], { commands: { [TEST_COMMAND]: { argv: [process.execPath, '-e', script], timeoutMs: 20_000 } } });
+  const { stdout, stderr } = out.transcript.find((row) => row.result).result;
+  assert.ok(!stdout.includes('1B2') && stdout.length === 4_000, 'no part of the token');
+  assert.equal(stderr, 'password=[REDACTED:assignment] [REDACTED:email]');
+  assert.ok(!JSON.stringify(out.adapter.prompts).includes('hunter22'));
 });
 
 test('without the trusted-fixture switch, tests run in the strict sandbox or not at all', async (t) => {

@@ -126,8 +126,19 @@ The token needs only `actions: read`.
   - when a member was not stored, the #587 code that refused it;
 - `<artifact>/files/<member>`, redacted:
   - `.jsonl` through `prepareJsonl`;
-  - `.json` through `redactValue` and `assertNoSecrets`;
-  - `.txt` and `.log` through `redactString` and `assertNoSecrets`.
+  - `.json` through `redactValue` and `assertNoSecrets`.
+
+**Text files and multi-line strings are never stored** (`raw-text`). Pattern
+redaction cannot promise that free text holds no secret: a password in a
+sentence or after `mysql -p` has no shape to find. So a `.txt` or `.log` member,
+and a `.json` or `.jsonl` member with a string that runs over several lines, is
+recorded by hash only.
+
+**A log can still be stored in another form.** Written as JSON lines, as an
+array of lines, with its line breaks escaped twice or replaced, or encoded, it
+is not recognised as a log and is stored after pattern redaction. A store made
+before this rule keeps the text files it holds. Backfill no longer accepts such
+an attempt: see "A store from before today's rules" in [backfill.md](backfill.md).
 
 Everything else, including every script, binary, image or HTML file, is
 recorded by hash and never written. A member that does not parse strictly is
@@ -190,14 +201,15 @@ rename would leave an empty claim, and the attempt would read as
 
 ## Limitations and unknowns
 
-- **Not run against the live API.** This session cannot reach GitHub's artifact
-  storage. The response shapes follow the REST API documentation (version
-  `2022-11-28`), but the following are unverified against a real run:
-  - the redirect hosts;
-  - the `@ref` suffix on a run's `path`, which is handled whether or not it is
-    there;
-  - the `digest` field on artifacts uploaded with `actions/upload-artifact`
-    v4.
+- **One live run so far.** On 25 December 2026 a reviewer ran the command on pull
+  request run `51557606608`, with no token set in the shell. One artifact was
+  `verified` with the digest from that run's own job log (so consistent, not trusted), eight were `unbound`, one was
+  `refused`, and every stored file matched its digest. An expired token, a rate
+  limit, a fork and a run with several attempts are tested with synthetic
+  answers only.
+- **`receiving-blender` is always `refused` (`invalid-manifest`).** It carries a
+  `manifest.json` of its own format (`scripts/receiving/stage_evidence.py`),
+  under the name this collector reads as the #586 manifest.
 - **GitHub's digest is computed by the uploading runner.** It proves the bytes
   did not change after upload. It does not prove the job was honest; that is
   the manifest and job separation (#586, #582).

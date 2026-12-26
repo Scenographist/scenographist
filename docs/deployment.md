@@ -2,7 +2,7 @@
 
 Status: configuration and local engineering checks, not a production deployment. No resources, DNS, paid jobs, GPU hosts or model access were created by this work. The dated [account observation](../deployment/audit-2026-12-08.json) found no identifiable Scenographist resources in the examined connected account. Other names/accounts remain unverified. The checked-in remote environments deliberately retain invalid IDs, an empty public origin and no public route. They cannot pass remote preflight.
 
-The project uses pinned Wrangler 4.171.1, a Worker at `worker/index.ts`, Workers Static Assets, D1, R2, one source Queue plus its DLQ, two SQLite Durable Object classes, and seven rate-limit bindings. The retained Express server is not the deployment target. Existing CI validates code and artifacts; it does not deploy. The deployment CI job has no Cloudflare credentials and runs only tests, dry-run packaging and disposable local services.
+The project uses pinned Wrangler 4.171.1, a Worker at `worker/index.ts`, Workers Static Assets, D1, R2, one source Queue plus its DLQ, three SQLite Durable Object classes, and seven rate-limit bindings. The retained Express server is not the deployment target. Existing CI validates code and artifacts; it does not deploy. The deployment CI job has no Cloudflare credentials and runs only tests, dry-run packaging and disposable local services.
 
 ## Preflight contract
 
@@ -102,7 +102,7 @@ The static checks read the HTML with patterns, not a browser. A page that keeps 
 
 `scripts/deployment/smoke.test.ts` (in `npm run test:deployment`) runs the smoke against a local stub server: a correct deployment passes, and a maintenance page at the root, a stale bundle, a broken script, the wrong build id and the wrong environment each fail with their own code. The five real-browser cases (hydrates; throws; mounts nothing; renders then throws; hidden `#root`) run when `SCENOGRAPHIST_SMOKE_HYDRATE=1` or `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` names a Chromium, and are skipped otherwise. `scripts/deployment/ci-smoke.ts` runs the same smoke against the compiled local Worker; it is static-only unless `SCENOGRAPHIST_SMOKE_HYDRATE=1`, and says which. The `deployment-preflight` CI job installs Chromium and sets `SCENOGRAPHIST_SMOKE_HYDRATE=1`, so there the browser cases cannot be skipped and the compiled Worker's deep link must hydrate.
 
-### Draw and Voice accessibility readback
+### Sketch and Speak accessibility readback
 
 Run the same Chromium check against a served `main` build and the deployed preview to compare their public build IDs and accessibility states. Pass the expected public build ID when it is known.
 
@@ -110,9 +110,9 @@ Run the same Chromium check against a served `main` build and the deployed previ
 node --import tsx scripts/deployment/draw-voice-accessibility.mjs https://OWNER_APPROVED_PREVIEW_ORIGIN EXPECTED_BUILD_ID
 ```
 
-The check verifies the Draw and Voice shells and entry bytes against the public manifest. It reads Chrome's computed accessibility tree at 1440 × 900 and 390 × 844 for the Draw rail and Voice controls, including tool selection and recording state. A synthetic stroke exercises keyboard Undo and Redo. A typed Voice brief is submitted once to a local refusal fixture, which checks that the draft stays editable. Use `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to select an installed Chromium binary.
+Sketching and speaking a brief are part of New scene (#155), and the old `/draw` and `/voice` addresses open it there: `/draw` with the sketch board over the brief, `/voice` on the brief with Speak in focus. The check verifies both shells and entry bytes against the public manifest. It reads Chrome's computed accessibility tree at 1440 × 900 and 390 × 844 for the board's rail and for Speak, Sketch, Use sample and Clear on the brief, including tool selection and the recording state. A synthetic stroke exercises keyboard Undo and Redo, and Add to brief is enabled only while there is a stroke. A brief typed after a recording stays in the field. Use `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to select an installed Chromium binary.
 
-The browser uses a fresh context with synthetic account and microphone fixtures. Application API access is intercepted, including the simulated project request. The JSON report records only release identity and control names and states. It describes the served client with synthetic state. Real account, microphone and assistive-technology acceptance require their own observations.
+The browser uses a fresh context with synthetic account and microphone fixtures. Application API access is intercepted: reads get empty fixtures, and any request that is not a read is stopped and fails the check, because none of these steps may send anything. The JSON report records only release identity and control names and states. It describes the served client with synthetic state. Real account, microphone and assistive-technology acceptance require their own observations.
 
 ## Reviewer connections during rollout
 
@@ -171,9 +171,11 @@ npx wrangler d1 migrations list DB --remote --env preview --config wrangler.toml
 npx wrangler d1 execute DB --remote --env preview --config wrangler.toml --command "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
 ```
 
+**The release that adds `v3` cannot be rolled back past.** Deploy it with `WITHDRAWAL_RECORD = "off"` and turn recording on in a later release; see [withdrawal-record.md](withdrawal-record.md#turning-it-on).
+
 **Order: migrate, then deploy.** `npm run deploy` (`operate.ts deploy`) builds and uploads the Worker only; it never applies D1 migrations, and a deployment preflight test pins that. Run `npm run db:migrate:remote` for the same target first and confirm with `wrangler d1 migrations list` that nothing is pending. In particular, migration `0013_admin.sql` must be applied before a Worker that includes the super admin code (#126 to #128) is deployed: every sign-in writes the session columns it adds, so the new Worker against the old schema fails sign-in. See [super-admin.md](super-admin.md#release-and-rollback). Likewise `0021_review_comment_operations.sql` goes before a Worker with review comment retries (#138): against the old schema, a reviewer's comment sent with an `Idempotency-Key` fails with 500 (comments without the header still work). Rolling that Worker back needs no schema change; see [review-links.md](review-links.md#retrying-a-comment-whose-acknowledgement-was-lost-138). `0022_take_publications.sql` goes before a Worker with take Publish (#316): against the old schema only `/api/takes/:id/publication` fails (500), and nothing else reads the table. Rolling that Worker back needs no schema change; published bytes stay in R2 under `users/{userId}/publications/` and the rows in D1. To withdraw Publish but keep receipts readable, remove only the POST route; see [take-publication.md](take-publication.md#publish-route-316). `0025_export_dispatch.sql` goes before a Worker with export dispatch recovery (#469): against the old schema creating a handoff package fails with 500. Rolling that Worker back needs no schema change; see [handoff-packages.md](handoff-packages.md#dispatch-and-repair-469-470-471). `0026_export_take_source_cleanup.sql` goes before a Worker with take identity and upload cleanup for packages (#488, #489): against the old schema creating a handoff package fails with 500. Rolling that Worker back needs no schema change, but the previous Worker closes open upload-cleanup records without deleting their objects; see [handoff-packages.md](handoff-packages.md#take-identity-and-cancelled-uploads-488-489) before rolling back.
 
-Remote initialization/migration is a write operation and was not run here. Existing resources with unexpected deployed bindings stop the guard; investigate the target rather than bypassing it. D1 schema migration is not a Durable Object migration. Preserve the existing `v1` GenerationJob and `v2` SceneGraph SQLite histories; do not remove/reuse tags or treat a Worker rollback as a DO data reset.
+Remote initialization/migration is a write operation and was not run here. Existing resources with unexpected deployed bindings stop the guard; investigate the target rather than bypassing it. D1 schema migration is not a Durable Object migration. Preserve the existing `v1` GenerationJob, `v2` SceneGraph and `v3` WithdrawalLog SQLite histories; do not remove/reuse tags or treat a Worker rollback as a DO data reset.
 
 ## Database backup and restoration
 

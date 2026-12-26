@@ -4,6 +4,7 @@
  * visual-only notice. The parts arrive through the scene like any other edit.
  */
 import { useCallback, useEffect, useState, useRef } from "react";
+import { serverReason } from "@/lib/request-reason";
 import { useQueryClient } from "@tanstack/react-query";
 import type { SceneObject } from "@shared/scene";
 import { Button } from "@/components/ui/button";
@@ -28,9 +29,11 @@ export interface SplitEstimate {
 }
 export interface SplitJob {
   id: string;
-  status: "queued" | "running" | "succeeded" | "failed";
+  status: "queued" | "running" | "succeeded" | "failed" | "blocked" | "interrupted" | "cancelled";
   progress: number;
   error: string | null;
+  /** Why a blocked, interrupted or cancelled split stopped (#159). */
+  reason?: string | null;
 }
 
 async function errorText(res: Response) {
@@ -124,7 +127,7 @@ export function SplitParts({
       });
     } catch (e) {
       if (current === generation.current && request === sequence.current)
-        setPollError(e instanceof Error ? e.message : "Could not load split jobs");
+        setPollError(e instanceof Error ? serverReason(e.message) : "Could not load split jobs");
     }
   }, [base, client, sceneId]);
 
@@ -145,7 +148,7 @@ export function SplitParts({
       } catch (e) {
         if (current === generation.current && !signal?.aborted)
           setError(
-            e instanceof Error ? e.message : "Could not load split estimate",
+            e instanceof Error ? serverReason(e.message) : "Could not load split estimate",
           );
       }
     },
@@ -194,7 +197,7 @@ export function SplitParts({
       if (current === generation.current)
         setError(
           e instanceof Error
-            ? e.message
+            ? serverReason(e.message)
             : "Split request failed; retry when connected",
         );
     } finally {
@@ -325,6 +328,11 @@ export function SplitParts({
             </Button>
           )}
         </div>
+      )}
+      {job && (job.status === "blocked" || job.status === "interrupted" || job.status === "cancelled") && (
+        <p role="status" data-testid="split-stopped">
+          Split {job.status}{job.reason ? `: ${job.reason}` : ""}
+        </p>
       )}
       {job?.status === "succeeded" && (
         <p data-testid="split-done">Parts updated from the last split.</p>

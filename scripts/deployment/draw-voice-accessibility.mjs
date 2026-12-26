@@ -1,5 +1,7 @@
 /**
- * Read-only Chrome accessibility check against a served Scenographist build.
+ * Read-only Chrome accessibility check against a served Scenographist build:
+ * sketching and speaking a brief in New scene, which the old Draw and Voice
+ * addresses open (#155).
  * node --import tsx scripts/deployment/draw-voice-accessibility.mjs <origin> [expected-build-id]
  */
 import assert from "node:assert/strict";
@@ -65,13 +67,30 @@ const expectedDrawNames = [
   "Download drawing as PNG to this device", "Clear drawing",
 ];
 
-async function checkDraw(page) {
+/** The board slides in over the brief: wait until it has stopped moving. */
+async function settled(locator) {
+  let box = await locator.boundingBox();
+  for (let i = 0; i < 40; i++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const next = await locator.boundingBox();
+    if (box && next && box.x === next.x && box.y === next.y && box.width === next.width && box.height === next.height) return next;
+    box = next;
+  }
+  throw new Error("The sketch board did not come to rest");
+}
+
+/** `/draw` opens New scene with the sketch board over the brief (#155). */
+async function checkDraw(page, writes) {
+  const board = page.getByRole("dialog", { name: "Sketch a reference", exact: true });
   const rail = page.locator(drawRail);
   const canvas = page.getByLabel("Drawing canvas", { exact: true });
   await expect(canvas).toBeVisible();
   const idle = await axButtons(page, drawRail);
   assert.deepEqual(idle.map(button => button.name), expectedDrawNames);
   assert.equal(idle.find(button => button.name === "Pen tool")?.pressed, "true");
+  const add = board.getByRole("button", { name: "Add to brief", exact: true });
+  await expect(add).toBeDisabled();
+  await expect(board.getByRole("button", { name: "Cancel", exact: true })).toBeEnabled();
 
   const button = name => rail.getByRole("button", { name, exact: true });
   await button("Eraser tool").press("Enter");
@@ -79,8 +98,7 @@ async function checkDraw(page) {
   assert.deepEqual(eraserSelected.filter(control => control.pressed === "true").map(control => control.name), ["Eraser tool"]);
   await button("Pen tool").press("Space");
 
-  const box = await canvas.boundingBox();
-  assert.ok(box, "The Draw canvas has no visible bounds");
+  const box = await settled(canvas);
   const y = box.y + box.height * 0.35;
   await page.mouse.move(box.x + box.width * 0.25, y);
   await page.mouse.down();
@@ -88,44 +106,48 @@ async function checkDraw(page) {
   await page.mouse.up();
   const undo = button("Undo"), redo = button("Redo");
   await expect(undo).toBeEnabled();
+  await expect(add).toBeEnabled();
   await undo.press("Enter");
   await expect(undo).toBeDisabled();
+  await expect(add).toBeDisabled();
   await expect(redo).toBeEnabled();
   await redo.press("Enter");
   await expect(redo).toBeDisabled();
   await expect(undo).toBeEnabled();
-  return { idle, eraserSelected, keyboardUndoRedo: "passed after a synthetic pointer stroke" };
+  assert.deepEqual(writes, [], "Opening the board and drawing must send nothing");
+  return { idle, eraserSelected, keyboardUndoRedo: "passed after a synthetic pointer stroke", addToBrief: "disabled until there is a stroke" };
 }
 
-async function checkVoice(page, typedRequests) {
-  const main = page.getByRole("main");
-  const brief = main.getByRole("textbox", { name: "Scene brief" });
-  const send = main.getByRole("button", { name: "Send", exact: true });
-  const mic = main.getByRole("button", { name: "Start voice input", exact: true });
-  await expect(brief).toBeVisible();
-  await expect(send).toBeDisabled();
-  const idle = await axButtons(page, "main");
-  assert.ok(idle.some(button => button.name === "Send" && button.disabled), "Chrome did not expose disabled Send");
+const briefTools = '[data-testid="brief-tools"]';
 
-  await mic.press("Space");
-  await expect(main.getByRole("status")).toContainText("Recording.");
-  const recording = await axButtons(page, "main");
-  const stop = main.getByRole("button", { name: "Stop recording", exact: true });
+/** `/voice` opens New scene on the brief, with Speak in focus (#155). */
+async function checkSpeak(page, writes) {
+  const sheet = page.getByRole("dialog", { name: "New scene", exact: true });
+  const brief = sheet.getByRole("textbox", { name: "Design brief or script page", exact: true });
+  const tools = sheet.locator(briefTools), status = sheet.getByTestId("brief-speech");
+  const speak = tools.getByRole("button", { name: "Speak", exact: true });
+  await expect(brief).toBeVisible();
+  await expect(speak).toBeFocused();
+  const idle = await axButtons(page, briefTools);
+  assert.deepEqual(idle.map(button => button.name), ["Speak", "Sketch", "Use sample", "Clear"]);
+  assert.ok(idle.find(button => button.name === "Clear")?.disabled, "Chrome did not expose Clear as disabled on an empty brief");
+
+  await speak.press("Space");
+  await expect(status).toContainText("Listening");
+  const recording = await axButtons(page, briefTools);
+  const stop = tools.getByRole("button", { name: "Stop", exact: true });
   await expect(stop).toBeFocused();
-  assert.ok(recording.some(button => button.name === "Stop recording"));
+  // The name is the next action; a pressed state beside it would read "Stop, pressed".
+  assert.deepEqual(recording.map(button => [button.name, button.pressed]), [["Stop", undefined], ["Sketch", undefined], ["Use sample", undefined], ["Clear", undefined]]);
   await stop.press("Space");
-  await expect(mic).toBeFocused();
-  await expect(main.getByRole("status")).toContainText("Recording stopped.");
-  assert.equal(typedRequests.length, 0, "Starting or stopping the recorder must not send a brief");
+  await expect(speak).toBeFocused();
+  await expect(status).toContainText("Stopped.");
 
   const draft = "Synthetic stage brief";
   await brief.pressSequentially(draft);
-  await brief.press("Enter");
-  await expect(page.getByText("Failed to create project. Please try again.").first()).toBeVisible();
   await expect(brief).toHaveValue(draft);
-  assert.equal(typedRequests.length, 1, "The typed brief should submit exactly once to the fixture");
-  assert.equal(typedRequests[0]?.title, draft, "The submitted fixture should contain the typed brief");
-  return { idle, recording, keyboardTypedRecovery: "passed with a synthetic refusal" };
+  assert.deepEqual(writes, [], "Speaking, stopping and typing a brief must send nothing");
+  return { idle, recording, typedBrief: "kept after a recording, with nothing sent" };
 }
 
 async function audit(origin, expectedBuildId) {
@@ -141,16 +163,16 @@ async function audit(origin, expectedBuildId) {
     const manifest = parseBuildManifest(await manifestResponse.json());
     if (expectedBuildId) assert.equal(manifest.buildId, expectedBuildId, "The served build is not the requested build");
 
-    const typedRequests = [];
+    // Nothing here may write: every request that is not a read is recorded and stopped.
+    const writes = [];
     await context.route("**/*", async route => {
       const request = route.request();
       const url = new URL(request.url());
       if (url.origin !== origin) return route.abort();
-      if (request.method() === "POST" && url.pathname === "/api/projects") {
-        typedRequests.push(request.postDataJSON());
-        return route.fulfill({ status: 503, json: { error: "Synthetic project refusal" } });
+      if (request.method() !== "GET") {
+        writes.push(`${request.method()} ${url.pathname}`);
+        return route.abort();
       }
-      if (request.method() !== "GET") return route.abort();
       if (url.pathname === "/api/auth/user") {
         return route.fulfill({ json: { id: "accessibility-fixture", email: "accessibility@example.test", firstName: "Accessibility" } });
       }
@@ -167,14 +189,14 @@ async function audit(origin, expectedBuildId) {
     });
     const viewports = [];
     for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
-      typedRequests.length = 0;
+      writes.length = 0;
       const page = await context.newPage();
       await page.setViewportSize(viewport);
       await openBuildPage(page, origin, "/draw", manifest);
-      const draw = await checkDraw(page);
+      const sketch = await checkDraw(page, writes);
       await openBuildPage(page, origin, "/voice", manifest);
-      const voice = await checkVoice(page, typedRequests);
-      viewports.push({ ...viewport, draw, voice });
+      const speak = await checkSpeak(page, writes);
+      viewports.push({ ...viewport, sketch, speak });
       await page.close();
     }
     return { origin, observedAt: new Date().toISOString(), browser: browser.version(), build: manifest, session: "synthetic", viewports };

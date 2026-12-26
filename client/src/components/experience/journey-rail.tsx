@@ -6,12 +6,13 @@ import { Button } from '@/components/ui/button';
 import { nothingFocused } from '@/lib/return-focus';
 import { useShortcut } from '@/lib/shortcuts';
 import type { Scene } from '@shared/scene';
-import type { JourneyBeat } from '@shared/lens/experience/journey-views';
+import type { JourneyBeat, JourneyCue } from '@shared/lens/experience/journey-views';
 import { JourneyBeatEditor } from './journey-beat';
 import { journeyLabels, type JourneySelection } from './journey-selection';
 
-export function JourneyRail({ plan, scene, onBeat, selection, onStop, onZone, onRoute, onSegment, onMove, onInspect, busy, blocked, status, error, undo, redo }: {
+export function JourneyRail({ plan, scene, onBeat, onCue, selection, onStop, onZone, onRoute, onSegment, onMove, onInspect, busy, blocked, status, error, undo, redo }: {
   plan: SavedExperiencePlan; scene: Scene; selection: JourneySelection; onBeat: (beat: JourneyBeat) => Promise<void>;
+  onCue?: (cue: JourneyCue) => void;
   onStop: (id: string) => void; onZone: (id: string) => void; onRoute: (id: string) => void;
   onSegment: (routeId: string, segmentId: string) => void; onMove: (stopId: string, delta: number) => void;
   onInspect: (target: HTMLElement | null) => void; busy: boolean; blocked: boolean; status: string; error: string;
@@ -81,7 +82,10 @@ export function JourneyRail({ plan, scene, onBeat, selection, onStop, onZone, on
     </div>
     <p role="status" className="mt-2" data-testid="journey-save-status">{busy ? 'Saving planning edit…' : status}</p>
     {error && <p role="alert">{error}</p>}
-    {route && index >= 0 && <JourneyBeatEditor key={route.stopIds[index]} scene={scene} route={route} stopId={route.stopIds[index]} blocked={blocked} save={onBeat} />}
+    {route && index >= 0 && <details className="mt-3">
+      <summary className="cursor-pointer">Creative beat</summary>
+      <JourneyBeatEditor key={route.stopIds[index]} scene={scene} route={route} stopId={route.stopIds[index]} blocked={blocked} save={onBeat} onCue={onCue} />
+    </details>}
     <details className="mt-3"><summary className="cursor-pointer">Zones and venue checks</summary>
       <ul aria-label="Journey zones" className="mt-2 space-y-1">{plan.zones.map(z => <li key={z.id}><Button variant="ghost" size="sm" className="h-auto min-h-9 whitespace-normal text-left" aria-pressed={selection.zoneId === z.id} onClick={() => onZone(z.id)}>{names.zones.get(z.id)}{selection.zoneId === z.id && ' · Selected zone'}</Button></li>)}</ul>
       {selection.zoneId && !selection.stopId && <p role="status">Selected zone has no visit on a route.</p>}

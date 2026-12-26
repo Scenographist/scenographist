@@ -15,6 +15,8 @@ export interface RateLimiter {
 export interface Env {
   CF_VERSION_METADATA?: {id:string;tag?:string;timestamp?:string};
   SCENE_GRAPH: DurableObjectNamespace;
+  /** Deletions and revocations, one object per account, outside D1 (#548). */
+  WITHDRAWAL_LOG: DurableObjectNamespace<import("./durable/WithdrawalLog").WithdrawalLog>;
   DB: D1Database;
   BUCKET: R2Bucket;
   AI: Ai;
@@ -93,6 +95,9 @@ export interface Env {
 
   /** Kill switch (#127): "off" stops request telemetry writes without a deploy. */
   TELEMETRY?: string;
+
+  /** "on" records deletions and revocations (#548). Anything else records nothing. See docs/withdrawal-record.md. */
+  WITHDRAWAL_RECORD?: string;
 
   /** Optional AI Gateway id; when set, Workers AI calls are routed through it. */
   AI_GATEWAY_ID?: string;

@@ -41,8 +41,8 @@ Requires an approved generation. Each capability level gets one row with one of 
 
 | Status | Condition |
 | --- | --- |
-| `unmeasured` | Fewer than `minTasks` fresh results, whatever the pass rate |
-| `mastered` | Pass rate ≥ threshold, and its Wilson 95% lower bound ≥ `minLowerBound` |
+| `unmeasured` | Fewer than `minTasks` fresh results, or a missing result that could still change the outcome |
+| `mastered` | No result missing, pass rate ≥ threshold, and its Wilson 95% lower bound ≥ `minLowerBound` |
 | `unconfirmed` | Pass rate ≥ threshold, but over too few tasks to rule out luck. 3 of 4 passes a 75% threshold with a lower bound of 0.30 |
 | `gap` | Otherwise |
 
@@ -53,7 +53,7 @@ Excluded, with reasons:
 - stale tasks;
 - tasks outside the curriculum.
 
-A missing result keeps a level unmeasured and is reported.
+The row lists fresh tasks without a result under `missing`. They could be failures, so a level with one is never mastered. It is a gap if even a pass on each of them would leave the rate under the threshold, and unmeasured otherwise.
 
 ### `routeResearch`
 
@@ -62,7 +62,7 @@ Produces one request per finding:
 | Request | When | Content |
 | --- | --- | --- |
 | `research` | An unblocked gap | The failing tasks as evidence, and the curriculum's approved sources only |
-| `fresh-tasks` | An unblocked, unmeasured or unconfirmed level | The fewest further tasks that could settle it, if all of them pass. `null` when no number would |
+| `fresh-tasks` | An unblocked, unmeasured or unconfirmed level | The fewest further tasks that could settle it, if all of them pass. `null` when no number would, `0` when results are `missing`: get those first |
 | `wait` | A blocked level | The blockers |
 
 Ordering:

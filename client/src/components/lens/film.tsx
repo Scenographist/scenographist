@@ -5,9 +5,10 @@ import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, us
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { Scene, SceneObject } from "@shared/scene";
-import { aspectRatios, aspectValue, filmSettings, type CameraParams, type LedWallParams, type Shot } from "@shared/lens/film/schema";
+import { aspectRatios, filmSettings, type CameraParams, type LedWallParams, type Shot } from "@shared/lens/film/schema";
 import {
   cameraOptics,
+  cameraView,
   dollyPose,
   frustumCorners,
   ledWallCentre,
@@ -55,16 +56,7 @@ const defaultCamera: CameraParams = {
   aperture: 2.8,
   aspect: "2.39:1",
 };
-type Pose = Pick<SceneObject, "position" | "rotation">;
-export function cameraView(cam: Pose, p: CameraParams, label: string) {
-  return {
-    position: cam.position,
-    rotation: cam.rotation,
-    fov: cameraOptics(p).vertical,
-    aspect: aspectValue[p.aspect],
-    label,
-  };
-}
+export { cameraView };
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
 export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: PanelProps) {

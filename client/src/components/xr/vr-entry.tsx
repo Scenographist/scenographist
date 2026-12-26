@@ -8,14 +8,22 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { XrWorld, Posture } from "@shared/xr/navigation";
 import { VrController, type Origin, type XrSystemLike } from "@shared/xr/vr-session";
 import { browserXr } from "@/lib/xr-system";
+import type { XrStage } from "@/lib/xr-present";
 
-export function VrEntry({ world, origin = {}, xr = browserXr() }: { world: XrWorld; origin?: Origin; xr?: XrSystemLike | null }) {
+export function VrEntry({ world, origin = {}, xr = browserXr(), stage }: {
+  world: XrWorld; origin?: Origin; xr?: XrSystemLike | null;
+  /** The desktop scene to draw in the headset. Without it only the pose is tracked. */
+  stage?: () => XrStage | null;
+}) {
   const enterRef = useRef<HTMLButtonElement>(null);
   // The controller asks for desktop focus while the immersive controls are still rendered; focus once Enter is back.
   const focusPending = useRef(false);
   const active = useRef<VrController | null>(null);
   const controller = useMemo(() => {
-    const value = new VrController(world, { xr, focusDesktop: () => {
+    const value: VrController = new VrController(world, { xr, present: stage && (async (session, space, kind) => {
+      const { presentTake } = await import("@/lib/xr-present");
+      await presentTake(stage, value, session, space, kind);
+    }), focusDesktop: () => {
       if (active.current !== value) return;
       focusPending.current = true;
       setState("desktop");
@@ -24,7 +32,7 @@ export function VrEntry({ world, origin = {}, xr = browserXr() }: { world: XrWor
       enterRef.current?.focus();
     } });
     return value;
-  }, [world, xr]);
+  }, [world, xr, stage]);
   const [supported, setSupported] = useState<boolean | null>(null);
   const [posture, setPosture] = useState<Posture>("seated");
   const [state, setState] = useState(controller.state);
