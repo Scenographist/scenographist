@@ -1,0 +1,107 @@
+"""Listing scenes against a stub on this computer. No real host is contacted."""
+import http.server
+import json
+import ssl
+import subprocess
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+import support
+from scenographist_core import Refused, api
+
+TOKEN = "scn_made_up_token"
+
+
+class Stub(http.server.BaseHTTPRequestHandler):
+    answer, seen = (200, {}, b""), []
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"] or 0)) or b"null"
+        self.seen.append((self.path, self.headers["Authorization"], json.loads(body)))
+        status, headers, data = self.answer
+        self.send_response(status)
+        for name, value in {"Content-Length": str(len(data)), **headers}.items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_GET = do_POST
+
+    def log_message(self, *_):
+        pass
+
+
+class Scenes(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        key, cert = str(Path(folder.name) / "key.pem"), str(Path(folder.name) / "cert.pem")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert, "-days", "2",
+                        "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"], check=True, capture_output=True)
+        server = http.server.HTTPServer(("127.0.0.1", 0), Stub)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        cls.addClassCleanup(server.server_close)
+        cls.addClassCleanup(server.shutdown)
+        cls.address, cls.trusted = f"https://localhost:{server.server_port}", ssl.create_default_context(cafile=cert)
+
+    def setUp(self):
+        Stub.seen.clear()
+
+    def ask(self, status=200, body=None, headers=None, context="trusted"):
+        Stub.answer = (status, headers or {}, json.dumps(body).encode())
+        return api.list_scenes(self.address, f" {TOKEN}\n", self.trusted if context == "trusted" else context, timeout=5)
+
+    def test_it_reads_the_list(self):
+        scenes = [{"id": "scn", "projectId": "p", "title": "Stage", "discipline": "stage", "revision": 4, "updatedAt": "x"}]
+        self.assertEqual(self.ask(body={"jsonrpc": "2.0", "id": 1, "result": {"structuredContent": {"scenes": scenes}}}), [{"id": "scn", "title": "Stage", "revision": 4}])
+        path, authorization, body = Stub.seen[0]
+        self.assertEqual((path, authorization, body["method"], body["params"]["name"]), ("/api/mcp", f"Bearer {TOKEN}", "tools/call", "list_scenes"))
+
+    def test_the_address_and_tool_are_the_workers_own(self):
+        server = (support.ROOT / "worker/services/mcp/server.ts").read_text()
+        self.assertIn('name: "list_scenes"', server)
+        self.assertIn('{ prefix: "/api/mcp", name: "bearer"', (support.ROOT / "worker/middleware/auth.ts").read_text())
+
+    def test_a_refused_token_never_appears_in_the_message(self):
+        for status in (401, 403, 500):
+            with self.assertRaises(Refused) as caught:
+                self.ask(status, {"error": TOKEN})
+            self.assertNotIn(TOKEN, str(caught.exception))
+
+    def test_a_redirect_is_not_followed(self):
+        for status in (302, 307, 308):
+            Stub.seen.clear()
+            with self.assertRaises(Refused):
+                self.ask(status, {}, {"Location": f"{self.address}/elsewhere"})
+            self.assertEqual([path for path, *_ in Stub.seen], ["/api/mcp"])
+
+    def test_a_certificate_nobody_vouches_for_is_refused_before_the_token_is_sent(self):
+        with self.assertRaises(Refused):
+            self.ask(body={}, context=None)
+        self.assertEqual(Stub.seen, [])
+
+    def test_only_a_plain_https_address(self):
+        for address in ("http://localhost", "localhost", "", "ftp://x", "https://", "https://user:pass@x", "https://x/path", "https://x?y"):
+            with self.subTest(address), self.assertRaises(Refused):
+                api.endpoint(address)
+        self.assertEqual(api.endpoint(" https://x.example:8443/ "), "https://x.example:8443/api/mcp")
+
+    def test_an_answer_that_is_not_a_list(self):
+        for body in (None, [], {"error": {}}, {"result": {"isError": True}}, {"result": {"structuredContent": {"scenes": [{}]}}}):
+            with self.subTest(body), self.assertRaises(Refused):
+                self.ask(body=body)
+
+    def test_a_token_that_would_add_a_header(self):
+        for token in ("", "a b", "a\r\nX: y", "é"):
+            with self.subTest(token), self.assertRaises(Refused):
+                api.list_scenes(self.address, token, self.trusted)
+
+
+if __name__ == "__main__":
+    unittest.main()
