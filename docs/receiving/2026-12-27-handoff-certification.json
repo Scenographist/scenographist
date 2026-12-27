@@ -202,13 +202,16 @@
       "worker/test/completion-orders.test.ts",
       "worker/test/completion-orders-exhibition.test.ts"
     ],
-    "seededOrders": 200,
+    "seededOrders": {
+      "allFourPackages": 100,
+      "architectureAndEngine": 100
+    },
     "tests": 14,
     "passed": 14
   },
   "tests": {
     "worker": {
-      "passed": 716,
+      "passed": 774,
       "failed": 0
     },
     "browser": {
@@ -217,7 +220,7 @@
       "flaky": 0
     },
     "client": {
-      "passed": 86,
+      "passed": 103,
       "failed": 0
     },
     "mvrReceipts": {
@@ -252,6 +255,22 @@
       "worked": 243,
       "byDefinition": 43
     },
-    "wrong": 0
+    "wrong": 0,
+    "dependsOn": "Pull request 1570 adds this check. It is not part of the kit commit."
+  },
+  "avSync": {
+    "command": "python3 -I scripts/sound/verify-av-sync.py --ffmpeg /usr/bin/ffmpeg --out OUT",
+    "tool": "ffmpeg version 6.1.1-3ubuntu5",
+    "markers": 10,
+    "offsetSamples": [
+      0,
+      4000
+    ],
+    "toleranceSamples": 0,
+    "sha256": {
+      "reference.mp4": "e3a889fcbb568990f54a7b7829e69c5bd10ff8c5a663ae3089bad9dc888ac09f",
+      "aligned.wav": "cee967fdafe5a4acdca7398a852848d2d228dd1b481522e220e92252c289c3f0",
+      "delayed-4000.wav": "074de7e3afacbd74a69e1b724c09cc60f52e914e9876dca2559d26049677df20"
+    }
   }
 }

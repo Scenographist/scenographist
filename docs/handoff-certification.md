@@ -1,12 +1,12 @@
 # Handoff evidence by requirement, 27 December 2026
 
-These tables map the acceptance requirements to evidence that was run on one commit of main, `0db85178`. The [receipt](receiving/2026-12-27-handoff-certification.json) holds versions, commands, digests and counts.
+These tables map the acceptance requirements to evidence for the product code of main at `0db85178`. The checks ran from kit commit `e9b1dfb4`, which adds the newer kit steps and the exhibition completion orders to that code and changes no product file. The #382 mesh test came later in the same pull request. The [receipt](receiving/2026-12-27-handoff-certification.json) holds versions, commands, digests and counts.
 
 **Result.** Every check that ran passed. Some software requirements have no check or are not built, and are marked Open. Unity, Unreal, desktop BIM, CAD and editing programs, lighting consoles, physical devices and venues have not been tried. A library that reads a file does not show that an application accepts it.
 
 | Mark | Meaning |
 | --- | --- |
-| Checked | Ran on this commit and passed. |
+| Checked | Ran on this product code and passed. |
 | Part | Some of the requirement ran. The rest is named. |
 | Open | Not run or not built. What it needs is named. |
 
@@ -22,7 +22,7 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | One second later is 24 frames and 48,000 samples | Checked | Frame 24 to 48, sample 48,000 to 96,000, exactly. |
 | Take A unchanged after B | Checked | The browser test reads A's snapshot digest again at the end. A's four packages, made after B, name A's digest. |
 | Four packages tied to the right revision | Checked | Eight packages read. 26 planted faults refused, one of them a package from the other revision. |
-| Duplicate delivery, cancellation, overlap, finish order | Checked | `completion-orders` and `completion-orders-exhibition`: 200 seeded orders across the four packages. `duplicate-delivery` and `job-cancel` cover repeats and cancelling. |
+| Duplicate delivery, cancellation, overlap, finish order | Checked | `completion-orders` and `completion-orders-exhibition`: 100 seeded orders with all four packages, and 100 more with the architecture and engine packages. `duplicate-delivery` and `job-cancel` cover repeats and cancelling. |
 | Guided and Advanced share one scene and history | Checked | `full-second-revision.spec.ts` uses both. |
 | The same on deployed Cloudflare | Open | A deployed release and a run against it. |
 | Review of B, and a late approval on A | Checked | `second-revision.spec.ts`: a reviewer asks for changes on B, and a later approval on A does not clear them. |
@@ -123,11 +123,11 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | Issue | Requirement | Result | Evidence |
 | --- | --- | --- | --- |
 | #591 | Versioned receipts with bad inputs refused | Checked | `scripts/intelligence/spatial-receipts`, `schedule-receipts` |
-| #592 | Timing and gain worked out again from the receipt | Checked | [#1570](https://github.com/Scenographist/scenographist/pull/1570): 285 cases, 0 wrong. 8 are definitions. |
+| #592 | Timing and gain worked out again from the receipt | Checked | Needs [#1570](https://github.com/Scenographist/scenographist/pull/1570), which adds the check: 285 cases, 0 wrong. 8 are definitions. |
 | #593 | MVR and GDTF receipts | Checked | `scripts/intelligence/domain/mvr`: 43 tests with the pinned readers. No receiving application is claimed. |
 | #594 | GPU receipts | Open | Physical GPU results. The software contract passes 99 tests. |
-| #619 | Rendering and simulation oracles | Checked | #1570: 163 cases, 0 wrong. 45 are definitions. |
-| #620 | Audio interoperability oracles | Checked | #1570: 286 cases, 0 wrong. 43 are definitions. |
+| #619 | Rendering and simulation oracles | Checked | Needs #1570: 163 cases, 0 wrong. 45 are definitions. |
+| #620 | Audio interoperability oracles | Checked | Needs #1570: 286 cases, 0 wrong. 43 are definitions. |
 | All six | Independent review | Open | A reviewer who did not write them. |
 
 ## Production QA issues

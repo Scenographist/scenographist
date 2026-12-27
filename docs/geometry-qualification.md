@@ -110,7 +110,7 @@ GODOT=/path/to/godot PYTHON=/tmp/geometry/bin/python scripts/receiving/geometry/
 
 The first argument is the checkout to test, so one copy of these scripts can test any branch. Each step prints `ok` or `FAILED`. A missing program is a failure, never a pass.
 
-Since 27 December 2026 the kit writes engine files the way the app does now (writer profile 3) and has 44 wall cases, 15 of them windows. A window is a hole in the visible wall and stays solid in the collision file, so each case has two expected volumes. It also judges 524 round parts from their recipes, and checks that no IFC opening has a material and that every cut wall keeps its original corners.
+Since 27 December 2026 the kit writes engine files the way the app does now (writer profile 3) and has 44 wall cases. 16 of them have windows, 15 of those new. A window is a hole in the visible wall and stays solid in the collision file, so each case has two expected volumes. It also judges 524 round parts from their recipes, and checks that no IFC opening has a material and that every cut wall keeps its original corners.
 
 To add a wall case, add a line to `scripts/receiving/geometry/cases.py`. Its expected volume is worked out with exact fractions.
 
