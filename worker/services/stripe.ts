@@ -33,7 +33,27 @@ export interface StripeSubscription {
   customer: string;
   /** Unix seconds when the subscription was created. */
   created?: number;
-  items: { data: Array<{ price: { id: string; lookup_key?: string | null; product: string } }> };
+  /** Since the API of March 2025 the end of the paid month is on each item instead. */
+  current_period_end?: number;
+  cancel_at?: number | null;
+  cancel_at_period_end?: boolean;
+  /** Set when a later change of plan, or an end, is already planned. */
+  schedule?: unknown;
+  /** Set while no invoice is collected. */
+  pause_collection?: unknown;
+  discount?: unknown;
+  discounts?: unknown[];
+  automatic_tax?: { enabled?: boolean };
+  items: {
+    data: Array<{
+      quantity?: number;
+      current_period_end?: number;
+      price: {
+        id: string; lookup_key?: string | null; product: string; unit_amount?: number | null; currency?: string;
+        recurring?: { interval?: string; interval_count?: number } | null;
+      };
+    }>;
+  };
 }
 
 export interface StripeEvent {

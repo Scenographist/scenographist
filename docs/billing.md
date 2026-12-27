@@ -175,3 +175,17 @@ device shows "Confirming payment…" for the same payment:
   ten-minute note, as before.
 
 Stripe is asked (a read) only while an attempt is unsettled. Nothing is written.
+
+## When the plan renews or ends
+
+`GET /api/billing/plan` reads the caller's subscriptions from Stripe each time and stores nothing:
+`renewsAt`, `endsAt`, `amount` (one month, smallest unit) and `currency`. `endsAt` replaces `renewsAt`
+when the plan is set to stop.
+
+- Every field is null when Stripe cannot be read, for the free plan, for an account without a customer
+  record, while Stripe names another plan than the one recorded here, and while a change or a pause is
+  planned in Stripe. Screens then show no date.
+- `amount` is null when the next charge can differ from the plan's price: a discount, tax, or more than
+  one item.
+- The date never comes from the credits: their expiry is not the renewal, and used-up credits are not listed.
+- Changing or leaving a plan stays in Stripe's billing portal.

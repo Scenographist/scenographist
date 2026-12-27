@@ -10,12 +10,13 @@ const products = PLANS.map(({ id, name }, i) => ({
   prices: [{ id: `price_${id}`, unit_amount: [0, 4900, 9900][i], currency: "usd", recurring: { interval: "month" }, active: true, lookup_key: id }],
 }));
 
-function open(prices: () => Response | Promise<Response>, tier = "concept", pendingCheckout = "none") {
+function open(prices: () => Response | Promise<Response>, tier = "concept", pendingCheckout = "none", plan: () => Response = () => Response.json([])) {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.startsWith("/api/auth/user"))
       return Response.json({ id: "u1", email: "ada@example.test", firstName: "Ada", subscriptionTier: tier, stripeCustomerId: null, subscriptionStatus: null });
     if (url.startsWith("/api/billing/status")) return Response.json({ tier, status: null, pendingCheckout });
+    if (url === "/api/billing/plan") return plan();
     if (url === "/api/billing/credits/top-ups") return Response.json({ offered: false, reason: "price_missing", packs: [], expiresAfterDays: null });
     return url.startsWith("/api/stripe/products") ? prices() : Response.json([]);
   }));
@@ -93,4 +94,35 @@ it("keeps Production for someone who already has it", async () => {
   expect(await within(await screen.findByTestId("plan-card-production")).findByText("Current")).toBeTruthy();
   expect(screen.getByTestId("button-plan-production").textContent).toBe("Current Plan");
   expect(screen.getByTestId("button-plan-studio").textContent).toBe("Change in billing");
+});
+
+const renewal = (extra: object = {}) => ({ renewsAt: "2099-01-14T12:00:00.000Z", endsAt: null, amount: 4900, currency: "usd", ...extra });
+const day = new Date("2099-01-14T12:00:00.000Z").toLocaleDateString(undefined, { dateStyle: "medium" });
+it.each([
+  ["renews", renewal(), `Renews on ${day} at $49 a month.`],
+  ["renews for an amount that is not certain", renewal({ amount: null, currency: null }), `Renews on ${day}.`],
+  ["ends", renewal({ renewsAt: null, endsAt: "2099-01-14T12:00:00.000Z", amount: null, currency: null }), `Ends on ${day} and does not renew.`],
+])("shows on the current plan alone when it %s", async (_, answer, text) => {
+  open(() => Response.json({ data: products }), "studio", "none", () => Response.json(answer));
+  expect((await within(await screen.findByTestId("plan-card-studio")).findByTestId("plan-renewal")).textContent).toBe(text);
+  expect(screen.getAllByTestId("plan-renewal")).toHaveLength(1);
+});
+
+it.each([
+  ["Stripe cannot be read", "studio", () => Response.json({ renewsAt: null, endsAt: null, amount: null, currency: null })],
+  ["the answer does not arrive", "studio", () => Response.json({ error: "boom" }, { status: 500 })],
+])("shows no date when %s", async (_, tier, answer) => {
+  const asked = vi.fn(answer);
+  open(() => Response.json({ data: products }), tier, "none", asked);
+  await waitFor(() => expect(asked).toHaveBeenCalled());
+  await act(async () => {});
+  expect(screen.getByTestId("plan-card-studio").textContent).not.toMatch(/renews|ends on/i);
+});
+
+it("does not ask when the free plan renews", async () => {
+  const asked = vi.fn(() => Response.json(renewal()));
+  open(() => Response.json({ data: products }), "concept", "none", asked);
+  await screen.findByRole("button", { name: /^Choose Studio/ });
+  expect(asked).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("plan-renewal")).toBeNull();
 });

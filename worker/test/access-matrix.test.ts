@@ -133,6 +133,7 @@ const ACCESS: Record<string, Access> = {
   "POST /api/billing/credits/top-up": "session",
   "GET /api/billing/credits/purchases/:sessionId": "owner",
   "GET /api/billing/status": "session",
+  "GET /api/billing/plan": "session",
   "POST /api/stripe/checkout": "session",
   "POST /api/stripe/portal": "session",
   "GET /api/dress/options": "session",

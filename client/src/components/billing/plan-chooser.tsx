@@ -1,5 +1,6 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { CreditCard } from "lucide-react";
+import type { PlanRenewal } from "@shared/billing-status";
 import { PLANS, type PlanTier } from "@shared/plans";
 import { PlanPricesNotice, usePlanPrices } from "@/components/billing/plan-prices";
 import { Badge } from "@/components/ui/badge";
@@ -7,7 +8,25 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
 import { useCheckoutConfirming } from "@/hooks/use-checkout-confirming";
 import { useToast } from "@/hooks/use-toast";
+import { apiRequest } from "@/lib/queryClient";
+import { formatStripeUnitAmount } from "@/lib/stripe-amount";
 import { currentTier, planAction, planPriceText, runPlanAction, type BillingUser, type PlanAction } from "@/lib/plan-checkout";
+
+const planDate = (at: string) => <time dateTime={at}>{new Date(at).toLocaleDateString(undefined, { dateStyle: "medium" })}</time>;
+
+/** When a paid plan renews or ends. Nothing while that is not known: no date is guessed. */
+function Renewal({ user }: { user: { id: string } & BillingUser }) {
+  const { data } = useQuery<PlanRenewal>({
+    // Another account or another plan never shows this one's date.
+    queryKey: ["/api/billing/plan", user.id, currentTier(user)],
+    queryFn: async () => (await apiRequest("GET", "/api/billing/plan")).json(),
+    staleTime: 0,
+  });
+  if (data?.endsAt) return <p className="text-sm" data-testid="plan-renewal">Ends on {planDate(data.endsAt)} and does not renew.</p>;
+  if (!data?.renewsAt) return null;
+  const price = formatStripeUnitAmount(data.amount, data.currency);
+  return <p className="text-sm" data-testid="plan-renewal">Renews on {planDate(data.renewsAt)}{price && ` at ${price} a month`}.</p>;
+}
 
 /** The plan cards and the way to Stripe's billing page, the same in Settings and on Plans. `className` lays out the cards. */
 export function PlanChooser({ className }: { className: string }) {
@@ -84,6 +103,7 @@ export function PlanChooser({ className }: { className: string }) {
                   ))}
                 </ul>
               )}
+              {isCurrentPlan && user && plan.id !== "concept" && <Renewal user={user} />}
               <Button
                 variant={action.kind === "checkout" ? "default" : "outline"}
                 disabled={leaving || (action.kind !== "checkout" && action.kind !== "portal")}

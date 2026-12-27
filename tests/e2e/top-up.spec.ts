@@ -86,7 +86,7 @@ for (const [width, height] of [[1440, 900], [390, 844], [844, 390]] as const)
     await fits(page);
     await axe(page);
 
-    // Leaving and coming Back asks again. A second tab shows the same and buys nothing.
+    // Leaving and coming Back asks again, and buys nothing.
     await page.getByTestId('link-plans').click();
     await expect(page.getByRole('heading', { level: 1, name: 'Plans and tokens' })).toBeVisible();
     await page.goBack();
