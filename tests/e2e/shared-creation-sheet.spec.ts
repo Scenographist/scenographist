@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
-import { blankButton, brief, briefField, byEnter, chooseProject, expectProject, form, listParts, openForm, projectName, sampleButton, sceneName, sheet, startBlank, trySample } from './new-scene';
+import { blankButton, brief, briefField, byEnter, chooseProject, expectProject, form, listParts, openForm, projectName, sampleButton, sceneName, sheet, startBlank, toBreakdown, trySample } from './new-scene';
 
 // #353: Projects, Scenes (dashboard) and Studio open one shared creation
 // sheet. Start blank and Try a sample are both free; one action opens one
@@ -177,9 +177,16 @@ test('typed words stay: an old parts list never takes their place, and the free 
   await sheet(page).getByRole('button', { name: 'Open the unfinished parts list' }).click();
   await expect(sheet(page).getByLabel('Element 1', { exact: true })).toHaveValue('Old bench');
   await expect(await brief(page)).toHaveValue(words);
+  // The breakdown step offers that list too, before a new one could take its place.
+  await toBreakdown(page);
+  await expect(sheet(page).getByRole('button', { name: 'Write rows manually' })).toHaveCount(0);
+  await sheet(page).getByRole('button', { name: 'Open the unfinished parts list' }).click();
+  await expect(sheet(page).getByLabel('Element 1', { exact: true })).toHaveValue('Old bench');
+  await brief(page);
 
-  // The sample carries none of the words, and they wait on Scenes, also after a reload.
+  // The sample opens after a template smaller than its rooms. It carries none of the words, and they wait on Scenes, also after a reload.
   const sent = page.waitForRequest((r) => r.url().endsWith('/api/scenes/create'));
+  await form(page).getByRole('button', { name: /^Fair stand/ }).click();
   await trySample(page);
   expect((await sent).postData()).not.toContain('private hall');
   await expect(page).toHaveURL(/\/studio\//);

@@ -250,6 +250,10 @@ function useSceneForm(initial: NewSceneInput) {
   // While the list loads, or after it failed, nothing can be made.
   const destinationReady = destination.state !== "loading" && destination.state !== "failed"
     && (destinationId === NEW_PROJECT ? !!newProjectTitle.trim() : projects.some((p) => p.id === destinationId));
+  /** Why nothing can be made yet, for the step that does not show the project fields. */
+  const destinationMissing = destinationReady ? "" : destination.state === "loading" ? "Loading projects…"
+    : destination.state === "failed" ? "The projects could not be loaded. Go back to the brief and press Retry there."
+    : `Go back to the brief and ${destinationId === NEW_PROJECT ? "name the new project" : "choose a project"} first.`;
   /** What an empty size field gives a scene in this project. */
   const emptySize = (axis: Axis, inProject = destinationId) => {
     const venue = projects.find((p) => p.id === inProject)?.spatialConstraints?.[axis];
@@ -308,7 +312,7 @@ function useSceneForm(initial: NewSceneInput) {
   return {
     ...free, mounted, user, units, navigate, parameters, brief, setBrief, keptText, sendBrief, keepWords, view, setView,
     projectsQuery, projects, setProjectsMoved, refreshProjects, projectId, setProjectId, ensureProject,
-    destination, destinationId, destinationReady, destinationTouched, destinationRestored, destinationPicks, setDestinationPicks,
+    destination, destinationId, destinationReady, destinationMissing, destinationTouched, destinationRestored, destinationPicks, setDestinationPicks,
     newProjectTitle, setNewProjectTitle, newProjectCategory, setNewProjectCategory, discipline, setDiscipline, references, setReferences,
     sizes, setSizes, setTyped, given, roomSize, template, setTemplate, emptySize, invalidSizes, sizeRefusal, partsSizeRefusal, projectsMoved,
     busy, setBusy, error, setError, precheck, setPrecheck,
@@ -347,11 +351,15 @@ function BreakdownFlow({
   // view, a creation that lost its reply, or the sketch board over the brief.
   const speakShown = view === "write" && !board.sketching && !(pendingCreation && !firstReplyDue);
   const speech = useBriefSpeech(form, speakShown);
+  // A list already started is offered alone, until the person asks for another one.
+  const [another, setAnother] = useState(false);
+  const offerList = parts.replacesList && !another && !freeRequest;
   // The control that led to another step is gone with its step: focus goes on to the new one.
   const heading = useRef<HTMLHeadingElement>(null), shown = useRef(view);
   useEffect(() => {
     if (shown.current === view) return;
     shown.current = view;
+    setAnother(false);
     (view === "write" ? speech.briefField.current : heading.current)?.focus();
   }, [view]);
   // While the form's own first request is on its way the form stays, busy: it
@@ -402,11 +410,18 @@ function BreakdownFlow({
       )}
       {(view === "review" || (view === "parts" && !busy && (!breakdown || breakdown.status === "failed"))) && <section aria-label="Free breakdown authoring" className="border p-3 space-y-3">
         <h3 className="font-serif text-xl">Write an editable breakdown · free</h3>
-        <p>No model or image analysis. Manual rows begin with assumed 1 m boxes for you to edit. The explicit-lines/v1 recipe reads only named elements and supplied dimensions; its room boxes are proxies, not surveyed geometry.</p>
-        {freeRequest ? <>
+        {!offerList && <p>No model or image analysis. Manual rows begin with assumed 1 m boxes for you to edit. The explicit-lines/v1 recipe reads only named elements and supplied dimensions; its room boxes are proxies, not surveyed geometry.</p>}
+        {offerList ? <>
+          <p>A parts list was started for this project. This tab keeps one list for each project: after you start another, this one cannot be opened again.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={busy} onClick={() => void parts.openUnfinished()}>Open the unfinished parts list</Button>
+            <Button variant="outline" disabled={busy} onClick={() => { setAnother(true); heading.current?.focus(); }}>Start another list</Button>
+          </div>
+        </> : freeRequest ? <>
           <p role="status">An earlier draft request has no acknowledgement. Recover its original inputs before starting another.</p>
           <Button disabled={busy} onClick={() => void startFree(freeRequest.method)}>Retry original draft</Button>
         </> : <>
+          {form.destinationMissing && <p role="status">{form.destinationMissing}</p>}
           <div className="flex flex-wrap gap-2">
             <Button disabled={busy || !form.destinationReady} onClick={() => void startFree("manual")}>Write rows manually</Button>
             <Button variant="outline" disabled={busy || !form.destinationReady || !brief.trim()} onClick={() => void startFree("deterministic")}>Parse explicit dimensions</Button>
@@ -434,7 +449,7 @@ function BreakdownFlow({
             <CostLine state={priceQuery.isError ? "unavailable" : "estimating"} unavailableReason="price could not be read" />
           )}
           {!briefReady(brief) && <p id={`${briefHelpId}-short`} className="text-muted-foreground">{briefLengthRefusal(brief)}</p>}
-          {!starting && <Button
+          {!starting && !offerList && <Button
             disabled={busy || uploading || !form.destinationReady || !briefReady(brief) || !priceReady || !assistanceAvailable}
             aria-describedby={briefReady(brief) ? undefined : `${briefHelpId}-short`}
             onClick={() => void start()}

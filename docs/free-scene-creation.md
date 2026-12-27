@@ -85,7 +85,9 @@ project can stay empty.
   the words stay as the draft kept on this device, and when another draft is kept
   there the sample is refused with the reason. Sample text and the recipe fill an
   empty brief only. A refused request, or an old parts list, never takes the place
-  of typed words. Closing the sheet still drops words typed only in it.
+  of typed words. An unfinished parts list is offered first in the breakdown step
+  too: another one takes its place only after **Start another list**, which says
+  so. Closing the sheet still drops words typed only in it.
 
 ### The free sample
 
@@ -94,8 +96,9 @@ The sheet offers one sample, **Harbour light exhibition** (`harbour-light`, #362
 (1.80 m) and Opening B (2.00 m) between them, one visitor route, one stop per room
 and three silent light cues. It is stored as ordinary objects, an experience plan
 and a playback score, so Plan, Rehearse, Takes, Export and Review read it like any
-other scene. It needs a scene of at least 18 × 8 × 3 m and is refused with those
-sizes in a smaller one, before anything is written.
+other scene. It needs a scene of at least 18 × 8 × 3 m. The form raises a smaller
+size, such as a template's, to that and says so beside the button; the server
+refuses a smaller scene with those sizes, before anything is written.
 
 Its content has a version, `HARBOUR_LIGHT_VERSION`, which the first-time designer
 study records. Change any value and give it a new version.

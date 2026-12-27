@@ -1,7 +1,7 @@
 import { recordedAssistance } from './recorded-assistance';
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
-import { brief, startBreakdown, toBreakdown } from './new-scene';
+import { brief, sheet, startBreakdown, toBreakdown } from './new-scene';
 import cases from '../../evals/breakdown/cases.json' with { type: 'json' };
 
 test('an interrupted second reference preserves the first R2 receipt and retries only the missing image', async ({ page, context }, testInfo) => {
@@ -79,6 +79,8 @@ test('brief references and keyboard attribution remain usable at desktop, tablet
     await expect(page.getByRole('alert')).toContainText('at most 5 MB');
     expect(uploads).toBe(0);
     await field.fill(fixture.brief);
+    // The list of the size before is offered first; another one is asked for.
+    if(viewport.name!=='desktop'){await toBreakdown(page);await sheet(page).getByRole('button',{name:'Start another list',exact:true}).click();}
     await startBreakdown(page);
     const element=page.getByLabel('Element 1',{exact:true});await expect(element).toBeVisible();await element.focus();
     expect((await element.boundingBox())!.width).toBeGreaterThanOrEqual(120);

@@ -167,7 +167,8 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
           : { kind: "existing", id: destinationId },
         title: nameFor(start) || "Untitled scene",
         discipline,
-        bounds: Object.fromEntries(axes.map((axis) => [axis, given[axis] ?? emptySize(axis).value])),
+        // The sample's rooms do not fit a smaller size, such as a template's: it gets the least one that holds them.
+        bounds: Object.fromEntries(axes.map((axis) => [axis, Math.max(given[axis] ?? emptySize(axis).value, start === "blank" ? 0 : HARBOUR_LIGHT_SIZE[axis])])),
         ...(start !== "blank" ? { sample: start } : brief.trim() ? { brief } : {}),
       });
       // Persist before dispatch. Closing the sheet or losing its acknowledgement

@@ -342,6 +342,8 @@ export function usePartsDraft(form: SceneForm, { initial, onClose, isCurrent, be
   }, [projectId, destinationPicks]);
   // The chosen project's list that is not on screen: the one opened here, or the one this tab last stored.
   const unfinishedId = breakdown?.projectId === projectId ? breakdown.id : projectId && projectId !== NEW_PROJECT ? storedRun(projectId) : null;
+  // The tab keeps one list for each project, so another would put this one out of reach. A failed run holds no rows to lose.
+  const replacesList = !!unfinishedId && !(breakdown?.id === unfinishedId && breakdown.status === "failed");
   const openUnfinished = async () => {
     if (busy || !unfinishedId) return;
     setError("");
@@ -458,6 +460,6 @@ export function usePartsDraft(form: SceneForm, { initial, onClose, isCurrent, be
   return {
     breakdown, saving, hover, setHover, closeRefused, summary, typeCounts, change, addRow, deleteRow, editRow,
     price, priceQuery, priceReady, assistanceAvailable, assistanceReason, saveNow, starting, start, retry, startFree, confirm, confirmButton,
-    unfinished: !!unfinishedId, openUnfinished,
+    unfinished: !!unfinishedId, replacesList, openUnfinished,
   };
 }

@@ -329,7 +329,8 @@ it("a failed retry is not called unconfirmed once the first attempt's reply has 
 
 it("a request refused in a sheet opened for a brief comes back whole, its new project's category too", async () => {
   const sent: SceneCreation[] = [];
-  store("brief-a", { ...request, project: { kind: "new", title: "Kept project", category: "film-scenography" } });
+  // A size the sample fits: a smaller one is raised when it is sent again.
+  store("brief-a", { ...request, bounds: { width: 20, depth: 9, height: 4 }, project: { kind: "new", title: "Kept project", category: "film-scenography" } });
   setup({ account: "brief-a", lookup: absent, create: (r) => { sent.push(r); return refusal(403); }, page: false });
   act(() => openNewScene({ brief: "A brief of its own" }));
   fireEvent.click(await screen.findByRole("button", { name: "Retry once" }));

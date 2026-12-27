@@ -9,6 +9,7 @@ import { NewSceneSheet, openNewScene } from "./new-scene-sheet";
 import { getQueryFn } from "@/lib/queryClient";
 import { keepBrief, readKeptBrief } from "@/lib/kept-brief";
 import { useShortcuts } from "@/lib/shortcuts";
+import { sampleContent } from "@shared/scene-creation";
 
 // #353: one New scene form. Start blank and the free sample go to one known
 // destination and send one POST /api/scenes/create each.
@@ -416,4 +417,89 @@ it("More options starts closed and holds the scene name, the parameters and word
   fireEvent.click(within(panel).getByRole("button", { name: "Clear" }));
   fireEvent.click(recipe);
   expect(brief().value).toContain("room: Entrance | set | 1");
+});
+
+const manualRun = (n: number, element: string) => ({ id: `run-${n}`, projectId: "recent", sceneId: null, brief: "A private hall.", discipline: "stage", fixedDimensions: null, referenceKeys: [], header: { period: "", mood: "", palette: [], performerCount: 0 },
+  rows: [{ element, type: "set", quantity: 1, size: { width: 1, depth: 1, height: 1 }, material: "", sourcePhrase: null, source: null, assumed: true }],
+  status: "draft", modelId: "manual", durationMs: null, error: null, quotedCredits: 0, createdAt: "", updatedAt: "", proposal: null });
+const inSheet = (name: string) => within(screen.getByRole("dialog")).queryByRole<HTMLButtonElement>("button", { name });
+
+it("a list already started is offered in the breakdown step, and another replaces it only when asked for", async () => {
+  const { writes } = setup(projects, created, undefined, { "/api/breakdowns/manual": manualRun(1, "Forty careful parts"), "/api/breakdowns/run-1": manualRun(1, "Forty careful parts") });
+  await opened();
+  fireEvent.change(brief(), { target: { value: "A private hall." } });
+  fireEvent.click(button("Go to breakdown"));
+  fireEvent.click(inSheet("Write rows manually")!);
+  await screen.findByLabelText("Element 1");
+  fireEvent.click(inSheet("Back to the brief")!);
+  fireEvent.click(await waitFor(() => button("Go to breakdown")));
+  for (const start of ["Write rows manually", "Parse explicit dimensions", "Start breakdown"]) expect(inSheet(start)).toBeNull();
+  fireEvent.click(inSheet("Open the unfinished parts list")!);
+  expect(await screen.findByLabelText("Element 1")).toHaveProperty("value", "Forty careful parts");
+  expect(writes).toEqual(["POST /api/breakdowns/manual"]);
+
+  // Opened again, with the list only stored by this tab and never on screen.
+  act(() => openNewScene({ projectId: "recent", brief: "Other words." }));
+  await waitFor(() => expect(brief().value).toBe("Other words."));
+  fireEvent.click(button("Go to breakdown"));
+  expect(inSheet("Open the unfinished parts list")).not.toBeNull();
+  expect(screen.getByRole("region", { name: "Free breakdown authoring" }).textContent).toContain("this one cannot be opened again");
+  fireEvent.click(inSheet("Start another list")!);
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Breakdown" }));
+  expect(inSheet("Write rows manually")?.disabled).toBe(false);
+  expect(inSheet("Parse explicit dimensions")).not.toBeNull();
+  expect(writes).toHaveLength(1);
+  expect(sessionStorage.getItem("breakdown-draft:recent")).toBe("run-1");
+});
+
+it("the free sample fits after every template, and in a small venue", async () => {
+  for (const [template, bounds] of [["Gallery room", { width: 18, depth: 8, height: 4 }], ["Stage", { width: 18, depth: 8, height: 6 }],
+    ["Fair stand", { width: 18, depth: 8, height: 3 }], ["Black box", { width: 18, depth: 10, height: 5 }], [null, { width: 18, depth: 8, height: 12 }]] as const) {
+    const { bodies } = setup([{ ...projects[0], spatialConstraints: { width: 9, depth: 7 } }], created);
+    const panel = await opened();
+    if (template) fireEvent.click(button(new RegExp(`^${template} ?\\d`)));
+    const said = panel.textContent;
+    fireEvent.click(sample());
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0].bounds).toEqual(bounds);
+    expect(() => sampleContent("harbour-light", bounds)).not.toThrow();
+    expect(said).toContain("in a room of at least 18.0 m × 8.0 m × 3.0 m");
+    cleanup();
+    sessionStorage.clear();
+  }
+});
+
+it("a template takes the place of a size that is not valid, also when its own is the same as before", async () => {
+  const { bodies } = setup(projects, created);
+  await opened();
+  fireEvent.click(button(/^Gallery room/));
+  const width = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Scene width" });
+  fireEvent.change(width(), { target: { value: "0" } });
+  fireEvent.blur(width());
+  expect(width().getAttribute("aria-invalid")).toBe("true");
+  expect(blank().disabled).toBe(true);
+  fireEvent.click(button(/^Stage ?12/));
+  expect(width().value).toBe("12");
+  expect(width().getAttribute("aria-invalid")).toBe("false");
+  fireEvent.click(blank());
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect(bodies[0].bounds).toEqual({ width: 12, depth: 8, height: 6 });
+});
+
+it("the breakdown step says what the project still needs", async () => {
+  const step = () => screen.getByRole("region", { name: "Free breakdown authoring" }).textContent;
+  setup([], created);
+  const panel = await opened(undefined, "New project…");
+  fireEvent.change(within(panel).getByLabelText("Name of the new project"), { target: { value: "" } });
+  fireEvent.click(button("Go to breakdown"));
+  expect(inSheet("Write rows manually")?.disabled).toBe(true);
+  expect(step()).toContain("Go back to the brief and name the new project first.");
+  cleanup();
+
+  setup(() => Promise.resolve(new Response("down", { status: 503 })), created);
+  act(() => openNewScene());
+  await within(await screen.findByTestId("creation-panel")).findByRole("alert");
+  fireEvent.click(button("Go to breakdown"));
+  expect(inSheet("Write rows manually")?.disabled).toBe(true);
+  expect(step()).toContain("The projects could not be loaded. Go back to the brief and press Retry there.");
 });

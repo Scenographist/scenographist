@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LengthInput } from "@/components/ui/length-input";
@@ -9,6 +9,7 @@ import { useShortcut } from "@/lib/shortcuts";
 import { MAX_SCENE_SIZE, MIN_SCENE_SIZE } from "@shared/brief-policy";
 import { THREE_ROOM_BRIEF } from "@shared/deterministic-breakdown";
 import { disciplineSchema, type Discipline } from "@shared/scene";
+import { HARBOUR_LIGHT_SIZE } from "@shared/harbour-light";
 import { FREE_SAMPLES } from "@shared/scene-creation";
 import { BriefField, SAMPLE_BRIEF, type useBriefSpeech } from "./brief-field";
 import { SAMPLE, refusalClass, useRefusal, type CreationStart } from "./creation-panel";
@@ -87,7 +88,9 @@ export function SceneFormFields({ form, creation, parts, images, speech, helpId,
   useShortcut({ id: "new-scene-write-brief", label: "New scene: write the brief", key: "", group: "New scene", run: useCallback(() => briefField.current?.focus(), [briefField]) });
 
   const chooseKind = (kind: Discipline) => { setDiscipline(kind); setNewProjectCategory(categoryFor[kind]); };
-  const applyTemplate = ({ name, discipline: kind, size }: SceneTemplate) => { chooseKind(kind); setSizes(size); setTyped({}); setTemplate(name); };
+  // New fields for each template: one that keeps its value would keep showing what was typed over it.
+  const [filled, setFilled] = useState(0);
+  const applyTemplate = ({ name, discipline: kind, size }: SceneTemplate) => { chooseKind(kind); setSizes(size); setTyped({}); setTemplate(name); setFilled((n) => n + 1); };
   const setSize = (axis: Axis, value: number | undefined) => {
     setSizes((now) => ({ ...now, [axis]: value }));
     setTyped((now) => ({ ...now, [axis]: value }));
@@ -153,7 +156,7 @@ export function SceneFormFields({ form, creation, parts, images, speech, helpId,
 
         <fieldset aria-describedby={`${id}-size`}>
           <legend>Room size, if known</legend>
-          <div className="grid grid-cols-3 gap-3 sm:max-w-md">
+          <div key={filled} className="grid grid-cols-3 gap-3 sm:max-w-md">
             {axes.map((axis) => (
               <label key={axis} className="text-muted-foreground">
                 {capital(axis)} ({units === "imperial" ? "ft & in" : "m"})
@@ -196,7 +199,7 @@ export function SceneFormFields({ form, creation, parts, images, speech, helpId,
             {firstReplyDue && creationStart !== "blank" ? "Creating…" : "Open the free sample"}
           </Button>
           <span className="flex-1 basis-56 text-muted-foreground">
-            {FREE_SAMPLES[SAMPLE].label}: {FREE_SAMPLES[SAMPLE].summary}. It opens at once, with none of your words{brief.trim() ? "; your brief stays as a draft on this device" : ""}.
+            {FREE_SAMPLES[SAMPLE].label}: {FREE_SAMPLES[SAMPLE].summary}. It opens at once, in a room of at least {axes.map((axis) => formatLength(HARBOUR_LIGHT_SIZE[axis], units)).join(" × ")}, with none of your words{brief.trim() ? "; your brief stays as a draft on this device" : ""}.
           </span>
         </div>
 
