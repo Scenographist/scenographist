@@ -23,21 +23,19 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.setViewportSize({ width, height });
     await fixtureOwner(context, 'honest-controls');
     await page.goto('/settings');
-    const modal = page.getByTestId('settings-modal');
-    await settled(modal);
-    for (const section of ['account', 'appearance', 'behavior', 'data']) {
-      if (phone) await page.getByTestId('settings-section-chooser').click();
-      await page.getByTestId(`tab-${section}`).click();
-      if (section === 'data') await expect(modal.getByText(/No projects yet|files? ·/).first()).toBeVisible();
-      if (phone) expect(await small(modal), section).toEqual([]);
-      expect(await violations(page, '[data-testid="settings-modal"]'), section).toEqual([]);
-    }
-    await expect(modal).toContainText('Deleting your account is not available in the app yet');
-    await expect(modal.getByRole('button', { name: /delete|export|clear cache/i })).toHaveCount(0);
-    await modal.getByRole('link', { name: 'Manage files' }).click();
+    const settings = page.getByTestId('settings-page');
+    for (const section of ['Plan and tokens', 'Connections', 'Preferences', 'Files and data', 'App version'])
+      await expect(settings.getByRole('region', { name: section, exact: true })).toBeVisible();
+    await expect(settings.getByText(/No projects yet|files? ·/).first()).toBeVisible();
+    await expect(settings.getByTestId('app-version-both')).not.toHaveText('Checking…');
+    if (phone) expect(await small(settings)).toEqual([]);
+    expect(await violations(page, '[data-testid="settings-page"]')).toEqual([]);
+    await expect(settings).toContainText('Deleting your account is not available in the app yet');
+    await expect(settings.getByRole('button', { name: /delete|export|clear cache/i })).toHaveCount(0);
+    await settings.getByRole('link', { name: 'Manage files' }).click();
     await expect(page).toHaveURL(/\/files/);
     await expect(page.getByRole('heading', { name: 'Files', exact: true })).toBeVisible();
-    await expect(modal).toHaveCount(0);
+    await expect(settings).toHaveCount(0);
   });
 
   test(`Project menus hold only real actions, and a conversation is deleted after a confirmation at ${width}px`, async ({ page, context }) => {
