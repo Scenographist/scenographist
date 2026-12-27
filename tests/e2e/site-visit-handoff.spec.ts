@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { chooseProject, startBlank } from './new-scene';
 
 // #158 site-visit hand-offs, owner decisions of 10 December:
 // D8 in-memory retry with each upload tied to its project; D9 markup saved as a
@@ -904,11 +905,8 @@ for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [834, 1112],
     // Create a free scene in the same explicitly chosen project. The photograph
     // and flattened markup stay project files, not fabricated scene provenance.
     await page.getByTestId('button-new-scene-header').click();
-    const newScene = page.getByRole('dialog', { name: 'New scene', exact: true });
-    // #353: the destination is shown with Change; the picker opens from it.
-    await newScene.getByRole('button', { name: 'Change', exact: true }).click();
-    await newScene.getByRole('combobox', { name: 'Project', exact: true }).selectOption(x);
-    await newScene.getByRole('button', { name: /^Create scene/ }).click();
+    await chooseProject(page, x);
+    await startBlank(page);
     await expect(page).toHaveURL(/\/studio\//);
     const sceneId = page.url().split('/studio/')[1].split(/[?#]/)[0];
     await page.getByRole('toolbar', { name: 'Blockout tools' }).getByRole('button', { name: /^volume/i }).click();

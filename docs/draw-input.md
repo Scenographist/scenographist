@@ -8,6 +8,38 @@ In New scene, Cancel and Escape ask before they discard a drawing, and asking fo
 New scene again keeps it. While a sketch is being added the board takes no
 changes, and one discarded meanwhile stays out of the brief.
 
+Under the board, **What it shows, in words** becomes the picture's name and alt
+text on this device; it is not sent. With nothing drawn, **Add these words to the
+brief** puts them in the brief. A sketch has **Edit** while the form is open: the
+board gets its strokes back, and the new picture takes the old one's place only
+once it is stored, also with six pictures. The strokes are held in memory, so
+after a reload or in another form only **Remove** is offered. The old upload
+stays in storage; nothing in the app removes it yet.
+
+**Voice**, beside Draw, writes what is heard in a box of its own, *What was
+heard*, where it can be changed. **Add to the brief** puts it after the sentence
+the cursor was in; **Discard** drops it. Typing in the brief or in the box, or
+Escape, stops the recording. The words wait while the person draws or reviews, and the review
+lists them as not in the brief yet.
+
+Closing the sheet, Start blank, the free sample, Open the scene and opening New
+scene again ask first when something in the form is held nowhere else: heard
+words, a typed brief, a picture, or an upload on its way. What is typed is kept
+as this device's draft (`docs/brief-drafts.md`), so closing asks about it only
+when another draft is there or the browser keeps none. Voice and Draw go on with
+that draft. A reload gets the browser's own question.
+
+While a request is on its way, such as Start blank or the free sample, a
+recording ends and the form cannot be changed: the reply closes the form, and
+what was added meanwhile would go with it. After a refusal it can be used again.
+
+The first press of Voice in a visit says that the browser turns speech into text
+and may send it to the company that makes the browser. Nothing listens until **Start listening**. **Cancel** and
+Escape go back, and the next press asks again. A visit lasts until the page is
+loaded again; another account signed in on the same page is asked too. Dictation
+in the project chat shows the same note, once for both. A browser without speech
+input shows no note: Voice says at once that it is not available.
+
 Draw accepts one primary mouse, pen or touch contact at a time and captures its
 pointer until completion. Pointer IDs isolate additional contacts. Tool, colour
 and width are captured at stroke start. A pointer leaving the board continues

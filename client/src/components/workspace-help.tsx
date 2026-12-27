@@ -8,10 +8,11 @@ import { SAMPLE } from '@/components/new-scene/creation-panel';
 import { FREE_SAMPLES } from '@shared/scene-creation';
 import { THREE_ROOM_BRIEF } from '@shared/deterministic-breakdown';
 
-export const WORKSPACE_HELP_VERSION='workspace-tools/v3';
+export const WORKSPACE_HELP_VERSION='workspace-tools/v4';
 export const WORKSPACE_TOOLS=[
   ['Studio','An existing or new scene','Place and edit dimensioned proxy objects; save takes and review links','Manual placement, editing, saving and viewing use 0 credits. Available actions depend on the selected discipline.'],
-  ['New scene: Voice and Draw','A brief you type or speak, and a sketch you draw on the board','Editable text in the brief, and the sketch as one of its reference images','Speaking and sketching are free and create nothing by themselves. Typing works when the microphone is refused. No model reads a reference image at present.'],
+  ['New scene','What you know: a project, the kind of scene, a room size, a brief, a template. The rest can stay empty','A blank scene, the free sample, or a parts list you check before it becomes a scene','Start blank, the free sample, rows by hand and listed sizes use 0 credits and no AI. An empty size takes the project\'s venue size, else 24 × 18 × 12 m.'],
+  ['New scene: Voice and Draw','A brief you type or speak, and a sketch you draw on the board','Editable text in the brief, and the sketch as one of its reference images','Speaking and sketching are free and create nothing by themselves. What was heard waits beside the brief until you add it. A sketch can be named in words, and changed while the form is open. Typing works when the microphone is refused. No model reads a reference image at present.'],
   ['Mark up a photo','A project photograph, opened from Files','Keyboard/pointer markup; download or save a flattened image','Drawing is free. Generate is separate, requires an available recipe and an approved server quote.'],
   ['Files','An explicitly selected project and your uploads','Project-owned file list and downloads','No model analysis. Storage is measured per project; account-wide limits are not claimed.'],
   ['Tasks','A title and optional owned project','Saved task on Kanban','Free. Sprint creation is unavailable; Scrum explains its prerequisite and returns to Kanban.'],
@@ -25,7 +26,7 @@ export function WorkspaceHelpContent({onLeave}:{onLeave?:()=>void}){
   return <>
         <section className="space-y-2" aria-label="Free sample workflow">
           <h2 className="font-serif text-xl">{FREE_SAMPLES[SAMPLE].label} · free sample</h2>
-          <p className="text-sm">Open the sample and choose its project. The scene is your own copy: {FREE_SAMPLES[SAMPLE].summary}, with a measured opening between each pair of rooms. Its sizes are authored for the sample, not surveyed.</p>
+          <p className="text-sm">New scene opens with the sample's button ready. Choose the project, then press Open the free sample. The scene is your own copy: {FREE_SAMPLES[SAMPLE].summary}, with a measured opening between each pair of rooms. Its sizes are authored for the sample, not surveyed.</p>
           <p className="text-sm">In Studio widen Opening B to 2.20 m, then undo it. Rehearse plays the sample's three silent light cues. Experience / Exhibition planning holds its route. Save a take before sharing or handing off its frozen revision.</p>
           <Button onClick={()=>{onLeave?.();openNewScene({start:SAMPLE});}}>Open the free sample</Button>
           <Link href="/guides" className="block underline underline-offset-4" onClick={() => onLeave?.()}>Read the exhibition revision guide</Link>
@@ -33,7 +34,7 @@ export function WorkspaceHelpContent({onLeave}:{onLeave?:()=>void}){
         </section>
         <section className="space-y-2" aria-label="Three-room recipe">
           <h2 className="font-serif text-xl">Three-room recipe · explicit dimensions</h2>
-          <p className="text-sm">Open the recipe, choose its project, then Parse explicit dimensions. Review every row and room, Preview and Draft blockout. The boxes are proxies; their supplied sizes are not surveyed geometry. Optional photos are references, not extracted measurements. Free · 0 credits.</p>
+          <p className="text-sm">Open the recipe, choose its project, press Review brief, then Read the listed sizes. Check every part and size, then press Open the scene. The boxes are proxies; their supplied sizes are not surveyed geometry. Optional photos are references, not extracted measurements. Free · 0 credits.</p>
           <Button variant="outline" onClick={()=>{onLeave?.();openNewScene({newProject:{title:'Three-room exhibition',category:'stage-design'},brief:THREE_ROOM_BRIEF});}}>Open the three-room recipe</Button>
         </section>
         <dl className="text-sm space-y-4">{WORKSPACE_TOOLS.map(([name,inputs,outputs,availability])=><div key={name}>

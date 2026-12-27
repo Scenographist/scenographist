@@ -2,6 +2,7 @@ import { useRef, useState, useEffect, useLayoutEffect, useCallback, type Pointer
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { 
   Pencil, 
@@ -122,8 +123,21 @@ function paintAction(ctx: CanvasRenderingContext2D, action: DrawAction) {
   }
 }
 
-/** A sketch for a new scene's brief: `onUse` gets it as a PNG on white. */
-export interface SketchUse { onUse: (file: File) => Promise<void> | void; onCancel: () => void; onDrawn?: (drawn: boolean) => void }
+/** A sketch as it can be opened again: its strokes, and what it shows in the person's words. */
+export interface Sketch { strokes: DrawAction[]; words: string }
+
+/** A sketch for a new scene's brief. */
+export interface SketchUse {
+  /** The sketch to go on with. */
+  start?: Sketch;
+  /** Gets it with its PNG on white, or without one when only the words changed. */
+  onUse: (sketch: Sketch, file: File | null) => Promise<void> | void;
+  /** Words written with nothing drawn: they can go into the brief themselves. */
+  onWords?: (words: string) => void;
+  onCancel: () => void;
+  /** Whether the board holds something its opener does not have. */
+  onDrawn?: (drawn: boolean) => void;
+}
 
 /**
  * The drawing board. From Files it marks up a photo (`/draw?project=&file=`);
@@ -134,9 +148,18 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
   const [using, setUsing] = useState(false);
   // A ref as well: two activations in one task must not add the sketch twice.
   const usingNow = useRef(false);
+  const [start] = useState<Sketch>(sketch?.start ?? { strokes: [], words: "" });
+  const [words, setWords] = useState(start.words);
   const useSketch = async () => {
     const canvas = canvasRef.current;
     if (!canvas || !sketch || usingNow.current) return;
+    if (!actions.length) {
+      // The board closes with this, but fades out first: a second click must not add them again.
+      usingNow.current = true;
+      return sketch.onWords?.(words.trim());
+    }
+    const made = { strokes: actions, words: words.trim() };
+    if (!redrawn) return sketch.onUse(made, null);
     usingNow.current = true;
     setUsing(true);
     cancelDrawing();
@@ -149,7 +172,7 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
       const blob = await new Promise<Blob | null>((resolve) => flat.toBlob(resolve, "image/png"));
       // Discarded while the picture was being made.
       if (!canvasRef.current) return;
-      if (blob) await sketch.onUse(new File([blob], `sketch-${Date.now()}.png`, { type: "image/png" }));
+      if (blob) await sketch.onUse(made, new File([blob], `sketch-${Date.now()}.png`, { type: "image/png" }));
       else toast({ title: "The sketch was not added", description: "This browser could not turn the drawing into an image. Try again.", variant: "destructive" });
     } finally {
       usingNow.current = false;
@@ -166,8 +189,10 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
   const [tool, setTool] = useState<Tool>("pen");
   const [color, setColor] = useState("#000000");
   const [strokeWidth, setStrokeWidth] = useState(3);
-  const [actions, setActions] = useState<DrawAction[]>([]);
-  const onDrawn = sketch?.onDrawn, drawn = actions.length > 0;
+  const [actions, setActions] = useState<DrawAction[]>(start.strokes);
+  // Undone back to where it began, a sketch is unchanged.
+  const redrawn = actions.length !== start.strokes.length || actions.some((action, i) => action !== start.strokes[i]);
+  const onDrawn = sketch?.onDrawn, drawn = redrawn || words.trim() !== start.words;
   // A board that is gone holds nothing, however it went.
   useLayoutEffect(() => { onDrawn?.(drawn); return () => onDrawn?.(false); }, [drawn, onDrawn]);
   const [redoStack, setRedoStack] = useState<DrawAction[]>([]);
@@ -529,8 +554,9 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
           {sketch ? (
             <>
               <Button variant="outline" size="sm" className="min-h-11 rounded-full sm:min-h-8" onClick={sketch.onCancel} data-testid="button-cancel-sketch">Cancel</Button>
-              <Button size="sm" className="min-h-11 rounded-full sm:min-h-8" disabled={using || actions.length === 0} onClick={() => void useSketch()} data-testid="button-use-sketch">
-                {using ? "Adding…" : "Add to brief"}
+              {/* Not disabled while it adds: that would drop the focus, which goes back to the brief from here. */}
+              <Button size="sm" className="min-h-11 rounded-full sm:min-h-8 aria-disabled:opacity-50" aria-disabled={using || undefined} disabled={!using && !(actions.length ? drawn : sketch.onWords && words.trim())} onClick={() => void useSketch()} data-testid="button-use-sketch">
+                {using ? sketch.start ? "Saving…" : "Adding…" : !actions.length && words.trim() ? "Add these words to the brief" : sketch.start ? "Save changes" : "Add to brief"}
               </Button>
             </>
           ) : (
@@ -754,6 +780,13 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
           </Card>
         </div>
       </div>
+      {sketch && (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t px-4 py-2">
+          <label htmlFor="sketch-words" className="text-xs text-muted-foreground">What it shows, in words</label>
+          {/* Fixed while the sketch is being added: what is written then would not go with it. */}
+          <Input id="sketch-words" className="h-11 min-w-0 flex-1 basis-56 sm:h-9 touch:min-h-11" value={words} maxLength={500} readOnly={using} onChange={(e) => setWords(e.target.value)} />
+        </div>
+      )}
     </div>
   );
 }
