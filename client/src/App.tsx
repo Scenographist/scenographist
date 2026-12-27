@@ -136,8 +136,8 @@ function Router() {
         <Route path="/apps" component={AppsPage} />
         <Route path="/files" component={FilesPage} />
         <Route path="/settings" component={SettingsPage} />
-        <Route path="/help">
-          <Suspense fallback={<p role="status" className="p-6 text-sm">Opening help…</p>}><HelpPage /></Suspense>
+        <Route path="/help/:article?">{({ article }) =>
+          <Suspense fallback={<p role="status" className="p-6 text-sm">Opening help…</p>}><HelpPage article={article} /></Suspense>}
         </Route>
         <Route path="/tasks" component={TasksPage} />
         {/* Speaking and sketching a brief are part of New scene now; old links open it there. */}

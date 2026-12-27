@@ -51,4 +51,42 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.getByRole('button', { name: 'Open the free sample' }).click();
     await expect(page.getByRole('dialog', { name: /New scene/ }).getByRole('radio', { name: /Try a sample/ })).toBeChecked();
   });
+
+  test(`Help finds an article by keyboard, and following it makes the room it promises at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await fixtureOwner(page.context(), 'help-links');
+    await page.goto('/help');
+    await page.getByRole('searchbox', { name: 'Search help' }).focus();
+    await page.keyboard.type('build gallery');
+    await expect(page.getByRole('status').filter({ hasText: /result/ })).toBeVisible();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/\/help\/build-a-small-gallery$/);
+    await expect(page.getByRole('heading', { level: 1, name: 'Build a small gallery' })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await violations(page)).toEqual([]);
+
+    // The steps, as the article gives them.
+    const line = (await page.locator('code').first().textContent())!;
+    await page.goto('/projects/new');
+    const sheet = page.getByRole('dialog', { name: 'New scene' });
+    await sheet.getByText('More options').click();
+    await sheet.getByRole('button', { name: 'Write a brief instead' }).click();
+    await sheet.getByRole('combobox', { name: /^Project/ }).selectOption({ label: 'Create a new project' });
+    await sheet.getByLabel('Design brief or script page').fill(line);
+    await sheet.getByRole('button', { name: 'Parse explicit dimensions' }).click();
+    await sheet.getByRole('button', { name: 'Review confirmation' }).click();
+    await sheet.getByRole('button', { name: /Draft blockout/ }).click();
+    await expect(page).toHaveURL(/\/studio\//);
+    const scene = await (await page.request.get(new URL(page.url()).pathname.replace('/studio/', '/api/scenes/'))).json();
+    expect(scene.objects).toHaveLength(1);
+    expect(scene.objects[0]).toMatchObject({ name: 'Gallery', size: { width: 6, depth: 4, height: 3 } });
+
+    // Help leads back to it by name.
+    await expect(page.locator('canvas').first()).toBeVisible();
+    await page.getByRole('button', { name: /^More/ }).click();
+    await page.getByTestId('menu-help').click();
+    await page.getByRole('link', { name: `Back to ${scene.title}` }).click();
+    await expect(page).toHaveURL(new RegExp(`/studio/${scene.id}`));
+  });
 }
