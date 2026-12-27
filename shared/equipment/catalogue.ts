@@ -50,7 +50,7 @@ export const EQUIPMENT: readonly Entry[] = [
   entry<"standing_area">({ key: "standing-area", kind: "standing_area", label: "Standing area", category: "Audience", size: { width: 8, height: 1.75, depth: 4 }, lift: 0, params: { version: 1, section: "Standing", density: 1, eyeHeight: 1.6 } }),
 ];
 export const equipmentEntry = (key: string) => EQUIPMENT.find((e) => e.key === key);
-const group = (kind: TypedEquipmentKind): SceneObject["group"] => (kind === "projection_surface" || kind === "led_screen" ? "set" : "props");
+const group = (kind: TypedEquipmentKind): SceneObject["group"] => (kind === "standing_area" ? "people" : kind === "projection_surface" || kind === "led_screen" ? "set" : "props");
 
 /** These all start in one row at the front, so they count each other. */
 const SHARED_ROW = new Set<string>(["truss", "rigging_point", "hoist", "distribution", "cable"]);

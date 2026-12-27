@@ -50,7 +50,7 @@ export function exceptionList(list: EnvelopeException[], units: DisplayUnits, li
 }
 /** What to do about one exception; seating outside is normal, rigging may not be meant. */
 const guidance = (kind: string) => kind === "seating_block" || kind === "standing_area"
-  ? "The audience is outside it."
+  ? "The audience is normally outside it."
   : "That is allowed for lighting, sound, projection, rigging and control outside the stage. If it should be inside, move it or make the scene larger.";
 /** One object's status, for its inspector; null for kinds that cannot be outside. */
 export function envelopeStatus(scene: Sized, o: SceneObject, units: DisplayUnits): string | null {
