@@ -93,7 +93,7 @@ The [record](receiving/2026-12-23-geometry-qualification.json) holds the exact c
 
 - IFC: the second of two overlapping doors, doors above the wall top, doors that do not pass through and doors turned out of the wall are not cut. Each is named in the export notes.
 - Engine files: a shallow recess drawn as a door is cut through the whole wall. IFC refuses the same door.
-- USD layout and DXF draw doors as boxes and do not cut walls.
+- USD layout and DXF cut every opening since writer profile 1 of `openings`. Older packages draw doors as boxes.
 - USD keeps nine significant digits in centimetres: about 0.1 mm at 10 km from the origin.
 - No package carries cue timing or sound ([#543](https://github.com/Scenographist/scenographist/issues/543)).
 - USDZ packages with a binary USD layer are held.
@@ -111,6 +111,8 @@ GODOT=/path/to/godot PYTHON=/tmp/geometry/bin/python scripts/receiving/geometry/
 The first argument is the checkout to test, so one copy of these scripts can test any branch. Each step prints `ok` or `FAILED`. A missing program is a failure, never a pass.
 
 To add a wall case, add a line to `scripts/receiving/geometry/cases.py`. Its expected volume is worked out with exact fractions.
+
+`random_walls.ts` writes 24 walls with 3 to 499 openings each, placed anywhere, overlapping and running past the edges. `random_walls_check.py` reads the GLB, DXF and OpenUSD files with trimesh, ezdxf and OpenUSD. It compares the volume with the area Shapely leaves, checks that the surface is closed, and tests 40 points on each wall for solid or hole.
 
 ## Run Unity or Unreal
 
