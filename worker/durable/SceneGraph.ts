@@ -138,6 +138,13 @@ export class SceneGraph implements DurableObject {
     const url = new URL(request.url);
     // Internal (#548): asked while restoring, when D1 may not have the scene. No route leads here.
     if (url.pathname === "/issued-revision") return Response.json({ revision: this.issuedRevision(), registered: await this.registered() });
+    // Internal (#548): a restore reopens this scene at a number above all others. Never lowers it. No route leads here.
+    if (url.pathname === "/raise-issued-revision" && request.method === "POST") {
+      const { revision } = (await request.json()) as { revision: unknown };
+      if (!Number.isSafeInteger(revision) || (revision as number) < 0) return new Response(null, { status: 400 });
+      this.noteIssued(revision as number);
+      return Response.json({ revision: this.issuedRevision() });
+    }
     const identity = {
       sceneId: request.headers.get("X-Scene-Id")!,
       userId: request.headers.get("X-User-Id")!,
