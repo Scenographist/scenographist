@@ -1,6 +1,7 @@
 import type { Env } from "../env";
 import type { RestoredScene } from "../../scripts/drills/recovery-records";
 import type { RestoredState } from "../../scripts/drills/recovery-reopen";
+import { userRoot } from "../lib/storage-keys";
 import { readRecentlyDeleted } from "./restore-records";
 import { sha256Hex } from "../../shared/export/take-publication";
 
@@ -15,7 +16,7 @@ export async function readRestoredState(
   const all = async <T>(sql: string, ...values: string[]) => (await env.DB.prepare(sql).bind(...values).all<T>()).results;
   const ids = async (sql: string, ...values: string[]) => (await all<{ id: string }>(sql, ...values)).map(r => r.id);
   const count = async (table: string) => (await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())!.n;
-  const prefix = `users/${userId}/projects/${projectId}/`, draftKey = `${prefix}brief-draft.json`;
+  const prefix = `${userRoot(userId)}projects/${projectId}/`, draftKey = `${prefix}brief-draft.json`;
   const media: Record<string, string> = {};
   for (let cursor: string | undefined, more = true; more;) {
     const page = await env.BUCKET.list({ prefix, cursor });

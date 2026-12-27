@@ -115,7 +115,7 @@ for (const [name, scene] of Object.entries(cases)) {
         get: async (key: string) => key === lodKey ? { arrayBuffer: async () => lodBytes.buffer } : null,
       },
     };
-    const ctx = { userId: "u", sceneId: scene.id, scene, options: { target, engineWriterProfile: 2 }, env } as unknown as ExportContext;
+    const ctx = { userId: "u", sceneId: scene.id, scene, options: { target, engineWriterProfile: 3 }, env } as unknown as ExportContext;
     for (const id of ["glb-engine", "engine-collision", "engine-manifest", "engine-lods"]) {
       const writer = contributor(id);
       if (!writer) throw new Error(`Missing production contributor ${id}`);
