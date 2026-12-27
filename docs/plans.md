@@ -112,7 +112,7 @@ can be a number while the plan's value is undecided. `text` is the same line as 
 | A payment failed (`past_due`) | Ends at once, or after `planRules.graceDays` from the **first** failure once that is decided (#1244) |
 | Paid within those days | Kept, as if nothing happened |
 | `unpaid`, `incomplete`, `paused` or cancelled | Ends at once |
-| Cancelled for the end of the period | Kept until then. `until` has the date. Resuming clears it |
+| Cancelled for the end of the period | Kept until then. `until` has the date. Resuming clears it. If Stripe's event about the end never arrives, the plan ends three days after that date |
 
 An account over its new limits keeps everything: work opens, exports and can be deleted.
 Only adding more is refused. Nothing is deleted for being over a limit. For how long that
@@ -123,9 +123,10 @@ and proration the billing portal allows. Without it Stripe's default is used.
 
 ## Plans given by an operator (#1280)
 
-A super admin can give one account a plan, or one value, for a number of days. It applies
-above the subscription, which keeps changing underneath, and it ends by itself. It gives no
-credits. Every grant, removal and refusal has an audit row, and nobody can change their own.
+A super admin can give one account a plan, or one value, for a number of days. It ends by
+itself. It only adds: the higher of the given and the paid plan counts, the higher of two
+limits, and both lists together. A number has no effect while the plan's own value is
+undecided and means no limit. It brings no credits, and the account is not shown any. Every grant, removal and refusal has an audit row, and nobody can change their own.
 
 **It is refused (503) until the owner sets `planRules.overrideMaxDays`** (#1314). Routes:
 [super-admin.md](super-admin.md#plans-given-by-an-operator).
@@ -133,4 +134,9 @@ credits. Every grant, removal and refusal has an audit row, and nobody can chang
 ## Applying and undoing
 
 Apply migration 0052 **before** the Worker: without it every plan check fails. Going back to
-the earlier Worker is safe; it does not count use or apply an operator's plans meanwhile.
+the earlier Worker is safe; it does not count use or apply an operator's plans meanwhile. It
+also leaves `past_due_since` alone, so if a payment is made and fails again during that time,
+the days of grace count from the first of the two failures.
+
+When Stripe delivers a first failed payment after a second one, the days count from the
+second. The person then has more days, never fewer.

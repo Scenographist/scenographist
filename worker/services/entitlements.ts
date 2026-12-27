@@ -55,6 +55,18 @@ function periodsAt(at: number, billing: AccountPlan["billing"]): AccountPlan["pe
   };
 }
 
+/** A cancelled plan ends by Stripe's own event. Stripe tries to deliver for three days; after that the stored date ends it. */
+const END_EVENT_WAIT = 3 * 86_400;
+
+/** What an operator gives is added to the plan and never takes away: no limit beats a number, a number a lower one, and lists are joined. */
+function raised(key: EntitlementKey, own: unknown, given: unknown): unknown {
+  if (given === null || valueProblem(key, given)) return own;
+  if (own === null) return ENTITLEMENTS[key].undecided === "refused" ? given : own;
+  if (valueProblem(key, own)) return given;
+  if (own === "unlimited" || given === "unlimited") return "unlimited";
+  return Array.isArray(own) ? [...new Set([...own, ...(given as string[])])] : Math.max(own as number, given as number);
+}
+
 export async function accountPlan(db: D1Database, userId: string): Promise<AccountPlan> {
   const at = Math.floor(Date.now() / 1000);
   const row = await db.prepare(
@@ -66,17 +78,24 @@ export async function accountPlan(db: D1Database, userId: string): Promise<Accou
   ).bind(at, userId).first<PlanRow>();
   if (!row) throw unauthorized();
 
-  let plan = planOf(row.tier), source: AccountPlan["source"] = plan === FREE_PLAN ? "free" : "subscription";
+  const over = row.ends ? at >= row.ends + END_EVENT_WAIT : false;
+  let plan = over ? FREE_PLAN : planOf(row.tier), source: AccountPlan["source"] = plan === FREE_PLAN ? "free" : "subscription";
+  const paid = plan;
   let until = plan !== FREE_PLAN && row.ends ? row.ends : null;
   const graceEnds = row.status === "past_due" && row.late_since !== null && planRules.graceDays !== null ? row.late_since + planRules.graceDays * 86_400 : 0;
   if (at < graceEnds && planRank(planOf(row.late_tier)) > planRank(plan)) { plan = planOf(row.late_tier); source = "grace"; until = graceEnds; }
   const billing = plan !== FREE_PLAN && row.start !== null && row.end !== null && row.end > row.start ? { start: row.start, end: row.end } : null;
 
   const overrides = JSON.parse(row.overrides) as Override[];
-  const given = overrides.filter((o) => o.plan !== null).at(-1);
-  if (given) { plan = planOf(given.plan); source = "override"; until = given.expires; }
-  const values = { ...planMatrix[plan] } as Record<string, unknown>;
-  for (const o of overrides) if (o.entitlement !== null && Object.hasOwn(ENTITLEMENTS, o.entitlement)) values[o.entitlement] = JSON.parse(o.value!);
+  // The highest plan given, and only while it is higher than the one the person pays for.
+  for (const o of overrides)
+    if (o.plan !== null && (planRank(planOf(o.plan)) > planRank(plan) || (source === "override" && o.plan === plan && o.expires > until!)))
+      { plan = planOf(o.plan); source = "override"; until = o.expires; }
+  // A plan that was given brings no monthly credits: those come with a paid invoice.
+  const values = { ...planMatrix[plan], ...(source === "override" ? { "credits.monthly": planMatrix[paid]["credits.monthly"] } : {}) } as Record<string, unknown>;
+  for (const o of overrides)
+    if (o.entitlement !== null && Object.hasOwn(ENTITLEMENTS, o.entitlement))
+      values[o.entitlement] = raised(o.entitlement as EntitlementKey, values[o.entitlement], JSON.parse(o.value!));
   return { userId, plan, source, until, billing, values: values as PlanValues, periods: periodsAt(at, billing) };
 }
 

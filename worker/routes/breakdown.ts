@@ -35,7 +35,7 @@ import {
   type BreakdownModel,
 } from "../services/breakdown";
 import { CREDIT } from "../services/pricing";
-import { callIdOf, callReserved, confirmCall, submitted } from "../services/job-credits";
+import { callIdOf, confirmCall, refuseRepeat } from "../services/job-credits";
 import { confirmationSchema } from "../../shared/confirmation";
 import { canonicalJson } from "../../shared/export/take-publication";
 import { rateLimit } from "../middleware/rateLimit";
@@ -241,8 +241,8 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       current = await readBreakdown(c.env, c.req.param("id"), userId);
     if (current.status !== "failed")
       throw new ApiError(409, "Only a failed breakdown can be retried");
-    // The same press again: it ran, and ended as the row says. Before the price, which may have changed since.
-    if (confirm && (await callReserved(c.env, userId, await callIdOf(userId, confirm)))) throw submitted(confirm.credits);
+    // The same press again is not a new one. Before the price, which may have changed since.
+    if (confirm) await refuseRepeat(c.env, userId, await callIdOf(userId, confirm), confirm.credits);
     assertModel(c.env, current.referenceKeys.length);
     await requireEntitlement(c.env, userId, "generation.kinds", "breakdown");
     const callId = await confirmCall(userId, breakdownJob(current.referenceKeys.length), confirm);

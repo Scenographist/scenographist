@@ -84,6 +84,15 @@ describe("the billing period", () => {
     expect(await plan()).toEqual({ plan: "concept", source: "free", until: null, billing: null });
   });
 
+  it("ends a cancelled plan by its stored date when Stripe's own event never arrives", async () => {
+    const end = T - 10 * DAY + MONTH;
+    await deliver(T, subscription({ cancel_at_period_end: true }));
+    clock(end + 3 * DAY - 1);
+    expect(await plan()).toMatchObject({ plan: "studio", until: end });
+    clock(end + 3 * DAY);
+    expect(await plan()).toMatchObject({ plan: "concept", source: "free", until: null });
+  });
+
   it("ends the same in either order, and reads Stripe when two events of one second disagree about the end", async () => {
     await deliver(T + 1, subscription({ cancel_at_period_end: true }));
     await deliver(T, subscription());
@@ -245,6 +254,29 @@ describe("an operator's override", () => {
     clock(T + 7 * DAY);
     expect(await plan()).toMatchObject({ plan: "studio", source: "subscription" });
     expect(await audits()).toEqual(["admin.give-plan success"]);
+  });
+
+  it("never takes away what the person pays for, and brings no monthly credits", async () => {
+    planRules.overrideMaxDays = 30;
+    set("studio", "project.count", 5); set("production", "project.count", 50); set("production", "export.kinds", ["bim"]);
+    set("studio", "credits.monthly", 200); set("production", "credits.monthly", 900);
+    expect((await give({ plan: "studio" })).status).toBe(201);
+    expect((await give({ entitlement: "project.count", value: 10 })).status).toBe(201);
+    expect((await give({ entitlement: "export.kinds", value: ["stage"] })).status).toBe(201);
+    expect(await plan()).toMatchObject({ plan: "studio", source: "override" });
+    expect([(await read("project.count")).one.limit, (await read("credits.monthly")).one.limit]).toEqual([10, null]);
+    // The person buys the larger plan while the gift still runs.
+    await deliver(T + 1, subscription({}, "production"));
+    expect(await plan()).toMatchObject({ plan: "production", source: "subscription", until: null });
+    expect([(await read("project.count")).one.limit, (await read("credits.monthly")).one.limit]).toEqual([50, 900]);
+    expect((await read("export.kinds")).one.included).toEqual(["bim", "stage"]);
+    // A larger gift than the paid plan: the credits stay those of the invoice.
+    await deliver(T + 2, subscription({}, "studio"));
+    expect((await give({ plan: "production", days: 3 })).status).toBe(201);
+    expect(await plan()).toMatchObject({ plan: "production", source: "override", until: T + 3 * DAY });
+    expect((await read("credits.monthly")).one.limit).toBe(200);
+    clock(T + 3 * DAY);
+    expect(await plan()).toMatchObject({ plan: "studio", source: "subscription" });
   });
 
   it("can lift one value, shows it to the operator and the account, and can be removed", async () => {

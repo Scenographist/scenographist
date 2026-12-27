@@ -88,6 +88,19 @@ describe.each(names)("%s", (name) => {
     expect(await state()).toEqual(NOTHING);
   });
 
+  it("recognises a press that ran before its price changed, and does not run it again", async () => {
+    offer(); await fund(100);
+    const press = { confirm: confirm() };
+    expect((await send(press)).status).toBeLessThan(300);
+    const after = await state(), row = priceTable.find((r) => r.kind === "image")!, was = row.credits;
+    row.credits = was + 1;
+    try {
+      const again = await send({ confirm: { ...press.confirm, credits: was + 1 } });
+      expect([again.status, await reason(again)]).toEqual([409, "already_finished"]);
+      expect(await state()).toEqual(after);
+    } finally { row.credits = was; }
+  });
+
   it("is refused without a balance that covers it", async () => {
     offer();
     const unfunded = await send({ confirm: confirm() });
@@ -399,6 +412,16 @@ it("counts an image once however often it is sent, and refuses the one over the 
     const { details } = (await both.find((r) => r.status === 429)!.json()) as { details: object };
     expect(details).toMatchObject({ reason: "plan_limit", entitlement: "jobs.day", limit: 2, used: 2, resetsAt: expect.stringMatching(/T00:00:00.000Z$/) });
     expect(await balance()).toEqual({ available: (100 - 2 * PRICE) * MICRO, reserved: 0, spent: 2 * PRICE * MICRO });
+    // At the limit, the press that ran says so: "nothing was started" would not be true.
+    const again = await routes.generate({ confirm: first });
+    expect([again.status, await reason(again)]).toEqual([409, "already_finished"]);
     expect((await env.DB.prepare("SELECT used FROM usage_counters WHERE user_id = ? ORDER BY entitlement").bind(user.id).all()).results).toEqual([{ used: 2 }, { used: 2 }]);
   } finally { undecide(); }
+});
+
+it("gives the credits back when the count cannot be written", async () => {
+  offer(); await fund(100);
+  await env.DB.prepare("CREATE TRIGGER refuse_count BEFORE INSERT ON usage_counters BEGIN SELECT RAISE(ABORT, 'synthetic'); END").run();
+  try { expect((await routes.generate({ confirm: confirm() })).status).toBe(500); } finally { await env.DB.prepare("DROP TRIGGER refuse_count").run(); }
+  expect([await balance(), aiCalls]).toEqual([{ available: 100 * MICRO, reserved: 0, spent: 0 }, 0]);
 });

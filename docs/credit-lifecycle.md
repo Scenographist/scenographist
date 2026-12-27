@@ -81,7 +81,7 @@ Images already did. A command sends `credits` in its `guard`.
 | --- | --- | --- |
 | 409 | `confirmation_required`, `price_changed` | Show `details.credits` and ask again |
 | 409 | `operation_reused` | The id belongs to another request. Use a new one |
-| 409 | `already_submitted` | The first press is still being started. Look in Queue |
+| 409 | `already_submitted` | The first press is still open. Keep the id and look in Queue |
 | 409 | `already_finished` | It ended. For a Studio job: nothing started and nothing was charged |
 | 402 | `unfunded`, `insufficient`, `debt`, `frozen` | The account cannot pay |
 | 429 | `spend_ceiling` | The approved spending limit is reached |
@@ -90,8 +90,8 @@ Repeat the id only when no reply arrived. The first run's jobs then come back. A
 a run are reserved before anything is written, and its jobs are saved together: all of them or none. A job that was not started gives its back.
 
 A scene breakdown is one charged call without a job row. Creating one and trying a failed one
-again both take `confirm`; the same confirmation again returns the first breakdown, or 409
-`already_submitted` for a retry. Without an approved price it is refused before anything is stored.
+again both take `confirm`; the same confirmation again returns the first breakdown. For a retry it
+is 409 `already_submitted` while the first is open, and `already_finished` once it has ended. Without an approved price it is refused before anything is stored.
 Editing by written command has no price and nothing charges for it, so its model call is refused
 wherever work is charged.
 
