@@ -1,5 +1,5 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { Suspense } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ErrorBoundary, lazyRoute } from "./error-boundary";
@@ -24,7 +24,19 @@ it("a page that could not load does not take the others with it", async () => {
   expect(await screen.findByRole("button", { name: "Reload page" })).toBeTruthy();
 });
 
-it("every page that loads on demand offers a reload when its file is missing", () => {
+it("a page that fails as it opens is tried once", () => {
+  const Broken = (): never => { throw new Error("broken"); };
+  const page = (path: string) => <ErrorBoundary resetKey={path}>{path === "/broken" ? <Broken /> : <p>Fine</p>}</ErrorBoundary>;
+  const view = render(page("/scenes"));
+  view.rerender(page("/broken"));
+  expect(screen.getByRole("heading", { name: "Something went wrong" })).toBeTruthy();
+  expect(vi.mocked(console.error).mock.calls.filter(([said]) => said === "Error caught by boundary:")).toHaveLength(1);
+});
+
+it("everything that loads on demand uses the loader that offers a reload", () => {
   // React keeps a failed plain lazy() import, so "Try Again" could never work for it.
-  expect(readFileSync("client/src/App.tsx", "utf8")).not.toMatch(/(?<![A-Za-z])lazy\(/);
+  const plain = readdirSync("client/src", { recursive: true, encoding: "utf8" })
+    .filter((file) => /\.tsx?$/.test(file) && !/\.test\.|error-boundary/.test(file))
+    .filter((file) => /(?<![A-Za-z])lazy\(/.test(readFileSync(`client/src/${file}`, "utf8")));
+  expect(plain).toEqual([]);
 });
