@@ -7,7 +7,8 @@
  * is not a positive whole number refuses every upload, so a typing mistake
  * cannot remove the limit.
  *
- * It counts the account's files and saved estimates, but refuses only what a
+ * It counts the account's files, saved estimates and private copies waiting for a
+ * scan or refused by one (#363), but refuses only what a
  * person uploads: a generated file the account already paid for is still kept.
  * Uploads running at the same moment do not see each other, so an account can
  * go over by the files in flight.
@@ -15,17 +16,21 @@
 import type { PlanRefusal } from "../../shared/plans";
 import type { Env } from "../env";
 import { ApiError, serviceUnavailable } from "../lib/errors";
+import { quarantinePrefix } from "./project-quarantine";
 import { userRoot, estimateRoot } from "../lib/storage-keys";
 import { accountPlan, limitOf, limitRefusal } from "./entitlements";
 
-/** Bytes stored for an account. Stops counting once past `enough`. */
-export async function storedBytes(env: Pick<Env, "BUCKET">, userId: string, enough = Infinity): Promise<number> {
+/**
+ * Bytes stored for an account. Stops counting once past `enough`.
+ * `replaces` is the key of an earlier private copy of the same upload, which is not counted twice.
+ */
+export async function storedBytes(env: Pick<Env, "BUCKET">, userId: string, enough = Infinity, replaces?: string): Promise<number> {
   let used = 0;
-  for (const prefix of [userRoot(userId), estimateRoot(userId)]) {
+  for (const prefix of [userRoot(userId), estimateRoot(userId), await quarantinePrefix(userId)]) {
     let cursor: string | undefined;
     do {
       const page = await env.BUCKET.list({ prefix, cursor });
-      for (const object of page.objects) used += object.size;
+      for (const object of page.objects) if (replaces === undefined || object.key !== replaces) used += object.size;
       if (used > enough) return used;
       cursor = page.truncated ? page.cursor : undefined;
     } while (cursor);
@@ -44,13 +49,14 @@ export async function requireStorageRoom(
   env: Pick<Env, "BUCKET" | "DB" | "ACCOUNT_STORAGE_LIMIT_BYTES">,
   userId: string,
   incoming: number,
+  replaces?: string,
 ): Promise<void> {
   const everyone = settingLimit(env.ACCOUNT_STORAGE_LIMIT_BYTES);
   const account = await accountPlan(env.DB, userId);
   const plan = limitOf(account.values, "storage.bytes");
   if (everyone === null && plan === null) return;
   const limit = Math.min(everyone ?? Infinity, plan ?? Infinity);
-  const used = await storedBytes(env, userId, limit - incoming);
+  const used = await storedBytes(env, userId, limit - incoming, replaces);
   if (used + incoming <= limit) return;
   const refusal = limitRefusal(account, "storage.bytes", used, incoming)?.details as PlanRefusal | undefined;
   throw new ApiError(413, "This file does not fit in your account's storage. Delete files you no longer need, then try again.", {
