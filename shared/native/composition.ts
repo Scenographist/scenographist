@@ -98,13 +98,16 @@ export function nativeRegenerationDiff(previous: unknown, proposed: unknown, exp
     let at: typeof row | undefined = row;
     while (at) {if (old.get(at.id)?.locked) throw new Error(`Locked native instance or parent: ${at.id}`); at = at.parentId === null ? undefined : next.get(at.parentId);}
   }
-  const beforeRecipes = new Map(before.world.definitions.map(definition => [definition.id, compileNativeRecipe(definition)]));
-  const nextRecipes = new Map(after.world.definitions.map(definition => [definition.id, compileNativeRecipe(definition)]));
+  // Only names and sizes are kept: the meshes of both versions together would not fit in a Worker.
+  const featuresOf = (definition: (typeof before.world.definitions)[number]) => compileNativeRecipe(definition).features;
+  const oldFeaturesById = new Map(before.world.definitions.map(definition => [definition.id, featuresOf(definition)]));
+  const nextFeaturesById = new Map(after.world.definitions.map(definition =>
+    [definition.id, changedDefinitions.has(definition.id) ? featuresOf(definition) : oldFeaturesById.get(definition.id)!]));
   const removedPartEdits: { instanceId: string; featureId: string }[] = [];
   for (const row of before.instances) {
     const target = next.get(row.id);
-    const oldFeatures = row.definitionId === null ? [] : beforeRecipes.get(row.definitionId)!.features;
-    const newFeatures = target?.definitionId == null ? [] : nextRecipes.get(target.definitionId)!.features;
+    const oldFeatures = row.definitionId === null ? [] : oldFeaturesById.get(row.definitionId)!;
+    const newFeatures = target?.definitionId == null ? [] : nextFeaturesById.get(target.definitionId)!;
     for (const [featureId, edit] of Object.entries(row.partEdits ?? {})) {
       const previous = oldFeatures.find(feature => feature.id === featureId);
       const proposed = newFeatures.find(feature => feature.id === featureId);
@@ -120,7 +123,7 @@ export function nativeRegenerationDiff(previous: unknown, proposed: unknown, exp
   }
   const removedOverrides = before.instances.flatMap(row => {
     const target = next.get(row.id);
-    const features = target?.definitionId == null ? [] : nextRecipes.get(target.definitionId)!.features;
+    const features = target?.definitionId == null ? [] : nextFeaturesById.get(target.definitionId)!;
     const featureIds = new Set(features.map(feature => feature.id));
     return Object.entries(row.materialOverrides).filter(([featureId]) => !featureIds.has(featureId))
       .map(([featureId, materialId]) => ({ instanceId: row.id, featureId, materialId }));

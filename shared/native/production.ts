@@ -72,8 +72,8 @@ export function productionTriangles(r: ProductionRecipe): number {
     case 'curved_screen': return sheetTriangles(curveSteps(r.arc));
   }
 }
-/** Most triangles the shapes of one composition may add up to, so a saved scene cannot exhaust the Worker. */
-export const MOST_TRIANGLES = 300_000;
+/** Most triangles the shapes of one composition may add up to. One shape of this size needs about 48 MB while it is built, and a Worker has 128 MB in all. */
+export const MOST_TRIANGLES = 200_000;
 
 export interface ProductionMesh { positions: number[]; normals: number[]; uvs: number[]; indices: number[] }
 class Builder implements ProductionMesh {

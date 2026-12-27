@@ -3,7 +3,7 @@ import { validateBytes } from "gltf-validator";
 import { Box3, Mesh, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MOST_TRIANGLES, productionShapes, productionTriangles, type ProductionRecipe } from "@shared/native/production";
-import { nativeCompositionSchema } from "@shared/native/composition";
+import { nativeCompositionSchema, nativeRegenerationDiff } from "@shared/native/composition";
 import { compileNativeRecipe, nativeFeatureIds, nativeRecipeSchema } from "@shared/native/recipe";
 import { writeNativeGlb } from "@shared/native/glb";
 
@@ -77,6 +77,12 @@ describe("exact production shapes (#1157)", () => {
     expect(checked.success).toBe(false);
     expect(JSON.stringify(checked.error!.issues)).toMatch(why);
     expect(() => compileNativeRecipe({ ...base, ...shape })).toThrow();
+  });
+  it("compares two versions of a composition by the parts they name", () => {
+    const world = (revision: number, columns: number) => ({ version: 1, units: "m", id: "w", revision, definitions: [{ ...base, ...cases[2][1], id: "led", columns }, { ...base, ...cases[0][1], id: "pipe" }],
+      instances: [] });
+    const diff = nativeRegenerationDiff(world(0, 8), world(1, 9), 0);
+    expect(diff).toMatchObject({ changedDefinitionIds: ["led"], applicable: true });
   });
   it("limits how much detail one composition holds", () => {
     const big = (id: string) => ({ ...base, ...cases[3][1], id, rows: 60, seatsPerRow: 120, rise: 0, height: 0.85 });
