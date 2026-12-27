@@ -329,7 +329,9 @@ describe("the spend ceiling (#547)", () => {
       await env.DB.prepare("INSERT OR IGNORE INTO project_chats (id, project_id, user_id, title) VALUES (?, ?, ?, 'C')").bind(goneChat, gone, user.id).run();
       seen.push((await routes[name]({ confirm: confirm() })).status);
     }
-    expect(seen).toEqual([500, 500, 429]);
+    // A message says that its chat is gone; its image goes too (chat-outputs.test.ts).
+    const lost = name === "message" ? 404 : 500;
+    expect(seen).toEqual([lost, lost, 429]);
     expect(await balance()).toEqual({ available: 100 * MICRO, reserved: 0, spent: 0 });
   });
 
