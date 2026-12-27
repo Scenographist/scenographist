@@ -116,6 +116,58 @@ it("finds a decision whose answer was lost, and repeats the same one when nothin
   expect(itemOf("evd_2").revision).toBe(2);
 });
 
+it("says that an earlier choice was saved when another one is made after its answer was lost", async () => {
+  for (const second of ["Keep 2.00 m", "Use 2.20 m"]) {
+    all = [cited(1, 2), cited(2, 2.2)]; posts = []; loseAnswers = 1;
+    show();
+    await button("Keep 2.00 m");
+    fireEvent.change(reason(), { target: { value: "First reason" } });
+    intercept = (path, method) => (posts.length === 1 && method === "GET" && path.startsWith(base) ? new Response("", { status: 503 }) : undefined);
+    await press("Keep 2.00 m");
+    await screen.findByText(/it may be saved/);
+    fireEvent.change(reason(), { target: { value: "Second reason" } });
+    await press(second);
+    await screen.findByText(/^2\.00 m from Plan 1\.pdf is confirmed\. 2\.20 m is dismissed.*This is your earlier choice: it had been saved with the reason it had then/);
+    expect(posts).toHaveLength(2);
+    expect(screen.queryByText(/nothing was decided here|may be saved/)).toBeNull();
+    expect(screen.getAllByRole("group")[1].textContent).toContain("Reason: First reason");
+    cleanup();
+  }
+});
+
+it("takes its success message back when the two are opened again elsewhere", async () => {
+  show();
+  await press("Use 2.20 m");
+  await screen.findByText(/2\.20 m from Plan 2\.pdf is confirmed/);
+  change("evd_2", { status: "suggested" });
+  comeBack();
+  await screen.findByText(/A dismissed statement counts for nothing/);
+  change("evd_1", { status: "suggested" });
+  comeBack();
+  await button("Use 2.20 m");
+  expect(screen.queryByText(/is confirmed\. 2\.00 m is dismissed/)).toBeNull();
+});
+
+it("says what each one is about, and what else goes with the one that is dismissed", async () => {
+  all[0].item.decision.outputIds = ["opening", "door"];
+  show();
+  const use = await button("Use 2.20 m"), also = /2\.00 m is also the width of “door”\. If you choose 2\.20 m, that is dismissed too\./;
+  expect(screen.getAllByRole("group").map((side) => /About [a-z, ]+/.exec(side.textContent!)![0])).toEqual([expect.stringContaining("About opening, door"), expect.stringContaining("About opening")]);
+  const said = (one: HTMLElement) => one.getAttribute("aria-describedby")!.split(" ").map((part) => document.getElementById(part)!.textContent).join(" ");
+  expect(said(use)).toMatch(also);
+  expect(said(await button("Keep 2.00 m"))).not.toMatch(also);
+  fireEvent.click(use);
+  await screen.findByText(/2\.00 m is dismissed and kept in the history, also for “door”\./);
+});
+
+it("says that a confirmed size without its file still blocks others, and where to dismiss it", async () => {
+  change("evd_1", {}, { url: null, state: "missing" });
+  show();
+  expect((await screen.findByText(/It is still confirmed, and until you dismiss it, no different size for the same thing can be confirmed/)).textContent).toContain("The file of Plan 1.pdf was deleted");
+  expect(screen.queryByText(/does not count now/)).toBeNull();
+  expect(screen.getByRole("link", { name: "Dismiss it on the page of its reference" }).getAttribute("href")).toBe("/projects/p1/references/src_1?statement=evd_1");
+});
+
 it("keeps the reason when the request never arrived, or this browser belongs to another account now", async () => {
   show();
   await button("Use 2.20 m");

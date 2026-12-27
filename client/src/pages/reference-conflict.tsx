@@ -37,6 +37,7 @@ function Side({ projectId, cited, twin }: { projectId: string; cited: CitedEvide
       <div className="space-y-1">
         <p>{cited.sourceName}, version {cited.version}{twin && <span className="text-muted-foreground"> · the same reference</span>}</p>
         <p className="text-xs text-muted-foreground">{claimOf(item)} · written down by you, {day(item.createdAt)}</p>
+        <p className="text-xs text-muted-foreground">About {item.decision.outputIds.join(", ")}</p>
         <p className="text-xs"><span className={state.warn ? "text-amber-700 dark:text-amber-400" : undefined}>{state.text}</span>
           {item.rationale && <span className="text-muted-foreground"> · Reason: {item.rationale}</span>}</p>
       </div>
@@ -56,12 +57,14 @@ function Conflict({ account, projectId, project, a, b, pair, sides, arrived }: {
 }) {
   const client = useQueryClient(), refresh = useRefreshReferences(projectId), units = useDisplayUnits(), { recheck } = useAuth(), id = useId();
   const [reason, setReason] = useState(""), [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<ReactNode>(null), [news, setNews] = useState("");
+  const [failure, setFailure] = useState<ReactNode>(null);
+  /** What was asked for here, newest first. One whose answer was lost may be the one that was saved. */
+  const [sent, setSent] = useState<Resolution[]>([]), saved = sent.find((body) => isSaved(pair, body));
   const heading = useRef<HTMLHeadingElement>(null), newsLine = useRef<HTMLParagraphElement>(null), failed = useRef<HTMLDivElement>(null), mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => { if (arrived) heading.current?.focus(); }, [arrived]);
   // The pressed button leaves with the decision, or when there is nothing left to decide.
-  useEffect(() => { if (news) newsLine.current?.focus(); }, [news]);
+  useEffect(() => { if (saved) { setFailure(null); newsLine.current?.focus(); } }, [saved]);
   useEffect(() => { if (failure && document.activeElement === document.body) failed.current?.focus(); }, [failure]);
 
   // In the order they were written down, so that they stay in place when one is confirmed.
@@ -72,6 +75,12 @@ function Conflict({ account, projectId, project, a, b, pair, sides, arrived }: {
   const others = pair.conflicts.filter(({ evidence }) => sides.some((side) => isActive(side) && evidence.includes(side.item.id)) && evidence.some((one) => one !== a && one !== b));
   const intent = left.item.decision.intent, axis = intent.role === "dimension" ? intent.axis : undefined;
   const names = named?.outputs ?? left.item.decision.outputIds.filter((name) => right.item.decision.outputIds.includes(name));
+  /** What else a statement gives its size for: that goes with it when it is dismissed. */
+  const alsoAbout = (side: CitedEvidence) => side.item.decision.outputIds.filter((name) => !names.includes(name));
+  // Only while the two are as this page left them: they can be changed again in another tab.
+  const kept = saved?.keep === left.item.id ? left : right, dropped = kept === left ? right : left;
+  const news = saved && `${sizeOf(kept)} from ${kept.sourceName} is confirmed. ${sizeOf(dropped)} is dismissed and kept in the history${alsoAbout(dropped).length ? `, also for ${aboutText(alsoAbout(dropped))}` : ""}. The scene does not change.${
+    saved === sent[0] ? "" : " This is your earlier choice: it had been saved with the reason it had then, so your last press changed nothing."}`;
 
   const decide = async (keep: CitedEvidence, drop: CitedEvidence) => {
     if (busy) return;
@@ -85,9 +94,10 @@ function Conflict({ account, projectId, project, a, b, pair, sides, arrived }: {
       void refresh();
       if (!mounted.current) return;
       setBusy(false);
-      setNews(`${sizeOf(keep)} from ${keep.sourceName} is confirmed. ${sizeOf(drop)} is dismissed and kept in the history. The scene does not change.`);
     };
     const stop = (what: ReactNode) => { if (mounted.current) { setBusy(false); setFailure(what); } };
+    const tried = [body, ...sent];
+    setSent(tried);
     setBusy(true);
     setFailure(null);
     try {
@@ -103,11 +113,9 @@ function Conflict({ account, projectId, project, a, b, pair, sides, arrived }: {
       }
       if (found.kind === "early") return stop(<p>{found.message}</p>);
       const now = await loadPair(projectId, a, b).then((read) => { store(read); return read; }, () => undefined);
-      if (found.kind === "lost") {
-        if (!now) return stop(<p>The answer did not arrive, so it may be saved. Choose again: nothing is saved twice.</p>);
-        // Saved after all: only the answer was lost.
-        if (isSaved(now, body)) return done();
-      }
+      // Saved after all: only the answer was lost, to this press or to an earlier one.
+      if (now && tried.some((one) => isSaved(now, one))) return done();
+      if (found.kind === "lost" && !now) return stop(<p>The answer did not arrive, so it may be saved. Choose again: nothing is saved twice.</p>);
       const same = now?.sides.every((side) => !side || side.item.revision === (side.item.id === body.keep ? body.baseRevisions.keep : body.baseRevisions.drop));
       if (found.kind === "lost" && same) return stop(<p>The answer did not arrive, and nothing is saved so far. Your reason stays here: choose again.</p>);
       if (found.kind === "lost" || found.kind === "changed") return stop(<p>One of the two changed meanwhile, so nothing was decided here. Look at both again.</p>);
@@ -118,10 +126,10 @@ function Conflict({ account, projectId, project, a, b, pair, sides, arrived }: {
   };
 
   const button = (keep: CitedEvidence, drop: CitedEvidence) => {
-    const kept = left.item.status === "confirmed" || right.item.status === "confirmed" ? keep.item.status === "confirmed" : keep === left;
+    const stays = left.item.status === "confirmed" || right.item.status === "confirmed" ? keep.item.status === "confirmed" : keep === left;
     const blocked = !!whyNotConfirm(keep.item, { state: fileState(keep), version: keep.version });
-    return <Button key={keep.item.id} type="button" variant="outline" className="min-h-11 aria-disabled:opacity-50" aria-disabled={busy || blocked} aria-describedby={blocked ? `${id}-${keep.item.id}` : `${id}-then`}
-      onClick={() => { if (!blocked) void decide(keep, drop); }}>{kept ? "Keep" : "Use"} {sizeOf(keep)}</Button>;
+    return <Button key={keep.item.id} type="button" variant="outline" className="min-h-11 aria-disabled:opacity-50" aria-disabled={busy || blocked} aria-describedby={blocked ? `${id}-${keep.item.id}` : `${id}-then${alsoAbout(drop).length ? ` ${id}-also-${drop.item.id}` : ""}`}
+      onClick={() => { if (!blocked) void decide(keep, drop); }}>{stays ? "Keep" : "Use"} {sizeOf(keep)}</Button>;
   };
   const blocks = [left, right].map((side) => ({ side, why: whyNotConfirm(side.item, { state: fileState(side), version: side.version }) })).filter(({ why }) => why);
 
@@ -144,6 +152,8 @@ function Conflict({ account, projectId, project, a, b, pair, sides, arrived }: {
             <Button asChild variant="ghost" className="min-h-11 underline underline-offset-4"><Link href={libraryHref(projectId)}>Decide later</Link></Button></>,
           note: <div className="space-y-1 text-sm">
             <p id={`${id}-then`}>The other one is dismissed and kept in the history. The scene does not change.</p>
+            {[left, right].map((side) => alsoAbout(side).length > 0 && <p key={side.item.id} id={`${id}-also-${side.item.id}`} className="text-foreground">
+              {sizeOf(side)} is also the {axis} of {aboutText(alsoAbout(side))}. If you choose {sizeOf(side === left ? right : left)}, that is dismissed too. To keep it, correct {sizeOf(side)} on the page of its reference instead, so that it is only about {aboutText(alsoAbout(side))}.</p>)}
             <p>“Decide later” saves nothing: both stay as they are.</p>
             {blocks.map(({ side, why }) => <p key={side.item.id} id={`${id}-${side.item.id}`} className="text-foreground">{sizeOf(side)}: {why}</p>)}
             {blocks.length === 2 && <p className="text-foreground">So neither can be chosen here. Correct or dismiss one on the page of its reference.</p>}
@@ -164,12 +174,14 @@ function Conflict({ account, projectId, project, a, b, pair, sides, arrived }: {
 /** Why there is nothing to choose between now. */
 function NotOpen({ projectId, left, right, sizeOf }: { projectId: string; left: CitedEvidence; right: CitedEvidence; sizeOf: (side: CitedEvidence) => string }) {
   const both = [left, right], kept = both.find(({ item }) => item.status === "confirmed"), corrected = both.find((side) => side.replacedBy), dismissed = both.find(({ item }) => item.status === "dismissed");
-  const gone = both.find((side) => fileState(side) !== "ready"), waiting = both.find(({ item }) => item.status === "needs-review");
+  const lost = both.filter((side) => fileState(side) !== "ready"), gone = lost.find((side) => side === kept) ?? lost[0], waiting = both.find(({ item }) => item.status === "needs-review");
   return (
     <p className="rounded-md border px-4 py-2.5 text-sm">{
       corrected ? <>The statement “{corrected.item.text}” was corrected, so these two are not compared any more. <Link href={statementHref(projectId, corrected, corrected.replacedBy!)} className={linkClass}>Open the correction</Link></>
       : dismissed && kept ? `This is decided: ${sizeOf(kept)} is confirmed, and ${sizeOf(dismissed)} is dismissed and kept in the history.`
       : dismissed ? "A dismissed statement counts for nothing, so there is nothing to choose between."
+      // The server still refuses to confirm another size beside a confirmed one, with or without its file.
+      : gone && gone === kept ? <>The file of {gone.sourceName} was {fileState(gone) === "missing" ? "deleted" : "withdrawn"}, so its {sizeOf(gone)} cannot be compared here. It is still confirmed, and until you dismiss it, no different size for the same thing can be confirmed. <Link href={statementHref(projectId, gone)} className={linkClass}>Dismiss it on the page of its reference</Link></>
       : gone ? `The file of ${gone.sourceName} was ${fileState(gone) === "missing" ? "deleted" : "withdrawn"}. What was read in it does not count now, so there is nothing to choose between.`
       : waiting ? `The file of ${waiting.sourceName} was replaced. What was read in the earlier version is not compared until you check it again on the page of its reference.`
       : "These two statements do not disagree."}</p>

@@ -218,6 +218,14 @@ async function requireNoConflict(env: Env, scope: EvidenceScope, itemId: string,
   const found = conflictsIn([...results.map(toItem), { id: itemId, version: 1, status: "confirmed", decision }]).filter((c) => c.evidence.includes(itemId));
   if (found.length) throw conflict("This conflicts with a confirmed size. Dismiss or correct that one first.", found);
 }
+/**
+ * The same rule inside the write, for a size confirmed by another request after the check above. The names are SQL
+ * parameters: the decision to confirm, the project, the account, and the statements that do not count.
+ */
+const noOtherSize = (decision: string, project: string, user: string, except: string) => `NOT EXISTS (SELECT 1 FROM evidence_items o, json_each(o.decision, '$.outputIds') name
+    WHERE o.project_id = ${project} AND o.user_id = ${user} AND o.id NOT IN (${except}) AND o.status = 'confirmed' AND json_extract(o.decision, '$.intent.role') = 'dimension'
+      AND json_extract(o.decision, '$.intent.axis') = json_extract(${decision}, '$.intent.axis') AND abs(json_extract(o.decision, '$.intent.metres') - json_extract(${decision}, '$.intent.metres')) > 0.0005
+      AND name.value IN (SELECT value FROM json_each(${decision}, '$.outputIds')))`;
 const byOperation = (env: Env, scope: EvidenceScope, operationId: string) =>
   env.DB.prepare("SELECT * FROM evidence_items WHERE project_id = ? AND user_id = ? AND operation_id = ?").bind(scope.projectId, scope.userId, operationId).first<ItemRow>();
 type Statement = Pick<z.infer<typeof newEvidence>, "version" | "text" | "decision">;
@@ -264,9 +272,13 @@ export async function reviewStatement(env: Env, scope: EvidenceScope, itemId: st
     await requireNoConflict(env, scope, itemId, decision);
   }
   const { meta } = await env.DB.prepare(`UPDATE evidence_items SET status = ?1, rationale = ?2, decision = ?3, version = CASE WHEN ?1 = 'confirmed' THEN ?4 ELSE version END, revision = revision + 1, updated_at = ?5
-    WHERE id = ?6 AND user_id = ?7 AND revision = ?8 AND corrected_by IS NULL AND EXISTS (SELECT 1 FROM evidence_sources s WHERE s.id = source_id AND s.version = ?4)`)
-    .bind(input.decision === "confirm" ? "confirmed" : "dismissed", input.rationale, JSON.stringify(decision), input.version, now(), itemId, scope.userId, input.baseRevision).run();
-  if (!meta.changes) throw changed();
+    WHERE id = ?6 AND user_id = ?7 AND revision = ?8 AND corrected_by IS NULL AND EXISTS (SELECT 1 FROM evidence_sources s WHERE s.id = source_id AND s.version = ?4)
+      AND (?1 <> 'confirmed' OR ${noOtherSize("?3", "?9", "?7", "?6")})`)
+    .bind(input.decision === "confirm" ? "confirmed" : "dismissed", input.rationale, JSON.stringify(decision), input.version, now(), itemId, scope.userId, input.baseRevision, scope.projectId).run();
+  if (!meta.changes) {
+    if (input.decision === "confirm") await requireNoConflict(env, scope, itemId, decision);
+    throw changed();
+  }
   return toItem(await itemRow(env, scope, itemId));
 }
 
@@ -298,10 +310,14 @@ export async function resolveConflict(env: Env, scope: EvidenceScope, input: z.i
   await env.DB.prepare(`UPDATE evidence_items SET status = CASE id WHEN ?1 THEN 'confirmed' ELSE 'dismissed' END, rationale = ?3, revision = revision + 1, updated_at = ?4
     WHERE id IN (?1, ?2) AND project_id = ?5 AND user_id = ?6 AND NOT (id = ?1 AND status = 'confirmed')
       AND 2 = (SELECT COUNT(*) FROM evidence_items i JOIN evidence_sources s ON s.id = i.source_id AND s.version = i.version
-        WHERE (i.id = ?1 AND i.revision = ?7) OR (i.id = ?2 AND i.revision = ?8))`)
-    .bind(keep.id, drop.id, rationale, now(), scope.projectId, scope.userId, base.keep, base.drop).run();
+        WHERE (i.id = ?1 AND i.revision = ?7) OR (i.id = ?2 AND i.revision = ?8))
+      AND ${noOtherSize("?9", "?5", "?6", "?1, ?2")}`)
+    .bind(keep.id, drop.id, rationale, now(), scope.projectId, scope.userId, base.keep, base.drop, JSON.stringify(keep.decision)).run();
   const after = await read();
-  if (!settled(after)) throw stale(after);
+  if (!settled(after)) {
+    await requireNoConflict(env, scope, keep.id, keep.decision, drop.id);
+    throw stale(after);
+  }
   return answer(after);
 }
 
@@ -320,14 +336,18 @@ export async function correctStatement(env: Env, scope: EvidenceScope, itemId: s
   await env.DB.batch([
     env.DB.prepare(`UPDATE evidence_items SET status = 'dismissed', corrected_by = ?1, revision = revision + 1, updated_at = ?2
       WHERE id = ?3 AND user_id = ?4 AND revision = ?5 AND corrected_by IS NULL AND EXISTS (SELECT 1 FROM evidence_sources s WHERE s.id = source_id AND s.version = ?6)
-        AND NOT EXISTS (SELECT 1 FROM evidence_items o WHERE o.project_id = ?7 AND o.operation_id = ?8)`)
-      .bind(nextId, at, itemId, scope.userId, input.baseRevision, input.version, scope.projectId, input.operationId),
+        AND NOT EXISTS (SELECT 1 FROM evidence_items o WHERE o.project_id = ?7 AND o.operation_id = ?8)
+        AND ${noOtherSize("?9", "?7", "?4", "?3")}`)
+      .bind(nextId, at, itemId, scope.userId, input.baseRevision, input.version, scope.projectId, input.operationId, JSON.stringify(input.decision)),
     env.DB.prepare(`${INSERT}
       SELECT ?1, user_id, project_id, source_id, ?2, ?3, ?4, 'confirmed', ?5, 1, id, ?6, ?7, ?8, ?8 FROM evidence_items WHERE id = ?9 AND corrected_by = ?1`)
       .bind(nextId, input.version, input.text, JSON.stringify(input.decision), input.rationale, searchText(source.name, input.text, input.decision), input.operationId, at, itemId),
   ]);
   const saved = await byOperation(env, scope, input.operationId);
-  if (!saved) throw changed();
+  if (!saved) {
+    await requireNoConflict(env, scope, itemId, input.decision);
+    throw changed();
+  }
   return { item: replay(saved, input, itemId, row.source_id), added: saved.id === nextId };
 }
 

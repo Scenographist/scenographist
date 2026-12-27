@@ -34,6 +34,10 @@ and each statement on a reference's page links to the ones it disagrees with.
 - **Keep** or **Use** settles the pair with `POST /resolve`. An empty reason is stored as "Kept 2.20 m instead of
   2.00 m". **Decide later** saves nothing. The scene does not change.
 - **More than two** are settled one pair at a time. The page then lists the pairs that are left, as "Not settled yet".
+- **A statement about more than one thing** loses its size for all of them when it is dismissed. The page names the others
+  before the choice.
+- **A confirmed size whose file is gone** is not compared, but it still blocks other sizes. The page says so and links to
+  where it can be dismissed.
 - **After a lost answer** it reads both statements again, and the same request can be repeated.
 
 The pages leave out what the server has no field for: where a source came from, renaming it, members who may see it, a
@@ -54,7 +58,8 @@ no dismissed ones). They cannot set pins.
 - **Project.** Every query names the account and the project. An ID from another project answers "not found", exactly
   like one that never existed. The same bytes in two projects share no approval, statement, picture or count.
 - **Suggestions.** Every statement starts as a suggestion. Its words are data and are never followed as instructions.
-- **Sizes.** A size needs a known scale, and a photo has none. Two confirmed sizes for one output are refused; a search
+- **Sizes.** A size needs a known scale, and a photo has none. Two confirmed sizes for one output are refused, also when two requests confirm them at the
+  same moment; a search
   shows a conflict between suggestions too, also when only one side matches the words.
 - **Settling two sizes.** One request confirms `keep` and dismisses `drop`, or changes neither. It is refused when either
   one changed since it was read (409, with both revisions now), when the two do not disagree any more or a file is gone,

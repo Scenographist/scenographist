@@ -286,6 +286,19 @@ describe("statements", () => {
       expect((await stored()).map((row) => row.status).sort()).toEqual(["confirmed", "dismissed"]);
     });
 
+    it("never leaves two different sizes confirmed when several are confirmed at once", async () => {
+      const [one, two, three, four] = [await wall(plan1, 4), await wall(plan1, 5), await wall(plan2, 6), await wall(plan2, 7)];
+      const correct = (item: EvidenceItem, metres: number) => call(owner, at(a, `/${item.id}/correct`), "POST",
+        { operationId: crypto.randomUUID(), baseRevision: item.revision, version: item.version, text: `Wall ${metres} m`, decision: about(plan2.fileId, width(metres)), rationale: "Read again" });
+      for (const both of [() => [settle(one, two), settle(three, four)], () => [settle(one, two), confirm(a, three)], () => [confirm(a, one), confirm(a, three)], () => [settle(one, two), correct(three, 8)]]) {
+        await env.DB.exec("UPDATE evidence_items SET status = 'suggested', revision = 1, rationale = NULL");
+        const answers = await Promise.all<{ status: number; text: string }>(both()), refused = answers.find((r) => r.status === 409);
+        expect(answers.filter((r) => r.status < 300)).toHaveLength(1);
+        expect(refused!.text).toContain("This conflicts with a confirmed size");
+        expect((await stored()).filter((row) => row.status === "confirmed")).toHaveLength(1);
+      }
+    });
+
     it("refuses what does not disagree, cannot be confirmed, or has no file any more", async () => {
       const one = await wall(plan1, 4), same = await wall(plan2, 4), door = await wall(plan2, 5, about(plan2.fileId, width(5), ["door"])), unscaled = await wall(plan2, 5, about(plan2.fileId, width(5, null)));
       const photo = await wall(plan2, 6, { ...about(plan2.fileId, width(6)), locator: { kind: "image", fileId: plan2.fileId, region: box } } as ReturnType<typeof about>);
@@ -309,6 +322,14 @@ describe("statements", () => {
       expect([refused.status, refused.text.includes(one.id)]).toEqual([409, true]);
       await settle(one, two);
       expect((await find(a)).conflicts.map((c) => c.evidence)).toEqual([[one.id, three.id].sort()]);
+    });
+
+    it("keeps a confirmed size without its file in the way until it is dismissed", async () => {
+      const one = await confirmed(a, plan1, "Wall 4 m", about(plan1.fileId, width(4))), two = await wall(plan2, 5), three = await wall(plan2, 6);
+      await env.BUCKET.delete((await env.BUCKET.list()).objects.map((o) => o.key).filter((key) => key.endsWith(plan1.fileId)));
+      expect((await settle(two, three)).text).toContain(one.id);
+      expect((await confirm(a, one, one.version, "dismiss")).status).toBe(200);
+      expect((await settle(two, three)).status).toBe(200);
     });
 
     it("finds nothing of another project or account", async () => {
