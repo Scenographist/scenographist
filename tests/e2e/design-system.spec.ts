@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type BrowserContext } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
 import { openAllScenes } from './home';
 
@@ -63,11 +63,15 @@ for (const viewport of viewports) {
   });
 }
 
-test('keyboard focus, Projects recovery and established interfaces remain usable at supported sizes', async ({ page, context }, testInfo) => {
-  test.setTimeout(120_000);
-  await fixtureOwner(context,'workspace-ui');
+/** A project with one scene, for its own account: the pages of one screen size together come near the limit of 100 requests a minute. */
+async function seeded(context: BrowserContext, group: string) {
+  await fixtureOwner(context, `workspace-ui-${group}`);
   const project = await (await context.request.post('/api/projects', { data: { title: 'Orbital Opera', category: 'stage-design', chatType: 'concept' } })).json();
-  const scene = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Orbital Opera, main stage', bounds: { width: 24, depth: 18, height: 12 } } })).json();
+  return await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Orbital Opera, main stage', bounds: { width: 24, depth: 18, height: 12 } } })).json() as { id: string; title: string };
+}
+
+test('Projects are read again after a failure, and Commands takes the keyboard focus', async ({ page, context }) => {
+  await seeded(context, 'recovery');
   let failProjects = true;
   await page.route('**/api/projects', (route) => failProjects ? route.fulfill({ status: 503, body: JSON.stringify({ error: 'Project store unavailable' }) }) : route.continue());
   await page.goto('/projects');
@@ -80,73 +84,76 @@ test('keyboard focus, Projects recovery and established interfaces remain usable
   await expect(page.getByPlaceholder('Find a command')).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog', { name: 'Commands', exact: true })).toHaveCount(0);
-  for (const viewport of viewports) {
-    await page.setViewportSize(viewport);
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    for (const route of ['/dashboard', '/projects', '/queue', '/settings', '/apps', `/studio/${scene.id}`]) {
-      await page.goto(route);
-      if (route.startsWith('/studio/')) {
-        await expect(page.getByRole('heading', { name: scene.title, exact: true })).toBeVisible();
-        await page.getByRole('button', { name: 'Dress 2', exact: true }).click();
-        await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
-        if (viewport.width < 1024) await expect(page.getByRole('button', { name: 'Outliner', exact: true })).toBeVisible();
-      } else if (route === '/settings') {
-        const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
-        await expect(settings).toBeVisible();
-        await expect(settings.getByRole('button', { name: 'Close settings' })).toBeVisible();
-        // #154: on phones the sections open from the Section chooser.
-        if (await settings.getByTestId('settings-section-chooser').isVisible()) await settings.getByTestId('settings-section-chooser').click();
-        await settings.getByRole('button', { name: 'Appearance', exact: true }).click();
-        await expect(settings.getByText('Theme', { exact: true })).toBeVisible();
-      } else {
-        await expect(page.locator('main').getByRole('heading').first()).toBeVisible();
-        if (route === '/dashboard') {
-          await openAllScenes(page);
-          const card = page.getByTestId(`scene-card-${scene.id}`);
-          await card.hover();
-          await expect(card).toHaveCSS('border-top-color', 'rgb(27, 29, 31)');
-        }
-        if (route === '/apps') {
-          const action = page.getByRole('button', { name: 'Integration unavailable', exact: true });
-          await expect(action).toBeDisabled();
-          // Measure the card and its button in the same frame, after web fonts
-          // load: the font swap moves the card, so two separate reads can
-          // straddle it and report a 1 px overflow that never renders.
-          await page.evaluate(() => document.fonts.ready);
-          const { card, button } = await action.evaluate((el) => {
-            const box = (r: DOMRect) => ({ y: r.top, height: r.height });
-            return { card: box(el.closest('[data-testid="featured-integration"]')!.getBoundingClientRect()), button: box(el.getBoundingClientRect()) };
-          });
-          expect(button!.y).toBeGreaterThanOrEqual(card!.y);
-          expect(button!.y + button!.height).toBeLessThanOrEqual(card!.y + card!.height);
-          // #154: categories are radios in the one Filters sheet.
-          await page.getByTestId('apps-filters-open').click();
-          const filters = page.getByRole('dialog', { name: 'Filters', exact: true });
-          await filters.getByRole('radio', { name: 'Images', exact: true }).click();
-          await expect(filters.getByRole('radio', { name: 'Images', exact: true })).toHaveAttribute('aria-checked', 'true');
-          await expect(filters.getByRole('radio', { name: 'All', exact: true })).toHaveAttribute('aria-checked', 'false');
-          await page.keyboard.press('Escape');
-          await expect(page.getByRole('button', { name: 'Remove filter Category: Images', exact: true })).toBeVisible();
-        }
+});
+
+for (const viewport of viewports) test(`established interfaces remain usable at ${viewport.name}`, async ({ page, context }, testInfo) => {
+  test.setTimeout(120_000);
+  const scene = await seeded(context, viewport.name);
+  await page.setViewportSize(viewport);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  for (const route of ['/dashboard', '/projects', '/queue', '/settings', '/apps', `/studio/${scene.id}`]) {
+    await page.goto(route);
+    if (route.startsWith('/studio/')) {
+      await expect(page.getByRole('heading', { name: scene.title, exact: true })).toBeVisible();
+      await page.getByRole('button', { name: 'Dress 2', exact: true }).click();
+      await expect(page.getByLabel('Scene viewport').getByText(/fps/).first()).toBeVisible();
+      if (viewport.width < 1024) await expect(page.getByRole('button', { name: 'Outliner', exact: true })).toBeVisible();
+    } else if (route === '/settings') {
+      const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+      await expect(settings).toBeVisible();
+      await expect(settings.getByRole('button', { name: 'Close settings' })).toBeVisible();
+      // #154: on phones the sections open from the Section chooser.
+      if (await settings.getByTestId('settings-section-chooser').isVisible()) await settings.getByTestId('settings-section-chooser').click();
+      await settings.getByRole('button', { name: 'Appearance', exact: true }).click();
+      await expect(settings.getByText('Theme', { exact: true })).toBeVisible();
+    } else {
+      await expect(page.locator('main').getByRole('heading').first()).toBeVisible();
+      if (route === '/dashboard') {
+        await openAllScenes(page);
+        const card = page.getByTestId(`scene-card-${scene.id}`);
+        await card.hover();
+        await expect(card).toHaveCSS('border-top-color', 'rgb(27, 29, 31)');
       }
-      await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(7, 9, 11)');
-      await expect(page.locator('body')).toHaveCSS('font-family', /JetBrains Mono/);
-      await expect(page.getByLabel('Workspace status')).toHaveCount(1);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await testInfo.attach(`${viewport.name}-${route.split('/')[1]}`, { body: await page.screenshot(), contentType: 'image/png' });
+      if (route === '/apps') {
+        const action = page.getByRole('button', { name: 'Integration unavailable', exact: true });
+        await expect(action).toBeDisabled();
+        // Measure the card and its button in the same frame, after web fonts
+        // load: the font swap moves the card, so two separate reads can
+        // straddle it and report a 1 px overflow that never renders.
+        await page.evaluate(() => document.fonts.ready);
+        const { card, button } = await action.evaluate((el) => {
+          const box = (r: DOMRect) => ({ y: r.top, height: r.height });
+          return { card: box(el.closest('[data-testid="featured-integration"]')!.getBoundingClientRect()), button: box(el.getBoundingClientRect()) };
+        });
+        expect(button!.y).toBeGreaterThanOrEqual(card!.y);
+        expect(button!.y + button!.height).toBeLessThanOrEqual(card!.y + card!.height);
+        // #154: categories are radios in the one Filters sheet.
+        await page.getByTestId('apps-filters-open').click();
+        const filters = page.getByRole('dialog', { name: 'Filters', exact: true });
+        await filters.getByRole('radio', { name: 'Images', exact: true }).click();
+        await expect(filters.getByRole('radio', { name: 'Images', exact: true })).toHaveAttribute('aria-checked', 'true');
+        await expect(filters.getByRole('radio', { name: 'All', exact: true })).toHaveAttribute('aria-checked', 'false');
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('button', { name: 'Remove filter Category: Images', exact: true })).toBeVisible();
+      }
     }
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
-    await expect(page.getByRole('dialog', { name: 'Export', exact: true })).toBeVisible();
+    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(7, 9, 11)');
+    await expect(page.locator('body')).toHaveCSS('font-family', /JetBrains Mono/);
+    await expect(page.getByLabel('Workspace status')).toHaveCount(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.getByTestId('pack-stage').click();
-    // File fidelity and targets sit under Check files (#140).
-    await page.getByRole('dialog', { name: 'Export', exact: true }).getByText('Check files', { exact: true }).click();
-    await expect(page.getByRole('dialog', { name: 'Export', exact: true }).getByText('exact', { exact: true }).first()).toBeVisible();
-    // Each target says what this package does with it, not only that a writer exists (#842).
-    await expect(page.getByRole('dialog', { name: 'Export', exact: true }).getByText('Included', { exact: true }).first()).toBeVisible();
-    await testInfo.attach(`${viewport.name}-export`, { body: await page.screenshot(), contentType: 'image/png' });
-    await page.getByRole('tab', { name: 'Live link', exact: true }).click();
-    await testInfo.attach(`${viewport.name}-integrations`, { body: await page.screenshot(), contentType: 'image/png' });
-    await page.keyboard.press('Escape');
+    await testInfo.attach(`${viewport.name}-${route.split('/')[1]}`, { body: await page.screenshot(), contentType: 'image/png' });
   }
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Export', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByTestId('pack-stage').click();
+  // File fidelity and targets sit under Check files (#140).
+  await page.getByRole('dialog', { name: 'Export', exact: true }).getByText('Check files', { exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Export', exact: true }).getByText('exact', { exact: true }).first()).toBeVisible();
+  // Each target says what this package does with it, not only that a writer exists (#842).
+  await expect(page.getByRole('dialog', { name: 'Export', exact: true }).getByText('Included', { exact: true }).first()).toBeVisible();
+  await testInfo.attach(`${viewport.name}-export`, { body: await page.screenshot(), contentType: 'image/png' });
+  await page.getByRole('tab', { name: 'Live link', exact: true }).click();
+  await testInfo.attach(`${viewport.name}-integrations`, { body: await page.screenshot(), contentType: 'image/png' });
+  await page.keyboard.press('Escape');
 });
