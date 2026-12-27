@@ -766,12 +766,12 @@ export default function Studio() {
     showDock();
   };
   const selection = scene.objects.filter((o) => selected.includes(o.id));
-  const edit = (ops: SceneOp[]) => {
+  const edit = (ops: SceneOp[], saved?: () => void) => {
     // #137: the Guided list marks what this visit changed.
     const ids = ops.flatMap((op) => op.type === "add" ? [op.object.id] : "id" in op ? [op.id] : []);
     if (ids.some((objectId) => !edited.has(objectId))) setEdited((current) => new Set(Array.from(current).concat(ids)));
     setRailOutcome(null);
-    void query.edit(ops, (revision) => desk?.edited(ops, revision));
+    void query.edit(ops, (revision) => { desk?.edited(ops, revision); saved?.(); });
   };
   const objectJobs = sceneJobs.data?.jobs ?? [];
   // Record a loaded model's triangles and box once per job (#9).

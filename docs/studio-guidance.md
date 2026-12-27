@@ -77,6 +77,22 @@ so, with Show all. It follows the selection and ends with it, with Show all, or 
 Studio is left; a walk is through the whole scene. Hide and show in Groups, hide and lock are
 saved edits, and it is neither of them.
 
+**Assumed sizes.** A scene made from a parts list, or blank, can have sizes nobody gave
+(`scene-foundation.md`). With nothing selected, no proposal open and no walk, one line under
+the scene counts them in parts: "4 parts have assumed sizes", Accept all, Check them and Not
+now, which puts the line away until the page is loaded again. Check them shows one part at a time with all its
+open sizes. Keep accepts them; a typed size is saved for every unit of the part in one edit,
+and what was not typed is accepted with it; Leave it assumed goes on. Enter in a field does
+the same as the button, Escape goes back to Check them. A locked part can be kept, not
+changed. The room can be accepted; for another size, start a new scene. Precision has **Parts
+and sizes**, with the room and every recorded part, Accept, and Mark as assumed again. A part
+there leads to the size fields of its first object. Dashed lines mark what is assumed, only
+while the words are on the screen too; an open proposal's outlines take their place. Accept
+all is one revision. It keeps the undo steps before it, counts as this page's own change
+for Undo of a request, and does not start the guided path again. Undo itself covers objects
+only. On a phone all of this is in Scene tools, and nothing is added over the scene. None of
+it asks a model or costs anything.
+
 **Precision** is one panel beside the scene, opened from the header, with More, with
 Shift+K, with O (at the object list) or with I (at all fields). It has the selection's
 sizes, moves with an arrow step of 10 mm, 50 mm or 0.1 m, and its lock; then one row open

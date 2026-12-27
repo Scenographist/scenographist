@@ -9,6 +9,7 @@
  * the Studio page passes them in, so a switch keeps all of them.
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type MutableRefObject, type RefObject } from "react";
+import { ASSUMED_SIZES_KEY, openParts } from "@shared/assumed-sizes";
 import { blockoutSettings, type Scene, type SceneObject, type SceneOp } from "@shared/scene";
 import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -22,6 +23,8 @@ import { focusFirstOf, nothingFocused, onceFocusReturned } from "@/lib/return-fo
 import { cn } from "@/lib/utils";
 import { useLargeText } from "@/hooks/use-large-text";
 import { AskShown } from "./ask-voice";
+import { assumedOutlines, outlinedBoxes } from "./assumed-outlines";
+import { AssumedSizesRow, AssumedSizesStrip, checkedPart, FIRST_PART } from "./assumed-sizes";
 import { drawToOp } from "./blockout";
 import { canDuplicate, duplicateOp } from "./duplicate";
 import { savedDetail, useToday } from "./saved-time";
@@ -113,6 +116,8 @@ const NOTHING: string[] = [];
 const pathStorage = () => { try { return window.localStorage; } catch { return undefined; } };
 /** Scenes walked since the page was opened: the handoff is their next action, also after a visit to Advanced or Field. */
 export const walkedScenes = new Set<string>();
+/** Scenes whose line about assumed sizes was put away with "Not now", until the page is loaded again. */
+export const quietScenes = new Set<string>();
 
 export function GuidedSaveState({ pending, connection, refused, unsaved, savedAt, take, compact = false, inline = false }: { pending: boolean; connection: string; refused?: string; unsaved?: string | null; savedAt?: string; take?: number; compact?: boolean; inline?: boolean }) {
   useToday();
@@ -176,7 +181,8 @@ export function GuidedStudio({
   mobile: boolean;
   onSelect: (id: string, extend: boolean) => void;
   setSelected: (ids: string[]) => void;
-  onEdit: (ops: SceneOp[]) => void;
+  /** saved: told once the server has it. */
+  onEdit: (ops: SceneOp[], saved?: () => void) => void;
   disabled: boolean;
   assetUrl: (key: string) => string;
   history: History;
@@ -293,6 +299,8 @@ export function GuidedStudio({
   // Counts the sizes put back with a press: the fields start again from what is saved.
   const [backs, setBacks] = useState(0);
   const [renaming, setRenaming] = useState(false);
+  // Where the check of assumed sizes is; null while it is closed.
+  const [checkAt, setCheckAt] = useState<number | null>(null);
   const adjustButton = useRef<HTMLButtonElement>(null),
     toolsButton = useRef<HTMLButtonElement | null>(null),
     nextButton = useRef<HTMLButtonElement>(null),
@@ -422,7 +430,7 @@ export function GuidedStudio({
   };
   // A phone's sheets lie over the object list, under the scene or beside it, so the scene stays whole (#137, #543).
   const [dock, setDock] = useState<HTMLElement | null>(null), [said, setSaid] = useState<HTMLElement | null>(null);
-  const [askSlot, setAskSlot] = useState<HTMLElement | null>(null), [toolsBody, setToolsBody] = useState<HTMLElement | null>(null), [precisionBody, setPrecisionBody] = useState<HTMLElement | null>(null);
+  const [askSlot, setAskSlot] = useState<HTMLElement | null>(null), [toolsBody, setToolsBody] = useState<HTMLElement | null>(null), [sizesSlot, setSizesSlot] = useState<HTMLElement | null>(null), [precisionBody, setPrecisionBody] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (nothingFocused()) moving.current?.field.focus({ preventScroll: true });
   }, [mobile, askOpen, toolsOpen, precise, askSlot, toolsBody, precisionBody]);
@@ -612,6 +620,7 @@ export function GuidedStudio({
     else if (askOpen) closeAsk();
     else if (panelShown) closePanel();
     else if (pathShown) closePath();
+    else if (checkAt !== null && sizesShown) setCheckAt(null);
     else return false;
     return true;
   };
@@ -619,7 +628,7 @@ export function GuidedStudio({
   liveStepBack.current = stepBack;
   // Enter applies a length by leaving the field, so focus can rest on the
   // page; Esc from there still steps back and returns focus to the row (#137).
-  const layered = placing || precise || talkBeside || toolsOpen || askOpen || panelShown || pathShown;
+  const layered = placing || precise || talkBeside || toolsOpen || askOpen || panelShown || pathShown || checkAt !== null;
   useEffect(() => {
     if (!layered) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -716,6 +725,17 @@ export function GuidedStudio({
     setAlone(on);
     announce(on ? `Only ${aloneName} shown. The scene itself is as it was.` : "The whole scene is drawn again.");
   };
+  // The sizes nobody gave: the part being checked, and their outlines, which give way to a proposal's.
+  const assumed = useMemo(() => openParts(scene), [scene.objects, scene.settings, scene.bounds]);
+  const [quiet, setQuiet] = useState(() => quietScenes.has(scene.id));
+  useEffect(() => { setCheckAt(null); setQuiet(quietScenes.has(scene.id)); }, [scene.id]);
+  const sizesShown = !walking && !askWaiting && (mobile ? toolsOpen : !selected.length && (checkAt !== null || !quiet));
+  const checking = sizesShown ? checkedPart(assumed, checkAt) : undefined;
+  // Dashes alone say nothing: they are drawn where the words are, too.
+  const dashed = mobile ? toolsOpen : !quiet || !!checking || (precise && rowAt === "sizes");
+  // A new function draws the whole scene again, so it stays the same one until a line has to move.
+  const boxes = useMemo(() => JSON.stringify(outlinedBoxes(scene, !dashed ? [] : checking ? [checking] : assumed, parts?.isolated ? [] : onlyShown ? aloneIds : undefined)), [scene.objects, scene.bounds, assumed, dashed, checking, parts?.isolated, onlyShown, aloneIds]);
+  const assumedExtras = useMemo(() => assumedOutlines(JSON.parse(boxes)), [boxes]);
   const next = guidedNextAction(scene, { walked, canWalk });
   const nextRun = useRef(() => {});
   nextRun.current = () => {
@@ -1011,7 +1031,7 @@ export function GuidedStudio({
             restartFocus={() => list.current?.focusRow() ?? false}
             minimalReadouts
             names={parts?.isolated ? undefined : names}
-            extras={walking ? undefined : extras}
+            extras={walking ? undefined : extras ?? assumedExtras}
             // On a wide screen the title row has it.
             caption={mobile ? written.caption : undefined}
             planZoom="controls"
@@ -1071,6 +1091,7 @@ export function GuidedStudio({
                 <p id={`${ids}-next`} className="min-w-0 flex-[1_1_10rem] text-muted-foreground">{next.reason}</p>
               </div>
             )}
+            <div ref={setSizesSlot} />
             <div ref={setToolsBody} />
           </div></InSlot>
         )}
@@ -1147,6 +1168,10 @@ export function GuidedStudio({
         roomy={lost && !sideways} large={large} fills={scrolls ? "page" : folded} noted={noted}
         onSelect={selectFromList} onOpen={openFromList} onReveal={revealList} announce={announce} />}
       </div>
+      <InSlot slot={mobile ? sizesSlot : null}>
+        <AssumedSizesStrip scene={scene} open={assumed} shown={sizesShown} sheet={mobile} held={held} at={checkAt} onAt={setCheckAt} onEdit={onEdit} announce={announce}
+          onHide={mobile ? undefined : () => { quietScenes.add(scene.id); setQuiet(true); }} after={() => mobile ? toolsPanel.current?.querySelector<HTMLElement>("button") ?? null : toolsButton.current} />
+      </InSlot>
       {/* Kept during a walk, out of sight: what was typed or proposed is there afterwards. */}
       {ask && <div hidden={walking && !mobile} className="large-text:sticky large-text:bottom-0 large-text:z-40 large-text:shrink-0"><InSlot slot={mobile ? askSlot : null}><AskShown.Provider value={!walking && (!mobile || (askOpen && !talking))}>{ask}</AskShown.Provider></InSlot></div>}
       </div>
@@ -1191,6 +1216,10 @@ export function GuidedStudio({
         problem={problem && { text: problem.text, show: selected.length === 1 && selected[0] === problem.id ? undefined : () => { setSelected([problem.id]); handOn(() => aside.current?.querySelector("h2")); if (mobile) setToolsOpen(false); } }}
         rows={[
           { id: "site", name: "From the site", note: panels.siteCount ? `${panels.siteCount}` : "none yet", content: (open) => open && (panels.siteCount ? fieldDrafts?.() : <p className="text-muted-foreground">Nothing measured or noted in Field mode yet.</p>) },
+          ...(scene.settings[ASSUMED_SIZES_KEY] ? [{ id: "sizes" as const, name: "Parts and sizes", note: assumed.length ? `${assumed.length} assumed` : "none assumed", content: (open: boolean) => open && (
+            <AssumedSizesRow scene={scene} open={assumed} held={held} onEdit={onEdit} announce={announce}
+              onSelect={(id) => { setToolsOpen(false); openFromList(id, "key"); if (object?.id !== id) onSelect(id, false); }}
+              onCheck={mobile || askWaiting ? undefined : () => { setSelected([]); setCheckAt(FIRST_PART); }} />) }] : []),
           { id: "objects", name: mobile ? "Groups, hide and lock" : "Objects and layers", note: `${objects.filter((o) => o.visible).length} of ${objects.length} shown`, content: (open) => <>
             {/* Always there, so a visit that plays in it keeps its place. A phone has the list under its scene. */}
             {!mobile && <GuidedObjectList ref={list} scene={scene} objects={objects} selected={selected} edited={edited} mobile={false} hidden={!open} noted={noted}

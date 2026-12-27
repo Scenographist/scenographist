@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { applyOps, operationSchema, type Scene, type SceneLog, type SceneOp } from "@shared/scene";
+import { ASSUMED_SIZES_KEY } from "@shared/assumed-sizes";
 import { carryMounted } from "@shared/lens/stage/mounting";
 import { apiRequest } from "./queryClient";
 import { errorStatus, serverReason } from "./request-reason";
@@ -229,7 +230,8 @@ export class SceneOutbox {
     return done;
   }
   private record(scene: Scene, ops: SceneOp[], direction: "edit" | "undo" | "redo", unchanged: boolean) {
-    if (ops.some((op) => op.type === "set scene setting")) { this.history = null; return; }
+    // Accepting a size leaves every object as it was, so the steps before it still fit.
+    if (ops.some((op) => op.type === "set scene setting" && op.key !== ASSUMED_SIZES_KEY)) { this.history = null; return; }
     const valid = this.history?.revision === scene.revision ? this.history : null;
     const past = [...(valid?.past ?? [])], future = [...(valid?.future ?? [])];
     if (direction === "undo") { past.pop(); future.push(objectSnapshot(scene.objects)); }
