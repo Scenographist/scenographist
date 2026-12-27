@@ -110,6 +110,8 @@ GODOT=/path/to/godot PYTHON=/tmp/geometry/bin/python scripts/receiving/geometry/
 
 The first argument is the checkout to test, so one copy of these scripts can test any branch. Each step prints `ok` or `FAILED`. A missing program is a failure, never a pass.
 
+Since 27 December 2026 the kit writes engine files the way the app does now (writer profile 3) and has 44 wall cases, 15 of them windows. A window is a hole in the visible wall and stays solid in the collision file, so each case has two expected volumes.
+
 To add a wall case, add a line to `scripts/receiving/geometry/cases.py`. Its expected volume is worked out with exact fractions.
 
 `random_walls.ts` writes 24 walls with 3 to 499 openings each, placed anywhere, overlapping and running past the edges. `random_walls_check.py` reads the GLB, DXF and OpenUSD files with trimesh, ezdxf and OpenUSD. It compares the volume with the area Shapely leaves, checks that the surface is closed, and tests 40 points on each wall for solid or hole.
