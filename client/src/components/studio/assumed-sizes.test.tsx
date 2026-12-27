@@ -177,3 +177,36 @@ it("is in Scene tools on a phone, also with something selected", () => {
   press("Check 3 parts");
   expect(screen.getByRole("group", { name: /The room/ })).toBeTruthy();
 });
+
+it("says of an assumed room only what the marks say", () => {
+  const room = (assumed: AssumedSizes["parts"][number]["assumed"]) => made({ settings: { [ASSUMED_SIZES_KEY]: { version: 1, room: { assumed }, parts: [] } } });
+  for (const [assumed, text] of [[{ width: 12, depth: 8, height: 4 }, "Assumed room: 12.00 × 8.00 × 4.00 m, because no size was given."], [{ height: 4 }, "Assumed room height: 4.00 m, because no height was given."],
+    [{ width: 12, height: 4 }, "Assumed room width and height: 12.00 × 4.00 m, because no width or height was given."]] as const) {
+    show({ scene: room(assumed) });
+    expect(within(strip()!).getByText(text)).toBeTruthy();
+    cleanup();
+  }
+});
+
+it("adds a shape, says how big it is, and says so when nothing was added", () => {
+  const empty = made({ objects: [], settings: {} });
+  const { edits, setSelected } = show({ scene: empty });
+  // Open by itself where there is nothing yet.
+  expect(screen.getByRole("button", { name: "Add" }).getAttribute("aria-expanded")).toBe("true");
+  press("Bench");
+  const op = edits[0][0] as Extract<SceneOp, { type: "add" }>;
+  expect([op.type, op.object.name, setSelected.mock.calls]).toEqual(["add", "Bench", [[[op.object.id]]]]);
+  expect(screen.getByTestId("guided-announcer").textContent).toBe("Bench added at its usual size.");
+  cleanup();
+  const full = made({ settings: {}, objects: [object("Mass", { width: 12, depth: 8, height: 4 })] }), other = show({ scene: full });
+  expect(screen.queryByRole("button", { name: "Bench" })).toBeNull();
+  press("Add");
+  press("Bench");
+  expect(other.edits).toEqual([]);
+  expect(screen.getByTestId("add-note").textContent).toBe("No free place was found for a bench. Nothing was added.");
+  cleanup();
+  const locked = show({ scene: { ...empty, settings: { blockout: { structureLocked: true, centreLine: 0, settingLine: 0, northAngle: 0 } } } });
+  press("Wall");
+  expect(locked.edits).toEqual([]);
+  expect(screen.getByTestId("add-note").textContent).toContain("The structure is locked. Nothing was added.");
+});

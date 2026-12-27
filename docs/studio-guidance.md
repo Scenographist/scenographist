@@ -45,7 +45,7 @@ clear: there it is the last row of Scene tools.
 ## The simple Studio on a computer and a tablet
 
 From 768 px, unless the window is under 500 px high and under 1024 px wide, Guided shows the scene, one header and the ask bar. Nothing else lies on
-the scene until it is asked for, except Plan, 3D, Front and Visitor at the top and the next
+the scene until it is asked for, except Plan, 3D, Front, Visitor and Add at the top and the next
 action at the bottom left. Visitor is the walk above.
 
 **Front** is the scene from the audience's side, without perspective, so that heights and
@@ -77,6 +77,14 @@ so, with Show all. It follows the selection and ends with it, with Show all, or 
 Studio is left; a walk is through the whole scene. Hide and show in Groups, hide and lock are
 saved edits, and it is neither of them.
 
+**Add** has Wall, Bench, Plinth, Screen, Platform and Person, each at one usual size
+(`add-shape.ts`). Bench, Plinth and Screen are plain boxes with that name. It is open by
+itself in a scene with nothing in it, and closed to one button in any other; a phone has it in
+Scene tools. The shape goes to the free place nearest to the middle of the room, by the same
+rule as Duplicate, and is selected. One larger than the room is cut to fit, and a line says
+to what size. With no free place found, or with the structure locked, the line says so and
+nothing is added. It is saved and undone like any other edit, and costs nothing.
+
 **Assumed sizes.** A scene made from a parts list, or blank, can have sizes nobody gave
 (`scene-foundation.md`). With nothing selected, no proposal open and no walk, one line under
 the scene counts them in parts: "4 parts have assumed sizes", Accept all, Check them and Not
@@ -84,7 +92,9 @@ now, which puts the line away until the page is loaded again. Check them shows o
 open sizes. Keep accepts them; a typed size is saved for every unit of the part in one edit,
 and what was not typed is accepted with it; Leave it assumed goes on. Enter in a field does
 the same as the button, Escape goes back to Check them. A locked part can be kept, not
-changed. The room can be accepted; for another size, start a new scene. Precision has **Parts
+changed. The room can be accepted; for another size, start a new scene. When only the room is
+left, the line gives its assumed size: "Assumed room: 24.00 × 18.00 × 12.00 m, because no
+size was given.", or only the height when only that is assumed. Precision has **Parts
 and sizes**, with the room and every recorded part, Accept, and Mark as assumed again. A part
 there leads to the size fields of its first object. Dashed lines mark what is assumed, only
 while the words are on the screen too; an open proposal's outlines take their place. Accept

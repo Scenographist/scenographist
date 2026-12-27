@@ -23,6 +23,8 @@ import { focusFirstOf, nothingFocused, onceFocusReturned } from "@/lib/return-fo
 import { cn } from "@/lib/utils";
 import { useLargeText } from "@/hooks/use-large-text";
 import { AskShown } from "./ask-voice";
+import { AddBar } from "./add-bar";
+import { addShape, type ShapeName } from "./add-shape";
 import { assumedOutlines, outlinedBoxes } from "./assumed-outlines";
 import { AssumedSizesRow, AssumedSizesStrip, checkedPart, FIRST_PART } from "./assumed-sizes";
 import { drawToOp } from "./blockout";
@@ -336,7 +338,7 @@ export function GuidedStudio({
   // On a phone a new selection opens its size and move sheet; Close keeps the selection.
   // A row chosen by arrow keys leaves the panel closed until Enter (#137).
   const quietId = useRef<string | null>(null);
-  // The first add on a phone, or a return to one: its panel stays closed, also when Undo then Redo
+  // An add on a phone, or a return to one: its panel stays closed, also when Undo then Redo
   // brings the object back, until something else is selected (#5).
   const firstAdd = useRef<string | null>(mobile && object ? object.id : null);
   useEffect(() => {
@@ -736,6 +738,27 @@ export function GuidedStudio({
   // A new function draws the whole scene again, so it stays the same one until a line has to move.
   const boxes = useMemo(() => JSON.stringify(outlinedBoxes(scene, !dashed ? [] : checking ? [checking] : assumed, parts?.isolated ? [] : onlyShown ? aloneIds : undefined)), [scene.objects, scene.bounds, assumed, dashed, checking, parts?.isolated, onlyShown, aloneIds]);
   const assumedExtras = useMemo(() => assumedOutlines(JSON.parse(boxes)), [boxes]);
+  // A new object is selected. On a phone the size sheet covers most of the scene, so the
+  // object stays in view, selected; Adjust opens the sheet (#5).
+  const insert = (op: Extract<SceneOp, { type: "add" }>) => {
+    onEdit([op]);
+    if (mobile) firstAdd.current = op.object.id;
+    setSelected([op.object.id]);
+  };
+  // Plain shapes: open by itself where there is nothing yet, and it stays while more are added.
+  const [addOpen, setAddOpen] = useState(!objects.length), [added, setAdded] = useState<{ id?: string; revision: number; text: string } | null>(null);
+  useEffect(() => { setAddOpen(!objects.length); setAdded(null); }, [scene.id]);
+  const add = (shape: ShapeName) => {
+    // A lock would refuse the undo as well.
+    const { op, text } = structureLocked ? { op: undefined, text: "The structure is locked. Nothing was added. Unlock it in the full workspace, in Blockout." } : addShape(scene, shape);
+    setAdded({ id: op?.object.id, revision: scene.revision, text });
+    if (!op) return announce(text);
+    insert(op);
+    sayWhenSaved(op.object.id, () => true, () => announce(text));
+  };
+  // About the object while it is selected, and about a refusal until something changes.
+  const addNote = added && (added.id ? object?.id === added.id : scene.revision === added.revision) ? <p data-testid="add-note" className={mobile ? "border-b py-2" : "max-w-full self-center rounded-md border bg-background/95 px-3 py-1.5 text-xs"}>{added.text}</p> : null;
+  const addBar = <AddBar sheet={mobile} open={addOpen} onOpen={setAddOpen} held={held} onAdd={add} />;
   const next = guidedNextAction(scene, { walked, canWalk });
   const nextRun = useRef(() => {});
   nextRun.current = () => {
@@ -743,13 +766,7 @@ export function GuidedStudio({
     if (next.id === "place") {
       if (disabled) return;
       const op = drawToOp(scene, { kind: "platform", x0: -1, z0: -0.5, x1: 1, z1: 0.5 });
-      onEdit([op]);
-      if (op.type === "add") {
-        // On a phone the size sheet covers most of the scene, so the first
-        // object stays in view, selected; Adjust opens the sheet (#5).
-        if (mobile) firstAdd.current = op.object.id;
-        setSelected([op.object.id]);
-      }
+      if (op.type === "add") insert(op);
       return;
     }
     if (next.id === "walk") return walk();
@@ -1044,7 +1061,7 @@ export function GuidedStudio({
         {walking && <InSlot slot={large ? walkSlot : null}><SceneWalk scene={scene} mobile={mobile} below={large} onStop={stopWalking} onStart={startedWalking} announce={announce} stopRef={stopButton} /></InSlot>}
         {!mobile && !walking && (
           <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex flex-col items-start gap-2 [&>*]:pointer-events-auto">
-            <div role="toolbar" aria-label="Scene controls">{viewSwitch}</div>
+            <div role="toolbar" aria-label="Scene controls" className={cn("flex flex-wrap items-start gap-2 self-stretch !pointer-events-none [&>*]:pointer-events-auto", !pathShown && "justify-between")}>{viewSwitch}{addBar}</div>
             {refusedBanner && <div className="self-stretch [&>[role=alert]]:static">{refusedBanner}</div>}
             {/* The path's panel lies over the right of the scene. */}
             <div data-testid="guided-selection-bar" className={cn("max-w-full text-xs", pathShown ? "max-w-[calc(100%-20.5rem)]" : "self-center")}>
@@ -1059,6 +1076,7 @@ export function GuidedStudio({
               )}
               {!precise && selected.length > 1 && <SeveralBar count={selected.length} moreButton={moreButton} onClear={() => { setSelected([]); handOn(() => toolsButton.current); }} more={aloneButton} onMore={() => openMore("fields")} />}
             </div>
+            {addNote}
             {partView}
             {aloneNote}
             {placing && object && (
@@ -1091,6 +1109,8 @@ export function GuidedStudio({
                 <p id={`${ids}-next`} className="min-w-0 flex-[1_1_10rem] text-muted-foreground">{next.reason}</p>
               </div>
             )}
+            {toolsOpen && addBar}
+            {toolsOpen && addNote}
             <div ref={setSizesSlot} />
             <div ref={setToolsBody} />
           </div></InSlot>

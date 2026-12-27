@@ -30,6 +30,11 @@ const nameOf = (units: SceneObject[]) => units.length > 1 ? units[0].name.replac
 const titleOf = (units: SceneObject[]) => `${nameOf(units)}${units.length > 1 ? `, ${units.length} of them` : ""}`;
 const unitsOf = (scene: Scene, ids: string[]) => scene.objects.filter((o) => ids.includes(o.id));
 const setMarks = (value: AssumedSizes | null): SceneOp[] => value ? [{ type: "set scene setting", key: ASSUMED_SIZES_KEY, value }] : [];
+/** Why the room has the size it has, only as far as the marks say. */
+function roomNote(bounds: Scene["bounds"], axes: Axis[]) {
+  const all = axes.length === AXES.length, size = together(axes.map((axis) => bounds[axis]));
+  return all ? `Assumed room: ${size}, because no size was given.` : `Assumed room ${axes.join(" and ")}: ${size}, because no ${axes.join(" or ")} was given.`;
+}
 const count = (n: number) => `${n} ${n === 1 ? "part has an assumed size" : "parts have assumed sizes"}`;
 
 export function AssumedSizesStrip({ scene, open, shown, sheet, held, at, onAt, onEdit, onHide, announce, after }: {
@@ -82,7 +87,7 @@ export function AssumedSizesStrip({ scene, open, shown, sheet, held, at, onAt, o
           }} />
       ) : (
         <div className="flex flex-wrap items-center gap-x-2">
-          <p className="min-w-0 text-amber-700 dark:text-amber-400">{count(open.length)}</p>
+          <p className="min-w-0 text-amber-700 dark:text-amber-400">{one && open[0].part === "room" ? roomNote(scene.bounds, open[0].axes) : count(open.length)}</p>
           <Button size="sm" type="button" variant="ghost" className="min-h-11" aria-disabled={held || undefined} onClick={all}>{one ? "Accept" : "Accept all"}</Button>
           <Button ref={checkButton} size="sm" type="button" variant="outline" className="min-h-11" onClick={() => onAt(FIRST_PART)}>
             {sheet ? `Check ${open.length} ${one ? "part" : "parts"}` : one ? "Check it" : "Check them"}

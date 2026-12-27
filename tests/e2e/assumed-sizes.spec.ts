@@ -220,3 +220,75 @@ for (const [width, height] of [[390, 844], [844, 390]] as const) test.describe(`
     await expect(sizePanel(page, 'Plinth').getByLabel('Width', { exact: true })).toBeFocused();
   });
 });
+
+const blank = async (page: Page, context: BrowserContext, group: string, data: object) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await fixtureOwner(context, `assumed-${group}`);
+  const api = context.request;
+  const project = await (await api.post('/api/projects', { data: { title: 'Synthetic gallery', category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
+  const answer = await api.post('/api/scenes/create', { data: { requestId: crypto.randomUUID(), project: { kind: 'existing', id: project.id }, title: 'Blank room', discipline: 'stage', ...data } });
+  expect(answer.ok(), await answer.text()).toBe(true);
+  const made = await answer.json() as Scene;
+  await page.goto(`/studio/${made.id}`);
+  await expect(page.getByTestId('guided-scene').locator('canvas')).toHaveCount(1);
+  return async () => await (await api.get(`/api/scenes/${made.id}`)).json() as Scene;
+};
+
+test('a blank scene says why its room has that size, opens in Plan and takes plain shapes', async ({ page, context }, info) => {
+  const read = await blank(page, context, 'blank', { bounds: { width: 24, depth: 18, height: 12 }, assumedBounds: ['width', 'depth', 'height'] });
+  await expect(strip(page)).toContainText('Assumed room: 24.00 × 18.00 × 12.00 m, because no size was given.');
+  await expect(page.getByRole('group', { name: 'View', exact: true }).getByRole('button', { name: 'Plan' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Place a platform' })).toBeVisible();
+  const shapes = page.getByRole('group', { name: 'Add a shape' });
+  await expect(shapes.getByRole('button')).toHaveText(['Wall', 'Bench', 'Plinth', 'Screen', 'Platform', 'Person']);
+  await page.screenshot({ path: info.outputPath('scene-blank-1440.png') });
+  expect(await unobstructedScene(page)).toBeGreaterThanOrEqual(0.6);
+  expect(await axe(page)).toEqual([]);
+  for (const name of ['Wall', 'Bench', 'Person', 'Bench']) {
+    const button = shapes.getByRole('button', { name, exact: true });
+    await button.press('Enter');
+    await expect(button).toBeFocused();
+    await expect(page.getByTestId('add-note')).toContainText('added at its usual size.');
+  }
+  await expect(page.getByTestId('guided-announcer')).toHaveText('Bench 2 added at its usual size.');
+  await expect.poll(async () => (await read()).objects.map((o) => o.name)).toEqual(['Wall', 'Bench', 'Person', 'Bench 2']);
+  expect(await unobstructedScene(page)).toBeGreaterThanOrEqual(0.6);
+  expect(await axe(page)).toEqual([]);
+  await undo(page).click();
+  await expect.poll(async () => (await read()).objects).toHaveLength(3);
+  await expect(page.getByTestId('add-note')).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('a shape larger than the room is cut to fit, and only an assumed height is called assumed', async ({ page, context }) => {
+  const read = await blank(page, context, 'small', { bounds: { width: 3, depth: 4, height: 12 }, assumedBounds: ['height'] });
+  await expect(strip(page)).toContainText('Assumed room height: 12.00 m, because no height was given.');
+  const wall = page.getByRole('group', { name: 'Add a shape' }).getByRole('button', { name: 'Wall', exact: true });
+  await wall.click();
+  await expect(page.getByTestId('add-note')).toHaveText('Wall added, narrowed to 2.80 m to fit the room.');
+  await expect.poll(async () => (await read()).objects[0]?.size).toEqual({ width: 2.8, depth: 0.1, height: 2 });
+});
+
+test.describe('a blank scene on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  test('shapes are in Scene tools, and the scene keeps its share', async ({ page, context }) => {
+    const read = await blank(page, context, 'blank-phone', { bounds: { width: 24, depth: 18, height: 12 }, assumedBounds: ['width', 'depth', 'height'] });
+    await expect(page.getByRole('button', { name: 'Place a platform' })).toBeVisible();
+    expect(await unobstructedScene(page)).toBeGreaterThanOrEqual(0.55);
+    await openTools(page);
+    await expect(strip(page)).toContainText('Assumed room: 24.00 × 18.00 × 12.00 m, because no size was given.');
+    const tools = page.getByRole('region', { name: 'Scene tools' });
+    for (const name of ['Wall', 'Person']) {
+      const button = tools.getByRole('button', { name, exact: true });
+      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(43.9);
+      await button.tap();
+      await expect(tools.getByTestId('add-note')).toHaveText(`${name} added at its usual size.`);
+    }
+    await expect.poll(async () => (await read()).objects.map((o) => o.name)).toEqual(['Wall', 'Person']);
+    expect(await axe(page)).toEqual([]);
+    // No size sheet opens over the scene by itself.
+    await tools.getByRole('button', { name: 'Close', exact: true }).tap();
+    await expect(page.getByRole('button', { name: 'Adjust' })).toBeVisible();
+    await expect(sizePanel(page, 'Person')).toHaveCount(0);
+  });
+});
