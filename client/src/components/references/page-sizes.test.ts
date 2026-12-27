@@ -21,6 +21,11 @@ it.each([
   ["opening 2000 wide", ["2000 ?"]],
   ["clear height: 2400", ["2400 ?"]],
   ["1200-1500 mm", ["1500 mm"]],
+  ["W900 x H2100", ["900 ?", "2100 ?"]],
+  ["W900xH2100xD45", ["900 ?", "2100 ?"]],
+  ["H2400mm", ["2400 mm"]],
+  ["L=2400", ["2400 ?"]],
+  ["1.00 m 3 pieces", ["1.00 m"]],
 ])("reads the sizes of “%s”", (text, sizes) => expect(read(text)).toEqual(sizes));
 
 it.each([
@@ -31,6 +36,8 @@ it.each([
   ["5 ft. 6 in. high", ["5 ft 6 in ft"]],
   ["30 in wide, 12 feet", ["30 in", "12 ft"]],
   ["Put 3 in the corner", []],
+  ["N 45°30'15\" E 120.55'", ["120.55 ft"]],
+  ["45° 6'-0\" long", ["6'-0\" ft"]],
   ["“Room 12”", []],
 ])("reads feet and inches of “%s”", (text, sizes) => expect(read(text)).toEqual(sizes));
 
@@ -47,7 +54,8 @@ it.each([
 
 it.each([
   "Scale 1:50", "1 : 100 @ A1", "1/50", "1/4\" = 1'-0\"", "1 cm = 1 m", "12.03.2026", "2026-03-12", "12/03/26", "18 Dec 2026", "10:30", "A-101", "DR-A-0101", "E1.02 Section", "Rev. 2.00",
-  "Sheet 1.02", "Room 1.01", "3.2.1 Walls", "24.50 m²", "24.50 m2", "24.50 sq m", "1.50 kN/m", "€ 12.50", "12.50 kg", "50.00 %", "0.00", "-0.15 m", "3", "020 7946 0958", "3 chairs", "",
+  "Sheet 1.02", "Room 1.01", "3.2.1 Walls", "24.50 m²", "24.50 m2", "24.50 sq m", "24.50 m sq", "100 ft sq", "100' sq", "24.50 m 2", "24.50 square metres", "N 45°30'15\" E", "52° 30' N", "30°15'", "N 45°-30'-15\" E", "3.50 kPa", "0.25 MPa", "2.40¹",
+  "D101", "L2.40", "W900", "1.50 kN/m", "€ 12.50", "12.50 kg", "50.00 %", "0.00", "-0.15 m", "3", "020 7946 0958", "3 chairs", "",
 ])("finds no size in “%s”", (text) => expect(read(text)).toEqual([]));
 
 it("keeps a size beside a scale, and one written in two units", () => {
@@ -81,4 +89,41 @@ it("places upright text and text of a turned page where it is seen", () => {
 
 it("leaves out text outside the shown part of the page", () => {
   expect(linesOf([run("2.00 m", -80, 50, 30)], flat)).toEqual([]);
+});
+
+/** What a page says and offers, from texts as pdfjs gives them in Helvetica. */
+const page = (...runs: [string, number, number, number, number][]) =>
+  linesOf(runs.map(([str, size, x, y, width]) => run(str, x, y, width, size)), { width: 600, height: 400, convertToViewportPoint: (x: number, y: number) => [x, 400 - y] })
+    .map(({ text }) => [text, ...read(text)]);
+
+it("keeps two small lines beside a larger title apart", () => {
+  const small = [["Opening width", 10, 230, 214, 63], ["2.00 m", 10, 300, 214, 31], ["Opening height", 10, 230, 201, 66], ["2.10 m", 10, 304, 201, 31]] as [string, number, number, number, number][];
+  for (const title of [["DETAIL 7", 36, 40, 215, 160], ["7", 40, 200, 207.5, 22]] as [string, number, number, number, number][]) {
+    const lines = page(title, ...small);
+    expect(lines).toContainEqual(["Opening width 2.00 m", "2.00 m"]);
+    expect(lines).toContainEqual(["Opening height 2.10 m", "2.10 m"]);
+  }
+  // A number in its own piece stays with its small line.
+  expect(page(["PLAN", 24, 40, 200, 66], ["2", 10, 108, 209, 6], ["doors", 10, 117, 209, 27])).toContainEqual(["2 doors"]);
+});
+
+it.each<[string, [string, number, number, number, number][], string[]]>([
+  ["with a slash", [["6'-5", 10, 50, 200, 16.4], ["1", 6, 68.5, 204, 3.3], ["/", 8, 72, 202, 2.2], ["2", 6, 74.5, 200, 3.3], ["\"", 10, 78, 200, 3.6]], ["6'-5 1/2\"", "6'-5 1/2\" ft"]],
+  ["after one digit", [["5", 10, 50, 200, 5.6], ["1", 6, 56, 204, 3.3], ["/", 8, 59.5, 202, 2.2], ["2", 6, 62, 200, 3.3], ["\"", 10, 65.5, 200, 3.6]], ["5 1/2\"", "5 1/2 in"]],
+  ["with nothing before it", [["1", 6, 56, 204, 3.3], ["/", 6, 59.5, 202, 1.7], ["2\"", 6, 61.5, 200, 5.5]], ["1/2\"", "1/2 in"]],
+  ["one above the other", [["6'-5", 10, 50, 200, 16.4], ["3", 6, 70, 204, 3.3], ["16", 6, 68.4, 197, 6.7], ["\"", 10, 76, 200, 3.6]], ["6'-5 3/16\"", "6'-5 3/16\" ft"]],
+  ["as large as the rest", [["6'-5", 10, 50, 200, 16.4], ["1", 10, 68, 205.5, 5.6], ["2", 10, 68, 194.5, 5.6], ["\"", 10, 74.5, 200, 3.6]], ["6'-5 1/2\"", "6'-5 1/2\" ft"]],
+  ["small on the same line", [["6'-5", 10, 50, 200, 16.4], ["1/2", 6, 67, 200, 8.3], ["\"", 10, 76, 200, 3.6]], ["6'-5 1/2\"", "6'-5 1/2\" ft"]],
+])("reads a drawn fraction %s", (_, runs, line) => expect(page(...runs)).toEqual([line]));
+
+it("does not take a raised digit for a digit of the number or for a length", () => {
+  expect(page(["24.50 m", 10, 50, 200, 36.1], ["2", 5, 88.5, 204, 2.8])).toEqual([["24.50 m2"]]);
+  expect(page(["2.40", 10, 50, 200, 19.5], ["5", 6, 70, 204, 3.3])).toEqual([["2.40⁵"]]);
+});
+
+it("is quick on a page that writes every character on its own", () => {
+  const runs = Array.from({ length: 5_000 }, (_, n) => run("0123456789 m"[n % 12], (n % 100) * 6, Math.floor(n / 100) * 12, 5.6));
+  const start = performance.now();
+  linesOf(runs, flat);
+  expect(performance.now() - start).toBeLessThan(1500);
 });
