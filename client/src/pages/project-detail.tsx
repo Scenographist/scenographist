@@ -105,6 +105,7 @@ import { planAction, planActionMessage, runPlanAction, type BillingUser, type Pl
 import { usePlanPrices } from "@/components/billing/plan-prices";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
+import { INSTRUCTIONS_READ } from "@shared/project-parameters";
 import { categoryInfo, chatTypeInfo, styleOptions, materialOptions, lightingOptions, cameraOptions, colorPaletteOptions, densityOptions } from "@shared/schema";
 import { Download, Eye, Link as LinkIcon, Copy, Upload } from "lucide-react";
 import { ProjectFilesPanel, projectFilesKey } from "@/components/project/project-files-panel";
@@ -789,7 +790,7 @@ export default function ProjectDetail() {
             </Button>
           </div>
           <div className="px-3 py-2 text-sm text-muted-foreground">
-            Notes saved with this project. Generation does not read them yet.
+            Notes saved with this project. Image replies here read the first {INSTRUCTIONS_READ} characters.
           </div>
           
           <div className="border-b">

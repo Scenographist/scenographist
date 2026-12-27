@@ -4,7 +4,7 @@ import { createApp } from "../index";
 import { generateToken, hashToken } from "../auth/session";
 import { fleetRegistrySnapshotSchema } from "../../shared/fleet";
 import sampleRegistry from "../../docs/evidence/fleet-registry/registry-v1.json";
-import { authenticateFleetNode, enrollFleetNode, FRESHNESS_MS, fleetOverview, heartbeatFleetNode } from "../services/fleet/registry";
+import { authenticateFleetNode, enrollFleetNode, FRESHNESS_MS, fleetOverview, heartbeatFleetNode, machineReady } from "../services/fleet/registry";
 import { json, makeSuperAdmin, registerUser, request, requestAs, resetDatabase } from "./helpers";
 
 const prefix = "/api/fleet/v1";
@@ -149,4 +149,30 @@ it("keeps the observer behind the admin session boundary and refuses non-fixture
   expect((await createApp().request("https://example.test/api/fleet/v1/enroll", json("POST", await grant("studio")), {
     ...env, ENVIRONMENT: "production",
   })).status).toBe(404);
+});
+
+it("says a machine is ready only while one could take work (#1143)", async () => {
+  const clock = Date.now();
+  await env.DB.prepare("UPDATE fleet_pools SET dispatch_enabled = 1 WHERE environment = 'test' AND id = 'studio'").run();
+  expect(await machineReady(env, clock)).toBe(false);
+  const node = await enrollFleetNode(env, await grant("studio", clock + 10_000), clock);
+  expect(await machineReady(env, clock)).toBe(false);
+  await heartbeatFleetNode(env, await authenticateFleetNode(env, `Bearer ${node.credential}`, clock), announce, clock);
+  expect(await machineReady(env, clock)).toBe(true);
+  const listed = async () => (await (await request("/api/capabilities")).json<{ capabilities: { id: string; state: string; reason: string }[] }>()).capabilities.find((c) => c.id === "render.machine");
+  expect(await listed()).toMatchObject({ state: "available", reason: "ok" });
+  expect(await machineReady(env, clock + FRESHNESS_MS)).toBe(false);
+  expect(await machineReady({ ...env, ENVIRONMENT: "production" } as typeof env, clock)).toBe(false);
+  for (const [off, on] of [
+    ["UPDATE fleet_pools SET dispatch_enabled = 0 WHERE id = 'studio'", "UPDATE fleet_pools SET dispatch_enabled = 1 WHERE id = 'studio'"],
+    ["UPDATE fleet_releases SET state = 'withdrawn' WHERE environment = 'test'", "UPDATE fleet_releases SET state = 'approved' WHERE environment = 'test'"],
+    ["UPDATE fleet_nodes SET desired_state = 'draining'", "UPDATE fleet_nodes SET desired_state = 'active'"],
+  ]) {
+    await env.DB.prepare(off).run();
+    expect(await machineReady(env, clock), off).toBe(false);
+    await env.DB.prepare(on).run();
+    expect(await machineReady(env, clock), on).toBe(true);
+  }
+  await env.DB.prepare("UPDATE fleet_nodes SET desired_state = 'revoked'").run();
+  expect(await listed()).toMatchObject({ state: "disabled", reason: "no_machine" });
 });

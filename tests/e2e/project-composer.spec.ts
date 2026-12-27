@@ -56,7 +56,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     // Without an approved price neither the button nor Enter sends anything.
     await outputs.getByRole('radio', { name: 'Image' }).click();
     await message.fill('A temporary 8 × 6 m stage with a ring truss and two stairs');
-    await expect(page.getByTestId('composer-output-status')).toContainText('no approved price');
+    await expect(page.getByTestId('composer-output-status')).toContainText('Image generation from a message is not offered yet.');
     await expect(send).toBeDisabled();
     await message.press('Enter');
     await expect(message).toHaveValue(/ring truss/);
