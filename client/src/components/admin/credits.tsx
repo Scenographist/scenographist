@@ -33,7 +33,8 @@ const credits = (micro: unknown) => {
 const WAITS: Record<string, string> = {
   ending: "This is still settled by itself, usually within an hour or two.",
   placing: "Its result is still being put in the scene. If that fails for 7 days, its credits go back by themselves.",
-  "scene-deleted": "Its scene is in Recently deleted. It is settled by itself once the scene is restored or deleted for good. Until then it cannot be settled here.",
+  "used-elsewhere": "The person has its result in another scene, so its credits do not go back by themselves. It is still being put in its own scene, and is charged if that succeeds.",
+  "scene-deleted": "Its scene is in Recently deleted. It cannot be settled here until the scene is restored or deleted for good.",
   unanswered: "The job did not answer, so it may still settle by itself. Refresh to check again.",
 };
 
@@ -212,7 +213,7 @@ export function CreditsView({ onDenied }: { onDenied: () => void }) {
             {items.map((item) => <HeldRow key={`${item.userId} ${item.jobId}`} item={item} onDenied={onDenied} />)}
           </ul>
           {error ? (
-            <RequestFailed what="More held credits" error={error} onRetry={() => void fetchNextPage()} retrying={isFetching} />
+            <RequestFailed what="More held credits" error={error} onRetry={() => void fetchNextPage()} retrying={isFetching} focusAfter={() => list.current} />
           ) : hasNextPage && <LoadMore loading={isFetchingNextPage} onLoad={() => void fetchNextPage()} focusAfter={() => list.current} />}
         </>
       )}

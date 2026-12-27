@@ -117,8 +117,8 @@ it("shows what finds a request in the provider's records, and the server's own r
 
 it("offers no settlement while a job still ends by itself, and says why and from when", async () => {
   const until = "2027-01-04T10:00:00.000Z";
-  open({ count: 5, items: [
-    ...[["ending", until], ["placing", until], ["scene-deleted", null], ["unanswered", null]].map(([reason, at]) => ({ ...item, jobId: `job-${reason}`, waits: { reason, until: at } })),
+  open({ count: 6, items: [
+    ...[["ending", until], ["placing", until], ["used-elsewhere", until], ["scene-deleted", null], ["unanswered", null]].map(([reason, at]) => ({ ...item, jobId: `job-${reason}`, waits: { reason, until: at } })),
     { ...item, waits: null },
   ] });
   const rows = await screen.findAllByTestId("held-credit");
@@ -126,10 +126,11 @@ it("offers no settlement while a job still ends by itself, and says why and from
   expect(said).toEqual([
     expect.stringMatching(/settled by itself.*from 2027-01-04 10:00:00 UTC, if it is still held then/),
     expect.stringMatching(/put in the scene.*7 days.*from 2027-01-04/),
+    expect.stringMatching(/another scene.*do not go back by themselves.*from 2027-01-04/),
     expect.stringMatching(/Recently deleted.*restored or deleted for good/),
     expect.stringMatching(/did not answer.*Refresh/),
   ]);
-  expect(rows.map((r) => r.querySelectorAll("input[type=radio]").length)).toEqual([0, 0, 0, 0, 3]);
+  expect(rows.map((r) => r.querySelectorAll("input[type=radio]").length)).toEqual([0, 0, 0, 0, 0, 3]);
 });
 
 it("reaches all held requests in pages, with the true total, and keeps the first page when the next one fails", async () => {
@@ -146,8 +147,10 @@ it("reaches all held requests in pages, with the true total, and keeps the first
   expect((await screen.findByTestId("admin-failed")).textContent).toContain("More held credits could not be loaded");
   expect(screen.getAllByTestId("held-credit")).toHaveLength(3);
   fails = false;
+  button("Retry").focus();
   fireEvent.click(button("Retry"));
   await waitFor(() => expect(screen.getAllByTestId("held-credit")).toHaveLength(5));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("list", { name: "Held credits, oldest first" })));
   expect(screen.getByTestId("held-credits-more").textContent).toBe("Showing all 5.");
   expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   expect(asked).toEqual(["/api/admin/credits/held", "/api/admin/credits/held?cursor=next-fixture"]);

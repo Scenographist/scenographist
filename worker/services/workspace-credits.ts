@@ -26,9 +26,15 @@ export interface SpendLimit {
 /** What counts towards the spend ceilings, bound with SpendLimit.since. */
 const COUNTED = `SELECT COALESCE(SUM(MAX(COALESCE(s.settled_microcredits, s.cap_microcredits), s.incurred_microcredits)), 0)
   FROM workspace_credit_reservations s
-  WHERE (s.created_at IS NULL OR s.created_at > ?`;
-/** The account's own unresolved credits always count, however old. For everyone together they count in their own period, like all others: one account's must not stop the rest for good. */
-const ACCOUNT = `${COUNTED} OR s.settlement_event_id IS NULL)`, TOTAL = `${COUNTED})`;
+  WHERE (s.created_at > ?`;
+/**
+ * The account's own unresolved credits always count, however old. For everyone
+ * together they count in their own period, like all others: one account's must
+ * not stop the rest for good. Without a time that period is not known, so they
+ * count for everyone only once they are settled.
+ */
+const ACCOUNT = `${COUNTED} OR s.created_at IS NULL OR s.settlement_event_id IS NULL)`,
+  TOTAL = `${COUNTED} OR (s.created_at IS NULL AND s.settlement_event_id IS NOT NULL))`;
 
 /** Whether `microcredits` more would pass a ceiling. For checking a whole run first; the reservation checks again. */
 export async function passesSpendLimit(db: D1Database, userId: string, microcredits: number, limit: SpendLimit): Promise<boolean> {

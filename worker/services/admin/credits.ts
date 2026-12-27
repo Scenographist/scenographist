@@ -96,7 +96,8 @@ function stillOwn({ reason, until }: OwnEnding) {
   const why = {
     ending: "This is still settled by itself.",
     placing: "Its result is still being put in the scene, or its credits go back by themselves.",
-    "scene-deleted": "Its scene is in Recently deleted. It is settled by itself once the scene is restored or deleted for good.",
+    "used-elsewhere": "The person has its result in another scene, and it is still being put in its own scene.",
+    "scene-deleted": "Its scene is in Recently deleted. It cannot be settled until the scene is restored or deleted for good.",
     unanswered: "The job did not answer, so nobody can say whether it will still settle by itself. Try again later.",
   }[reason];
   return new ApiError(409, until ? `${why} You can settle it from ${until} if it is still held then.` : why, { reason, until });

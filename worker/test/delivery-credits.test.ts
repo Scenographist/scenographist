@@ -606,6 +606,22 @@ describe("a result reported as not in the scene", () => {
     expect(await balance()).toEqual(paid(WORLD));
   });
 
+  it("cannot be settled while it can still reach its own scene, also when it is in another one, and is charged once when it does", async () => {
+    const { id, worldId } = await reported(), { item, settle } = await admin();
+    await env.DB.prepare("UPDATE scenes SET graph = json_set(graph, '$.settings.reference', ?) WHERE id = ?").bind((await row(id))!.r2_key, (await createScene(user)).id).run();
+    const until = new Date((await kept(id)).notPlacedSince! + 8 * DAY).toISOString();
+    expect(await item()).toMatchObject({ waits: { reason: "used-elsewhere", until }, returnsAt: null, returnPaused: false });
+    // Restoring its scene would deliver it too.
+    expect((await requestAs(user, `/api/scenes/${sceneId}`, { method: "DELETE" })).status).toBe(204);
+    expect(await item()).toMatchObject({ waits: { reason: "scene-deleted", until: null }, returnsAt: null, returnPaused: false });
+    expect((await settle(id, "made-not-delivered")).status).toBe(409);
+    expect((await requestAs(user, `/api/deleted/scenes/${sceneId}/restore`, { method: "POST" })).status).toBe(204);
+    await sweep();
+    expect((await settle(id, "made-not-delivered")).status).toBe(409);
+    await alarm(id);
+    expect([(await object(worldId)).params.state, (await row(id))!.error, await balance()]).toEqual(["succeeded", null, paid(WORLD)]);
+  });
+
   it("does not count the time in Recently deleted, and still delivers after a restore", async () => {
     const { id, worldId } = await reported(), { item, settle } = await admin();
     await pass(id, 6 * DAY);

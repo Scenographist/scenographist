@@ -210,8 +210,8 @@ knows whether the provider ran, so the credits stay reserved (#547).
   come from the job's row, and are null where it has none. For an image the app knows no
   request id: use the provider and the time.
 - `waits` is null when an admin can settle it. Otherwise it still ends by itself: `reason` is
-  `ending`, `placing`, `scene-deleted` or `unanswered`, and `until` is when an admin can settle
-  it if it is still held, or null while that is not known.
+  `ending`, `placing`, `used-elsewhere`, `scene-deleted` or `unanswered`, and `until` is when an
+  admin can settle it if it is still held, or null while that is not known.
 - `notPlaced` marks a result that was made
   and stored but could not be put in the scene; `returnsAt` is when its credits go
   back by themselves, and `returnPaused` says that its scene is in Recently deleted,

@@ -61,6 +61,9 @@ nothing starts: 409 with `details.reason` `confirmation_required` or `price_chan
 - For their own account they count towards the spend limit however old they are. Towards the
   limit for everyone they count in the period in which they were reserved, like all other
   credits, so one account's held credits never stop the others for good.
+  Held credits without a recorded time (reserved by a Worker from before migration 0048) count
+  only for their own account. Once settled, what they cost counts for everyone without end,
+  because nothing says in which period it fell.
 - An admin settles one from the provider's own records, never their own account's
   ([super-admin.md](super-admin.md#credits-left-reserved)). A job that still settles, delivers
   its result or returns its credits by itself is not for an admin: the screen says why, and
@@ -84,7 +87,8 @@ The owner decided on 27 December 2026 that these credits go back by themselves a
   is then put in it. Until then the credits stay reserved, as before.
 - They are never returned while the job is being made, or when any scene of the person, its
   history or a take names one of the files, also in Recently deleted. A result used only in
-  another scene stays held for an admin.
+  another scene has no return time. The tries to put it in its own scene go on, and it is
+  charged if one succeeds. An admin can settle it 8 days after the first failed try.
 - The settlement and the job's ending are one transaction, so an admin and the job cannot
   both settle, and an admin's charge never loses its files.
 - The hourly sweep starts the last try, so the credits go back within about an hour of the time

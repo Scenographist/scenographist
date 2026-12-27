@@ -264,7 +264,7 @@ export async function returnJobCredits(env: Env, userId: string, jobId: string, 
 const OWN_ENDING_MS = 86_400_000;
 
 /** Why an ended job is not for an admin to settle yet, and from when it is. `until` is null while nobody can say. */
-export interface OwnEnding { reason: "ending" | "placing" | "scene-deleted" | "unanswered"; until: string | null }
+export interface OwnEnding { reason: "ending" | "placing" | "used-elsewhere" | "scene-deleted" | "unanswered"; until: string | null }
 export interface EndedJob {
   waits: OwnEnding | null;
   /** When a result that is not in the scene gives its credits back. */
@@ -305,9 +305,9 @@ export async function ownEnding(env: Env, userId: string, jobId: string): Promis
   const at = returnTime(job);
   const last = (at ?? ended) + OWN_ENDING_MS;
   if (row.arrived) return answer(wait("ending", last));
-  // The person has the file somewhere else, so it is never returned.
-  if (row.used) return answer(null);
-  if (!row.live) return answer({ reason: "scene-deleted", until: null }, { returnPaused: true });
+  if (!row.live) return answer({ reason: "scene-deleted", until: null }, { returnPaused: !row.used });
+  // The person has the file somewhere else, so it is never returned. The tries go on, and one that succeeds charges it.
+  if (row.used) return answer(wait("used-elsewhere", last));
   return answer(wait("placing", last), { returnsAt: at === null ? null : new Date(at).toISOString() });
 }
 

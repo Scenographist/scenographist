@@ -440,6 +440,25 @@ describe("the spend ceiling (#547)", () => {
     expect((await balance())!.reserved).toBe(PRICE * MICRO);
   });
 
+  it("lets held credits without a recorded time stop only their own account, until they are settled", async () => {
+    offer(); await fund(100);
+    const other = await registerUser("other-confirm@example.test");
+    await fund(100, other.id);
+    spendCeiling.approved = { accountCredits: PRICE, totalCredits: PRICE, days: 30 };
+    const works = image;
+    image = async () => { throw new Error("synthetic outage"); };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await routes.generate({ confirm: confirm() });
+    image = works;
+    // As an earlier Worker leaves it.
+    await env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = NULL").run();
+    expect((await routes.generate({ confirm: confirm() })).status).toBe(429);
+    expect((await routes.generate({ confirm: confirm() }, other)).status).toBe(200);
+    await env.DB.prepare("DELETE FROM workspace_credit_reservations WHERE user_id = ?").bind(other.id).run();
+    await env.DB.prepare("UPDATE workspace_credit_reservations SET settlement_event_id = 'synthetic', settled_microcredits = 0, incurred_microcredits = cap_microcredits").run();
+    expect((await routes.generate({ confirm: confirm() }, other)).status).toBe(429);
+  });
+
   it.each(["message", "iterate"] as const)("counts an image that %s could not save, and does not charge for it", async (name) => {
     offer(); await fund(100);
     spendCeiling.approved = { accountCredits: PRICE * 2, totalCredits: 1000, days: 30 };
