@@ -15,6 +15,26 @@ export const QUESTIONS = [
   "ambiguous-direction", "tilted-object", "gap-needs-straight-axis", "contradiction", "tilted-subject",
 ] as const;
 export type RequestQuestion = (typeof QUESTIONS)[number];
+/** Fixed wording for each question, so an answer never repeats the request. */
+export const ASKED: Record<RequestQuestion, string> = {
+  "missing-unit": "Which unit is the number in? For example 2 m or 200 cm.",
+  "ambiguous-number": "The number can be read two ways. Write it with a decimal point and no other separator.",
+  "unsupported-notation": "The size could not be read. Write it as 2 m, 200 cm or 6 ft 6 in.",
+  "negative-number": "The distance is negative. Use a positive number and name the direction.",
+  "unknown-object": "No object in this scene has that exact name. Pick it, or use its name.",
+  "unknown-observer": "Whose left or right? Say stage left, stage right, house left or house right.",
+  "unknown-measure": "Between centres, or the clear space between them? Add “centre to centre”, or set the gap directly.",
+  "unknown-turn": "Which way round? Say clockwise or anticlockwise, or give the heading to turn to.",
+  "unknown-material": "That is not a material this can read. Use a plain name such as brushed steel or birch plywood, or set it in the inspector.",
+  "height-and-base": "A new height also has to move the object to keep its base in place, and this cannot do both. Set the height in the inspector.",
+  protected: "These objects are locked. Unlock one to move it.",
+  "no-line-between": "These objects cannot be set that far apart by sliding one along the floor. Move one directly.",
+  "ambiguous-direction": "In front and behind depend on where the viewer stands. Say upstage or downstage.",
+  "tilted-object": "That object is tilted, so its own sides are not level. Use upstage, downstage, stage left or stage right.",
+  "gap-needs-straight-axis": "That object is turned, so a clear gap cannot be measured in this direction. Measure centre to centre.",
+  "tilted-subject": "That object is tilted, so this would also move its base or lean it another way. Change it in the inspector.",
+  contradiction: "That does not agree with the current size. Say only the size you want, for example make it 2 m wide.",
+};
 
 export interface ListedObject {
   id: string; name: string; locked: boolean;
@@ -31,7 +51,8 @@ export type RequestReading =
   | { kind: "edit"; call: Call };
 
 const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-const bare = (phrase: string) => plain(phrase).replace(/^(?:the|this|that|a|an|my|our) (?=.)/, "");
+/** An object name as the rules compare it: "The Throne" and "throne" are one name. */
+export const bare = (phrase: string) => plain(phrase).replace(/^(?:the|this|that|a|an|my|our) (?=.)/, "");
 const pointing = new Set(["it", "this", "that", "selection", "selected object"]);
 const nano = (value: number) => Math.round(value * 1e9) / 1e9 || 0;
 
@@ -111,12 +132,14 @@ const wordings: [RegExp, string | ((...found: string[]) => string)][] = [
   [/^(.+?) (?:should|must|needs to|has to) be (?:finished in|made (?:out )?of) (.+)$/i, "finish $1 in $2"],
   [/^give (.+) an? (.+) finish$/i, "finish $1 in $2"],
 ];
-function usual(request: string): string {
+function usual(request: string, picked: boolean): string {
   let text = request.trim().replace(/\s+/g, " ").replace(/,? (?:please|thanks|thank you)(?=[.!?]?$)/i, "");
   // A question mark is only a request after "can you"; "is the stage 2 m wide?" is not.
   const polite = /^(?:(?:can|could|would|will) you (?:please )?|please )/i.exec(text);
   if (polite) text = text.slice(polite[0].length).replace(/\?$/, "");
   text = text.replace(/[.!]$/, "").trim();
+  // "Widen by 20 cm" names nothing, so it means what is picked. With nothing picked it is not read.
+  if (picked) text = text.replace(/^(widen|narrow|deepen|raise|lower|turn|rotate) (?=(?:by|to) [-+.\d])/i, "$1 it ");
   for (const [words, form] of wordings) text = typeof form === "string" ? text.replace(words, form) : text.replace(words, form);
   return text;
 }
@@ -124,8 +147,8 @@ function usual(request: string): string {
 export function readRequest(request: string, objects: ListedObject[], selection: string[]): RequestReading {
   // One sentence. A longer text is not one, and is not worth reading word by word.
   if (request.length > 500) return { kind: "none" };
-  const text = usual(request);
   const picked = objects.filter((o) => selection.includes(o.id));
+  const text = usual(request, picked.length > 0);
   const names = new Map<string, ListedObject[]>();
   for (const o of objects) { const name = bare(o.name); if (name) names.set(name, [...(names.get(name) ?? []), o]); }
   // "the stage < 2 m": a sign left beside the number means something, so it is not dropped from the name.

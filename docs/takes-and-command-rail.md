@@ -29,6 +29,23 @@ the card. The card counts the selection, labels free local edits against
 credit-priced regeneration and explains the dashed ghosts. A rail console row
 opens the take it saved, and its undo says it reverts only that command.
 
+How a request is read (`POST /api/scenes/:id/commands/propose`):
+
+- Fixed rules read it first (`worker/services/ruleProposal.ts`; the forms are in
+  [offline-workflow.md](offline-workflow.md)). They call no model, and propose
+  only free changes to one existing object. The answer says `reader: "rules"`.
+- With no rows, `reason` is a fixed code and `message` is the sentence to show:
+  one question, or `not-read` with what can be asked. `examples` then holds up
+  to three requests on this scene's own objects, each checked to work now.
+- `mentions` are objects picked in the text, or the answer to "which one?".
+  `selection` is what is selected in the Studio. It decides what "it" means and
+  which of two objects with one name. It never overrides an exact name, and
+  `mentions` outrank it.
+- A model is asked only for a request the rules do not read, and only where a
+  model may run. None may today (`assistanceModels.ts`).
+- The rail does not send `selection` or show `message` and `examples` yet. An
+  answer without rows reads "No operations proposed", and the text stays.
+
 Apply and undo guards (#552):
 
 - Apply sends an operation id and the revision the preview was checked against.

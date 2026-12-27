@@ -118,6 +118,16 @@ describe("names", () => {
     expect(read("Make the stage 3 m wide", ["door"])).toMatchObject({ kind: "which", ids: ["stage", "door"] });
     expect(read("Put the stage and the stage door 5 m apart, centre to centre", ["w2"])).toMatchObject({ kind: "which", ids: ["stage", "door", "w2"] });
   });
+  it("reads a change with no name as the picked object, and not at all when nothing is picked", () => {
+    expect(input("Widen by 20 cm", ["door"])).toEqual({ id: "door", size: { width: 1.7, depth: 1, height: 1 } });
+    expect(input("Can you raise by 10 cm?", ["door"])).toMatchObject({ id: "door", position: { y: 0.6 } });
+    expect(input("Deepen to 2 m", ["door"])).toMatchObject({ id: "door", size: { depth: 2 } });
+    expect(input("Turn by 90 degrees clockwise", ["door"])).toMatchObject({ id: "door", rotation: { y: -60 } });
+    expect(read("Widen by 20 cm")).toEqual({ kind: "none" });
+    expect(read("Widen by 20 cm", ["stage", "door"])).toMatchObject({ kind: "which", ids: ["stage", "door"] });
+    expect(read("Don't widen by 20 cm", ["door"])).toEqual({ kind: "none" });
+    expect(input("Widen by the door by 20 cm", ["b"], [object("b", "By the door", 0)])).toMatchObject({ id: "b" });
+  });
   it("asks which of two objects with one name", () => {
     expect(read("Make the stage 3 m wide", [], [...objects, object("s2", "stage", 7)])).toMatchObject({ kind: "which", ids: ["stage", "s2"] });
   });
