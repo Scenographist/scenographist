@@ -84,6 +84,34 @@ test('the full Studio keeps a usable scene at every size, dock open or collapsed
   await info.attach('visible-canvas.json', { body: JSON.stringify(seen, null, 1), contentType: 'application/json' });
 });
 
+test('an open row below the scene takes the full width and keeps its height', async ({ page }) => {
+  await open(page, { group: 'visible-canvas-rows' });
+  const area = page.getByTestId('studio-panels');
+  const room = () => area.evaluate(e => ({ height: Math.round(e.getBoundingClientRect().height), inner: e.clientWidth - 16 }));
+  for (const [width, height] of [[1440, 900], [1280, 720], [390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    for (const id of ['equipment-palette', 'studio-sound']) {
+      const row = area.getByTestId(id), at = `${id} at ${width}×${height}`;
+      const wide = () => row.evaluate(e => e.getBoundingClientRect().width);
+      if (width < 768) expect((await room()).height, `${at}, closed`).toBeGreaterThanOrEqual(96);
+      expect(await wide(), `${at}, closed`).toBeLessThan((await room()).inner - 20);
+      await row.locator('summary').click();
+      await expect(async () => {
+        const { height: tall, inner } = await room();
+        expect(await wide(), `${at}, open`).toBeGreaterThanOrEqual(inner - 1);
+        expect(tall, `${at}: height of the area`).toBeGreaterThanOrEqual(96);
+      }).toPass({ timeout: 5_000 });
+      await row.locator('summary').click();
+    }
+  }
+  // Light has no closed state.
+  await page.getByRole('button', { name: /^Light/ }).first().click();
+  for (const [width, height] of [[390, 844], [1280, 720]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(async () => (await room()).height, { message: `Light at ${width}×${height}` }).toBeGreaterThanOrEqual(96);
+  }
+});
+
 test('the dock starts collapsed, remembers the person, and not what the app opened', async ({ page }) => {
   const { scene } = await open(page, { group: 'visible-canvas-dock' });
   const contents = page.getByRole('region', { name: /dock contents$/ });
