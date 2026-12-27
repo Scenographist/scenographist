@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import type { Scene, SceneObject } from "@shared/scene";
 import { rotate, sub } from "@shared/lens/geometry";
+import { patternDirection } from "@shared/equipment/coverage";
 import { cabinetLayout, projectedImage } from "@shared/equipment/geometry";
 import { paramsOf } from "@shared/equipment/schema";
 import { FLOOR, sceneThrows, type Patch } from "@shared/equipment/projection";
@@ -24,7 +25,14 @@ function loudspeaker(o: SceneObject) {
     front.position.set(0, y, d * 0.475);
     g.add(body, front);
   }
-  g.add(lines([new THREE.Vector3(0, 0, d / 2), new THREE.Vector3(0, 0, d / 2 + AIM / 2)], 0xfbbf24));
+  // The pattern as a net on part of a sphere, so it turns with the speaker; a plain line when it has none.
+  const mouth = new THREE.Vector3(0, 0, d / 2), H = p?.horizontalAngle, V = p?.verticalAngle;
+  if (!H || !V) { g.add(lines([mouth, new THREE.Vector3(0, 0, d / 2 + AIM / 2)], 0xfbbf24)); return g; }
+  const at = (a: number, e: number) => { const q = patternDirection((a - 0.5) * H, (e - 0.5) * V); return new THREE.Vector3(q.x, q.y, q.z).multiplyScalar(AIM).add(mouth); };
+  const net: THREE.Vector3[] = [], n = 12;
+  for (const [a, e] of [[0, 0], [1, 0], [1, 1], [0, 1]]) net.push(mouth, at(a, e));
+  for (let i = 0; i < n; i++) for (const k of [0, 0.5, 1]) net.push(at(i / n, k), at((i + 1) / n, k), at(k, i / n), at(k, (i + 1) / n));
+  g.add(lines(net, 0xfbbf24));
   return g;
 }
 function projector(o: SceneObject) {
