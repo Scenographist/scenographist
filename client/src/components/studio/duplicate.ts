@@ -1,5 +1,6 @@
 /** A second one of a basic shape, beside the first: one `add`, saved and undone like any other edit. */
 import { blockoutKinds, blockoutSettings, boxesOverlap, objectBox, outsideBounds, type Box, type Scene, type SceneObject, type SceneOp } from "@shared/scene";
+import { uuid } from "@/lib/uuid";
 
 const BASIC = new Set<string>(["box", ...blockoutKinds]);
 /** How far apart the two stand, in metres; closer where there is no room for that. */
@@ -86,6 +87,6 @@ export function duplicateOp(scene: Scene, object: SceneObject): Extract<SceneOp,
   const { x, z } = freePlace(scene, object) ?? { x: object.size.width + GAPS[0], z: 0 };
   const { provenance: _, ...copy } = structuredClone(object);
   const round = (v: number) => Math.round(v * 1e6) / 1e6;
-  return { type: "add", object: { ...copy, id: `object-${crypto.randomUUID()}`, name: nextName(object.name, scene.objects.map((o) => o.name)),
+  return { type: "add", object: { ...copy, id: `object-${uuid()}`, name: nextName(object.name, scene.objects.map((o) => o.name)),
     position: { x: round(object.position.x + x), y: object.position.y, z: round(object.position.z + z) } } };
 }

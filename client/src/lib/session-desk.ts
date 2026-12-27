@@ -17,6 +17,7 @@ import type { Session, SessionDraft, SessionMessage, SessionProposal } from "@sh
 import { apiRequest } from "./queryClient";
 import { errorStatus } from "./request-reason";
 import { sessionReason } from "./sessions";
+import { uuid } from "./uuid";
 
 /** Every request of an account shares one limit, so typing is saved in steps. */
 const SAVE_EVERY = 2_000, TRY_AGAIN = 10_000, TITLE = 200;
@@ -53,7 +54,7 @@ const named = (question: string) => (question.charAt(0).toUpperCase() + question
 export const messagesKey = (sessionId: string) => [`/api/sessions/${sessionId}/messages`];
 
 export class SessionDesk {
-  readonly key = crypto.randomUUID();
+  readonly key = uuid();
   readonly memory: { current: RailMemory | null } = { current: null };
   state: DeskState;
   /** The session asked for, also when it cannot be used: it may come back. */
@@ -127,7 +128,7 @@ export class SessionDesk {
 
   private async start(question: string): Promise<string> {
     const { projectId, id: sceneId } = this.scene;
-    const input = this.starting ??= { operationId: crypto.randomUUID(), projectId, sceneId, title: named(question) };
+    const input = this.starting ??= { operationId: uuid(), projectId, sceneId, title: named(question) };
     let session: Session;
     try {
       ({ session } = await this.call<{ session: Session }>("POST", "", input));
