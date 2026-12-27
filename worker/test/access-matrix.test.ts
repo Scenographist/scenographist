@@ -212,6 +212,7 @@ const ACCESS: Record<string, Access> = {
   "POST /api/scenes/:id/takes": "owner",
   "GET /api/scenes/:id/commands": "owner",
   "GET /api/feed": "session",
+  "POST /api/requests": "session",
   "POST /api/scenes/:id/commands/propose": "owner",
   "POST /api/scenes/:id/commands/apply": "owner",
   "POST /api/scenes/:id/workspace-edit/preview": "owner",
