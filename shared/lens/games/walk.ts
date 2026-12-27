@@ -194,16 +194,37 @@ export const stuckIn = (p: Vec3, list: WalkSolid[], who: Walker): WalkSolid[] =>
   const at = nearest(s, p.x, p.z);
   return at.away < who.capsuleRadius - EPS && s.low < p.y + who.capsuleHeight - EPS && (tooSteep(s, who) ? highest(s) : at.top) - p.y > who.stepHeight + EPS;
 });
-/** The nearest free place straight ahead in some direction, through nothing but what somebody is stuck in. */
-function wayOut(p: Vec3, stuck: WalkSolid[], list: WalkSolid[], who: Walker, bounds: Scene["bounds"]): { x: number; z: number } | null {
-  const reach = stuck.reduce((r, s) => r + 2 * Math.hypot(s.halfU, s.halfV), 0) + 2 * who.capsuleRadius, close = solidsNear(p, reach, list, who), others = close.filter((s) => !stuck.includes(s));
-  let best: { x: number; z: number } | null = null, nearestYet = Infinity;
-  for (let k = 0; k < 32; k++) {
-    const x = Math.cos((k * Math.PI) / 16), z = Math.sin((k * Math.PI) / 16);
-    for (let r = 0.05; r <= reach && r < nearestYet; r += 0.05) {
-      const to = { x: p.x + x * r, z: p.z + z * r };
+const WAYS = Array.from({ length: 32 }, (_, k) => ({ x: Math.cos((k * Math.PI) / 16), z: Math.sin((k * Math.PI) / 16) }));
+/**
+ * The nearest free place straight ahead in some direction, through nothing but
+ * what somebody is stuck in: a wall only when that wall was itself put on them.
+ */
+export function wayOut(p: Vec3, stuck: WalkSolid[], list: WalkSolid[], who: Walker, bounds: Scene["bounds"]): { x: number; z: number } | null {
+  const reach = stuck.reduce((r, s) => r + 2 * Math.hypot(s.halfU, s.halfV), 0) + 2 * who.capsuleRadius, inside = new Set(stuck);
+  const close = solidsNear(p, reach, list, who), others = close.filter((s) => !inside.has(s));
+  // What can be in the way at this height; the rest is stood on or passed under.
+  const inTheWay = others.filter((s) => highest(s) > p.y + who.stepHeight && s.low < p.y + who.stepHeight + who.capsuleHeight);
+  const at = (way: { x: number; z: number }, r: number) => ({ x: p.x + way.x * r, z: p.z + way.z * r });
+  // Nobody is out of a thing before they have come as far as they are inside it.
+  const past = (to: { x: number; z: number }) => Math.max(0.05, ...stuck.map((s) => who.capsuleRadius - nearest(s, to.x, to.z).away));
+  const clear = (way: { x: number; z: number }, from: number) => {
+    let r = from, to = at(way, r);
+    while (r <= reach && "by" in stand(to.x, p.y, to.z, stuck, who)) to = at(way, (r += past(to)));
+    return r;
+  };
+  let best: { x: number; z: number } | null = null, nearestYet = reach + EPS;
+  // The rest is looked at only on the way to the nearest places, so a large thing among many is quick.
+  for (const { way, r: first } of WAYS.map((way) => ({ way, r: clear(way, 0.05) })).sort((a, b) => a.r - b.r)) {
+    if (first >= nearestYet) break;
+    for (let r = 0.05, out = first; r < nearestYet; ) {
+      const to = at(way, r);
       if (Math.abs(to.x) > bounds.width / 2 || Math.abs(to.z) > bounds.depth / 2 || "by" in stand(to.x, p.y, to.z, others, who)) break;
-      if ("y" in stand(to.x, p.y, to.z, close, who)) { best = to; nearestYet = r; break; }
+      if (r >= out) {
+        if ("y" in stand(to.x, p.y, to.z, close, who)) { best = to; nearestYet = r; break; }
+        out = clear(way, r + 0.05);
+      }
+      const room = inTheWay.reduce((least, s) => Math.min(least, nearest(s, to.x, to.z).away - who.capsuleRadius), Infinity);
+      r = Math.min(Math.max(out, r + 0.01), r + Math.max(0.05, room));
     }
   }
   return best;

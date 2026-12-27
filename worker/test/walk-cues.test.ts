@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SceneObject } from "../../shared/scene";
 import { rotate } from "../../shared/lens/geometry";
 import { playerAt, playStep, settled, STILL, type Player } from "../../shared/lens/games/play";
-import { walkerFor, walkSolids } from "../../shared/lens/games/walk";
+import { stuckIn, walkerFor, walkSolids } from "../../shared/lens/games/walk";
 import { addObjectCue, setChange } from "../../shared/playback/authoring";
 import { makeRecord, replay } from "../../shared/playback/replay";
 import { cueState, objectsNow, sameShapes, turned } from "../../shared/playback/scene-state";
@@ -168,6 +168,15 @@ describe("the person when things move by themselves", () => {
     expect(p.inAir).toBe(true);
     for (let i = 0; i < 60; i++) p = playStep(p, STILL, 1 / 60, deck(2, false), who, bounds);
     expect(p).toMatchObject({ y: 0, inAir: false });
+  });
+  it("leaves a large thing put over somebody by the nearest way that no wall closes, and never through the wall", () => {
+    // The near edge is 1.5 m away, but a wall stands just outside it, in panels too short to count as near. The next edge is 4.5 m away.
+    const solids = walkSolids({ settings: {}, objects: [obj("plate", { position: { x: 0, y: 1, z: 0 }, size: { width: 10, height: 2, depth: 10 } }), ...Array.from({ length: 15 }, (_, i) => obj(`panel-${i}`, { position: { x: 5.6, y: 1.5, z: 1.2 * (i - 7) }, size: { width: 0.2, height: 3, depth: 1.2 } }))] });
+    const go = (yaw: number) => { let p = playerAt({ x: 3.5, y: 0, z: 0.5, yaw }); for (let i = 0; i < 480 && stuckIn(p, solids, who).length; i++) p = playStep(p, { ...STILL, ahead: 1 }, 1 / 60, solids, who, { width: 20, depth: 20, height: 4 }); return p; };
+    const out = go(180);
+    expect(stuckIn(out, solids, who)).toEqual([]);
+    expect(out.z).toBeGreaterThan(5.2);
+    expect(go(-90).x).toBeLessThan(5.26);
   });
   it("walks through what is out of sight and stops at it once it is there", () => {
     const wall = obj("wall", { position: { x: 0, y: 1, z: -2 }, size: { width: 6, height: 2, depth: 0.2 } }), objects = [wall];
