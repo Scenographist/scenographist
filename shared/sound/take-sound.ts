@@ -19,6 +19,7 @@ import type { Scene } from "../scene";
 import {
   placeEmitters,
   soundLayoutOf,
+  stemsOf,
   soundscapeStatus,
   type Emitter,
   type PlacedEmitter,
@@ -68,7 +69,8 @@ export interface FrozenTake {
 }
 
 export type EmitterSound =
-  | { state: "ready"; stem: ResolvedStem }
+  /** `stems` holds every recording of a scatter source, in its order; `stem` is the first. */
+  | { state: "ready"; stem: ResolvedStem; stems?: ResolvedStem[] }
   | { state: "pending_release"; message: string; action: string }
   | {
       state: "unavailable";
@@ -137,13 +139,21 @@ export async function loadTakeSound(input: {
   const emitters: Record<string, EmitterSound> = {};
   const cache = new Map<string, EmitterSound>();
   for (const e of layout.layout.emitters) {
-    const key = `${e.stem.assetId}@${e.stem.version}#${e.stem.sha256}`;
-    let sound = cache.get(key);
-    if (!sound) {
-      sound = await resolveOne(input, e);
-      cache.set(key, sound);
+    const all: EmitterSound[] = [];
+    for (const stem of stemsOf(e)) {
+      const key = `${stem.assetId}@${stem.version}#${stem.sha256}`;
+      let sound = cache.get(key);
+      if (!sound) {
+        sound = await resolveOne(input, e, stem);
+        cache.set(key, sound);
+      }
+      all.push(sound);
     }
-    emitters[e.id] = sound;
+    // Every recording must play, or the calls would not be the frozen ones.
+    emitters[e.id] = all.find((s) => s.state !== "ready") ??
+      (e.kind === "scatter"
+        ? { ...(all[0] as Extract<EmitterSound, { state: "ready" }>), stems: all.flatMap((s) => (s.state === "ready" ? [s.stem] : [])) }
+        : all[0]);
   }
   const placed = placeEmitters(layout.layout, take.snapshot.objects);
   const anchored = new Set(
@@ -180,16 +190,17 @@ async function resolveOne(
     bytes: AssetBytes;
   },
   e: Emitter,
+  stem: StemReference,
 ): Promise<EmitterSound> {
-  const released = await input.releases.lookup(input.projectId, e.stem);
+  const released = await input.releases.lookup(input.projectId, stem);
   if (!released)
     return {
       state: "unavailable",
       stemState: "invalid_reference",
-      message: `${e.name}: no released stem ${e.stem.assetId} v${e.stem.version}.`,
+      message: `${e.name}: no released stem ${stem.assetId} v${stem.version}.`,
       action: ACTION.missing,
     };
-  if (released.sha256 !== e.stem.sha256)
+  if (released.sha256 !== stem.sha256)
     return {
       state: "unavailable",
       stemState: "digest_mismatch",
@@ -205,7 +216,7 @@ async function resolveOne(
   if (state.state === "unauthorized" && state.reason === "version_not_released")
     return {
       state: "pending_release",
-      message: `${e.name}: waiting for stem ${e.stem.assetId} v${e.stem.version} to be released.`,
+      message: `${e.name}: waiting for stem ${stem.assetId} v${stem.version} to be released.`,
       action: ACTION.pending,
     };
   return {

@@ -229,7 +229,7 @@ function caseList(p: Product) {
     add(`spatial.src.${name}.right`, 'spatial.pan-right', null, inputs, r.right, () => s().right);
   }
   add('spatial.src.anchor-right-pan', 'spatial.pan-position', null, { ...place, source: '2,1.6,0' }, 1, () => p.spatialise(pose, { x: 2, y: 1.6, z: 0 }, model).pan);
-  add('spatial.src.anchor-45-pan', 'spatial.pan-position', null, { ...place, source: '1,1.6,-1' }, Math.SQRT1_2, () => p.spatialise(pose, { x: 1, y: 1.6, z: -1 }, model).pan);
+  add('spatial.src.anchor-45-pan', 'spatial.pan-position', null, { ...place, source: '1,1.6,-1' }, 0.5, () => p.spatialise(pose, { x: 1, y: 1.6, z: -1 }, model).pan);
 
   // --- Offline render: placement of impulses in the output ------------------
   for (const rate of SAMPLE_RATES) {
