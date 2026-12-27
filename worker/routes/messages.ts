@@ -102,13 +102,14 @@ async function exchange(
   const aiResponse = await generateChatResponse(c, project, body.content);
 
   const outputs = aiResponse.outputs.length ? JSON.stringify(aiResponse.outputs) : null;
+  const replyId = messageId();
   const assistantMessage = await c.env.DB.prepare(
     `INSERT INTO chat_messages (id, chat_id, project_id, user_id, role, content, outputs, created_at)
      VALUES (?, ?, ?, ?, 'assistant', ?, ?, ?)
      RETURNING *`,
   )
     .bind(
-      messageId(),
+      replyId,
       chat.id,
       project.id,
       userId,
@@ -117,8 +118,18 @@ async function exchange(
       now(),
     )
     .first<ChatMessageRow>()
-    // The chat may have been deleted meanwhile: its image must not outlive it.
     .catch(async (error) => {
+      // The reply may be saved with only the answer lost. Then it is a normal reply.
+      const saved = await c.env.DB.prepare("SELECT * FROM chat_messages WHERE id = ? AND user_id = ?")
+        .bind(replyId, userId)
+        .first<ChatMessageRow>()
+        .catch(() => {
+          // Nobody knows: a saved reply must not lose its image, and the credits stay held for an admin.
+          if (outputs) c.set("imageCall", "unknown");
+          throw error;
+        });
+      if (saved) return saved;
+      // The chat may have been deleted meanwhile: its image must not outlive it.
       await removeOutputs(c.env, userId, { chat: chat.id }, [{ outputs }])
         .catch((e) => console.error("The image of an unsaved reply was not removed:", e));
       await ownedChat(c.env.DB, chat.id, userId);
