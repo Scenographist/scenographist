@@ -49,10 +49,11 @@ for (const [width, height] of [[1440, 900], [1024, 768], [844, 390], [390, 844]]
   const now = sheet.getByRole('region', { name: 'In the scene now' }), finished = sheet.getByRole('region', { name: 'Finished, not in the scene yet' });
   await expect(finished).toContainText('fills 60 % of the box');
   await expect(canvases).toHaveCount(resting + 2);
+  // The sheet slides in; two boxes read while it moves cannot be compared.
+  await sheet.evaluate(async (el) => { await Promise.all(el.getAnimations().map((animation) => animation.finished)); });
   // Side by side, and one above the other on a phone. Both answers are in view without scrolling.
   const [a, b] = [(await now.boundingBox())!, (await finished.boundingBox())!];
   if (width < 640) expect(b.y).toBeGreaterThanOrEqual(a.y + a.height); else expect(b.x).toBeGreaterThanOrEqual(a.x + a.width);
-  await sheet.evaluate(async (el) => { await Promise.all(el.getAnimations().map((animation) => animation.finished)); });
   const put = sheet.getByRole('button', { name: 'Put it in the scene · free' }), leave = sheet.getByRole('button', { name: 'Leave it as it is' });
   for (const caption of [now.getByText('Plain shape, no 3D model'), finished.getByText('fills 60 %')]) await expect(caption).toBeInViewport({ ratio: 1 });
   for (const button of [put, leave]) await expect(button).toBeInViewport({ ratio: 1 });
