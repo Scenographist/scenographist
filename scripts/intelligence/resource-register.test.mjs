@@ -1,12 +1,14 @@
 // The resource register (#613) over made-up archives. No row here is real research, and nothing is admitted.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildRegister, main, RegisterError, REVIEWS_SCHEMA, USES, validateReviews } from './resource-register.mjs';
+import { canonicalJson } from './schemas.mjs';
 
 const importer = fileURLToPath(new URL('./research-catalogue.py', import.meta.url));
 const id = (n) => `SCENO-CHATGPT2-LOCAL-INTEL-${String(n).padStart(3, '0')}`;
@@ -98,10 +100,29 @@ test('the same source under two IDs has to be settled first', () => {
   const settled = buildRegister(crosswalk, reviewed(review(1), review(2, { duplicateOf: id(1) })), NOW);
   assert.equal(uses(settled, 1).retrieval, true);
   assert.deepEqual(of(settled, 2).uses.read.reasons, ['a-copy-of-another']);
+  // Only a current review settles it.
+  for (const over of [{ revokedAt: '2026-12-26T00:00:00.000Z' }, { expiresAt: '2026-12-26T00:00:00.000Z' }, { reviewedAt: '2026-12-28T00:00:00.000Z' }]) {
+    const lapsed = buildRegister(crosswalk, reviewed(review(1), review(2, { duplicateOf: id(1), ...over })), NOW);
+    assert.deepEqual(of(lapsed, 1).uses.retrieval, { state: 'denied', reasons: ['duplicate-not-settled'] });
+  }
   // The same bytes are found too, whatever the address says.
   const bytes = buildRegister(crosswalk, reviewed(review(7), review(8)), NOW);
   assert.deepEqual(of(bytes, 7).duplicates.sameSource, [id(8)]);
   assert.equal(uses(bytes, 7).read, false);
+});
+
+test('one address written in many ways is one, and the address of a licence is none', () => {
+  /** The crosswalk with other cells for resources 5 and 6: address, then licence note. */
+  const twins = (a, b, note = '') => {
+    const { digest: _, ...copy } = structuredClone(crosswalk);
+    for (const [n, cell] of [[5, a], [6, b]]) { const at = copy.catalogue.find((entry) => entry.id === id(n)).original; copy.records.find((row) => `${row.source}:${row.line}` === at).cells = [id(n), cell, note]; }
+    const doc = { ...copy, digest: createHash('sha256').update(canonicalJson(copy)).digest('hex') };
+    return of(buildRegister(doc, null, NOW), 5).duplicates.sameSource.length === 1;
+  };
+  for (const [a, b] of [['https://e.invalid/%7Ebob', 'https://e.invalid/~bob'], ['e.invalid/a', 'https://e.invalid/a'], ['www.e.invalid', 'http://e.invalid/'], ['<https://e.invalid/a>', 'https://e.invalid/a'], ['https://e.invalid/a; https://e.invalid/b', 'https://e.invalid/b'],
+    ['https://dx.doi.org/10.1/AB', 'https://doi.org/10.1/ab'], ['doi:10.1/ab', 'https://doi.org/10.1/ab'], ['https://e.invalid./a', 'https://e.invalid/a'], ['https://e.invalid/a?x=1&y=2', 'https://e.invalid/a?y=2&x=1'], ['http://e.invalid:443/a', 'https://e.invalid/a']]) assert.ok(twins(a, b), `${a} ${b}`);
+  for (const [a, b] of [['https://e.invalid/a', 'https://e.invalid/b'], ['https://e.invalid/a?x=1', 'https://e.invalid/a?x=2'], ['https://e.invalid:8080/a', 'https://e.invalid/a'], ['see notes', 'see notes']]) assert.ok(!twins(a, b), `${a} ${b}`);
+  assert.ok(!twins('https://e.invalid/a', 'https://e.invalid/b', 'https://creativecommons.org/licenses/by/4.0/'));
 });
 
 test('reviews are refused when they are incomplete, for something else, or by whoever collected it', () => {
@@ -109,6 +130,9 @@ test('reviews are refused when they are incomplete, for something else, or by wh
   assert.equal(problems(review(1)), '');
   for (const [r, message] of [[review(5, { reviewer: 'Collector' }), /collected it/], [review(999), /not in the catalogue/], [{ ...review(5), note: 'x' }, /fields/], [review(5, { access: 'free' }), /access/], [review(5, { uses: ['read', 'read'] }), /uses/], [review(5, { uses: ['publish'] }), /uses/],
     [review(5, { duplicateOf: id(5) }), /duplicateOf/], [review(5, { expiresAt: '2028-12-01T00:00:00.000Z' }), /366 days/], [review(5, { expiresAt: null }), /366 days/], [review(5, { licence: { name: 'MIT' } }), /licence/], [review(5, { tests: ['../x.test.ts'] }), /test files/], [review(5, { contentSha256: 'abc' }), /contentSha256/]]) assert.match(problems(r), message);
+  for (const over of [{ reviewer: ['x'] }, { contentSha256: [HEX('a')] }, { licence: { name: 'MIT', textSha256: [HEX('b')] } }, { licence: { name: ' ', textSha256: HEX('b') } }, { licence: { name: 'Unknown', textSha256: HEX('b') } }, { tests: ['scripts/intelligence/missing.test.mjs'] }]) assert.ok(problems(review(5, over)), JSON.stringify(over));
+  assert.equal(problems(review(5, { tests: ['scripts/intelligence/resource-register.test.mjs'] })), '');
+  assert.ok(!problems(review(5, { id: 'PRIVATE TEXT', duplicateOf: 'also private' }), review(6, { id: 'also private', duplicateOf: 'x' })).toLowerCase().includes('private'));
   assert.match(problems(review(5), review(5)), /twice/);
   assert.match(problems(review(1, { duplicateOf: id(2) }), review(2, { duplicateOf: id(3) })), /itself a duplicate/);
   assert.match(validateReviews({ ...reviewed(), crosswalk: HEX('c') }, crosswalk).join(), /another crosswalk/);
@@ -133,10 +157,14 @@ test('the command writes one private file, prints only counts, and stays out of 
   assert.equal(main(args, NOW), 2, 'an earlier register is never replaced');
   writeFileSync(join(root, 'reviews.json'), JSON.stringify(reviewed(review(5))));
   assert.equal(main([...args.slice(0, 3), join(root, 'second.json'), '--reviews', join(root, 'reviews.json')], NOW), 0);
+  // Another working copy is no better. A worktree has a .git file, a clone a folder.
+  mkdirSync(join(root, 'worktree', 'deep'), { recursive: true });
+  writeFileSync(join(root, 'worktree', '.git'), 'gitdir: elsewhere');
+  assert.equal(main([...args.slice(0, 3), join(root, 'worktree', 'deep', 'x.json')], NOW), 2);
   const inside = fileURLToPath(new URL('../../register.json', import.meta.url));
   assert.equal(main([...args.slice(0, 3), inside], NOW), 2);
   assert.ok(!existsSync(inside));
-  assert.match(said.at(-1), /outside the repository/);
+  assert.match(said.at(-1), /outside every repository/);
   assert.equal(main(['--crosswalk', join(root, 'none.json'), '--out', join(root, 'x.json')], NOW), 2);
   assert.ok(!said.at(-1).includes(root), 'no private path in the message');
 });
@@ -155,4 +183,13 @@ test('the access request names what is missing, and reads no row', () => {
   assert.equal(some.status, 1);
   assert.deepEqual(some.archives.map((a) => a.state), ['present', 'unreadable', 'incomplete', 'missing', 'missing', 'missing', 'missing']);
   assert.ok(some.archives[2].membersMissing.includes('evidence.tsv'));
+  // Damage that the zip reader reports in other ways, and tables that the import would refuse.
+  const bytes = readFileSync(join(root, 'input', whole.archives[0].archive));
+  const entry = bytes.indexOf(Buffer.from('PK\x01\x02'));
+  for (const [edit, state] of [[(b) => b.writeUInt16LE(99, entry + 6), 'unreadable'], [(b) => b.writeUInt16LE(b.readUInt16LE(entry + 8) | 1, entry + 8), 'incomplete'], [(b) => b.writeUInt32LE(0, entry + 24), 'incomplete']]) {
+    const copy = Buffer.from(bytes);
+    edit(copy);
+    writeFileSync(join(part, whole.archives[0].archive), copy);
+    assert.equal(ask(part).archives[0].state, state);
+  }
 });

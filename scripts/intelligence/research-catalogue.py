@@ -213,8 +213,9 @@ def access_request(directory):
         item["sha256"] = sha(data)
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as zipped:
-                names = zipped.namelist()
-        except zipfile.BadZipFile:
+                # What the import would refuse is no table to rely on: encrypted, empty or too large.
+                names = [info.filename for info in zipped.infolist() if not info.flag_bits & 1 and 0 < info.file_size <= MEMBER_LIMIT]
+        except (zipfile.BadZipFile, NotImplementedError, UnicodeError, RuntimeError, ValueError):
             out.append({**item, "state": "unreadable"})
             continue
         absent = [member for member in needed if names.count(member) != 1]

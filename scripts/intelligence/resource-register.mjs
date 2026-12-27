@@ -11,8 +11,8 @@
 //   node scripts/intelligence/resource-register.mjs --crosswalk catalogue.json --out register.json [--reviews reviews.json]
 // Exit 0 written; 1 written, and nothing is eligible; 2 nothing written.
 import { createHash } from 'node:crypto';
-import { closeSync, constants, fstatSync, fsyncSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { closeSync, constants, existsSync, fstatSync, fsyncSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { canonicalJson, recordDigest } from './schemas.mjs';
 import { samePerson } from './sealed-eval.mjs';
@@ -23,8 +23,10 @@ export const SCHEMA = 'sceno.intelligence.resource-register/v1';
 /** `read`: a person may open it. The others put it to work, and are the uses an admission knows. */
 export const USES = Object.freeze(['read', 'retrieval', 'evaluation', 'repair-guidance', 'training']);
 export const ACCESS = Object.freeze(['public', 'account', 'purchased', 'private']);
+const REPOSITORY = fileURLToPath(new URL('../../', import.meta.url));
 const MAX_BYTES = 32 * 1024 * 1024;
 const MAX_DAYS = 366;
+const matches = (pattern, value) => typeof value === 'string' && pattern.test(value);
 const HEX64 = /^[0-9a-f]{64}$/;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const RESOURCE = /^SCENO-CHATGPT2-LOCAL-INTEL-\d{3}$/;
@@ -47,40 +49,51 @@ export function readCrosswalk(doc) {
 
 const REVIEW = ['id', 'reviewer', 'reviewedAt', 'expiresAt', 'contentSha256', 'licence', 'access', 'uses', 'duplicateOf', 'tests', 'revokedAt'];
 export function validateReviews(doc, crosswalk) {
-  if (!closed(doc, ['schema', 'crosswalk', 'collectedBy', 'reviews']) || doc.schema !== REVIEWS_SCHEMA || !NAME.test(doc.collectedBy ?? '') || !Array.isArray(doc.reviews)) return ['reviews: fields'];
+  if (!closed(doc, ['schema', 'crosswalk', 'collectedBy', 'reviews']) || doc.schema !== REVIEWS_SCHEMA || !matches(NAME, doc.collectedBy) || !Array.isArray(doc.reviews)) return ['reviews: fields'];
   if (doc.crosswalk !== crosswalk.digest) return ['reviews: they are for another crosswalk'];
   const known = new Set(crosswalk.catalogue.map((entry) => entry.id));
   const out = [];
   const seen = new Set();
   for (const r of doc.reviews) {
-    const at = `review of ${RESOURCE.test(r?.id ?? '') ? r.id : 'an unknown resource'}`;
+    const at = `review of ${matches(RESOURCE, r?.id) ? r.id : 'an unknown resource'}`;
     if (!closed(r, REVIEW)) { out.push(`${at}: fields`); continue; }
     if (!known.has(r.id)) out.push(`${at}: not in the catalogue`);
     if (seen.has(r.id)) out.push(`${at}: reviewed twice`);
     seen.add(r.id);
-    if (!NAME.test(r.reviewer ?? '')) out.push(`${at}: reviewer`);
+    if (!matches(NAME, r.reviewer)) out.push(`${at}: reviewer`);
     else if (samePerson(r.reviewer, doc.collectedBy)) out.push(`${at}: whoever collected it cannot review it`);
     const [from, to] = [time(r.reviewedAt), time(r.expiresAt)];
     if (from === null || to === null || to <= from || to - from > MAX_DAYS * 86_400_000) out.push(`${at}: it needs a date and an end within ${MAX_DAYS} days`);
     if (r.revokedAt !== null && time(r.revokedAt) === null) out.push(`${at}: revokedAt`);
-    if (r.contentSha256 !== null && !HEX64.test(r.contentSha256 ?? '')) out.push(`${at}: contentSha256`);
-    if (r.licence !== null && !(closed(r.licence, ['name', 'textSha256']) && typeof r.licence.name === 'string' && r.licence.name && HEX64.test(r.licence.textSha256 ?? ''))) out.push(`${at}: a licence is its name and the SHA-256 of its text`);
+    if (r.contentSha256 !== null && !matches(HEX64, r.contentSha256)) out.push(`${at}: contentSha256`);
+    if (r.licence !== null && !(closed(r.licence, ['name', 'textSha256']) && typeof r.licence.name === 'string' && r.licence.name.trim() && !/^(unknown|none|unclear|tbd|n\/a)$/i.test(r.licence.name.trim()) && matches(HEX64, r.licence.textSha256))) out.push(`${at}: a licence is its name and the SHA-256 of its text`);
     if (!ACCESS.includes(r.access)) out.push(`${at}: access is one of ${ACCESS.join(', ')}`);
     if (!Array.isArray(r.uses) || new Set(r.uses).size !== r.uses.length || !r.uses.every((use) => USES.includes(use))) out.push(`${at}: uses`);
     if (r.duplicateOf !== null && (!known.has(r.duplicateOf) || r.duplicateOf === r.id)) out.push(`${at}: duplicateOf is another resource of the catalogue`);
-    if (!Array.isArray(r.tests) || !r.tests.every((path) => typeof path === 'string' && TEST_FILE.test(path))) out.push(`${at}: tests are test files of this repository`);
+    if (!Array.isArray(r.tests) || !r.tests.every((path) => matches(TEST_FILE, path) && existsSync(join(REPOSITORY, path)))) out.push(`${at}: tests are test files of this repository`);
   }
+  if (out.length) return out;
   const first = new Map(doc.reviews.map((r) => [r?.id, r?.duplicateOf]));
   for (const [id, of] of first) if (of && first.get(of)) out.push(`review of ${id}: ${of} is itself a duplicate`);
   return out;
 }
 
-/** An address as two rows would mean the same one. Null for anything that is not a web address. */
-function address(cell) {
-  let url;
-  try { url = new URL(cell.trim()); } catch { return null; }
-  if (!['http:', 'https:'].includes(url.protocol)) return null;
-  return `${url.host.replace(/^www\./, '')}${url.pathname.replace(/\/+$/, '')}${url.search}`;
+/** Every web address in one cell, written the way two rows would share it. */
+function addresses(cell) {
+  const found = [...cell.matchAll(/https?:\/\/[^\s<>"'|]+/gi)].map(([text]) => text);
+  for (const [, doi] of cell.matchAll(/\bdoi:\s*(10\.[^\s<>"'|]+)/gi)) found.push(`https://doi.org/${doi}`);
+  const whole = cell.trim();
+  if (!found.length && /^(?:www\.\S+|[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S*)$/i.test(whole)) found.push(`https://${whole}`);
+  return found.flatMap((text) => {
+    let url;
+    try { url = new URL(text.replace(/[.,;:)\]}]+$/, '')); } catch { return []; }
+    const host = url.hostname.replace(/\.$/, '').replace(/^www\./, '').replace(/^dx\.doi\.org$/, 'doi.org');
+    // Letters that need no escape mean the same with one.
+    const plain = (part) => part.replace(/%[0-9a-f]{2}/gi, (code) => { const char = String.fromCharCode(parseInt(code.slice(1), 16)); return /[A-Za-z0-9._~-]/.test(char) ? char : code.toUpperCase(); });
+    const path = plain(url.pathname).replace(/\/+$/, '');
+    const query = plain(url.search.slice(1)).split('&').filter(Boolean).sort().join('&');
+    return [`${host}${['', '80', '443'].includes(url.port) ? '' : `:${url.port}`}${host === 'doi.org' ? path.toLowerCase() : path}${query ? `?${query}` : ''}`];
+  });
 }
 
 /** The register for one crosswalk. `now` decides which reviews have ended. */
@@ -97,12 +110,20 @@ export function buildRegister(crosswalkDoc, reviewsDoc = null, now = Date.now())
   const holders = new Map();
   const hold = (key, id) => { if (!holders.has(key)) holders.set(key, new Set()); holders.get(key).add(id); };
   for (const entry of crosswalk.catalogue) {
-    for (const at of [entry.original, entry.latest]) for (const cell of rows.get(at)?.cells ?? []) { const url = address(cell); if (url) hold(`url ${url}`, entry.id); }
+    for (const at of [entry.original, entry.latest]) {
+      const row = rows.get(at);
+      // Many resources share the address of one licence, which makes them no copies.
+      (row?.cells ?? []).forEach((cell, k) => { if (!RIGHTS_COLUMN.test(crosswalk.sources[row.source].header[k] ?? '')) for (const url of addresses(cell)) hold(`url ${url}`, entry.id); });
+    }
     const bytes = reviews.get(entry.id)?.contentSha256;
     if (bytes) hold(`bytes ${bytes}`, entry.id);
   }
   const twins = new Map();
   for (const ids of holders.values()) if (ids.size > 1) for (const id of ids) twins.set(id, new Set([...(twins.get(id) ?? []), ...ids].filter((other) => other !== id)));
+
+  /** Why a review no longer, or does not yet, count. Null for a current one. */
+  const endedBy = (review) => (review.revokedAt !== null && Date.parse(review.revokedAt) <= now ? 'review-withdrawn' : Date.parse(review.reviewedAt) > now ? 'review-in-the-future' : Date.parse(review.expiresAt) <= now ? 'review-expired' : null);
+  const isCopyOf = (id, original) => { const review = reviews.get(id); return Boolean(review) && review.duplicateOf === original && !endedBy(review); };
 
   const resources = crosswalk.catalogue.map((entry) => {
     const place = (at) => {
@@ -116,9 +137,9 @@ export function buildRegister(crosswalkDoc, reviewsDoc = null, now = Date.now())
     const latest = place(entry.latest);
     const review = reviews.get(entry.id) ?? null;
     const duplicates = [...(twins.get(entry.id) ?? [])].sort();
-    const ended = review && (review.revokedAt !== null && Date.parse(review.revokedAt) <= now ? 'review-withdrawn' : Date.parse(review.reviewedAt) > now ? 'review-in-the-future' : Date.parse(review.expiresAt) <= now ? 'review-expired' : null);
+    const ended = review && endedBy(review);
     // Every twin that was not itself settled as the copy of this one leaves open which of them is meant.
-    const open = duplicates.filter((id) => reviews.get(id)?.duplicateOf !== entry.id);
+    const open = duplicates.filter((id) => !isCopyOf(id, entry.id));
     const general = [
       ...(!review ? ['not-reviewed'] : ended ? [ended] : []),
       ...(review && !review.contentSha256 ? ['content-not-identified'] : []),
@@ -179,8 +200,8 @@ export function main(argv, now = Date.now()) {
     must(argv.length % 2 === 0 && argv.every((arg, i) => i % 2 || known.includes(arg)) && option('--crosswalk') && option('--out'), 'usage: --crosswalk <file> --out <new file> [--reviews <file>]');
     const register = buildRegister(readPrivate(option('--crosswalk')), option('--reviews') ? readPrivate(option('--reviews')) : null, now);
     const out = join(realpathSync(dirname(resolve(option('--out')))), basename(option('--out')));
-    const repository = realpathSync(fileURLToPath(new URL('../../', import.meta.url)));
-    must(out !== repository && !out.startsWith(repository.endsWith(sep) ? repository : repository + sep), 'the register holds private source text: choose a place outside the repository');
+    // Any working copy will do harm, not only this one: another worktree could commit the file.
+    for (let at = dirname(out); ; at = dirname(at)) { must(!existsSync(join(at, '.git')), 'the register holds private source text: choose a place outside every repository'); if (dirname(at) === at) break; }
     const fd = openSync(out, 'wx', 0o600);
     try { writeFileSync(fd, `${canonicalJson(register)}\n`); fsyncSync(fd); } finally { closeSync(fd); }
     console.log(JSON.stringify({ schema: SCHEMA, counts: register.counts }));

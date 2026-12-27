@@ -9,6 +9,8 @@ SCENO-INT-EPIC-11 (#631), SCENO-INT-34 (#614). Short questions for one model, in
 
 Each domain has four calculations, two questions whose answer is in one of two sources, one that can't be answered, and one with an order hidden in its facts. A test works out each number again in another way.
 
+The calculations offer no tool and say so, because they measure the model's own working. In real work an agent must use the `calculate` tool. Where the answer is a name, the claim must be that name alone.
+
 ```bash
 node scripts/intelligence/runtime-qualification.mjs run --cases domains --out report.json [the options in runtime-verification.md]
 ```
@@ -29,7 +31,7 @@ The second command gives the right answers for each domain, with the lower bound
 node scripts/intelligence/case-seal.mjs seal /private/cases.json --author NAME --implementer NAME --per-domain N --out seal.json
 ```
 
-It refuses a set that lacks a domain or a kind, repeats a public case or its facts, asks something twice, or whose author is one of the implementers. The seal holds a digest and counts, and no question.
+It refuses a set that lacks a domain or a kind, uses the facts of a public case, asks something twice, or whose author is one of the implementers. It also refuses a case that any answer would pass, or none could: an empty name, a tolerance above 5%, a source that isn't there. The seal holds a digest and counts, and no question.
 
 ## For the owner
 
@@ -41,7 +43,7 @@ It refuses a set that lacks a domain or a kind, repeats a public case or its fac
 node scripts/intelligence/runtime-qualification.mjs run --cases /private/cases.json --seal seal.json --seal-approved <digest> --out report.json [the options in runtime-verification.md]
 ```
 
-Without the approved seal, or after any change to the cases, nothing runs.
+Without the approved seal, after any change to the cases, or if the seal's counts or date are wrong, nothing runs.
 
 ## Limits
 

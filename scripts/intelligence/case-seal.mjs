@@ -33,16 +33,18 @@ export function sealProblems(cases, { author, implementers, perDomain }) {
   if (!Array.isArray(implementers) || !implementers.length || !implementers.every((name) => NAME.test(name))) out.push('implementers: name everyone who worked on the agents, the grader or the retrieval');
   else if (implementers.some((name) => samePerson(name, author ?? ''))) out.push('author: whoever worked on what is measured cannot write the hidden cases');
   if (!Number.isSafeInteger(perDomain) || perDomain < NEEDED.length) out.push(`per domain: the owner sets a number of at least ${NEEDED.length}`);
+  // A public case stays public with its calls renamed or its question reworded: what came back is what counts.
   const known = publicCases();
-  const tasks = new Map(known.map((c) => [normalise(c.task), c.id]));
-  const facts = new Map(known.filter((c) => c.transcript.length).map((c) => [canonicalJson(c.transcript), c.id]));
+  const results = (c) => canonicalJson(c.transcript.filter((entry) => Object.hasOwn(entry, 'result')).map((entry) => entry.result));
+  const EMPTY = canonicalJson([]);
+  const tasks = new Map(known.filter((c) => results(c) === EMPTY).map((c) => [normalise(c.task), c.id]));
+  const facts = new Map(known.filter((c) => results(c) !== EMPTY).map((c) => [results(c), c.id]));
   const own = new Set();
   for (const c of cases) {
     if (!domainOf(c.id)) out.push(`${c.id}: the ID must start with one of ${Object.values(DOMAINS).map((x) => `${x}-`).join(' ')}`);
-    const task = normalise(c.task);
-    if (tasks.has(task) && canonicalJson(c.transcript) === canonicalJson(known.find((k) => k.id === tasks.get(task)).transcript)) out.push(`${c.id}: the same as the public case ${tasks.get(task)}`);
-    else if (c.transcript.length && facts.has(canonicalJson(c.transcript))) out.push(`${c.id}: the facts of the public case ${facts.get(canonicalJson(c.transcript))}`);
-    const whole = canonicalJson([task, c.transcript]);
+    const of = results(c) === EMPTY ? tasks.get(normalise(c.task)) : facts.get(results(c));
+    if (of) out.push(`${c.id}: the facts or the question of the public case ${of}`);
+    const whole = canonicalJson([normalise(c.task), results(c)]);
     if (own.has(whole)) out.push(`${c.id}: asked twice in this set`);
     own.add(whole);
   }
@@ -67,7 +69,10 @@ export function sealedProblem(cases, seal, approved) {
   if (!HEX64.test(approved ?? '') || recordDigest(seal) !== approved) return 'seal: not the one the owner approved';
   if (recordDigest(cases) !== seal.cases) return 'cases: not the sealed ones';
   const [again] = sealProblems(cases, seal);
-  return again ? `cases: ${again}` : null;
+  if (again) return `cases: ${again}`;
+  // The owner approved the counts and the date as they stand in the seal, so they must be true.
+  const at = Date.parse(seal.sealedAt);
+  return Number.isFinite(at) && recordDigest(sealCases(cases, { ...seal, now: at })) === approved ? null : 'seal: its counts or its date are not those of the cases';
 }
 
 /** Right answers for each domain of one report. A report of cases without a domain is refused. */
@@ -82,22 +87,31 @@ export function byDomain(report) {
   }));
 }
 
+/** The options of `seal`. An unknown or repeated one is refused: a name lost here would hide who the author is. */
+function sealOptions(argv) {
+  const usage = new TypeError('usage: case-seal.mjs seal <cases> --author … --implementer … --per-domain N --out <new file> | domains <report>');
+  if (argv[0] !== 'seal' || !argv[1] || argv[1].startsWith('--') || argv.length % 2) throw usage;
+  const given = { '--author': [], '--implementer': [], '--per-domain': [], '--out': [] };
+  for (let i = 2; i < argv.length; i += 2) { if (!Object.hasOwn(given, argv[i]) || argv[i + 1].startsWith('--')) throw usage; given[argv[i]].push(argv[i + 1]); }
+  if (['--author', '--per-domain', '--out'].some((name) => given[name].length !== 1)) throw usage;
+  return { author: given['--author'][0], implementers: given['--implementer'], perDomain: Number(given['--per-domain'][0]), out: given['--out'][0] };
+}
+
 export function main(argv) {
-  const all = (name) => argv.flatMap((arg, i) => (arg === `--${name}` ? [argv[i + 1]] : []));
   const json = (path) => JSON.parse(readFileSync(path, 'utf8'));
   try {
     if (argv[0] === 'domains' && argv.length === 2) { console.log(JSON.stringify(byDomain(json(argv[1])), null, 2)); return 0; }
-    if (argv[0] !== 'seal' || !argv[1] || all('out').length !== 1) throw new TypeError('usage: case-seal.mjs seal <cases> --author … --implementer … --per-domain N --out <new file> | domains <report>');
+    const { out, ...options } = sealOptions(argv);
     const cases = json(argv[1]);
-    const options = { author: all('author')[0], implementers: all('implementer'), perDomain: Number(all('per-domain')[0]) };
     const problems = sealProblems(cases, options);
     if (problems.length) { console.error(problems.join('\n')); return 1; }
     const seal = sealCases(cases, options);
-    writeFileSync(all('out')[0], `${JSON.stringify(seal, null, 1)}\n`, { flag: 'wx' });
+    writeFileSync(out, `${JSON.stringify(seal, null, 1)}\n`, { flag: 'wx' });
     console.log(`seal ${recordDigest(seal)}`);
     return 0;
   } catch (error) {
-    console.error(`unusable input: ${error.message}`);
+    // A parser quotes the text it stopped at, and that text may be a hidden case.
+    console.error(`unusable input: ${error instanceof SyntaxError ? 'the file is not JSON' : error.message}`);
     return 2;
   }
 }
