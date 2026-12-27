@@ -21,6 +21,7 @@ import { Inspector } from "@/components/studio/inspector";
 import { Viewport, type ViewportTool } from "@/components/studio/viewport";
 import { StudioSound, joinExtras, soundExtras, type SoundView } from "@/components/sound/studio-sound";
 import { livePose } from "@/lib/live-pose";
+import { StageInventory } from "@/components/equipment/inventory";
 import { EquipmentPalette } from "@/components/equipment/palette";
 import { modePanels, type StudioMode } from "@/components/studio/mode-panels";
 import { StudioConsole, type ConsoleRow } from "@/components/studio/console";
@@ -936,6 +937,7 @@ export default function Studio() {
           ))
         : `No ${mode.toLowerCase()} panel registered for ${scene.discipline}.`}
       {!isolated && <EquipmentPalette scene={scene} selected={selected} onSelect={choose} onEdit={edit} disabled={query.pending} />}
+      {!isolated && <StageInventory scene={scene} onSelect={choose} />}
       {!isolated && <StudioSound scene={scene} view={soundView} onView={setSoundView} open={soundOpen} onOpen={setSoundOpen} onEdit={edit} />}
     </div>
   );

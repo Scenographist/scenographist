@@ -61,7 +61,7 @@ describe("fixture light (#1152)", () => {
     const light = (params: FixtureParams, over = {}) => obj("f", { kind: "fixture", name: "Key", params, ...over });
     expect(fixtureLightWarning([light(old)])).toBeNull();
     expect(fixtureLightWarning([light({ ...old, gobo: "window" }, { visible: false })])).toBeNull();
-    expect(fixtureLightWarning([light({ ...old, gobo: "window" })])).toMatch(/^Key: .*gobo are not in the lighting files/);
+    expect(fixtureLightWarning([light({ ...old, gobo: "window" })])).toMatch(/^Key: .*gobo are kept only as Scenographist data/);
     const scene = (params: FixtureParams) => ({ id: "s", projectId: "p", title: "L", discipline: "stage" as const, revision: 1, settings: {}, bounds: { width: 10, depth: 10, height: 6 }, objects: [light(params)] });
     expect(JSON.stringify(revisionDelta({ takeId: "A", scene: scene(old) }, { takeId: "B", scene: scene({ ...old, lumens: 9000, gobo: "dots" }) }))).toMatch(/9000|9,000/);
   });

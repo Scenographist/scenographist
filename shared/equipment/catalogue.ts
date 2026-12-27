@@ -150,7 +150,7 @@ export function equipmentWarning(scene: Pick<Scene, "objects">): string | null {
   const found = scene.objects.filter((o) => o.visible && !o.asset && isTypedEquipment(o.kind) && o.kind !== "cable");
   if (!found.length) return null;
   const names = found.slice(0, 4).map((o) => o.name).join(", "), more = found.length > 4 ? ` and ${found.length - 4} more` : "";
-  return `${names}${more}: written as plain boxes at their real size and place. Their equipment type and settings (such as throw, dispersion, cabinets, truss section or number of people) are not in the files.`;
+  return `${names}${more}: written as plain boxes at their real size and place. glTF, USD and MVR files keep their type and settings as Scenographist data, which other applications may ignore. Drawings, DXF and IFC do not have them.`;
 }
 /** Cables have no body in any geometry file. */
 export function cableWarning(scene: Pick<Scene, "objects">): string | null {
