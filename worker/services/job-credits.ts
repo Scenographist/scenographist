@@ -17,7 +17,7 @@ import type { Env } from "../env";
 import type { Quality } from "../../shared/dress";
 import { ApiError, capabilityRefused } from "../lib/errors";
 import { requiresReconciliation } from "../lib/job-reconciliation";
-import { approvedCeiling, priceFor, studioJobs } from "./pricing";
+import { approvedCeiling, priceFor, priceTable, studioJobs } from "./pricing";
 import {
   HELD_AFTER_SECONDS,
   reconcileWorkspaceJob,
@@ -33,18 +33,13 @@ const eventId = (jobId: string) => `${jobId}:end`;
 interface Priced { kind: string; provider: string; quality: Quality | null }
 const capability = (job: Priced) => `generation.${job.kind}.${job.provider}`;
 
-/** Whether this job must hold a reservation. Work without a price is refused by requireStudioPrice. */
+/** Whether this job must hold a reservation. One without a price is refused, below. */
 const charged = (job: Priced) => studioJobs.charge && job.quality !== null;
 
-/** Refuse work without a price, or while the owner has approved no prices or no spend ceiling. */
+/** Refuse a job that has no price, or while the owner has approved no prices or no spend ceiling. */
 export function requireStudioPrice(job: Priced) {
-  if (job.quality === null) {
-    // No quality means no price row: 3D from a prompt, splits and layouts. Also
-    // checked at dispatch, for a job queued before prices were required.
-    if (studioJobs.charge) throw capabilityRefused("This work has no approved price. Nothing was sent or charged.", capability(job), "price_missing");
-    return;
-  }
-  const missing = !studioJobs.approved ? "price_missing" : studioJobs.charge && !approvedCeiling() ? "ceiling_missing" : null;
+  if (job.quality === null && !studioJobs.charge) return;
+  const missing = !studioJobs.approved || job.quality === null ? "price_missing" : studioJobs.charge && !approvedCeiling() ? "ceiling_missing" : null;
   if (missing)
     throw capabilityRefused(
       `This has no approved ${missing === "price_missing" ? "price" : "spend limit"} yet. Nothing was sent or charged.`,
@@ -91,13 +86,23 @@ export async function releaseUnwrittenJob(env: Env, userId: string, jobId: strin
     .catch(() => console.error(`Credits of unwritten job ${jobId} are still reserved`));
 }
 
-/** Checked just before submission: a job queued without a reservation is never sent. */
-export async function assertReserved(env: Env, userId: string, jobId: string, job: Priced) {
-  if (!charged(job)) return;
+export const NO_PRICE = "This has no approved price, so it was not started. Nothing was sent or charged.";
+export const NO_RESERVATION = "No credits were reserved for this, so it was not started. Nothing was sent or charged.";
+
+/**
+ * Why a queued job may not be sent, or null. Jobs queued by an earlier release,
+ * or replayed from the dead-letter queue, never passed today's checks. `job` is
+ * the stored row: a message can be old or incomplete.
+ */
+export async function sendRefusal(env: Env, userId: string, jobId: string, job: Priced): Promise<string | null> {
+  const { kind, provider, quality } = job;
+  if (quality === null) return studioJobs.charge ? NO_PRICE : null;
+  if (!studioJobs.approved || !priceTable.some((r) => r.kind === kind && r.provider === provider && r.quality === quality)) return NO_PRICE;
+  if (!charged(job)) return null;
   const open = await env.DB.prepare(
     "SELECT 1 FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ? AND settlement_event_id IS NULL",
   ).bind(userId, jobId).first();
-  if (!open) throw new ApiError(409, "This job has no reserved credits. It was not sent.");
+  return open ? null : NO_RESERVATION;
 }
 
 interface Ended {
