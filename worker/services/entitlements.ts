@@ -17,10 +17,10 @@ import {
   ENTITLEMENTS, ENTITLEMENT_KEYS, FREE_PLAN, PLAN_IDS, PLAN_MATRIX_VERSION, planInfo, planLine, planMatrix, planOf, planRank, valueProblem,
   type AccountEntitlements, type ChoiceKey, type EntitlementDefinition, type EntitlementKey, type LimitKey, type PlanId, type PlanRefusal, type PlanValues,
 } from "../../shared/plans";
-import { liveProject } from "../db/deleted";
+import { liveProject, liveScene } from "../db/deleted";
 import type { Env } from "../env";
 import { ApiError, unauthorized } from "../lib/errors";
-import { storedBytes } from "./storage-limit";
+import { everyonesLimit, storedBytes } from "./storage-limit";
 
 export interface AccountPlan {
   userId: string;
@@ -44,7 +44,9 @@ const IN_USE: Partial<Record<LimitKey, string>> = {
   "jobs.open": "SELECT COUNT(*) FROM generation_jobs WHERE user_id = ? AND status IN ('queued', 'running')",
   // Access an assistant got by signing in is not an app token.
   "token.count": `SELECT COUNT(*) FROM api_tokens WHERE user_id = ? AND oauth_client_id IS NULL AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${NOW})`,
-  "review-link.count": `SELECT COUNT(*) FROM review_links WHERE user_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${NOW})`,
+  // A link of a deleted scene does not open, and cannot be reached to revoke it.
+  "review-link.count": `SELECT COUNT(*) FROM review_links WHERE user_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${NOW})
+    AND ${liveScene("review_links.scene_id")} AND ${liveProject("(SELECT project_id FROM scenes WHERE id = review_links.scene_id)")}`,
 };
 
 /** The limit to apply, or null when the plan sets none. A value that cannot be used allows nothing. */
@@ -108,15 +110,15 @@ export async function requireEntitlement(env: Pick<Env, "DB">, userId: string, k
   return account;
 }
 
-/** The same check as SQL, for the statement that adds one more. */
-export function room(account: AccountPlan, key: LimitKey): { sql: string; args: unknown[] } {
+/** The same check as SQL, for the statement that adds `more`. */
+export function room(account: AccountPlan, key: LimitKey, more = 1): { sql: string; args: unknown[] } {
   const limit = limitOf(account.values, key);
-  return limit === null ? { sql: "1", args: [] } : { sql: `(${IN_USE[key]}) < ?`, args: [account.userId, limit] };
+  return limit === null ? { sql: "1", args: [] } : { sql: `(${IN_USE[key]}) + ? <= ?`, args: [account.userId, more, limit] };
 }
 
 /** The refusal for an insert that `room` stopped. */
-export async function noRoom(env: Pick<Env, "DB">, account: AccountPlan, key: LimitKey): Promise<ApiError | null> {
-  return limitOf(account.values, key) === null ? null : limitRefusal(account, key, await inUse(env.DB, account.userId, key));
+export async function noRoom(env: Pick<Env, "DB">, account: AccountPlan, key: LimitKey, more = 1): Promise<ApiError | null> {
+  return limitOf(account.values, key) === null ? null : limitRefusal(account, key, await inUse(env.DB, account.userId, key), more);
 }
 
 /** Everything a plan says about starting these jobs. Checked when they are asked for, and the queue checks each again when it starts. */
@@ -156,9 +158,12 @@ export async function accountEntitlements(env: Env, userId: string): Promise<Acc
     entitlements: ENTITLEMENT_KEYS.map((key) => {
       const def: EntitlementDefinition = ENTITLEMENTS[key], value = account.values[key];
       const decided = value !== null && !valueProblem(key, value);
+      const limit = decided && !Array.isArray(value) ? (value as number | "unlimited") : null;
+      // The lower of the plan and the setting for everyone, as an upload is checked.
+      const everyone = key === "storage.bytes" ? everyonesLimit(env) : null;
       return {
         key, label: def.label, state: decided ? "set" : "undecided",
-        limit: decided && !Array.isArray(value) ? (value as number | "unlimited") : null,
+        limit: everyone === null ? limit : Math.min(everyone, typeof limit === "number" ? limit : Infinity),
         included: !decided || def.type !== "choice" ? null : value === "unlimited" ? Object.keys(def.options) : [...(value as readonly string[])],
         unit: def.type === "limit" ? def.unit : null,
         used: used[key] ?? null, resetsAt: null, text: planLine(key, value),

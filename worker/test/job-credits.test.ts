@@ -5,7 +5,7 @@
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { JobDetail, JobTree } from "../../shared/schema";
-import { TEST_ORIGIN, fundWallet, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { TEST_ORIGIN, ageReservations, fundWallet, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, primitive } from "./scene-fixtures";
 import { providerGlb } from "./fixtures/provider-assets";
 import worker, { createApp } from "../index";
@@ -13,7 +13,7 @@ import { registerAdapter, type PollResult, type ProviderAdapter } from "../servi
 import { evaluateCapabilities } from "../services/capabilities";
 import { confirmedRun, jobEvidence, sweepJobCredits } from "../services/job-credits";
 import { cancelJob, insertJob, jobsById, retryJob } from "../services/jobs";
-import { spendCeiling, studioJobs } from "../services/pricing";
+import { priceTable, spendCeiling, studioJobs } from "../services/pricing";
 import { overrideProvider } from "../services/providers";
 import { recoveryReport } from "../services/recovery/consistency";
 import { workspaceCreditBalance } from "../services/workspace-credits";
@@ -287,8 +287,7 @@ it("holds the credits when the last check has no answer, until an admin settles 
   const job = await running();
   const admin = await makeSuperAdmin(await registerUser("job-credits-admin@example.test"), "sub-admin");
   const settle = () => requestAs(admin, "/api/admin/credits/settle", json("POST", { userId: user.id, jobId: job.id, outcome: "made-not-delivered", evidence: "Checked the provider log" }));
-  const age = () => env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - 7200").run();
-  await age();
+  await ageReservations(7200);
   // Still running after two hours: not held, and not for an admin to settle.
   expect((await recoveryReport(env)).heldCredits.count).toBe(0);
   expect((await settle()).status).toBe(409);
@@ -401,15 +400,34 @@ describe("one confirmed press (#1196)", () => {
     expect([await jobs(), await reservations()]).toEqual([2, 2]);
   });
 
-  it("gives back only the jobs of a run that were never started", async () => {
+  it("starts no job of a run when one of them cannot be saved, and gives everything back", async () => {
     await edit(user, sceneId, [{ type: "add", object: primitive("platform", "second", { position: { x: 5, y: 0.5, z: 0 } }) }]);
     await env.DB.prepare("CREATE TRIGGER refuse_second BEFORE INSERT ON generation_jobs WHEN NEW.object_id = 'second' BEGIN SELECT RAISE(ABORT, 'synthetic'); END").run();
     const body = { objects: ["deck", "second"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo" })), confirm: confirm(10) };
     try { expect((await post(`/api/scenes/${sceneId}/dress-all`, body)).status).toBe(500); } finally { await env.DB.prepare("DROP TRIGGER refuse_second").run(); }
-    expect([await balance(), await jobs()]).toEqual([HELD, 1]);
-    // The same press again reports the job that did start, and starts nothing.
-    const again = (await (await post(`/api/scenes/${sceneId}/dress-all`, body)).json()) as { jobs: unknown[]; totalCredits: number };
-    expect([again.jobs.length, again.totalCredits, await jobs()]).toEqual([1, 5, 1]);
+    expect([await balance(), await jobs(), sent.length]).toEqual([{ available: FUNDED, reserved: 0, spent: 0 }, 0, 0]);
+    // The same press is closed; a new one starts both.
+    expect(await reason(await post(`/api/scenes/${sceneId}/dress-all`, body))).toEqual([409, "already_finished"]);
+    expect((await post(`/api/scenes/${sceneId}/dress-all`, { ...body, confirm: confirm(10) })).status).toBe(202);
+    expect([await jobs(), sent.length]).toEqual([2, 2]);
+  });
+
+  it("answers a repeat with the whole run while the first is still sending it", async () => {
+    await edit(user, sceneId, [{ type: "add", object: primitive("platform", "second", { position: { x: 5, y: 0.5, z: 0 } }) }]);
+    const body = { objects: ["deck", "second"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo" })), confirm: confirm(10) };
+    const send = () => post(`/api/scenes/${sceneId}/dress-all`, body);
+    // The first queue send is held. Both rows were written together before it.
+    let reached!: () => void, go!: () => void;
+    const at = new Promise<void>((r) => { reached = r; }), held = new Promise<void>((r) => { go = r; });
+    vi.spyOn(env.GENERATION_QUEUE, "send").mockImplementation(async (m) => { sent.push(m as GenerationMessage); if (sent.length === 1) { reached(); await held; } return undefined as never; });
+    const first = send();
+    await at;
+    const early = (await (await send()).json()) as { jobs: unknown[] };
+    expect([early.jobs.length, await jobs()]).toEqual([2, 2]);
+    go();
+    expect((await first).status).toBe(202);
+    const again = (await (await send()).json()) as { jobs: unknown[]; totalCredits: number };
+    expect([again.jobs.length, again.totalCredits, await jobs()]).toEqual([2, 10, 2]);
   });
 
   it("covers retry and regenerate, and a repeated retry returns the job it made", async () => {
@@ -438,6 +456,10 @@ describe("one confirmed press (#1196)", () => {
     expect(await reason(await apply({ credits: 5 }))).toEqual([402, "insufficient"]);
     expect([await revision(), await jobs()]).toEqual([before, 1]);
     await fund(user);
+    // It starts a job, so it has the limit of every other way to start one; a move alone has not.
+    const limit = vi.spyOn(env.RL_GENERATION, "limit").mockResolvedValue({ success: false });
+    expect([(await apply({ credits: 5 })).status, await jobs(), await revision()]).toEqual([429, 1, before]);
+    limit.mockRestore();
     const done = await apply({ credits: 5 });
     expect(done.status).toBeLessThan(300);
     expect((await apply({ credits: 5 })).status).toBeLessThan(300);
@@ -455,6 +477,9 @@ describe("one confirmed press (#1196)", () => {
     const paid = await running();
     expect(await charge(paid.id)).toEqual({ state: "reserved", credits: 5, reason: null });
     poll.mockResolvedValue(done); await alarm(paid.id);
+    expect(await charge(paid.id)).toEqual({ state: "settled", credits: 5, reason: null });
+    // The job keeps its estimate; what was charged is what the settlement says.
+    await env.DB.prepare("UPDATE generation_jobs SET cost_credits = 99 WHERE id = ?").bind(paid.id).run();
     expect(await charge(paid.id)).toEqual({ state: "settled", credits: 5, reason: null });
     const stopped = await insert(); await cancelJob(env, user.id, stopped.id);
     expect(await charge(stopped.id)).toEqual({ state: "released", credits: 0, reason: "Stopped before it was made. Not charged." });
@@ -524,6 +549,18 @@ describe("a breakdown (#1079)", () => {
     expect([other.status, await other.json()]).toMatchObject([409, { details: { reason: "operation_reused" } }]);
     expect([calls, await balance()]).toEqual([1, { available: FUNDED - 1_000_000, reserved: 0, spent: 1_000_000 }]);
   });
+  it("gives a repeated press its first result after the price changed", async () => {
+    const press = { confirm: confirm(1) };
+    const first = (await (await run(async () => good, press)).json()) as { id: string };
+    const row = priceTable.find((r) => r.kind === "breakdown" && r.credits === 1)!;
+    row.credits = 2;
+    try {
+      const again = await run(async () => good, press);
+      expect([again.status, ((await again.json()) as { id: string }).id, calls]).toEqual([200, first.id, 1]);
+      const other = await run(async () => good, { confirm: confirm(1) });
+      expect([other.status, await other.json()]).toMatchObject([409, { details: { reason: "price_changed", credits: 2 } }]);
+    } finally { row.credits = 1; }
+  });
   it("needs a new confirmation for a retry, which counts once too", async () => {
     await run(async () => ({ nonsense: true }));
     const id = (await env.DB.prepare("SELECT id FROM breakdowns").first<string>("id"))!;
@@ -531,8 +568,12 @@ describe("a breakdown (#1079)", () => {
     expect((await retry({})).status).toBe(409);
     const press = { confirm: confirm(1) };
     expect((await retry(press)).status).toBe(502);
+    const row = () => env.DB.prepare("SELECT status, error, updated_at FROM breakdowns WHERE id = ?").bind(id).first();
+    const before = await row();
     const again = await retry(press, good);
     expect([again.status, await again.json(), calls]).toMatchObject([409, { details: { reason: "already_submitted" } }, 2]);
+    // The repeat did not touch the breakdown either.
+    expect(await row()).toEqual(before);
     expect((await retry({ confirm: confirm(1) }, good)).status).toBe(200);
     expect([calls, await balance()]).toEqual([3, { available: FUNDED - 1_000_000, reserved: 0, spent: 1_000_000 }]);
   });
@@ -574,10 +615,22 @@ describe("work a connected app proposed", () => {
       // Someone else's edit in between does not make it new work.
       await edit(user, sceneId, [{ type: "add", object: primitive("platform", "later") }]);
       const again = await approve(id);
-      expect([again.status, await jobs()]).toEqual(started ? [201, 1] : [409, 0]);
-      expect(await env.DB.prepare("SELECT count(*) AS n FROM scene_commands").first<number>("n")).toBe(started);
-      expect(await balance()).toEqual(started ? held : FREE);
+      expect([again.status, await jobs()]).toEqual([201, 1]);
+      expect((await approve(id)).status).toBe(409);
+      expect(await env.DB.prepare("SELECT id FROM scene_commands").all().then((r) => r.results)).toEqual([{ id: `cmd-${id}` }]);
+      expect(await balance()).toEqual(held);
+      // The move was made once.
+      expect((await env.DB.prepare("SELECT count(*) AS n FROM generation_jobs").first<number>("n"))).toBe(1);
     });
+  it("can be approved after tries that started nothing, however many there were", async () => {
+    const { id } = await propose();
+    await env.DB.exec("CREATE TRIGGER break_it BEFORE INSERT ON scene_commands BEGIN SELECT RAISE(ABORT, 'synthetic'); END");
+    try { for (let i = 0; i < 3; i++) expect((await approve(id)).status).toBe(500); } finally { await env.DB.exec("DROP TRIGGER break_it"); }
+    expect([await jobs(), await balance()]).toEqual([0, FREE]);
+    // Two people press at once: one of them starts it.
+    expect((await Promise.all([approve(id), approve(id)])).map((r) => r.status).sort()).toEqual([201, 409]);
+    expect([await jobs(), await balance()]).toEqual([1, held]);
+  });
 });
 
 it("never sends a written command to a model while it has no price", async () => {

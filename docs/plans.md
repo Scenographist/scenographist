@@ -2,7 +2,8 @@
 
 `shared/plans.ts` is the only definition. The Worker enforces it through
 `worker/services/entitlements.ts`, and the plan cards are written from it.
-`scripts/ci/plan-definition.test.mjs` fails when another file lists the plans.
+`scripts/ci/plan-definition.test.mjs` fails when another file lists the plans, decides by one
+plan name, or writes out what a plan includes.
 
 ## Nothing is decided except the project modes
 
@@ -23,6 +24,11 @@ pull request reviewed. A number is a limit, `0` or `[]` means not included, and
 `"unlimited"` means no limit from the plan. A value the code cannot use (a fraction, an
 unknown name, or anything for an entitlement that is not built) allows nothing.
 
+`jobs.running` and `credits.monthly` take only a number: the queue and an invoice cannot
+deliver "unlimited". Decide `credits.monthly` together with `creditPolicy.monthly`
+([credit-lifecycle.md](credit-lifecycle.md)); a test fails when a card would promise
+credits that no invoice brings.
+
 ## A plan is not a project mode
 
 An account has a plan. A project has a mode, chosen when it is created and kept when the
@@ -35,7 +41,7 @@ may start. That rule was already enforced, so it is the one decided entry.
 | --- | --- | --- |
 | `project.modes`, `project.count` | A project or a new scene with its own project is made | In the insert |
 | `generation.kinds`, `generation.quality` | Images, breakdowns, written edits, and every Studio job | When a queued job starts |
-| `jobs.open` | Any job is queued. A run of several is refused whole | In the insert |
+| `jobs.open` | Any job is queued. A run of several starts whole or not at all | In the insert |
 | `jobs.running` | A queued job starts. Over the limit it waits | In the claim |
 | `spending.credits` | Credits are reserved. It can only lower the ceiling for everyone | |
 | `credits.monthly` | A paid invoice arrives ([credit-lifecycle.md](credit-lifecycle.md)) | |
@@ -43,6 +49,15 @@ may start. That rule was already enforced, so it is the one decided entry.
 | `export.kinds` | A package is requested. Packages already made can still be downloaded | |
 | `connector.kinds` | A token is made, an assistant is approved, and **every call** | |
 | `token.count`, `review-link.count` | One is made | In the insert |
+
+"Retry all failed jobs" is not one run: each job is tried by itself and reported by itself.
+When a command changes the scene and also generates, and another request takes the last
+place in between, the scene change stays, no job starts, and the answer says so.
+
+A review link of a deleted scene or project does not open and is not counted. Restoring
+deleted work is never refused, so an account can end up over `project.count` or
+`review-link.count`. It keeps everything, and only new ones are refused until it is under
+the limit again.
 
 The plan is read from the database each time, so a downgrade applies to the next
 request, the next call by a connected app, and jobs that were already queued. A queued
@@ -71,6 +86,7 @@ The same on every route, in `details`:
 
 `GET /api/account/entitlements` gives the plan, its version, and for every entitlement
 the limit and the use that the checks read. Show nothing for `"state": "undecided"`.
-`text` is the same line as on the card. Types: `AccountEntitlements` in `shared/plans.ts`.
+For `storage.bytes` the limit is the lower of the plan and `ACCOUNT_STORAGE_LIMIT_BYTES`, so it
+can be a number while the plan's value is undecided. `text` is the same line as on the card. Types: `AccountEntitlements` in `shared/plans.ts`.
 
 **Rollback:** revert the pull request. There is no migration.

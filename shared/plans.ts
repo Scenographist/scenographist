@@ -61,6 +61,8 @@ interface Limit extends Common {
   unit: "bytes" | "count" | "credits" | "tokens" | "days" | "class";
   /** How often the count starts again. Without it, the limit is on what exists now. */
   per?: "day" | "period";
+  /** "unlimited" cannot be delivered, so only a number can be promised. */
+  numberOnly?: true;
   /** One line for a plan card. */
   line(limit: number | "unlimited"): string;
 }
@@ -95,13 +97,13 @@ export const ENTITLEMENTS = define({
   "models.assistance": { type: "choice", label: "Assistance models", undecided: "as-before", built: false, options: {}, line: list },
   "context.tokens": { type: "limit", unit: "tokens", label: "Text a model reads at once", undecided: "as-before", built: false, line: (n) => count(n, "token", "tokens", " of context") },
   "queue.priority": { type: "limit", unit: "class", label: "Queue priority", undecided: "as-before", built: false, line: (n) => (n ? "Priority in the queue" : "Standard queue") },
-  "jobs.running": { type: "limit", unit: "count", label: "Jobs running at once", undecided: "as-before", built: true, line: (n) => count(n, "job", "jobs", " at a time") },
+  "jobs.running": { type: "limit", unit: "count", label: "Jobs running at once", undecided: "as-before", built: true, numberOnly: true, line: (n) => count(n, "job", "jobs", " at a time") },
   "jobs.open": { type: "limit", unit: "count", label: "Jobs queued or running", undecided: "as-before", built: true, line: (n) => count(n, "job", "jobs", " waiting or running") },
   "jobs.day": { type: "limit", unit: "count", per: "day", label: "Generations in a day", undecided: "as-before", built: false, line: (n) => count(n, "generation", "generations", " a day") },
   "jobs.period": { type: "limit", unit: "count", per: "period", label: "Generations in a month", undecided: "as-before", built: false, line: (n) => count(n, "generation", "generations", " a month") },
 
   // Money
-  "credits.monthly": { type: "limit", unit: "credits", per: "period", label: "Credits each month", undecided: "refused", built: true, line: (n) => count(n, "credit", "credits", " a month") },
+  "credits.monthly": { type: "limit", unit: "credits", per: "period", label: "Credits each month", undecided: "refused", built: true, numberOnly: true, line: (n) => count(n, "credit", "credits", " a month") },
   "spending.credits": { type: "limit", unit: "credits", label: "Spending ceiling", undecided: "as-before", built: true, line: (n) => count(n, "credit", "credits", " spending ceiling") },
 
   // Files
@@ -149,7 +151,7 @@ export function valueProblem(key: EntitlementKey, value: unknown): string | null
   const def: EntitlementDefinition = ENTITLEMENTS[key];
   if (value === null) return null;
   if (!def.built) return `${def.label} cannot be delivered yet`;
-  if (value === "unlimited") return null;
+  if (value === "unlimited") return def.type === "limit" && def.numberOnly ? `${def.label} needs a number: nothing can deliver it without one` : null;
   if (def.type === "limit") return Number.isSafeInteger(value) && (value as number) >= 0 ? null : `${def.label} needs a whole number`;
   if (!Array.isArray(value)) return `${def.label} needs a list`;
   const unknown = value.find((name) => !Object.hasOwn(def.options, name));

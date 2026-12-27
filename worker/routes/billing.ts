@@ -1,7 +1,7 @@
 import { heldReservations } from "../services/workspace-credits";
 import { creditAccount, creditHistory } from "../services/credit-ledger";
 import { isMonthlyPlanPrice } from "../../shared/billing-sale";
-import { paidPlan, planRank, type PlanId } from "../../shared/plans";
+import { FREE_PLAN, paidPlan, planRank, type PlanId } from "../../shared/plans";
 import { pendingCheckout, startBillingCheckout } from "../services/billing-checkout";
 import type { BillingStatus } from "../../shared/billing-status";
 import { Hono } from "hono";
@@ -371,7 +371,7 @@ const ACCOUNT_COLUMNS = "id, stripe_customer_id, subscription_tier, subscription
 
 /** Only a subscription that is actually paying grants a tier. */
 function tierFor(status: string | null | undefined, lookupKey: string | null | undefined): Tier {
-  return status === "active" || status === "trialing" ? tierFromLookupKey(lookupKey) : "concept";
+  return status === "active" || status === "trialing" ? tierFromLookupKey(lookupKey) : FREE_PLAN;
 }
 
 async function planEvent(db: D1Database, event: StripeEvent, readPlan: AuthoritativeReader): Promise<EventPlan> {
@@ -401,7 +401,7 @@ async function planEvent(db: D1Database, event: StripeEvent, readPlan: Authorita
       const state: SubscriptionState = {
         subscriptionId: typeof subscription.id === "string" ? subscription.id : null,
         // past_due, unpaid, incomplete and canceled all fall back to free.
-        tier: deleted ? "concept" : tierFor(status, subscription.items?.data?.[0]?.price?.lookup_key),
+        tier: deleted ? FREE_PLAN : tierFor(status, subscription.items?.data?.[0]?.price?.lookup_key),
         status,
         at: Number.isSafeInteger(event.created) ? (event.created as number) : null,
       };

@@ -17,8 +17,8 @@ import { readScene, createTake } from "./takes";
 import { carryMounted } from "../../shared/lens/stage/mounting";
 import { writeScene, sceneRequest } from "./scene";
 import { confirmedRun, type Priced } from "./job-credits";
-import { candidateCredits, candidateProvider, dressableObject, newCandidate } from "./dress";
-import { pricedJob } from "./jobs";
+import { candidateCredits, candidateProvider, dressableObject, candidateJob } from "./dress";
+import { insertJobs, pricedJob, type JobInput } from "./jobs";
 import { studioJobs } from "./pricing";
 import {
   applyOps,
@@ -607,20 +607,31 @@ export async function applyCommand(
     .run();
   if (!recorded.meta.changes) return (await appliedCommand(env, userId, commandId))!;
 
-  const jobs = [];
+  const inputs: JobInput[] = [];
   for (const r of regenerate) {
     const object = scene.objects.find((o) => o.id === r.objectId);
     if (!object) continue;
-    jobs.push(
-      await newCandidate(env, userId, scene, object, {
+    inputs.push(
+      await candidateJob(env, userId, scene, object, {
         quality: (r.call.input.quality as Quality) ?? "draft",
         ...(typeof r.call.input.prompt === "string" ? { prompt: r.call.input.prompt } : {}),
       }, run),
     );
-    await env.DB.prepare("UPDATE scene_commands SET credits_charged = credits_charged + ? WHERE id = ?")
-      .bind(jobs[jobs.length - 1].costCredits ?? 0, commandId)
-      .run();
   }
+  let jobs: Awaited<ReturnType<typeof insertJobs>>;
+  try {
+    jobs = await insertJobs(env, inputs);
+  } catch (error) {
+    // Another request took the room since the check above. No job was written,
+    // so this is not done: a stored proposal applied again starts its jobs then.
+    if (!(error instanceof ApiError) || error.status !== 429) throw error;
+    await env.DB.prepare("DELETE FROM scene_commands WHERE id = ? AND user_id = ?").bind(commandId, userId).run();
+    throw ops.length ? new ApiError(429, `The scene was changed, but no object was generated. ${error.message}`, error.details) : error;
+  }
+  if (jobs.length)
+    await env.DB.prepare("UPDATE scene_commands SET credits_charged = ? WHERE id = ?")
+      .bind(jobs.reduce((sum, job) => sum + (job.costCredits ?? 0), 0), commandId)
+      .run();
   const summary = operations.map((r) => r.summary).join("; ");
   const take = await createTake(env, userId, sceneId, {
     name: input.instruction.slice(0, 200),

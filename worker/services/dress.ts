@@ -7,7 +7,7 @@ import type { Env } from "../env";
 import { badRequest } from "../lib/errors";
 import { buildObjectPrompt, OBJECT_PROMPT_LIMIT } from "./generation";
 import type { PaidRun } from "./job-credits";
-import { insertJob, objectJobs, regenerateObject } from "./jobs";
+import { insertJob, objectJobs, regeneration, type JobInput } from "./jobs";
 import { priceFor } from "./pricing";
 import type { ProviderId } from "./providers";
 import { dressSettings, UNDRESSED_KINDS, type Quality } from "../../shared/dress";
@@ -91,7 +91,7 @@ export async function nextCandidate(env: Env, userId: string, sceneId: string, o
   return (row?.n ?? -1) + 1;
 }
 
-export async function dressObject(
+async function dressInput(
   env: Env,
   userId: string,
   scene: Scene,
@@ -99,13 +99,15 @@ export async function dressObject(
   input: ObjectJobInput,
   batchId: string | null = null,
   run: PaidRun | null = null,
-) {
-  return insertJob(env, {
+): Promise<JobInput> {
+  return {
     ...objectJob(userId, scene, object, input, batchId),
     run,
     candidateIndex: await nextCandidate(env, userId, scene.id, object.id),
-  });
+  };
 }
+
+export const dressObject = async (...args: Parameters<typeof dressInput>) => insertJob(args[0], await dressInput(...args));
 
 /**
  * The provider a new candidate for this object would use: the latest job's
@@ -119,24 +121,24 @@ export async function candidateCredits(env: Env, userId: string, sceneId: string
   return priceFor("object", await candidateProvider(env, userId, sceneId, objectId, quality), quality).credits;
 }
 
-/** A new candidate: from the latest request when there is one, else a first dress. */
-export async function newCandidate(
+/** A new candidate, not yet started: from the latest request when there is one, else a first dress. */
+export async function candidateJob(
   env: Env,
   userId: string,
   scene: Scene,
   object: SceneObject,
   input: { quality: Quality; prompt?: string },
   run: PaidRun | null = null,
-) {
+): Promise<JobInput> {
   const [latest] = await objectJobs(env, userId, scene.id, object.id);
   if (latest?.kind === "object") {
     // The stored request carries the palette as it was; apply the current one.
     const base = input.prompt ?? latest.prompt;
     const prompt = base ? withPalette(base, scene) : undefined;
-    return regenerateObject(env, userId, scene.id, object.id, {
+    return regeneration(env, userId, scene.id, object.id, {
       ...input,
       ...(prompt && prompt !== latest.prompt ? { prompt } : {}),
     }, run);
   }
-  return dressObject(env, userId, scene, object, input, null, run);
+  return dressInput(env, userId, scene, object, input, null, run);
 }

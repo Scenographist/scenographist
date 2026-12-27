@@ -15,10 +15,12 @@ import {
 } from "../../shared/plans";
 import app, { createApp } from "../index";
 import { handleGenerationBatch, RUNNING_CAP, startJob, type GenerationMessage } from "../queue";
+import { codeChallenge, randomToken } from "../auth/oauth";
 import { userRoot } from "../lib/storage-keys";
 import { limitOf } from "../services/entitlements";
 import { registerAdapter } from "../services/adapters";
 import { assistanceModels, overrideAssistanceModel, overrideRuntimePolicy, workersAiAllowedPolicy } from "../services/assistanceModels";
+import { creditPolicy } from "../services/credit-policy";
 import { insertJob } from "../services/jobs";
 import { priceTable, spendCeiling, studioJobs } from "../services/pricing";
 import { overrideProvider } from "../services/providers";
@@ -105,7 +107,7 @@ describe("the matrix", () => {
       const def = ENTITLEMENTS[key];
       expect([planLine(key, null), planLine(key, 0), planLine(key, [])]).toEqual([null, null, null]);
       for (const value of def.type === "limit" ? [1, 2, 5_000_000_000, "unlimited" as const] : ["unlimited" as const, Object.keys(def.options).slice(0, 1)])
-        if (def.built) expect(planLine(key, value), key).toMatch(/^[A-Z0-9]/);
+        if (!valueProblem(key, value as never)) expect(planLine(key, value), key).toMatch(/^[A-Z0-9]/);
         // Nothing can deliver it, so a value for it is not shown either.
         else expect(planLine(key, value), key).toBeNull();
     }
@@ -120,6 +122,22 @@ describe("the matrix", () => {
     }
     expect(valueProblem("export.kinds", ["dwg"])).toContain("dwg");
     expect(valueProblem("team.seats", 5)).toContain("cannot be delivered");
+  });
+
+  it("takes only a number where nothing can deliver without one", () => {
+    // The queue runs a fixed number of jobs at once, and an invoice brings an amount.
+    for (const key of ["jobs.running", "credits.monthly"] as const) {
+      expect(valueProblem(key, "unlimited"), key).toContain("needs a number");
+      expect(planLine(key, "unlimited"), key).toBeNull();
+      set("concept", key, "unlimited");
+      expect(limitOf(planMatrix.concept, key), key).toBe(0);
+    }
+    expect(valueProblem("jobs.open", "unlimited")).toBeNull();
+  });
+
+  it("promises monthly credits only when the policy that grants them is approved", () => {
+    const promised = PLAN_IDS.filter((plan) => planLine("credits.monthly", planMatrix[plan]["credits.monthly"]) !== null);
+    if (creditPolicy.monthly === null) expect(promised, "set creditPolicy.monthly in the same change").toEqual([]);
   });
 });
 
@@ -187,6 +205,7 @@ const FREE = new Set([
   "POST /api/admin/credits/adjust",
   "POST /api/admin/users/:userId/end-access",
   "POST /api/logout",
+  "POST /api/client-errors",
   // Paying. A plan never stops an account from buying, changing or cancelling one.
   "POST /api/billing/credits/top-up",
   "POST /api/stripe/checkout",
@@ -347,6 +366,60 @@ describe("a counted limit", () => {
     expect(sent).toHaveLength(2);
   });
 
+  it("starts a run of several whole or not at all, when two arrive together", async () => {
+    studioJobs.charge = true;
+    await fundWallet(user.id, 50_000_000);
+    set("concept", "jobs.open", 3);
+    const price = priceTable.find((p) => p.kind === "object" && p.provider === "tripo" && p.quality === "draft")!.credits;
+    const run = () => requestAs(user, `/api/scenes/${scene}/dress-all`, json("POST", {
+      objects: ["deck", "statue"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo", prompt: "Oak" })), confirm: confirm(2 * price) }));
+    const all = await Promise.all([run(), run(), run()]);
+    expect(all.map((r) => r.status).sort()).toEqual([202, 429, 429]);
+    const { jobs } = (await all.find((r) => r.status === 202)!.json()) as { jobs: { id: string; objectId: string }[] };
+    expect(jobs.map((j) => j.objectId)).toEqual(["deck", "statue"]);
+    for (const res of all.filter((r) => r.status === 429)) expect(await refusal(res)).toMatchObject({ reason: "plan_limit", entitlement: "jobs.open", limit: 3, used: 2 });
+    expect(await count("generation_jobs WHERE status = 'queued'")).toBe(2);
+    expect(sent.map((m) => m.jobId)).toEqual(jobs.map((j) => j.id));
+    expect(await workspaceCreditBalance(env.DB, user.id)).toMatchObject({ reserved: 2 * price * 1_000_000, spent: 0 });
+  });
+
+  it("says that the scene changed when only the jobs of a command were refused, and records nothing as done", async () => {
+    set("concept", "jobs.open", 2);
+    // Another request takes one place after the first check and before the jobs are written.
+    await env.DB.prepare(`CREATE TRIGGER take_a_place AFTER INSERT ON scene_commands BEGIN
+      INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, prompt, status, output_keys, created_at, updated_at)
+      VALUES ('job-other', NEW.user_id, '${project}', 'object', '3D', 'Synthetic', 'queued', '[]', 'x', 'x'); END`).run();
+    undo.push(() => env.DB.prepare("DROP TRIGGER IF EXISTS take_a_place").run());
+    const regenerate = { tool: "regenerate", input: { id: "deck", quality: "draft" } };
+    const apply = (calls: unknown[]) => requestAs(user, `/api/scenes/${scene}/commands/apply`, json("POST", { instruction: "Again", calls }));
+    const twice = await apply([regenerate, { ...regenerate, input: { id: "statue", quality: "draft" } }, { tool: "move", input: { id: "statue", position: { x: 5, y: 1.5, z: 0 } } }]);
+    const body = (await twice.json()) as { error: string; details: PlanRefusal };
+    expect(body, JSON.stringify(body)).toHaveProperty("details.entitlement");
+    expect([twice.status, body.details.entitlement, body.error]).toEqual([429, "jobs.open", expect.stringMatching(/^The scene was changed, but no object was generated\. /)]);
+    expect([await count("scene_commands"), await count("generation_jobs WHERE status = 'queued' AND id <> 'job-other'")]).toEqual([0, 0]);
+    expect(sent).toEqual([]);
+    const now = (await (await requestAs(user, `/api/scenes/${scene}`)).json()) as { objects: { id: string; position: { x: number } }[] };
+    expect(now.objects.find((o) => o.id === "statue")!.position.x).toBe(5);
+  });
+
+  it("does not count a review link of a deleted scene or project, and counts it again when that is restored", async () => {
+    set("concept", "review-link.count", 1);
+    const share = () => requestAs(user, `/api/scenes/${scene}/review-links`, json("POST", { access: "comment" }));
+    expect((await share()).status).toBe(201);
+    expect((await share()).status).toBe(403);
+    const other = await createScene(user);
+    const shareOther = () => requestAs(user, `/api/scenes/${other.id}/review-links`, json("POST", { access: "comment" }));
+    for (const what of [`scenes/${scene}`, `projects/${project}`]) {
+      expect((await requestAs(user, `/api/${what}`, { method: "DELETE" })).status, what).toBeLessThan(300);
+      const made = await shareOther();
+      expect(made.status, what).toBe(201);
+      const { link } = (await made.json()) as { link: { id: string } };
+      expect((await requestAs(user, `/api/review-links/${link.id}`, { method: "DELETE" })).status).toBeLessThan(300);
+      expect((await requestAs(user, `/api/deleted/${what}/restore`, json("POST", {}))).status, what).toBeLessThan(300);
+      expect((await shareOther()).status, what).toBe(403);
+    }
+  });
+
   it("creates neither project nor scene when another request took the last project, and finishes once there is room", async () => {
     set("concept", "project.count", 2);
     const input = () => ({ requestId: crypto.randomUUID(), project: { kind: "new", title: "N", category: "set-design" }, title: "N", discipline: "stage" });
@@ -406,6 +479,36 @@ describe("the plan as it is now", () => {
     const dress = (quality: string) => requestAs(user, `/api/scenes/${scene}/dress`, json("POST", { objectId: "deck", quality, provider: "tripo", prompt: "Oak" }));
     expect(await refusal(await dress("final"))).toMatchObject({ status: 403, entitlement: "generation.quality" });
     expect((await dress("draft")).status).toBe(202);
+  });
+
+  it("names the plan before the empty wallet, and reserves nothing", async () => {
+    studioJobs.charge = true;
+    set("concept", "generation.kinds", ["image"]);
+    const price = priceTable.find((p) => p.kind === "object" && p.provider === "tripo" && p.quality === "draft")!.credits;
+    const dress = () => requestAs(user, `/api/scenes/${scene}/dress`, json("POST", { objectId: "deck", quality: "draft", provider: "tripo", prompt: "Oak", confirm: confirm(price) }));
+    expect(await refusal(await dress())).toMatchObject({ status: 403, reason: "not_included", entitlement: "generation.kinds" });
+    await fundWallet(user.id, 50_000_000);
+    expect(await refusal(await dress())).toMatchObject({ status: 403, entitlement: "generation.kinds" });
+    expect([await count("workspace_credit_reservations"), sent.length]).toEqual([0, 0]);
+  });
+
+  it("gives an assistant no code when the plan does not include it", async () => {
+    const client = "https://assistant.example.test/client.json", redirect = "http://127.0.0.1:33418/callback";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ client_id: client, client_name: "Assistant", redirect_uris: [redirect], token_endpoint_auth_method: "none" }));
+    const allow = async () => {
+      const res = await requestAs(user, "/api/oauth/authorize", {
+        method: "POST", redirect: "manual", headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: TEST_ORIGIN },
+        body: new URLSearchParams({ response_type: "code", client_id: client, redirect_uri: redirect, state: "s", code_challenge: await codeChallenge(randomToken(48)),
+          code_challenge_method: "S256", resource: `${settings.PUBLIC_ORIGIN}/api/mcp`, scope: "scenes:read", decision: "allow" }).toString(),
+      });
+      expect(res.status, await res.clone().text()).toBe(302);
+      return new URL(res.headers.get("Location")!).searchParams;
+    };
+    set("concept", "connector.kinds", ["blender"]);
+    const refused = await allow();
+    expect([refused.get("code"), refused.get("error"), refused.get("error_description")]).toEqual([null, "access_denied", expect.stringContaining("Concept plan")]);
+    set("concept", "connector.kinds", ["assistant"]);
+    expect((await allow()).get("code")).toBeTruthy();
   });
 
   it("applies to the next call of a connected app, in a form it can read", async () => {
@@ -469,6 +572,13 @@ it("tells each account the limits the Worker applies, and what it has used", asy
   expect(of(paid, "export.kinds")).toMatchObject({ state: "set", included: ["bim"], text: "Export BIM packages" });
   const stored = (await env.BUCKET.list({ prefix: userRoot(user.id) })).objects.reduce((sum, o) => sum + o.size, 0);
   expect(of(paid, "storage.bytes")).toMatchObject({ limit: 2_000_000_000, used: stored, text: "2 GB of storage" });
+  // An upload is refused by the lower of the plan and the setting for everyone, so that is the figure.
+  const setting = settings.ACCOUNT_STORAGE_LIMIT_BYTES;
+  undo.push(() => { settings.ACCOUNT_STORAGE_LIMIT_BYTES = setting; });
+  for (const [value, limit] of [["1000000000", 1_000_000_000], ["3000000000", 2_000_000_000], ["2GB", 0]] as const) {
+    settings.ACCOUNT_STORAGE_LIMIT_BYTES = value;
+    expect(of(await read(), "storage.bytes").limit, value).toBe(limit);
+  }
   const other = await registerUser("plans-other@example.test");
   expect(of(await read(other), "project.count").used).toBe(0);
   expect((await app.fetch(new Request(`${TEST_ORIGIN}/api/account/entitlements`), env)).status).toBe(401);
