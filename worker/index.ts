@@ -38,6 +38,7 @@ import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
 import { sweepCredits } from "./services/credit-ledger";
 import { sweepJobCredits } from "./services/job-credits";
+import { sweepQuarantine } from "./services/quarantine-sweep";
 import { sweepRevocations } from "./services/withdrawals";
 import projectRoutes from "./routes/projects";
 import projectEstimateRoutes from "./routes/project-estimates";
@@ -264,6 +265,8 @@ export default {
     ctx.waitUntil(sweepJobCredits(env,controller.scheduledTime).catch(()=>{console.warn("Job credit sweep failed");}));
     // Expired credits, and a daily comparison of the ledger with the jobs (#1195, #1199).
     ctx.waitUntil(sweepCredits(env.DB,controller.scheduledTime).catch(()=>{console.error("Credit sweep failed");}));
+    // Private copies of uploads that nothing needs any more (#363).
+    ctx.waitUntil(sweepQuarantine(env,controller.scheduledTime).catch(()=>{console.warn("Quarantine sweep failed");}));
     ctx.waitUntil(sweepRevocations(env,controller.scheduledTime).catch(()=>{console.warn("Withdrawal sweep failed");}));
   },
   /** Queue consumer: 3D generation, and one file per message for exports (#20). */
