@@ -735,6 +735,8 @@ Planned maintenance shows from 7 days before it starts.
   (`notice.post` with the text, `notice.end`) in the same transaction as the change.
 - A posted text cannot be edited. End the notice and post a new one, so the record stays true.
 - `GET /api/notices` is public and holds only the notices that apply now, without who posted them.
+  It allows 100 requests a minute for each network address, counted apart from every other
+  request. An office with more than about 50 open tabs may see a new notice late, but can still sign in.
 - If the database is down, no notice can be read. Nothing here replaces a status page on
   another host, which is an owner decision (#1323).
 

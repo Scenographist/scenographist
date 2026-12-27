@@ -30,9 +30,10 @@ export type LimiterName =
 
 /**
  * Prefixes that never spend the global RL_DEFAULT budget; each applies its own
- * limiter instead (review links key by link id + IP, MCP by user).
+ * limiter instead (review links key by link id + IP, MCP by user, service
+ * notices by IP in counters of their own).
  */
-export const DEFAULT_LIMIT_EXEMPT = ["/api/review/", "/api/mcp"];
+export const DEFAULT_LIMIT_EXEMPT = ["/api/review/", "/api/mcp", "/api/notices"];
 
 export function exemptFromDefaultLimit(pathname: string) {
   return DEFAULT_LIMIT_EXEMPT.some(

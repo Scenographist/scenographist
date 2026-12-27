@@ -186,6 +186,9 @@ export function createApp(
   });
 
   // #1323: what an operator tells customers about an incident; anyone may read it.
+  // Counted apart: signed-in people are counted by network address here, so an
+  // office with many open tabs would otherwise spend what its sign-ins need.
+  app.use("/api/notices/*", rateLimit("RL_DEFAULT", "notices"));
   app.get("/api/notices", async (c) => {
     c.header("Cache-Control", "public, max-age=15");
     return c.json({ notices: await currentNotices(c.env) });
