@@ -19,7 +19,10 @@ export const ownsKey = (userId: string, key: string) => key.startsWith(userRoot(
 
 export const estimateRoot = (userId: string) => `project-estimates/${part(userId)}/`;
 export const checkoutRoot = (userId: string) => `billing-checkouts/${part(userId)}`;
-/** Uploads not released yet, by a digest of what they are. */
-export const quarantineKey = (digest: string) => `quarantine/project-media/${part(digest)}`;
+/** Every upload not released yet. Only for the clean-up sweep that reads all of them. */
+export const QUARANTINE = "quarantine/project-media/";
+/** Uploads of one account, or of one of its projects, by digests so that neither id shows. Ends in a slash. */
+export const quarantineRoot = (accountDigest: string, projectDigest?: string) =>
+  `${QUARANTINE}${part(accountDigest)}/${projectDigest === undefined ? "" : `${part(projectDigest)}/`}`;
 /** Fleet fixture files of one tenant. Does not end in a slash. */
 export const fleetRoot = (environment: string, tenantId: string) => `fleet-fixture/${part(environment)}/${part(tenantId)}`;

@@ -21,7 +21,7 @@ import type { AppEnv, Env } from "../env";
 import { ApiError, badRequest, notFound } from "../lib/errors";
 import { now } from "../lib/ids";
 import { ownedProject, parseBody } from "./projects";
-import { briefDraftKey, projectFilePrefix } from "../services/projectFiles";
+import { briefDraftKey, projectFilePrefix, usableProjectFile } from "../services/projectFiles";
 import { validateBreakdownReferences } from "../services/breakdown-references";
 import {
   normalizeFields,
@@ -63,6 +63,10 @@ function resolveReference(userId: string, projectId: string, ref: DraftReference
   return ref.key;
 }
 
+/** What a reference names, if it is there and may still be used. */
+const referenceObject = (env: Env, userId: string, projectId: string, ref: DraftReference, key: string) =>
+  ref.kind === "file" ? usableProjectFile(env, userId, projectId, ref.fileId) : env.BUCKET.head(key);
+
 async function readDraft(env: Env, key: string) {
   const object = await env.BUCKET.get(key);
   if (!object) return null;
@@ -80,7 +84,7 @@ async function toDraft(env: Env, userId: string, projectId: string, s: StoredDra
       } catch {
         // Stored references were checked on save; treat anything else as gone.
       }
-      const there = key ? await env.BUCKET.head(key) : null;
+      const there = key ? await referenceObject(env, userId, projectId, ref, key) : null;
       return { ref, status: there ? "ready" : "missing", key: there ? key : null } as BriefDraftReference;
     }),
   );
@@ -140,7 +144,7 @@ drafts.put("/api/projects/:id/brief-draft", async (c) => {
   // and held ones that still exist, pass the breakdown's checks as before.
   const held = new Set((stored?.references ?? []).map((ref) => JSON.stringify(ref)));
   const present = await Promise.all(
-    body.references.map(async (ref, i) => !held.has(JSON.stringify(ref)) || !!(await c.env.BUCKET.head(keys[i]))),
+    body.references.map(async (ref, i) => !held.has(JSON.stringify(ref)) || !!(await referenceObject(c.env, userId, projectId, ref, keys[i]))),
   );
   await validateBreakdownReferences(c.env, userId, keys.filter((_, i) => present[i]));
 
@@ -190,7 +194,7 @@ async function evidenceSource(
     if (quote === null || !quote.trim()) throw badRequest("The text range does not match the current brief");
     return sha256Hex(quote);
   }
-  const file = await env.BUCKET.head(projectFilePrefix(userId, projectId) + locator.fileId);
+  const file = await usableProjectFile(env, userId, projectId, locator.fileId);
   if (!file) throw notFound("Reference file not found in this project");
   const type = file.httpMetadata?.contentType;
   if ((locator.kind === "pdf" && type !== "application/pdf")
