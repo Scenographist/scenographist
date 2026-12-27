@@ -1,11 +1,8 @@
 import { useState } from "react";
 import { DocumentView } from "@/components/references/document-view";
-import { Mark, type Region } from "@/components/references/sheet";
+import { inWords, Mark } from "@/components/references/sheet";
 import type { BriefReferenceAssertion } from "@shared/brief-reference-evidence";
 
-const percent = (value: number) => `${Math.round(value * 100)}%`;
-const inWords = (r: Region) =>
-  `${percent(r.left)} to ${percent(r.right)} from the left, ${percent(r.top)} to ${percent(r.bottom)} from the top`;
 /** Characters of the brief shown on each side of an excerpt. */
 const CONTEXT = 60;
 

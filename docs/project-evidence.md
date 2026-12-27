@@ -7,8 +7,22 @@ Types: `shared/project-evidence.ts`. Rules: `worker/services/project-evidence.ts
 itself: a person, or later a reading tool, submits each statement.
 
 The page is Knowledge, at `/projects/:id/references` (`client/src/pages/references.tsx`). It lists sources, adds a file
-or a newer version, and searches. It cannot yet write, confirm or correct a statement, record an approval, remove a
-source or set pins. `/references` opens the last project's Knowledge.
+or a newer version, and searches. `/references` opens the last project's Knowledge.
+
+One source has its own page, at `/projects/:id/references/:sourceId` (`client/src/pages/reference.tsx`):
+
+- **The original beside the statements.** It is the viewer of the saved brief (`document-view.tsx`, `pdf-page.tsx`).
+  The PDF library loads only when a PDF opens. A statement of an earlier version opens that version's file.
+- **A new statement** is marked by dragging or by typing four percentages and a page. It is saved as a suggestion.
+  What the server would refuse is said first: a photo or a size without a written unit cannot be confirmed.
+- **Confirm, Correct and Dismiss**, each with a reason. A correction is saved as confirmed.
+- **Uses, versions side by side, and two deletions**: the source, or the file of the version in use.
+- **What is typed** stays in this tab under the account that wrote it (`source-draft.ts`), with the operation ID of a
+  change that was not acknowledged. The next try repeats it. A review and an approval carry no operation ID, so the
+  page reads the source again after a lost answer.
+
+The page leaves out what the server has no field for: where a source came from, renaming it, members who may see it, a
+free note on a statement, and confirming one size while dismissing the other in one step. It cannot set pins.
 
 ## The parts
 
@@ -71,5 +85,5 @@ it does not rank by meaning.
 - Who else may approve, and how long decisions are kept (#546). They go with the project.
 - Exports, reviews and packages do not ask for an approval yet. `approvedUses` in the project list shows what they
   would find.
-- Reading statements from files automatically, and showing the marked place on a page.
+- Reading statements from files automatically.
 - Pins belong to today's chats. When sessions replace chats (`docs/sessions.md`), a session keeps its chat's ID.

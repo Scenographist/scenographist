@@ -8,14 +8,12 @@ export const MAX_PIXELS = 5_000_000;
 /** Longest side of a canvas that every browser can draw. */
 const MAX_SIDE = 8192;
 /** A focused button that became `disabled` would drop keyboard focus, so at either end it only looks and says so. */
-const endClass = "aria-disabled:cursor-default aria-disabled:opacity-50";
+const endClass = "max-sm:min-h-11 aria-disabled:cursor-default aria-disabled:opacity-50";
 
-/** What went wrong, in words. The library names its errors. */
-const reason = (error: unknown) => {
-  const name = error instanceof Error ? error.name : "";
-  if (name === "PasswordException") return "This PDF is locked with a password, so its pages cannot be shown here.";
-  if (name === "InvalidPDFException") return "This PDF is damaged, so its pages cannot be shown here.";
-  return "The PDF could not be opened.";
+/** What went wrong, in words. The library names its errors; any other may pass, or the file is gone. */
+const REASONS: Record<string, string | undefined> = {
+  PasswordException: "This PDF is locked with a password, so its pages cannot be shown here.",
+  InvalidPDFException: "This PDF is damaged, so its pages cannot be shown here.",
 };
 
 /** The library is large, so it is loaded when a PDF opens and not before. Everything it needs is served by the app. */
@@ -42,14 +40,35 @@ async function openPdf(url: string) {
 }
 
 /** One page of a PDF at a time, drawn as a flat picture: no scripts, form fields or links (#551). */
-export function PdfPage({ url, page, region }: { url: string; page: number; region: Region }) {
+export function PdfPage({ url, page, region, onPage, onPages, onMark, onFail }: {
+  url: string;
+  /** The page to open at: the marked one, when there is a mark. */
+  page: number;
+  region?: Region;
+  /** Somebody turned to another page. */
+  onPage?: (page: number) => void;
+  /** How many pages the file has, once it is open. */
+  onPages?: (count: number) => void;
+  /** Takes a place marked by dragging, and its page. */
+  onMark?: (region: Region, page: number) => void;
+  /** The file could not be read, for a reason that may pass. */
+  onFail?: () => void;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [number, setNumber] = useState(page);
   const [near, setNear] = useState(false);
   /** The page on the canvas, and what it is like. */
   const [drawn, setDrawn] = useState<{ number: number; note: string } | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [unopened, setUnopened] = useState<string | null>(null);
+  const [undrawn, setUndrawn] = useState<number | null>(null);
+  const told = useRef({ onPages, onFail });
+  told.current = { onPages, onFail };
+  const failed = unopened ?? (pdf && number > pdf.numPages ? `This PDF has ${pdf.numPages} ${pdf.numPages === 1 ? "page" : "pages"}, so page ${number} is not in it.`
+    : undrawn === number ? `Page ${number} could not be drawn whole, so it is not shown.` : null);
+
+  // Another place in the same file turns to its page, without reading the file again.
+  useEffect(() => setNumber(page), [page, region]);
 
   useEffect(() => {
     let live = true, task: Awaited<ReturnType<typeof openPdf>> | undefined;
@@ -59,14 +78,19 @@ export function PdfPage({ url, page, region }: { url: string; page: number; regi
       if (!live) return void task.destroy();
       const doc = await task.promise;
       if (!live) return;
-      if (page > doc.numPages) setFailed(`This PDF has ${doc.numPages} ${doc.numPages === 1 ? "page" : "pages"}, so page ${page} is not in it.`);
-      else setPdf(doc);
-    }).catch(error => { if (live) setFailed(reason(error)); });
+      setPdf(doc);
+      told.current.onPages?.(doc.numPages);
+    }).catch(error => {
+      if (!live) return;
+      const known = REASONS[error instanceof Error ? error.name : ""];
+      setUnopened(known ?? "The PDF could not be opened.");
+      if (!known) told.current.onFail?.();
+    });
     return () => { live = false; void task?.destroy(); };
-  }, [url, page]);
+  }, [url]);
 
   useEffect(() => {
-    if (!pdf) return;
+    if (!pdf || number > pdf.numPages) return;
     let live = true, stop = () => {};
     void pdf.getPage(number).then(async sheet => {
       const el = canvas.current;
@@ -94,28 +118,29 @@ export function PdfPage({ url, page, region }: { url: string; page: number; regi
         sheet.rotate && `, turned ${sheet.rotate}° as the file asks`,
         !words && ". It holds no text that can be read, so it may be a scan",
       ].filter(Boolean).join("") });
-    }).catch(() => { if (live) setFailed(`Page ${number} could not be drawn whole, so it is not shown.`); });
+    }).catch(() => { if (live) setUndrawn(number); });
     return () => { live = false; stop(); };
   }, [pdf, number, near]);
 
   const shown = drawn?.number === number && !failed;
-  const go = (next: number) => { setFailed(null); setNumber(next); };
+  const go = (next: number) => { setUndrawn(null); setNumber(next); onPage?.(next); };
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
         {pdf && <>
-          <Button type="button" size="sm" variant="outline" className={endClass} aria-disabled={number === 1} onClick={() => { if (number > 1) go(number - 1); }}>Previous page</Button>
-          <Button type="button" size="sm" variant="outline" className={endClass} aria-disabled={number === pdf.numPages} onClick={() => { if (number < pdf.numPages) go(number + 1); }}>Next page</Button>
-          {!failed && <Button type="button" size="sm" variant="outline" onClick={() => setNear(on => !on)}>{near ? "Fit the page" : "Enlarge"}</Button>}
+          <Button type="button" size="sm" variant="outline" className={endClass} aria-disabled={number === 1} onClick={() => { if (number > 1) go(Math.min(number - 1, pdf.numPages)); }}>Previous page</Button>
+          <Button type="button" size="sm" variant="outline" className={endClass} aria-disabled={number >= pdf.numPages} onClick={() => { if (number < pdf.numPages) go(number + 1); }}>Next page</Button>
+          {!failed && <Button type="button" size="sm" variant="outline" className="max-sm:min-h-11" onClick={() => setNear(on => !on)}>{near ? "Fit the page" : "Enlarge"}</Button>}
         </>}
-        <a className="underline" href={`${url}#page=${number}`} target="_blank" rel="noreferrer">Open page {number}</a>
+        <a className="underline max-sm:inline-flex max-sm:min-h-11 max-sm:items-center" href={`${url}#page=${number}`} target="_blank" rel="noreferrer">Open page {number}</a>
       </div>
       <p role="status">
         {failed ? "" : !pdf ? "Opening the PDF…" : !shown ? `Drawing page ${number} of ${pdf.numPages}…`
-          : `Page ${number} of ${pdf.numPages}${drawn.note}.${number === page ? "" : ` The marked place is on page ${page}.`}`}
+          : `Page ${number} of ${pdf.numPages}${drawn.note}.${!region || number === page ? "" : ` The marked place is on page ${page}.`}`}
       </p>
       {failed ? <p role="alert">{failed}</p> : pdf && (
-        <Sheet label="The page" near={near} region={shown && number === page ? region : undefined} drawn={drawn}>
+        <Sheet label="The page" near={near} region={shown && number === page ? region : undefined} drawn={drawn}
+          onMark={shown && onMark ? made => onMark(made, number) : undefined}>
           <canvas ref={canvas} role="img" aria-label={`Page ${number} of the reference PDF`} className={sheetSize(near)} />
         </Sheet>
       )}

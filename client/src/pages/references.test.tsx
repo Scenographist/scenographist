@@ -86,18 +86,19 @@ const stores = (n: number) => async (_: string, chosen: File) => {
   return { file: saved, duplicate: false };
 };
 
-it("lists every page of references with its state in words, and links only to a file that can be opened", async () => {
+it("lists every page of references with its state in words, each with its own page, and links only to a file that can be opened", async () => {
   pageSize = 2;
   sources = [source(1, "Plan A-101.pdf", { version: 3 }), source(2, "Note.pdf", { needsReview: 2 }), source(3, "Gone.pdf", { state: "missing", url: null }), source(4, "Held.pdf", { state: "withdrawn", url: null })];
   files = [file(1, "Plan A-101.pdf"), file(9, "Wall texts.pdf"), file(8, "Bad.pdf", { status: "withdrawn" })];
   show();
   const table = await screen.findByRole("table", { name: "References" });
   const row = (name: string) => within(table).getByText(name).closest("tr")!;
-  expect(within(table).getByRole("link", { name: "Plan A-101.pdf" }).getAttribute("href")).toBe(sources[0].url);
+  expect(within(table).getByRole("link", { name: "Plan A-101.pdf" }).getAttribute("href")).toBe("/projects/p1/references/src_1");
+  expect(within(table).getByRole("link", { name: "Open file: Plan A-101.pdf" }).getAttribute("href")).toBe(sources[0].url);
   expect(row("Note.pdf").textContent).toContain("2 to check again");
   expect(row("Gone.pdf").textContent).toContain("File deleted");
   expect(row("Held.pdf").textContent).toContain("Withdrawn");
-  for (const name of ["Gone.pdf", "Held.pdf"]) expect(within(row(name)).queryByRole("link")).toBeNull();
+  for (const name of ["Gone.pdf", "Held.pdf"]) expect(within(row(name)).getAllByRole("link").map((link) => link.textContent)).toEqual([name]);
   // Not the file of a reference, and one that may only be deleted is not offered.
   const others = await screen.findByRole("region", { name: "Other files in this project · 1" });
   expect(others.textContent).toContain("Wall texts.pdf");
@@ -228,6 +229,7 @@ it("searches names at once and what was read after typing stops, and opens the p
   const page = await screen.findByRole("link", { name: "Open page 4: Note.pdf" });
   expect(page.getAttribute("href")).toBe(`${sources[1].url}#page=4`);
   expect(page.closest("li")!.textContent).toContain("not confirmed");
+  expect(screen.getByRole("link", { name: "Widen the opening" }).getAttribute("href")).toBe("/projects/p1/references/src_2?statement=evd_1");
   expect(screen.queryByText("Plan A-101.pdf")).toBeNull();
   expect(screen.getByText(/Found in 1 reference\. It does not look inside the files\. There are more matches/)).toBeTruthy();
   const asked = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("?q="));

@@ -101,7 +101,7 @@ for (const [width, height] of [[1440, 900], [768, 1024], [390, 844]]) test(`refe
   await sheet.getByRole("button", { name: "Add", exact: true }).click();
   await expect(sheet.getByText("This is the file Plan A-101.pdf already has, so it is still version 2. It can be opened.")).toBeVisible();
   await sheet.getByRole("button", { name: "Done" }).click();
-  await expect(page.getByRole("link", { name: "Plan A-101.pdf" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open file: Plan A-101.pdf" })).toBeVisible();
 
   // More opens the last project's Knowledge, and Back does not loop through /references.
   await page.goto("/dashboard");

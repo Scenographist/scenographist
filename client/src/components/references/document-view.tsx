@@ -4,18 +4,23 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { PdfPage } from "./pdf-page";
 import { Sheet, sheetSize, type Region } from "./sheet";
 
-function Picture({ url, region }: { url: string; region: Region }) {
+export function Picture({ url, region, onMark, onFail }: {
+  url: string;
+  region?: Region;
+  onMark?: (region: Region) => void;
+  onFail?: () => void;
+}) {
   const [near, setNear] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   if (failed) return <p role="alert">The picture could not be opened.</p>;
   return (
     <>
-      <Button type="button" size="sm" variant="outline" className="justify-self-start" onClick={() => setNear(on => !on)}>
+      <Button type="button" size="sm" variant="outline" className="justify-self-start max-sm:min-h-11" onClick={() => setNear(on => !on)}>
         {near ? "Fit the picture" : "Enlarge"}
       </Button>
-      <Sheet label="The picture" near={near} region={region} drawn={loaded}>
-        <img src={url} alt="Reference picture" className={sheetSize(near)} onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />
+      <Sheet label="The picture" near={near} region={region} drawn={loaded} onMark={loaded ? onMark : undefined}>
+        <img src={url} alt="Reference picture" className={sheetSize(near)} onLoad={() => setLoaded(true)} onError={() => { setFailed(true); onFail?.(); }} />
       </Sheet>
     </>
   );

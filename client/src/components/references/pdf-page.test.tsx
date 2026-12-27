@@ -117,3 +117,41 @@ it("stops reading and drawing when it closes", async () => {
   expect(release).toHaveBeenCalled();
   expect(destroy).toHaveBeenCalled();
 });
+
+it("turns to another place in the same file without reading the file again, and marks the page that is shown", async () => {
+  const onPage = vi.fn(), onPages = vi.fn(), onMark = vi.fn();
+  library.getDocument.mockReturnValue({ promise: Promise.resolve(pdf(3)), destroy });
+  const at = (page: number, place?: typeof region) => <PdfPage url="/f" page={page} region={place} onPage={onPage} onPages={onPages} onMark={onMark} />;
+  const view = render(at(1));
+  await screen.findByText("Page 1 of 3.");
+  expect(onPages).toHaveBeenCalledWith(3);
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  // No mark yet, so there is no marked page to name.
+  await screen.findByText("Page 2 of 3.");
+  expect(onPage).toHaveBeenCalledWith(2);
+  view.rerender(at(3, { ...region }));
+  await screen.findByText("Page 3 of 3.");
+  // Looked away, then the same place chosen again.
+  fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
+  await screen.findByText("Page 2 of 3. The marked place is on page 3.");
+  view.rerender(at(3, { ...region }));
+  await screen.findByText("Page 3 of 3.");
+  expect(screen.getByTestId("mark-layer")).toBeTruthy();
+  // A page the file does not have leaves a way back.
+  view.rerender(at(9));
+  expect((await screen.findByRole("alert")).textContent).toBe("This PDF has 3 pages, so page 9 is not in it.");
+  fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
+  await screen.findByText("Page 3 of 3.");
+  expect(library.getDocument).toHaveBeenCalledTimes(1);
+});
+
+it("asks to look again only when reading failed for a reason that may pass", async () => {
+  const onFail = vi.fn();
+  for (const name of ["InvalidPDFException", "ResponseException"]) {
+    library.getDocument.mockReturnValue({ promise: named(name)(), destroy });
+    render(<PdfPage url="/f" page={1} onFail={onFail} />);
+    await screen.findByRole("alert");
+    expect(onFail).toHaveBeenCalledTimes(name === "ResponseException" ? 1 : 0);
+    cleanup();
+  }
+});
