@@ -33,7 +33,8 @@ does. Triggers in the same transaction update the rest:
   reports, and never corrects. It does not read Stripe yet (#1199).
 
 What a person sees: `GET /api/billing/credits` (balance, reserved, lots, debt) and
-`GET /api/billing/credits/history`. An admin can add or take back unused credits, once
+`GET /api/billing/credits/history`. Settings and More read them through one hook,
+`client/src/hooks/use-credit-account.ts`; the answers are typed in `shared/credit-account.ts`. An admin can add or take back unused credits, once
 the owner approves a limit (`adjustmentLimitCredits` in `credit-policy.ts`; none is).
 
 ## Credits from payments
