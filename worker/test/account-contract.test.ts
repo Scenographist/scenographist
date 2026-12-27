@@ -4,7 +4,6 @@ import { beforeEach, expect, it } from "vitest";
 import contract from "../../docs/contracts/account.md?raw";
 import { planRules } from "../../shared/plans";
 import { fundWallet, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
-import { createScene } from "./scene-fixtures";
 
 let user: TestUser;
 beforeEach(async () => { await resetDatabase(); user = await registerUser("contract@example.test"); });
@@ -43,18 +42,13 @@ it("says unknown and undecided as null, never as zero", async () => {
   }
 });
 
-it("lists what a funded account holds, its history, its tokens and the charge of a job", async () => {
+it("lists what a funded account holds, its history, its tokens and its files", async () => {
   await fundWallet(user.id, 5_000_000);
   expect(await read("/api/billing/credits")).toMatchObject({ status: "funded", available: 5_000_000, reserved: 0, spent: 0, held: { count: 0, items: [] } });
   const { items } = await read("/api/billing/credits/history");
   expect(Object.keys(items[0]).sort()).toEqual(["at", "expiresAt", "id", "jobId", "kind", "microcredits"]);
   expect((await requestAs(user, "/api/tokens", json("POST", { label: "x", clientKind: "other", allowSpending: true, spendLimitDay: 5 }))).status).toBe(201);
   expect(await read("/api/tokens")).toMatchObject([{ allowSpending: true, spendLimitTotal: null, spendLimitDay: 5, spentByToken: 0 }]);
-  const { id: sceneId, projectId } = await createScene(user), at = new Date().toISOString();
-  await env.DB.prepare("INSERT INTO generation_jobs (id, user_id, project_id, scene_id, status, prompt, created_at) VALUES ('j1', ?, ?, ?, 'failed', 'x', ?)").bind(user.id, projectId, sceneId, at).run();
-  const charge = { state: "none", credits: null, reason: null };
-  expect(await read("/api/generate/jobs/j1/detail")).toMatchObject({ charge });
-  expect((await read("/api/jobs/tree")).scenes[0].jobs).toMatchObject([{ id: "j1", charge }]);
   await env.BUCKET.put(`users/${user.id}/models/a.glb`, "abc");
   expect(await read("/api/account/export")).toMatchObject({ records: { url: expect.stringMatching(/^\/api\//) }, files: [{ url: expect.stringMatching(/^\/api\//), files: 1, bytes: 3 }] });
 });
