@@ -1,6 +1,6 @@
 # What each GPU infrastructure issue still needs
 
-State on 25 December 2026, for the 30 issues of the first-party GPU work. "Software" means it ran on CPUs in local emulation. No issue here has GPU evidence. Decision keys are explained in [the decision register](gpu-decision-register.md), and the steps are in [the runbooks](gpu-runbooks.md).
+State on 27 December 2026, on `main`, for the 30 issues of the first-party GPU work. "Software" means it ran on CPUs in local emulation. No issue here has GPU evidence. Decision keys are explained in [the decision register](gpu-decision-register.md), and the steps are in [the runbooks](gpu-runbooks.md).
 
 Only [#443](https://github.com/Scenographist/scenographist/issues/443) appears to meet its acceptance. The owner should check it before closing, because two rows of the template say "Owner decides" where the issue asks for yes or no.
 
@@ -18,7 +18,7 @@ Only [#443](https://github.com/Scenographist/scenographist/issues/443) appears t
 | #393 sound synthesis | A seamless two-second ambience as an agent job, no model | D9 for a model. A listening check across the seam, and a measured run on a named owned node. |
 | #394 first specialist | Baseline rules only | #375 frozen, D6, D25, then training under an approved plan |
 | #415 first rental | [The whole procedure as code](gpu-commissioning-runbook.md), rehearsed on a made-up provider with CPU stills | Every offline gate in #439, then D2b |
-| #439 decisions | The decision register page | The owner's entries |
+| #439 decisions | The decision register and [one approval sheet](gpu-approval-sheet.md) | The owner's entries |
 | #440 direction text | Inventory and proposed wording | D1, D23, then the owner applies the text |
 | #441 licence register | Register and CI check | The accepted list, `sharp`, D24, D29, FFmpeg, and seven packages that state no licence |
 | #442 quarantine | Candidate list and check | D1, D23, FFmpeg |
@@ -35,11 +35,11 @@ Only [#443](https://github.com/Scenographist/scenographist/issues/443) appears t
 | #454 weights and data rights | Assignments cannot carry weights or data. CI refuses hub tokens and downloads. | D6, D17b, and the ingest store with its rights records |
 | #455 train and infer | Nothing on purpose | D25 before even the toy model |
 | #456 second provider | The same procedure passes on two made-up providers with only another adapter | A first provider in use, then D2a and D2b again |
-| #479 SAM 3D on a GPU | A record to fill in, its checker and an independent output check, in [#1048](https://github.com/Scenographist/scenographist/pull/1048) | A GPU runner and spending approval, or retirement if D6 rules the model out |
+| #479 SAM 3D on a GPU | A record to fill in, its checker and an independent output check | A GPU runner and spending approval, or retirement if D6 rules the model out |
 
 ## Qualification matrix
 
-**Implemented**: the code is in an open pull request. **Local**: tested here, on CPUs, in emulation. **Hardware**: shown on a real GPU or a real node. **Staging**: shown in a deployed non-production environment. The last two are empty for every row, because neither exists yet.
+**Implemented**: the code is in `main`. **Local**: tested here, on CPUs, in emulation. **Hardware**: shown on a real GPU or a real node. **Staging**: shown in a deployed non-production environment. The last two are empty for every row, because neither exists yet.
 
 | Capability | Implemented | Local | Hardware | Staging | Blocked by |
 |---|---|---|---|---|---|

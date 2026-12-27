@@ -53,7 +53,7 @@ If the kernel refuses user namespaces, the isolation tests show the agent refusi
 Needs D17a and D17b. The fleet routes return 404 outside the test environment. Opening them is a code change to `requireLocalFleet` in `worker/services/fleet/registry.ts`, for review once D17a names the environment.
 
 1. Back up the database and rehearse the restore with [the restore rehearsal](project-restore-rehearsal.md) and [the recovery drills](recovery-drills.md).
-2. Apply the migrations in order. `0044_fleet_control.sql` and `0045_fleet_receipts.sql` add tables and columns and rewrite no rows. The first also makes a request ID unique per tenant, so it stops if old fixture rows repeat one. Existing quotas get a device-time cap of 0, which refuses all work until someone sets one.
+2. Apply the migrations in order. `0044_fleet_control.sql`, `0045_fleet_receipts.sql` and `0046_fleet_keys_and_shares.sql` add tables, columns and triggers and rewrite no rows. 0044 also makes a request ID unique per tenant, so it stops if old fixture rows repeat one. Existing quotas get a device-time cap of 0, which refuses all work until someone sets one.
 3. Deploy with every pool paused (`dispatch_enabled = 0`).
 4. Check that an ordinary account gets 403 from `/api/admin/fleet`, and that `/api/fleet/v1/claim` without a credential gets 401.
 
@@ -107,7 +107,7 @@ Use the first row that applies. Each action is audited, and repeating it with th
 | A signing key is lost or known to someone else | `key.revoke` with the name of the key, then [the other steps](worker-bundle.md) | Every bundle only that key signed is withdrawn, its jobs are queued again and its nodes get 401. |
 | A bundle is bad | `release.withdraw` | Its leases end and nothing new enrols with it. The previous digest still works if it is approved. |
 | A job keeps failing | `job.cancel`, or fix the cause and `job.requeue` | A requeued job gets a new set of attempts if its tenant has device time. |
-| The Worker release is bad | Pause every pool, then redeploy the previous Worker | The earlier Worker ignores the new columns. Leave migrations 0044 and 0045 in place. |
+| The Worker release is bad | Pause every pool, then redeploy the previous Worker | The earlier Worker ignores the new columns. Leave migrations 0044 to 0046 in place. |
 
 A rented machine must still be deleted at the provider. Follow step 6 of the commissioning runbook and check for leftover disks, addresses and snapshots.
 
