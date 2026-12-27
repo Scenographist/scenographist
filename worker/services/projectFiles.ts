@@ -87,6 +87,12 @@ export async function putProjectFile(
     }));
     await copied();
     return kept;
-  }, await heldCopyKey(env, file));
+  }, await heldCopyKey(env, file)).catch(async (error: unknown) => {
+    // The same file sent twice at once: the other one took the room and stored it.
+    const same = error instanceof ApiError && error.status === 413 ? await env.BUCKET.head(key) : null;
+    if (same && !(await projectFileRevoked(env, input.userId, input.projectId, digest))) return { same };
+    throw error;
+  });
+  if (stored && "same" in stored) return { file: toProjectFile(input.projectId, stored.same), created: false };
   return { file: toProjectFile(input.projectId, stored!), created: true };
 }

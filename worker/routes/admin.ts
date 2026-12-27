@@ -14,6 +14,7 @@ import { endUserAccess, grantAdmin, listGrants, revokeAdmin } from "../services/
 import { buildOverview, findIncident } from "../services/admin/overview";
 import { findPrivateShape, privateShapeMessage } from "../../shared/admin";
 import { accountPlanView, giveOverride, removeOverride } from "../services/admin/plans";
+import { listDeletions } from "../services/account-deletion";
 import { adjustCredits, HELD_OUTCOMES, listHeldCredits, settleHeldCredits, type HeldOutcome } from "../services/admin/credits";
 import { reconcileCredits } from "../services/credit-ledger";
 import { COMPARE_DAYS, comparable, compareWithStripe } from "../services/stripe-comparison";
@@ -135,6 +136,9 @@ admin.post("/api/admin/grants/:userId/revoke", async (c) => {
   );
   return c.json({ grant });
 });
+
+/** Accounts waiting to be deleted, and those whose deletion is stuck (#1116). */
+admin.get("/api/admin/account-deletions", async (c) => c.json(await listDeletions(c.env)));
 
 /** Credits an unfinished request left reserved (#547): see services/admin/credits.ts. */
 admin.get("/api/admin/credits/held", async (c) => c.json(await listHeldCredits(c.env)));

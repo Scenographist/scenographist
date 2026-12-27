@@ -32,6 +32,7 @@ export async function creditStatement(db: D1Database, userId: string, month: str
     db.prepare(`SELECT l.kind, l.microcredits, l.job_id, l.expires_at, l.created_at, r.quote_id
       FROM credit_ledger l LEFT JOIN workspace_credit_reservations r ON r.user_id = l.user_id AND r.job_id = l.job_id
       WHERE l.user_id = ? AND l.created_at >= ? AND l.created_at < ? AND l.kind <> 'release'
+        AND NOT (l.kind = 'refund' AND l.microcredits = 0 AND l.payment_amount = 0) -- the bank rejected it before anything was taken
       ORDER BY l.created_at, l.seq LIMIT ?`).bind(userId, from, to, STATEMENT_ROWS + 1),
   ]);
   const rows = during.results as Row[], opening = (before.results[0] as { n: number }).n;

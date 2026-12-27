@@ -189,6 +189,18 @@ describe("using a link", () => {
     expect((await reset(bobs)).status).toBe(200);
   });
 
+  it("lets the new password in at once when wrong ones had started a wait, on that account only (#1265)", async () => {
+    await env.DB.prepare("DELETE FROM sign_in_failures").run();
+    await registerUser("alice@example.com"); await registerUser("bob@example.com");
+    for (const email of ["alice@example.com", "bob@example.com"]) for (let i = 0; i < 10; i += 1) await login(email, "wrong-password-1");
+    await forgot("alice@example.com");
+    expect((await reset("not-a-token")).status).toBe(410);
+    expect((await login("alice@example.com", OLD)).status).toBe(429);
+    expect((await reset(tokenOf(outbox[0]))).status).toBe(200);
+    expect((await login("alice@example.com", NEW)).status).toBe(200);
+    expect((await login("bob@example.com", OLD)).status).toBe(429);
+  });
+
   it("ends the account's connected apps too, and nobody else's", async () => {
     const alice = await registerUser("alice@example.com"), bob = await registerUser("bob@example.com");
     const connect = async (user: TestUser) =>

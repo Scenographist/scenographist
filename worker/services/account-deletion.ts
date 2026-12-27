@@ -15,10 +15,12 @@ import { verifyPassword } from "../lib/password";
 import { ApiError, capabilityRefused, notFound } from "../lib/errors";
 import { checkoutRoot, estimateRoot, userRoot } from "../lib/storage-keys";
 import { endAccessStatements } from "./access-end";
+import { auditStatement, conditionalAuditStatement, type AuditAction } from "./admin/audit";
 import { deleteForGood, disconnect, stopWork } from "./deletions";
 import { quarantinePrefix } from "./project-quarantine";
 import { cancelSubscriptionNow, listCustomerSubscriptions, setSubscriptionRenewal, usableStripeKey } from "./stripe";
 import { withdraw } from "./withdrawals";
+import { workspaceCreditBalance } from "./workspace-credits";
 
 const DAY = 86_400_000;
 /** How recent a sign-in must be to delete an account that has no password to check. */
@@ -36,9 +38,12 @@ const facts = (db: D1Database, userId: string) => db.prepare(
    FROM users u WHERE u.id = ?`,
 ).bind(userId).first<{ password_hash: string | null; customer: string | null; named: number }>();
 
+const audit = (userId: string, action: AuditAction, reason: string) =>
+  ({ actorUserId: userId, action, target: userId, reason, outcome: "success" as const });
+
 /** What Settings needs to offer, explain or cancel a deletion. */
 export async function deletionStatus(env: Env, userId: string) {
-  const [row, user] = await Promise.all([find(env.DB, userId), facts(env.DB, userId)]);
+  const [row, user, credits] = await Promise.all([find(env.DB, userId), facts(env.DB, userId), workspaceCreditBalance(env.DB, userId)]);
   if (!user) throw notFound();
   const graceDays = deletionGrace();
   return {
@@ -47,7 +52,9 @@ export async function deletionStatus(env: Env, userId: string) {
     reason: graceDays === null ? "not_configured" as const : user.named ? "admin_record" as const : null,
     graceDays,
     confirmWith: user.password_hash ? "password" as const : "recent-sign-in" as const,
-    pending: row && { requestedAt: row.requested_at, deleteAfter: row.delete_after, cancellable: row.stage === "waiting" && row.delete_after > new Date().toISOString() },
+    /** Microcredits that are lost with the account. The person must be told before they confirm. */
+    unusedCredits: credits?.available ?? 0,
+    pending: row && { requestedAt: row.requested_at, deleteAfter: row.delete_after, cancellable: row.stage === "waiting" },
   };
 }
 
@@ -71,6 +78,7 @@ export async function requestDeletion(env: Env, userId: string, signedInAt: numb
       `INSERT INTO account_deletions (user_id, requested_at, delete_after)
        SELECT id, ?2, ?3 FROM users WHERE id = ?1 AND password_hash IS ?4 AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = ?1)`,
     ).bind(userId, at, new Date(now + graceDays * DAY).toISOString(), user.password_hash),
+    conditionalAuditStatement(env.DB, audit(userId, "account.ask-deletion", `After ${graceDays} days`), "changes() > 0", [], at),
     ...endAccessStatements(env.DB, "SELECT user_id FROM account_deletions WHERE user_id = ?", [userId]),
   ]);
   const row = await find(env.DB, userId);
@@ -81,11 +89,14 @@ export async function requestDeletion(env: Env, userId: string, signedInAt: numb
   return { requestedAt: row.requested_at, deleteAfter: row.delete_after };
 }
 
-export async function cancelDeletion(env: Env, userId: string, now = Date.now()) {
+/** Possible until the work has begun, also after the date: a deletion that is stuck must not lock its owner out. */
+export async function cancelDeletion(env: Env, userId: string) {
   const row = await find(env.DB, userId);
   if (!row) return { subscription: "unchanged" as const };
-  const cancelled = await env.DB.prepare("DELETE FROM account_deletions WHERE user_id = ? AND stage = 'waiting' AND delete_after > ?")
-    .bind(userId, new Date(now).toISOString()).run();
+  const [cancelled] = await env.DB.batch([
+    env.DB.prepare("DELETE FROM account_deletions WHERE user_id = ? AND stage = 'waiting'").bind(userId),
+    conditionalAuditStatement(env.DB, audit(userId, "account.cancel-deletion", "Cancelled by its owner"), "changes() > 0"),
+  ]);
   if (!cancelled.meta.changes && await find(env.DB, userId)) throw new ApiError(410, "The waiting period is over, and the account is being deleted.", { reason: "too_late" });
   const stopped = stoppedIds(row);
   if (!stopped.length) return { subscription: "unchanged" as const };
@@ -137,6 +148,15 @@ export async function sweepAccountDeletions(env: Env, now: number): Promise<{ de
   ).bind(at).all<{ id: string }>();
   for (const { id } of waiting.results) await stopRenewal(env, id).catch(() => { outcome.failed += 1; });
 
+  // Work that was still being started when access ended, or more than one pass could stop.
+  const busy = await env.DB.prepare(
+    `SELECT d.user_id AS id FROM account_deletions d WHERE d.stage = 'waiting' AND (
+       EXISTS (SELECT 1 FROM generation_jobs g WHERE g.user_id = d.user_id AND g.status IN ('queued','running'))
+       OR EXISTS (SELECT 1 FROM export_packages e WHERE e.user_id = d.user_id AND e.status IN ('queued','running') AND e.cancelled_at IS NULL))
+      ORDER BY RANDOM() LIMIT ${ACCOUNTS_PER_SWEEP}`,
+  ).all<{ id: string }>();
+  for (const { id } of busy.results) await stopEverything(env, id).catch(() => { outcome.failed += 1; });
+
   const due = await env.DB.prepare(
     `SELECT user_id AS id FROM account_deletions WHERE stage <> 'deleted' AND delete_after <= ? ORDER BY RANDOM() LIMIT ${ACCOUNTS_PER_SWEEP}`,
   ).bind(at).all<{ id: string }>();
@@ -153,14 +173,16 @@ export async function sweepAccountDeletions(env: Env, now: number): Promise<{ de
 
 /** True once nothing is left. False: more to do next time. */
 async function deleteAccount(env: Env, userId: string, at: string): Promise<boolean> {
+  // What can stop a deletion is looked at first, so that a stuck one can still be cancelled.
+  const user = await facts(env.DB, userId);
+  if (user?.named) throw new Error("Named in the admin record");
+  const paying = user?.customer ? await openSubscriptions(env, user.customer) : [];
   // After this it cannot be cancelled. A cancellation that came first leaves no row to change.
   const begun = await env.DB.prepare("UPDATE account_deletions SET stage = 'deleting' WHERE user_id = ? AND stage <> 'deleted' AND delete_after <= ?").bind(userId, at).run();
   if (!begun.meta.changes) return false;
-  const user = await facts(env.DB, userId);
   if (user) {
-    if (user.named) throw new Error("Named in the admin record");
     // Nobody may go on paying for an account that is gone.
-    if (user.customer) for (const { id } of await openSubscriptions(env, user.customer)) await cancelSubscriptionNow(env.STRIPE_SECRET_KEY!, id);
+    for (const { id } of paying) await cancelSubscriptionNow(env.STRIPE_SECRET_KEY!, id);
     await stopEverything(env, userId);
 
     // Projects go through their own final deletion, which also clears live scenes and keeps the withdrawal record.
@@ -174,8 +196,30 @@ async function deleteAccount(env: Env, userId: string, at: string): Promise<bool
   }
   // Once more: a render that was finishing may have stored a file after the first pass.
   if (!(await deleteFiles(env, userId))) return false;
-  await env.DB.prepare("UPDATE account_deletions SET stage = 'deleted', finished_at = ?, stopped_subscriptions = NULL WHERE user_id = ?").bind(at, userId).run();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE account_deletions SET stage = 'deleted', finished_at = ?, stopped_subscriptions = NULL WHERE user_id = ?").bind(at, userId),
+    auditStatement(env.DB, audit(userId, "account.deleted", "Nothing is left"), at),
+  ]);
   return true;
+}
+
+/** A subscription that starts or renews again while its account waits: the hourly sweep tells Stripe once more. */
+export const renewsWhileLeaving = (userId: string) => ({
+  sql: "UPDATE account_deletions SET stopped_subscriptions = json_set(stopped_subscriptions, '$.done', json('false')) WHERE user_id = ? AND stage = 'waiting' AND stopped_subscriptions IS NOT NULL",
+  args: [userId],
+});
+
+/** Accounts that are leaving, for an operator. `stuck`: the date passed a day ago and the account is still there. */
+export async function listDeletions(env: Env, now = Date.now()) {
+  const { results } = await env.DB.prepare(
+    `SELECT d.user_id AS id, d.requested_at, d.delete_after, d.stage, d.delete_after < ? AS stuck,
+       EXISTS (SELECT 1 FROM admin_grants g WHERE d.user_id IN (g.user_id, g.granted_by, g.revoked_by)) AS named, COUNT(*) OVER () AS total
+     FROM account_deletions d WHERE d.stage <> 'deleted' ORDER BY d.delete_after, d.user_id LIMIT 100`,
+  ).bind(new Date(now - DAY).toISOString()).all<{ id: string; requested_at: string; delete_after: string; stage: string; stuck: number; named: number; total: number }>();
+  return {
+    count: results[0]?.total ?? 0,
+    items: results.map((r) => ({ userId: r.id, requestedAt: r.requested_at, deleteAfter: r.delete_after, stage: r.stage, stuck: !!r.stuck, reason: r.named ? "admin_record" as const : null })),
+  };
 }
 
 async function openSubscriptions(env: Env, customer: string) {

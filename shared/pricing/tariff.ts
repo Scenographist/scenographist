@@ -41,8 +41,29 @@ export const tariffByVersion = (version: string) => tariffs.find((t) => t.versio
 
 export interface UsageLine { model: string; unit: string; quantity: number }
 
-export const scopeOf = (lines: Pick<UsageLine, "model" | "unit">[]) =>
-  Array.from(new Set(lines.map((l) => `${l.model} ${l.unit}`))).sort();
+/** The most one attempt may use, by "model unit". A quote is priced from it and use is held against it. */
+export type UsageLimits = Record<string, number>;
+export const usagePair = (line: Pick<UsageLine, "model" | "unit">) => `${line.model} ${line.unit}`;
+export const limitsOf = (lines: UsageLine[]): UsageLimits =>
+  Object.fromEntries(lines.map((l) => [usagePair(l), l.quantity] as const).sort(([a], [b]) => (a < b ? -1 : 1)));
+const linesOf = (limits: UsageLimits) => Object.entries(limits).map(([pair, quantity]) => {
+  const at = pair.lastIndexOf(" ");
+  return { model: pair.slice(0, at), unit: pair.slice(at + 1), quantity };
+});
+
+/**
+ * Why a metered amount may not be reserved, or null. An attempt reports one
+ * model, so a job of two models could never be settled.
+ */
+export function quoteProblem(version: string | undefined, limits: UsageLimits, capMicrocredits: number): string | null {
+  const tariff = version === undefined ? null : tariffByVersion(version), lines = linesOf(limits);
+  if (!tariff) return "Unknown price version";
+  if (new Set(lines.map((l) => l.model)).size !== 1) return "A metered job has exactly one model";
+  if (lines.some((l) => !Number.isSafeInteger(l.quantity) || l.quantity <= 0)) return "Every unit needs a limit";
+  const price = priceUsage(tariff, lines);
+  if (price === null) return "A unit has no price";
+  return price > capMicrocredits ? "The limits cost more than the reserved amount" : null;
+}
 
 /** The price in microcredits, rounded up once at the end. Null when any line has no usable price. */
 export function priceUsage(tariff: Tariff, lines: UsageLine[]): number | null {
@@ -51,7 +72,8 @@ export function priceUsage(tariff: Tariff, lines: UsageLine[]): number | null {
     const row = tariff.rows.find((r) => r.model === line.model && r.unit === line.unit);
     if (!row || !Number.isSafeInteger(row.per) || row.per <= 0) return null;
     const credits = parseDecimal(row.credits);
-    if (credits.n <= BigInt(0)) return null;
+    // Zero is a price: that unit is free on purpose. A missing row is not.
+    if (credits.n < BigInt(0)) return null;
     total = add(total, mul(div(credits, fromInteger(row.per)), fromInteger(line.quantity)));
   }
   const micro = Number(round(mul(total, fromInteger(1_000_000)), 0, "up").n);

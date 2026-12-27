@@ -6,7 +6,8 @@ import { creditEntry, type CreditEntry } from "../services/credit-ledger";
 import { parseCsv } from "../services/export/csv";
 import { compareWithStripe, sweepStripeComparison } from "../services/stripe-comparison";
 import { reserveWorkspaceCredits, settleWorkspaceCredits } from "../services/workspace-credits";
-import { makeSuperAdmin, registerUser, requestAs, resetDatabase, sendStripeEvent, type TestUser } from "./helpers";
+import { STATEMENT_ROWS } from "../services/credit-statement";
+import { fundWallet, makeSuperAdmin, registerUser, requestAs, resetDatabase, sendStripeEvent, type TestUser } from "./helpers";
 
 const M = 1_000_000, NOW = Math.floor(Date.now() / 1000), HOUR = 3600;
 let user: TestUser;
@@ -48,6 +49,31 @@ describe("a monthly statement", () => {
     const text = await (await read(`month=${month}&format=csv`)).text();
     expect(text).toContain("settlement,generation.image,-1.5,");
     expect(text).not.toContain("free");
+  });
+
+  it("refuses a month with too many movements, and hides a refund that took nothing", async () => {
+    await add("2026-11-01T00:00:00Z", { microcredits: 5 * M });
+    await add("2026-11-02T00:00:00Z", { microcredits: 0, kind: "refund", payment: { ref: "pi_x", amount: 0, currency: "eur" } });
+    expect((await (await read("month=2026-11")).json() as { movements: object[] }).movements).toHaveLength(1);
+    expect((await (await requestAs(user, "/api/billing/credits/history")).json() as { items: object[] }).items).toHaveLength(1);
+    const fill = (count: number, name: string) => env.DB.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+      INSERT INTO credit_ledger (user_id, kind, microcredits, source_id, actor_user_id, reason, created_at)
+      SELECT ?2, 'adjustment', 1, ?3 || i, 'test', 'test', ?4 FROM n`).bind(count, user.id, name, Date.parse("2026-11-03T00:00:00Z") / 1000).run();
+    await fill(STATEMENT_ROWS - 1, "a");
+    expect((await read("month=2026-11")).status).toBe(200);
+    await fill(1, "b");
+    const refused = await read("month=2026-11");
+    expect([refused.status, await refused.json()]).toEqual([413, expect.objectContaining({ details: { reason: "statement_too_long" } })]);
+  });
+
+  it("names work from the caller's own job only, when another account has a job of the same name", async () => {
+    const other = await registerUser("reports-same@example.test"), month = new Date(NOW * 1000).toISOString().slice(0, 7);
+    for (const [who, quote] of [[other, "generation.theirs"], [user, "generation.mine"]] as const) {
+      await fundWallet(who.id, 10 * M);
+      await reserveWorkspaceCredits(env.DB, who.id, "same", { id: quote, version: "v", capMicrocredits: M });
+      await settleWorkspaceCredits(env.DB, who.id, "same", "same:end", M);
+    }
+    expect(await (await read(`month=${month}`)).json()).toMatchObject({ work: [{ capability: "generation.mine", count: 1, microcredits: M }] });
   });
 
   it("shows only the caller's own credits, and refuses a month that is not one", async () => {
@@ -105,6 +131,28 @@ describe("the comparison with Stripe", () => {
     ]);
     expect(await ledger()).toBe(before);
     expect(await compare()).toEqual(report);
+  });
+
+  const dispute = (type: string, id: string, payment: string, status: string) => event(`charge.dispute.${type}`, { id, object: "dispute", amount: 1000, payment_intent: payment, status });
+
+  it("finds a lost event that changes an earlier one: a refund sent back, a dispute opened or won", async () => {
+    await arrive(topUp("pi_1"), topUp("pi_2"), topUp("pi_3"), refund("re_1", "pi_1"), dispute("created", "dp_2", "pi_2", "needs_response"));
+    stripe.push(refund("re_1", "pi_1", "failed"), dispute("closed", "dp_2", "pi_2", "won"), dispute("created", "dp_3", "pi_3", "needs_response"));
+    const lost = stripe.slice(-3);
+    expect((await compare()).differences).toEqual([{ check: "not-in-ledger", count: 3, sample: ["dispute-closed:dp_2", "dispute-opened:dp_3", "refund-failed:re_1"] }]);
+    for (const e of lost) expect((await sendStripeEvent(e)).status).toBe(200);
+    expect((await compare()).differences).toEqual([]);
+  });
+
+  it("names money that gave no credits, whether or not sending the event again would help", async () => {
+    // Received while nothing was sold, and received for a pack that is not in the list.
+    const { topUps } = creditPolicy;
+    creditPolicy.topUps = null;
+    await arrive(topUp("pi_before"));
+    creditPolicy.topUps = topUps;
+    await arrive(topUp("pi_unknown", { metadata: { userId: user.id, packId: "gone", purpose: "credit_top_up" } }));
+    expect((await compare()).differences).toEqual([{ check: "paid-without-credits", count: 2, sample: ["payment:pi_before", "payment:pi_unknown"] }]);
+    expect(await ledger()).toBe(0);
   });
 
   it("does not report what is not a purchase of credits, what is too new, or a refund recorded earlier", async () => {

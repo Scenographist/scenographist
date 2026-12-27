@@ -8,6 +8,7 @@ import { parseBody } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
 import { generateChatResponse } from "../services/generation";
 import { confirmationSchema, imageKeys, runConfirmedImage } from "../services/generation-authorization";
+import { removeOutputs } from "../services/chat-outputs";
 
 const messages = new Hono<AppEnv>();
 
@@ -100,6 +101,7 @@ async function exchange(
 
   const aiResponse = await generateChatResponse(c, project, body.content);
 
+  const outputs = aiResponse.outputs.length ? JSON.stringify(aiResponse.outputs) : null;
   const assistantMessage = await c.env.DB.prepare(
     `INSERT INTO chat_messages (id, chat_id, project_id, user_id, role, content, outputs, created_at)
      VALUES (?, ?, ?, ?, 'assistant', ?, ?, ?)
@@ -111,10 +113,17 @@ async function exchange(
       project.id,
       userId,
       aiResponse.content,
-      aiResponse.outputs.length ? JSON.stringify(aiResponse.outputs) : null,
+      outputs,
       now(),
     )
-    .first<ChatMessageRow>();
+    .first<ChatMessageRow>()
+    // The chat may have been deleted meanwhile: its image must not outlive it.
+    .catch(async (error) => {
+      await removeOutputs(c.env, userId, { chat: chat.id }, [{ outputs }])
+        .catch((e) => console.error("The image of an unsaved reply was not removed:", e));
+      await ownedChat(c.env.DB, chat.id, userId);
+      throw error;
+    });
 
   if (!assistantMessage) throw new ApiError(500, "Failed to save response");
 

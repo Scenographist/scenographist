@@ -34,12 +34,14 @@ does. Triggers in the same transaction update the rest:
   reports, and never corrects. An open dispute marked as won by hand is not found here:
   only Stripe knows the bank's answer. `GET /api/admin/credits/stripe-comparison`
   does the same for Stripe, over the last 1 to 29 days, and once a day over the last two. It finds a payment whose
-  webhook never arrived, a ledger row Stripe does not know, and another amount. It is off until
+  webhook never arrived, a refund the bank sent back or a dispute that opened or ended without our knowing, a
+  ledger row Stripe does not know, another amount, and `paid-without-credits`: money that arrived and gave
+  no credits, for example for a pack that is not in the list, or before credits were turned on. It is off until
   credits are granted for money. It reads Stripe's event list, so a restricted key needs read access to events.
 
 What a person sees: `GET /api/billing/credits` (balance, reserved, lots, debt) and
 `GET /api/billing/credits/history`, and one month at a time with
-`GET /api/billing/credits/statement?month=2026-12` (`&format=csv` for a file). An admin can add or take back unused credits, once
+`GET /api/billing/credits/statement?month=2026-12` (`&format=csv` for a file). A month with more than 20,000 movements is refused, not cut off. A refund that the bank rejected before any credits were taken is not shown. An admin can add or take back unused credits, once
 the owner approves a limit (`adjustmentLimitCredits` in `credit-policy.ts`; none is).
 
 ## Credits from payments
@@ -54,7 +56,7 @@ monthly credits are granted and nothing is sold until those values exist.
 | `checkout.session.completed` or `async_payment_succeeded`, paid | The bought amount, if amount, currency, pack and account all match | payment |
 | `refund.*`, succeeded | Takes back the same share of the credits as of the money, less what already expired | refund |
 | `refund.*`, failed | Gives those credits back | refund |
-| `charge.dispute.*` | Open: no new paid work. Lost: takes the credits back. Won: nothing | dispute |
+| `charge.dispute.*` | Open: no new paid work. Lost: takes the credits back. Won, prevented or closed another way: nothing | dispute |
 
 - **The return page grants nothing.** Only a signed event does, and only in the Stripe
   mode (test or live) of the Worker's own key.
@@ -66,6 +68,11 @@ monthly credits are granted and nothing is sold until those values exist.
 - **Older and newer events:** since the Stripe API of March 2025 an invoice event no longer names
   the plan or the payment. Both are then read from Stripe, so the key needs to read prices and
   invoices. If Stripe does not answer, the event is refused and comes again.
+- **Disputes that end without a decision** are logged. Stripe's prevention refunds the buyer; check that
+  the refund event came and took the credits. This has not been tried against Stripe.
+- **Known limits:** a top-up records its price before tax, while Stripe refunds with tax, so a partial
+  refund would take too many credits once tax is charged. A dispute that is lost and later won keeps the
+  credits taken. One that is won and later lost takes them but stays "won", and reconciliation reports it.
 - **Before going live,** the webhook in Stripe must also send `invoice.paid`,
   `checkout.session.async_payment_succeeded`, `refund.created`, `refund.updated`,
   `refund.failed`, and `charge.dispute.created`, `.updated` and `.closed`.
@@ -80,23 +87,24 @@ Images already did. A command sends `credits` in its `guard`.
 | --- | --- | --- |
 | 409 | `confirmation_required`, `price_changed` | Show `details.credits` and ask again |
 | 409 | `operation_reused` | The id belongs to another request. Use a new one |
-| 409 | `already_submitted` | The first press is still being started. Look in Queue |
+| 409 | `already_submitted` | The first press is still open. Keep the id and look in Queue |
 | 409 | `already_finished` | It ended. For a Studio job: nothing started and nothing was charged |
 | 402 | `unfunded`, `insufficient`, `debt`, `frozen` | The account cannot pay |
 | 429 | `spend_ceiling` | The approved spending limit is reached |
 
-Repeat the id only when no reply arrived. The first run's jobs then come back. All credits of
-a run are reserved before anything is written, and a job that was not started gives its back.
+Repeat the id only when no reply arrived, on a 5xx, or on `already_submitted`. The first run's jobs then come back. All credits of
+a run are reserved before anything is written, and its jobs are saved together: all of them or none. A job that was not started gives its back.
 
 A scene breakdown is one charged call without a job row. Creating one and trying a failed one
-again both take `confirm`; the same confirmation again returns the first breakdown, or 409
-`already_submitted` for a retry. Without an approved price it is refused before anything is stored.
+again both take `confirm`; the same confirmation again returns the first breakdown. For a retry it
+is 409 `already_submitted` while the first is open, and `already_finished` once it has ended. Without an approved price it is refused before anything is stored.
 Editing by written command has no price and nothing charges for it, so its model call is refused
 wherever work is charged.
 
 Work a connected app proposes is confirmed by approving the proposal, at the price shown there.
 A proposal has one id, whichever of its rows are approved, so a repeat after a failure finds the
-work the first try started.
+work the first try started. When the first try started nothing and gave its credits back, approving
+again starts the work.
  Queue shows each job's charge from its reservation (`charge`), and images
 appear there once they have ended.
 
@@ -130,15 +138,32 @@ can be quoted.** `GET /api/pricing` serves the list the Worker charges from; `me
   A changed number breaks the signature, and a reading longer than the attempt is refused. A signed-in
   person cannot send any. Nodes do not send readings yet.
 - **The charge** is the readings of the accepted attempt, up to the reserved amount. The tariff says who
-  pays for failed attempts. All work counts towards the spending limit.
+  pays for failed attempts. All work counts towards the spending limit of everyone together. For the person
+  it counts only up to the reserved amount. **Owner decision:** whether failed work the operator pays for should
+  count on the person's own limit at all.
+- **The limits of a quote.** A metered quote states the most one attempt may use of each unit, and the reserved
+  amount covers that. A reading above it is not charged: the credits stay held for an admin. A quote for a price
+  version that does not exist, for two models, or without a limit for a unit is refused.
+- **Published prices** have a digest in `worker/test/usage.test.ts`. A price changed without a new version fails CI.
 - **A missing reading** keeps the credits reserved. It is never read as zero. An admin sees it under held credits.
 - **A lease that runs out for good** also stays held, because no node said how it ended.
 
 ### Plans with several steps
 
 `worker/services/plan-credits.ts` reserves, settles and releases each step under `plan:<plan>:<step>:<attempt>`.
-It reserves all the steps it is given, or none. Each call may be repeated. A step whose provider outcome is
+It reserves all the steps it is given, or none, and a refusal uses up no step. `releasePlanStep` is for a step
+that never ran, `failPlanStep` for one that ran without a result: its cost counts towards the limits. Each call may be repeated. A step whose provider outcome is
 unknown must be left reserved.
+
+### Before the first metered job
+
+Three things are not built, because nothing can reserve metered credits yet:
+
+- An admin can settle a held reservation only at its full price or at zero, and only when its quote id starts
+  with `generation.`. A measured job needs an amount in between.
+- If the Worker stops after storing the last reading and before settling, nothing tries again. The credits stay
+  held until the node repeats its result or an admin settles them.
+- Nodes do not send readings.
 
 ## Held credits
 

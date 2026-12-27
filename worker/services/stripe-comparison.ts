@@ -9,7 +9,7 @@ import { planCreditEvent } from "./stripe-credits";
 import { listEvents, usableStripeKey, type StripeEvent } from "./stripe";
 
 const TYPES = ["invoice.paid", "checkout.session.completed", "checkout.session.async_payment_succeeded",
-  "refund.created", "refund.updated", "refund.failed", "charge.dispute.closed"];
+  "refund.created", "refund.updated", "refund.failed", "charge.dispute.created", "charge.dispute.closed"];
 const HOUR = 3600;
 /** Stripe keeps events for 30 days. */
 export const COMPARE_DAYS = 29;
@@ -20,6 +20,8 @@ export type StripeDifference =
   | "not-in-ledger"
   /** The ledger names a payment, refund or dispute that Stripe does not list. */
   | "not-in-stripe"
+  /** Paid, and the webhook gave no credits for it: another amount, no such pack, or paid before credits were on. */
+  | "paid-without-credits"
   | "other-amount";
 
 export interface StripeComparison {
@@ -40,11 +42,33 @@ function recordOf(event: StripeEvent): { id: string; amount: number | null } | n
     case "invoice.paid": return { id: `invoice:${item.id}`, amount: item.amount_paid };
     case "checkout.session.completed":
     case "checkout.session.async_payment_succeeded": return item.mode === "payment" ? { id: `payment:${ref}`, amount: item.amount_subtotal } : null;
+    case "charge.dispute.created": return null;
     case "charge.dispute.closed": return item.status === "lost" ? { id: `dispute:${item.id}`, amount: item.amount } : null;
     // A rejected refund keeps its own amount, or an empty row when nothing was taken back.
     default: return item.status === "succeeded" || item.status === "failed" || item.status === "canceled"
       ? { id: `refund:${item.id}`, amount: item.status === "succeeded" ? item.amount : null } : null;
   }
+}
+
+const paidIn = (event: StripeEvent) => {
+  const item = event.data.object as Record<string, any>;
+  return event.type === "invoice.paid" ? item.amount_paid > 0 : event.type.startsWith("checkout.session.") && item.payment_status === "paid";
+};
+
+/**
+ * Events that change a record made by an earlier one, and are lost without a
+ * missing row: a refund the bank sent back, and the start and end of a dispute.
+ */
+async function lostChange(db: D1Database, event: StripeEvent): Promise<string | null> {
+  const item = event.data.object as Record<string, any>, id = String(item.id);
+  if (event.type.startsWith("refund.") && ["failed", "canceled"].includes(item.status))
+    return (await db.prepare(`SELECT 1 FROM credit_ledger WHERE source_id = ? AND microcredits < 0
+      AND NOT EXISTS (SELECT 1 FROM credit_ledger WHERE source_id = ?)`).bind(`refund:${id}`, `refund-failed:${id}`).first()) ? `refund-failed:${id}` : null;
+  if (!event.type.startsWith("charge.dispute.")) return null;
+  const status = await db.prepare("SELECT status FROM credit_disputes WHERE id = ?").bind(id).first<string>("status");
+  if (event.type === "charge.dispute.closed") return status === "open" && item.status !== "lost" ? `dispute-closed:${id}` : null;
+  // Without this record a disputed account can go on starting paid work.
+  return status === null ? `dispute-opened:${id}` : null;
 }
 
 export const comparable = (secret: string | undefined): secret is string =>
@@ -59,10 +83,14 @@ export async function compareWithStripe(db: D1Database, secret: string, days: nu
         AND (source_id LIKE 'invoice:%' OR source_id LIKE 'payment:%' OR source_id LIKE 'refund:%' OR source_id LIKE 'dispute:%')`)
     .bind(from, to).all<{ id: string; amount: number | null; inside: number }>();
   const ledger = new Map(results.map((row) => [row.id, row]));
-  const found: Record<StripeDifference, Set<string>> = { "not-in-ledger": new Set(), "not-in-stripe": new Set(), "other-amount": new Set() };
+  const found: Record<StripeDifference, Set<string>> = { "not-in-ledger": new Set(), "not-in-stripe": new Set(), "paid-without-credits": new Set(), "other-amount": new Set() };
   const listed = new Set<string>(), rejected = new Set<string>();
   for (const event of data) if (event.type === "refund.failed" || ["failed", "canceled"].includes(String(event.data.object.status))) rejected.add(`refund:${event.data.object.id}`);
+  // Asks the webhook's own rules, which only read here. It throws when they cannot place the payment.
+  const plan = (event: StripeEvent) => planCreditEvent(db, event, secret).catch(() => ({ effects: [null], problem: undefined }));
   for (const event of data) {
+    const lost = await lostChange(db, event);
+    if (lost && (event.type !== "charge.dispute.created" || (await plan(event))?.effects.length)) found["not-in-ledger"].add(lost);
     const record = recordOf(event);
     if (!record) continue;
     listed.add(record.id);
@@ -73,9 +101,12 @@ export async function compareWithStripe(db: D1Database, secret: string, days: nu
       if (record.amount !== null && !rejected.has(record.id) && row.amount !== record.amount) found["other-amount"].add(record.id);
       continue;
     }
-    // Asks the webhook's own rules, which only read here. It throws when they cannot place the payment.
-    const expected = await planCreditEvent(db, event, secret).then((plan) => (plan?.effects.length ?? 0) > 0, () => true);
-    if (expected) found["not-in-ledger"].add(record.id);
+    const wanted = await plan(event), expected = (wanted?.effects.length ?? 0) > 0;
+    if (!expected && !wanted?.problem) continue;
+    // Received and still without credits: sending it again would change nothing, so a person has to decide.
+    const received = paidIn(event) && (await db.prepare("SELECT 1 FROM stripe_events WHERE id = ?").bind(event.id).first());
+    if (paidIn(event) && (received || !expected)) found["paid-without-credits"].add(record.id);
+    else if (expected) found["not-in-ledger"].add(record.id);
   }
   if (complete) for (const row of results) if (row.inside && !listed.has(row.id)) found["not-in-stripe"].add(row.id);
   return {

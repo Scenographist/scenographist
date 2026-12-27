@@ -1,4 +1,4 @@
-import type { PlanId } from "./plans";
+import { FREE_PLAN, type PlanId } from "./plans";
 
 /** The same predicate drives product copy and the server's checkout admission. */
 export function isMonthlyPlanPrice(price: {
@@ -9,7 +9,7 @@ export function isMonthlyPlanPrice(price: {
   recurring?: { interval?: unknown; interval_count?: unknown; usage_type?: unknown } | null;
 }, tier: PlanId) {
   return price.active === true && typeof price.unit_amount === "number" && Number.isSafeInteger(price.unit_amount)
-    && price.unit_amount >= (tier === "concept" ? 0 : 1)
+    && price.unit_amount >= (tier === FREE_PLAN ? 0 : 1)
     && typeof price.currency === "string" && /^[a-z]{3}$/i.test(price.currency)
     && price.lookup_key === tier && price.recurring?.interval === "month"
     && (price.recurring.interval_count ?? 1) === 1

@@ -40,7 +40,7 @@ import { useToast } from "@/hooks/use-toast";
 import { creditAmount } from "@/lib/credits";
 import { useAuth } from "@/hooks/use-auth";
 import { useCheckoutConfirming } from "@/hooks/use-checkout-confirming";
-import { PLAN_IDS, planInfo, planLines } from "@shared/plans";
+import { FREE_PLAN, PLAN_IDS, planInfo, planLines } from "@shared/plans";
 import { PlanPricesNotice, usePlanPrices } from "@/components/billing/plan-prices";
 import { useShortcut } from "@/lib/shortcuts";
 import {
@@ -203,7 +203,7 @@ export default function SettingsPage() {
       case "current":
         return "Current Plan";
       case "portal":
-        return planId === "concept" ? "Downgrade in billing" : "Change in billing";
+        return planId === FREE_PLAN ? "Downgrade in billing" : "Change in billing";
       case "checkout":
         return "Upgrade";
       case "pending":
