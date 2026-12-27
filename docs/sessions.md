@@ -1,6 +1,6 @@
 # Sessions: the rules any storage must keep
 
-**No screen uses this yet.** `shared/sessions.ts` says what a session is and what can be done with it.
+**Three screens use this** ([below](#screens)); the Studio does not show a session yet. `shared/sessions.ts` says what a session is and what can be done with it.
 `worker/test/session-contract.ts` tests those rules against any storage: the real one below, and one in memory. The
 [routes](#routes) reach the real one.
 
@@ -85,7 +85,7 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
 
 | Route | Does |
 | --- | --- |
-| `GET /api/sessions?state&projectId&sceneId&q&limit&cursor` | Lists. `q` looks in session names only, never in what was said |
+| `GET /api/sessions?state&projectId&sceneId&q&chats&limit&cursor` | Lists, with the names of project and scene, whether the scene is in Recently deleted, and `counts` of all pages in each state. `q` looks in session names only, never in what was said. `chats=1` adds the project chats from before sessions (`origin` "chat") |
 | `POST /api/sessions` | Creates. The same `operationId` gives the same session |
 | `GET /api/sessions/:id` | The session and the proposal that waits |
 | `PATCH /api/sessions/:id` | Either `title`, or `state` (`archived`, or `active` to bring it back) |
@@ -108,7 +108,19 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
   as the scene itself does.
 - `POST /api/commands/:id/undo` adds "Undone" to the session the change came from, unless that is archived or deleted.
 - While its scene is in Recently deleted, or when it has none, a session can be read, and Ask, Check and Apply say why not.
-- Not here yet: the chats from before sessions, and routes for clear, fork and delete.
+- A project chat is only listed here. It is read and written by the project's routes, and any other session route answers 404.
+- Not here yet: routes for clear, fork and delete.
+
+## Screens
+
+- **All sessions** (`/sessions`): open and archived ones with their counts, Archive and Bring back, and project chats,
+  which open on their project's page (`/projects/:id?chat=:chatId`). The search covers the names of projects, scenes and
+  sessions, and says so.
+- **New session** (`/sessions/new?scene=:id`): one scene and a name. A session without one is called "Session on" and its scene.
+- **The rail** has the three newest, New session and All sessions. On a phone, Sessions is in More.
+- A session opens its scene at `/studio/:sceneId?session=:id`. The Studio ignores the id until it shows sessions, and both
+  pages say that what is asked there is not saved in the session.
+- A session whose scene is in Recently deleted opens that page; one without a scene opens its project.
 
 ## Four different things
 

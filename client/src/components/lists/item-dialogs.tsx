@@ -39,7 +39,7 @@ export const openRename = (item: ListedItem) => open({ item, what: "rename" });
 export const openDelete = (item: ListedItem) => open({ item, what: "delete" });
 
 export const DELETED_KEY = ["/api/deleted"];
-const LISTS = /^\/api\/(projects|dashboard|usage|deleted|generate\/jobs|tasks|live-links)/;
+const LISTS = /^\/api\/(projects|dashboard|usage|deleted|sessions|generate\/jobs|tasks|live-links)/;
 /** Every list that can name a scene or project is read again when it is next shown. */
 export const refreshLists = (client: QueryClient) =>
   client.invalidateQueries({ predicate: (q) => typeof q.queryKey[0] === "string" && LISTS.test(q.queryKey[0]) });

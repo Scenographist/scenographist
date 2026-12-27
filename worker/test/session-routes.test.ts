@@ -83,13 +83,44 @@ describe("the list, names and state", () => {
     expect(await ids(`?sceneId=${scene.id}`)).toEqual([id]);
     expect(await ids("?q=REVEAL")).toEqual([id]);
     const first = await made<SessionList>("GET", "?limit=2"), rest = await made<SessionList>("GET", `?limit=2&cursor=${encodeURIComponent(first.next!)}`);
-    expect([first.items.map((s) => s.id), rest]).toEqual([[none, elsewhere], { items: [expect.objectContaining({ id })], next: null }]);
+    expect([first.items.map((s) => s.id), rest]).toEqual([[none, elsewhere], { items: [expect.objectContaining({ id })], counts: { active: 3, archived: 0 }, next: null }]);
     await made("PATCH", `/${id}`, { state: "archived" });
     expect([await ids("?q=reveal"), await ids("?state=archived")]).toEqual([[], [id]]);
     // Only names are searched, not what was said.
     await ask(MARK, {}, elsewhere);
     expect(await ids(`?q=${MARK}`)).toEqual([]);
     for (const query of ["?cursor=x", `?cursor=${btoa('["now","x"]')}`, "?limit=0", "?limit=101", "?state=deleted"]) expect((await call("GET", query)).status, query).toBe(400);
+  });
+
+  it("counts every page in each state, and names the project and the scene, also a deleted one", async () => {
+    const second = await start("Second"), old = await start("Old");
+    await made("PATCH", `/${old}`, { state: "archived" });
+    const page = await made<SessionList>("GET", "?limit=1");
+    expect([page.items.map((s) => s.id), page.counts]).toEqual([[second], { active: 2, archived: 1 }]);
+    expect((await made<SessionList>("GET", "?q=reveal&state=archived"))).toMatchObject({ items: [], counts: { active: 1, archived: 0 } });
+    expect((await made<SessionList>("GET", `?sceneId=${scene.id}&limit=1`)).counts).toEqual({ active: 2, archived: 1 });
+    const { title: projectTitle } = (await (await requestAs(user, `/api/projects/${scene.projectId}`)).json()) as { title: string };
+    const named = async () => (await made<SessionList>("GET", "?q=reveal")).items[0];
+    expect(await named()).toMatchObject({ projectTitle, sceneTitle: scene.title, sceneDeleted: false });
+    await requestAs(user, `/api/scenes/${scene.id}`, { method: "DELETE" });
+    expect(await named()).toMatchObject({ sceneId: scene.id, sceneTitle: scene.title, sceneDeleted: true });
+    await env.DB.prepare("DELETE FROM scenes WHERE id = ?").bind(scene.id).run();
+    expect(await named()).toMatchObject({ sceneId: null, sceneTitle: null, sceneDeleted: false });
+    // The other person sees none of it, and a deleted project closes its sessions.
+    expect((await call<SessionList>("GET", "", undefined, other)).body).toEqual({ items: [], counts: { active: 0, archived: 0 }, next: null });
+    await requestAs(user, `/api/projects/${scene.projectId}`, { method: "DELETE" });
+    expect(await made<SessionList>("GET", "")).toEqual({ items: [], counts: { active: 0, archived: 0 }, next: null });
+  });
+
+  it("lists the project chats from before sessions only when asked, and opens none of them here", async () => {
+    const chat = (await (await requestAs(user, `/api/projects/${scene.projectId}/chats`, json("POST", { title: "Older reveal chat" }))).json()) as { id: string };
+    expect((await made<SessionList>("GET", ""))).toMatchObject({ items: [{ id }], counts: { active: 1 } });
+    const first = await made<SessionList>("GET", "?chats=1&q=reveal&limit=1");
+    expect(first).toMatchObject({ items: [{ id: chat.id, origin: "chat", sceneId: null, sceneTitle: null, waiting: false }], counts: { active: 2, archived: 0 } });
+    expect((await made<SessionList>("GET", `?chats=1&q=reveal&limit=1&cursor=${encodeURIComponent(first.next!)}`)).items.map((s) => s.id)).toEqual([id]);
+    expect((await call<SessionList>("GET", "?chats=1", undefined, other)).body.items).toEqual([]);
+    expect((await call("GET", "?chats=yes")).status).toBe(400);
+    expect((await call("PATCH", `/${chat.id}`, { state: "archived" })).status).toBe(404);
   });
 
   it("makes an archived session read-only until it is brought back", async () => {

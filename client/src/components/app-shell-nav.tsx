@@ -14,6 +14,7 @@ import {
   ListTree,
   Lock,
   LogOut,
+  MessagesSquare,
   MoreHorizontal,
   PenLine,
   Settings,
@@ -33,6 +34,7 @@ import { creditAmount } from "@/lib/credits";
 import { isSuperAdmin } from "@/components/admin/api";
 import { registerCommandSource } from "@/lib/command-sources";
 import { errorStatus } from "@/lib/request-reason";
+import { newSessionHref } from "@/lib/sessions";
 import { SCENE_BRIEF_COMMAND, registerShortcut, useShortcut, useShortcuts } from "@/lib/shortcuts";
 import type { DashboardScene } from "@shared/schema";
 import {
@@ -333,6 +335,7 @@ export const MORE_ITEMS = [
   { id: "jobs", label: "Jobs", note: "Render queue", href: "/queue", testId: "link-render-queue", icon: ListTree },
   { id: "files", label: "Files", note: "Project uploads", href: "/files", testId: "link-files", icon: FolderOpen },
   { id: "tasks", label: "Tasks", note: "Kanban", href: "/tasks", testId: "menu-tasks", icon: ListTodo },
+  { id: "sessions", label: "Sessions", note: "Private to you", href: "/sessions", testId: "menu-sessions", icon: MessagesSquare },
 ] as const;
 
 function MoreLink({ href, testId, children, onPick, current }: { href: string; testId: string; children: ReactNode; onPick: () => void; current?: boolean }) {
@@ -380,7 +383,7 @@ function CreditsNote() {
 const LIVE_NOTES: Partial<Record<(typeof MORE_ITEMS)[number]["id"], () => JSX.Element>> = { apps: AppsNote, jobs: JobsNote };
 
 /**
- * More (#149): the one disclosure for Apps, Jobs, Files, Tasks
+ * More (#149): the one disclosure for Apps, Jobs, Files, Tasks, Sessions
  * and the account (settings, local clock, sign out). On phones it also starts
  * with New scene, because a page's own actions take its place in the top bar.
  * Below 900 px it also has the open scene's brief, when there is one.
@@ -596,6 +599,7 @@ export function ShellCommands() {
     const offs = [
       registerShortcut({ id: "shell-scenes", label: "Go to Scenes", key: "", run: () => navigate("/dashboard"), group: "Shell" }),
       registerShortcut({ id: "shell-projects", label: "Go to Projects", key: "", run: () => navigate("/projects"), group: "Shell" }),
+      registerShortcut({ id: "shell-new-session", label: "New session about a scene", key: "", run: () => navigate(newSessionHref(sceneId)), group: "Shell" }),
       registerShortcut({ id: "shell-deleted", label: "Go to Recently deleted", key: "", run: () => navigate("/recently-deleted"), group: "Shell" }),
       ...(["first-project", "review", "connect"] as const).map((id) =>
         registerShortcut({

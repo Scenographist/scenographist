@@ -3,7 +3,7 @@ import { ParameterChoices } from "@/components/studio/generate-controls";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
 import { ConnectDirectory } from "@/components/connect/directory";
 import { useState, useRef, useEffect, useCallback } from "react";
-import { useRoute, Link } from "wouter";
+import { useRoute, useSearch, Link } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
   Settings,
@@ -157,6 +157,8 @@ export default function ProjectDetail() {
   
   const [resourcesSidebarOpen, setResourcesSidebarOpen] = useState(false);
   const [resourcesTab, setResourcesTab] = useState<"conversations" | "sources">("conversations");
+  // All sessions opens one chat by its address.
+  const linkedChat = new URLSearchParams(useSearch()).get("chat");
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [pendingMessage, setPendingMessage] = useState<string | null>(null);
@@ -338,9 +340,9 @@ export default function ProjectDetail() {
 
   useEffect(() => {
     if (projectChats.length > 0 && !selectedChatId) {
-      setSelectedChatId(projectChats[0].id);
+      setSelectedChatId((projectChats.find((chat) => chat.id === linkedChat) ?? projectChats[0]).id);
     }
-  }, [projectChats, selectedChatId]);
+  }, [projectChats, selectedChatId, linkedChat]);
 
   useEffect(() => {
     if (pendingMessage && selectedChatId && !createChatMutation.isPending) {

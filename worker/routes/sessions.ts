@@ -30,11 +30,11 @@ sessions.use("/api/sessions/:id/ask", rateLimit("RL_GENERATION"));
 const body = (c: { req: { json: () => Promise<unknown> } }) => c.req.json().catch(() => null);
 
 sessions.get("/api/sessions", async (c) => {
-  const { state, projectId, sceneId, q, limit, cursor } = await parseBody(c.req.query(), listSessionsQuery);
+  const { state, projectId, sceneId, q, chats, limit, cursor } = await parseBody(c.req.query(), listSessionsQuery);
   // One more than asked, to know whether another page follows.
-  const rows = await new WorkSessions(c.env).list(c.get("userId"), projectId ?? null, state, { limit: limit + 1, after: cursor, sceneId, name: q });
+  const { items: rows, counts } = await new WorkSessions(c.env).listed(c.get("userId"), projectId ?? null, state, { limit: limit + 1, after: cursor, sceneId, name: q, chats: !!chats });
   const items = rows.slice(0, limit);
-  return c.json({ items, next: rows.length > limit ? sessionCursor(items[limit - 1]) : null } satisfies SessionList);
+  return c.json({ items, counts, next: rows.length > limit ? sessionCursor(items[limit - 1]) : null } satisfies SessionList);
 });
 sessions.post("/api/sessions", async (c) => {
   const { operationId, ...input } = await parseBody(await body(c), createSessionInput), userId = c.get("userId");

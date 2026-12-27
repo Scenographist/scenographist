@@ -24,6 +24,8 @@ import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
 import RenderQueue from "@/pages/render-queue";
 import Projects from "@/pages/projects";
+import Sessions from "@/pages/sessions";
+import NewSession from "@/pages/session-new";
 import RecentlyDeleted from "@/pages/recently-deleted";
 import { ItemDialogs } from "@/components/lists/item-dialogs";
 import ProjectDetail from "@/pages/project-detail";
@@ -107,6 +109,8 @@ function Router() {
         <Route path="/projects/new"><NewSceneRoute /></Route>
         <Route path="/recently-deleted" component={RecentlyDeleted} />
         <Route path="/queue" component={RenderQueue} />
+        <Route path="/sessions" component={Sessions} />
+        <Route path="/sessions/new" component={NewSession} />
         <Route path="/projects/:id/estimates">
           <Suspense fallback={<p role="status" className="p-8">Opening project estimates…</p>}><ProjectEstimates /></Suspense>
         </Route>
@@ -192,7 +196,7 @@ function AuthenticatedApp() {
     });
   }, [operator, navigate]);
   const sidebarStyle = {
-    // The rail holds only Scenes and the active workspace (#149).
+    // The rail holds only Scenes, the active workspace (#149) and recent sessions.
     "--sidebar-width": "min(10rem, 30vw)",
     "--sidebar-width-icon": "3rem",
   };

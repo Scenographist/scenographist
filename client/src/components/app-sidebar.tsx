@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/sidebar";
 import { useAuth } from "@/hooks/use-auth";
 import { useMedia } from "@/hooks/use-media";
+import { RailSessions } from "@/components/sessions/rail-sessions";
 import { isSuperAdmin } from "@/components/admin/api";
 import { onScenes, workspace, workspaceHref, type WorkspaceId } from "@/lib/workspaces";
 import { useLastWorkspace, useShellLocation } from "@/components/app-shell-nav";
@@ -50,9 +51,9 @@ export function useRailFold(active: boolean) {
 }
 
 /**
- * The rail (#149) keeps only Scenes and the active workspace: the open one, or
- * the returning user's last one. Apps, Jobs, Files and Account are in
- * More; other workspaces are in the breadcrumb chooser and Commands.
+ * The rail (#149) keeps only Scenes, the active workspace (the open one, or the
+ * returning user's last one) and the newest sessions (#1368). Apps, Jobs, Files
+ * and Account are in More; other workspaces are in the breadcrumb chooser and Commands.
  */
 export function AppSidebar() {
   const { location, search, current, sceneId } = useShellLocation();
@@ -109,6 +110,7 @@ export function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        <RailSessions />
       </SidebarContent>
 
       <SidebarFooter className="p-3">

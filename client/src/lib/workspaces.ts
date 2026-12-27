@@ -70,6 +70,7 @@ const ROUTE_LABELS: Record<string, string> = {
   "recently-deleted": "Recently deleted",
   queue: "Jobs",
   files: "Files",
+  sessions: "Sessions",
   tasks: "Tasks",
   draw: "Draw",
   settings: "Settings",

@@ -11,7 +11,8 @@ import type { Reply, WorkSession } from "../durable/WorkSession";
 import { liveProject, liveScene } from "../db/deleted";
 import { now } from "../lib/ids";
 import { sha256Hex } from "../../shared/export/take-publication";
-import { SessionError, type Session, type SessionMessage, type SessionProposal, type SessionStore, type SessionSummary } from "../../shared/sessions";
+import { SessionError, type Session, type SessionMessage, type SessionPage, type SessionProposal, type SessionStore, type SessionSummary } from "../../shared/sessions";
+import type { SessionList } from "../../shared/session-api";
 
 type SessionEnv = Pick<Env, "DB" | "WORK_SESSION">;
 type Stub = DurableObjectStub<WorkSession>;
@@ -19,10 +20,18 @@ interface Row {
   id: string; project_id: string; scene_id: string | null; title: string; origin: Session["origin"];
   state: Session["state"]; waiting: number; created_at: string; updated_at: string;
 }
+interface ListedRow extends Row { project_title: string; scene_title: string | null; scene_deleted: number }
+const COLUMNS = "c.id, c.project_id, c.scene_id, c.title, c.origin, c.state, c.waiting, c.created_at, c.updated_at";
 /** Rows that belong to this person, in a project that is still theirs and not deleted. 'starting' is not a session yet. */
-const OPEN = `SELECT c.id, c.project_id, c.scene_id, c.title, c.origin, c.state, c.waiting, c.created_at, c.updated_at
-  FROM project_chats c JOIN projects p ON p.id = c.project_id AND p.user_id = c.user_id
-  WHERE c.user_id = ?1 AND c.origin <> 'chat' AND c.state <> 'starting' AND ${liveProject("c.project_id")}`;
+const MINE = `FROM project_chats c JOIN projects p ON p.id = c.project_id AND p.user_id = c.user_id
+  LEFT JOIN scenes s ON s.id = c.scene_id AND s.user_id = c.user_id
+  WHERE c.user_id = ?1 AND c.state <> 'starting' AND ${liveProject("c.project_id")}`;
+const OPEN = `SELECT ${COLUMNS} ${MINE} AND c.origin <> 'chat'`;
+/** What a list covers, in either state. `WorkSessions.filter` gives ?1 to ?6. */
+const LISTED = `${MINE} AND (?2 IS NULL OR c.project_id = ?2) AND c.id NOT IN (SELECT value FROM json_each(?3))
+  AND (?4 IS NULL OR c.scene_id = ?4) AND instr(lower(c.title), lower(?5)) > 0 AND (?6 OR c.origin <> 'chat')`;
+const summary = (r: Row): SessionSummary => ({ id: r.id, projectId: r.project_id, sceneId: r.scene_id, origin: r.origin, title: r.title, state: r.state,
+  createdAt: r.created_at, lastActiveAt: r.updated_at, waiting: r.waiting === 1 });
 
 /** The same request gives the same id, so a lost answer creates one session, never two. */
 export const workSessionId = async (ownerId: string, operationId: string) =>
@@ -96,18 +105,36 @@ export class WorkSessions implements SessionStore {
       selected: [], running: [], waiting: false, model: null, usage: { turns: 0, inputTokens: 0, outputTokens: 0, credits: 0, bytes: 0 } });
   }
   get(owner: string, id: string) { return this.session(owner, id, (o) => o.get(owner)); }
-  async list(owner: string, projectId: string | null, state: Session["state"], page?: Parameters<SessionStore["list"]>[3]): Promise<SessionSummary[]> {
+  private async filter(owner: string, projectId: string | null, page?: SessionPage & { chats?: boolean }) {
     if (projectId !== null) await this.has(owner, projectId, null);
     // A restored database may hold rows of sessions that were deleted since.
     const deleted = JSON.stringify(await this.account(owner).forgotten());
+    return [owner, projectId, deleted, page?.sceneId ?? null, page?.name ?? "", Number(page?.chats ?? false)];
+  }
+  private async rows(filter: (string | number | null)[], state: Session["state"], page?: SessionPage) {
     const { results } = await this.env.DB.prepare(
-      `${OPEN} AND (?2 IS NULL OR c.project_id = ?2) AND c.state = ?3 AND c.id NOT IN (SELECT value FROM json_each(?4))
-         AND (?5 IS NULL OR (c.updated_at, c.id) < (?5, ?6))
-         AND (?8 IS NULL OR c.scene_id = ?8) AND instr(lower(c.title), lower(?9)) > 0
-       ORDER BY c.updated_at DESC, c.id DESC LIMIT ?7`,
-    ).bind(owner, projectId, state, deleted, page?.after?.lastActiveAt ?? null, page?.after?.id ?? null, page?.limit ?? -1, page?.sceneId ?? null, page?.name ?? "").all<Row>();
-    return results.map((r) => ({ id: r.id, projectId: r.project_id, sceneId: r.scene_id, origin: r.origin, title: r.title, state: r.state,
-      createdAt: r.created_at, lastActiveAt: r.updated_at, waiting: r.waiting === 1 }));
+      `SELECT ${COLUMNS}, p.title AS project_title, s.title AS scene_title, s.id IS NOT NULL AND NOT (${liveScene("s.id")}) AS scene_deleted
+       ${LISTED} AND c.state = ?7 AND (?8 IS NULL OR (c.updated_at, c.id) < (?8, ?9))
+       ORDER BY c.updated_at DESC, c.id DESC LIMIT ?10`,
+    ).bind(...filter, state, page?.after?.lastActiveAt ?? null, page?.after?.id ?? null, page?.limit ?? -1).all<ListedRow>();
+    return results;
+  }
+  async list(owner: string, projectId: string | null, state: Session["state"], page?: SessionPage): Promise<SessionSummary[]> {
+    return (await this.rows(await this.filter(owner, projectId, page), state, page)).map(summary);
+  }
+  /**
+   * The list as a page shows it: with the names of project and scene, and how many there are in each state on all
+   * pages. `chats` adds the project chats from before sessions. They are read and written by the project's routes only.
+   */
+  async listed(owner: string, projectId: string | null, state: Session["state"], page: SessionPage & { chats?: boolean }): Promise<Pick<SessionList, "items" | "counts">> {
+    const filter = await this.filter(owner, projectId, page);
+    const [rows, { results }] = await Promise.all([
+      this.rows(filter, state, page),
+      this.env.DB.prepare(`SELECT c.state, COUNT(*) AS n ${LISTED} GROUP BY c.state`).bind(...filter).all<{ state: Session["state"]; n: number }>(),
+    ]);
+    const counts = { active: 0, archived: 0 };
+    for (const { state, n } of results) counts[state] = n;
+    return { items: rows.map((r) => ({ ...summary(r), projectTitle: r.project_title, sceneTitle: r.scene_title, sceneDeleted: r.scene_deleted === 1 })), counts };
   }
   messages(owner: string, id: string, page: Parameters<SessionStore["messages"]>[2]) { return this.value(owner, id, (o) => o.messages(owner, page)); }
   rename(owner: string, id: string, title: string) { return this.session(owner, id, (o) => o.rename(owner, title)); }

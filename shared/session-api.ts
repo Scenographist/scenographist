@@ -24,6 +24,8 @@ export const listSessionsQuery = z.object({
   state: sessionSchema.shape.state.default("active"), projectId: id.optional(), sceneId: id.optional(),
   /** Part of the session's name. What was said in it is not searched. */
   q: z.string().trim().max(200).optional(),
+  /** Also the project chats from before sessions (`origin` "chat"). They open on their project's page. */
+  chats: z.literal("1").optional(),
   limit, cursor: cursor.optional(),
 });
 /** `operationId` is new for each session a person starts, and the same when the request is sent again. */
@@ -46,8 +48,10 @@ export const proposalInput = z.object({ proposalId: z.string().uuid() }).strict(
 /** `revision` is the one the person saw the change for: the proposal's own, or that of the last check. */
 export const applyProposalInput = proposalInput.extend({ revision: count }).strict();
 
-/** `next` is the cursor of the next page, and null on the last one. */
-export interface SessionList { items: SessionSummary[]; next: string | null }
+/** `sceneDeleted`: the scene is in Recently deleted. Deleted for good, it has no id and no title here. */
+export interface ListedSession extends SessionSummary { projectTitle: string; sceneTitle: string | null; sceneDeleted: boolean }
+/** `next` is the cursor of the next page, and null on the last one. `counts` are of all pages, in each state. */
+export interface SessionList { items: ListedSession[]; counts: Record<Session["state"], number>; next: string | null }
 /** The newest page first, each in reading order. `total` counts all messages. */
 export interface MessageList { items: SessionMessage[]; next: string | null; total: number }
 export interface OpenSession { session: Session; proposal: SessionProposal | null }
