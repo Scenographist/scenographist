@@ -274,3 +274,77 @@ it("suggests a name no longer than the server takes", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Save this view for reviewers" }));
   expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe(`${"R".repeat(107)} view, seated`);
 });
+
+/** The 3D view's canvas, as the viewport marks it. */
+function canvas() {
+  const domElement = document.body.appendChild(document.createElement("canvas"));
+  Object.defineProperty(domElement, "clientHeight", { value: 700 });
+  domElement.dataset.view = "perspective";
+  return { domElement, done: () => domElement.remove() };
+}
+const drag = (el: Element, type: string, x: number, y: number, pointerType: string) => fireEvent(el, Object.assign(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 }), { pointerId: 7, pointerType }));
+
+it("looks round with a drag on the scene, by mouse and by finger, and not from the panel", async () => {
+  const { domElement, done } = canvas();
+  walk({ mobile: true });
+  for (const [kind, yaw, pitch] of [["mouse", 10, 5], ["touch", 20, 10]] as const) {
+    drag(domElement, "pointerdown", 100, 100, kind);
+    drag(domElement, "pointermove", 200, 150, kind);
+    // 700 px high is 70 degrees, so 100 px is 10.
+    await waitFor(() => { expect(view().rotation.y).toBeCloseTo(yaw, 6); expect(view().rotation.x).toBeCloseTo(pitch, 6); });
+    drag(domElement, "pointerup", 200, 150, kind);
+  }
+  drag(domElement, "pointermove", 400, 400, "mouse");
+  drag(screen.getByTestId("scene-walk"), "pointerdown", 0, 0, "mouse");
+  drag(screen.getByTestId("scene-walk"), "pointermove", 300, 0, "mouse");
+  await new Promise((r) => setTimeout(r, 60));
+  expect(view().rotation).toEqual({ x: 10, y: 20, z: 0 });
+  done();
+});
+
+it("names what is ahead with F or its button, until the next step", async () => {
+  const front = { ...scene, objects: [box("Ticket desk", { position: { x: 0, y: 1, z: 3 } })] };
+  const { announce } = walk({ scene: front });
+  fireEvent.keyDown(window, { key: "f" });
+  // The walk starts at z = 5 and the desk's front is at 3.5.
+  expect(screen.getByTestId("scene-walk-ahead").textContent).toBe("Ahead of you: Ticket desk, 1.5 m away.");
+  expect(announce).toHaveBeenLastCalledWith("Ahead of you: Ticket desk, 1.5 m away.");
+  fireEvent.keyDown(window, { key: "q" });
+  await waitFor(() => expect(view().rotation.y).toBeGreaterThan(20));
+  fireEvent.keyUp(window, { key: "q" });
+  expect(screen.queryByTestId("scene-walk-ahead")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "What is ahead?" }));
+  expect(screen.getByTestId("scene-walk-ahead").textContent).toMatch(/Nothing is within reach|Ticket desk/);
+});
+
+it("jumps with J, Space off a button, and the Jump button, only in a game scene", async () => {
+  walk();
+  expect(screen.queryByRole("button", { name: "Jump" })).toBeNull();
+  cleanup();
+  walk({ scene: { ...scene, discipline: "game" } });
+  const eye = view().position.y, leaps = async (go: () => void) => {
+    go();
+    await waitFor(() => expect(view().position.y).toBeGreaterThan(eye + 0.3));
+    await waitFor(() => expect(view().position.y).toBeCloseTo(eye, 6));
+  };
+  await leaps(() => fireEvent.keyDown(window, { key: "j" }));
+  await leaps(() => fireEvent.keyDown(document.body, { key: " " }));
+  await leaps(() => fireEvent.click(screen.getByRole("button", { name: "Jump" })));
+  // On a button Space presses it, so it must not jump.
+  fireEvent.keyDown(screen.getByRole("button", { name: "Stop walking" }), { key: " " });
+  await new Promise((r) => setTimeout(r, 80));
+  expect(view().position.y).toBeCloseTo(eye, 6);
+});
+
+it("saves the way somebody looks up, not only the way they face", async () => {
+  walk();
+  fireEvent.keyDown(window, { key: "PageUp" });
+  await waitFor(() => expect(view().rotation.x).toBeGreaterThan(20));
+  fireEvent.keyUp(window, { key: "PageUp" });
+  await new Promise((r) => setTimeout(r, 350));
+  const tilt = (view().rotation.x * Math.PI) / 180, y = view().position.y;
+  fireEvent.click(screen.getByRole("button", { name: "Save this view for reviewers" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save view" }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  expect(puts()[0].body!.viewpoints[0].target!.y).toBeCloseTo(y + Math.sin(tilt) * 3, 6);
+});

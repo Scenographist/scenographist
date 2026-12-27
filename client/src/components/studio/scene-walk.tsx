@@ -7,7 +7,8 @@ import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "rea
 import { useQuery } from "@tanstack/react-query";
 import type { Scene } from "@shared/scene";
 import { experienceOf } from "@shared/lens/experience/saved";
-import { walkerFor, walkSolids, walkStart, walkStep, type WalkPlace, type WalkStart } from "@shared/lens/games/walk";
+import { aimedAt } from "@shared/lens/games/play";
+import { walkerFor, walkSolids, walkStart, type WalkPlace, type WalkStart } from "@shared/lens/games/walk";
 import { insideZone } from "@shared/playback/targets";
 import { SEATED_EYE_HEIGHT_M } from "@shared/xr/navigation";
 import type { ReviewViewpoint } from "@/components/review/viewpoint-editor";
@@ -20,18 +21,8 @@ import { errorStatus, serverReason } from "@/lib/request-reason";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import { viewportBridge } from "./viewport-bridge";
-
-type Way = "forward" | "back" | "left" | "right" | "turn-left" | "turn-right";
-const KEYS: Record<string, Way | "fast"> = { w: "forward", arrowup: "forward", s: "back", arrowdown: "back", a: "left", d: "right", q: "turn-left", arrowleft: "turn-left", e: "turn-right", arrowright: "turn-right", shift: "fast" };
-const PADS: { way: Way; label: string; glyph: string }[] = [
-  { way: "turn-left", label: "Turn left", glyph: "↶" }, { way: "forward", label: "Walk forward", glyph: "↑" },
-  { way: "back", label: "Walk back", glyph: "↓" }, { way: "turn-right", label: "Turn right", glyph: "↷" },
-];
-const TURN = 90; // degrees a second
-const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || !!el.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'));
-
-/** A tap, or a click from a screen reader or a switch, moves for this long, in seconds of walking. */
-const TAP = 0.25;
+import { eyesOf, startWalking, type WalkController, type Way } from "./walk-controller";
+import { WalkPads } from "./walk-pads";
 
 const viewsUrl = (sceneId: string) => `/api/scenes/${sceneId}/viewpoints`;
 /** The server takes this many stops in one list. */
@@ -72,113 +63,73 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
   const [open, setOpen] = useState(!mobile);
   const control = useRef<{ go: (place?: WalkPlace) => WalkStart | null; show: () => void } | null>(null);
   const live = useRef({ scene, who, eye, solids, rooms, onStop, onStart, announce, mobile });
+  const seeAhead = useRef(() => {});
   live.current = { scene, who, eye, solids, rooms, onStop, onStart, announce, mobile };
   const [blocked, setBlocked] = useState(false);
   const [place, setPlace] = useState({ room: "", up: 0 });
-  // What is held down, and what is left of its first step: a short tap still takes one.
-  // Counted in the walk's own frames, so it is the same step on a slow device.
-  const held = useRef(new Map<Way | "fast", { down: boolean; left: number }>());
   const [pressed, setPressed] = useState<ReadonlySet<string>>(new Set());
-  const press = (way: Way | "fast", on: boolean) => {
-    const was = held.current.get(way);
-    if (on) { if (!was?.down) held.current.set(way, { down: true, left: Math.max(0, was?.left ?? 0) + TAP }); }
-    else if (was) was.down = false;
-    setPressed((all) => { const next = new Set(all); if (on) next.add(way); else next.delete(way); return next; });
+  const walker = useRef<WalkController | null>(null);
+  const press = (way: Way, on: boolean) => walker.current?.press(way, on);
+  const [ahead, setAhead] = useState("");
+  const look = () => {
+    if (!walker.current) return;
+    const { scene, eye, announce } = live.current, seen = aimedAt(walker.current.at(), eye, scene.objects);
+    const text = seen ? `Ahead of you: ${seen.object.name}, ${formatLength(seen.distance)} away.` : "Nothing is within reach ahead of you.";
+    setAhead(text);
+    announce(text);
   };
 
   useEffect(() => {
     const start = walkStart(scene, live.current.solids, live.current.who);
-    const keys = held.current;
-    const clear = () => { keys.clear(); setPressed(new Set()); };
-    const down = (event: KeyboardEvent) => {
-      const key = event.key.toLowerCase();
-      // A Mac sends no release for a letter let go while Command is down.
-      if (event.metaKey) clear();
-      if (typing(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
+    let room: string | null = null, height = -1;
+    const show = () => {
+      const { eye, rooms } = live.current, at = walk.at();
+      viewportBridge.setView({ ...eyesOf(at, eye), restore: true });
+      const now = rooms.find((r) => insideZone({ id: r.id, outline: r.outline }, at))?.name ?? "", floor = Math.round(at.y * 10) / 10;
+      // A jump is not a new floor.
+      if (now === room && (floor === height || at.inAir)) return;
+      if (now !== room && now && room !== null) live.current.announce(`Now in ${now}.`);
+      room = now; if (!at.inAir) height = floor;
+      setPlace((was) => ({ room: now, up: at.inAir ? was.up : floor }));
+    };
+    const walk = startWalking(start, {
+      world: () => ({ who: live.current.who, solids: live.current.solids, bounds: live.current.scene.bounds }),
+      moved: show, held: setPressed, stop: () => live.current.onStop(), interact: () => seeAhead.current(), quiet: true,
+      leaving: () => { setChosen((was) => (was.at || was.note ? { at: "", note: "" } : was)); setAhead(""); },
       // In the save form Escape closes the form, from its buttons too.
-      if (key === "escape" && event.target instanceof Element && event.target.closest('[data-testid="scene-walk"] form')) return;
-      if (key === "escape") { event.preventDefault(); event.stopPropagation(); live.current.onStop(); return; }
-      const way = start ? KEYS[key] : undefined;
-      // Studio has letters as shortcuts, some for controls that are away; while walking they walk or do nothing.
-      if (key.length === 1 && key !== " ") event.stopPropagation();
-      if (!way) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (!event.repeat) press(way, true);
-    };
-    const up = (event: KeyboardEvent) => { const way = KEYS[event.key.toLowerCase()]; if (way) press(way, false); };
-    const hide = () => { if (document.visibilityState === "hidden") clear(); };
-    window.addEventListener("keydown", down, true);
-    window.addEventListener("keyup", up, true);
-    window.addEventListener("blur", clear);
-    document.addEventListener("visibilitychange", hide);
-    const off = () => {
-      window.removeEventListener("keydown", down, true);
-      window.removeEventListener("keyup", up, true);
-      window.removeEventListener("blur", clear);
-      document.removeEventListener("visibilitychange", hide);
-      keys.clear();
-    };
+      key: (key, event) => key === "escape" && event.target instanceof Element && !!event.target.closest('[data-testid="scene-walk"] form'),
+    });
     if (!start) {
       setBlocked(true);
       live.current.announce("There is no free place to stand in this scene. Escape closes.");
-      return off;
+      return walk.end;
     }
-    const at: WalkStart = { ...start };
-    let frame = 0, last = NaN, room: string | null = null, height = -1;
-    const show = () => {
-      const { eye, rooms } = live.current;
-      viewportBridge.setView({ position: { x: at.x, y: at.y + eye, z: at.z }, rotation: { x: 0, y: at.yaw, z: 0 }, fov: 70, restore: true });
-      const now = rooms.find((r) => insideZone({ id: r.id, outline: r.outline }, at))?.name ?? "", floor = Math.round(at.y * 10) / 10;
-      if (now === room && floor === height) return;
-      if (now !== room && now && room !== null) live.current.announce(`Now in ${now}.`);
-      room = now; height = floor;
-      setPlace({ room: now, up: floor });
-    };
+    walker.current = walk;
     control.current = {
       show,
       go: (place) => {
         const { scene, solids, who } = live.current, next = walkStart(scene, solids, who, place);
         if (!next) return null;
-        clear();
-        Object.assign(at, next);
+        walk.place(next);
+        setAhead("");
         room = null; // The choice is announced instead of the room.
         show();
         return next;
       },
     };
-    const tick = (time: number) => {
-      frame = requestAnimationFrame(tick);
-      const dt = Math.min(0.1, (time - last) / 1000);
-      last = time;
-      if (!(dt > 0)) return; // The first frame only starts the clock.
-      keys.forEach((key, way) => { if (!key.down && key.left <= 0) keys.delete(way); });
-      if (!keys.size) return;
-      // Shift alone, as in Shift+Tab, moves nobody.
-      if (keys.size > (keys.has("fast") ? 1 : 0)) setChosen((was) => (was.at || was.note ? { at: "", note: "" } : was));
-      const on = (way: Way) => { const key = keys.get(way); return !key ? 0 : key.down ? 1 : Math.min(1, key.left / dt); }, { who, solids, scene: { bounds } } = live.current;
-      at.yaw += (on("turn-left") - on("turn-right")) * TURN * dt;
-      const ahead = on("forward") - on("back"), side = on("right") - on("left");
-      if (ahead || side) {
-        const turn = (at.yaw * Math.PI) / 180, by = ((keys.has("fast") ? who.fast : who.speed) * dt) / Math.max(1, Math.hypot(ahead, side));
-        Object.assign(at, walkStep(at, { x: (-Math.sin(turn) * ahead + Math.cos(turn) * side) * by, z: (-Math.cos(turn) * ahead - Math.sin(turn) * side) * by }, solids, who, bounds));
-      }
-      keys.forEach((key) => { key.left -= dt; });
-      show();
-    };
     show();
     live.current.onStart?.();
-    live.current.announce(`Walking${room ? `, in ${room}` : ""}. ${live.current.mobile ? "Hold a button to move or turn, or tap it for one step."
-      : "W and S or the up and down arrows walk, A and D step sideways, Q and E or the left and right arrows turn, Escape stops."}`);
-    frame = requestAnimationFrame(tick);
+    live.current.announce(`Walking${room ? `, in ${room}` : ""}. ${live.current.mobile ? "Hold a button to move or turn, or tap it for one step. Drag the scene to look round."
+      : `W and S or the up and down arrows walk, A and D step sideways, Q and E or the left and right arrows turn, Page Up and Page Down look up and down, F names what is ahead, ${live.current.who.jump ? "J jumps, " : ""}Escape stops.`}`);
     return () => {
-      cancelAnimationFrame(frame);
-      off();
+      walk.end();
+      walker.current = null;
       control.current = null;
       viewportBridge.setView(null);
     };
     // One walk per scene; edits by others move the solids, not the person.
   }, [scene.id]);
+  seeAhead.current = look;
   useEffect(() => control.current?.show(), [eye]);
 
   const choose = (at: string) => {
@@ -250,24 +201,14 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
         </div>
       )}
       <div className="flex flex-wrap items-center gap-1">
-        {!blocked && PADS.map(({ way, label, glyph }) => (
-          <Button key={way} type="button" size="sm" variant={pressed.has(way) ? "secondary" : "outline"} aria-label={label} title={`${label}: hold, or tap for one step`}
-            className={cn("touch-none select-none", mobile ? "min-h-[48px] min-w-[48px] flex-1 text-base" : "min-w-9")}
-            onContextMenu={(event) => event.preventDefault()}
-            onPointerDown={(event) => { event.currentTarget.setPointerCapture?.(event.pointerId); press(way, true); }}
-            onPointerUp={() => press(way, false)} onPointerCancel={() => press(way, false)} onLostPointerCapture={() => press(way, false)}
-            // A click with no pointer behind it, from a screen reader or voice control, is one step.
-            onClick={(event) => { if (event.detail === 0) { press(way, true); press(way, false); } }}
-            // Enter and Space hold it down too.
-            onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); press(way, true); } }}
-            onKeyUp={(event) => { if (event.key === "Enter" || event.key === " ") press(way, false); }} onBlur={() => press(way, false)}>
-            <span aria-hidden>{glyph}</span>
-          </Button>
-        ))}
+        {!blocked && <WalkPads press={press} pressed={pressed} mobile={mobile} />}
+        {!blocked && who.jump && <Button type="button" size="sm" variant="outline" aria-keyshortcuts="J" className={cn(mobile && "min-h-[48px] flex-1")} onClick={() => walker.current?.jump()}>Jump</Button>}
+        {!blocked && <Button type="button" size="sm" variant="outline" aria-keyshortcuts="F" className={cn(mobile && "min-h-[48px] flex-1")} onClick={look}>What is ahead?</Button>}
         <Button ref={stopRef} type="button" size="sm" className={cn("shrink-0", mobile && "min-h-[48px]")} aria-keyshortcuts="Escape" onClick={onStop}>{blocked ? "Close" : "Stop walking"}</Button>
       </div>
+      {ahead && <p data-testid="scene-walk-ahead">{ahead}</p>}
       <p className={cn("text-muted-foreground", blocked && "hidden")}>
-        {mobile ? "Hold a button, or tap for one step." : "W S or ↑ ↓ walk · A D sideways · Q E or ← → turn · Shift faster · Esc stops."} Generated models are walked round as boxes. Not an access or escape check.
+        {mobile ? "Hold a button, or tap for one step. Drag the scene to look round." : `W S or ↑ ↓ walk · A D sideways · Q E or ← → turn · drag or Page Up, Page Down look · Shift faster · ${who.jump ? "J or Space jumps · " : ""}F names what is ahead · Esc stops.`} Generated models are walked round as boxes. Not an access or escape check.
       </p>
     </div>
   );
@@ -287,7 +228,7 @@ function SaveView({ sceneId, suggested, mobile, announce, onFailed }: { sceneId:
   async function save() {
     const view = viewportBridge.get().view, wanted = name?.trim();
     if (!view || !wanted || saving) return;
-    const url = viewsUrl(sceneId), turn = (view.rotation.y * Math.PI) / 180, { x, y, z } = view.position;
+    const url = viewsUrl(sceneId), turn = (view.rotation.y * Math.PI) / 180, tilt = (view.rotation.x * Math.PI) / 180, { x, y, z } = view.position;
     const read = async () => ((await (await apiRequest("GET", url)).json()) as { viewpoints: ReviewViewpoint[] }).viewpoints;
     const fail = (text: string) => {
       // The walk can be over before the answer comes.
@@ -305,7 +246,7 @@ function SaveView({ sceneId, suggested, mobile, announce, onFailed }: { sceneId:
       sent = true;
       const answer = await apiRequest("PUT", url, { viewpoints: [
         ...before.map(({ id, name, position, target, fov }) => ({ id, name, position, target, fov })),
-        { name: wanted, position: { x, y, z }, target: { x: x - Math.sin(turn) * 3, y, z: z - Math.cos(turn) * 3 }, fov: view.fov },
+        { name: wanted, position: { x, y, z }, target: { x: x - Math.sin(turn) * Math.cos(tilt) * 3, y: y + Math.sin(tilt) * 3, z: z - Math.cos(turn) * Math.cos(tilt) * 3 }, fov: view.fov },
       ] });
       const id = ((await answer.json()) as { viewpoints: ReviewViewpoint[] }).viewpoints.at(-1)?.id;
       const now = await read().catch(() => null);
