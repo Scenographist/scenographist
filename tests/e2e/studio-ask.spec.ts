@@ -240,7 +240,7 @@ test("a choice keeps the focus in the bar, and why a row is blocked can be read 
 /** Every point of it that a pointer could press is its own. */
 const reachable = (target: Locator) => target.evaluate((el) => { const r = el.getBoundingClientRect(); return [0.05, 0.5, 0.95].every((x) => el.contains(document.elementFromPoint(r.x + r.width * x, r.y + r.height / 2))); });
 
-for (const size of [{ width: 1024, height: 768 }, { width: 1180, height: 820 }]) test(`text at 200% at ${size.width} px: the bar, the scene's controls and the object list are all in reach of a pointer`, async ({ page, context }, info) => {
+for (const size of [{ width: 768, height: 1024 }, { width: 1024, height: 768 }, { width: 1180, height: 820 }]) test(`text at 200% at ${size.width} px: the bar, the scene's controls and the object list are all in reach of a pointer`, async ({ page, context }, info) => {
   await page.setViewportSize(size);
   const { bar, command, plan, said } = await setup(page, context, `large-${size.width}`);
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });

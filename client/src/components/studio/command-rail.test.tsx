@@ -761,3 +761,27 @@ it("bar: choosing one of several objects keeps the focus in the bar", async () =
   await answer(one);
   expect(document.activeElement).toBe(screen.getByTestId("ask-status"));
 });
+
+it("bar: without a connection it sends nothing, says why, and keeps the text and the proposal", async () => {
+  const { ask, said, input, button, calls } = openBar();
+  const line = (type: "offline" | "online") => act(() => { window.dispatchEvent(new Event(type)); });
+  line("offline");
+  // At rest it is still one row.
+  expect(said()).toBe("");
+  line("online");
+  await ask("lower the truss", one);
+  line("offline");
+  expect(said()).toContain("No connection.");
+  expect([button(/^Apply/).disabled, button("Ask").disabled]).toEqual([true, true]);
+  fireEvent.submit(input().closest("form")!);
+  fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true });
+  expect(calls).toHaveLength(1);
+  expect(input().value).toBe("lower the truss");
+  // An action from the palette needs no server.
+  fireEvent.change(input(), { target: { value: "/x" } });
+  expect(button("Ask").disabled).toBe(false);
+  fireEvent.change(input(), { target: { value: "lower the truss" } });
+  line("online");
+  expect([button(/^Apply/).disabled, button("Ask").disabled]).toEqual([false, false]);
+  expect(said()).toBe("Preview. Nothing has changed yet. Ring truss: height 9.0 m → 7.5 m");
+});

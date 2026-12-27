@@ -7,6 +7,7 @@ import { useShortcuts } from "@/lib/shortcuts";
 import { Inspector } from "./inspector";
 import { Outliner } from "./outliner";
 import { Guided, guidedTools } from "./guided-studio.fixture";
+import { GuidedStudio } from "./guided-studio";
 import type { PrecisionAt } from "./precision-panel";
 
 // Precision with the real outliner and inspector in it, as the page puts them there.
@@ -135,13 +136,57 @@ it("opens at the object list when 3D is lost, and leaves the focus where it was"
   expect(screen.getByText("Visitor needs the 3D view")).toBeTruthy();
 });
 
-it("draws part view with its way out on a wide screen, and never without one", () => {
-  const { onIsolate, unmount } = show({ isolated: "Wall" });
-  expect(viewports.at(-1)!.isolatedId).toBe("Wall");
-  fireEvent.click(screen.getByRole("button", { name: "Exit part view" }));
-  expect(onIsolate).toHaveBeenCalledWith(null);
-  unmount();
-  show({ isolated: "Wall", mobile: true });
-  expect(viewports.at(-1)!.isolatedId).toBeUndefined();
+it("draws part view with its way out, on a wide screen and on a phone", () => {
+  for (const mobile of [false, true]) {
+    const { onIsolate } = show({ isolated: "Wall", mobile });
+    expect(viewports.at(-1)!.isolatedId).toBe("Wall");
+    fireEvent.click(screen.getByRole("button", { name: "Exit part view" }));
+    expect(onIsolate).toHaveBeenCalledWith(null);
+    cleanup();
+  }
 });
 
+it("has the same rows and tools in a phone's Scene tools, with Measure, Note and Share", () => {
+  const { tools, onWorkspace, setSelected } = show({ mobile: true, selected: ["Opening"] });
+  const open = () => { if (!screen.queryByRole("region", { name: "Scene tools" })) fireEvent.click(screen.getByRole("button", { name: "Scene tools" })); };
+  open();
+  const seen: Record<string, () => unknown> = {
+    "From the site": () => screen.getByText(/Nothing measured or noted/),
+    "Groups, hide and lock": () => screen.getByRole("navigation", { name: "Scene outliner" }),
+    "All fields": () => screen.getByLabelText("rotation y"),
+    "What a visitor sees": () => screen.getByRole("button", { name: "Walk in at eye height" }),
+  };
+  for (const name of Object.keys(seen)) {
+    fireEvent.click(row(name));
+    expect(row(name).getAttribute("aria-expanded")).toBe("true");
+    expect(seen[name]()).toBeTruthy();
+  }
+  expect(screen.getByLabelText("Display units")).toBeTruthy();
+  for (const [name, run, ...args] of [
+    ["Measure", tools.onMeasure], ["Note", tools.onNote], ["Share", tools.onShare], ["Takes and history", tools.onTakes], ["Export", tools.onExport], ["Build sheet", tools.onBuildSheet],
+    ["Field mode", tools.onField], ["New scene", tools.onNewScene], ["Finish", tools.onMode, "Dress"], ["Lights", tools.onMode, "Light"], ["Camera shots", tools.onMode, "Shoot"],
+    ["Rehearsal", tools.onRehearse], ["Draw", tools.onDraw], ["Console", tools.onDock, "Console"], ["Scene JSON", tools.onDock, "Scene"], ["Full workspace", onWorkspace, "advanced"],
+  ] as const) {
+    fireEvent.click(row(name));
+    expect(run, name).toHaveBeenCalledTimes(name === "Lights" ? 2 : name === "Camera shots" ? 3 : name === "Scene JSON" ? 2 : 1);
+    if (args.length) expect(run, name).toHaveBeenLastCalledWith(...args);
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Show it" }));
+  expect(setSelected).toHaveBeenCalledWith(["Bar 2"]);
+  expect(screen.queryByRole("region", { name: "Scene tools" })).toBeNull();
+});
+
+it("opens the row that O or I asks for in a phone's Scene tools, and no sheet by itself", () => {
+  const { props } = show({ mobile: true, selected: ["Opening"], precision: { at: "top" } });
+  expect(screen.queryByRole("region", { name: "Scene tools" })).toBeNull();
+  cleanup();
+  const asked = vi.fn(), at = (precision: PrecisionAt | null) => <QueryClientProvider client={new QueryClient()}><GuidedStudio {...props} precision={precision} onPrecision={asked} /></QueryClientProvider>;
+  const { rerender } = render(at(null));
+  rerender(at({ at: "fields" }));
+  expect(asked).toHaveBeenLastCalledWith(null);
+  expect(document.activeElement).toBe(row("All fields"));
+  expect(row("All fields").getAttribute("aria-expanded")).toBe("true");
+  // Esc in one of its fields keeps the sheet.
+  fireEvent.keyDown(screen.getByLabelText("rotation y"), { key: "Escape" });
+  expect(screen.getByRole("region", { name: "Scene tools" })).toBeTruthy();
+});

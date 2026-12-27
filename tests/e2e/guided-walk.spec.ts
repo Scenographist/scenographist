@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 import { fixtureOwner } from './fixture-auth';
+import { nextAction, toolsButton } from './simple-studio';
 
 // Walking any scene at eye height without leaving Guided (#5). Synthetic data only.
 const base = { parentId: null, group: 'set', role: '', params: {}, rotation: { x: 0, y: 0, z: 0 }, status: 'blockout', asset: null, material: null, notes: null, visible: true, locked: false } as const;
@@ -36,7 +37,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
     await page.goto(`/studio/${scene.id}?workspace=guided`);
     await expect(page.getByTestId('guided-scene').locator('canvas')).toHaveCount(1);
     const before = await shot(page);
-    const start = page.getByRole('button', { name: 'Walk the stage' });
+    const start = await nextAction(page, 'Walk the stage');
     if (phone) await start.tap(); else await start.click();
     const walk = page.getByRole('group', { name: 'Walking the scene' });
     await expect(walk).toBeVisible();
@@ -64,7 +65,9 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
     // The camera is back, and the handoff is the next thing to do.
     const after = await shot(page);
     expect(after.equals(before)).toBe(true);
-    await expect(page.getByRole('button', { name: 'Export handoff' })).toBeFocused();
+    if (phone) await expect(toolsButton(page)).toBeFocused();
+    else await expect(page.getByRole('button', { name: 'Export handoff' })).toBeFocused();
+    await expect(await nextAction(page, 'Export handoff')).toBeVisible();
     await expect(page.getByTestId('guided-selection-bar')).toContainText('Nothing selected');
     expect(writes).toEqual([]);
   } finally { await context.close(); }

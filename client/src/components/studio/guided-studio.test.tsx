@@ -166,14 +166,95 @@ it("shows one view, the header and one next action, and keeps the rest in Precis
   expect(screen.queryByRole("complementary", { name: "Precision" })).toBeNull();
 });
 
-it("lists what left a phone's view in Scene tools", () => {
+it("closes a phone's Scene tools with Escape", () => {
   renderGuided({ mobile: true });
   fireEvent.click(screen.getByRole("button", { name: "Scene tools" }));
   const tools = screen.getByRole("region", { name: "Scene tools" });
-  for (const name of ["Second view and outliner", "Performance, fps and tris", "Scene JSON, console and history", "Image options", "Dressing, uses credits"])
-    expect(tools.textContent).toContain(name);
+  expect(tools.contains(document.activeElement)).toBe(true);
   fireEvent.keyDown(tools, { key: "Escape" });
   expect(screen.queryByRole("region", { name: "Scene tools" })).toBeNull();
+});
+
+it("has Ask in a sheet on a phone: it stays as it was while closed, and says that a proposal waits", () => {
+  const askRef = { current: null as (() => void) | null };
+  const { props, next, rerender } = renderGuided({ mobile: true, ask: <input aria-label="Command" /> });
+  const show = (extra: object) => rerender(<Guided {...props} askRef={askRef} {...extra} />);
+  const field = screen.getByLabelText("Command") as HTMLInputElement, seen = () => !field.closest("[hidden]");
+  expect(seen()).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+  expect([seen(), document.activeElement === field]).toEqual([true, true]);
+  field.value = "lower the bench";
+  fireEvent.keyDown(field, { key: "Escape" });
+  show({ askWaiting: true });
+  expect([seen(), field.isConnected, field.value]).toEqual([false, true, "lower the bench"]);
+  expect(announced()).toBe("A proposal waits under Ask. Nothing has changed yet.");
+  fireEvent.click(screen.getByRole("button", { name: "Ask · 1 waiting" }));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Ask for a change" }));
+  // One sheet at a time, also from the page's C key; a pick on the scene opens nothing over Ask.
+  show({ askWaiting: true, selected: ["Bench 2"] });
+  expect(screen.queryByRole("complementary")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Adjust" }));
+  expect([seen(), !!screen.queryByRole("complementary", { name: "Bench 2 size and position" })]).toEqual([false, true]);
+  act(() => askRef.current!());
+  expect([seen(), !!screen.queryByRole("complementary", { name: "Bench 2 size and position" })]).toEqual([true, false]);
+  // The next action is at the top of Scene tools, and a walk leaves no way to Ask.
+  fireEvent.click(screen.getByRole("button", { name: "Scene tools" }));
+  expect(seen()).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Walk the stage" }));
+  expect(askRef.current).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Stop walking" }));
+  expect(next).toEqual([]);
+  // The same field goes on under the scene when a tablet is turned.
+  show({ mobile: false });
+  expect([seen(), field.isConnected, field.value]).toEqual([true, true, "lower the bench"]);
+});
+
+it("keeps Place a platform on a phone with an empty scene, unless a proposal waits", () => {
+  const { props, rerender } = renderGuided({ mobile: true, objects: [], ask: <input aria-label="Command" /> });
+  expect(screen.getByRole("button", { name: "Place a platform" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Ask/ })).toBeNull();
+  rerender(<Guided {...props} askWaiting />);
+  expect(screen.getByRole("button", { name: "Ask · 1 waiting" })).toBeTruthy();
+});
+
+it("sets or puts back a typed size on a phone, whose number keys have no Enter or Escape", () => {
+  const { edits } = renderGuided({ mobile: true, selected: ["Bench 2"] });
+  fireEvent.click(screen.getByRole("button", { name: "Adjust" }));
+  const width = () => screen.getByLabelText("Width") as HTMLInputElement;
+  expect(width().inputMode).toBe("decimal");
+  const type = (value: string) => { width().focus(); fireEvent.change(width(), { target: { value } }); };
+  type("3,4");
+  const back = screen.getByRole("button", { name: "Back to 3.00 m" });
+  // The press does not leave the field first, which would save.
+  expect(fireEvent.pointerDown(back)).toBe(false);
+  fireEvent.click(back);
+  expect([width().value, edits.length, screen.queryByRole("button", { name: /^Set width/ })]).toEqual(["3", 0, null]);
+  type("3,4");
+  fireEvent.click(screen.getByRole("button", { name: "Set width 3.40 m" }));
+  expect(edits).toEqual([[{ type: "resize", id: "Bench 2", size: { width: 3.4, height: 0.5, depth: 0.6 } }]]);
+  type("wide");
+  expect((screen.getByRole("button", { name: "Not a length yet" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("gives a phone's bottom row to the keyboard, and takes it back only with the page's height", () => {
+  const tall = window.innerHeight, height = (value: number) => act(() => { Object.defineProperty(window, "innerHeight", { value, configurable: true, writable: true }); window.dispatchEvent(new Event("resize")); });
+  try {
+    height(844);
+    renderGuided({ mobile: true, selected: ["Bench 2"] });
+    fireEvent.click(screen.getByRole("button", { name: "Adjust" }));
+    const row = () => !!screen.queryByRole("navigation", { name: "Studio actions" });
+    expect(row()).toBe(true);
+    height(499);
+    expect(row()).toBe(false);
+    act(() => (document.activeElement as HTMLElement).blur());
+    height(500);
+    expect(row()).toBe(false);
+    height(844);
+    expect(row()).toBe(true);
+    // Lower without a field in use, as a window is: it stays.
+    height(499);
+    expect(row()).toBe(true);
+  } finally { height(tall); }
 });
 
 it("walks inside Guided from Visitor: controls give way, Plan becomes 3D and stops the walk, nothing is edited", () => {

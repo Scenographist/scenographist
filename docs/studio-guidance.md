@@ -1,4 +1,10 @@
-# Guided and Professional Studio
+# The simple Studio and the full workspace
+
+On screen the two layouts are called **Simple** and **Full workspace**. In the code, in
+what is stored (`guided`, `advanced`), in `?workspace=` and in most of this page they are
+Guided and Advanced. The switch is in the full workspace's header. The simple Studio has
+the way there as the last row of Precision, or of a phone's Scene tools; Shift+G and
+Commands work in both.
 
 Refs #5, #150. Guidance is optional presentation over the existing Studio:
 scene, object, selection, revision, take IDs and editor history stay shared.
@@ -26,9 +32,9 @@ score UI/joined acceptance; C1 owns admission/runtime capabilities. Saved scores
 admitted assets and last-valid takes are untouched. No complete joined score
 or render acceptance is claimed.
 
-## The simple Studio on a wide screen
+## The simple Studio on a computer and a tablet
 
-From 1024 px Guided shows the scene, one header and the ask bar. Nothing else lies on
+From 768 px, unless the window is under 500 px high and under 1024 px wide, Guided shows the scene, one header and the ask bar. Nothing else lies on
 the scene until it is asked for, except Plan, 3D and Visitor at the top and the next
 action at the bottom left. Visitor is the walk above.
 
@@ -60,16 +66,44 @@ amber names a model that did not load, or rigging outside the playing area.
 - The visit's keys, [ and ], and play or pause in Commands open Precision at What a
   visitor sees when the visit is closed, then act.
 - A size or a name that is typed and not saved goes on, with the focus, when a tablet is
-  turned over 1024 px or 3D is lost. Enter still saves it and Escape still drops it.
+  turned over 768 px or 3D is lost. Enter still saves it and Escape still drops it.
 - What is open is kept while the page is, and not stored.
 
 At 1440 × 900 at least 60% of the window is clear scene, also with the object bar. With
 Precision open it is at least 50%: that is a separate number, and the 60% did not change.
-A phone and a tablet keep their sheets and Scene tools.
+
+**On a tablet** Precision is beside the scene while the Studio is at least 820 px wide.
+Under that it goes below the ask bar at full width and the page scrolls, with the scene
+at least 280 px high. The state of saving is one word, and touch targets are 44 px. The
+Full workspace still changes to its tabbed layout under 1024 px.
+
+## The simple Studio on a phone
+
+The header, the scene, the object list, sheets and a row at the bottom: Adjust, Undo and
+Redo, Scene tools, Ask. No sheet is open on entry.
+
+- **Ask** opens the ask bar as a sheet; so does C. It stays as it was while it is closed:
+  the text, a running request and a proposal. A proposal that waits is counted on the
+  button ("Ask · 1 waiting"). An empty scene has Place a platform there instead.
+- **Scene tools** has the next action, then Precision's rows (O and I open theirs), Measure
+  and Note, which open Field on that tool, Share, and every way into the full workspace. A
+  CAD part's draft is kept while the sheet is closed. Part view is drawn here too, with its
+  way out.
+- **Typing a size** opens the number keys in metres; a comma is read as the decimal mark.
+  Feet, and lengths that can be negative, keep the full keyboard. Those keys have no Enter
+  or Escape, so while a size is typed the sheet has "Set width 2.22 m" and "Back to 2.00 m".
+  Leaving the field still saves, as everywhere.
+- **While the keyboard is up** the bottom row is away, and the sheet ends above the keyboard,
+  also where the browser does not make the page shorter for it.
+- A typed size, a name and what is in Ask survive the keyboard, a turn and a lost
+  connection.
+- **Without a connection** Ask and Apply are off and say why. Edits by hand go on: they are
+  kept on this page, counted in the status line, and sent on return. They are not kept
+  through a reload, and the page says so before one.
 
 ## Ask under the scene
 
-From 1024 px, Guided has the ask bar under the scene; C goes to it. A preview is
+A computer and a tablet have the ask bar under the scene; C goes to it. A preview is
 drawn as dashed outlines and changes nothing until Apply. Show original, beside
 Reject and Apply, hides the outlines and sends nothing; there no panel over the scene
 can cover it. Undo reverses the applied

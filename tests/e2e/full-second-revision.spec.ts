@@ -12,7 +12,7 @@ import type { Take } from '../../shared/takes';
 import { emitterPosition, seedFullExhibition, transitionScore } from '../fixtures/experience/full-second-revision';
 import { apertureVolume, exhibitionBounds, exhibitionTitle, stopIds } from '../fixtures/experience/second-revision';
 import { fixtureOwner } from './fixture-auth';
-import { objectRow, openObjects, sizePanel, toAdvanced } from './simple-studio';
+import { objectRow, openObjects, simpleStudio, sizePanel, toAdvanced } from './simple-studio';
 
 // #150's whole A/B change, made by hand in Studio: aperture, route, emitter, cue.
 // second-revision.spec.ts covers the aperture alone, with undo and review.
@@ -51,7 +51,7 @@ test('Take B widens the aperture, reorders the route, moves the emitter and shif
 
   // Guided: the two spatial edits.
   await page.goto(`/studio/${scene.id}`);
-  await expect(page.getByRole('region', { name: 'Guided Studio' })).toBeVisible();
+  await expect(simpleStudio(page)).toBeVisible();
   const open = async (name: string) => {
     await openObjects(page);
     await objectRow(page, name).focus();

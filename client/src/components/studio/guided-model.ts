@@ -6,6 +6,8 @@
 import type { Scene, SceneObject } from "@shared/scene";
 
 export type StudioWorkspace = "guided" | "advanced";
+/** What the two are called on the screen; what is stored and what links say stays as it was. */
+export const WORKSPACE_NAMES: Record<StudioWorkspace, string> = { guided: "Simple", advanced: "Full workspace" };
 
 /** Browser-local; written only when the person chooses a workspace. */
 export const STUDIO_WORKSPACE_KEY = "scenographist.studio-workspace";
@@ -112,15 +114,3 @@ export function nudge(object: Pick<SceneObject, "position">, direction: "left" |
   if (direction === "back") return { x, y, z: round(z - step) };
   return { x, y, z: round(z + step) };
 }
-
-/** Everything that left a phone's default view, listed once with where it went. A wide screen has Precision for it. */
-export const deferredControls: { name: string; where: "Advanced" | "At Render" | "At Dress" }[] = [
-  { name: "Second view and outliner", where: "Advanced" },
-  { name: "Object groups, including empty ones", where: "Advanced" },
-  { name: "Modes and transform tools", where: "Advanced" },
-  { name: "Performance, fps and tris", where: "Advanced" },
-  { name: "Scene JSON, console and history", where: "Advanced" },
-  { name: "Display units and build sheet", where: "Advanced" },
-  { name: "Image options", where: "At Render" },
-  { name: "Dressing, uses credits", where: "At Dress" },
-];
