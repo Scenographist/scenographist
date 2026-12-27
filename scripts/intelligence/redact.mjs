@@ -49,13 +49,14 @@ const shape = (source) => new RegExp(START + source, 'g');
 // to the end of the line when it is not (a cookie value may hold quotes). The
 // value must start with a "name=" or a "name;", so prose after "cookie:" stays;
 // one that starts with a mark, or an e-mail address that becomes one, is read
-// on, so a mark cannot hide a pair.
+// on, so a mark cannot hide a pair. curl's -b and --cookie, and "cookie=", take
+// the same pairs.
 const COOKIES = (() => {
-  const pairs = (char) => `(?=(?:\\[REDACTED:|${char('\\s=;')}{0,512};|${char('\\s=;@')}{1,64}@)${char('=')}{0,512}=|${char('\\s=;')}{1,512}=)`;
+  const pairs = (char) => `(?=(?:\\[REDACTED:|${char('\\s=;')}{0,512};|${char('\\s=;@')}{1,64}@)${char('=')}{0,512}=|${char('\\s=;')}{1,512}[ \\t]{0,8}=)`;
   const body = (stop) => pairs((not) => `(?:(?!${stop})[^\\r\\n${not}])`) + `(?:(?!${stop})[^\\r\\n])+`;
   const quoted = [['\\\\"', '\\\\"'], ["\\\\'", "\\\\'"], ['(?<!\\\\)"', '(?<!\\\\)"'], ["(?<!\\\\)'", "(?<!\\\\)'"]].map(([open, close]) => `(?<=${open})${body(close)}`);
   const bare = `(?![\\s\\\\"'])(?<!["'])${body('[\\r\\n]')}(?:\\r?\\n[ \\t]+[^\\r\\n]+)*`;
-  return new RegExp(`((?:${WORD}cookie(?:\\\\?["'])?[ \\t]{0,8}:|HTTP_COOKIE[ \\t]{0,8}[:=])[ \\t]{0,64}(?:\\\\?["'])?)(?:${[...quoted, bare].join('|')})`, 'gi');
+  return new RegExp(`((?:${WORD}cookie2?(?:\\\\?["'])?[ \\t]{0,8}(?::|=>?)|HTTP_COOKIE[ \\t]{0,8}[:=]|(?<![\\w-])(?:-b|--cookie)[ \\t=])[ \\t]{0,64}(?:\\\\?["'])?)(?:${[...quoted, bare].join('|')})`, 'gi');
 })();
 
 // A credential's value in text. A quoted one goes to its closing quote. A bare

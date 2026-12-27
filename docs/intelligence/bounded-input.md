@@ -125,7 +125,7 @@ The kinds, in the order they are applied:
 | `npm-token` | `npm_` + 36 |
 | `app-token` | this app's own `sgt_ sgo_ sgr_` + 20 or more |
 | `jwt` | `eyJ` + 16 or more, with the parts that follow it after a `.` |
-| `cookie-header` | the `name=value` pairs after `Cookie:`, `Set-Cookie:` or `HTTP_COOKIE=`, to the closing quote if quoted, otherwise to the end of the line and of any folded lines after it |
+| `cookie-header` | the `name=value` pairs after `Cookie:`, `Set-Cookie:`, `Cookie2:` or `HTTP_COOKIE=`, after `cookie =` or `cookie =>`, and after curl's `-b` or `--cookie`, to the closing quote if quoted, otherwise to the end of the line and of any folded lines after it |
 | `url-signature` | the value of `sig`, `signature`, `X-Amz-Signature` or `X-Goog-Signature` in a URL query, also where the `&`, `?` or `=` is written `\u0026`, `%26`, `%3F` or `%3D` |
 | `authorization-header` | the value after `Authorization:` / `Proxy-Authorization:` with `Bearer`, `Basic`, `Token` or `Digest` (the header name is kept) |
 | `authorization-value` | any other `Authorization:` value with a digit in it (Digest, AWS4, a custom scheme or none), to the closing quote or the end of the line |
@@ -142,7 +142,7 @@ A shape is found beside an underscore too (`PREFIX_ghp_…`), but not inside a l
 
 Keys are redacted as well as values. A value counts as already redacted only if it is exactly one mark followed by a delimiter or the end of the string. A value that merely starts with a mark, such as `[REDACTED:x]hunter22`, is redacted again (tested; this closed a bypass found during development). Redaction is deterministic and idempotent. No pattern caps a secret's length, and the worst-case strings at the 256 KiB limit run well under a second each (tested).
 
-**Not recognised, so not redacted** (tested, so that this list stays true): a value under a neutral name, also when the credential's name is itself a value (`{"name":"PASSWORD","value":"…"}`, `["--password","…"]`); `the password is …` in a sentence; `mysql -p…`; base64 or another encoding of a whole assignment; an OAuth `?code=`; a value shorter than 4 characters; a `Cookie:` with no `name=` in it; a percent-encoded `Authorization:` header other than `Bearer`; a token right after another terminal code whose escape character is gone (`[2J`). After `password=abcd,` a following `name=value` is read as the next setting, so a password that itself contains `,name=` keeps that tail. For these, refuse the text or keep it out: raw logs are not an input (#584).
+**Not recognised, so not redacted** (tested, so that this list stays true): a value under a neutral name, also when the credential's name is itself a value (`{"name":"PASSWORD","value":"…"}`, `{"name":"Cookie","value":"…"}`, `["--password","…"]`); `the password is …` in a sentence; `mysql -p…`; base64 or another encoding of a whole assignment; an OAuth `?code=`; a value shorter than 4 characters; a `Cookie:` with no `name=` in it, percent-encoded, or with a colour code between the word and the colon; a percent-encoded `Authorization:` header other than `Bearer`; a token right after another terminal code whose escape character is gone (`[2J`). After `password=abcd,` a following `name=value` is read as the next setting, so a password that itself contains `,name=` keeps that tail. For these, refuse the text or keep it out: raw logs are not an input (#584).
 
 ## Failure handling
 
