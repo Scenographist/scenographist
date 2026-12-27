@@ -29,24 +29,24 @@
     },
     {
       "number": 47,
-      "name": "0047_credit_reservation_time.sql",
-      "pr": 943,
-      "summary": "Adds created_at and incurred_microcredits to workspace_credit_reservations.",
-      "workerFirst": "Every credit reservation fails, so no paid request starts.",
-      "workerRollback": "Safe for the schema. The older Worker does not record when a credit was reserved; the ceiling counts those reservations always."
-    },
-    {
-      "number": 48,
-      "name": "0048_project_media_versions.sql",
+      "name": "0047_project_media_versions.sql",
       "pr": 791,
       "summary": "Adds project_media_versions: one row per scanned upload version.",
       "workerFirst": "Uploads fail once scanning is on, and the hourly quarantine sweep fails.",
       "workerRollback": "Safe. The older Worker does not read the table."
     },
     {
+      "number": 48,
+      "name": "0048_credit_reservation_time.sql",
+      "pr": 943,
+      "summary": "Adds created_at and incurred_microcredits to workspace_credit_reservations.",
+      "workerFirst": "Every credit reservation fails, so no paid request starts.",
+      "workerRollback": "Safe for the schema. The older Worker does not record when a credit was reserved; the ceiling counts those reservations always."
+    },
+    {
       "number": 49,
       "name": "0049_work_sessions.sql",
-      "pr": 0,
+      "pr": 1555,
       "summary": "Work sessions: scene, origin, state, parent and waiting on project_chats, and session_id on scene_commands. The number is provisional and is taken when this merges.",
       "workerFirst": "Project chats and the final deletion of a project fail. Nothing is lost; both work once it is applied.",
       "workerRollback": "Not possible: the same release adds Durable Object v5 (WorkSession). On the schema alone the older Worker still runs, but shows work sessions as empty chats and leaves their private text behind when a project is deleted for good."

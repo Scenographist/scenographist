@@ -166,14 +166,14 @@ export const RULES = [
  * table.column. Each was checked against the code that writes it.
  */
 export const KNOWN = {
+  // A private conversation (docs/sessions.md), not a sign-in.
+  'scene_commands.session_id': 'links the row to a work session',
   // worker/auth/session.ts stores the hash of the session cookie's token as the row id.
   'sessions.id': SECRET,
   // worker/services/password-recovery.ts stores the hash of the recovery link's token as the row id.
   'password_resets.id': SECRET,
   // worker/services/admin/audit.ts: who or what an admin action was about.
   'admin_audit.target': 'subject of an admin action (can name an account)',
-  // worker/services/sceneCommands.ts: the conversation a change came from (docs/sessions.md), not a sign-in.
-  'scene_commands.session_id': 'links the row to a private work session',
 };
 
 /** The reason a column is flagged, or null. With a table, the checked list above comes first. */
