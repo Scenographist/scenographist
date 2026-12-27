@@ -12,6 +12,8 @@ import type { Vec3 } from "../lens/geometry";
 export class WalkThrough {
   private readonly recorder: Recorder;
   private zones = "[]";
+  /** Where the person got to while paused. */
+  private waiting: Vec3 | null = null;
   constructor(score: Score, private readonly rooms: readonly ZoneShape[], wallClock?: () => number) {
     this.recorder = new Recorder(new Playback(score), wallClock);
   }
@@ -23,10 +25,21 @@ export class WalkThrough {
   get playing(): boolean { return this.playback.playing; }
   get events() { return this.playback.events; }
   /** Every input goes through here, so none is missing from the log. */
-  apply(input: Input) { this.recorder.input(input); }
+  apply(input: Input) {
+    const feet = this.waiting;
+    if (input.kind === "play" && feet) { this.waiting = null; this.enter(feet); }
+    this.recorder.input(input);
+  }
   advance(ticks: number): number { return this.playback.advance(ticks); }
-  /** Where the person's feet are. Only a change of rooms is an input; after the end nothing fires. */
+  /**
+   * Where the person's feet are. Paused, nothing fires: the room they are in
+   * when it plays on is the one they entered. After the end nothing fires.
+   */
   at(feet: Vec3) {
+    if (this.playing) this.enter(feet); else this.waiting = feet;
+  }
+  /** Only a change of rooms is an input. */
+  private enter(feet: Vec3) {
     const now = presence({ zones: this.rooms }, feet), key = JSON.stringify(now);
     if (key === this.zones || this.ended) return;
     this.zones = key;

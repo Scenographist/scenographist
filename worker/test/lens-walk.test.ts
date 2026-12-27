@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Scene, SceneObject } from "../../shared/scene";
 import { NATIVE_COMPOSITION_KEY } from "../../shared/native/composition";
 import { EXPERIENCE_KEY, newExperience } from "../../shared/lens/experience/saved";
-import { WALKER, walkerFor, walkSolids, walkStart, walkStep } from "../../shared/lens/games/walk";
+import { stuckIn, WALKER, walkerFor, walkSolids, walkStart, walkStep } from "../../shared/lens/games/walk";
 
 const bounds = { width: 20, depth: 12, height: 6 };
 const object = (over: Partial<SceneObject> & Pick<SceneObject, "id" | "kind">): SceneObject => ({ parentId: null, name: over.id, group: "set", role: "", params: {}, position: { x: 0, y: 0.5, z: 0 },
@@ -89,6 +89,42 @@ describe("walking a scene", () => {
     const dropped = solids([object({ id: "crate", kind: "box", position: { x: 0.65, y: 1, z: 0 }, size: { width: 1, height: 2, depth: 1 } })]), p = { x: 0, y: 0, z: 0 };
     expect(walkStep(p, { x: 0.05, z: 0 }, dropped, WALKER, bounds)).toBe(p);
     expect(walkStep(p, { x: -0.05, z: 0 }, dropped, WALKER, bounds).x).toBeCloseTo(-0.05, 5);
+  });
+  describe("somebody covered by things that appear", () => {
+    const ways = Array.from({ length: 8 }, (_, k) => ({ x: Math.cos((k * Math.PI) / 4) * 0.05, z: Math.sin((k * Math.PI) / 4) * 0.05 }));
+    /** Tries each of eight ways, and the one to its left or right where it stops; how many of them end outside of everything. */
+    const escapes = (list: ReturnType<typeof solids>, from: { x: number; z: number }) => ways.filter((_, k) => {
+      let p = { x: from.x, y: 0, z: from.z };
+      for (let i = 0; i < 400 && stuckIn(p, list, WALKER).length; i++) { const next = [k, k + 1, k + 7].map((w) => walkStep(p, ways[w % 8], list, WALKER, bounds)).find((n) => n !== p); if (!next) return false; p = next; }
+      return !stuckIn(p, list, WALKER).length;
+    }).length;
+    const crate = (id: string, x: number, z: number, width: number, depth: number, turn = 0) => object({ id, kind: "box", position: { x, y: 1, z }, size: { width, height: 2, depth }, rotation: { x: 0, y: turn, z: 0 } });
+    it("can walk out from between two that overlap", () => {
+      // Each one's nearest way out leads further into the other.
+      const list = solids([crate("a", -0.6, 0, 1.6, 3), crate("b", 0.6, 0, 1.6, 3)]);
+      expect(stuckIn({ x: 0, y: 0, z: 0 }, list, WALKER)).toHaveLength(2);
+      expect(escapes(list, { x: 0, z: 0 })).toBeGreaterThan(1);
+    });
+    it("can walk out in some way from any two or three, wherever they stand", () => {
+      let seed = 7, tried = 0;
+      const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647, between = (a: number, b: number) => a + (b - a) * random();
+      for (let i = 0; i < 40; i++) {
+        const list = solids(Array.from({ length: 2 + (i % 2) }, (_, k) => crate(`c${k}`, between(-0.8, 0.8), between(-0.8, 0.8), between(0.5, 3), between(0.5, 3), between(0, 90))));
+        if (stuckIn({ x: 0, y: 0, z: 0 }, list, WALKER).length < 2) continue;
+        tried++;
+        expect(escapes(list, { x: 0, z: 0 }), `layout ${i}`).toBeGreaterThan(0);
+      }
+      expect(tried).toBeGreaterThan(30);
+    });
+    it("is let out beside a wall, never through it", () => {
+      const beside = [wall({ size: { width: 20, height: 3, depth: 0.1 } }), crate("c", 0, 0.9, 1.5, 1.6)], list = solids(beside);
+      for (const move of ways) {
+        let p = { x: 0.1, y: 0, z: 0.35 };
+        for (let i = 0; i < 100; i++) p = walkStep(p, move, list, WALKER, bounds);
+        expect(p.z).toBeGreaterThan(0.29);
+      }
+      expect(escapes(list, { x: 0.1, z: 0.35 })).toBeGreaterThan(0);
+    });
   });
   it("is stopped by native assets, which are drawn from the composition and not from the objects", () => {
     const settings = { [NATIVE_COMPOSITION_KEY]: { version: 1, units: "m", id: "c", revision: 0, definitions: [{ version: 1, units: "m", id: "d", revision: 0, kind: "panel", name: "Panel", width: 3, height: 2, depth: 0.2 }],

@@ -67,6 +67,20 @@ it("waits for Go, by key too, and Reset puts the scene back", () => {
   expect(ref.current!.key("x")).toBe(false);
 });
 
+it("says and shows nothing for a room entered while paused, until the cues play on", () => {
+  const { to, tick, announce } = setup();
+  to(0);
+  fireEvent.click(screen.getByRole("button", { name: "Play cues" }));
+  tick(1000);
+  fireEvent.click(screen.getByRole("button", { name: "Pause cues" }));
+  to(8);
+  expect(announce).not.toHaveBeenCalled();
+  expect(cues()!.get("screen-c")!.visible).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Play cues" }));
+  expect(announce.mock.calls).toEqual([["Cue: Room C wakes."]]);
+  expect(cues()!.get("screen-c")!.visible).toBe(true);
+});
+
 it("plays again from the start after the end", () => {
   const { tick, to } = setup(scene({ ...score(), durationTicks: seconds(3) }));
   to(8);
