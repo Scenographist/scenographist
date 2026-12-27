@@ -9,7 +9,7 @@
  * An event that should add credits but does not add up (another amount, another
  * customer, no such pack) adds none and is logged for an operator.
  */
-import type { StripeEvent } from "./stripe";
+import { invoicePayment, priceLookupKey, usableStripeKey, type StripeEvent } from "./stripe";
 import { creditPolicy, expiryOf, wholeCredits, type CreditPack } from "./credit-policy";
 import { creditEntry, type Fragment } from "./credit-ledger";
 import { ApiError } from "../lib/errors";
@@ -58,14 +58,27 @@ const stillLinked = (account: Account): Fragment => ({
   sql: "EXISTS (SELECT 1 FROM users WHERE id = ? AND stripe_customer_id IS ?)", args: [account.id, account.stripe_customer_id],
 });
 
-/** The plan a subscription invoice pays for, from the line that is not a proration. */
-function invoiceLine(invoice: Json) {
+/** Not acknowledged, so Stripe sends the event again. */
+function later(problem: string, event: StripeEvent): never {
+  alert(problem, event);
+  throw new ApiError(503, "This payment cannot be read yet");
+}
+
+/**
+ * The plan a subscription invoice pays for, from the line that is not a
+ * proration. Since the API of March 2025 an event names only the id of a price.
+ */
+async function invoiceLine(event: StripeEvent, secretKey: string) {
+  const invoice = event.data.object;
   const lines = object(invoice.lines).data;
   for (const raw of Array.isArray(lines) ? lines : []) {
     const line = object(raw);
     const proration = line.proration === true || object(object(line.parent).subscription_item_details).proration === true;
-    const key = text(object(line.price).lookup_key);
-    if (!proration && (key === "studio" || key === "production")) return { tier: key, periodEnd: integer(object(line.period).end) } as const;
+    if (proration) continue;
+    const price = object(line.price), priceId = idOf(object(object(line.pricing).price_details).price);
+    if (!text(price.id) && !text(price.lookup_key) && !priceId) later("a line of a paid invoice names no price", event);
+    const key = text(price.lookup_key) ?? (priceId ? await priceLookupKey(secretKey, priceId) : null);
+    if (key === "studio" || key === "production") return { tier: key, periodEnd: integer(object(line.period).end) } as const;
   }
   return null;
 }
@@ -75,7 +88,7 @@ function invoiceLine(invoice: Json) {
  * change of plan in mid-month brings none: the new plan's credits come with its
  * next renewal, and those already received stay until they expire.
  */
-async function monthly(db: D1Database, event: StripeEvent): Promise<CreditPlan> {
+async function monthly(db: D1Database, event: StripeEvent, secretKey: string): Promise<CreditPlan> {
   const policy = creditPolicy.monthly;
   if (!policy) return NOTHING;
   const invoice = event.data.object;
@@ -84,7 +97,7 @@ async function monthly(db: D1Database, event: StripeEvent): Promise<CreditPlan> 
   // A free trial's invoice is "paid" at zero. Nobody paid, so nothing is granted.
   if (amount === 0) return NOTHING;
   if (!id || amount === null || amount < 0 || !currency || invoice.status !== "paid") return alert("a paid invoice could not be read", event);
-  const line = invoiceLine(invoice);
+  const line = await invoiceLine(event, secretKey);
   if (!line) return alert("a paid subscription invoice names no known plan", event);
   const credits = policy[line.tier];
   if (credits === null) return NOTHING;
@@ -99,11 +112,13 @@ async function monthly(db: D1Database, event: StripeEvent): Promise<CreditPlan> 
     alert("a paid invoice belongs to no account", event);
     throw new ApiError(503, "This payment cannot be matched to an account yet");
   }
+  // A refund or dispute names the payment, so the credits must too. An older event has it, or says there was none.
+  const payment = invoice.payment_intent === undefined ? await invoicePayment(secretKey, id) : idOf(invoice.payment_intent);
   return {
     precondition: stillLinked(account),
     effects: [creditEntry({
       userId: account.id, kind: "monthly_grant", microcredits: credits * MICRO, sourceId: `invoice:${id}`, expiresAt,
-      payment: { ref: idOf(invoice.payment_intent) ?? id, amount, currency },
+      payment: { ref: payment ?? id, amount, currency },
     }, at)],
   };
 }
@@ -193,17 +208,19 @@ async function refund(db: D1Database, event: StripeEvent): Promise<CreditPlan> {
     if (!(await requireLot(db, event, ref))) return NOTHING;
     return { precondition: NOTHING.precondition, effects: [takeBack("refund", `refund:${id}`, ref!, amount, at)] };
   }
+  if (item.status !== "failed" && item.status !== "canceled") return NOTHING;
+  if (!(await requireLot(db, event, ref))) return NOTHING;
   // The bank returned the refund: the person has neither the money nor the credits.
-  if (item.status === "failed" || item.status === "canceled") return {
+  // The refund itself is written too if its own event has not come, so that one changes nothing later.
+  return {
     precondition: NOTHING.precondition,
-    effects: [{
+    effects: [takeBack("refund", `refund:${id}`, ref!, amount, at), {
       sql: `INSERT INTO credit_ledger (user_id, kind, microcredits, source_id, expires_at, created_at)
         SELECT e.user_id, 'restored', -e.microcredits, ?, l.expires_at, ? FROM credit_ledger e JOIN credit_lots l ON l.id = e.lot_id
         WHERE e.source_id = ? AND e.microcredits < 0 AND NOT EXISTS (SELECT 1 FROM credit_ledger WHERE source_id = ?)`,
       args: [`refund-failed:${id}`, at, `refund:${id}`, `refund-failed:${id}`],
     }],
   };
-  return NOTHING;
 }
 
 /** An open dispute stops new paid work. A lost one takes the credits back; a won one changes nothing. */
@@ -237,10 +254,10 @@ async function dispute(db: D1Database, event: StripeEvent): Promise<CreditPlan> 
 }
 
 /** Null for an event that has nothing to do with credits. */
-export async function planCreditEvent(db: D1Database, event: StripeEvent): Promise<CreditPlan | null> {
+export async function planCreditEvent(db: D1Database, event: StripeEvent, secretKey: string): Promise<CreditPlan | null> {
   switch (event.type) {
     case "invoice.paid":
-      return monthly(db, event);
+      return monthly(db, event, secretKey);
     case "checkout.session.completed":
     case "checkout.session.async_payment_succeeded":
       return object(event.data.object).mode === "payment" ? topUp(db, event) : null;
@@ -259,10 +276,11 @@ export async function planCreditEvent(db: D1Database, event: StripeEvent): Promi
 
 /**
  * Refuse an event from Stripe's test mode when this Worker holds a live key, and
- * the reverse. A test payment must never become credits a person can spend.
+ * the reverse. A test payment must never become credits a person can spend. A
+ * key or an event that does not say its mode is refused as well.
  */
 export function assertSameMode(event: StripeEvent, secretKey: string | undefined) {
-  const live = /^(sk|rk)_live_/.test(secretKey ?? "") ? true : /^(sk|rk)_test_/.test(secretKey ?? "") ? false : null;
-  if (live !== null && typeof event.livemode === "boolean" && event.livemode !== live)
+  if (!usableStripeKey(secretKey)) throw new ApiError(503, "Billing is not configured");
+  if (event.livemode !== /^(sk|rk)_live_/.test(secretKey!.trim()))
     throw new ApiError(400, "This event is from another Stripe mode");
 }
