@@ -150,7 +150,7 @@ export function ViewpointEditor({
     onGoTo?.({ position: s.position, target: s.target, key: `${s.id || "new"}:${i}:${Date.now()}` });
 
   return (
-    <section ref={section} onBlur={(e) => showWaiting(e.relatedTarget)} tabIndex={-1} className="space-y-3 focus:outline-none" aria-label="Review stops" data-testid="viewpoint-editor">
+    <section ref={section} onBlur={(e) => showWaiting(e.relatedTarget ?? document.activeElement)} tabIndex={-1} className="space-y-3 focus:outline-none" aria-label="Review stops" data-testid="viewpoint-editor">
       <p className="text-xs text-muted-foreground">
         Reviewers step through these in order{takeId ? " on links to this take" : " on every link"}.
       </p>

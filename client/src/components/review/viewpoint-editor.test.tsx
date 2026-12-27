@@ -116,6 +116,9 @@ it("does not take the field away from somebody who is still typing in it", async
   // " left" is deleted: for a moment the field reads as it was saved.
   rename("Door");
   expect([names(), document.activeElement]).toEqual([["Door"], field]);
+  // Looking at another browser tab: a loss of focus to nowhere, while the field stays the active one.
+  fireEvent.focusOut(field, { relatedTarget: null });
+  expect([names(), document.activeElement]).toEqual([["Door"], field]);
   rename("Door right");
   expect([names(), document.activeElement]).toEqual([["Door right"], field]);
   expect(screen.getByRole("alert").textContent).toContain("Saved now: Second tab.");
