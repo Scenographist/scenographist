@@ -28,6 +28,9 @@ it("leaves the previous value out when the history cannot show it", () => {
   expect(lines([entry(1, [arch("imperial")]), entry(3, [arch("metric")])])[1]).toBe(unknown);
   expect(lines([entry(1, [arch("imperial")]), entry(2, [], { snapshotRequired: true }), entry(3, [arch("metric")])])[2]).toBe(unknown);
 });
+it("names a change to the assumed sizes in words", () => {
+  expect(lines([entry(1, [{ type: "set scene setting", key: "assumed-sizes", value: { version: 1, parts: [] } }])])).toEqual(["Assumed sizes updated"]);
+});
 it("names other settings by key", () => {
   expect(lines([entry(1, [{ type: "set scene setting", key: "blockout", value: {} }])])).toEqual(["set scene setting blockout"]);
 });

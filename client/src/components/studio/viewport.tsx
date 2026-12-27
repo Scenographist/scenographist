@@ -24,7 +24,7 @@ import { freePlaces, nameAndSize, overlaps, shortName, type CanvasName, type Rec
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { blockoutSettings } from "@shared/scene";
 import { planEdges, snapCoordinate } from "@shared/blockout-geometry";
-import { objectRenderers } from "./renderers";
+import { objectRenderers, sceneOverlays } from "./renderers";
 import { nativeCompositionMeshes } from "./native-starters";
 import { layoutFor, mountWorld } from "./world-renderer";
 import type { WorldLayout } from "@shared/world";
@@ -491,6 +491,7 @@ export function Viewport({
     const only = isolatedId || !focusIds ? undefined : new Set(focusIds);
     const native = isolatedId || only ? undefined : nativeCompositionMeshes(scene);
     if (native) world.add(native);
+    if (!isolatedId) sceneOverlays.forEach((draw) => { const overlay = draw(scene); if (overlay) world.add(overlay); });
     const ownedPartMaterials = new Set<THREE.Material>();
     const wantedAssets = new Map<string, string>();
     for (const object of scene.objects) {

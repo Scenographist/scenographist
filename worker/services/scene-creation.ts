@@ -1,5 +1,6 @@
 import type { Env } from '../env';
-import { NO_BRIEF_TEXT, sampleContent, type CreationOutcome, type SceneBrief, type SceneCreation } from '../../shared/scene-creation';
+import { DEFAULT_SCENE_BOUNDS, NO_BRIEF_TEXT, sampleContent, type CreationOutcome, type SceneBrief, type SceneCreation } from '../../shared/scene-creation';
+import { ASSUMED_SIZES_KEY, AXES, marksFromRows, type AssumedSize } from '../../shared/assumed-sizes';
 import type { Scene } from '../../shared/scene';
 import { defaultTakeCamera } from '../../shared/takes';
 import { ownedProject } from '../routes/projects';
@@ -15,6 +16,14 @@ const withoutBrief = (request: string) => {
   const { brief, ...rest } = JSON.parse(request) as SceneCreation;
   return { brief, rest: JSON.stringify(rest) };
 };
+/** The marks of a blank room. The request says which axes nobody gave, and is believed only
+ * where the size is the default and not the project's own: a given size is never marked. */
+function roomMarks({ bounds, assumedBounds = [] }: SceneCreation, venue: Partial<Scene['bounds']>) {
+  const room: AssumedSize = {};
+  for (const axis of AXES)
+    if (assumedBounds.includes(axis) && bounds[axis] === DEFAULT_SCENE_BOUNDS[axis] && venue[axis] !== bounds[axis]) room[axis] = bounds[axis];
+  return marksFromRows([], [], room);
+}
 const changed = () => new ApiError(409, 'Creation request changed; retry the original request or start a new scene');
 /** A retry resumes the same identities. Project, scene, first take and completion
  * commit together in one D1 batch; no credits, R2, generation or remote calls.
@@ -26,13 +35,16 @@ export async function createFreeScene(env: Env, userId: string, input: SceneCrea
     .bind(userId, input.requestId).first<Receipt>();
   let receipt = await lookup();
   if (receipt && withoutBrief(receipt.request).rest !== asked.rest) throw changed();
-  if (input.project.kind === 'existing') await ownedProject(env.DB, input.project.id, userId);
+  const project = input.project.kind === 'existing' ? await ownedProject(env.DB, input.project.id, userId) : null;
   // A sample is laid out before anything is written, so one that does not fit
   // the requested bounds is refused with no receipt, project or scene.
   let content: Pick<Scene, 'objects' | 'settings'> = { objects: [], settings: {} };
   if (input.sample) {
     try { content = sampleContent(input.sample, input.bounds); }
     catch (e) { throw new ApiError(422, e instanceof Error ? e.message : 'The sample could not be laid out'); }
+  } else {
+    const marks = roomMarks(input, JSON.parse(project?.spatial_constraints ?? '{}'));
+    if (marks) content.settings = { [ASSUMED_SIZES_KEY]: marks };
   }
   if (!receipt) {
     await env.DB.prepare('INSERT OR IGNORE INTO scene_creations(user_id,request_id,request,project_id,scene_id,take_id,created_at) VALUES(?,?,?,?,?,?,?)')

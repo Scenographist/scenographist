@@ -14,10 +14,11 @@ import { assistanceModelDecision, MANUAL_NEXT_STEP, type AssistanceRole } from "
 import { gatewayOptions } from "./generation";
 import { assertProvider } from "./providers";
 import { sceneRequest } from "./scene";
+import { ensureFirstTake } from "./takes";
 import { CREDIT, priceFor } from "./pricing";
 import { validateBreakdownReferences } from "./breakdown-references";
 import { MAX_SCENE_OBJECTS } from "../../shared/scene";
-import { describeUnitConflict, explicitUnitConflicts } from "../../shared/breakdown-units";
+import { describeUnitConflict, explicitUnitConflicts, unstatedSizes } from "../../shared/breakdown-units";
 import { proposalFromModel } from "../../shared/breakdown-proposal";
 export const BREAKDOWN_MODEL = "@cf/meta/llama-3.1-8b-instruct";
 /**
@@ -319,6 +320,9 @@ export async function runBreakdown(
         502,
         `Breakdown model sizes contradict units stated in the brief: ${conflicts.map(describeUnitConflict).join("; ")}`.slice(0, 1000),
       );
+    // In the field order an edit stores, so that saving an unchanged draft writes nothing.
+    rows = rows.map(({ source, assumed, ...row }) => (
+      { ...row, assumedSize: unstatedSizes(row.size, source, breakdown.brief), source, assumed }));
     // Rooms, placements, ambience and cues are kept only when offered; an
     // unparseable proposal is a model fault like an invalid row.
     let proposal = null;
@@ -404,6 +408,7 @@ export async function recoverBreakdown(
       const r = await env.DB.prepare(`UPDATE breakdowns SET status='confirmed', updated_at=? ${guard}`)
         .bind(time, record.id, record.user_id, record.updated_at)
         .run();
+      if (r.meta.changes) await ensureFirstTake(env, record.user_id, record.scene_id);
       return !!r.meta.changes;
     }
     if (scene) await sceneRequest(env, record.user_id, record.scene_id, "/delete", "DELETE");

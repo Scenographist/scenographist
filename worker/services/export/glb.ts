@@ -37,7 +37,7 @@ function unitCube() {
 function cutWall(cut: WallCut) {
   const positions: number[] = [], normals: number[] = [];
   for (const { corners, normal } of cutWallFaces(cut))
-    for (const k of [0, 1, 2, 0, 2, 3]) positions.push(...corners[k]), normals.push(...normal);
+    for (const k of corners.length === 3 ? [0, 1, 2] : [0, 1, 2, 0, 2, 3]) positions.push(...corners[k]), normals.push(...normal);
   return { positions: new Float32Array(positions), normals: new Float32Array(normals) };
 }
 

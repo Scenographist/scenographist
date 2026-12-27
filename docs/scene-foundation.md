@@ -73,6 +73,32 @@ validation rules add a named SceneViolation code. Worker services write through
 The browser renderer registry is `objectRenderers` in viewport.tsx; mode panels
 register with mode and Discipline through mode-panels.ts.
 
+### Assumed sizes
+
+`assumed-sizes` (`shared/assumed-sizes.ts`) records which sizes nobody gave: of
+the room, and of each row of the parts list a scene was made from. One entry names
+every object of its row, so 12 chairs are one part. A mark holds only while the
+size still equals the assumed value, to 0.000001 m: a new size ends it, for that
+object only, and undoing that size brings it back. A person can accept a size
+without changing it. `openParts` lists what is still open and `countOpen` counts
+parts, the room as one; neither counts axes or single objects. Objects that are
+no longer in the scene are ignored. This is separate from `provenance`, which says
+whether a shape is measured, not who chose the number.
+
+Takes keep the setting. Review links do not: `reviewSnapshot` removes it, and no
+export writer reads it. No screen shows it yet.
+
+The server writes it, together with the scene's objects, so Take 1 has the same marks:
+
+- **A parts list.** One entry for each row that still has an assumed size. A room that
+  nobody gave was worked out from the parts, so its three sizes are marked.
+- **A blank scene.** Each size that the request names in `assumedBounds`, only where it
+  is the default (24 × 18 × 12 m) and not the project's own size.
+- **The free sample** gets no marks.
+
+A Worker from before this setting refuses every edit to a scene that holds it and
+would send it to review links, so do not go back past the version that reads it.
+
 ## Brief breakdown
 
 The JSON-mode model is @cf/meta/llama-3.1-8b-instruct with a 4096-token output
@@ -94,6 +120,13 @@ could not be read at source on 2026-12-07, so the row is unconfirmed: references
 are stored, not sent, and the price line says so. PNG, JPEG and WebP up to 5 MB
 each (15 MB in all) are sent; other images are skipped. An element seen only in
 an image has no source phrase, so it is tagged assumed like any other inference.
+That tag, `assumed`, is about the phrase. A row's optional `assumedSize` is about
+its sizes: the assumed value of each axis nobody gave. Missing means not recorded,
+`{}` means checked and nothing assumed, as for listed sizes. After a model run the
+server marks each axis whose value the brief does not state in the row's phrase,
+after it, or in its listed line (`unstatedSizes`). It drops an axis whose size no longer matches, and a model answer
+that contains the field is refused as invalid. Confirm also takes an optional
+`title`, which names the scene.
 Source phrases are verified as verbatim substrings and offsets recomputed,
 including after edits. Unverified or missing phrases become assumed rows. Confirm
 expands quantity one object per unit, including people, under the 500-object

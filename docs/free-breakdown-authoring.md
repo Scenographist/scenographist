@@ -4,13 +4,73 @@ Refs #6, #362, #150. Manual rows and `explicit-lines/v1` are local deterministic
 authoring, not a replacement model evaluation. Neither invokes a provider,
 queues generation, reserves credits or changes the hosted-execution policy.
 
-New scene exposes **Write rows manually**, **Parse explicit dimensions** and
-**Use three-room recipe**. Manual starts an editable assumed 1 m placeholder;
-its dimensions are not extracted from the brief. Existing row/proposal editing,
-stamped autosave, review and confirmation remain shared. Existing saved brief
+**Review brief · free** in New scene, on the Scenes page and with ⌘/Ctrl+Enter in
+the brief opens the review (`review-step.tsx`, its rules in `brief-review.ts`). It
+sends nothing and starts nothing. It shows what was given and what happens to each
+part, and what is missing: a room size, a brief check that did not pass, or the
+first listed line that cannot be read, with its number. Its main button is the
+first that fits:
+
+1. An unfinished list from these same words: **Open the parts list you started · free**.
+   A list from other words is offered as **Open the unfinished parts list** beside
+   **Start another list**; the tab keeps one list for each project, and says so.
+2. Every line lists a part with its size: **Read the listed sizes · free**.
+3. A model is available and the server gave its price: **Read the brief · {price}**.
+   It is the only paid button, and without both there is none. A brief under 12
+   words turns it off; length stops nothing else.
+4. Otherwise **List the parts yourself · free**, which stays beside 2 and 3 too.
+
+While the model's availability or its price is still being read, the main place of 3
+is held with **Checking…**. The paid button never takes a place where the review
+has shown a free one: if it comes after them, it stands below them all.
+
+**Start blank** is always there. An empty size field can be filled in the review;
+**Use 12.0 m** takes the size an empty field would give. **Use three-room recipe** is under
+More options and fills an empty brief. A parts list needs all three room sizes or
+none. A project's unfinished list opens by itself only for a project the person or
+the entry chose, and only over an empty brief; otherwise the form offers **Open the
+unfinished parts list**, which leaves the typed brief as it is. Manual starts an editable assumed 1 m placeholder;
+its dimensions are not extracted from the brief. Stamped autosave and the one
+step below remain shared. Existing saved brief
 reference data is untouched. These free actions do not analyze or attach images;
 project-owned reference upload/resolution remains the existing brief-draft/Files
 contract, rather than a new admission interface.
+
+## Parts and sizes
+
+The parts list is one step (`parts-step.tsx`, its table in `parts-table.tsx`): the
+parts, their sizes, the brief with its numbered phrases, the totals and **Open the
+scene · free**. Period, mood, palette and performers are under Details. Below
+1280 px each part is a card. It shows the name the scene gets. A name typed there,
+or on the form, is given to the scene with a rename once it is made: the page
+does not send it with the confirm yet, and the draft does not keep it over a reload.
+
+**Where the size comes from** (`size-source.ts`) reads a row's optional
+`assumedSize`, the assumed value of each size nobody gave:
+
+| The row says | The column says |
+|---|---|
+| no `assumedSize` | Not recorded |
+| a mark equal to the size | Assumed, with a button to keep it |
+| no such mark, and the row's phrase states that size | From your words |
+| no such mark otherwise | Set by you |
+
+Nothing else is a reason to claim a source, so a draft from before the field reads
+"Not recorded". The page marks the starting box of a list made by hand, and later
+boxes in a draft that has marks; listed sizes come with none. **Open the scene**
+carries the marks into the scene (`docs/scene-foundation.md`, Assumed sizes). The line beside the button
+counts parts, never sizes or objects. Assumed sizes do not hold the button up.
+
+Ctrl/Cmd+Enter works in every field. A size being typed is taken first, as if its
+field was left. One that cannot be read stops the key, the button, Start blank and
+Back to the brief, and gets the focus. The list is saved, then confirmed, and it
+cannot be edited meanwhile. One press counts at a time. The tag beside a phrase that
+is not in the brief reads "Not in your words"; it says nothing about the size.
+
+A refused save is shown above the buttons, which stay in view except on a screen
+under 500 px high. Until a save passes, the line at the top says the last edits are
+not saved. A refused Close moves the focus to the refusal, which offers **Discard
+unsaved edits and close**.
 
 The explicit recipe has one row per line:
 
@@ -43,7 +103,7 @@ The free response reports zero quoted credits and identifies `manual` or
 `explicit-lines/v1`. Historical hosted estimates are not execution permission.
 No hosted baseline, model quality, latency or licence approval is claimed.
 
-Help and Commands expose versioned `workspace-tools/v3` purpose, inputs, outputs,
+Help and Commands expose versioned `workspace-tools/v4` purpose, inputs, outputs,
 availability and cost guidance, plus the free sample (Harbour light, `docs/free-scene-creation.md`) and this
 explicit three-room recipe. Opening Help, the sample or the recipe sends no
 authoring/generation request. The recipe explicitly names a new project and does not choose #514's dashboard loading default.
