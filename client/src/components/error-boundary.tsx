@@ -2,6 +2,7 @@ import { Component, lazy, type ComponentType, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AlertTriangle, RefreshCw } from "lucide-react";
+import { reportClientError } from "@/lib/report-client-error";
 
 class RouteModuleLoadError extends Error {
   constructor(cause: unknown) {
@@ -45,6 +46,8 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     console.error("Error caught by boundary:", error, errorInfo);
+    // The cause of a failed route load says more than its wrapper.
+    reportClientError(error instanceof RouteModuleLoadError && error.cause instanceof Error ? error.cause : error);
   }
 
   componentDidUpdate(before: Props, was: State) {
