@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { fixtureOwner } from './fixture-auth';
+import { authSlot, fixtureOwner } from './fixture-auth';
 import { homeHeading, openAllScenes } from './home';
 import { briefField, expectProject, form, sheet } from './new-scene';
 import type { SceneObjectInput } from '../../shared/scene';
@@ -108,6 +108,42 @@ const atTop = (page: Page, name: string) => expect.poll(() => page.getByRole('he
   return from >= 0 && (from < 40 || scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1);
 }), name).toBe(true);
 
+test('the old addresses open the right part of the home, keep their query and leave no page behind for Back', async ({ page, context }) => {
+  await fixtureOwner(context, 'studio-home-moved');
+  for (let i = 1; i <= 8; i++) await made(context, `Hall ${i}`, i === 1 ? [['Main stage', 14, 10]] : []);
+  await page.goto('/files');
+  await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
+  // The project list, slower than the page: its heading still ends at the top, with the focus.
+  await page.route('**/api/dashboard/scenes', async (route) => { await new Promise((r) => setTimeout(r, 800)); await route.continue(); });
+  await page.goto('/projects?from=mail');
+  await expect(page).toHaveURL(/\/dashboard\?from=mail&show=projects$/);
+  const projects = page.getByRole('region', { name: 'Projects · 8' });
+  await expect(projects.getByRole('listitem')).toHaveCount(8);
+  await expect(page.getByTestId('resume')).toBeAttached();
+  await expect(projects.getByRole('heading', { name: 'Projects · 8' })).toBeFocused();
+  await atTop(page, 'Projects · 8');
+  await page.reload();
+  await expect(page.getByTestId('resume')).toBeAttached();
+  await expect(projects.getByRole('heading', { name: 'Projects · 8' })).toBeFocused();
+  await atTop(page, 'Projects · 8');
+  await page.goBack();
+  await expect(page).toHaveURL(/\/files(\?|$)/);
+
+  await page.goto('/studio?from=mail');
+  await expect(page).toHaveURL(/\/dashboard\?from=mail$/);
+  await expect(homeHeading(page)).toBeVisible();
+  await expect(projects.getByRole('listitem')).toHaveCount(6);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/files(\?|$)/);
+  // The addresses below them stay as they were.
+  const { id } = (await (await context.request.get('/api/projects')).json() as { id: string }[])[0];
+  await page.goto(`/projects/${id}`);
+  await expect(page).toHaveURL(new RegExp(`/projects/${id}$`));
+  await page.goto('/projects/new');
+  await expect(sheet(page)).toBeVisible();
+  await expect(page).toHaveURL(/\/dashboard$/);
+});
+
 test('a scene list that arrives while the person types takes neither the focus nor their words', async ({ page, context }) => {
   await fixtureOwner(context, 'studio-home-late-scenes');
   await made(context, 'Gallery study', [['Gallery A', 12, 8]]);
@@ -125,6 +161,22 @@ test('a scene list that arrives while the person types takes neither the focus n
   await expect(box).toBeFocused();
   await expect(box).toHaveValue('A narrow bar with brass lamps');
   await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('signing in at the old project address, or on all projects, comes back to all projects', async ({ page, context }) => {
+  await fixtureOwner(context, 'studio-home-sign-in');
+  const { email } = await (await context.request.get('/api/auth/user')).json() as { email: string };
+  for (const path of ['/projects', '/dashboard?show=projects']) {
+    await context.clearCookies();
+    await page.goto(path);
+    await page.getByTestId('button-login-email').click();
+    await page.getByTestId('input-email').fill(email);
+    await page.getByTestId('input-password').fill('test-password-123');
+    await authSlot();
+    await page.getByTestId('button-submit-email').click();
+    await expect(page, path).toHaveURL(/\/dashboard\?show=projects$/);
+    await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeFocused();
+  }
 });
 
 test('all projects have search, filters and both layouts at every size, by keyboard, and hand over to all scenes', async ({ page, context }) => {

@@ -288,7 +288,7 @@ describe("workspace chooser", () => {
     fireEvent.click(trigger);
     const list = await screen.findByRole("navigation", { name: "Workspaces" });
     expect(within(list).getByRole("link", { name: /First project/ }).getAttribute("href")).toBe("/projects/new");
-    expect(within(list).getByRole("link", { name: /Experience Studio/ }).getAttribute("href")).toBe("/studio");
+    expect(within(list).getByRole("link", { name: /Experience Studio/ }).getAttribute("href")).toBe("/dashboard");
     expect(within(list).getByRole("link", { name: /Connect/ }).textContent).toContain("G C");
     const review = within(list).getByRole("button", { name: /Review and installation/ });
     expect(review.getAttribute("aria-disabled")).toBe("true");
@@ -364,18 +364,18 @@ describe("Connect", () => {
     open("/apps");
     fireEvent.click(await screen.findByRole("button", { name: /Switch workspace/ }));
     const list = await screen.findByRole("navigation", { name: "Workspaces" });
-    expect(within(list).getByTestId("link-workspace-studio").getAttribute("href")).toBe("/studio");
+    expect(within(list).getByTestId("link-workspace-studio").getAttribute("href")).toBe("/dashboard");
   });
 });
 
 describe("Projects", () => {
   it("has its own name in the breadcrumb, a way back and a command, and no new rail or More item", async () => {
     serve(user);
-    open("/projects");
+    open("/projects/project-1");
     expect((await screen.findByRole("button", { name: /Switch workspace/ })).textContent).toBe("Projects");
     expect(screen.getByRole("link", { name: "Back to Scenes" }).getAttribute("href")).toBe("/dashboard");
     expect(screen.getByTestId("link-scenes").hasAttribute("aria-current")).toBe(false);
-    expect(document.querySelector('a[href="/projects"]')).toBeNull();
+    expect(within(screen.getByRole("navigation", { name: "Primary" })).queryByRole("link", { name: /Projects/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Open commands/ }));
     expect(within(await screen.findByRole("dialog", { name: "Commands" })).getByText("Go to Projects")).toBeTruthy();
   });
@@ -409,6 +409,32 @@ describe("scenes in Commands", () => {
     input = await screen.findByPlaceholderText("Find a command");
     fireEvent.change(input, { target: { value: "mirror" } });
     expect(await screen.findByText(/^Scenes could not be loaded to search/)).toBeTruthy();
+  });
+});
+
+describe("Studio home commands", () => {
+  it.each([["Go to Scenes", ""], ["Go to Studio", ""], ["Go to Projects", "?show=projects"]])("%s opens its part of the home", async (words, search) => {
+    serve(user);
+    open("/files");
+    fireEvent.click(await screen.findByRole("button", { name: /^Open commands/ }));
+    fireEvent.change(await screen.findByPlaceholderText("Find a command"), { target: { value: words } });
+    fireEvent.keyDown(screen.getByPlaceholderText("Find a command"), { key: "Enter" });
+    await waitFor(() => expect([window.location.pathname, window.location.search]).toEqual(["/dashboard", search]));
+  });
+
+  it.each([["/projects?checkout=cancelled&from=mail", "?from=mail&show=projects"], ["/studio?from=mail", "?from=mail"]])("%s leads there with its query, in its own place in the history", async (old, search) => {
+    window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-3" }));
+    // The list never answers, so nothing else can forget that scene.
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const path = new URL(String(input), "http://shell.test").pathname;
+      return path === "/api/dashboard/scenes" ? new Promise<Response>(() => {}) : Promise.resolve(Response.json(path === "/api/auth/user" ? user : []));
+    }));
+    const before = window.history.length;
+    open(old);
+    await waitFor(() => expect([window.location.pathname, window.location.search]).toEqual(["/dashboard", search]));
+    expect(window.history.length).toBe(before);
+    // The old address is no workspace: the last scene is still remembered.
+    expect(JSON.parse(window.localStorage.getItem("scenographist.shell.workspace")!).href).toBe("/studio/scene-3");
   });
 });
 

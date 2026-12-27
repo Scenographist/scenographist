@@ -139,10 +139,10 @@ test('the dock key does nothing where no dock is drawn', async ({ page }) => {
   await expect(expand).toHaveCount(0);
   await page.keyboard.press('`');
   expect(await stored(), 'Field').toBeNull();
-  await page.goto('/studio');
+  await page.goto('/dashboard');
   await expect(page.getByRole('heading', { name: 'Four blocks' })).toBeVisible({ timeout: 30_000 });
   await page.keyboard.press('`');
-  expect(await stored(), 'scene list').toBeNull();
+  expect(await stored(), 'Studio home').toBeNull();
   await page.goto(`/studio/${scene.id}`);
   await expect(expand).toBeVisible({ timeout: 30_000 });
   await page.keyboard.press('`');

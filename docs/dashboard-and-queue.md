@@ -46,11 +46,16 @@ other. The page has, in this order:
   filters, Scene options (cost per scene) and Recently deleted. "All projects" and
   "All scenes" change between the two long lists.
 - `?show=` also brings that list's heading to the top and gives it the focus, until
-  the person does something.
+  the person does something, also when that is before the list has arrived.
 - With no scene, Try a sample, Start blank and From brief take the place of
   Resume. With no project either, the row asks "What do you want to make?" above
   them and its button opens the free review. An earlier empty answer is read again
   first, and a failed list never counts as empty.
+
+`/projects` opens the home on all projects and `/studio` opens the home. Both keep
+the rest of their query and replace themselves, so Back does not return to them.
+`/projects/new`, `/projects/:id` and `/studio/:id` are pages of their own. Signing in
+with Google or X and coming back from Stripe open the plain home, `/dashboard`.
 
 In detail:
 

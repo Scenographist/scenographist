@@ -174,7 +174,7 @@ test('a remembered scene that was deleted is forgotten once Studio finds that ou
   await expect(page).toHaveURL(/\/apps$/);
   await expect(page.getByTestId('link-active-workspace')).toHaveCount(0);
   await chooser(page).click();
-  await expect(page.getByTestId('link-workspace-studio')).toHaveAttribute('href', '/studio');
+  await expect(page.getByTestId('link-workspace-studio')).toHaveAttribute('href', '/dashboard');
 });
 
 test('the rail does not offer a scene that was deleted, here or on another device', async ({ page, context }) => {
@@ -231,7 +231,9 @@ test('phone: the workspace name is whole, Connect keeps the scene, Projects has 
   await page.goto('/tasks');
   await find(page, 'Go to Projects');
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/\/projects$/);
+  await expect(page).toHaveURL(/\/dashboard\?show=projects$/);
+  await expect(page.getByRole('heading', { name: 'Projects · 1' })).toBeFocused();
+  await page.getByRole('link', { name: 'Harbour light', exact: true }).click();
   await expect(chooser(page)).toHaveText('Projects');
   const back = page.getByRole('link', { name: 'Back to Scenes' });
   expect((await back.boundingBox())!.height).toBeGreaterThanOrEqual(44);

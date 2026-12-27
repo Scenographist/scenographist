@@ -100,7 +100,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
     for (const title of titles) {
       const button = page.getByRole('button', { name: `Actions for ${title}` });
       await button.scrollIntoViewIfNeeded();
-      const card = page.locator('[data-testid^="card-project-"]').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+      const card = page.locator('[data-testid^="home-project-"]').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
       const [b, c] = [(await button.boundingBox())!, (await card.boundingBox())!];
       expect(b.x >= c.x && b.y >= c.y && b.x + b.width <= c.x + c.width && b.y + b.height <= c.y + c.height, `${title} in ${view}`).toBe(true);
       expect(await button.evaluate((e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), `${title} on top in ${view}`).toBe(true);
@@ -164,12 +164,13 @@ test('a project goes with its scenes and comes back with them; the list counts b
   await make(context, 'Synthetic fair', []);
   await page.goto('/projects');
   await expect(page.getByTestId('projects-total')).toHaveText('2 projects · 2 scenes');
-  await expect(page.getByTestId(`project-scenes-${first.id}`)).toContainText('2 scenes · last: Act two, 24.0 m × 18.0 m');
+  await expect(page.getByTestId(`home-project-${first.id}`)).toContainText('2 scenes · changed');
+  await expect(page.getByTestId(`home-project-${first.id}`)).toContainText('Last scene: Act two, 24.0 m × 18.0 m');
   await menu(page, 'Synthetic opera', 'Delete…');
   await expect(page.getByRole('alertdialog')).toContainText('goes to Recently deleted with its 2 scenes, its files and its conversations');
   await page.getByRole('button', { name: 'Delete project' }).click();
   await expect(page.getByTestId('projects-total')).toHaveText('1 project · 0 scenes');
-  await expect(page.getByRole('heading', { name: 'Projects', level: 1 })).toBeFocused();
+  await expect(page.getByRole('heading', { name: 'Projects · 1' })).toBeFocused();
   await page.locator('main').getByRole('link', { name: 'Recently deleted' }).click();
   await expect(page.getByRole('listitem').filter({ hasText: 'Synthetic opera' })).toContainText('Project with 2 scenes');
   await page.getByRole('button', { name: 'Restore Synthetic opera' }).click();
@@ -183,7 +184,7 @@ test('a project goes with its scenes and comes back with them; the list counts b
   await page.getByRole('button', { name: 'Project options' }).click();
   await page.getByRole('menuitem', { name: 'Delete project…' }).click();
   await page.getByRole('button', { name: 'Delete project' }).click();
-  await expect(page).toHaveURL(/\/projects$/);
+  await expect(page).toHaveURL(/\/dashboard\?show=projects$/);
   await expect(page.getByTestId('projects-total')).toHaveText('1 project · 0 scenes');
 
   // Its old address says so and leads to where it can be restored.

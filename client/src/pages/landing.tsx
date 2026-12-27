@@ -212,7 +212,7 @@ const focusRing =
 
 export default function LandingPage({ signedIn = false }: { signedIn?: boolean }) {
   const showcase = SHOWCASE.filter((s): s is ShowcaseItem & { src: string } => Boolean(s.src));
-  const studioHref = signedIn ? "/studio" : "/login";
+  const studioHref = signedIn ? "/dashboard" : "/login";
 
   return (
     <div className="dark min-h-screen overflow-x-clip bg-background font-mono text-sm text-foreground antialiased">

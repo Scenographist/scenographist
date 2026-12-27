@@ -132,7 +132,7 @@ export function useRailScene(on: boolean) {
   const { last, forget } = useLastWorkspace();
   const account = useAuth().user?.id;
   const here = sceneIdOf(location), before = last ? sceneIdOf(last.href) : undefined;
-  // Operations and the Studio's scene list replace the last workspace; the tab still knows its scene.
+  // Operations replaces the last workspace; the tab still knows its scene.
   const id = here ?? before ?? readOpenScene(account);
   const gone = useSceneRead(id) === "gone";
   const read = useRead((client) => {

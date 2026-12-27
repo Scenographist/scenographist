@@ -11,6 +11,7 @@ import type { EditConflict } from "@/lib/scene-outbox";
 import { LoadFailed, noAccess } from "@/components/no-access";
 import { Button } from "@/components/ui/button";
 import { formatLength } from "@/lib/units";
+import { SCENES_HREF } from "@/lib/workspaces";
 
 /** The open scene is gone or no longer this account's. Any other failed
  * refresh leaves the loaded scene, and edits not saved yet, on screen. */
@@ -44,7 +45,7 @@ export function SceneLoadFailed({
       )}
       others={
         <>
-          <Link href="/studio" className="inline-flex items-center underline touch:min-h-11">
+          <Link href={SCENES_HREF} className="inline-flex items-center underline touch:min-h-11">
             All scenes
           </Link>
           <Button variant="outline" className="touch:min-h-11" onClick={onNewScene}>

@@ -46,7 +46,7 @@ it("explains a failed scene load with Retry, All scenes and New empty scene", ()
   expect(screen.getByText("Storage unavailable")).toBeTruthy();
   expect(screen.queryByText(/502/)).toBeNull();
   expect(screen.getByText("Nothing was changed. Retrying usually works.")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "All scenes" }).getAttribute("href")).toBe("/studio");
+  expect(screen.getByRole("link", { name: "All scenes" }).getAttribute("href")).toBe("/dashboard?show=scenes");
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   fireEvent.click(screen.getByRole("button", { name: "New empty scene" }));
   expect(onRetry).toHaveBeenCalledTimes(1);

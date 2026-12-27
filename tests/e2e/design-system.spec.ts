@@ -71,10 +71,10 @@ test('keyboard focus, Projects recovery and established interfaces remain usable
   let failProjects = true;
   await page.route('**/api/projects', (route) => failProjects ? route.fulfill({ status: 503, body: JSON.stringify({ error: 'Project store unavailable' }) }) : route.continue());
   await page.goto('/projects');
-  await expect(page.getByRole('heading', { name: 'Projects unavailable' })).toBeVisible();
+  await expect(page.getByTestId('home-projects').getByRole('alert')).toContainText('Your projects could not be read.');
   failProjects = false;
-  await page.getByRole('button', { name: 'Retry loading projects' }).click();
-  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Retry reading projects' }).click();
+  await expect(page.getByRole('heading', { name: 'Projects · 1', exact: true })).toBeVisible();
   await page.getByRole('button', { name: /^Open commands/ }).click();
   await expect(page.getByRole('dialog', { name: 'Commands', exact: true })).toBeVisible();
   await expect(page.getByPlaceholder('Find a command')).toBeFocused();

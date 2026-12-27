@@ -1346,7 +1346,7 @@ describe("edge states (11 Dec)", () => {
     fireEvent.keyDown(lookup, { key: "s" });
     expect(window.location.pathname).toBe("/admin");
     fireEvent.keyDown(document.body, { key: "s" });
-    await waitFor(() => expect(window.location.pathname).toBe("/studio"));
+    await waitFor(() => expect(window.location.pathname).toBe("/dashboard"));
   });
 
   it("access refused on a later view: focus lands on the denied message, not the page body", async () => {

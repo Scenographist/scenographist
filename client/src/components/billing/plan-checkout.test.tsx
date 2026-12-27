@@ -161,7 +161,7 @@ it("on return from Stripe, blocks a second checkout and keeps checking until the
   serve(() => user(tier, tier === "concept" ? null : "cus_1", tier === "concept" ? null : "active"));
   render(<App />);
   expect(await screen.findByText("Thanks — confirming your payment")).toBeTruthy();
-  expect(window.location.search).toBe("?view=grid");
+  expect(window.location.search).toBe("?view=grid&show=projects");
   expect(localStorage.getItem("scenographist.checkout-pending")).not.toBeNull();
   // Still recorded as free: the plan page offers no second checkout.
   const before = userFetches;
@@ -229,7 +229,7 @@ it("reports a cancelled checkout without marking anything pending", async () => 
   render(<App />);
   expect(await screen.findByText("Checkout cancelled")).toBeTruthy();
   expect(screen.getByText("Nothing was charged.")).toBeTruthy();
-  expect(window.location.search).toBe("");
+  expect(window.location.search).toBe("?show=projects");
   expect(localStorage.getItem("scenographist.checkout-pending")).toBeNull();
 });
 
