@@ -221,7 +221,8 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
     if (projectsQuery.isError || filesQuery.isError) { setPhotoState("unavailable"); return; }
     if (!projectsQuery.isSuccess || !filesQuery.isSuccess) return;
     if (!project || !photo) { setPhotoState("unavailable"); return; }
-    if (opened.current === photo.id) return;
+    // The lists can fail to refresh and recover; the open file is still there.
+    if (opened.current === photo.id) { setPhotoState("ready"); return; }
     let live = true;
     const show = (base: ProjectFile | null, ready: () => void) => {
       const done = (img: HTMLImageElement | null) => {

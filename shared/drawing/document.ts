@@ -3,7 +3,8 @@
  * picture; Draw also finds the strokes and can go on with them. They are in
  * one iTXt chunk, so the picture and its strokes cannot come apart, and a
  * program that saves the picture again without the chunk leaves a plain PNG.
- * Erased strokes are still in the document.
+ * Erased strokes are still in the document, so it is taken out of a picture that
+ * is sent to a model (`withoutDrawing`).
  */
 import { z } from "zod";
 
@@ -43,13 +44,15 @@ const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const TABLE = Uint32Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
 const crc = (bytes: Uint8Array) => { let c = 0xffffffff; for (let i = 0; i < bytes.length; i++) c = TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
 interface Chunk { type: string; start: number; data: Uint8Array; end: number; sound: () => boolean }
-/** The chunks up to and with IEND; null when this is not a whole PNG. */
+/** A real 25 MB PNG has a few thousand. Millions of empty ones would take a gigabyte of memory to list. */
+export const MAX_PNG_CHUNKS = 20_000;
+/** The chunks up to and with IEND; null when this is not a whole PNG, or has too many. */
 function chunksOf(png: Uint8Array): Chunk[] | null {
   if (png.length < 20 || SIGNATURE.some((b, i) => png[i] !== b)) return null;
   const view = new DataView(png.buffer, png.byteOffset, png.byteLength), out: Chunk[] = [];
   for (let at = 8; at + 12 <= png.length;) {
     const length = view.getUint32(at), end = at + 12 + length, start = at;
-    if (end > png.length) return null;
+    if (end > png.length || out.length >= MAX_PNG_CHUNKS) return null;
     const type = String.fromCharCode(png[at + 4], png[at + 5], png[at + 6], png[at + 7]);
     out.push({ type, start, end, data: png.subarray(at + 8, at + 8 + length), sound: () => view.getUint32(end - 4) === crc(png.subarray(start + 4, end - 4)) });
     if (type === "IEND") return out;
@@ -74,6 +77,17 @@ export function withDrawing(png: Uint8Array, drawing: DrawingDocument): Uint8Arr
   chunk.set(text, 8 + HEAD.length);
   view.setUint32(chunk.length - 4, crc(chunk.subarray(4, chunk.length - 4)));
   const parts = [png.subarray(0, 8), ...chunks.filter((c) => !ours(c)).flatMap((c) => (c.type === "IEND" ? [chunk, png.subarray(c.start, c.end)] : [png.subarray(c.start, c.end)]))];
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const part of parts) { out.set(part, at); at += part.length; }
+  return out;
+}
+
+/** The same picture without any drawing in it. Bytes that are no whole PNG come back as they are. */
+export function withoutDrawing(png: Uint8Array): Uint8Array {
+  const chunks = chunksOf(png);
+  if (!chunks?.some(ours)) return png;
+  const parts = [png.subarray(0, 8), ...chunks.filter((c) => !ours(c)).map((c) => png.subarray(c.start, c.end))];
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let at = 0;
   for (const part of parts) { out.set(part, at); at += part.length; }

@@ -60,6 +60,7 @@ scene adds to a brief holds its strokes too.
 - More than 5,000 strokes, or 4 MB of them, are saved as a picture only.
 - **Erased and covered strokes stay in the file.** Somebody who is given the file
   from Files could read them. *Download* in Draw saves the picture without them.
+  A picture sent to a model goes without them (`withoutDrawing`).
 - Not built yet: reading rooms from the strokes, and lengths and labels.
 
 ## Acceptance evidence

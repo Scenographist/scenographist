@@ -1,6 +1,6 @@
 /** #1231: a drawing's strokes inside its PNG. The chunk layout is checked against bytes written out by hand here. */
 import { describe, expect, it } from "vitest";
-import { drawingDocument, drawingIn, MAX_DRAWING_ACTIONS, withDrawing, type DrawAction } from "../../shared/drawing/document";
+import { drawingDocument, drawingIn, MAX_DRAWING_ACTIONS, withDrawing, withoutDrawing, MAX_PNG_CHUNKS, type DrawAction } from "../../shared/drawing/document";
 
 /** A real 2 × 1 red PNG. */
 const RED = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4z8AARAAI/gH/xp559wAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
@@ -42,6 +42,18 @@ describe("a drawing in its PNG", () => {
     const other = withDrawing(RED, drawingDocument([line], null))!, at = text(other).indexOf('"version":1') + 10;
     other[at] = "2".charCodeAt(0);
     expect(drawingIn(other)).toBe("unreadable");
+  });
+  it("comes out again, leaving the picture as it was", () => {
+    expect(withoutDrawing(withDrawing(RED, drawingDocument([line], over))!)).toEqual(RED);
+    expect(withoutDrawing(RED)).toBe(RED);
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff]);
+    expect(withoutDrawing(jpeg)).toBe(jpeg);
+  });
+  it("does not list a picture with an absurd number of chunks", () => {
+    const empty = new Uint8Array(12 * (MAX_PNG_CHUNKS + 1)), out = new Uint8Array(RED.length + empty.length);
+    out.set(RED.slice(0, 33)); out.set(empty, 33); out.set(RED.slice(33), 33 + empty.length);
+    expect(drawingIn(out)).toBeNull();
+    expect(withDrawing(out, drawingDocument([line], null))).toBeNull();
   });
   it("is left out when there are too many strokes, or one that is off the sheet", () => {
     expect(withDrawing(RED, drawingDocument(Array(MAX_DRAWING_ACTIONS + 1).fill(line), null))).toBeNull();
