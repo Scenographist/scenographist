@@ -266,7 +266,7 @@ test('a key handed to a function that does the writing is listed for each call o
   const more = storage.inventory([{ path: 'client/src/x.ts', source: `${wrapper}\nexport function d() { remember("anything", "3"); }` }]).storage.map((r) => r.name);
   assert.ok(more.includes('anything'));
   // The key the issue's reviewer found missing by name.
-  assert.ok(committed(storage.OUTPUT).includes('| `breakdown-draft:<id>` | sessionStorage | `client/src/components/new-scene/new-scene-sheet.tsx` |'));
+  assert.ok(committed(storage.OUTPUT).includes('| `breakdown-draft:<id>` | sessionStorage | `client/src/components/new-scene/use-parts-draft.ts` |'));
 });
 
 test('a backslash before a pipe in a key does not split its table row', () => {

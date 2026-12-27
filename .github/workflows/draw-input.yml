@@ -4,6 +4,12 @@ on:
     paths:
       - client/src/pages/draw.tsx
       - client/src/components/new-scene/new-scene-sheet.tsx
+      - client/src/components/new-scene/brief-field.tsx
+      - client/src/components/new-scene/parts-table.tsx
+      - client/src/components/new-scene/reference-images.tsx
+      - client/src/components/new-scene/sketch-dialog.tsx
+      - client/src/components/new-scene/use-parts-draft.ts
+      - client/src/components/new-scene/use-scene-creation.ts
       # Speaking and sketching a brief in New scene (#155): the speech hook, the
       # photo address, the commands that open them, and the sheet and dialog the board sits in.
       - client/src/hooks/use-dictation.ts
@@ -58,6 +64,12 @@ on:
     paths:
       - client/src/pages/draw.tsx
       - client/src/components/new-scene/new-scene-sheet.tsx
+      - client/src/components/new-scene/brief-field.tsx
+      - client/src/components/new-scene/parts-table.tsx
+      - client/src/components/new-scene/reference-images.tsx
+      - client/src/components/new-scene/sketch-dialog.tsx
+      - client/src/components/new-scene/use-parts-draft.ts
+      - client/src/components/new-scene/use-scene-creation.ts
       # Speaking and sketching a brief in New scene (#155): the speech hook, the
       # photo address, the commands that open them, and the sheet and dialog the board sits in.
       - client/src/hooks/use-dictation.ts
