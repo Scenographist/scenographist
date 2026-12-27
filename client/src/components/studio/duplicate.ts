@@ -19,8 +19,27 @@ const ring = (n: number, dx: number, dz: number) => {
 };
 const RINGS = 60;
 
+/** Where no step of the rings fits: the place nearest to the middle, against the room's edges or what stands there.
+ * If there is a free place at all, one of these is. A millimetre is left, so that rounding makes no overlap. */
+function tightPlace(box: Box, inTheWay: Box[], bounds: Scene["bounds"]) {
+  for (const gap of [0.1, 0.001]) {
+    const stops = (axis: "x" | "z", among: Box[]) => {
+      const half = (box.max[axis] - box.min[axis]) / 2, end = Math.max(0, (axis === "x" ? bounds.width : bounds.depth) / 2 - half - gap);
+      return Array.from(new Set([0, end, -end, ...among.flatMap((o) => [o.min[axis] - half - gap, o.max[axis] + half + gap])])).filter((v) => Math.abs(v) <= end).sort((a, b) => Math.abs(a) - Math.abs(b));
+    };
+    let best: { x: number; z: number } | null = null;
+    for (const x of stops("x", inTheWay)) {
+      const strip = at(box, x, 0), beside = inTheWay.filter((o) => boxesOverlap(o, { min: { ...strip.min, z: -Infinity }, max: { ...strip.max, z: Infinity } }));
+      const z = stops("z", beside).find((z) => !beside.some((o) => boxesOverlap(o, at(box, x, z))));
+      if (z !== undefined && (!best || Math.hypot(x, z) < Math.hypot(best.x, best.z))) best = { x, z };
+    }
+    if (best) return best;
+  }
+  return null;
+}
+
 /** How far to move the copy, to the nearest place that is free and inside the room. An opening stays in its wall.
- * `fresh`: a new object, which may stay where it is, and has nothing it stands in already. */
+ * `fresh`: a new object in the middle, which may stay where it is, and has nothing it stands in already. */
 export function freePlace(scene: Scene, object: SceneObject, fresh = false) {
   const others = scene.objects.filter((o) => o.kind !== "part"), wall = object.kind === "opening" ? others.find((o) => o.id === object.parentId) : undefined;
   // Along a wall that leans there is no level way to go.
@@ -41,7 +60,7 @@ export function freePlace(scene: Scene, object: SceneObject, fresh = false) {
         if (!outsideBounds(at(room, moved.x, moved.z), scene.bounds) && inWall(place) && !inTheWay.some((other) => boxesOverlap(other, place))) return moved;
       }
   }
-  return null;
+  return fresh ? tightPlace(box, inTheWay, scene.bounds) : null;
 }
 
 /** Only what is all in the object itself: no model, no parts or children, and nothing that a lock keeps in place, as

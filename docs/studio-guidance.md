@@ -81,7 +81,7 @@ saved edits, and it is neither of them.
 (`add-shape.ts`). Bench, Plinth and Screen are plain boxes with that name. It is open by
 itself in a scene with nothing in it, and closed to one button in any other; a phone has it in
 Scene tools. The shape goes to the free place nearest to the middle of the room, by the same
-rule as Duplicate, and is selected. One larger than the room is cut to fit, and a line says
+rule as Duplicate, or else against the room's edges or what stands there, and is selected. One larger than the room is cut to fit, and a line says
 to what size. With no free place found, or with the structure locked, the line says so and
 nothing is added. It is saved and undone like any other edit, and costs nothing.
 

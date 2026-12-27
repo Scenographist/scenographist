@@ -53,6 +53,17 @@ it("finds a corner that is still free, and adds nothing to a full room", () => {
   expect(addShape(blank(bounds, [box("Mass", { size: { width: 6, depth: 6, height: 3 }, position: { x: 0, y: 1.5, z: 0 } })]), "Bench")).toEqual({ text: "No free place was found for a bench. Nothing was added." });
 });
 
+it("uses the room beside what is there, not only whole steps from the middle", () => {
+  // The Fair stand's room takes all six.
+  put(blank({ width: 6, depth: 4, height: 3 }), ...SHAPE_NAMES);
+  const counter = blank({ width: 6, depth: 4, height: 3 }, [box("Counter", { size: { width: 1, depth: 4, height: 1 }, position: { x: -0.6, y: 0.5, z: 0 } })]);
+  for (const shape of ["Wall", "Platform"] as const) expect(put(counter, shape).objects[1].position.x).toBeGreaterThan(0);
+  // Too narrow for a gap of 0.1 m on both sides, and too narrow at all.
+  const slot = (width: number) => blank({ width: 6, depth: 4, height: 3 }, [box("Left", { size: { width: 3, depth: 4, height: 3 }, position: { x: -1.5, y: 1.5, z: 0 } }), box("Right", { size: { width: 3 - width, depth: 4, height: 3 }, position: { x: 1.5 + width / 2, y: 1.5, z: 0 } })]);
+  put(slot(2.01), "Platform");
+  expect(addShape(slot(1.99), "Platform").op).toBeUndefined();
+});
+
 it("stands inside a room or a World, which are around it and not in the way", () => {
   const scene = blank(undefined, [box("Room", { kind: "volume", size: { width: 10, depth: 6, height: 3 }, position: { x: 0, y: 1.5, z: 0 } })]);
   expect(addShape(scene, "Bench").op!.object.position).toMatchObject({ x: 0, z: 0 });

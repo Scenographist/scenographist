@@ -274,6 +274,16 @@ test('a shape larger than the room is cut to fit, and only an assumed height is 
   await expect.poll(async () => (await read()).objects[0]?.size).toEqual({ width: 2.8, depth: 0.1, height: 2 });
 });
 
+test('a small stand takes all six shapes', async ({ page, context }) => {
+  const read = await blank(page, context, 'stand', { bounds: { width: 6, depth: 4, height: 3 } });
+  const names = ['Wall', 'Bench', 'Plinth', 'Screen', 'Platform', 'Person'];
+  for (const name of names) {
+    await page.getByRole('group', { name: 'Add a shape' }).getByRole('button', { name, exact: true }).press('Enter');
+    await expect(page.getByTestId('add-note')).toHaveText(`${name} added at its usual size.`);
+  }
+  await expect.poll(async () => (await read()).objects.map((o) => o.name)).toEqual(names);
+});
+
 test.describe('a blank scene on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   test('shapes are in Scene tools, and the scene keeps its share', async ({ page, context }) => {
