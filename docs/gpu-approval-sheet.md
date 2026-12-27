@@ -105,7 +105,7 @@ Measured on the fixture scene on 27 December. A real scene with textures will be
 | Released renders | as above | As long as the scene | Counts against the customer's storage |
 | Bundles | 141 MB | The approved one and the two before it | 0.5 GB without a GPU renderer |
 
-**Cost, verified:** Cloudflare's [published R2 price](https://developers.cloudflare.com/r2/pricing/), read on 27 December 2026, is $0.0185 per GB a month from 2027 (existing accounts from 15 March), after 10 GB free. Reading out is free. So 50 GB is about $0.74 a month and 100 GB about $1.67. Writes cost $4.50 per million after the first million; one attempt makes a handful. **Storage is not what makes the farm expensive.** The ceiling is there to catch a fault.
+**Cost:** at the limits above, storage is a small part of what the farm would cost. Check the current [R2 price page](https://developers.cloudflare.com/r2/pricing/) before you approve; no price is recorded here. The ceiling is there to catch a fault.
 
 - **Deleting is final.** Logs are the only class with clean-up code, and it is off until a number of days is recorded.
 
