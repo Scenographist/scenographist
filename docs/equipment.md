@@ -176,7 +176,7 @@ Under **Production equipment**, the inventory lists every component, whether the
 
 - No setting gives the pipe diameter (48 mm), the seat back height (0.85 m) or the thickness of a curved LED wall (0.1 m). These are drawing values, not product data.
 - `exactRig` turns a scene into one native composition, which the take compiler accepts, and lists every piece that would stop a final render. **Render still** on a take shows that list. No final render is offered in the product yet.
-- A composition holds up to 64 shapes, 256 pieces and 300,000 triangles. Beyond that a piece is refused with that reason.
+- A composition holds up to 64 shapes, 256 pieces and 200,000 triangles. Beyond that a piece is refused with that reason.
 - The glTF, USD and MVR files still write equipment as plain boxes.
 
 **Native assets → Production shapes** adds the same shapes by hand, with a drape, a cyclorama and a deck as well. See [Native starter assets](native-starter.md).
