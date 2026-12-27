@@ -410,7 +410,7 @@ describe("admin readiness: configured is not verified (billing)", () => {
     return `t=${t},v1=${[...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
   };
   const deliver = async (id: string, type: string, object: Record<string, unknown> = {}) => {
-    const payload = JSON.stringify({ id, type, created: Math.floor(NOW / 1000), data: { object } });
+    const payload = JSON.stringify({ livemode: false, id, type, created: Math.floor(NOW / 1000), data: { object } });
     const res = await request("/api/stripe/webhook", { method: "POST", headers: { "Content-Type": "application/json", "stripe-signature": await sign(payload) }, body: payload });
     expect(res.status).toBe(200);
   };

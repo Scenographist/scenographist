@@ -244,12 +244,17 @@ async function referenceImages(env: Env, keys: string[]) {
   }
   return images;
 }
+/** What one breakdown call is priced as. */
+export const breakdownJob = (referenceCount: number) =>
+  ({ kind: "breakdown", provider: breakdownProvider(referenceCount), quality: "draft" }) as const;
 /** A run that has not finished after this long was interrupted. */
 export const STALE_WORKING_MS = 3 * 60 * 1000;
 export async function runBreakdown(
   env: Env,
   id: string,
   model: BreakdownModel = defaultBreakdownModel,
+  /** From confirmCall(). Null when the call is not charged. */
+  callId: string | null = null,
 ) {
   const record = await env.DB.prepare("SELECT * FROM breakdowns WHERE id=?")
     .bind(id)
@@ -276,8 +281,8 @@ export async function runBreakdown(
     assertProvider(provider);
     if (provider === "workersai-vision")
       run.images = await referenceImages(env, breakdown.referenceKeys);
-    // Each run has its own id: a retry is a new call at a new price.
-    await chargeCall(env, record.user_id, `breakdown-${id}-${record.updated_at}`, { kind: "breakdown", provider, quality: "draft" }, async (call) => {
+    // A retry is a new press with its own id and price.
+    await chargeCall(env, record.user_id, callId, breakdownJob(breakdown.referenceKeys.length), async (call) => {
     let raw: unknown;
     try {
       call.sent();

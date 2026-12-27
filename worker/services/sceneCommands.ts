@@ -9,7 +9,7 @@
 import { requireEntitlement } from "./entitlements";
 import { z } from "zod";
 import type { Env } from "../env";
-import { ApiError, badRequest, notFound, serviceUnavailable } from "../lib/errors";
+import { ApiError, badRequest, capabilityRefused, notFound, serviceUnavailable } from "../lib/errors";
 import { id, now, objectId as newObjectId } from "../lib/ids";
 import { assistanceModelDecision } from "./assistanceModels";
 import { gatewayOptions } from "./generation";
@@ -19,6 +19,7 @@ import { writeScene, sceneRequest } from "./scene";
 import { confirmedRun, type Priced } from "./job-credits";
 import { candidateCredits, candidateProvider, dressableObject, newCandidate } from "./dress";
 import { pricedJob } from "./jobs";
+import { studioJobs } from "./pricing";
 import {
   applyOps,
   blockoutSettings,
@@ -347,6 +348,9 @@ If a phrase could mean more than one object, return no call for it and set
 export const defaultCommandModel: CommandModel = async (env, request) => {
   if (!assistanceModelDecision(COMMAND_MODEL, "structured-text").ok || !env.AI)
     throw serviceUnavailable("Command inference is unavailable. Use the Studio inspector to edit directly.");
+  // This call has no price and nothing charges for it, so it stays off wherever work is charged.
+  if (studioJobs.charge)
+    throw capabilityRefused("Editing by written command has no approved price yet. Nothing was sent or charged.", "analysis.commands", "price_missing");
 
   const result = await env.AI.run(
     COMMAND_MODEL,
@@ -476,6 +480,8 @@ export interface CommandGuard {
   baseRevision: number;
   /** The credits the preview showed. Needed when a call costs credits. */
   credits?: number;
+  /** A stored proposal can be applied once, and is planned again when the scene has moved on. Never read from a request. */
+  commandId?: string;
 }
 export interface CommandInput {
   instruction: string;
@@ -485,7 +491,7 @@ export interface CommandInput {
 
 /** The same request always gets the same command id, so the primary key admits it once. */
 const guardedId = async (userId: string, sceneId: string, input: CommandInput) =>
-  `cmd-${(await sha256Hex(canonicalJson({ userId, sceneId, ...input }))).slice(0, 32)}`;
+  input.guard?.commandId ?? `cmd-${(await sha256Hex(canonicalJson({ userId, sceneId, ...input }))).slice(0, 32)}`;
 
 async function sceneLog(env: Env, userId: string, sceneId: string, since: number) {
   const response = await sceneRequest(env, userId, sceneId, `/log?since=${since}`);
@@ -542,12 +548,13 @@ export async function applyCommand(
   // instead of applying the batch again.
   let batchRevision: number | null = null;
   if (guard && scene.revision !== guard.baseRevision) {
-    const [next] = await sceneLog(env, userId, sceneId, guard.baseRevision);
-    if (next?.revision !== guard.baseRevision + 1 || next.commandId !== commandId)
+    const log = await sceneLog(env, userId, sceneId, guard.baseRevision);
+    const next = guard.commandId ? log.find((entry) => entry.commandId === commandId) : log[0];
+    if (!guard.commandId && (next?.revision !== guard.baseRevision + 1 || next.commandId !== commandId))
       throw new ApiError(409, "The scene changed since this preview. Send the request again to check it.", {
         revision: scene.revision,
       });
-    batchRevision = next.revision;
+    batchRevision = next?.revision ?? null;
   }
   const resumed = batchRevision !== null;
   const context = await planContext(env, userId, scene, input.calls);

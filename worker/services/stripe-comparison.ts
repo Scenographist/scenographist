@@ -74,7 +74,7 @@ export async function compareWithStripe(db: D1Database, secret: string, days: nu
       continue;
     }
     // Asks the webhook's own rules, which only read here. It throws when they cannot place the payment.
-    const expected = await planCreditEvent(db, event).then((plan) => (plan?.effects.length ?? 0) > 0, () => true);
+    const expected = await planCreditEvent(db, event, secret).then((plan) => (plan?.effects.length ?? 0) > 0, () => true);
     if (expected) found["not-in-ledger"].add(record.id);
   }
   if (complete) for (const row of results) if (row.inside && !listed.has(row.id)) found["not-in-stripe"].add(row.id);
