@@ -1,4 +1,4 @@
-/** What GET /api/billing/credits and GET /api/billing/credits/history answer. Amounts are whole microcredits. */
+/** What the routes under /api/billing/credits answer. Amounts are whole microcredits, except a pack's: whole credits. */
 
 /** The balance answer names at most this many amounts, in the order they are used. */
 export const CREDIT_LOTS_LISTED = 100;
@@ -46,3 +46,21 @@ export interface CreditHistoryPage {
   /** Asks for the page after this one. Null when nothing is older. */
   nextBefore: number | null;
 }
+
+/** GET /api/billing/credits/top-ups. An empty list means credits are not for sale. */
+export interface CreditOffers {
+  offered: boolean;
+  reason: string;
+  /** `amount` is in the currency's smallest unit. */
+  packs: { id: string; credits: number; amount: number; currency: string }[];
+  /** Null never expires. */
+  expiresAfterDays: number | null;
+}
+
+/**
+ * GET /api/billing/credits/purchases/:sessionId.
+ * `added`: the ledger holds the credits. `confirming`: finished on Stripe's page, and the
+ * credits are not recorded yet. `failed`: a delayed payment did not go through.
+ * `not_paid`: Stripe's page was never finished.
+ */
+export type TopUpPurchase = { state: "added"; microcredits: number } | { state: "confirming" | "failed" | "not_paid" };

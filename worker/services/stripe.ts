@@ -52,12 +52,12 @@ const STRIPE_TIMEOUT_MS = 15_000;
  * One request to Stripe. A read is tried a second time when Stripe did not answer
  * or was at fault. A write is not: its caller repeats it with the same
  * idempotency key. Stripe's own message is never passed on: it can name the
- * customer.
+ * customer. `missing` is the answer when Stripe has no such record.
  */
 async function stripeRequest<T>(
   secretKey: string,
   path: string,
-  init: { method?: string; body?: Record<string, string>; idempotencyKey?: string } = {},
+  init: { method?: string; body?: Record<string, string>; idempotencyKey?: string; missing?: T } = {},
 ): Promise<T> {
   const method = init.method ?? "GET";
   const attempts = method === "GET" ? 2 : 1;
@@ -83,6 +83,7 @@ async function stripeRequest<T>(
       console.error("Stripe did not answer", { attempts: attempt });
       throw new ApiError(504, "The payment provider did not answer. Try again in a moment.");
     }
+    if (response.status === 404 && init.missing !== undefined) return init.missing;
     const failure = (await response.json().catch(() => null)) as { error?: { type?: unknown; code?: unknown } } | null;
     const name = (value: unknown) => (typeof value === "string" && /^[a-z_]{1,60}$/.test(value) ? value : null);
     console.error("Stripe request failed", { status: response.status, type: name(failure?.error?.type), code: name(failure?.error?.code) });
@@ -260,6 +261,12 @@ export function createTopUpSession(
         : { customer_creation: "always", ...(params.email ? { customer_email: params.email } : {}) }),
     },
   });
+}
+
+/** One payment page with its payment, to see how a purchase ended. Null when Stripe has no such page. */
+export function getTopUpSession(secretKey: string, id: string): Promise<Record<string, unknown> | null> {
+  return stripeRequest<Record<string, unknown> | null>(
+    secretKey, `/checkout/sessions/${encodeURIComponent(id)}?expand[]=payment_intent`, { missing: null });
 }
 
 export async function getSubscription(

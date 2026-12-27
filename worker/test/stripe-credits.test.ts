@@ -233,9 +233,108 @@ describe("buying credits", () => {
     expect([await account(), logged().length]).toEqual([null, 1]);
   });
 
+  it("comes back to a page that names the purchase, also for an account Stripe does not know yet", async () => {
+    const bodies: URLSearchParams[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(new URLSearchParams(String(init.body)));
+      return Response.json({ id: "cs_1", url: "https://checkout.stripe.com/c/pay/1" });
+    }));
+    expect((await buy()).status).toBe(200);
+    expect(bodies[0].get("success_url")).toMatch(/\/settings\?purchase=\{CHECKOUT_SESSION_ID\}$/);
+    expect(bodies[0].get("cancel_url")).toMatch(/\/settings\?purchase=cancelled$/);
+    expect(Object.fromEntries(bodies[0])).toMatchObject({ customer_creation: "always", customer_email: user.email });
+    await link("cus_1");
+    await buy({ operationId: "top-up-operation-2" });
+    expect([bodies[1].get("customer"), bodies[1].get("customer_creation"), bodies[1].get("customer_email")]).toEqual(["cus_1", null, null]);
+  });
+
+  it("is not offered with a key that the purchase would refuse", async () => {
+    const original = env.STRIPE_SECRET_KEY;
+    try {
+      env.STRIPE_SECRET_KEY = "sk_live_synthetic";
+      expect(await offers()).toEqual({ offered: false, reason: "setting_missing", expiresAfterDays: null, packs: [] });
+      expect((await buy()).status).toBe(503);
+    } finally { env.STRIPE_SECRET_KEY = original; }
+  });
+
   it("still honours a payment for an amount that is no longer sold", async () => {
     await send(paid({ amount_subtotal: 400, metadata: { userId: user.id, packId: "old", purpose: "credit_top_up" } }));
     expect(await rows()).toEqual([["top_up", 5]]);
+  });
+});
+
+describe("how one purchase stands", () => {
+  const ID = "cs_test_a1B2c3";
+  const ask = (as = user, id = ID) => requestAs(as, `/api/billing/credits/purchases/${id}`);
+  /** Stripe's answer for the purchase, with the payment as our read asks for it. */
+  const page = (extra: object = {}) => ({
+    id: ID, mode: "payment", status: "complete", payment_status: "paid", payment_intent: { id: "pi_top", status: "succeeded" }, customer: "cus_1",
+    client_reference_id: user.id, metadata: { userId: user.id, packId: "ten", purpose: "credit_top_up" }, ...extra,
+  });
+  const stripe = (answer: () => Response | Promise<Response>) => {
+    const fetched = vi.fn(async (_url: string, _init?: RequestInit) => answer());
+    vi.stubGlobal("fetch", fetched);
+    return fetched;
+  };
+  const state = async (extra?: object) => { stripe(() => Response.json(page(extra))); return (await ask()).json(); };
+
+  it("says added only once the ledger has the credits, and asking adds nothing", async () => {
+    expect(await state()).toEqual({ state: "confirming" });
+    expect(await state()).toEqual({ state: "confirming" });
+    expect(await account()).toBeNull();
+    await send(paid());
+    const fetched = stripe(() => Response.json(page()));
+    const answers = await Promise.all([ask(), ask()]);
+    for (const res of answers) {
+      expect([res.status, res.headers.get("Cache-Control")]).toEqual([200, "private, no-store"]);
+      expect(await res.json()).toEqual({ state: "added", microcredits: 10 * M });
+    }
+    expect(fetched.mock.calls.map(([url, init]) => [url, init?.method])).toEqual(Array(2).fill([`https://api.stripe.com/v1/checkout/sessions/${ID}?expand[]=payment_intent`, "GET"]));
+    expect(await rows()).toEqual([["top_up", 10]]);
+    // What is sold now does not matter for a purchase already made.
+    creditPolicy.topUps = null;
+    expect(await state()).toEqual({ state: "added", microcredits: 10 * M });
+  });
+
+  it.each([
+    ["left open", { status: "open", payment_status: "unpaid", payment_intent: null }, "not_paid"],
+    ["left until it expired", { status: "expired", payment_status: "unpaid", payment_intent: null }, "not_paid"],
+    ["paid by a slow method", { payment_status: "unpaid", payment_intent: { id: "pi_top", status: "processing" } }, "confirming"],
+    ["paid by a slow method that then failed", { payment_status: "unpaid", payment_intent: { id: "pi_top", status: "requires_payment_method" } }, "failed"],
+    ["cancelled after it was finished", { payment_status: "unpaid", payment_intent: { id: "pi_top", status: "canceled" } }, "failed"],
+  ])("knows a purchase that was %s", async (_, extra, expected) => {
+    expect(await state(extra)).toEqual({ state: expected });
+  });
+
+  it("is told to nobody else, and says no more than for an id that does not exist", async () => {
+    await send(paid());
+    const other = await registerUser("other-buyer@example.test");
+    stripe(() => Response.json(page()));
+    const theirs = await ask(other), refused = await theirs.json() as { error: string };
+    stripe(() => Response.json({ error: { type: "invalid_request_error", code: "resource_missing", message: `No such checkout.session: ${ID}` } }, { status: 404 }));
+    const none = await ask(), missing = await none.json() as { error: string };
+    expect([theirs.status, none.status, refused.error, missing.error]).toEqual([404, 404, "Not found", "Not found"]);
+    // Another kind of checkout of this account is not a purchase of credits.
+    stripe(() => Response.json(page({ mode: "subscription", metadata: { userId: user.id } })));
+    expect((await ask()).status).toBe(404);
+    expect(logged()).toEqual([]);
+  });
+
+  it("sends Stripe nothing that is not shaped like its id", async () => {
+    const fetched = stripe(() => Response.json(page()));
+    for (const id of ["cs_1", "pi_top", "cs_test_", "cs_test_a%2F..%2Fcustomers", "cs_test_a%3Fexpand", "%7BCHECKOUT_SESSION_ID%7D", `cs_test_${"a".repeat(201)}`])
+      expect((await ask(user, id)).status, id).toBe(404);
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("says that it cannot tell when Stripe cannot be read, and never logs the id", async () => {
+    stripe(() => { throw new Error("no network"); });
+    expect((await ask()).status).toBe(504);
+    stripe(() => Response.json({ error: { type: "api_error", message: ID } }, { status: 500 }));
+    expect((await ask()).status).toBe(502);
+    expect(JSON.stringify(errors.mock.calls)).not.toContain(ID);
+    const original = env.STRIPE_SECRET_KEY;
+    try { env.STRIPE_SECRET_KEY = undefined; expect((await ask()).status).toBe(503); } finally { env.STRIPE_SECRET_KEY = original; }
   });
 });
 

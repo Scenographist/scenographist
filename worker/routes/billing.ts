@@ -3,15 +3,17 @@ import { creditAccount, creditHistory } from "../services/credit-ledger";
 import { isMonthlyPlanPrice, planOnSale } from "../../shared/billing-sale";
 import { pendingCheckout, startBillingCheckout } from "../services/billing-checkout";
 import type { BillingStatus } from "../../shared/billing-status";
+import type { CreditOffers } from "../../shared/credit-account";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
-import { badRequest, capabilityRefused, ApiError } from "../lib/errors";
+import { badRequest, capabilityRefused, notFound, ApiError } from "../lib/errors";
 import { parseBody } from "./projects";
 import { now } from "../lib/ids";
 import {
   createPortalSession,
   createTopUpSession,
+  getTopUpSession,
   listPrices,
   listCustomerSubscriptions,
   verifyWebhookSignature,
@@ -24,7 +26,7 @@ import {
 
 import { rateLimit } from "../middleware/rateLimit";
 import { creditPolicy } from "../services/credit-policy";
-import { assertSameMode, findPack, planCreditEvent } from "../services/stripe-credits";
+import { assertSameMode, findPack, planCreditEvent, topUpPurchase, TOP_UP_SESSION_ID } from "../services/stripe-credits";
 
 const billing = new Hono<AppEnv>();
 
@@ -65,7 +67,8 @@ const topUpUnavailable = () => capabilityRefused("Credits are not for sale yet. 
 billing.get("/api/billing/credits/top-ups", (c) => {
   c.header("Cache-Control", "private, no-store");
   const policy = creditPolicy.topUps;
-  const configured = !!c.env.STRIPE_SECRET_KEY?.trim() && !!c.env.STRIPE_WEBHOOK_SECRET?.trim();
+  // The same rule as the purchase itself: never offer what it would refuse.
+  const configured = !unusableCheckoutSettings(c.env).length;
   return c.json({
     offered: !!policy && configured,
     reason: !policy ? "price_missing" : configured ? "ok" : "setting_missing",
@@ -73,7 +76,7 @@ billing.get("/api/billing/credits/top-ups", (c) => {
       ? policy.packs.filter((pack) => !pack.retired).map(({ id, credits, amount, currency }) => ({ id, credits, amount, currency }))
       : [],
     expiresAfterDays: policy && policy.lifetime !== "never" ? policy.lifetime.days : null,
-  });
+  } satisfies CreditOffers);
 });
 
 const topUpSchema = z.object({
@@ -99,18 +102,33 @@ billing.post("/api/billing/credits/top-up", rateLimit("RL_GENERATION"), async (c
   ]);
   const refuse = (message: string, reason: string) => new ApiError(409, `${message} Nothing was charged.`, { reason });
   if (account?.frozen) throw refuse("A payment on this account is disputed.", "frozen");
-  if ((today ?? 0) >= policy.perDay) throw refuse(`You can buy credits ${policy.perDay} times in 24 hours.`, "top_up_count");
+  if ((today ?? 0) >= policy.perDay) throw refuse(`You can buy credits ${policy.perDay === 1 ? "once" : `${policy.perDay} times`} in 24 hours.`, "top_up_count");
   if ((account?.available ?? 0) / 1_000_000 + pack.credits > policy.maxBalanceCredits)
-    throw refuse(`An account can hold at most ${policy.maxBalanceCredits} credits.`, "max_balance");
+    throw refuse(`An account can hold at most ${policy.maxBalanceCredits} credits, and this amount would pass that.`, "max_balance");
   const origin = new URL(c.req.url).origin;
   const session = await createTopUpSession(secret, {
     userId: user.id, operationId, packId: pack.id, priceId: pack.priceId,
     customerId: user.stripeCustomerId ?? null, email: user.email ?? null,
-    successUrl: `${origin}/settings?credits=paid`, cancelUrl: `${origin}/settings?credits=cancelled`,
+    // Stripe puts the id of this purchase in place of the braces.
+    successUrl: `${origin}/settings?purchase={CHECKOUT_SESSION_ID}`, cancelUrl: `${origin}/settings?purchase=cancelled`,
   });
   if (!session.url) throw new ApiError(409, "This purchase was already completed or has expired. Start a new one.");
   c.header("Cache-Control", "private, no-store");
   return c.json({ url: session.url });
+});
+
+/**
+ * How one purchase stands, for the person who started it. It grants nothing and
+ * writes nothing. An id that is not theirs is answered like one that does not exist.
+ */
+billing.get("/api/billing/credits/purchases/:sessionId", async (c) => {
+  c.header("Cache-Control", "private, no-store");
+  const id = c.req.param("sessionId");
+  if (!TOP_UP_SESSION_ID.test(id)) throw notFound();
+  const secret = requireStripe(c.env.STRIPE_SECRET_KEY);
+  const purchase = await topUpPurchase(c.env.DB, c.get("userId"), await getTopUpSession(secret, id));
+  if (!purchase) throw notFound();
+  return c.json(purchase);
 });
 
 /** The recorded plan, and whether a payment still waits for the webhook, the same on every device. */

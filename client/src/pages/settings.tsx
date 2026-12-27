@@ -18,7 +18,9 @@ import { useTheme } from "@/components/theme-provider";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 import { PlanChooser } from "@/components/billing/plan-chooser";
+import { PurchaseResult } from "@/components/billing/purchase-result";
 import { TokenBalance } from "@/components/billing/token-balance";
+import { AddCredits } from "@/components/billing/top-up-dialog";
 import { useShortcut } from "@/lib/shortcuts";
 import { ApiTokensPanel } from "@/components/live-link/api-tokens-panel";
 
@@ -129,6 +131,8 @@ export default function SettingsPage() {
           </Button>
         </header>
 
+        <PurchaseResult />
+
         {/* On a phone the sections make one long column, so each is one tap away (#154). */}
         <nav aria-label="Settings sections" className="flex flex-wrap gap-2 sm:hidden">
           {sections.map(({ id, label }) => (
@@ -144,9 +148,12 @@ export default function SettingsPage() {
             <Separator />
             <div className="flex flex-wrap items-start justify-between gap-4">
               <TokenBalance />
-              <Button asChild variant="outline" className={touch}>
-                <Link href="/settings/plans" data-testid="link-plans">See plans</Link>
-              </Button>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button asChild variant="outline" className={touch}>
+                  <Link href="/settings/plans" data-testid="link-plans">See plans</Link>
+                </Button>
+                <AddCredits />
+              </div>
             </div>
           </Section>
 

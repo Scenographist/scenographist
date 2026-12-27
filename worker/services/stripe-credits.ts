@@ -13,6 +13,7 @@ import { invoicePayment, priceLookupKey, usableStripeKey, type StripeEvent } fro
 import { creditPolicy, expiryOf, wholeCredits, type CreditPack } from "./credit-policy";
 import { creditEntry, type Fragment } from "./credit-ledger";
 import { ApiError } from "../lib/errors";
+import type { TopUpPurchase } from "../../shared/credit-account";
 
 const MICRO = 1_000_000;
 
@@ -156,6 +157,27 @@ async function topUp(db: D1Database, event: StripeEvent): Promise<CreditPlan> {
         : []),
     ],
   };
+}
+
+/** Shaped like Stripe's id of a payment page, so that nothing else reaches Stripe's address. */
+export const TOP_UP_SESSION_ID = /^cs_(test|live)_[A-Za-z0-9_]{1,200}$/;
+
+/**
+ * How one purchase stands, for the account that started it; null for anyone else.
+ * Only the ledger says that credits were added. Stripe says the rest.
+ */
+export async function topUpPurchase(db: D1Database, userId: string, session: Json | null): Promise<TopUpPurchase | null> {
+  if (!session || object(session.metadata).purpose !== TOP_UP || session.client_reference_id !== userId) return null;
+  const payment = idOf(session.payment_intent);
+  const added = payment
+    ? await db.prepare("SELECT microcredits FROM credit_ledger WHERE source_id = ? AND user_id = ? AND kind = 'top_up'")
+      .bind(`payment:${payment}`, userId).first<number>("microcredits")
+    : null;
+  if (added !== null) return { state: "added", microcredits: added };
+  if (session.status !== "complete") return { state: "not_paid" };
+  // A delayed payment that fails goes back to waiting for a payment method, on a page that is already closed.
+  const outcome = object(session.payment_intent).status;
+  return { state: session.payment_status === "unpaid" && (outcome === "requires_payment_method" || outcome === "canceled") ? "failed" : "confirming" };
 }
 
 /**

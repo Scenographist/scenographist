@@ -131,6 +131,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/billing/credits/history": "session",
   "GET /api/billing/credits/top-ups": "session",
   "POST /api/billing/credits/top-up": "session",
+  "GET /api/billing/credits/purchases/:sessionId": "owner",
   "GET /api/billing/status": "session",
   "POST /api/stripe/checkout": "session",
   "POST /api/stripe/portal": "session",
@@ -332,6 +333,7 @@ const PNG = Uint8Array.from(atob(calibratedPhotoPng), (c) => c.charCodeAt(0));
 const GLB = new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]);
 const NOTE = new TextEncoder().encode(`${MARK} file bytes`);
 const HEX = "a".repeat(64);
+const PURCHASE = "cs_test_matrixOwner";
 
 let alice: TestUser, bob: TestUser;
 type Ids = Awaited<ReturnType<typeof ownerFixture>>;
@@ -521,12 +523,12 @@ function ownerPath(route: string, f: Ids): string {
     ["/api/projects/", f.project], ["/api/scenes/", f.scene], ["/api/scene-creations/", f.creation], ["/api/takes/", f.take], ["/api/tasks/", f.task],
     ["/api/sprints/", f.sprint], ["/api/tokens/", f.token], ["/api/live-links/proposals/", "prop-a"],
     ["/api/breakdowns/", f.breakdown], ["/api/commands/", f.command], ["/api/exports/", f.pkg],
-    ["/api/generate/jobs/", "job-done"], ["/api/jobs/", "job-done"], ["/api/review-links/", f.link], ["/api/chats/", f.chat],
+    ["/api/billing/credits/purchases/", PURCHASE], ["/api/generate/jobs/", "job-done"], ["/api/jobs/", "job-done"], ["/api/review-links/", f.link], ["/api/chats/", f.chat],
   ];
   const id = first.find(([prefix]) => path.startsWith(prefix))?.[1];
   if (!id) throw new Error(`No fixture for ${route}`);
   return path
-    .replace(/:(id|sceneId|chatId)\b/, id)
+    .replace(/:(id|sceneId|chatId|sessionId)\b/, id)
     .replace(":sequence", "1").replace(":fileId", f.file).replace(":objectId", "deck").replace(":worldId", "deck")
     .replace(":jobId", "job-layout").replace(":other", f.take2).replace(":digest", f.nativeFile)
     .replace(":estimateId", f.estimate).replace(":format", "csv");
@@ -634,8 +636,12 @@ async function leaks(res: Response) {
 
 beforeAll(async () => {
   await resetDatabase();
-  // Nothing here may reach a provider: jobs are held in memory and any outbound call fails.
-  vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("No network in the access matrix"));
+  // Nothing here may reach a provider: jobs are held in memory and any outbound call fails,
+  // but for the owner's own purchase, which only Stripe holds.
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    if (String(url) !== `https://api.stripe.com/v1/checkout/sessions/${PURCHASE}?expand[]=payment_intent`) throw new Error("No network in the access matrix");
+    return Response.json({ id: PURCHASE, status: "open", payment_status: "unpaid", payment_intent: null, client_reference_id: alice.id, customer_email: alice.email, metadata: { purpose: "credit_top_up" } });
+  });
   const queue = env.GENERATION_QUEUE as unknown as Queue<QueueBody>;
   vi.spyOn(queue, "send").mockImplementation(async (body) => { queued.push(body); return undefined as never; });
   vi.spyOn(queue, "sendBatch").mockImplementation(async (messages) => {
@@ -978,7 +984,7 @@ describe("a review link", () => {
 const KEPT = ["projects", "scenes", "takes", "review_links", "review_comments", "project_chats", "chat_messages", "breakdowns", "tasks"];
 describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => `/api/scenes/${a.scene}`]] as const)("a deleted %s", (kind, path) => {
   // Records that belong to the account, not to the project or scene, and the way back.
-  const apart = (route: string) => /\/api\/(tasks|sprints|tokens|assets|deleted)\//.test(route) ||
+  const apart = (route: string) => /\/api\/(billing|tasks|sprints|tokens|assets|deleted)\//.test(route) ||
     // The fixture's receipt is for another scene of the same project.
     (kind === "scene" && /\/api\/(projects|chats|breakdowns|scene-creations)\//.test(route));
   it("answers its owner as unknown on every route, link and token, shows in no list, and comes back whole", async () => {

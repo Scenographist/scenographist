@@ -16,6 +16,7 @@ function open(prices: () => Response | Promise<Response>, tier = "concept", pend
     if (url.startsWith("/api/auth/user"))
       return Response.json({ id: "u1", email: "ada@example.test", firstName: "Ada", subscriptionTier: tier, stripeCustomerId: null, subscriptionStatus: null });
     if (url.startsWith("/api/billing/status")) return Response.json({ tier, status: null, pendingCheckout });
+    if (url === "/api/billing/credits/top-ups") return Response.json({ offered: false, reason: "price_missing", packs: [], expiresAfterDays: null });
     return url.startsWith("/api/stripe/products") ? prices() : Response.json([]);
   }));
   window.history.replaceState(null, "", "/settings/plans");
@@ -43,7 +44,8 @@ it("lists the three plans with Stripe's prices and only the lines the app keeps"
   }
   expect((screen.getByRole("button", { name: /^Not open yet/ }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByRole("main", { hidden: true }).textContent).not.toMatch(/priority support|dedicated support|collaboration|integrations|popular|\d+ tokens/i);
-  expect(screen.getByText(/Tokens are not on sale yet/)).toBeTruthy();
+  expect(await screen.findByText("Credits are not on sale yet.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /credits/i })).toBeNull();
   expect(screen.queryByText("Everything else still works")).toBeNull();
   expect(screen.getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("/settings");
 });
