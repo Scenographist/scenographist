@@ -1,8 +1,9 @@
 /**
  * Command rail routes (#11). Propose reads the request by fixed rules, asks a
- * model only where one may run, and is rate-limited like /api/generate; apply
- * re-plans and prices on the server; undo reverses the command's batch from the
- * #3 log. Another user's ids return 404.
+ * model only where one may run, and is rate-limited like /api/generate; recheck
+ * says what a waiting proposal means on the scene as it is now, and writes
+ * nothing; apply re-plans and prices on the server; undo reverses the command's
+ * batch from the #3 log. Another user's ids return 404.
  */
 import { Hono } from "hono";
 import { z } from "zod";
@@ -20,6 +21,7 @@ import {
   undoCommand,
   type CommandModel,
 } from "../services/sceneCommands";
+import { recheckProposal } from "../services/proposalRecheck";
 import { toolCallSchema } from "../../shared/scene-tools";
 
 const instruction = z.string().trim().min(1).max(2000);
@@ -31,6 +33,14 @@ const proposeSchema = z
     mentions: objectIds,
     /** Objects selected in the Studio: what "it" means. */
     selection: objectIds,
+  })
+  .strict();
+/** A waiting proposal, as propose answered it. */
+const recheckSchema = proposeSchema
+  .extend({
+    calls: z.array(toolCallSchema).min(1).max(50),
+    reader: z.enum(["rules", "model"]),
+    baseRevision: z.number().int().nonnegative(),
   })
   .strict();
 const applySchema = z
@@ -69,6 +79,12 @@ export function createCommandRoutes(model: CommandModel = defaultCommandModel) {
     const input = await parseBody(await c.req.json().catch(() => null), proposeSchema);
     await ownedScene(c.env.DB, c.req.param("id"), c.get("userId"));
     return c.json(await proposeCommand(c.env, c.get("userId"), c.req.param("id"), input, model));
+  });
+
+  commands.post("/api/scenes/:id/commands/recheck", async (c) => {
+    const input = await parseBody(await c.req.json().catch(() => null), recheckSchema);
+    await ownedScene(c.env.DB, c.req.param("id"), c.get("userId"));
+    return c.json(await recheckProposal(c.env, c.get("userId"), c.req.param("id"), input));
   });
 
   commands.post("/api/scenes/:id/commands/apply", async (c) => {
