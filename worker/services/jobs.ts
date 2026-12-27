@@ -4,7 +4,7 @@
  * regenerateObject build on it. The render queue (#14) and the command rail
  * (#11) call these functions.
  */
-import { accountPlan, noRoom, room } from "./entitlements";
+import { accountPlan, noRoom, requireJobs, room } from "./entitlements";
 import type { Env } from "../env";
 import { RECONCILIATION_REQUIRED, type Quality } from "../../shared/dress";
 import type { GenerationMessage, GenerationRequest } from "../queue";
@@ -15,8 +15,7 @@ import { requiresReconciliation } from "../lib/job-reconciliation";
 import { assertProvider, isProviderId, type ProviderId } from "./providers";
 import { findAdapter, requireAdapter } from "./adapters";
 import { priceFor } from "./pricing";
-import type { Confirmation } from "../../shared/confirmation";
-import { confirmedRun, requireStudioPrice, settleJobCredits, takeReservation, type PaidRun, type Priced } from "./job-credits";
+import { releaseUnwrittenJob, requireStudioPrice, reserveJobCredits, settleJobCredits } from "./job-credits";
 
 export interface JobInput {
   userId: string;
@@ -30,8 +29,6 @@ export interface JobInput {
   batchId?: string | null;
   candidateIndex?: number | null;
   retryOf?: string;
-  /** The confirmed run this job belongs to. A job that costs credits is refused without one. */
-  run?: PaidRun | null;
 }
 
 const quality = (request: GenerationRequest): Quality | null =>
@@ -55,20 +52,14 @@ export function quoteJob(env: Env, request: GenerationRequest) {
   };
 }
 
-/** What a request costs, in the form a confirmed run needs. */
-export function pricedJob(env: Env, request: GenerationRequest): Priced {
-  const { kind, provider } = quoteJob(env, request);
-  return { kind, provider, quality: quality(request) };
-}
+export const insertJob = async (env: Env, input: JobInput) => (await insertJobs(env, [input]))[0];
 
-/** The jobs of an earlier delivery of the same confirmed press, in the order they were started. */
+/** Jobs of one account, in the order asked for. */
 export async function jobsById(env: Env, userId: string, ids: string[]) {
   const { results } = await env.DB.prepare("SELECT * FROM generation_jobs WHERE user_id = ? AND id IN (SELECT value FROM json_each(?))")
     .bind(userId, JSON.stringify(ids)).all<JobRow>();
   return results.sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id)).map(toJob);
 }
-
-export const insertJob = async (env: Env, input: JobInput) => (await insertJobs(env, [input]))[0];
 
 /**
  * Insert the jobs of one run and send their queue messages. The rows are one
@@ -77,13 +68,10 @@ export const insertJob = async (env: Env, input: JobInput) => (await insertJobs(
  */
 export async function insertJobs(env: Env, inputs: JobInput[]) {
   if (!inputs.length) return [];
-  const time = now(), { userId } = inputs[0], [first] = inputs;
+  const time = now(), { userId } = inputs[0];
   const jobs = inputs.map((input, i) => {
     if (input.userId !== userId) throw new Error("One run belongs to one account");
     const quote = quoteJob(env, input.request);
-    // Another request may already have made this retry or split. That job is then
-    // returned, and the run releases what it reserved for this one.
-    const jobId = takeReservation({ kind: quote.kind, provider: quote.provider, quality: quality(input.request) }, input.run) ?? id("job");
     // The same object twice in one run gets two candidates.
     const earlier = inputs.slice(0, i).filter((o) => input.objectId && o.objectId === input.objectId && o.sceneId === input.sceneId).length;
     const candidateIndex = input.candidateIndex == null ? null : input.candidateIndex + earlier;
@@ -91,8 +79,43 @@ export async function insertJobs(env: Env, inputs: JobInput[]) {
       quote.kind === "segmentation" && input.sceneId && input.objectId
         ? JSON.stringify([userId, input.sceneId, input.objectId])
         : null;
-    return { input, jobId, candidateIndex, dedupeKey, ...quote };
+    return { input, jobId: id("job"), quality: quality(input.request), candidateIndex, dedupeKey, ...quote };
   });
+  await requireJobs(env, userId, jobs);
+  // Every credit is reserved before the first row, so a run cannot start half paid.
+  const held: typeof jobs = [];
+  let written = false;
+  try {
+    for (const job of jobs) {
+      await reserveJobCredits(env, userId, job.jobId, job);
+      held.push(job);
+    }
+    // Another request may already have made this retry or split. That job is then
+    // returned, and what was reserved for this one is released.
+    const made = await writeJobs(env, userId, jobs, time);
+    written = made[0].id === jobs[0].jobId;
+    return made;
+  } finally {
+    if (!written) await releaseUnwritten(env, userId, held);
+  }
+}
+
+/** Release what was reserved for jobs that have no row. A job with a row may be sent: its own ending settles it. */
+async function releaseUnwritten(env: Env, userId: string, held: { jobId: string; kind: string; provider: string; quality: Quality | null }[]) {
+  for (const job of held) {
+    const row = await env.DB.prepare("SELECT 1 FROM generation_jobs WHERE id = ? AND user_id = ?").bind(job.jobId, userId).first()
+      .catch(() => { console.error(`Credits of job ${job.jobId} are still reserved`); return true; });
+    if (!row) await releaseUnwrittenJob(env, userId, job.jobId, job);
+  }
+}
+
+interface NewJob {
+  input: JobInput; jobId: string; kind: string; provider: string; cost: number | null;
+  quality: Quality | null; candidateIndex: number | null; dedupeKey: string | null;
+}
+
+async function writeJobs(env: Env, userId: string, jobs: NewJob[], time: string) {
+  const [first] = jobs;
   // Register durable recovery before INSERT, closing the insert-to-send
   // interruption window. Only a small identity is stored in the coordinator.
   for (const { jobId } of jobs) {
@@ -104,7 +127,7 @@ export async function insertJobs(env: Env, inputs: JobInput[]) {
   }
   const account = await accountPlan(env.DB, userId), free = room(account, "jobs.open", jobs.length);
   try {
-    const [added] = await env.DB.batch(jobs.map(({ input, jobId, kind, provider, cost, candidateIndex, dedupeKey }, i) => env.DB.prepare(
+    const [added] = await env.DB.batch(jobs.map(({ input, jobId, kind, provider, quality, cost, candidateIndex, dedupeKey }, i) => env.DB.prepare(
       `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, refined_prompt,
        provider, scene_id, object_id, quality, cost_credits, candidate_index, batch_id,
        request_json, created_at, updated_at, dedupe_key, retry_of)
@@ -122,7 +145,7 @@ export async function insertJobs(env: Env, inputs: JobInput[]) {
         provider,
         input.sceneId ?? null,
         input.objectId ?? null,
-        quality(input.request),
+        quality,
         cost,
         candidateIndex,
         input.batchId ?? null,
@@ -131,24 +154,24 @@ export async function insertJobs(env: Env, inputs: JobInput[]) {
         time,
         dedupeKey,
         input.retryOf ?? null,
-        ...(i ? [jobs[0].jobId] : free.args),
+        ...(i ? [first.jobId] : free.args),
       )));
     if (!added.meta.changes) throw await noRoom(env, account, "jobs.open", jobs.length) ?? new ApiError(409, "Another request took the last one. Try again.");
   } catch (error) {
     if (jobs.length > 1) throw error;
-    if (first.retryOf) {
+    if (first.input.retryOf) {
       const next = await env.DB.prepare(
         "SELECT * FROM generation_jobs WHERE retry_of = ? AND user_id = ?",
       )
-        .bind(first.retryOf, userId)
+        .bind(first.input.retryOf, userId)
         .first<JobRow>();
       if (next) return [toJob(next)];
     }
-    if (jobs[0].dedupeKey) {
+    if (first.dedupeKey) {
       const existing = await env.DB.prepare(
         "SELECT * FROM generation_jobs WHERE dedupe_key = ? AND kind = 'segmentation' AND status IN ('queued','running') LIMIT 1",
       )
-        .bind(jobs[0].dedupeKey)
+        .bind(first.dedupeKey)
         .first<JobRow>();
       if (existing) return [toJob(existing)];
     }
@@ -193,7 +216,7 @@ async function jobRow(env: Env, userId: string, jobId: string) {
  * A new row from the old row's request; the old row is marked superseded.
  * Other rows of the same batch are not touched and not charged again.
  */
-async function retryRow(env: Env, userId: string, jobId: string) {
+export async function retryJob(env: Env, userId: string, jobId: string) {
   const old = await jobRow(env, userId, jobId);
   if (requiresReconciliation(old)) throw new ApiError(409, RECONCILIATION_REQUIRED);
   if (old.superseded_by) throw new ApiError(409, "Job was already retried");
@@ -210,31 +233,9 @@ async function retryRow(env: Env, userId: string, jobId: string) {
   // A job from before prices were required has none to confirm (#838).
   if ((request.kind ?? "prompt") === "prompt")
     throw new ApiError(409, "This job has no approved price, so it cannot be retried. Nothing was sent or charged.");
-  return { old, request };
-}
-
-/** Retry one job. With charging on, the person confirms the price again. */
-export async function retryJob(env: Env, userId: string, jobId: string, confirm?: Confirmation) {
-  // A repeat of the same press finds the job already retried; it gets the retry it made.
-  const plan = await retryRow(env, userId, jobId).catch(async (error: unknown) => {
-    const row = confirm && await env.DB.prepare("SELECT request_json FROM generation_jobs WHERE id = ? AND user_id = ? AND superseded_by IS NOT NULL")
-      .bind(jobId, userId).first<{ request_json: string | null }>();
-    if (!row?.request_json) throw error;
-    return { old: null, request: JSON.parse(row.request_json) as GenerationRequest, error };
-  });
-  return confirmedRun(env, userId, confirm, { retry: jobId }, [pricedJob(env, plan.request)],
-    (run) => {
-      if (!plan.old) throw plan.error;
-      return writeRetry(env, userId, plan.old, plan.request, run);
-    },
-    async (ids) => (await jobsById(env, userId, ids))[0]);
-}
-
-async function writeRetry(env: Env, userId: string, old: JobRow, request: GenerationRequest, run: PaidRun | null) {
   const next = await insertJob(env, {
     userId,
     request,
-    run,
     projectId: old.project_id,
     sceneId: old.scene_id,
     objectId: old.object_id,
@@ -325,11 +326,16 @@ export async function objectJobs(
 }
 
 /**
- * Another candidate for an object: same request with a new seed. Exported for
+ * Another candidate for an object, not yet started: same request with a new seed. Exported for
  * the command rail's regenerate tool (#11).
  */
-/** The latest run of an object, whose stored request a new candidate repeats. */
-export async function latestRequest(env: Env, userId: string, sceneId: string, objectId: string) {
+export async function regeneration(
+  env: Env,
+  userId: string,
+  sceneId: string,
+  objectId: string,
+  overrides: { quality?: Quality; provider?: ProviderId; prompt?: string } = {},
+) {
   const [latest] = await objectJobs(env, userId, sceneId, objectId);
   const row = latest ? await jobRow(env, userId, latest.id) : null;
   if (row && requiresReconciliation(row)) throw new ApiError(409, RECONCILIATION_REQUIRED);
@@ -338,19 +344,9 @@ export async function latestRequest(env: Env, userId: string, sceneId: string, o
       409,
       "Object has no generation to regenerate; dress it first",
     );
-  return { row, request: JSON.parse(row.request_json) as GenerationRequest & { seed?: number } };
-}
-
-/** The next candidate of an object, not yet started. */
-export async function regeneration(
-  env: Env,
-  userId: string,
-  sceneId: string,
-  objectId: string,
-  overrides: { quality?: Quality; provider?: ProviderId; prompt?: string } = {},
-  run: PaidRun | null = null,
-) {
-  const { row, request } = await latestRequest(env, userId, sceneId, objectId);
+  const request = JSON.parse(row.request_json) as GenerationRequest & {
+    seed?: number;
+  };
   const next = {
     ...request,
     ...(overrides.quality ? { quality: overrides.quality } : {}),
@@ -366,7 +362,6 @@ export async function regeneration(
   return {
     userId,
     request: next,
-    run,
     projectId: row.project_id,
     sceneId,
     objectId,

@@ -6,7 +6,6 @@
 import type { Env } from "../env";
 import { badRequest } from "../lib/errors";
 import { buildObjectPrompt, OBJECT_PROMPT_LIMIT } from "./generation";
-import type { PaidRun } from "./job-credits";
 import { insertJob, objectJobs, regeneration, type JobInput } from "./jobs";
 import { priceFor } from "./pricing";
 import type { ProviderId } from "./providers";
@@ -98,11 +97,9 @@ async function dressInput(
   object: SceneObject,
   input: ObjectJobInput,
   batchId: string | null = null,
-  run: PaidRun | null = null,
 ): Promise<JobInput> {
   return {
     ...objectJob(userId, scene, object, input, batchId),
-    run,
     candidateIndex: await nextCandidate(env, userId, scene.id, object.id),
   };
 }
@@ -128,7 +125,6 @@ export async function candidateJob(
   scene: Scene,
   object: SceneObject,
   input: { quality: Quality; prompt?: string },
-  run: PaidRun | null = null,
 ): Promise<JobInput> {
   const [latest] = await objectJobs(env, userId, scene.id, object.id);
   if (latest?.kind === "object") {
@@ -138,7 +134,7 @@ export async function candidateJob(
     return regeneration(env, userId, scene.id, object.id, {
       ...input,
       ...(prompt && prompt !== latest.prompt ? { prompt } : {}),
-    }, run);
+    });
   }
-  return dressInput(env, userId, scene, object, input, null, run);
+  return dressInput(env, userId, scene, object, input);
 }

@@ -7,7 +7,7 @@ import { messageId, now } from "../lib/ids";
 import { parseBody } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
 import { generateChatResponse } from "../services/generation";
-import { confirmationSchema, imageKeys, runConfirmedImage } from "../services/generation-authorization";
+import { confirmationSchema, runConfirmedImage } from "../services/generation-authorization";
 import { removeOutputs } from "../services/chat-outputs";
 
 const messages = new Hono<AppEnv>();
@@ -148,8 +148,7 @@ messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (
   const { confirm, ...request } = body;
   const { userMessage, assistantMessage, applied } = await runConfirmedImage(
     c, userId, { route: "message", chatId: chat.id, ...request }, confirm,
-    { prompt: request.content, projectId: project.id },
-    () => exchange(c, chat, project, request), (saved) => imageKeys(toChatMessage(saved.assistantMessage).outputs),
+    () => exchange(c, chat, project, request), (saved) => !!saved.assistantMessage.outputs,
   );
 
   return c.json(
