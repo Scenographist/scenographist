@@ -120,10 +120,35 @@ describe("a plan's monthly credits", () => {
     expect(JSON.stringify(errors.mock.calls)).not.toMatch(/example\.test|cus_/);
   });
 
-  it("read the newer invoice shape as well", async () => {
+  /** As API versions since March 2025 send it (stripe-node 23.4 types): no price object, no payment. */
+  const current = (id: string) => invoice(id, { payment_intent: undefined, subscription_details: undefined, parent: { type: "subscription_details", subscription_details: { metadata: { userId: user.id } } } },
+    { price: undefined, pricing: { type: "price_details", price_details: { price: "price_studio", product: "prod_1" } }, parent: { subscription_item_details: { proration: false } } });
+  const stripe = (answers: Record<string, unknown>) => vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const found = answers[String(url).replace("https://api.stripe.com/v1", "")];
+    return found ? Response.json(found) : Response.json({}, { status: 500 });
+  }));
+  const PRICE = "/prices/price_studio", PAYMENT = (id: string) => `/invoices/${id}?expand[]=payments`;
+
+  it("read the current invoice shape, and give the credits back with that payment", async () => {
     await link("cus_1");
-    await send(invoice("in_1", { payment_intent: undefined, subscription_details: undefined, parent: { subscription_details: { metadata: { userId: user.id } } } },
-      { parent: { subscription_item_details: { proration: false } } }));
+    stripe({ [PRICE]: { lookup_key: "studio" }, [PAYMENT("in_1")]: { payments: { data: [{ status: "canceled", payment: { payment_intent: "pi_no" } }, { status: "paid", payment: { type: "payment_intent", payment_intent: "pi_now" } }] } } });
+    expect(await send(current("in_1"))).toBe(200);
+    expect((await account())!.available).toBe(100 * M);
+    expect(await send(refund("re_1", 2000, { payment_intent: "pi_now" }))).toBe(200);
+    expect(await rows()).toEqual([["monthly_grant", 100], ["refund", -100]]);
+  });
+
+  it("wait for the retry when Stripe cannot say which plan or payment it was", async () => {
+    await link("cus_1");
+    stripe({ [PAYMENT("in_1")]: { payments: { data: [] } } });
+    const first = current("in_1");
+    expect(await send(first)).toBe(502);
+    stripe({ [PRICE]: { lookup_key: "studio" } });
+    expect(await send(first)).toBe(502);
+    expect(await send(invoice("in_2", {}, { price: undefined }))).toBe(503);
+    expect(await account()).toBeNull();
+    stripe({ [PRICE]: { lookup_key: "studio" }, [PAYMENT("in_1")]: { payments: { data: [] } } });
+    expect(await send(first)).toBe(200);
     expect((await account())!.available).toBe(100 * M);
   });
 
@@ -263,6 +288,17 @@ describe("refunds and disputes", () => {
     expect(await account()).toMatchObject({ available: 0, debt: 0 });
   });
 
+  it("changes nothing when the bank's rejection comes before the refund itself", async () => {
+    await send(paid());
+    await send(refund("re_1", 1000, { status: "failed" }));
+    expect((await account())!.available).toBe(10 * M);
+    await send(refund("re_1", 1000));
+    expect(await account()).toMatchObject({ available: 10 * M, debt: 0 });
+    // The money can still be returned by another refund, once.
+    await send(refund("re_2", 1000));
+    expect(await account()).toMatchObject({ available: 0, debt: 0 });
+  });
+
   it("asks Stripe to send a refund again when its payment has not arrived, but not for ever", async () => {
     const early = refund("re_1", 1000);
     expect(await send(early)).toBe(503);
@@ -310,7 +346,12 @@ describe("the Stripe client", () => {
       env.STRIPE_SECRET_KEY = live.STRIPE_SECRET_KEY;
       expect(await send(paid())).toBe(400);
       expect(await send({ ...paid(), livemode: true })).toBe(200);
+      for (const key of [undefined, "", "pk_live_x"]) {
+        env.STRIPE_SECRET_KEY = key;
+        expect(await send({ ...paid({ payment_intent: "pi_other" }), livemode: true })).toBe(503);
+      }
     } finally { env.STRIPE_SECRET_KEY = original; }
+    expect(await send({ ...paid(), livemode: undefined })).toBe(400);
     expect(app).toBeDefined();
   });
 
