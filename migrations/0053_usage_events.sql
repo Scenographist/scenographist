@@ -2,7 +2,7 @@
 -- version a reservation was made at. Nothing here sets a price.
 
 ALTER TABLE workspace_credit_reservations ADD COLUMN rate_version TEXT;
--- The "model unit" pairs a metered quote priced, as a JSON list. Null: a fixed price.
+-- The most one attempt may use, as a JSON object from "model unit" to a quantity. Null: a fixed price.
 ALTER TABLE workspace_credit_reservations ADD COLUMN usage_scope TEXT CHECK (usage_scope IS NULL OR json_valid(usage_scope));
 ALTER TABLE workspace_credit_reservations ADD COLUMN project_id TEXT;
 

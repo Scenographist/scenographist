@@ -16,7 +16,7 @@ import type { Env } from "../../env";
 import { ApiError, badRequest, notFound } from "../../lib/errors";
 import { liveScene } from "../../db/deleted";
 import { id as prefixedId, now } from "../../lib/ids";
-import { applyCommand, type OperationRow } from "../sceneCommands";
+import { applyCommand, type AppliedCommand, type OperationRow } from "../sceneCommands";
 import type { ToolCall } from "../../../shared/scene-tools";
 
 export type ProposalStatus = "pending" | "applied" | "rejected";
@@ -166,17 +166,27 @@ export async function applyProposal(
   // finds the work the first try started instead of starting it again.
   const credits = calls.reduce((sum, call) => sum + (proposal.rows[proposal.calls.indexOf(call)]?.credits ?? 0), 0);
   const guard = {
-    operationId: `proposal:${proposalId}`, commandId: `cmd-${proposalId}`, baseRevision: proposal.revision,
+    commandId: `cmd-${proposalId}`, baseRevision: proposal.revision,
     ...(credits ? { credits } : {}),
   };
+  // A try whose credits were all released started nothing, and a reservation is
+  // used once. Only then does the next try count as a new one.
+  const attempt = async (n: number): Promise<AppliedCommand> => {
+    try {
+      return await applyCommand(
+        env,
+        userId,
+        proposal.sceneId,
+        { instruction: mcpInstruction(proposal.clientKind, calls), calls, guard: { ...guard, operationId: `proposal:${proposalId}${n ? `:${n}` : ""}` } },
+        "mcp",
+      );
+    } catch (error) {
+      if (n < 50 && error instanceof ApiError && (error.details as { reason?: string } | undefined)?.reason === "already_finished") return attempt(n + 1);
+      throw error;
+    }
+  };
   try {
-    const result = await applyCommand(
-      env,
-      userId,
-      proposal.sceneId,
-      { instruction: mcpInstruction(proposal.clientKind, calls), calls, guard },
-      "mcp",
-    );
+    const result = await attempt(0);
     await env.DB.prepare("UPDATE mcp_proposals SET command_id = ? WHERE id = ?")
       .bind(result.command.id, proposalId)
       .run();

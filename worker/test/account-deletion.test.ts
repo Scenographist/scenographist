@@ -10,7 +10,8 @@ import { checkoutRoot, estimateRoot, userRoot } from "../lib/storage-keys";
 import { quarantinePrefix } from "../services/project-quarantine";
 import { recordCredit } from "../services/credit-ledger";
 import { deletionStatus, sweepAccountDeletions } from "../services/account-deletion";
-import { json, makeSuperAdmin, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { startJob, type GenerationMessage } from "../queue";
+import { json, makeSuperAdmin, registerUser, request, requestAs, resetDatabase, sendStripeEvent, type TestUser } from "./helpers";
 import { createScene } from "./scene-fixtures";
 
 const DAY = 86_400_000, PASSWORD = "correct-horse-battery";
@@ -150,12 +151,114 @@ describe("the subscription", () => {
     expect((await requestAs(user, "/api/projects")).status).toBe(401);
     expect(await sweep(15)).toMatchObject({ deleted: 0, failed: 1 });
     expect(await env.DB.prepare("SELECT count(*) AS n FROM projects WHERE user_id = ?").bind(user.id).first("n")).toBe(1);
+    expect((await row())?.stage).toBe("waiting");
     pay.down = false;
-    await env.DB.prepare("UPDATE account_deletions SET stage = 'waiting' WHERE user_id = ?").bind(user.id).run();
     await sweep(1);
     expect((await row())?.stopped_subscriptions).toBe('{"ids":["sub_1"],"done":true}');
     expect(await sweep(15)).toMatchObject({ deleted: 1, failed: 0 });
     expect(pay.calls).toEqual(["POST /subscriptions/sub_1 cancel_at_period_end=true", "DELETE /subscriptions/sub_1"]);
+  });
+});
+
+describe("while the account waits", () => {
+  it("starts no job that was still queued, gives its credits back, and stops more than one pass can", async () => {
+    const at = new Date().toISOString();
+    const add = (count: number) => env.DB.batch(Array.from({ length: count }, (_, i) => env.DB.prepare(
+      `INSERT INTO generation_jobs (id, user_id, project_id, kind, status, prompt, provider, scene_id, object_id, quality, cost_credits, request_json, created_at, updated_at)
+       VALUES (?, ?, ?, 'object', 'queued', 'x', 'tripo', ?, 'o', 'draft', 5, '{}', ?, ?)`).bind(`left-${i}`, user.id, projectId, sceneId, at, at)));
+    const open = () => env.DB.prepare("SELECT count(*) AS n FROM generation_jobs WHERE user_id = ? AND status = 'queued'").bind(user.id).first<number>("n");
+    await add(205);
+    const message = { jobId: "left-204", userId: user.id, kind: "object", provider: "tripo", sceneId, objectId: "o" } as unknown as GenerationMessage;
+    await env.DB.prepare("INSERT INTO account_deletions (user_id, requested_at, delete_after) VALUES (?, ?, ?)").bind(user.id, at, new Date(Date.now() + DAY).toISOString()).run();
+    expect(await startJob(message, env)).toBe("skipped");
+    expect(await env.DB.prepare("SELECT status FROM generation_jobs WHERE id = 'left-204'").first("status")).toBe("cancelled");
+    await sweep(0);
+    expect(await open()).toBe(4);
+    await sweep(0);
+    expect(await open()).toBe(0);
+  });
+
+  it("tells Stripe again when a subscription starts meanwhile", async () => {
+    await subscribe();
+    const pay = stripe({ cancel_at_period_end: true });
+    await ask();
+    expect(pay.calls).toEqual([]);
+    // Paid in a checkout page that was still open.
+    Object.assign(pay.state, { cancel_at_period_end: false });
+    const at = Math.floor(Date.now() / 1000), object = { ...pay.state, items: { data: [{ price: { lookup_key: "studio_monthly" }, current_period_start: at, current_period_end: at + 2_592_000 }] } };
+    expect((await sendStripeEvent({ livemode: false, id: "evt_late", type: "customer.subscription.created", created: at, data: { object } })).status).toBe(200);
+    await sweep(0);
+    expect(pay.calls).toEqual(["POST /subscriptions/sub_1 cancel_at_period_end=true"]);
+    // Stripe's own event about that change starts nothing new.
+    expect((await sendStripeEvent({ livemode: false, id: "evt_own", type: "customer.subscription.updated", created: at + 1, data: { object: { ...object, cancel_at_period_end: true } } })).status).toBe(200);
+    await sweep(0);
+    expect(pay.calls).toHaveLength(1);
+  });
+
+  it("renews again when the person cancels while Stripe is being told", async () => {
+    await subscribe();
+    const pay = stripe(), answer = globalThis.fetch;
+    let cancelled = false;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+      const res = await answer(url, init);
+      if (init.method === "POST" && !cancelled) { cancelled = true; await env.DB.prepare("DELETE FROM account_deletions WHERE user_id = ?").bind(user.id).run(); }
+      return res;
+    });
+    await ask();
+    expect(cancelled && pay.state.cancel_at_period_end).toBe(false);
+    expect(pay.calls).toHaveLength(2);
+  });
+
+  it("tells Stripe nothing when the person cancels while the subscriptions are read", async () => {
+    await subscribe();
+    const pay = stripe(), answer = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+      await env.DB.prepare("DELETE FROM account_deletions WHERE user_id = ?").bind(user.id).run();
+      return answer(url, init);
+    });
+    await ask();
+    expect(pay.calls).toEqual([]);
+  });
+
+  it("shows an operator the stuck ones, and lets their owner back in", async () => {
+    const admin = await makeSuperAdmin(await registerUser("operator@example.test"), "108500000000000000077");
+    await ask();
+    // Given an admin role while waiting. The grant names the account for good.
+    await makeSuperAdmin(user, "108500000000000000078");
+    const list = async () => (await (await requestAs(admin, "/api/admin/account-deletions")).json()) as { count: number; items: object[] };
+    expect(await list()).toMatchObject({ count: 1, items: [{ userId: user.id, stage: "waiting", stuck: false }] });
+    await env.DB.prepare("UPDATE account_deletions SET delete_after = ?").bind(new Date(Date.now() - 2 * DAY).toISOString()).run();
+    expect(await sweep(0)).toMatchObject({ failed: 1 });
+    expect(await list()).toMatchObject({ items: [{ stage: "waiting", stuck: true, reason: "admin_record" }] });
+    const back = await signIn();
+    expect((await requestAs(back, "/api/account/deletion/cancel", json("POST", {}))).status).toBe(200);
+    expect((await requestAs(back, `/api/scenes/${sceneId}`)).status).toBe(200);
+    expect((await env.DB.prepare("SELECT action FROM admin_audit WHERE target = ? AND action LIKE 'account.%' ORDER BY rowid").bind(user.id).all()).results.map((r) => r.action)).toEqual(["account.ask-deletion", "account.cancel-deletion"]);
+  });
+
+  it("deletes nothing when the person cancelled and asked again between looking and beginning", async () => {
+    await subscribe();
+    const pay = stripe({ cancel_at_period_end: true });
+    await ask();
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+      await env.DB.prepare("UPDATE account_deletions SET delete_after = '9999-01-01'").run();
+      return answer(url, init);
+    });
+    // Asked for by its owner a moment ago, so the date in the first list is old.
+    await env.DB.prepare("UPDATE account_deletions SET stopped_subscriptions = '{\"ids\":[],\"done\":true}'").run();
+    expect(await sweep(15)).toEqual({ deleted: 0, unfinished: 1, failed: 0 });
+    expect([(await row())?.stage, pay.calls]).toEqual(["waiting", []]);
+    expect(await env.DB.prepare("SELECT count(*) AS n FROM projects WHERE user_id = ?").bind(user.id).first("n")).toBe(1);
+  });
+
+  it("refuses an API token that appears after access ended", async () => {
+    const bearer = generateToken();
+    const mcp = () => request("/api/mcp", { ...json("POST", {}), headers: { "Content-Type": "application/json", Authorization: `Bearer ${bearer}` } });
+    await env.DB.prepare("INSERT INTO api_tokens (id, user_id, token_hash, label, client_kind, created_at) VALUES ('t2', ?, ?, 'x', 'blender', ?)").bind(user.id, await hashToken(bearer), new Date().toISOString()).run();
+    expect((await mcp()).status).not.toBe(401);
+    await env.DB.prepare("INSERT INTO account_deletions (user_id, requested_at, delete_after) VALUES (?, 'x', '9999-01-01')").bind(user.id).run();
+    expect((await mcp()).status).toBe(401);
   });
 });
 
@@ -217,6 +320,7 @@ describe("deleting for good", () => {
     try { expect(await sweep(15)).toMatchObject({ failed: 1 }); } finally { list.mockRestore(); }
     expect((await row())?.stage).toBe("deleting");
     expect(await reason(await requestAs(back, "/api/account/deletion/cancel", json("POST", {})))).toBe("too_late");
+    expect(((await (await requestAs(back, "/api/projects")).json()) as { error: string }).error).toBe("This account is being deleted.");
     expect(await sweep(15)).toMatchObject({ deleted: 1 });
     expect((await row())?.stage).toBe("deleted");
   });

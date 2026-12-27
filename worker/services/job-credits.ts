@@ -87,6 +87,7 @@ async function reserveJobCredits(env: Env, userId: string, jobId: string, job: P
   if (status === "ceiling") throw refused(429, "spend_ceiling", credits);
   if (isCannotPay(status)) throw refused(402, status, credits);
   // Another delivery of the same press reserved it first and is starting the work.
+  if (status === "finalized") await refuseRepeat(env, userId, jobId, credits);
   if (status !== "reserved") throw submitted(credits);
 }
 
@@ -138,17 +139,18 @@ export async function confirmedRun<T>(
   const [key, digest] = await Promise.all([sha256Hex(canonicalJson([userId, confirm.operationId])), sha256Hex(canonicalJson(request))]);
   const reserved = paid.map((job, i) => ({ job, id: `job-${key.slice(0, 32)}-${i}`, taken: false }));
   const saved = await env.DB.prepare(
-    `SELECT r.job_id, r.quote_version, r.settlement_event_id, g.id AS written FROM workspace_credit_reservations r
+    `SELECT r.job_id, r.quote_version, r.settled_microcredits AS settled, g.id AS written FROM workspace_credit_reservations r
        LEFT JOIN generation_jobs g ON g.id = r.job_id AND g.user_id = r.user_id
       WHERE r.user_id = ? AND r.job_id >= ? AND r.job_id < ? ORDER BY length(r.job_id), r.job_id`,
   ).bind(userId, `job-${key.slice(0, 32)}-`, `job-${key.slice(0, 32)}.`)
-    .all<{ job_id: string; quote_version: string; settlement_event_id: string | null; written: string | null }>();
+    .all<{ job_id: string; quote_version: string; settled: number | null; written: string | null }>();
   if (saved.results.length) {
     if (saved.results.some((r) => !r.quote_version.endsWith(`:${digest}`)))
       throw new ApiError(409, "This confirmation was already used for a different request.", { reason: "operation_reused", credits });
     const written = saved.results.filter((r) => r.written);
+    // The rows of one run are written together, so these are all of them.
     if (written.length) return replay(written.map((r) => r.job_id));
-    if (saved.results.every((r) => r.settlement_event_id !== null))
+    if (saved.results.every((r) => r.settled === 0 && !r.written))
       throw new ApiError(409, "This request did not start and was not charged. Send it again as a new request.", { reason: "already_finished", credits });
     throw submitted(credits);
   }
@@ -200,12 +202,26 @@ export async function confirmCall(userId: string, job: Priced, confirm: Confirma
   if (!confirm) throw unconfirmed(job);
   if (confirm.credits !== priceOf(job))
     throw new ApiError(409, "The price changed. Check it and confirm again. Nothing was sent or charged.", { reason: "price_changed", credits: priceOf(job) });
-  return `call-${(await sha256Hex(canonicalJson([userId, confirm.operationId]))).slice(0, 32)}`;
+  return callIdOf(userId, confirm);
 }
 
-/** Whether this confirmed call was already reserved, whatever became of it. */
-export const callReserved = async (env: Env, userId: string, callId: string) =>
-  !!(await env.DB.prepare("SELECT 1 FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ?").bind(userId, callId).first());
+/** The id of a press, whatever it costs now: a repeat must find the first one also after the price changed. */
+export const callIdOf = async (userId: string, confirm: Confirmation) =>
+  `call-${(await sha256Hex(canonicalJson([userId, confirm.operationId]))).slice(0, 32)}`;
+
+/**
+ * Refuse a press that was made before, whatever it costs now. While its end is
+ * not known the page keeps the id (`already_submitted`); once it is over, the
+ * next press is a new one (`already_finished`).
+ */
+export async function refuseRepeat(env: Env, userId: string, pressId: string, credits: number): Promise<void> {
+  const row = await env.DB.prepare("SELECT settled_microcredits AS settled FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ?")
+    .bind(userId, pressId).first<{ settled: number | null }>();
+  if (!row) return;
+  if (row.settled === null) throw submitted(credits);
+  throw new ApiError(409, row.settled ? "This request already ran and was charged. It was not run again." : "This request ended without a result and was not charged. Send it again as a new request.",
+    { reason: "already_finished", credits });
+}
 
 /**
  * Charge one model call that has no job row, such as a scene breakdown (#1079).

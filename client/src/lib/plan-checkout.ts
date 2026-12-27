@@ -9,7 +9,7 @@
  * both in Stripe (see the deployment handoff).
  */
 import { isMonthlyPlanPrice } from "@shared/billing-sale";
-import { paidPlan, planOf, type PaidPlan, type PlanId } from "@shared/plans";
+import { FREE_PLAN, paidPlan, planOf, type PaidPlan, type PlanId } from "@shared/plans";
 import type { BillingStatus } from "@shared/billing-status";
 import { apiRequest } from "@/lib/queryClient";
 import { formatStripeUnitAmount } from "@/lib/stripe-amount";
@@ -92,7 +92,7 @@ export const PLAN_PRICES_FRESH_MS = 5 * 60 * 1000;
  */
 export function planPriceText(products: StripeProduct[], tier: PlanTier): string | null {
   const price = priceForTier(products, tier);
-  if (tier === "concept" && (price ? price.unit_amount === 0 : !productForTier(products, tier)?.prices.some((p) => p.active)))
+  if (tier === FREE_PLAN && (price ? price.unit_amount === 0 : !productForTier(products, tier)?.prices.some((p) => p.active)))
     return "Free";
   return price ? formatStripeUnitAmount(price.unit_amount, price.currency) : null;
 }
@@ -126,7 +126,7 @@ export function planAction(
 ): PlanAction {
   const current = currentTier(user);
   if (tier === current) return { kind: "current" };
-  if (current !== "concept") return { kind: "portal" };
+  if (current !== FREE_PLAN) return { kind: "portal" };
   // Recorded as free, but a subscription still exists (a payment problem or
   // one not yet confirmed): fix it in the portal rather than buy a second.
   if (user?.subscriptionStatus && LIVE_STATUSES.has(user.subscriptionStatus)) return { kind: "portal" };

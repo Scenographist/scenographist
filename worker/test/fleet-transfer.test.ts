@@ -11,9 +11,9 @@ import { cancelFixtureJob } from "../services/fleet/leases";
 import { admitRenderJob, attemptReceipt, openRenderOutput, storeOutput } from "../services/fleet/transfer";
 import { authenticateFleetNode } from "../services/fleet/registry";
 import { createReceiptKey, signReceipt, type ReceiptKey } from "../../native/agent/receipt";
-import { reserveWorkspaceCredits, workspaceCreditBalance } from "../services/workspace-credits";
+import { heldReservations, reserveWorkspaceCredits, workspaceCreditBalance } from "../services/workspace-credits";
 import { tariffs } from "../../shared/pricing/tariff";
-import { fundWallet, json, registerUser, request, requestAs, resetDatabase } from "./helpers";
+import { ageReservations, fundWallet, json, registerUser, request, requestAs, resetDatabase } from "./helpers";
 
 const v1 = "/api/fleet/v1", runtime = "a".repeat(64);
 const take = new TextEncoder().encode("synthetic scene package"), image = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -255,7 +255,7 @@ it("charges a reserved job from the use its node signed, and from nothing else",
   tariffs.push({ version: "fixture", effectiveFrom: "2026-01-01T00:00:00.000Z", approval: null, failedAttempts: "operator",
     rows: [{ model: "still", unit: "gpu-millisecond", per: 1, credits: "0.5" }] });
   try {
-    expect(await reserveWorkspaceCredits(env.DB, user.id, "metered", { id: "q", version: "v", capMicrocredits: 8 * M, rateVersion: "fixture", usageScope: ["still gpu-millisecond"] })).toBe("reserved");
+    expect(await reserveWorkspaceCredits(env.DB, user.id, "metered", { id: "q", version: "v", capMicrocredits: 8 * M, rateVersion: "fixture", usageLimits: { "still gpu-millisecond": 16 } })).toBe("reserved");
     const key = createReceiptKey(), node = await rig(key.publicKey);
     await admit(user.id, "metered");
     const usage = (quantity: number) => ({ model: "still", modelVersion: "1", startedMs: 0, endedMs: 0, meters: [{ unit: "gpu-millisecond" as const, quantity }] });
@@ -270,6 +270,9 @@ it("charges a reserved job from the use its node signed, and from nothing else",
     expect((await send(first, { status: "failed", failure: "memory", outputs: [], usage: usage(6) })).status).toBe(200);
     expect(await workspaceCreditBalance(env.DB, user.id)).toEqual({ available: 2 * M, reserved: 8 * M, spent: 0 });
 
+    // Waiting for its second attempt: old, but not held, so no admin can settle it.
+    await ageReservations(3600);
+    expect((await heldReservations(env.DB, user.id)).count).toBe(0);
     const second = await claim(node), output = await still(); await age(second);
     await put(node, second, "still", image, output.sha256);
     const result = { status: "succeeded" as const, outputs: [output], usage: usage(4) };

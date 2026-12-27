@@ -45,6 +45,11 @@ function settingLimit(setting: string | undefined): number | null {
   return limit;
 }
 
+/** The limit for everyone, as a figure. A setting that cannot be used refuses every upload. */
+export function everyonesLimit(env: Pick<Env, "ACCOUNT_STORAGE_LIMIT_BYTES">): number | null {
+  try { return settingLimit(env.ACCOUNT_STORAGE_LIMIT_BYTES); } catch { return 0; }
+}
+
 export async function requireStorageRoom(
   env: Pick<Env, "BUCKET" | "DB" | "ACCOUNT_STORAGE_LIMIT_BYTES">,
   userId: string,
