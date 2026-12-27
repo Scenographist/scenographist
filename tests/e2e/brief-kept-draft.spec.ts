@@ -91,6 +91,32 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }, {
   expect(await kept(page)).toMatchObject({ brief: '', references: [{ name: 'Reference 1' }] });
 });
 
+for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) test(`a new project named in New scene is the draft's on Scenes too, and is made once, at ${size.width}`, async ({ page, context }) => {
+  await page.setViewportSize(size);
+  await fixtureOwner(context, `kept-draft-new-project-${size.width}`);
+  await project(context, 'Synthetic pavilion');
+  await openForm(page);
+  await briefField(page).fill('A bare hall.');
+  await projectPicker(page).selectOption({ label: 'New project…' });
+  await sheet(page).getByLabel('Name of the new project').fill('Synthetic gala');
+  await close(page);
+  await openBrief(page);
+  const brief = page.getByRole('region', { name: 'Brief', exact: true });
+  await expect(brief.getByLabel('New project name')).toHaveValue('Synthetic gala');
+  expect((await brief.getByLabel('Project', { exact: true }).boundingBox())!.height).toBeGreaterThanOrEqual(size.width < 640 ? 44 : 36);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect((await new AxeBuilder({ page }).include('#scenes-brief').withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()).violations.map((v) => v.id)).toEqual([]);
+  await brief.getByTestId('button-start-breakdown').click();
+  await sheet(page).getByRole('button', { name: /^List the parts yourself/ }).click();
+  await expect(sheet(page).getByRole('textbox', { name: 'Element 1' })).toBeVisible();
+  await close(page);
+  await page.goto('/projects/new');
+  await expectProject(page, 'Synthetic gala');
+  await expect(briefField(page)).toHaveValue('A bare hall.');
+  const made = await (await context.request.get('/api/projects')).json() as { title: string }[];
+  expect(made.filter(({ title }) => title === 'Synthetic gala')).toHaveLength(1);
+});
+
 test('Voice and Draw go on with the draft; a recipe, a GIF and the free sample leave it as it is', async ({ page, context }) => {
   test.setTimeout(90_000);
   await fixtureOwner(context, 'kept-draft-openings');

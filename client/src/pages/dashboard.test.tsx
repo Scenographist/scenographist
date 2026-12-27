@@ -361,6 +361,56 @@ it("an empty brief takes up the words kept from the New scene sheet, with their 
   localStorage.clear();
 });
 
+it("with storage full, an edit in New scene changes the words here and leaves the details it does not show", async () => {
+  localStorage.clear();
+  serve([]);
+  const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+  try {
+    renderDashboard(<NewSceneSheet />);
+    const box = await openBrief();
+    fireEvent.change(box, { target: { value: longBrief } });
+    fireEvent.click(await screen.findByText("Saved draft and experience details"));
+    fireEvent.change(screen.getByLabelText("Audience"), { target: { value: "Families" } });
+    const sheet = async () => within(await screen.findByRole("dialog", { name: "New scene" }));
+    fireEvent.click(screen.getByTestId("button-start-breakdown"));
+    fireEvent.click(await (await sheet()).findByRole("button", { name: "Back to the brief" }));
+    fireEvent.change((await sheet()).getByLabelText("Brief"), { target: { value: `${longBrief} More.` } });
+    fireEvent.click((await sheet()).getByRole("button", { name: "Clear draft" }));
+    expect(box.value).toBe("");
+    fireEvent.click((await sheet()).getByRole("button", { name: "Undo clear" }));
+    fireEvent.click((await sheet()).getByRole("button", { name: "Close" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close anyway" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(box.value).toBe(`${longBrief} More.`);
+    expect(screen.getByLabelText("Audience")).toHaveProperty("value", "Families");
+    expect(screen.getByTestId("brief-kept").textContent).toBe("Draft not kept · this browser blocks storage or has no room for it");
+  } finally { full.mockRestore(); }
+  // With room again, the next change keeps all of it.
+  fireEvent.change(screen.getByTestId("input-brief"), { target: { value: "A hall." } });
+  expect(readKeptBrief("account-a")).toMatchObject({ brief: "A hall.", fields: { audience: "Families" } });
+  localStorage.clear();
+});
+
+it("a new project named in New scene is the brief's here too, until another is chosen", async () => {
+  localStorage.clear();
+  serve([]);
+  localStorage.setItem("scenographist:brief:kept:account-a", JSON.stringify({ brief: longBrief, discipline: "stage", references: [], projectId: "", newName: "Gala", open: true, savedAt: "2026-01-01T10:00:00.000Z" }));
+  renderDashboard(<NewSceneSheet />);
+  expect(await screen.findByTestId("input-new-project-name")).toHaveProperty("value", "Gala");
+  const picker = screen.getByLabelText<HTMLSelectElement>("Project");
+  expect(picker.selectedOptions[0].textContent).toBe("New project…");
+  expect(screen.queryByText("No projects yet · confirmed")).toBeNull();
+  fireEvent.change(picker, { target: { value: "p1" } });
+  expect(screen.queryByTestId("input-new-project-name")).toBeNull();
+  fireEvent.change(picker, { target: { value: "" } });
+  fireEvent.click(screen.getByTestId("button-start-breakdown"));
+  const sheet = within(await screen.findByRole("dialog", { name: "New scene" }));
+  fireEvent.click(await sheet.findByRole("button", { name: "Back to the brief" }));
+  await waitFor(() => expect(sheet.getByLabelText<HTMLSelectElement>("Project").selectedOptions[0].textContent).toBe("New project…"));
+  expect(sheet.getByLabelText("Name of the new project")).toHaveProperty("value", "Gala");
+  localStorage.clear();
+});
+
 it("offers PNG, JPEG and WebP only, and says so for another file without sending it", async () => {
   localStorage.clear();
   const calls = serve([]);

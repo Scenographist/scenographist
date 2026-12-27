@@ -125,7 +125,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
   const destination = briefDestination(
     { data: projects.data, error: projects.error, fetching: projects.isFetching },
     // A saved draft stays with its project when another becomes the most recent one.
-    projectId || base?.projectId || "",
+    ownProject(form),
     newName,
     brief,
   );
@@ -326,6 +326,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
           destination={destination}
           projects={projects.data ?? []}
           controlRef={projectControl}
+          newName={newName}
           onChoose={setProjectId}
           onName={setNewName}
           onRetry={() => void projects.refetch()}
@@ -360,6 +361,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
 function BriefProjectLine({
   destination,
   projects,
+  newName,
   controlRef,
   onChoose,
   onName,
@@ -368,6 +370,8 @@ function BriefProjectLine({
 }: {
   destination: BriefDestination;
   projects: Project[];
+  /** The new project the draft names, also while another one is chosen. */
+  newName: string | null;
   controlRef: MutableRefObject<HTMLSelectElement | HTMLInputElement | HTMLButtonElement | null>;
   onChoose: (id: string) => void;
   onName: (name: string) => void;
@@ -377,6 +381,22 @@ function BriefProjectLine({
   const ref = (el: HTMLSelectElement | HTMLInputElement | HTMLButtonElement | null) => {
     controlRef.current = el;
   };
+  const picker = (
+    <select
+      ref={ref}
+      aria-label="Project"
+      className={`border bg-background rounded p-2 text-sm max-w-64 ${touch}`}
+      value={destination.state === "chosen" ? destination.projectId : ""}
+      onChange={(e) => onChoose(e.target.value)}
+      aria-invalid={destination.state === "reselect" || undefined}
+    >
+      {destination.state === "reselect" && <option value="" disabled>Choose again</option>}
+      {projects.map((p) => (
+        <option key={p.id} value={p.id}>{p.title}</option>
+      ))}
+      {newName !== null && destination.state !== "reselect" && <option value="">New project…</option>}
+    </select>
+  );
   let body: ReactNode;
   switch (destination.state) {
     case "loading":
@@ -402,11 +422,11 @@ function BriefProjectLine({
     case "new":
       body = (
         <>
-          <StatusLabel intent="neutral">No projects yet · confirmed</StatusLabel>
+          {projects.length ? picker : <StatusLabel intent="neutral">No projects yet · confirmed</StatusLabel>}
           <label className="flex items-center gap-2 text-xs font-mono">
             New project name
             <Input
-              ref={ref}
+              ref={projects.length ? undefined : ref}
               value={destination.name}
               maxLength={200}
               onChange={(e) => onName(e.target.value)}
@@ -424,19 +444,7 @@ function BriefProjectLine({
     case "reselect":
       body = (
         <>
-          <select
-            ref={ref}
-            aria-label="Project"
-            className={`border bg-background rounded p-2 text-sm max-w-64 ${touch}`}
-            value={destination.state === "chosen" ? destination.projectId : ""}
-            onChange={(e) => onChoose(e.target.value)}
-            aria-invalid={destination.state === "reselect" || undefined}
-          >
-            {destination.state === "reselect" && <option value="" disabled>Choose again</option>}
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>{p.title}</option>
-            ))}
-          </select>
+          {picker}
           {destination.state === "chosen" ? (
             <span className="inline-flex items-center gap-1 text-xs font-mono text-muted-foreground">
               <Check className="h-3 w-3" aria-hidden /> {destination.explicit ? "chosen" : "most recent"}
@@ -966,7 +974,7 @@ export default function Dashboard() {
   const startScene = useCallback((start?: CreationStart) => {
     // A kept draft opens in the form with its own project; one that names a new project says so itself.
     const kept = readKeptBrief(accountId);
-    const projectId = ownProject(kept) || (kept?.newName ? undefined : recentProject.current);
+    const projectId = ownProject(kept) || (kept && kept.newName !== null ? undefined : recentProject.current);
     openNewScene({ ...(projectId ? { projectId } : {}), ...(start ? { start } : {}) });
   }, [accountId]);
   const newScene = useCallback(() => startScene(), [startScene]);

@@ -289,11 +289,17 @@ unchanged what it does not show: the experience details, the saved draft it
 belongs to, a missing picture and another project's own file. The project it was
 opened for is shown and not written; one picked in the form is. The room size may
 be known in part (`size`, optional, so an older draft still opens). Scenes uses
-it once it has all three sizes.
+it once it has all three sizes. A size on screen goes along when another project is
+picked. Clear and Undo clear never change the project shown.
+
+A **new project** named in either form is the draft's destination in both, before the
+project of a saved draft, until another is chosen. Once it is made, with a parts list
+or a scene, the draft holds its id and drops the name, so it is made once.
 
 It **leaves the draft alone** when it shows other words: a project's message, a recipe, a
 refused request or an old parts list. It then says "Another draft is kept on this
-device". Closing asks before edited words would be lost; where no draft is kept, they
+device". A refused request shown beside the draft's own words stays with the draft:
+its kind, size and project are shown, and written only once they are changed. Closing asks before edited words would be lost; where no draft is kept, they
 become the draft. A parts list made from the draft's own words comes back when its
 project is opened or picked; one made from other words is offered.
 
@@ -303,7 +309,7 @@ project is opened or picked; one made from other words is offered.
 | Another tab changes the draft | "Draft not kept · changed in another tab". The words stay on screen. An edit here takes the place back; a clear does not touch the other text |
 | Another tab begins a draft while this form is empty | Scenes shows it. New scene says that another draft is kept, and does not write over it |
 | Another tab clears the draft | The words stay here, not kept, until the next edit |
-| Storage is blocked or full | It says so, and closing New scene asks |
+| Storage is blocked or full | It says so, and closing New scene asks. Scenes takes only what New scene changed and keeps its own details |
 | A scene is made from the words | They go from the draft. A picture that no scene received stays |
 
 The scene's name and words heard but not added are not part of the draft.

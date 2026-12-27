@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  holdsWork, keepBrief, keepTypedBrief, onKeptBriefElsewhere, onKeptBriefUsed, onKeptBriefWritten, readKeptBrief, says, type BriefContent, type KeptBrief,
+  holdsWork, joined, keepBrief, keepTypedBrief, onKeptBriefElsewhere, onKeptBriefUsed, onKeptBriefWritten, onKeptProjectMade, readKeptBrief, says, type BriefContent, type KeptBrief,
 } from "@/lib/kept-brief";
 import { normalizeFields, type BriefFields } from "@shared/brief-draft";
 
@@ -32,8 +32,8 @@ export function useKeptBrief(accountId: string | undefined, opened: KeptBrief | 
   follow?: boolean;
   /** Opened with something else, such as a project message or a recipe: it is not written to the draft. */
   apart?: boolean;
-  /** Show this instead. `another`: a reply about the earlier text is not for this one. */
-  take: (next: BriefContent, another: boolean) => void;
+  /** Show this instead. `another`: a reply about the earlier text is not for this one. `own`: it is this form's own text, cleared, brought back or used. */
+  take: (next: BriefContent, another: boolean, own?: boolean) => void;
 }) {
   const full = holdsWork(content), typed = typedIn(content), link = JSON.stringify(content.base);
   const [keptAt, setKeptAt] = useState<string | null>(opened?.savedAt ?? null);
@@ -88,12 +88,12 @@ export function useKeptBrief(accountId: string | undefined, opened: KeptBrief | 
   }, [typed, link, open, filled, shown, accountId]);
   useEffect(() => { if (cleared && worth(content) !== cleared.after) setCleared(null); }, [typed, cleared]);
 
-  /** Show what is stored already. It is not written again. */
-  const show = (next: BriefContent, savedAt: string | null, another: boolean) => {
+  /** Show what is stored already. It is not written again. No `savedAt`: what is said of it stays. */
+  const show = (next: BriefContent, savedAt: string | null | undefined, another: boolean, own?: boolean) => {
     last.current = { ...last.current, content: next, typed: typedIn(next), link: JSON.stringify(next.base), full: holdsWork(next), savedAt: savedAt ?? last.current.savedAt };
-    setKeptAt(savedAt);
+    if (savedAt !== undefined) setKeptAt(savedAt);
     setShown(++shows.current);
-    now.current.take(next, another);
+    now.current.take(next, another, own);
   };
   const adopt = (kept: KeptBrief, ok: boolean) => {
     mine.current = holdsWork(kept);
@@ -106,11 +106,14 @@ export function useKeptBrief(accountId: string | undefined, opened: KeptBrief | 
     const { content: here } = last.current, { open } = now.current;
     if (typedIn(here) === typedIn(kept) && JSON.stringify(here.base) === JSON.stringify(kept.base)) return;
     if (apart.current) return setOther(ok && holdsWork(kept));
-    // The same brief before this change. Its words are enough where nothing could be stored and so only they were passed on.
-    const same = holdsWork(here) ? mine.current && !!was && (says(was) === says(here) || (!!was.brief.trim() && was.brief === here.brief)) : follow;
+    // The same brief before this change. Its words are enough where nothing could be stored: the other form was
+    // then given only what it shows, so all it did not know stays as it is here.
+    const knew = !!was && says(was) === says(here) && JSON.stringify(was.base) === JSON.stringify(here.base);
+    const same = holdsWork(here) ? mine.current && !!was && (says(was) === says(here) || ((!ok || !!was.brief.trim()) && was.brief === here.brief)) : follow;
     if (!same) return mine.current ? setReplaced(true) : setOther(true);
-    adopt(kept, ok);
-    if (ok && open !== undefined && open !== kept.open && holdsWork(kept)) keepBrief(accountId, { ...kept, open });
+    const next = was && !knew && holdsWork(here) ? joined(here, was, kept) : kept;
+    adopt(next, ok);
+    if (ok && holdsWork(next) && (next !== kept || (open !== undefined && open !== kept.open))) keepBrief(accountId, { ...next, open: open ?? kept.open });
   }), [accountId]);
   // A scene now holds this text (also by a recovered reply). What is stored has been changed for it.
   useEffect(() => onKeptBriefUsed(accountId, (text, left) => {
@@ -118,7 +121,13 @@ export function useKeptBrief(accountId: string | undefined, opened: KeptBrief | 
     if (apart.current || here.brief !== text) return;
     const rest = left(here), some = holdsWork(rest);
     mine.current &&= some;
-    show(some ? rest : { ...rest, projectId: "", newName: null }, some ? last.current.savedAt : null, true);
+    show(some ? rest : { ...rest, projectId: "", newName: null }, some ? last.current.savedAt : null, true, true);
+  }), [accountId]);
+  useEffect(() => onKeptProjectMade(accountId, (moved) => {
+    // What was last told here can be ahead of what is rendered: the same reply may have used the text.
+    const next = apart.current ? null : moved(last.current.content);
+    if (next) show(next, undefined, false);
+    setCleared((one) => { const back = one && moved(one.back); return back ? { ...one, back } : one; });
   }), [accountId]);
   useEffect(() => onKeptBriefElsewhere(accountId, () => {
     const { content: here, cleared } = now.current, there = readKeptBrief(accountId);
@@ -150,11 +159,11 @@ export function useKeptBrief(accountId: string | undefined, opened: KeptBrief | 
     cleared: !!cleared,
     clear: (next = nothing(content)) => {
       setCleared({ back: content, after: worth(next) });
-      take(next, true);
+      take(next, true, true);
     },
-    undoClear: () => { if (cleared) take(cleared.back, true); setCleared(null); },
-    /** Keep it now, in an empty place. */
-    keep: () => write(new Date().toISOString(), null),
+    undoClear: () => { if (cleared) take(cleared.back, true, true); setCleared(null); },
+    /** Keep it now, in an empty place. Nothing in it changes with that. */
+    keep: () => write(new Date().toISOString(), content),
     broughtBySave: (fields: BriefFields) => { brought.current = fields; },
     /**
      * The form was filled with something else that has these words, such as a refused request. It goes on with

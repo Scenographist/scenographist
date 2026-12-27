@@ -715,3 +715,120 @@ it("opened again, the list made from the draft's own words comes back; one made 
   expect(brief().value).toBe(kept.brief);
   expect(button("Open the unfinished parts list")).toBeTruthy();
 });
+
+const keptWords = { brief: "Kept words.", discipline: "film" as const, references: [], projectId: "", newName: null, open: true, savedAt: "2026-01-01T10:00:00.000Z" };
+const newProject = (name: string) => {
+  fireEvent.change(picker(), { target: { value: "new" } });
+  fireEvent.change(screen.getByLabelText("Name of the new project"), { target: { value: name } });
+};
+
+it("Clear and Undo clear leave the project the form was opened for", async () => {
+  const { bodies } = setup(projects, created);
+  const picture = { key: "users/creator/a.png", name: "Plan", ref: { kind: "asset" as const, key: "users/creator/a.png" } };
+  for (const over of [{ projectId: "older" }, { base: { projectId: "older", version: 2, parts: [] } }]) for (const name of ["Clear", "Clear draft"]) {
+    keepBrief("creator", { ...keptWords, references: [picture], ...over });
+    await opened({ projectId: "recent" });
+    fireEvent.click(button(name));
+    expect([brief().value, destination()]).toEqual(["", "Mirror pavilion"]);
+    fireEvent.click(button("Undo clear"));
+    expect([brief().value, destination()]).toEqual(["Kept words.", "Mirror pavilion"]);
+    // The draft's own project is still its own.
+    expect(readKeptBrief("creator")).toMatchObject({ brief: "Kept words.", projectId: "", references: [picture], ...over });
+  }
+  fireEvent.click(blank());
+  await waitFor(() => expect(bodies[0]?.project).toEqual({ kind: "existing", id: "recent" }));
+});
+
+it("a new project the draft names is made once: the draft goes on in it, for a parts list and for a scene", async () => {
+  let list = projects;
+  const gala = { id: "gala", title: "Gala" };
+  setup(async () => Response.json(list), () => { list = [gala, ...projects]; return Response.json({ id: "scene-1", projectId: "gala" }, { status: 201 }); });
+  const answer = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/projects" && init?.method === "POST") { list = [gala, ...projects]; return Response.json(gala, { status: 201 }); }
+    if (url === "/api/breakdowns/manual") return Response.json({ ...manualRun(1, "Flats"), projectId: "gala", brief: "Kept words." }, { status: 201 });
+    return answer(url, init);
+  }));
+  keepBrief("creator", { ...keptWords, newName: "Gala" });
+  await opened(undefined, "New project…");
+  fireEvent.click(button(/^Review brief/));
+  fireEvent.click(await screen.findByRole("button", { name: /^List the parts yourself/ }));
+  expect(await screen.findByLabelText("Element 1")).toBeTruthy();
+  expect(readKeptBrief("creator")).toMatchObject({ brief: "Kept words.", projectId: "gala", newName: null });
+  cleanup();
+  sessionStorage.clear();
+
+  // Picked and named here, and a picture stays behind. The list of projects is still the empty one from before.
+  list = [];
+  const picture = { key: "users/creator/a.png", name: "Plan", ref: { kind: "asset" as const, key: "users/creator/a.png" } };
+  keepBrief("creator", { ...keptWords, references: [picture] });
+  setup(async () => Response.json(list), () => Response.json({ id: "scene-1", projectId: "gala" }, { status: 201 }));
+  await opened(undefined, "New project…");
+  newProject("Gala");
+  expect(readKeptBrief("creator")).toMatchObject({ projectId: "", newName: "Gala" });
+  fireEvent.click(blank());
+  await waitFor(() => expect(navigate).toHaveBeenCalled());
+  expect(readKeptBrief("creator")).toMatchObject({ brief: "", references: [picture], projectId: "gala", newName: null });
+});
+
+it("a new project picked here comes before the project of the saved draft", async () => {
+  setup(projects, created);
+  const base = { projectId: "older", version: 2, parts: [] };
+  keepBrief("creator", { ...keptWords, base });
+  await opened(undefined, "Harbour light exhibition");
+  newProject("Gala");
+  expect(readKeptBrief("creator")).toMatchObject({ projectId: "", newName: "Gala", base });
+  cleanup();
+  setup(projects, created);
+  await opened(undefined, "New project…");
+  expect(screen.getByLabelText("Name of the new project")).toHaveProperty("value", "Gala");
+});
+
+it("the draft's size stays with it when another project is picked, and the first project keeps its own", async () => {
+  setup(projects, created);
+  const dimensions = { projectId: "older", dimensions: { width: 9, depth: 8, height: 4 } };
+  keepBrief("creator", { ...keptWords, dimensions, base: { projectId: "older", version: 2, parts: [] } });
+  await opened(undefined, "Harbour light exhibition");
+  fireEvent.change(picker(), { target: { value: "recent" } });
+  expect(readKeptBrief("creator")).toMatchObject({ projectId: "recent", size: { width: 9, depth: 8, height: 4 }, dimensions });
+  cleanup();
+  setup(projects, created);
+  await opened();
+  expect(screen.getByLabelText<HTMLInputElement>("Scene width").value).toMatch(/^9/);
+  // Opened for a project that shows none, and moved to its own: nothing was said about the size, so it stays.
+  cleanup();
+  setup(projects, created);
+  keepBrief("creator", { ...keptWords, dimensions });
+  await opened({ projectId: "recent" });
+  fireEvent.change(picker(), { target: { value: "older" } });
+  expect(readKeptBrief("creator")).toMatchObject({ projectId: "older", dimensions });
+});
+
+it("a refused request's choices beside the draft's own words are shown and not written, until one is changed", async () => {
+  // Sent before a reload, and its reply was lost.
+  sessionStorage.setItem("free-scene-creation:creator", JSON.stringify({ requestId: "1c0f5a0e-5b0c-4b7e-9a53-6f6d1f2f3a4c", project: { kind: "new", title: "Refused project", category: "stage-design" },
+    title: "Harbour light exhibition", sample: "harbour-light", discipline: "game", bounds: { width: 18, depth: 8, height: 3 } }));
+  setup(projects, () => new Response("{}", { status: 403 }));
+  const answer = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => url.startsWith("/api/scene-creations/")
+    ? Response.json({ details: { account: "creator" } }, { status: 404 }) : answer(url, init)));
+  const kept = { ...keptWords, size: { width: 5, depth: 5, height: 3 }, projectId: "older" };
+  keepBrief("creator", kept);
+  act(() => openNewScene());
+  fireEvent.click(await screen.findByRole("button", { name: "Retry once" }));
+  await screen.findByTestId("creation-panel");
+  const kind = () => screen.getByLabelText<HTMLSelectElement>("Kind of scene"), width = () => screen.getByLabelText<HTMLInputElement>("Scene width");
+  expect([brief().value, kind().value, destination()]).toEqual(["Kept words.", "game", "New project…"]);
+  expect(width().value).toMatch(/^18/);
+  fireEvent.change(brief(), { target: { value: "Kept words, and more." } });
+  expect(readKeptBrief("creator")).toEqual({ ...kept, brief: "Kept words, and more.", savedAt: expect.any(String) });
+  // The words alone are cleared: the choices on screen stay.
+  fireEvent.click(button("Clear"));
+  expect([brief().value, kind().value, destination()]).toEqual(["", "game", "New project…"]);
+  expect(width().value).toMatch(/^18/);
+  fireEvent.click(button("Undo clear"));
+  expect(readKeptBrief("creator")).toMatchObject({ brief: "Kept words, and more.", projectId: "older", newName: null });
+  fireEvent.change(kind(), { target: { value: "interior" } });
+  fireEvent.change(width(), { target: { value: "20" } });
+  expect(readKeptBrief("creator")).toMatchObject({ discipline: "interior", size: { width: 20 } });
+});

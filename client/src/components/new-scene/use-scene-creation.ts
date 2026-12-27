@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { lookUpCreation, useCreationCheck, type useFreeSceneRecovery } from "@/lib/free-scene-recovery";
 import { errorStatus, serverReason } from "@/lib/request-reason";
-import { keptBriefUsed } from "@/lib/kept-brief";
+import { keptBriefUsed, keptProjectMade } from "@/lib/kept-brief";
 import { shownAccount } from "@/lib/shown-account";
 import { proposedSceneName } from "@/lib/scene-name";
 import { beginFirstSteps } from "@/components/studio/first-steps-model";
@@ -43,7 +43,7 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
   const {
     mounted, user, navigate, projectsQuery, brief, setBrief, refilled, keepWords, lostWords, view, setView, setProjectsMoved, refreshProjects,
     destinationId, destinationReady, setProjectId, destinationTouched, destinationRestored, newProjectTitle, setNewProjectTitle, newProjectCategory, setNewProjectCategory,
-    discipline, setDiscipline, given, setSizes, setTyped, setTemplate, emptySize, invalidSizes, sizeRefusal, busy, setBusy, setError, typedName, setTypedName,
+    discipline, setDiscipline, given, setSizes, setTyped, setAsShown, setTemplate, emptySize, invalidSizes, sizeRefusal, busy, setBusy, setError, typedName, setTypedName,
   } = form;
   const {pendingCreation,setPendingCreation,isCreationPending,clearCreation,isCreationOwner,settleCreation,recoveredCreation,refusedCreations,refuseCreation,openedCreation,beginAttempt,attemptsOf}=recovery;
   // #543: a request found unconfirmed when the sheet opens is looked up once;
@@ -104,8 +104,11 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
       // empty: it is sent the same again. That is known for a new project, or once the list is read.
       const known = request.project.kind === "new" || !!projectsQuery.data;
       const project = request.project.kind === "new" ? NEW_PROJECT : request.project.id;
-      setSizes(Object.fromEntries(axes.map((axis) => [axis, Math.max(bounds[axis], least[axis])])
-        .filter(([axis, value]) => !known || value !== emptySize(axis as Axis, project).value)));
+      const sizes: Partial<Scene["bounds"]> = Object.fromEntries(axes.map((axis) => [axis, Math.max(bounds[axis], least[axis])])
+        .filter(([axis, value]) => !known || value !== emptySize(axis as Axis, project).value));
+      setSizes(sizes);
+      // Beside the draft's own words these choices are shown, not written: the draft keeps its own.
+      setAsShown((was) => ({ sizes, kind: request.discipline, title: request.project.kind === "new" ? request.project.title : was.title }));
       setTyped({}); setTemplate(null);
       destinationTouched.current = true;
       setProjectId(request.project.kind === "new" ? NEW_PROJECT : request.project.id);
@@ -224,6 +227,7 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
       const scene = (await res.json()) as Scene;
       ended(true);
       keptBriefUsed(user?.id, request.brief);
+      if (request.project.kind === "new") keptProjectMade(user?.id, request.project.title, scene.projectId);
       if (!isCreationOwner()) clearCreation(request.requestId);
       else if (mounted.current && isCurrent()) openedCreation(request.requestId);
       // The sheet was closed before the reply: the page behind it says so.

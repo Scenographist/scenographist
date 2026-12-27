@@ -21,7 +21,7 @@ import { useWholeSceneParameters } from "@/components/studio/whole-scene-paramet
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useCreationSheetOpen, useFreeSceneRecovery } from "@/lib/free-scene-recovery";
-import { holdsWork, ownProject, readKeptBrief, type BriefContent } from "@/lib/kept-brief";
+import { holdsWork, keptProjectMade, ownProject, readKeptBrief, type BriefContent } from "@/lib/kept-brief";
 import { useKeptBrief } from "@/hooks/use-kept-brief";
 import { categoryFor } from "@/lib/project-category";
 import { RecoveredCreationRow } from "./creation-notice";
@@ -184,7 +184,8 @@ export type SceneForm = ReturnType<typeof useSceneForm>;
 const picturesOf = (draft: BriefContent, projectId: string) => draft.references.flatMap(({ key, ref, projectId: of }) =>
   key && (ref.kind === "asset" || !of || of === projectId) ? [key] : []);
 const namesOf = (draft: BriefContent) => Object.fromEntries(draft.references.flatMap(({ key, name }) => key ? [[key, name]] : []));
-const sizeOf = (draft: BriefContent | null, projectId: string) => (draft?.dimensions?.projectId === projectId && draft.dimensions.dimensions) || draft?.size || {};
+const sizeOf = (draft: BriefContent | null | undefined, projectId: string): Partial<Scene["bounds"]> => (draft?.dimensions?.projectId === projectId && draft.dimensions.dimensions) || draft?.size || {};
+const sameSizes = (one: Partial<Scene["bounds"]>, other: Partial<Scene["bounds"]>) => axes.every((axis) => one[axis] === other[axis]);
 /** What every way of making a scene shares: the brief, the destination, the kind and size, and the sheet's own state. */
 function useSceneForm(initial: NewSceneInput) {
   const mounted = useRef(true);
@@ -210,7 +211,6 @@ function useSceneForm(initial: NewSceneInput) {
   const [typedName, setTypedName] = useState<string | null>(null);
   const [newProjectTitle, setNewProjectTitle] = useState(initial.newProject?.title ?? draft?.newName ?? "My first project");
   const [newProjectCategory, setNewProjectCategory] = useState(initial.newProject?.category ?? categoryFor[initial.discipline ?? draft?.discipline ?? "stage"]);
-  const [openingTitle] = useState(newProjectTitle);
   const units = useDisplayUnits();
   const free = useFreeRequest(user);
   const [, navigate] = useLocation(),
@@ -246,8 +246,8 @@ function useSceneForm(initial: NewSceneInput) {
     [pictureNames, setPictureNames] = useState<Record<string, string>>(() => initial.referenceNames ?? (draft ? namesOf(draft) : {})),
     // Each may stay empty: what is not known is not asked for.
     [sizes, setSizes] = useState<Partial<Scene["bounds"]>>(() => initial.fixedDimensions ?? sizeOf(draft, opening.projectId)),
-    // The size the draft came with, so only a changed one is written back.
-    [heldSizes, setHeldSizes] = useState(sizes),
+    // What these fields showed before the person changed them: only a changed one is written to the draft.
+    [asShown, setAsShown] = useState({ sizes, kind: discipline, title: newProjectTitle }),
     // The template the size came from, until a size is typed.
     [template, setTemplate] = useState<string | null>(null);
   // The sizes as typed: null while a field does not hold a length in bounds.
@@ -275,7 +275,9 @@ function useSceneForm(initial: NewSceneInput) {
       ? { state: "failed", retry: () => void projectsQuery.refetch(), retrying: projectsQuery.isFetching }
       : { state: "loading" };
   // A confirmed-empty account always creates the project with the scene.
-  const destinationId = list?.length === 0 ? NEW_PROJECT : projectId;
+  // The one just made counts before the list is read again.
+  const [made, setMade] = useState<string>();
+  const destinationId = list?.length === 0 && projectId !== made ? NEW_PROJECT : projectId;
   // While the list loads, or after it failed, nothing can be made.
   const destinationReady = destination.state !== "loading" && destination.state !== "failed"
     && (destinationId === NEW_PROJECT ? !!newProjectTitle.trim() : projects.some((p) => p.id === destinationId));
@@ -298,33 +300,51 @@ function useSceneForm(initial: NewSceneInput) {
   };
   /** Its name and its alt text. */
   const pictureName = (key: string) => pictureNames[key] || `Reference ${references.indexOf(key) + 1}`;
-  const sameSize = axes.every((axis) => given[axis] === heldSizes[axis]);
-  const newName = destinationId === NEW_PROJECT && (destinationPicks > 0 || newProjectTitle !== openingTitle || (!held && !!initial.newProject));
+  const someSize = axes.some((axis) => given[axis]);
+  // A size of the draft that stays on screen while another project is picked is that project's too: said for the
+  // first one alone, it would be gone there the next time.
+  const moved = destinationPicks > 0 && someSize && !sameSizes(given, sizeOf(held?.draft, destinationId))
+    && [held?.draft.size, held?.draft.dimensions?.dimensions].some((one) => one && sameSizes(given, one));
+  const sameSize = !!held && !moved && sameSizes(given, asShown.sizes);
+  const newName = destinationId === NEW_PROJECT && (destinationPicks > 0 || newProjectTitle !== asShown.title || (!held && !!initial.newProject));
   // In the order they are shown, with those it does not show where they were.
   const pictures = references.map((key) => ({ ...(held?.draft.references.find((one) => one.key === key) ?? { key, ref: { kind: "asset" as const, key } }), name: pictureName(key) }));
   /** The draft with what was changed here, and all that this form does not show as it was. */
   const content: BriefContent = {
-    ...held?.draft, brief, discipline,
+    ...held?.draft, brief, discipline: held && discipline === asShown.kind ? held.draft.discipline : discipline,
     references: [...(held?.draft.references ?? []).flatMap((one) => one.key && held!.shown.includes(one.key) ? pictures.splice(0, 1) : [one]), ...pictures],
     // Only a project picked here is the draft's own; the one this form was opened for is not.
     projectId: destinationPicks > 0 || newName || !held ? destinationId === NEW_PROJECT ? "" : destinationId : held.draft.projectId,
     newName: newName ? newProjectTitle : held?.draft.newName ?? null,
-    size: sameSize ? held?.draft.size : axes.some((axis) => given[axis]) ? given : undefined,
+    size: sameSize ? held.draft.size : someSize ? given : undefined,
     dimensions: sameSize || held?.draft.dimensions?.projectId !== destinationId ? held?.draft.dimensions : undefined,
   };
   // New size fields each time the draft is shown again: one that keeps its value would keep showing what was typed over it.
   const [showings, setShowings] = useState(0);
-  const take = (next: BriefContent, another: boolean) => {
-    const id = ownProject(next) || (projectId === NEW_PROJECT ? "" : projectId), shown = picturesOf(next, id), size = sizeOf(next, id);
+  const take = (next: BriefContent, another: boolean, own = false) => {
+    // The project shown stays with this form's own text and with the project it was opened for: a scene must not
+    // go to another one unseen. A new project that has been made takes the place of its name.
+    const follows = !own && (!initial.projectId || destinationId === NEW_PROJECT);
+    const id = (follows && ownProject(next)) || (projectId === NEW_PROJECT ? "" : projectId), shown = picturesOf(next, id), size = sizeOf(next, id);
     setHeld(holdsWork(next) ? { draft: next, shown } : null);
+    if (follows && destinationId === NEW_PROJECT && next.projectId) setMade(next.projectId);
+    if (id && id !== projectId) { destinationTouched.current = true; setProjectId(id); }
     // A draft saved with a project, by the page under this form or by another tab: nothing shown here changes.
-    if (!another && next.brief === brief && shown.join() === references.join()) return;
-    setBrief(next.brief); setDiscipline(next.discipline);
+    const same = !another && next.brief === brief && shown.join() === references.join();
+    // This form's own text without a change of kind or size, such as its words alone cleared: those on screen stay.
+    // Clear draft names no size, so that one goes.
+    const kind = same || (own && next.discipline === content.discipline) ? discipline : next.discipline;
+    const sizeStays = same || (own && "size" in next && next.size === content.size && next.dimensions === content.dimensions);
+    const named = follows && !same && !ownProject(next) ? next.newName : null;
+    setAsShown((was) => ({ kind, sizes: sizeStays ? given : size, title: named ?? (next.newName === newProjectTitle ? newProjectTitle : was.title) }));
+    if (same) return;
+    setBrief(next.brief); setDiscipline(kind);
     setReferences(shown); setPictureNames((names) => ({ ...names, ...namesOf(next) }));
-    setSizes(size); setHeldSizes(size); setTyped({}); setShowings((n) => n + 1);
-    if (axes.some((axis) => size[axis] !== given[axis])) setTemplate(null);
-    if (ownProject(next)) { destinationTouched.current = true; setProjectId(ownProject(next)); }
-    else if (next.newName !== null) { destinationTouched.current = true; setProjectId(NEW_PROJECT); setNewProjectTitle(next.newName); }
+    if (!sizeStays) {
+      setSizes(size); setTyped({}); setShowings((n) => n + 1);
+      if (!sameSizes(size, given)) setTemplate(null);
+    }
+    if (named !== null) { destinationTouched.current = true; setProjectId(NEW_PROJECT); setNewProjectTitle(named); }
   };
   const kept = useKeptBrief(user?.id, draft, { content, apart: opening.apart, take });
   /** The words alone: pictures, size and project stay. */
@@ -363,6 +383,7 @@ function useSceneForm(initial: NewSceneInput) {
     try {
       const id = await creating.current;
       if (mounted.current) setProjectId(id);
+      keptProjectMade(user?.id, newProjectTitle, id);
       void queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
       return id;
     } catch (e) {
@@ -387,7 +408,7 @@ function useSceneForm(initial: NewSceneInput) {
     projectsQuery, projects, setProjectsMoved, refreshProjects, projectId, setProjectId, ensureProject,
     typedName, setTypedName, destination, destinationId, destinationReady, destinationMissing, destinationTouched, destinationRestored, destinationPicks, setDestinationPicks,
     newProjectTitle, setNewProjectTitle, newProjectCategory, setNewProjectCategory, discipline, setDiscipline, references, setReferences, pictureName, setPictureNames,
-    sizes, setSizes, setSize, setTyped, keepSizes, given, roomSize, template, setTemplate, emptySize, invalidSizes, droppedSizes, sizeRefusal, partsSizeRefusal, projectsMoved,
+    sizes, setSizes, setSize, setTyped, setAsShown, keepSizes, given, roomSize, template, setTemplate, emptySize, invalidSizes, droppedSizes, sizeRefusal, partsSizeRefusal, projectsMoved,
     busy, setBusy, error, setError,
   };
 }

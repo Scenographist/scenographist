@@ -36,6 +36,7 @@ export type BriefContent = Omit<KeptBrief, "open" | "savedAt">;
 
 const keyFor = (accountId: string) => `scenographist:brief:kept:${accountId}`;
 const USED = "scenographist:kept-brief-used";
+const MADE = "scenographist:kept-brief-project-made";
 const WRITTEN = "scenographist:kept-brief-written";
 
 /** Whether there is anything to keep. */
@@ -43,8 +44,30 @@ export const holdsWork = (one: BriefContent) => !!one.brief.trim() || one.refere
 /** Everything it says, so two forms can tell whether they hold the same one. */
 export const says = (one: BriefContent) => JSON.stringify([one.brief, one.discipline, one.references.map(({ ref }) => ref),
   one.projectId, one.newName, one.dimensions, one.size, Object.entries(normalizeFields(one.fields ?? {})).sort()]);
-/** The project it stays with, if it has one; else it follows the most recent. */
-export const ownProject = (one: BriefContent | null | undefined) => one?.projectId || one?.base?.projectId || "";
+/** The project it stays with, if it has one; else it goes to the new project it names, or follows the most recent. */
+export const ownProject = (one: BriefContent | null | undefined) => one?.projectId || (one?.newName == null && one?.base?.projectId) || "";
+
+/**
+ * What a form that did not know all of this draft changed in it, from `was` to `next`, and the rest as it is
+ * `here`: where nothing could be stored, New scene has only the words, pictures and size that were passed to it.
+ */
+export function joined<T extends BriefContent>(here: BriefContent, was: BriefContent, next: T): T {
+  const changed = (key: keyof BriefContent) => JSON.stringify(was[key]) !== JSON.stringify(next[key]);
+  const pick = <K extends keyof BriefContent>(key: K, take = changed(key)) => (take ? next : here)[key];
+  const id = ({ key, ref }: BriefContent["references"][number]) => key ?? JSON.stringify(ref);
+  const among = (list: BriefContent["references"], one: BriefContent["references"][number]) => list.find((other) => id(other) === id(one));
+  // The size on screen goes along to another project.
+  const sized = changed("size") || (changed("projectId") && !!next.size);
+  return {
+    ...next, brief: pick("brief"), discipline: pick("discipline"), projectId: pick("projectId"), newName: pick("newName"),
+    fields: pick("fields"), base: pick("base"), size: pick("size", sized),
+    dimensions: sized && here.dimensions?.projectId === next.projectId ? undefined : pick("dimensions"),
+    references: [
+      ...next.references.map((one) => { const mine = among(here.references, one); return mine ? { ...mine, name: one.name } : one; }),
+      ...here.references.filter((one) => !among(was.references, one) && !among(next.references, one)),
+    ],
+  };
+}
 
 export function readKeptBrief(accountId: string | null | undefined): KeptBrief | null {
   if (!accountId) return null;
@@ -106,6 +129,25 @@ export function onKeptBriefUsed(accountId: string | null | undefined, run: (text
   };
   window.addEventListener(USED, listener);
   return () => window.removeEventListener(USED, listener);
+}
+
+/** The draft goes on in the new project it named, once that one is made; else each scene would make another of that name. */
+const inMade = <T extends BriefContent>(one: T, name: string, projectId: string): T | null =>
+  !one.projectId && one.newName?.trim() === name.trim() ? { ...one, projectId, newName: null } : null;
+/** A new project of this name was made, with a scene or a parts list. */
+export function keptProjectMade(accountId: string | null | undefined, name: string, projectId: string) {
+  if (!accountId) return;
+  const kept = readKeptBrief(accountId), moved = kept && inMade(kept, name, projectId);
+  if (moved) keepBrief(accountId, moved);
+  window.dispatchEvent(new CustomEvent(MADE, { detail: { accountId, name, projectId } }));
+}
+export function onKeptProjectMade(accountId: string | null | undefined, run: (moved: (one: BriefContent) => BriefContent | null) => void) {
+  const listener = (event: Event) => {
+    const { detail } = event as CustomEvent<{ accountId: string; name: string; projectId: string }>;
+    if (detail.accountId === accountId) run((one) => inMade(one, detail.name, detail.projectId));
+  };
+  window.addEventListener(MADE, listener);
+  return () => window.removeEventListener(MADE, listener);
 }
 
 /** Another tab of this browser wrote or dropped this account's draft. */
