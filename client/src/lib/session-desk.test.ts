@@ -1,0 +1,264 @@
+/** The conversation as the page holds it, against a synthetic session store (#1368, #1389). */
+import { QueryClient } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Scene } from "@shared/scene";
+import type { SessionDraft } from "@shared/sessions";
+import { sessionDesk, type SessionDesk } from "./session-desk";
+
+const scene = (id = "scene") => ({ id, projectId: "p", title: "Gallery A", revision: 3, settings: {}, objects: [{ id: "bench", name: "Bench" }, { id: "b2", name: "Bench 2" }] }) as unknown as Scene;
+const at = "2026-12-27T10:00:00.000Z", later = "2026-12-27T11:00:00.000Z";
+const proposal = (id: string, words = "widen the bench") => ({ id, sceneId: "scene", baseRevision: 3, words, mentions: [], selection: [], calls: [], reader: "rules", createdAt: at });
+const rows = [{ kind: "operation", index: 0, call: { tool: "resize", input: {} }, tool: "resize", objectId: "bench", objectName: "Bench", op: null, changes: [{ field: "width", before: 2, after: 2.2, unit: "m" }], credits: 0, free: true }];
+
+/** What each request gets: a reply, a refusal, or no answer at all. */
+type Reply = { status?: number; json?: unknown; lost?: boolean };
+let calls: { method: string; path: string; body: any }[];
+let server: { draft: SessionDraft; session: Record<string, unknown>; proposal: unknown; messages: unknown[] };
+let special: (method: string, path: string, body: any) => Reply | Promise<Reply> | undefined;
+const real = (method: string, path: string, body: any): Reply => {
+  if (path === "") return { status: 201, json: { session: { id: "made", title: body.title } } };
+  if (path.endsWith("/draft") && method === "GET") return { json: { draft: server.draft } };
+  if (path.endsWith("/draft")) {
+    if (body.version !== server.draft.version) return { status: 409, json: { error: "This changed in the meantime.", details: { problem: "conflict" } } };
+    server.draft = { version: body.version + 1, text: body.text, refs: body.refs };
+    return { json: { draft: server.draft } };
+  }
+  if (path.includes("/messages")) return { json: { items: server.messages, next: null, total: server.messages.length } };
+  if (path.endsWith("/recheck")) return { json: { proposal: server.proposal, check: { revision: 5, message: null, rows } } };
+  if (path.endsWith("/reject")) { server.proposal = null; return { json: { session: {} } }; }
+  return { json: { session: server.session, proposal: server.proposal } };
+};
+beforeEach(() => {
+  vi.useFakeTimers();
+  calls = [];
+  special = () => undefined;
+  server = { draft: { version: 0, text: "", refs: [] }, session: { id: "s1", sceneId: "scene", title: "The reveal", state: "active", createdAt: at, lastActiveAt: at }, proposal: null, messages: [] };
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    const path = url.replace("/api/sessions", ""), method = init.method!, body = init.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push({ method, path, body });
+    const reply = await special(method, path, body) ?? real(method, path, body);
+    if (reply.lost) throw new TypeError("Failed to fetch");
+    return new Response(JSON.stringify(reply.json ?? {}), { status: reply.status ?? 200 });
+  }));
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+const open = (asked: string | null = "s1", client = new QueryClient(), account = "u1") => sessionDesk(client, account, scene(), asked);
+/** What the rail does with each change of its field. */
+const type = (desk: SessionDesk, text: string, mentions: { id: string; name: string }[] = []) => {
+  desk.memory.current = { ...(desk.memory.current ?? { proposal: null, checked: new Set(), applying: false, unanswered: false, outdated: false, error: null, failed: null, asked: null, asking: null, show: () => {} }), sceneId: "scene", text, mentions };
+  desk.typed();
+};
+const text = (desk: SessionDesk) => desk.memory.current?.text;
+const puts = () => calls.filter((c) => c.method === "PUT").map((c) => [c.body.version, c.body.text]);
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+const elsewhere = (words: string) => { server.draft = { version: server.draft.version + 1, text: words, refs: [] }; };
+
+it("saves what is typed once in two seconds, and at once when the field is left", async () => {
+  const desk = open();
+  await desk.sync();
+  for (const letters of ["w", "wi", "wid", "wide"]) { type(desk, letters); await pass(400); }
+  expect(puts()).toEqual([]);
+  await pass(400);
+  expect(puts()).toEqual([[0, "wide"]]);
+  type(desk, "widen @Bench ", [{ id: "bench", name: "Bench" }]);
+  await desk.save();
+  expect(server.draft).toEqual({ version: 2, text: "widen @Bench ", refs: [{ kind: "object", id: "bench", sceneId: "scene" }] });
+  await pass(60_000);
+  // Nothing is sent again while nothing changed.
+  expect([puts().length, desk.unsaved()]).toEqual([2, false]);
+});
+
+it("makes no session until the first question, and one only when the answer to that is lost", async () => {
+  const desk = open(null);
+  await desk.sync();
+  type(desk, "widen the bench by 20 cm");
+  await pass(30_000);
+  expect(calls).toEqual([]);
+  // It is nowhere but here, so leaving the page asks first.
+  expect(desk.unsaved()).toBe(true);
+  const leaving = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leaving);
+  expect(leaving.defaultPrevented).toBe(true);
+
+  special = (method, path) => (path === "" ? { lost: true } : undefined);
+  const body = { instruction: "widen the bench by 20 cm", mentions: [] };
+  await expect(desk.ask(body, "op-1")).rejects.toThrow("Failed to fetch");
+  expect([desk.state.sessionId, text(desk)]).toEqual([null, "widen the bench by 20 cm"]);
+  special = (_, path) => (path.endsWith("/ask") ? { json: { answer: {}, waiting: { proposal: proposal("p1"), check: { revision: 3, message: null, rows } } } } : undefined);
+  const answer = await desk.ask(body, "op-1");
+  const [first, second] = calls.filter((c) => c.path === "").map((c) => c.body);
+  expect(second).toEqual(first);
+  expect(first).toMatchObject({ projectId: "p", sceneId: "scene", title: "Widen the bench by 20 cm" });
+  expect([answer.saved, answer.revision, desk.state.sessionId, desk.state.title]).toEqual(["p1", 3, "made", "Widen the bench by 20 cm"]);
+  // From here on the text is in the session too.
+  await pass(2_000);
+  expect(server.draft.text).toBe("widen the bench by 20 cm");
+});
+
+it("shows both texts when the draft was changed elsewhere, saves nothing meanwhile, and does what the person chooses", async () => {
+  for (const choice of ["here", "there"] as const) {
+    const desk = open();
+    server.draft = { version: 0, text: "", refs: [] };
+    calls = [];
+    await desk.sync();
+    type(desk, "raise the bench");
+    elsewhere("turn the bench");
+    await pass(2_000);
+    expect([desk.state.conflict?.text, text(desk), server.draft.text]).toEqual(["turn the bench", "raise the bench", "turn the bench"]);
+    type(desk, "raise the bench by");
+    await pass(30_000);
+    expect(puts()).toHaveLength(1);
+    desk.choose(choice);
+    await pass(2_000);
+    const kept = choice === "here" ? "raise the bench by" : "turn the bench";
+    expect([desk.state.conflict, text(desk), server.draft.text]).toEqual([null, kept, kept]);
+  }
+});
+
+it("takes a text from another device when nothing was typed here since, and keeps words that only this page has", async () => {
+  const desk = open();
+  type(desk, "typed before it was read");
+  await desk.sync();
+  expect([text(desk), desk.state.conflict]).toEqual(["typed before it was read", null]);
+  await desk.save();
+  elsewhere("from the phone");
+  await desk.sync();
+  expect(text(desk)).toBe("from the phone");
+  type(desk, "from the phone, and more");
+  // Emptied there, as after an Apply: there is only one text to keep.
+  elsewhere("");
+  await desk.sync();
+  expect([text(desk), desk.state.conflict]).toEqual(["from the phone, and more", null]);
+});
+
+it("knows its own save again after a lost answer, and tries a refused one later with the text kept", async () => {
+  const desk = open();
+  await desk.sync();
+  type(desk, "one");
+  special = (method, path, body) => { if (method !== "PUT") return undefined; real(method, path, body); return { lost: true }; };
+  await desk.save();
+  expect(desk.state.unsaved).toMatch(/could not be reached/);
+  special = () => undefined;
+  type(desk, "one two");
+  await pass(12_000);
+  expect([desk.state.conflict, desk.state.unsaved, server.draft.text]).toEqual([null, null, "one two"]);
+  for (const status of [429, 503]) {
+    special = (method) => (method === "PUT" ? { status, json: { error: "Too many requests" } } : undefined);
+    type(desk, `text ${status}`);
+    await desk.save();
+    expect([desk.state.unsaved, text(desk), desk.unsaved()]).toEqual(["Too many requests", `text ${status}`, true]);
+    const sent = puts().length;
+    await pass(9_000);
+    expect(puts()).toHaveLength(sent);
+    special = () => undefined;
+    await pass(2_000);
+    expect(server.draft.text).toBe(`text ${status}`);
+  }
+});
+
+it("asks again under the same id while another request still reads the question", async () => {
+  const desk = open();
+  await desk.sync();
+  let times = 0;
+  special = (_, path) => (path.endsWith("/ask") ? (++times < 3 ? { status: 202, json: { answer: null, waiting: null } } : { json: { answer: { text: "I can't read that yet.\n\"make Bench 20 cm wider\"", event: null, refs: [] }, waiting: null } }) : undefined);
+  const answer = desk.ask({ instruction: "warmer", mentions: [] }, "op-1");
+  await pass(4_000);
+  expect(await answer).toMatchObject({ rows: [], message: "I can't read that yet.", examples: ["make Bench 20 cm wider"], request: { instruction: "warmer" } });
+  expect(new Set(calls.filter((c) => c.path.endsWith("/ask")).map((c) => c.body.operationId))).toEqual(new Set(["op-1"]));
+});
+
+it("opens with the proposal that waits, checked on the scene as it is now", async () => {
+  Object.assign(server, { proposal: proposal("p1"), session: { ...server.session, lastActiveAt: later }, messages: [{ role: "user", text: "widen the bench", refs: [] }, { role: "assistant", text: "Bench", refs: [], event: { kind: "proposal", proposalId: "p1", outcome: null } }] });
+  const desk = open();
+  await desk.sync();
+  expect(desk.memory.current?.proposal).toMatchObject({ saved: "p1", revision: 5, request: { instruction: "widen the bench" } });
+  expect(desk.memory.current?.checked).toEqual(new Set([0]));
+  // Decided in another window.
+  Object.assign(server, { proposal: null, session: { ...server.session, lastActiveAt: "2026-12-27T12:00:00.000Z" } });
+  type(desk, "next");
+  await desk.sync();
+  expect([desk.memory.current?.proposal, text(desk)]).toEqual([null, "next"]);
+  expect(desk.state.outcome?.text).toContain("decided in another window");
+});
+
+it("opens with the question that waits for a pick, over a proposal that waits too", async () => {
+  Object.assign(server, { proposal: proposal("p1"), session: { ...server.session, lastActiveAt: later },
+    messages: [{ role: "user", text: "turn the bench", refs: [{ kind: "object", id: "b2", sceneId: "scene" }] }, { role: "assistant", text: "Which one?", refs: ["bench", "gone"].map((id) => ({ kind: "object", id, sceneId: "scene" })), event: { kind: "question" } }] });
+  const desk = open();
+  await desk.sync();
+  expect(desk.memory.current).toMatchObject({ proposal: { rows: [{ kind: "choice", question: "Which one?", candidates: [{ id: "bench", name: "Bench" }] }], request: { instruction: "turn the bench", mentions: ["b2"] }, behind: { saved: "p1" } }, asked: { mentions: ["b2"] } });
+});
+
+it("offers a question that has no answer yet again, under its own id", async () => {
+  Object.assign(server, { session: { ...server.session, lastActiveAt: later }, messages: [{ role: "user", text: "turn the bench", refs: [], operationId: "op-9" }] });
+  const desk = open();
+  await desk.sync();
+  expect(desk.memory.current).toMatchObject({ error: "Your last question has no answer yet.", failed: { instruction: "turn the bench" }, sentAs: { operationId: "op-9" } });
+});
+
+it("opens the scene without a session that is unknown, archived or about another scene, and keeps the text", async () => {
+  for (const [problem, change] of [["missing", { status: 404, json: { error: "Not found" } }], ["archived", { json: { session: { ...server.session, state: "archived" }, proposal: null } }], ["elsewhere", { json: { session: { ...server.session, sceneId: "other" }, proposal: null } }]] as const) {
+    special = (method, path) => (path === "/s1" ? change : undefined);
+    const desk = open();
+    type(desk, "raise the bench");
+    await desk.sync();
+    expect([desk.state.sessionId, desk.state.problem, text(desk)], problem).toEqual([null, problem, "raise the bench"]);
+    // Said once. It can come back.
+    desk.dismiss();
+    await desk.sync();
+    expect(desk.state.problem).toBeNull();
+    special = () => undefined;
+    await desk.sync();
+    expect([desk.state.sessionId, desk.state.title]).toEqual(["s1", "The reveal"]);
+  }
+});
+
+it("does not take a session for gone when it could not be read", async () => {
+  special = () => ({ lost: true });
+  const desk = open();
+  await desk.sync();
+  expect([desk.state.sessionId, desk.state.problem]).toEqual(["s1", "unread"]);
+  special = () => undefined;
+  await desk.sync();
+  expect([desk.state.problem, desk.state.title]).toEqual([null, "The reveal"]);
+});
+
+it("keeps a proposal that could not be rejected, and lets one go that was applied already", async () => {
+  Object.assign(server, { proposal: proposal("p1"), session: { ...server.session, lastActiveAt: later } });
+  const desk = open();
+  await desk.sync();
+  special = (_, path) => (path.endsWith("/reject") ? { lost: true } : undefined);
+  expect(await desk.reject("p1", "Rejected.")).toBe(false);
+  expect(desk.memory.current).toMatchObject({ proposal: { saved: "p1" }, error: expect.stringContaining("It still waits.") });
+  special = (_, path) => (path.endsWith("/reject") ? { status: 409, json: { error: "This change was already applied." } } : undefined);
+  server.proposal = null;
+  expect(await desk.reject("p1", "Rejected.")).toBe(true);
+  expect([desk.memory.current?.proposal, desk.state.outcome?.text]).toEqual([null, "This change was already applied."]);
+});
+
+it("keeps two sessions, two scenes and two accounts apart, and one session as one", () => {
+  const client = new QueryClient();
+  const one = open("s1", client);
+  expect(open("s1", client)).toBe(one);
+  const others = [open("s2", client), open(null, client), open("s1", client, "u2"), sessionDesk(client, "u1", scene("other"), "s1")];
+  type(one, "private");
+  for (const other of others) expect([other === one, text(other)]).toEqual([false, undefined]);
+});
+
+it("still finds the question to answer when the first reading stopped half way, and says when another change waits now", async () => {
+  Object.assign(server, { session: { ...server.session, lastActiveAt: later }, messages: [{ role: "user", text: "turn it", refs: [] }, { role: "assistant", text: "Whose left?", refs: [], event: { kind: "question" } }] });
+  special = (_, path) => (path.includes("/messages") ? { status: 503 } : undefined);
+  const desk = open();
+  await desk.sync();
+  expect([desk.state.problem, desk.memory.current?.proposal ?? null]).toEqual(["unread", null]);
+  special = () => undefined;
+  await desk.sync();
+  expect([desk.state.problem, desk.memory.current?.proposal?.message]).toEqual([null, "Whose left?"]);
+  for (const id of ["p1", "p2"]) {
+    Object.assign(server, { proposal: proposal(id), session: { ...server.session, lastActiveAt: `2026-12-27T1${id === "p1" ? 2 : 3}:00:00.000Z` } });
+    await desk.sync();
+    expect(desk.memory.current?.proposal?.behind?.saved).toBe(id);
+  }
+  expect(desk.state.outcome).toMatchObject({ elsewhere: true, text: expect.stringContaining("waits here now") });
+});

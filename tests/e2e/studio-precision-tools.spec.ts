@@ -21,7 +21,7 @@ async function open(page: Page, context: BrowserContext, group: string, ops: Sce
   await write(ops);
   // Whatever could start, save or be paid for.
   const sent: string[] = [];
-  page.on('request', (request) => { const path = new URL(request.url()).pathname; if (request.method() !== 'GET' && /^\/api\/(scenes|jobs|commands|generate)/.test(path) && !path.endsWith('/estimate')) sent.push(path.split('/').pop()!); });
+  page.on('request', (request) => { const path = new URL(request.url()).pathname; if (request.method() !== 'GET' && /^\/api\/(scenes|jobs|commands|generate|sessions\/)/.test(path) && !/\/(estimate|draft)$/.test(path)) sent.push(path.split('/').pop()!); });
   await page.route('**/estimate', async (route) => {
     const { objects } = route.request().postDataJSON() as { objects: { objectId: string; quality: 'draft' | 'final' }[] };
     const priced = objects.map((o) => ({ ...o, provider: 'fixture', credits: o.quality === 'draft' ? 7 : 30, minutes: 2 }));
@@ -197,11 +197,8 @@ test('daylight for an interior is a preview: it goes from the scene with its row
 for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`a stale preview at ${width} × ${height} says what changed, with Ask again and Reject`, async ({ page, context }) => {
   await page.setViewportSize({ width, height });
   const { read, write, sent } = await open(page, context, `stale-${width}`, pieces), command = page.getByRole('combobox', { name: 'Command' }), phone = width < 768;
-  const position = { x: -3, y: 0.25, z: 1 };
-  await page.route('**/commands/propose', async (route) => route.fulfill({ json: { revision: (await read()).revision, discarded: 0, rows: [{ kind: 'operation', index: 0, call: { tool: 'move', input: { id: 'bench-1', position } }, tool: 'move', objectId: 'bench-1', objectName: 'Bench 1',
-    op: { type: 'move', id: 'bench-1', position }, changes: [{ field: 'x', before: -2.5, after: -3, unit: 'm' }], credits: 0, free: true }] } }));
   await page.locator('body').press('c');
-  await command.fill('move bench 1 by 0.5 m');
+  await command.fill('move bench 1 0.5 m stage right');
   await command.press('Enter');
   const said = page.getByTestId('ask-status'), changed = page.getByTestId('what-changed'), bar = page.getByTestId('ask-bar');
   await expect(said).toContainText('Preview. Nothing has changed yet.');
@@ -218,7 +215,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`a stale 
   await axe(page, '[data-testid="ask-bar"]');
   await shot(page, `studio-stale-${width}`);
   // Nothing has asked again or applied by itself.
-  expect(sent).toEqual(['propose']);
+  expect(sent).toEqual(['ask']);
   if (!phone) {
     expect(await unobstructedScene(page), 'with what changed').toBeGreaterThanOrEqual(0.6);
     await select(page, 'Bench 2');
@@ -231,6 +228,6 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`a stale 
   await expect(changed.getByRole('listitem')).toHaveCount(1);
   await bar.getByRole('button', { name: 'Reject' }).click();
   await expect(said).toHaveText('Rejected. Nothing was applied.');
-  expect(sent).toEqual(['propose', 'propose']);
+  expect(sent).toEqual(['ask', 'ask', 'reject']);
   expect((await read()).objects.find((o) => o.id === 'bench-1')!.position.x).toBe(-2.5);
 });

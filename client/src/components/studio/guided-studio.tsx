@@ -44,6 +44,7 @@ import { StudioHeader } from "./studio-header";
 import { MODEL_FAILED, useFailedModels } from "./model-failures";
 import { envelopeExceptions, exceptionList } from "@shared/lens/stage/envelope";
 import { GuidedName } from "./guided-name";
+import { ConversationPanel } from "@/components/sessions/conversation";
 import { GuidedObjectList, InSlot, type ObjectListHandle } from "./guided-object-list";
 
 export type GuidedView = "perspective" | "plan";
@@ -91,6 +92,9 @@ export interface PartView {
   onIsolate: (id: string | null) => void;
   onExplode: (value: number) => void;
 }
+
+/** The session's conversation, kept by the page as Precision is. */
+export interface Talk { name: string | null; open: boolean; onOpen: (open: boolean) => void; content: ReactNode }
 
 const directions = [
   { id: "back", label: "Move back", key: "ArrowUp", glyph: "↑" },
@@ -158,7 +162,7 @@ export function WorkspaceSwitch({ value, onChange, guidedRef, advancedRef, class
 export function GuidedStudio({
   scene, selected, tool, mobile, onSelect, setSelected, onEdit, disabled, assetUrl, history,
   connection, refusedMessage, refusedBanner, restored, view, onViewChange, goTo, onCamera, onWorkspace, onNext,
-  project, precision, onPrecision, panels, parts, onMenu, moved,
+  project, precision, onPrecision, talk, panels, parts, onMenu, moved,
   tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, finished, notice, first, measured = null, onMeasured, savedAt, take, ask, askRef, askWaiting = false, askFailed = null, extras,
 }: {
   scene: Scene;
@@ -187,6 +191,8 @@ export function GuidedStudio({
   /** What is open in Precision; null while it is closed. On a phone a request for a row opens it in Scene tools. */
   precision: PrecisionAt | null;
   onPrecision: (at: PrecisionAt | null) => void;
+  /** Beside the scene in Precision's place, one of them at a time, and in a phone's Ask sheet. */
+  talk?: Talk;
   panels: PrecisionContent;
   parts?: PartView;
   /** Brings the rail back; only while the app folded it for Precision. */
@@ -287,6 +293,8 @@ export function GuidedStudio({
     nextButton = useRef<HTMLButtonElement>(null),
     askButton = useRef<HTMLButtonElement>(null),
     askSheet = useRef<HTMLDivElement>(null),
+    talkButton = useRef<HTMLButtonElement>(null),
+    talkPanel = useRef<HTMLElement>(null),
     stopButton = useRef<HTMLButtonElement>(null),
     toolsPanel = useRef<HTMLDivElement>(null),
     sizeFields = useRef<HTMLFieldSetElement>(null),
@@ -376,6 +384,7 @@ export function GuidedStudio({
   const rowMoves = turned.current !== mobile && !!moving.current?.row;
   const rowAt = mobile ? (rowMoves && precision?.at) || toolsAt : rowMoves ? toolsAt : precision?.at ?? "top";
   const panelShown = mobile && panelOpen && !!object && !askOpen, precise = !mobile && (!!precision || rowMoves) && !walking;
+  const talking = !!talk?.open && !walking && !precise, talkBeside = talking && !mobile;
   // The fields of the bar, Precision and a phone's sheet are not the same ones. A tablet turned over 1024 px, or 3D lost,
   // changes the place in the middle of a word: what is typed goes on there, with the focus. Closed, it is dropped.
   const inField = useRef<SizeAxis | null>(null), keptName = useRef<string | null>(null);
@@ -386,6 +395,8 @@ export function GuidedStudio({
       if (mobile) { setToolsAt(rowAt); setToolsOpen(row); setAskOpen(!row); }
       else if (row) { quietly.current = true; onPrecision({ at: toolsAt }); }
     }
+    // A tablet turned to a phone: the conversation goes on in the Ask sheet.
+    if (turned.current !== mobile && mobile && talk?.open && !moving.current?.row) setAskOpen(true);
     turned.current = mobile;
     if (now && mobile) setPanelOpen(true);
     else if (now && renaming && !precision) { quietly.current = true; onPrecision({ at: "top" }); }
@@ -441,11 +452,23 @@ export function GuidedStudio({
     if (toolsOpen) toolsPanel.current?.querySelector<HTMLElement>(`[data-precision-row="${at}"]`)?.focus();
   };
   // Its field, or what waits for an answer: there the phone's keyboard would only be in the way.
-  const focusAsk = () => { onceFocusReturned(() => askSheet.current?.querySelector<HTMLElement>(askWaiting || askFailed ? "h2" : "input")?.focus()); };
+  const focusAsk = () => { onceFocusReturned(() => askSheet.current?.querySelector<HTMLElement>(askWaiting || askFailed || talk?.open ? "h2" : "input")?.focus()); };
   const openAsk = () => {
     setPanelOpen(false); setToolsOpen(false); setPathStep(null); setPlacing(false);
     setAskOpen(true);
     if (askOpen) focusAsk();
+  };
+  // Opened from its button, or by the page: beside the scene, or in a phone's Ask sheet. Both take the focus to its title.
+  useEffect(() => {
+    if (!talk?.open) return;
+    if (mobile) return openAsk();
+    setPathStep(null);
+    return onceFocusReturned(() => talkPanel.current?.querySelector<HTMLElement>("h2")?.focus());
+  }, [talk?.open]);
+  useEffect(() => { if (askOpen) return () => talk?.onOpen(false); }, [askOpen]);
+  const closeTalk = () => {
+    talk?.onOpen(false);
+    requestAnimationFrame(() => { if (nothingFocused()) focusFirstOf([talkButton.current]); });
   };
   // A sheet that is only hidden can still hold the focus for a moment.
   const left = (sheet: RefObject<HTMLElement>) => nothingFocused() || !!sheet.current?.contains(document.activeElement);
@@ -456,7 +479,7 @@ export function GuidedStudio({
   useEffect(() => { if (askOpen && !moving.current) focusAsk(); }, [askOpen]);
   useEffect(() => {
     if (!askRef) return;
-    askRef.current = mobile && ask && !walking ? openAsk : null;
+    askRef.current = mobile && ask && !walking ? () => { talk?.onOpen(false); openAsk(); } : null;
     return () => { askRef.current = null; };
   });
   // The answer can come while the sheet is closed.
@@ -558,7 +581,7 @@ export function GuidedStudio({
     if (!step) return closePath();
     // One sheet at a time on a phone, and Precision or the path on a wide screen.
     if (mobile) { setPanelOpen(false); setAskOpen(false); }
-    else onPrecision(null);
+    else { onPrecision(null); talk?.onOpen(false); }
     setToolsOpen(false);
     setPathStep(step);
   };
@@ -577,6 +600,7 @@ export function GuidedStudio({
       // Esc in a field that was typed in only puts the saved size back.
       } else if (!typed) closePrecision();
     }
+    else if (talkBeside) closeTalk();
     else if (toolsOpen) closeTools();
     else if (askOpen) closeAsk();
     else if (panelShown) closePanel();
@@ -588,7 +612,7 @@ export function GuidedStudio({
   liveStepBack.current = stepBack;
   // Enter applies a length by leaving the field, so focus can rest on the
   // page; Esc from there still steps back and returns focus to the row (#137).
-  const layered = placing || precise || toolsOpen || askOpen || panelShown || pathShown;
+  const layered = placing || precise || talkBeside || toolsOpen || askOpen || panelShown || pathShown;
   useEffect(() => {
     if (!layered) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -840,7 +864,7 @@ export function GuidedStudio({
         <header className={cn("flex min-w-0 items-center gap-2 border-b px-3", enlarged && "shrink-0 gap-y-1 py-1.5", large && "flex-wrap", ((scrolls && walking) || (sideways && keyboard.up)) && "hidden")}>
           <div className={cn("min-w-0 flex-1", large && "basis-full")}>
             <h1 className={cn("font-serif text-lg leading-6", enlarged ? "line-clamp-2 break-words" : "truncate")} title={scene.title}>{scene.title}</h1>
-            <span className="sr-only">{details}</span>
+            <span className="sr-only">{details}{talk?.name && ` · session ${talk.name}`}</span>
             <div className={cn("flex min-w-0 items-center gap-x-1.5 text-[11px] leading-4", enlarged ? "flex-wrap" : "h-4")}>
               <GuidedSaveState inline savedAt={savedAt} take={take} pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} />
               <p role="status" data-testid="guided-selection-bar" className={cn("relative min-w-0 truncate", panelOpen && object && !keyboard.up && "hidden")}>
@@ -868,7 +892,7 @@ export function GuidedStudio({
           precisionRef={(element) => {
             toolsButton.current = element;
             (guidedRef as MutableRefObject<HTMLButtonElement | null>).current = element;
-          }} onShare={tools.onShare} onMenu={onMenu} />
+          }} talk={talk && { name: talk.name, open: talkBeside, panelId: `${ids}-talk`, toggle: () => talkBeside ? closeTalk() : talk.onOpen(true), button: talkButton }} onShare={tools.onShare} onMenu={onMenu} />
       )}
       {!mobile && firstSteps}
       {!mobile && notice}
@@ -882,8 +906,8 @@ export function GuidedStudio({
       {/* Not over the plan at large text: it would hide where to tap. */}
       {large && placing && object && <p ref={placingLine} role="status" className="shrink-0 border-b px-3 py-1.5 text-xs">Placing {object.name} · tap the plan where it goes</p>}
       {/* #156: a phone on its side has width to spare, not height: the list or an open sheet is beside the scene. */}
-      <div className={mobile ? "contents" : cn("flex min-h-0 flex-1", precise && "[@container_(max-width:819px)]:flex-col [@container_(max-width:819px)]:overflow-y-auto")}>
-      <div className={mobile ? "contents" : cn("flex min-w-0 flex-1 flex-col", precise && "[@container_(max-width:819px)]:min-h-[max(60%,22rem)] [@container_(max-width:819px)]:flex-none", beside && !walking && "large-text:overflow-y-auto large-text:scroll-pb-[330px]")}>
+      <div className={mobile ? "contents" : cn("flex min-h-0 flex-1", (precise || talkBeside) && "[@container_(max-width:819px)]:flex-col [@container_(max-width:819px)]:overflow-y-auto")}>
+      <div className={mobile ? "contents" : cn("flex min-w-0 flex-1 flex-col", (precise || talkBeside) && "[@container_(max-width:819px)]:min-h-[max(60%,22rem)] [@container_(max-width:819px)]:flex-none", beside && !walking && "large-text:overflow-y-auto large-text:scroll-pb-[330px]")}>
       <div className={cn("flex", scrolls ? "shrink-0" : "min-h-0 flex-1", beside && !walking && "large-text:min-h-[290px]", docked && sideways ? "flex-row" : "flex-col", mobile && !docked && !large && "[@media(max-height:499px)]:flex-row")}>
       <div ref={sceneBox} className={cn("relative min-w-0 flex-1", docked && "overflow-hidden", !docked || sideways ? "min-h-0" : lost ? "min-h-[7.5rem]" : "min-h-[30%]", large && (lost || placing) && "min-h-[45%]",
         // It keeps its size, so 3D goes on: only out of sight, touch and speech.
@@ -988,10 +1012,16 @@ export function GuidedStudio({
           <InSlot slot={dock}><div ref={askSheet} id={`${ids}-ask`} hidden={!askOpen || walking} data-swipe-sheet className="relative bg-card pt-4 text-xs">
             <div className="-mt-4 flex touch-none select-none items-center justify-between px-3 pt-4" {...swipeAsk}>
               <GrabHandle />
-              <h2 tabIndex={-1} className="font-serif text-lg outline-none">Ask for a change</h2>
+              <div className="min-w-0 flex-1">
+                <h2 tabIndex={-1} className="truncate font-serif text-lg outline-none">{talking ? "Conversation" : "Ask for a change"}</h2>
+                {talk?.name && <p className="truncate text-[11px] text-muted-foreground">{talk.name}</p>}
+              </div>
+              {/* A press on it moves the focus to the title or the field: the words on the button change. */}
+              {talk && <Button size="sm" variant="ghost" type="button" className="min-h-11" onClick={() => { if (talking) { talk.onOpen(false); requestAnimationFrame(() => askSheet.current?.querySelector("input")?.focus()); } else talk.onOpen(true); }}>{talking ? "Back to Ask" : "Conversation"}</Button>}
               <Button size="sm" variant="ghost" type="button" className="min-h-11" onClick={closeAsk}>Close</Button>
             </div>
-            <div ref={setAskSlot} />
+            {talking && <div className="px-3 pb-3 pt-2">{talk?.content}</div>}
+            <div ref={setAskSlot} hidden={talking} />
           </div></InSlot>
         )}
         {panelShown && object && !walking && (
@@ -1046,7 +1076,7 @@ export function GuidedStudio({
       </div>
       {large && <div ref={setWalkSlot} className="shrink-0" />}
       {/* Always there: gone in the same turn, it would take what is typed in a sheet with it. */}
-      <div ref={setDock} data-testid="guided-sheet" className={cn(!docked && "hidden", "overflow-y-auto overscroll-contain bg-card", panelShown && typed && "scroll-pb-[3.6rem]", sideways ? "w-1/2 shrink-0 border-l" : scrolls ? "border-t" : folded ? "min-h-0 flex-1" : cn("min-h-0 border-t", pathShown && !panelShown && !toolsOpen ? "max-h-[max(36dvh,15rem)]" : keyboard.up ? "max-h-[70%]" : "max-h-[45dvh]"))} />
+      <div ref={setDock} data-testid="guided-sheet" data-conversation-scroll className={cn(!docked && "hidden", "overflow-y-auto overscroll-contain bg-card", panelShown && typed && "scroll-pb-[3.6rem]", sideways ? "w-1/2 shrink-0 border-l" : scrolls ? "border-t" : folded ? "min-h-0 flex-1" : cn("min-h-0 border-t", pathShown && !panelShown && !toolsOpen ? "max-h-[max(36dvh,15rem)]" : keyboard.up ? "max-h-[70%]" : "max-h-[45dvh]"))} />
       {mobile && <GuidedObjectList ref={list} lead={firstSteps || undefined} leadLast={sideways || tiny} hidden={walking || docked} visitSlot={visitSlot ?? visitorSlot} visitCovered={walking || panelShown || askOpen || (toolsOpen && !visitorSlot) || (pathShown && pathStep !== "visit")} scene={scene} objects={objects} selected={selected} edited={edited} mobile
         roomy={lost && !sideways} large={large} fills={scrolls ? "page" : folded} noted={noted}
         onSelect={selectFromList} onOpen={openFromList} onReveal={revealList} announce={announce} />}
@@ -1055,6 +1085,7 @@ export function GuidedStudio({
       {ask && <div hidden={walking && !mobile} className="large-text:sticky large-text:bottom-0 large-text:z-40 large-text:shrink-0"><InSlot slot={mobile ? askSlot : null}>{ask}</InSlot></div>}
       </div>
       {!mobile && <PrecisionPanel ref={aside} id={`${ids}-precision`} open={precise} onClose={closePrecision} body={setPrecisionBody} last={fullWorkspace} moved={moved} />}
+      {talkBeside && <ConversationPanel ref={talkPanel} id={`${ids}-talk`} name={talk!.name} onClose={closeTalk}>{talk!.content}</ConversationPanel>}
       </div>
       {/* One set of rows, drawn into Precision or into a phone's Scene tools, so that a draft in them survives a turn. */}
       {rowsDrawn.current && (!mobile || toolsOpen || rowMoves || panels.keepFields || rowsKept.current) && <InSlot slot={rowsSlot}><PrecisionRows id={`${ids}-row`} open={mobile ? toolsOpen || rowMoves : precise} placed={!!rowsSlot} at={rowAt}
@@ -1118,7 +1149,8 @@ export function GuidedStudio({
         links={[
           ...(mobile ? [{ name: "Measure", note: "in Field mode", run: tools.onMeasure },
             { name: "Note", note: tools.onNote ? "in Field mode" : "pick one object first", disabled: !tools.onNote, run: () => tools.onNote?.() },
-            { name: "Share", note: "⌘⇧S", run: tools.onShare }] : []),
+            { name: "Share", note: "⌘⇧S", run: tools.onShare },
+            ...(talk ? [{ name: "Conversation", note: "in Ask", run: () => talk.onOpen(true) }] : [])] : []),
           { name: "Takes and history", note: "T", run: tools.onTakes }, { name: "Export", note: "⌘⇧E", run: tools.onExport }, { name: "Build sheet", run: tools.onBuildSheet },
           { name: "Field mode", note: "⇧B", run: tools.onField }, { name: "New scene", note: "N", run: tools.onNewScene },
         ]}
