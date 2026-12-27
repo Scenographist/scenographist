@@ -10,7 +10,12 @@ import { CLIENT_ERROR_BODY_BYTES, CLIENT_ERROR_LIMITS } from "@shared/client-err
 import { assetFileNames, safeStack, safeText } from "../../../worker/lib/error-log";
 
 describe("redacting the largest error report", () => {
-  const shapes = ["a.", "a-", "a%", "a", "a/", "a@", "a / ", " ", "%41", "@a.", "token=", "%2520/ a", "https://example.com/"];
+  const shapes = [
+    "a.", "a-", "a%", "a", "a/", "a@", "a / ", " ", "%41", "@a.", "token=", "%2520/ a", "https://example.com/",
+    // Addresses in any alphabet, and IPv6.
+    "é", "e\u0301.", "é@", "é@é.", "%C3%A9", "%40é.", `${"é".repeat(150)}@ `, `${"%40é.".repeat(38)} `,
+    ":", "::", "1:", "a::", "1:2:3:4:5:6:7:", "::1.2.", "::1 ", "fe80::1%",
+  ];
   const ownFiles = assetFileNames("https://example.com");
 
   it.each(shapes)("stays quick on a body-sized run of %j", (shape) => {

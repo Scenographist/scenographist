@@ -34,10 +34,30 @@ const LOG_ONLY: [RegExp, string][] = [
   // This app's session, review and reset tokens: 43 base64url characters, no prefix. Shorter ones only when they look random.
   [/[A-Za-z0-9_-]{40,}/g, REDACTED],
   [/(?<![A-Za-z0-9_-])(?=[A-Za-z_-]*\d)(?=[a-z0-9_-]*[A-Z])(?=[A-Z0-9_-]*[a-z])[A-Za-z0-9_-]{28,}/g, REDACTED],
+  // IPv6 in full, or shortened with "::"; before IPv4, which may be its last part. "a::add" or "::b", hex letters only, is a name in code.
+  [/(?:(?<![\p{L}\p{M}\p{N}_])|(?<=\\[nrt]))(?![a-f]{0,4}::[a-f]{0,4}(?!:?[0-9a-f]))(?:(?:[0-9a-f]{1,4}:){6}(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|\d{1,3}(?:\.\d{1,3}){3})|(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}(?:(?:\.\d{1,3}){3})?)?)(?:%[\w.-]{1,32})?(?![\p{L}\p{M}\p{N}_])/giu, REDACTED],
   [/(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)/g, REDACTED],
 ];
+
+/**
+ * An email address in any alphabet, also percent-encoded. The shared redactors
+ * read ASCII only and would leave the part before an accented letter. It starts
+ * only where a run of these characters does, and a run is at most MAX_RUN long,
+ * so the scan stays short.
+ */
+const ANY_EMAIL =
+  /(?<![\p{L}\p{M}\p{N}\p{Cf}._%+-])[\p{L}\p{M}\p{N}\p{Cf}._%+-]{1,200}(?:[@\uFF20]|%(?:25){0,3}40)(?:[\p{L}\p{M}\p{N}\p{Cf}_%-]{1,200}\.){1,8}[\p{L}%][\p{L}\p{M}\p{N}\p{Cf}_%-]{1,200}/gu;
+const NOT_ASCII = /[^\x00-\x7F]|%(?:25){0,3}[89A-F][0-9A-F]/i;
+/**
+ * Replaced with an ASCII address, which the shared redactors then remove. A
+ * mark here would hide the "@" by which they find a password in an address
+ * ("https://name:password@host"). The digit is there because some of their
+ * rules only take a value that has one.
+ */
+const foldEmails = (text: string) => text.replace(ANY_EMAIL, (match) => (NOT_ASCII.test(match) ? "x0@redacted.invalid" : match));
+
 const redactForLog = (text: string) =>
-  redactPrivate(LOG_ONLY.reduce((out, [pattern, to]) => out.replace(pattern, to), redactString(text).text.replace(/\[REDACTED:[a-z0-9-]+\]/g, REDACTED)));
+  redactPrivate(LOG_ONLY.reduce((out, [pattern, to]) => out.replace(pattern, to), redactString(foldEmails(text)).text.replace(/\[REDACTED:[a-z0-9-]+\]/g, REDACTED)));
 
 /** What a very long run of characters without a space is replaced with. */
 export const LONG_RUN_REMOVED = "[long text removed]";
