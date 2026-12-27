@@ -121,7 +121,7 @@ CI replays the receipt, then writes it as two `audio.timing-gain` records of the
 
 ## Limits
 
-- The reference is independent code, not an independent implementation of Web Audio. It shares the stated specification with the product (floor sample positions, inverse distance law, equal-power pan, block-held control), so a wrong specification would pass both.
+- The reference is independent code, not an independent implementation of Web Audio. It shares the stated specification with the product (floor sample positions, inverse distance law, equal-power pan, block-held control), so a wrong specification would pass both. That happened once: until 27 December 2026 both took the pan of a source from the sine of its angle, where Web Audio uses the angle itself. A render in Chromium showed it (`tests/e2e/browser-scatter.spec.ts`), and both now follow Web Audio.
 - The reference accepts only non-negative ticks and samples, and only unit, perpendicular listener axes. It refuses anything else.
 - Tolerances for float64 closed forms (1e-12) are far tighter than audibility. They detect a formula change, not a perceptual difference.
 - No production data, secrets, devices, deployment or spending.
