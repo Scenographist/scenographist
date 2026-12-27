@@ -68,6 +68,8 @@ test('the full Studio keeps a usable scene at every size, dock open or collapsed
         expect(views, at).toHaveLength(width < 1200 ? 1 : 2);
         for (const view of views) {
           expect(view.height, `${at}: visible height`).toBeGreaterThanOrEqual(FLOOR);
+          // Closed rows below the scene share one line.
+          if (width === 1440 && dock === 'collapsed') expect(view.height, `${at}: height the closed rows leave`).toBeGreaterThanOrEqual(400);
           expect(view.width, `${at}: visible width`).toBeGreaterThanOrEqual(FLOOR);
           expect(view.reached, `${at}: share a pointer reaches`).toBeGreaterThan(0.8);
         }

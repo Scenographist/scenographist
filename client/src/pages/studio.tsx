@@ -911,7 +911,8 @@ export default function Studio() {
     </div>
   );
   const panelArea = (
-    <div className="p-2 border-t text-xs text-muted-foreground max-h-[45%] min-h-24 overflow-auto space-y-2">
+    // Closed rows share a line, so the scene gets the height. An open one takes the full width.
+    <div data-testid="studio-panels" className="flex max-h-[45%] min-h-14 flex-wrap items-start gap-2 overflow-auto border-t p-2 text-xs text-muted-foreground *:w-full [&>button]:w-auto [&>details:not([open])]:w-auto [&>section:has(>*>button[aria-expanded=false],>button[aria-expanded=false])]:w-auto">
       {isolated && (
         <div className="flex items-center gap-3">
           <ExplodeSlider value={explode} onChange={setExplode} />
