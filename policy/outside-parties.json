@@ -164,6 +164,7 @@
     "developers.tripo3d.ai": "Link to documentation in a comment",
     "docs.stripe.com": "Link to documentation in a comment",
     "docs.worldlabs.ai": "Link to documentation, opened by the person",
+    "scanner.internal": "Name used inside a call to our own private scanner Worker (FILE_SCANNER), which is not set up; list whoever runs the scanner here before turning it on",
     "unset.invalid": "Placeholder that never resolves",
     "x.com": "Link in the footer of a public page, opened by the person",
     "www.linkedin.com": "Link in the footer of a public page, opened by the person",
@@ -269,6 +270,6 @@
     "TELEMETRY",
     "WITHDRAWAL_RECORD",
     "AI_GATEWAY_ID",
-    "RESTORE_READS"
+    "RESTORE_READS", "FILE_SCANNING", "FILE_SCANNER_ID", "QUARANTINE_RETENTION_DAYS"
   ]
 }
