@@ -40,6 +40,7 @@ import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
 import { sweepCredits } from "./services/credit-ledger";
+import { pruneSignInFailures } from "./services/sign-in-guard";
 import { sweepJobCredits } from "./services/job-credits";
 import { sweepRevocations } from "./services/withdrawals";
 import projectRoutes from "./routes/projects";
@@ -263,6 +264,7 @@ export default {
     // Recently deleted: what is past its 30 days goes for good.
     ctx.waitUntil(sweepDeleted(env,controller.scheduledTime).catch(()=>{console.warn("Final deletion sweep failed");}));
     ctx.waitUntil(sweepAccountDeletions(env,controller.scheduledTime).catch(()=>{console.warn("Account deletion sweep failed");}));
+    ctx.waitUntil(pruneSignInFailures(env,controller.scheduledTime).then(()=>undefined,()=>{console.warn("Sign-in failure retention failed");}));
     ctx.waitUntil(pruneTelemetry(env,controller.scheduledTime).catch(()=>{console.warn("Telemetry retention failed");}));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
     ctx.waitUntil(recoverExports(env).catch(()=>{console.warn("Export recovery sweep failed");}));

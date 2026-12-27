@@ -540,6 +540,29 @@ describe("paid tools are two-step", () => {
     expect(await count("generation_jobs")).toBe(1);
   });
 
+  it("a token stops at its own spending limits, and the person can still approve more", async () => {
+    // One regeneration costs 20 credits here.
+    const quote = async (secret: string) => (await call(secret, "regenerate", { sceneId, id: "proscenium" })).result!.structuredContent.proposalId as string;
+    const confirm = async (secret: string, proposalId: string) => (await call(secret, "apply_proposal", { proposalId })).result!;
+    for (const limits of [{ spendLimitTotal: 39 }, { spendLimitDay: 39 }]) {
+      const spender = await makeToken(user, "other", { allowSpending: true, ...limits });
+      const proposals = [await quote(spender.token), await quote(spender.token)];
+      const answers = await Promise.all(proposals.map((id) => confirm(spender.token, id)));
+      expect(answers.filter((r) => !r.isError)).toHaveLength(1);
+      const refused = answers.findIndex((r) => r.isError);
+      expect(JSON.stringify(answers[refused])).toContain("more than this token may spend");
+      const listed = ((await (await requestAs(user, "/api/tokens")).json()) as any[]).find((t) => t.id === spender.id);
+      expect(listed).toMatchObject({ spendLimitTotal: null, spendLimitDay: null, ...limits, spentByToken: 20 });
+      // The refused one still waits for the person, whose approval does not use up the token's limit.
+      expect((await requestAs(user, `/api/live-links/proposals/${proposals[refused]}/approve`, json("POST", {}))).status).toBe(201);
+      await env.DB.prepare("UPDATE mcp_proposals SET decided_at = '2026-01-01T00:00:00.000Z' WHERE token_id = ?").bind(spender.id).run();
+      const next = await confirm(spender.token, await quote(spender.token));
+      // Another day gives the day limit back, never the total.
+      expect(!next.isError).toBe("spendLimitDay" in limits);
+    }
+    expect((await requestAs(user, "/api/tokens", json("POST", { label: "x", clientKind: "other", spendLimitTotal: 5 }))).status).toBe(400);
+  });
+
   it("a rejected proposal never applies", async () => {
     const first = await call(token, "regenerate", { sceneId, id: "proscenium" });
     const id = first.result!.structuredContent.proposalId;

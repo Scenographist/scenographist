@@ -34,6 +34,7 @@ const NEEDS: Record<string, Row> = {
   telemetry_control: { name: "TELEMETRY" },
   usage_events: { unit: "gpu-millisecond", outcome: "completed", reported_by: "worker", started_ms: 1, ended_ms: 2 },
   account_deletions: { stage: "deleted", finished_at: "2026-01-01T00:00:00.000Z" },
+  sign_in_failures: { account_hash: "a".repeat(64) },
   plan_overrides: { plan: "studio", created_at: 1, expires_at: 2 },
 };
 

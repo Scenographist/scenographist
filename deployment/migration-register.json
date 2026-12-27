@@ -92,6 +92,14 @@
       "summary": "Adds storage_holds: room set aside while a file is being uploaded.",
       "workerFirst": "Uploads fail once a storage limit is set.",
       "workerRollback": "Safe. The table is no longer used."
+    },
+    {
+      "number": 56,
+      "name": "0056_account_protection.sql",
+      "pr": 0,
+      "summary": "Counts wrong passwords per account; adds spending limits to API tokens; marks proposals a token confirmed itself.",
+      "workerFirst": "Password sign-in, the token list and assistant proposals fail.",
+      "workerRollback": "The older Worker ignores a token's spending limits and the waits after wrong passwords."
     }
   ]
 }

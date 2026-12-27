@@ -54,9 +54,10 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0053 | #1507, measured use | **Paid requests do not start** | Safe; new reservations carry no price version |
 | 0054 | #1515, account deletion | **Signed-in requests, tokens and review links fail** | A waiting account gets full access again; nothing is deleted meanwhile |
 | 0055 | #1517, storage | Uploads fail once a storage limit is set | None: the table is no longer used |
+| 0056 | #PRNUM, account protection | **Password sign-in, the token list and assistant proposals fail** | Token spending limits and the waits after wrong passwords stop working |
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. They were never used and stay
-empty. 0050 and 0051 belong to #1497 and #1498. The next free number is 0056.
+empty. 0050 and 0051 belong to #1497 and #1498. The next free number is 0057.
 
 ## Applying and undoing
 

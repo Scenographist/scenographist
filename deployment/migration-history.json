@@ -184,6 +184,10 @@
     {
       "name": "0055_storage_holds.sql",
       "sha256": "c74e44d0703ea0b90b3d001f1c9e5367cac6ac24e13b99d21d8a59335a407519"
+    },
+    {
+      "name": "0056_account_protection.sql",
+      "sha256": "4518d6e8119532ff0b39edc8487f86657c7fa920f13ceb531e359c53f96bb6e2"
     }
   ],
   "durableObjects": [

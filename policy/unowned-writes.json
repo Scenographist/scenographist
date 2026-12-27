@@ -91,7 +91,7 @@
       "why": "The same call claimed the proposal with its owner first.",
       "statements": [
         "UPDATE mcp_proposals SET command_id = ? WHERE id = ?",
-        "UPDATE mcp_proposals SET status = 'pending', decided_at = NULL WHERE id = ?"
+        "UPDATE mcp_proposals SET status = 'pending', decided_at = NULL, by_token = 0 WHERE id = ?"
       ]
     },
     {

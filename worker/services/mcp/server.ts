@@ -511,7 +511,7 @@ async function callTool(
         proposalId,
         approval: "pending",
       });
-    const result = await service(() => applyProposal(caller.env, caller.userId, proposalId, rows as number[] | undefined));
+    const result = await service(() => applyProposal(caller.env, caller.userId, proposalId, rows as number[] | undefined, caller.token.id));
     return { proposalId, ...(await commandResult(caller, proposal.sceneId, result)) };
   }
   const { sceneId: rawSceneId, ...input } = args;
