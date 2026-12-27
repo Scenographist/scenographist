@@ -46,7 +46,11 @@ export function exemptFromDefaultLimit(pathname: string) {
 /** The window of every limiter in wrangler.toml. After it, a request has room again. */
 export const PERIOD_SECONDS = 60;
 
-export function rateLimit(binding: LimiterName) {
+/**
+ * `scope` gives a route its own counters inside a shared limiter, so it has
+ * the limiter's rate without spending the budget of the routes that share it.
+ */
+export function rateLimit(binding: LimiterName, scope?: string) {
   return createMiddleware<AppEnv>(async (c, next) => {
     const limiter = c.env[binding as keyof Env] as Env["RL_DEFAULT"] | undefined;
 
@@ -71,11 +75,14 @@ export function rateLimit(binding: LimiterName) {
         ? `user:${userId}`
         : `ip:${ip}`;
 
-    const { success } = await limiter.limit({ key: `${binding}:${key}` });
+    const { success } = await limiter.limit({ key: `${binding}:${scope ? `${scope}:` : ""}${key}` });
     if (!success) {
       // Counted by limiter name only (#127); the key never leaves this function.
-      recordAuthEvent(c, `rate_limited.${binding}`);
       c.header("Retry-After", String(PERIOD_SECONDS));
+      // A scoped route is not counted: the count would read as the routes it
+      // shares the limiter with (the admin overview shows RL_AUTH as refused
+      // sign-ins), and the table accepts no other names.
+      if (!scope) recordAuthEvent(c, `rate_limited.${binding}`);
       throw tooManyRequests();
     }
 

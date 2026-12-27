@@ -35,4 +35,23 @@ The agent side lives in `native/agent`. The cloud host profile is optional (`con
 
 `egress.ts` refuses any provider API request whose method and path are not listed. The list and the host are empty until the owner decides D28.
 
-Not covered: a real provider client, a durable store for the provisioner's own list of machines, and a schedule. The list lives in memory here, so the independent sweep is what finds a machine after a crash.
+Not covered: a provider account, a durable store for the provisioner's own list of machines, and a schedule. The list lives in memory here, so the independent sweep is what finds a machine after a crash.
+
+## AWS adapter (#1442, not connected)
+
+Nothing calls it. No account, region, machine type, call list or cap is approved, and there is no default for any of them. It was tested only against a stand-in (`testing/fake-aws.ts`).
+
+| File | Purpose |
+| --- | --- |
+| `aws-api.ts` | Signs and sends the listed calls, and reads the answers. No vendor SDK |
+| `aws.ts` | Creates, checks and removes one machine, and lists everything billable with the farm's tag |
+| `aws-role.json` | The least the keys may do, with placeholders. Not checked by AWS |
+
+- **No cap, no launch.** An incomplete approval refuses before any request. Machines can still be checked and removed after an approval is withdrawn.
+- **The stop time is AWS's own.** EC2 has no stop time for an ordinary machine, so a one-time EventBridge schedule terminates it. It can only be made after the launch. If AWS does not confirm it, the machine is terminated at once. **For those seconds the machine has no stop**, and if our side dies exactly then, only the independent sweep finds it.
+- **A lost answer is safe.** The same launch request again gives the same machine.
+- **Removed means gone:** the machine, its disks and its schedule. A machine that AWS does not list yet is not taken for gone.
+- **For D28:** a list of methods and paths cannot limit AWS, because every EC2 call is `POST /`. The adapter checks the call's name instead (`PROVISION_CALLS`, `INVENTORY_CALLS`). The Worker's own allow-list needs the same.
+- **AWS also sells hosted models.** No such call is in the list, and only the hosts `ec2` and `scheduler` in one region can be reached.
+
+Still open: the #443 record and D3, prices and spend (the cost reader), the network and its allow-list, the account runbook, and one real machine created, used and removed.
