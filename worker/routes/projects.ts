@@ -1,5 +1,6 @@
 import { withdraw } from "../services/withdrawals";
 import { briefDraftKey, deleteProjectFiles } from "../services/projectFiles";
+import { deleteWithOutputs } from "../services/chat-outputs";
 import { deleteProjectEstimates } from "../services/project-estimate-files";
 import { deleteProjectCadMeshes } from "../services/cad-design";
 import { sceneRequest } from "../services/scene";
@@ -7,6 +8,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import type { ProjectListItem } from "../../shared/schema";
+import { changedDesignIntent, changedSpatialConstraints, newDesignIntent, newSpatialConstraints } from "../../shared/project-parameters";
 import { toProject, toProjectChat, toProjectVersion, type ProjectRow, type ProjectChatRow, type ProjectVersionRow } from "../db/rows";
 import { liveProject, liveScene, seesDeleted } from "../db/deleted";
 import { badRequest, notFound, ApiError } from "../lib/errors";
@@ -20,24 +22,6 @@ const projects = new Hono<AppEnv>();
  * which was merged into the stored record and desynced a project's id from the
  * key it was indexed under.
  */
-const designIntentSchema = z
-  .object({
-    styles: z.array(z.string()).default([]),
-    mood: z.string().default(""),
-    colorPalette: z.string().default(""),
-    budgetLevel: z.enum(["low", "medium", "high", "unlimited"]).default("medium"),
-  })
-  .strict();
-
-const spatialConstraintsSchema = z
-  .object({
-    width: z.number().positive().max(10000).optional(),
-    depth: z.number().positive().max(10000).optional(),
-    height: z.number().positive().max(10000).optional(),
-    audienceCapacity: z.number().int().positive().max(1_000_000).optional(),
-  })
-  .strict();
-
 const createProjectSchema = z
   .object({
     title: z.string().min(1, "Title is required").max(200),
@@ -49,8 +33,8 @@ const createProjectSchema = z
       "architecture-concept",
     ]),
     chatType: z.enum(["concept", "studio", "production"]),
-    designIntent: designIntentSchema.prefault({}),
-    spatialConstraints: spatialConstraintsSchema.prefault({}),
+    designIntent: newDesignIntent.prefault({}),
+    spatialConstraints: newSpatialConstraints.prefault({}),
     instructions: z.string().max(10_000).optional(),
   })
   .strict();
@@ -60,8 +44,8 @@ const updateProjectSchema = z
     title: z.string().min(1).max(200).optional(),
     status: z.enum(["draft", "active", "completed"]).optional(),
     instructions: z.string().max(10_000).optional(),
-    designIntent: designIntentSchema.optional(),
-    spatialConstraints: spatialConstraintsSchema.optional(),
+    designIntent: changedDesignIntent.optional(),
+    spatialConstraints: changedSpatialConstraints.optional(),
   })
   .strict();
 
@@ -201,13 +185,11 @@ projects.patch("/api/projects/:id", async (c) => {
     sets.push("instructions = ?");
     values.push(body.instructions);
   }
-  if (body.designIntent !== undefined) {
-    sets.push("design_intent = ?");
-    values.push(JSON.stringify(body.designIntent));
-  }
-  if (body.spatialConstraints !== undefined) {
-    sets.push("spatial_constraints = ?");
-    values.push(JSON.stringify(body.spatialConstraints));
+  // Merged in the statement itself, so two saves at once keep both (#1085).
+  for (const [column, change] of [["design_intent", body.designIntent], ["spatial_constraints", body.spatialConstraints]] as const) {
+    if (change === undefined) continue;
+    sets.push(`${column} = json_patch(CASE WHEN json_valid(${column}) THEN ${column} ELSE '{}' END, ?)`);
+    values.push(JSON.stringify(change));
   }
 
   if (sets.length === 0) throw badRequest("No updatable fields supplied");
@@ -240,9 +222,9 @@ projects.delete("/api/projects/:id", async (c) => {
     await deleteProjectCadMeshes(c.env, userId, projectId);
     // #134: the project's brief draft lives beside its files.
     await c.env.BUCKET.delete(briefDraftKey(userId, projectId));
-    const result = await c.env.DB.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?")
-      .bind(projectId, userId)
-      .run();
+    const [result] = await deleteWithOutputs(c.env, userId, { project: projectId }, [
+      c.env.DB.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?").bind(projectId, userId),
+    ]);
     if (!result.meta.changes) throw notFound("Project not found");
     await deleteProjectEstimates(c.env, userId, projectId);
   });
@@ -307,9 +289,9 @@ projects.delete("/api/chats/:chatId", async (c) => {
   const id = c.req.param("chatId"), userId = c.get("userId"), db = c.env.DB;
   if (!(await db.prepare("SELECT 1 FROM project_chats WHERE id = ? AND user_id = ?").bind(id, userId).first()))
     throw notFound("Chat not found");
-  // Its messages go with it (ON DELETE CASCADE). The project also keeps the
-  // start of its latest message, so that follows what is left.
-  await withdraw(c.env, userId, { kind: "chat", id }, () => db.batch([
+  // Its messages go with it (ON DELETE CASCADE), and the images they made. The
+  // project also keeps the start of its latest message, so that follows what is left.
+  await withdraw(c.env, userId, { kind: "chat", id }, () => deleteWithOutputs(c.env, userId, { chat: id }, [
     db.prepare(
       `UPDATE projects SET last_message = (
          SELECT substr(content, 1, 200) FROM chat_messages

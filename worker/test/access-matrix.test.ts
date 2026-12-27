@@ -129,6 +129,8 @@ const ACCESS: Record<string, Access> = {
   "POST /api/stripe/portal": "session",
   "GET /api/dress/options": "session",
   "GET /api/breakdowns/price": "session",
+  // Browser crash report: logged only; names no record and answers nothing.
+  "POST /api/client-errors": "session",
   "POST /api/breakdowns": "session",
   "POST /api/breakdowns/manual": "session",
   "POST /api/breakdowns/deterministic": "session",
