@@ -43,17 +43,21 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #373 | An exhibition entrance, a game corridor and a film flat built from the kit | Open | Panel, frame and platform exist. I found no corridor or film flat. |
 | #374 | Takes hold full inputs, A and B keep their own bytes, owner only | Checked | `native-frozen-take` |
 | #374 | Publishing twice, or after a lost reply, gives one receipt | Checked | `take-publish`, `take-publication-retry` |
+| #374 | Textures, collision and imported meshes in the frozen take, a missing file stops the freeze, a labelled proxy can be chosen | Open | Not built. A take was sealed after its uploaded mesh was deleted, and did not name the object. |
 | #377 | Walk through a hosted door in Godot | Checked | `run_godot.sh`: passed from both sides, stopped at the jamb and the solid wall. 17 planted faults refused. |
 | #377 | Level of detail attached by itself in Godot | Open | Files are separate. No automatic hookup was tested. |
 | #378 | Volume, bounds, closed boundary, bad outlines refused | Checked | Kit: 800 valid parts exact, 8 invalid refused. `planar-corpus`: 37 cases, including self-crossing and far from the origin. |
 | #378 | Feature IDs stay after an edit, old recipes still work | Checked | `cad-persistence`, `cad-parts` |
+| #378 | Over-budget input names the feature | Open | The error gives the limit or "Invalid input", and no feature. |
 | #379 | Copies, groups, shared edits, overrides, stale or locked edits | Checked | `native-linked-copies.spec.ts` at two sizes, `client/src/lib/native-composition.test.ts` |
 | #379 | Old world files keep their placement | Checked | `world-placement`, `world-export-placement` |
 | #379 | Exhibition, corridor and film set layouts to start from | Open | Not built. |
 | #380 | 60 second replay at 30 and 90 updates, pause, seek, loop | Checked | `playback-score48`, `playback-replay`, `playback-engine`, `playback-continuity`, `playback-score` |
+| #380 | One clock in the whole app, and a frame rate the designer can change | Open | Studio and `native/render` still use the first tick rate, and nothing changes a score's frame rate. |
 | #381 | Compatible scheduling and expired leases | Part | `fleet-leases`, `fleet-fairness`, `fleet-recovery` against a local fixture. No machine was used. |
 | #382 | Volume, diameter, tangent and size refusals, mesh budget | Checked | Kit: 512 valid round parts match the circle formulas, 12 invalid refused. `native-cad-kernel`, `cad-bore-editor.spec.ts` |
 | #382 | A material-only edit reuses the shape, a finer mesh keeps the exact hole | Checked | `cad-persistence` |
+| #382 | Shape and mesh revisions are stored apart | Open | A finer mesh changes both digests, so no stored value says the shape is the same. |
 | #383 | Large scene cells, loss and recovery | Part | `frozen-cell-preview.spec.ts`, `native-world-cells`. Needs measurements on a physical device. |
 | #389 | Assemblies and STEP | Part | OpenCascade reads three occurrences of two parts and refuses six changed files. No CAD application opened them in this pass. |
 | #445 | Compiled take: fields, IDs, repeat build, corners | Checked | `native-q1-opening`, `native-frozen-take` |
@@ -74,9 +78,12 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #559 | Rename, replay, same-size substitution, tied times | Checked | `export-receipts`, `export-take-identity` |
 | #559 | A claim covers its own aspect only | Checked | `export-receipts` |
 | #559 | A required omission blocks completion | Checked | `export-receipts`, `export-target-status` |
+| #559 | A change of rights expires a claim | Open | Rights are not recorded. See `docs/package-receipts.md`. |
+| #559 | A change of settings, writer profile or environment expires a claim | Part | The code does this. No test fails when it is removed. |
 | #560 | Moved offline, nested layers, same file names | Checked | `portable-usdz`, `portable-handoff`, OpenUSD, OpenTimelineIO |
 | #560 | Missing, ambiguous or oversized files are held | Checked | `portable-handoff`, `portable-usdz` |
 | #560 | A visual-only return is not an editable round trip | Checked | `external-return` |
+| #560 | A real export is held by these checks | Open | Only tests and a script run `verifyPortableHandoff`. |
 | #561 | Rename, local and outside edits, no silent delete | Checked | `external-return`, `review-return.spec.ts` |
 | #561 | Conflicts held, second import adds nothing | Checked | `external-return` |
 | #561 | A return from a real editor through the screen | Open | A person with Blender or another editor. |
@@ -85,6 +92,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #563 | Three cameras, 10 mm focus line | Checked | `check_film_plan.py`, `film-continuity` |
 | #563 | 1,920 columns at 39 and 40 degrees | Checked | `film-continuity` |
 | #563 | A moved mark affects only its shots | Checked | `film-continuity` |
+| #563 | Shot list as CSV | Open | The film package has `shot-board.json` and `shot-list.pdf`. |
 | #564 | 96 frames, missing handles, moved package | Checked | `check_editorial.py` at three rates, `editorial` |
 | #564 | Frame identity and rate decisions | Checked | `editorial` |
 | #564 | A desktop editor opens the timeline | Open | An editing program. |
@@ -111,6 +119,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #571 | Tabletop part and assembly | Open | A workshop and a second person. |
 | #572 | One of five finishes, quotes, currencies | Checked | `revision-components`, `project-estimates`, `take-components.spec.ts` |
 | #572 | A kept, guest files hide internal terms | Checked | `project-estimates`, `project-estimates.spec.ts` |
+| #572 | Cost lines tied to components and takes, and a cost for the change from A to B | Open | Not built. |
 | #573 | Reconnect, one finding, smaller venue | Checked | `scripts/venue/field.test.mts`, `venue-operations` |
 | #573 | A second operator's reinstall | Open | A person and the installation. |
 | #574 | Pending review, changed conditions, consent | Checked | `venue-operations` |
@@ -146,13 +155,11 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 
 ## Closing issues
 
-No issue was closed by this pass.
+No issue was closed by this pass, and none is ready to close on this page alone.
 
-- **After an independent review:** #374, #378, #380, #382, #559, #560, #563 and #572.
-- **After a review and a look at the served build:** #552, #840, #842, #847 and #849.
-- **After [#1570](https://github.com/Scenographist/scenographist/pull/1570) merges and an independent review:** #592, #619 and #620.
+An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. They are the Open and Part rows above.
 
-The rest stay open for the reason in their row. #373, #379 and #568 each have one software requirement left.
+These have no open software row, but nobody has yet read them against their full issue text: #552, #840, #842, #847, #849, #592, #619 and #620. They need that review first. The first five also need a look at the served build, and the last three need [#1570](https://github.com/Scenographist/scenographist/pull/1570).
 
 ## Run the open receivers
 
