@@ -524,6 +524,14 @@ describe("placing equipment (#1154)", () => {
   ];
   const rowCalls = (rows: PlanRow[]) => rows.map((r) => (r.kind === "choice" ? null : r.call));
 
+  it("refuses equipment under the id of an object the same request removes, in either order", () => {
+    const id = scene.objects[0].id, calls = [{ tool: "remove", input: { id } }, { tool: "place equipment", input: { type: "led-screen", id } }];
+    for (const order of [calls, [...calls].reverse()]) {
+      const { rows } = planCommands(scene, order, null, { regenerateCredits: () => 0 });
+      expect(rows.find((r) => r.kind !== "choice" && r.tool === "place equipment")).toMatchObject({ kind: "blocked", reason: "Object id already exists" });
+    }
+  });
+
   it("hangs lights on a bar from the same request, applies them as one batch and undoes them", async () => {
     reply = { calls: rig };
     const { body } = await propose("add a lighting bar with two fresnels");

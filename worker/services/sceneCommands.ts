@@ -259,6 +259,9 @@ export function planCommands(
         message: `Object not found: ${opId}`,
         objectIds: [opId],
       });
+    // An object the scene has and the request removes: one id for both would leave undo nothing to put back.
+    if (place && byId.has(opId))
+      return blocked(opId, byId.get(opId)!.name, { code: "duplicate-id", message: "Object id already exists", objectIds: [opId] });
     let next: Scene;
     let along = 0;
     try {
