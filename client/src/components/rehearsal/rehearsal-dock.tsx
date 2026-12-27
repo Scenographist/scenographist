@@ -11,6 +11,7 @@ import type { JourneyCue } from "@shared/lens/experience/journey-views";
 import { emptyScore, PLAYBACK_SETTINGS_KEY, readScore, type Score } from "@shared/playback/score";
 import { resolveTargets, snapshotTargets } from "@shared/playback/targets";
 import { disableDangling, saveScore, type ScoreDraft, type ScoreIo } from "@shared/playback/persist";
+import { useDraft } from "@/lib/drafts";
 import { RehearsalPanel, type Clock, type ReviewBoundary } from "./rehearsal-panel";
 
 class StoredScoreVersionChanged extends Error {}
@@ -54,7 +55,7 @@ export function RehearsalDock({ scene, take = null, io, storage = typeof session
   const source = take?.snapshot ?? scene;
   const read = useMemo(() => readScore(source.settings[PLAYBACK_SETTINGS_KEY]), [source]);
   const stored = read.status === "ok" ? read.score : read.status === "legacy" ? emptyScore() : null;
-  const [draft, setDraft] = useState<ScoreDraft | null>(null);
+  const [draft, setDraft] = useDraft<ScoreDraft>(`score:${scene.id}:${take?.id ?? "live"}`);
   // An edit of the scene starts the panel again, with what is not saved yet: a light hung beside it loses no cue.
   const current = stored && (draft?.score ?? stored);
   const split = useMemo(() => {
@@ -104,7 +105,7 @@ export function RehearsalDock({ scene, take = null, io, storage = typeof session
         </div>
       )}
       <RehearsalPanel key={`${source.id}:${source.revision}:${take?.id ?? "live"}`} scene={source} score={split.playable} takeId={take?.id ?? null} review={review} clock={clock}
-        onScoreChange={onScoreChange} initialStopId={remembered(storage, scene.id)} visitCue={visitCue} active={active}
+        onScoreChange={onScoreChange} initialStopId={remembered(storage, scene.id)} visitCue={visitCue} active={active} skipped={split.disabled.map((d) => d.cueId)}
         onStopChange={(id) => { try { storage?.setItem(stopKey(scene.id), id); } catch { /* storage unavailable: choice lasts this view */ } }} />
       <div className="flex items-center gap-2">
         <button ref={saveRef} type="button" className="h-11 rounded border px-3" aria-disabled={blocked !== null || saving} aria-describedby={blocked ? "rehearsal-save-reason" : undefined} onClick={() => void save()}>

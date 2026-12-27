@@ -22,6 +22,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import { formatLength } from "@/lib/units";
 import { postAsset } from "@/lib/post-asset";
+import { useDraft } from "@/lib/drafts";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -265,10 +266,13 @@ export function DressControls({
   const defaultPrompt = [object.role || object.name, style ? `${style} style` : ""]
     .filter(Boolean)
     .join(", ");
-  const [prompt, setPrompt] = useState<string | null>(null),
-    [reference, setReference] = useState<string | null>(null),
+  // Each object has its own, also after another one was selected.
+  const draft = `dress:${scene.id}:${object.id}`;
+  const [prompt, setPrompt] = useDraft<string>(`${draft}:prompt`),
+    [reference, setReference] = useDraft<string>(`${draft}:reference`),
     [uploading, setUploading] = useState(false),
-    [provider, setProvider] = useState<string>(""),
+    [chosen, setProvider] = useDraft<string>(`${draft}:provider`),
+    provider = chosen ?? "",
     [compare, setCompare] = useState<string[]>([]),
     [error, setError] = useState("");
   const options = useDressOptions();

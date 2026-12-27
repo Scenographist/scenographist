@@ -90,6 +90,10 @@ export function describeOp(scene: Scene, op: SceneOp): string {
       return `Rotate ${name} to ${Math.round(op.rotation.y)}°`;
     case "remove":
       return `Remove ${name}`;
+    case "set visible":
+      return `${op.visible ? "Show" : "Hide"} ${name}`;
+    case "set locked":
+      return `${op.locked ? "Lock" : "Unlock"} ${name}`;
     default:
       return `${op.type[0].toUpperCase()}${op.type.slice(1)} · ${name}`;
   }

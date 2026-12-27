@@ -1,17 +1,19 @@
 import "@shared/registrations";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import type { Estimate, GenerationJob } from "@shared/dress";
 import { base, obj, stubSvgGeometry } from "@/components/lens/lens-test-utils";
+import { Drafts, DraftsContext } from "@/lib/drafts";
 import { getQueryFn } from "@/lib/queryClient";
 import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
 import { addStopFade } from "@shared/playback/authoring";
 import { emptyScore, PLAYBACK_SETTINGS_KEY } from "@shared/playback/score";
 import { seconds } from "@shared/playback/ticks";
 import { threeRoomScene } from "../../../../tests/fixtures/playback/three-room";
+import { RehearsalDock } from "@/components/rehearsal/rehearsal-dock";
 import { DressAllSheet, DressControls } from "./dress";
 import { Guided, guidedTools } from "./guided-studio.fixture";
 import type { PrecisionAt } from "./precision-panel";
@@ -49,25 +51,26 @@ let commands: ReturnType<typeof useShortcuts> = [];
 function Probe() { commands = useShortcuts(); return null; }
 
 function show(first: Scene, options: { selected?: string[]; at?: PrecisionAt["at"]; mobile?: boolean } = {}) {
-  const edits: SceneOp[][] = [], tools = guidedTools();
+  const edits: SceneOp[][] = [], tools = guidedTools(), drafts = new Drafts();
   const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false } } });
-  let set: (next: { scene?: Scene; selected?: string[]; mobile?: boolean }) => void = () => {};
+  let set: (next: { scene?: Scene; selected?: string[]; mobile?: boolean; full?: ReactNode }) => void = () => {};
   function Page() {
-    const [{ scene, selected, mobile }, change] = useState({ scene: first, selected: options.selected ?? [], mobile: options.mobile ?? false });
+    const [{ scene, selected, mobile, full }, change] = useState({ scene: first, selected: options.selected ?? [], mobile: options.mobile ?? false, full: null as ReactNode });
     set = (next) => act(() => change((now) => ({ ...now, ...next })));
     const [dressAll, setDressAll] = useState(false), finishOpen = useRef(false);
     const object = scene.objects.find((o) => o.id === selected[0]), onEdit = (ops: SceneOp[]) => { edits.push(ops); }, onSelect = (id: string) => change((now) => ({ ...now, selected: [id] }));
     const setSelected = (ids: string[]) => change((now) => ({ ...now, selected: ids }));
     useStudioShortcuts({ scene, selected, isolated: null, mode: "Blockout", setSelected, setIsolated: vi.fn(), setExplode: vi.fn(), openDressAll: () => setDressAll(true), finishOpen });
-    return <>
-      <Guided scene={scene} selected={selected} tool="select" mobile={mobile} onSelect={onSelect} setSelected={setSelected} onEdit={onEdit} disabled={false} assetUrl={(key) => key}
+    // In Field mode or the full workspace the simple Studio is not there at all.
+    return <DraftsContext.Provider value={drafts}>
+      {full ?? <Guided scene={scene} selected={selected} tool="select" mobile={mobile} onSelect={onSelect} setSelected={setSelected} onEdit={onEdit} disabled={false} assetUrl={(key) => key}
         history={{ pending: false, canUndo: false, canRedo: false, undo: async () => {}, redo: async () => {} }} connection="live" view="perspective" onViewChange={vi.fn()} onCamera={vi.fn()} onWorkspace={vi.fn()} onNext={vi.fn()}
         tools={tools} placeKeyAvailable guidedRef={{ current: null }} precision={options.at ? { at: options.at } : null}
         panels={{ groups: null, fields: () => null, keepFields: false, units: null, siteCount: 0,
           finish: (open) => <FinishRow open={open} shown={finishOpen} scene={scene} selected={selected} controls={object && <DressControls scene={scene} object={object} />} onDressAll={() => setDressAll(true)} onEdit={onEdit} disabled={false} />,
-          lights: (open) => <LightsRow open={open} scene={scene} selected={selected} onSelect={onSelect} onEdit={onEdit} disabled={false} /> }} />
+          lights: (open) => <LightsRow open={open} scene={scene} selected={selected} onSelect={onSelect} onEdit={onEdit} disabled={false} /> }} />}
       <Probe /><DressAllSheet scene={scene} open={dressAll} onOpenChange={setDressAll} />
-    </>;
+    </DraftsContext.Provider>;
   }
   render(<QueryClientProvider client={client}><Page /></QueryClientProvider>);
   return { edits, tools, set: (next: Parameters<typeof set>[0]) => set(next) };
@@ -143,10 +146,47 @@ it("a typed prompt stays when the row, Precision or a phone's sheet is closed, a
   fireEvent.click(button("Precision"));
   fireEvent.click(row("Finish"));
   expect(prompt().value).toBe("dark limewash");
-  // Words for one object are never those for another.
-  set({ selected: ["Door"] });
+});
+
+it("each object keeps its own prompt and provider while others are selected", async () => {
+  const { set } = show(base("stage", [bench, obj({ id: "Plinth", kind: "box" })]), { selected: ["Bench"], at: "finish" });
+  const prompt = () => screen.getByLabelText("Object prompt") as HTMLTextAreaElement, provider = () => screen.getByLabelText("Provider") as HTMLSelectElement;
+  fireEvent.change(prompt(), { target: { value: "dark limewash" } });
+  await screen.findByRole("option", { name: "meshy" });
+  fireEvent.change(provider(), { target: { value: "meshy" } });
+  set({ selected: ["Plinth"] });
+  expect([prompt().value, provider().value]).not.toContain("dark limewash");
+  expect(provider().value).toBe("");
   set({ selected: ["Bench"] });
-  expect(prompt().value).not.toBe("dark limewash");
+  expect([prompt().value, provider().value]).toEqual(["dark limewash", "meshy"]);
+});
+
+it("what is not saved is still there after Field mode, and a cue also in the full workspace's Rehearsal", () => {
+  const rooms = threeRoomScene(), { set } = show(rooms, { at: "lights" });
+  fireEvent.click(button("Add light fade"));
+  set({ full: <p>Field</p> });
+  expect(screen.queryByTestId("rehearsal-dock")).toBeNull();
+  set({ full: <RehearsalDock scene={rooms} /> });
+  expect(screen.queryByText("No unsaved changes")).toBeNull();
+  fireEvent.click(button("Timing and cue details"));
+  expect(within(screen.getByRole("list", { name: "Cues" })).getAllByRole("listitem")).toHaveLength(1);
+  set({ full: null });
+  expect(button("Save score").getAttribute("aria-disabled")).toBe("false");
+  cleanup();
+  const house = show(base("architecture", [bench]), { at: "lights" }), time = () => screen.getByLabelText("Time of day") as HTMLInputElement;
+  fireEvent.change(time(), { target: { value: "600" } });
+  house.set({ full: <p>Field</p> });
+  house.set({ full: null });
+  expect(time().value).toBe("600");
+  // Saved here, it no longer hides what somebody else saves later.
+  fireEvent.click(button("Save daylight"));
+  const saved = house.edits[0][0] as Extract<SceneOp, { type: "set scene setting" }>, scene = base("architecture", [bench]);
+  house.set({ scene: { ...scene, settings: { ...scene.settings, [saved.key]: saved.value } } });
+  expect((button("Save daylight") as HTMLButtonElement).disabled).toBe(true);
+  const value = saved.value as { sun: object };
+  house.set({ scene: { ...scene, settings: { ...scene.settings, [saved.key]: { ...value, sun: { ...value.sun, time: "15:00" } } } } });
+  expect(time().value).toBe("900");
+  expect(posts).toEqual([]);
 });
 
 it("Lights has the plot, the patch and what the selected light really does, with no price", () => {

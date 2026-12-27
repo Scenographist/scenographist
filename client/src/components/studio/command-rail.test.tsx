@@ -604,7 +604,7 @@ it("bar: a stale preview lists the edits since, newest first, and offers Ask aga
   ]);
   rail.set({ scene: { ...scene, revision: 5, objects: scene.objects.filter((o) => o !== known) } });
   const list = within(screen.getByRole("region", { name: "What changed since revision 3 · 2 edits" }));
-  expect(list.getAllByRole("listitem").map((li) => li.textContent!.replace(/, .*? · /, " · "))).toEqual(["Revision 5 · Remove Ring truss", "Revision 4 · Rotate Ring truss to 90°; Set locked · Ring truss"]);
+  expect(list.getAllByRole("listitem").map((li) => li.textContent!.replace(/, .*? · /, " · "))).toEqual(["Revision 5 · Remove Ring truss", "Revision 4 · Rotate Ring truss to 90°; Unlock Ring truss"]);
   expect(list.queryByText(/not in the list/)).toBeNull();
   expect(rail.button("Ask again")).toBeTruthy();
   expect(rail.button(/^Apply/).disabled).toBe(true);
@@ -613,6 +613,20 @@ it("bar: a stale preview lists the edits since, newest first, and offers Ask aga
   expect(screen.queryByTestId("what-changed")).toBeNull();
   // Only the request itself was ever sent.
   expect(rail.calls).toHaveLength(1);
+});
+
+it("bar: what changed names an object that came and went after the preview", async () => {
+  const time = "2026-12-27T10:00:00Z", rail = openBar(), lamp = { ...scene.objects[0], id: "9f1c-uuid", name: "Lamp" };
+  const entry = (revision: number, ops: object[]) => ({ revision, ops, time, userId: "u", source: "drawn", provenance: {} });
+  await rail.ask("lower the truss", one);
+  rail.client.setQueryData([`/api/scenes/${scene.id}/ops?since=3`], [
+    entry(4, [{ type: "add", object: lamp }]), entry(5, [{ type: "set visible", id: lamp.id, visible: false }]), entry(6, [{ type: "remove", id: lamp.id }]),
+  ]);
+  rail.set({ scene: { ...scene, revision: 6 } });
+  const list = screen.getByTestId("what-changed").textContent;
+  expect(list).toContain("Remove Lamp");
+  expect(list).toContain("Hide Lamp");
+  expect(list).not.toContain(lamp.id);
 });
 
 it("bar: a preview the server calls stale is stale here too", async () => {

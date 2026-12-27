@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Scene } from "@shared/scene";
-import { emptyScore, PLAYBACK_SETTINGS_KEY, type Score } from "@shared/playback/score";
+import { emptyScore, PLAYBACK_SETTINGS_KEY, readScore, type Score } from "@shared/playback/score";
 import { emptyScore48 } from "@shared/playback/score48";
 import { addStopFade } from "@shared/playback/authoring";
 import type { ScoreIo } from "@shared/playback/persist";
@@ -61,6 +61,19 @@ describe("#386 rehearsal on a project's scene (isolated adapter)", () => {
     await act(async () => { fireEvent.click(button("Save score")); });
     expect(screen.getByTestId("rehearsal-dock-message").textContent).toContain("Saved");
     expect(io.saved.map((score) => score.cues.length)).toEqual([1]);
+  });
+
+  it("gives a new cue an id of its own beside an unsaved cue whose light was removed", async () => {
+    const scene = threeRoomScene(), lamp = scene.objects.find((o) => o.kind === "lighting_position")!;
+    const without = { ...scene, revision: scene.revision + 1, objects: [...scene.objects.filter((o) => o.kind !== "lighting_position"), { ...lamp, id: "light-new" }] }, io = memoryIo(without);
+    const { rerender } = render(<RehearsalDock scene={scene} clock={clock} storage={null} io={io} />);
+    fireEvent.click(button("Add light fade"));
+    rerender(<RehearsalDock scene={without} clock={clock} storage={null} io={io} />);
+    expect(within(screen.getByRole("note")).getAllByRole("listitem")).toHaveLength(1);
+    fireEvent.click(button("Add light fade"));
+    await act(async () => { fireEvent.click(button("Save score")); });
+    expect(io.saved[0].cues.map((c) => c.id)).toEqual(["cue-stop-a-2", "cue-stop-a-1"]);
+    expect(readScore(io.saved[0]).status).toBe("ok");
   });
 
   it("handles a project with zero stop targets", () => {

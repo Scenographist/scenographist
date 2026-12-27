@@ -198,8 +198,10 @@ interface Props {
 
 /** The edits saved since a preview was made, newest first, from the scene's own list of edits. */
 function WhatChanged({ scene, since, known, log, failed, sheet }: { scene: Scene; since: number; known: SceneObject[]; log?: SceneLog[]; failed: boolean; sheet: boolean }) {
-  const id = useId(), then = { ...scene, objects: [...scene.objects, ...known] };
-  const newer = (log ?? []).filter((entry) => entry.revision > since), complete = newer[0]?.revision === since + 1;
+  const id = useId(), newer = (log ?? []).filter((entry) => entry.revision > since), complete = newer[0]?.revision === since + 1;
+  // An object that came and went since is in neither: its name is in the edit that added it.
+  const added = newer.flatMap((entry) => entry.ops.flatMap((op) => op.type === "add" ? [op.object] : []));
+  const then = { ...scene, objects: [...scene.objects, ...known, ...added] } as Scene;
   return (
     <section aria-labelledby={id} data-testid="what-changed" className={sheet ? "pt-1" : "flex gap-3"}>
       <h3 id={id} className="shrink-0 text-amber-700 dark:text-amber-400">What changed since revision {since}{newer.length > 1 && ` · ${newer.length} edits`}</h3>

@@ -105,6 +105,7 @@ import { useStudioGuidanceCommand } from "@/components/studio/studio-guide";
 import { GuidedStudio, WorkspaceSwitch, type GuidedView } from "@/components/studio/guided-studio";
 import type { PrecisionAt } from "@/components/studio/precision-panel";
 import { FinishRow, LightsRow } from "@/components/studio/precision-tools";
+import { Drafts, DraftsContext } from "@/lib/drafts";
 import { useRailFold } from "@/components/app-sidebar";
 import { movedToSimple, readStudioWorkspace, requestedStudioWorkspace, storeStudioWorkspace, STUDIO_WORKSPACE_PARAM, type StudioWorkspace } from "@/components/studio/guided-model";
 import "@/components/lens";
@@ -358,6 +359,8 @@ export default function Studio() {
     undoRail = useRef<(commandId: string) => Promise<void>>(async () => {}),
     // Typed text and the open proposal stay when the layout changes.
     railMemory = useRef<RailMemory | null>(null),
+    // So do a prompt, a daylight setting and a cue that are not saved.
+    [drafts] = useState(() => new Drafts()),
     [railOutcome, setRailOutcome] = useState<RailOutcome | null>(null),
     [railWaiting, setRailWaiting] = useState<boolean | "answer">(false),
     [railFailed, setRailFailed] = useState<string | null>(null),
@@ -1000,6 +1003,7 @@ export default function Studio() {
     </div>
   );
   return (
+    <DraftsContext.Provider value={drafts}>
     <div className={`flex flex-col flex-1 min-h-0 font-mono ${mobile && !fieldMode && !guided ? 'overflow-y-auto' : ''}`}>
       {fieldMode ? <FieldStudio key={scene.id} scene={scene} selected={selected} tool={tool} panel={fieldPanel} onPanelChange={setFieldPanel}
         onSelect={choose} onEdit={edit} onTool={setTool} onExit={() => setFieldMode(false)}
@@ -1349,6 +1353,7 @@ export default function Studio() {
         </SheetContent>
       </Sheet>
     </div>
+    </DraftsContext.Provider>
   );
 }
 

@@ -153,6 +153,33 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`Lights a
   expect(sent.filter((path) => path !== 'ops' && path !== 'undo')).toEqual([]);
 });
 
+test('an unsaved cue goes along to Field mode and to Rehearsal in the full workspace, and is saved there; one for a light that is gone does not stop a save', async ({ page, context }) => {
+  const { read, write, sent } = await open(page, context, 'kept-cue', seedExhibition(), { bounds: exhibitionBounds }), row = page.getByTestId('lights-row');
+  const before = JSON.stringify((await read()).settings['playback-score'] ?? null), bar = seedExhibition().flatMap((op) => op.type === 'add' && op.object.id === 'gallery-bar' ? [op.object] : [])[0];
+  await openRow(page, 'Lights and cues');
+  await row.getByRole('button', { name: 'Add light fade' }).click();
+  await expect(row.getByText('No unsaved changes')).toHaveCount(0);
+  await page.locator('body').press('Shift+B');
+  await expect(row).toHaveCount(0);
+  await page.locator('body').press('Shift+B');
+  await openRow(page, 'Lights and cues');
+  await expect(row.getByRole('button', { name: 'Save score' })).toHaveAttribute('aria-disabled', 'false');
+  // Somebody else changes the light bar for a new one, and a new fade goes on the same stop.
+  await write([{ type: 'remove', id: bar.id }, { type: 'add', object: { ...bar, id: 'new-bar', name: 'New bar' } }]);
+  await expect(row.getByRole('note')).toContainText('gallery-bar');
+  await row.getByRole('button', { name: 'Add light fade' }).click();
+  await (await openTools(page)).getByRole('button', { name: /^Rehearsal/ }).click();
+  const dock = page.getByTestId('rehearsal-dock');
+  await expect(dock.getByText('No unsaved changes')).toHaveCount(0);
+  expect(JSON.stringify((await read()).settings['playback-score'] ?? null)).toBe(before);
+  expect(sent).toEqual([]);
+  await dock.getByRole('button', { name: 'Save score' }).click();
+  await expect(dock.getByTestId('rehearsal-dock-message')).toContainText(/saved/i);
+  const score = (await read()).settings['playback-score'] as { cues: { id: string }[] };
+  expect(new Set(score.cues.map((c) => c.id)).size).toBe(score.cues.length);
+  expect(score.cues.length).toBe(((JSON.parse(before) as typeof score | null)?.cues.length ?? 0) + 2);
+});
+
 test('daylight for an interior is a preview: it goes from the scene with its row, and nothing is saved', async ({ page, context }) => {
   const { sent } = await open(page, context, 'daylight', pieces, { discipline: 'interior' });
   await openRow(page, 'Lights and cues');

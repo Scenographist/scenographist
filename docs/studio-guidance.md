@@ -83,7 +83,8 @@ stops with it. Camera shots stay in the full workspace, because Film uses the vi
 - When 3D is lost it opens at the object list by itself and leaves the focus alone.
 - A CAD part's draft, a typed prompt, a daylight setting, a cue that is not saved and the place
   in a visit that plays are kept while their row is closed, also in a phone's Scene tools and
-  when the device is turned. Another object starts with its own prompt. The panel and the
+  when the device is turned. A prompt (for each object), a daylight setting and a cue also stay
+  over Field mode and the full workspace, until the page is left or reloaded. The panel and the
   guided path are not open together.
 - The visit's keys, [ and ], and play or pause in Commands open Precision at What a
   visitor sees when the visit is closed, then act.
