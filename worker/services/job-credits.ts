@@ -37,15 +37,16 @@ const eventId = (jobId: string) => `${jobId}:end`;
 export interface Priced { kind: string; provider: string; quality: Quality | null }
 const capability = (job: Priced) => `generation.${job.kind}.${job.provider}`;
 
-/** Whether this job must hold a reservation. Unpriced kinds are refused elsewhere. */
+/** Whether this job must hold a reservation. Work without a price is refused by requireStudioPrice. */
 const charged = (job: Priced) => studioJobs.charge && job.quality !== null;
 
-/** Refuse a priced job while the owner has approved no prices or no spend ceiling. */
+/** Refuse work without a price, or while the owner has approved no prices or no spend ceiling. */
 export function requireStudioPrice(job: Priced) {
   if (job.quality === null) {
-    // Kinds without a price row are refused by their own routes. One with a price must say which.
-    if (priceTable.some((r) => r.kind === job.kind && r.provider === job.provider))
-      throw capabilityRefused("This work names no quality, so it has no price. Nothing was sent or charged.", capability(job), "price_missing");
+    // No quality means no price row: 3D from a prompt, splits and layouts. Also
+    // checked at dispatch, for a job queued before prices were required.
+    if (studioJobs.charge || priceTable.some((r) => r.kind === job.kind && r.provider === job.provider))
+      throw capabilityRefused("This work has no approved price. Nothing was sent or charged.", capability(job), "price_missing");
     return;
   }
   const missing = !studioJobs.approved ? "price_missing" : studioJobs.charge && !approvedCeiling() ? "ceiling_missing" : null;

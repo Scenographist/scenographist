@@ -1,0 +1,16 @@
+schema_version = "1.0.0"
+
+# No licence is chosen here (#1311). Blender refuses an extension without one, so
+# integrations/build.py adds the line only when it is told which.
+id = "scenographist"
+version = "0.1.0"
+name = "Scenographist"
+tagline = "Import a published take and return your changes"
+maintainer = "Scenographist"
+type = "add-on"
+# The only version it has been run in.
+blender_version_min = "5.3.1"
+
+[permissions]
+network = "List the scenes your token can read"
+files = "Open a downloaded take and save a return file"

@@ -19,6 +19,9 @@ import {
 import { Outliner } from "@/components/studio/outliner";
 import { Inspector } from "@/components/studio/inspector";
 import { Viewport, type ViewportTool } from "@/components/studio/viewport";
+import { StudioSound, joinExtras, soundExtras, type SoundView } from "@/components/sound/studio-sound";
+import { livePose } from "@/lib/live-pose";
+import { EquipmentPalette } from "@/components/equipment/palette";
 import { modePanels, type StudioMode } from "@/components/studio/mode-panels";
 import { StudioConsole, type ConsoleRow } from "@/components/studio/console";
 import {
@@ -137,6 +140,8 @@ export default function Studio() {
     [buildSheetFor, setBuildSheetFor] = useState<{ objectId: string | null } | null>(null),
     [goTo, setGoTo] = useState<(CameraPose & { key: string }) | undefined>();
   const pose = useRef<CameraPose | null>(null);
+  const trackPose = useCallback((p: CameraPose) => { pose.current = p; livePose.set(p); }, []);
+  const [soundView, setSoundView] = useState<SoundView>({ sources: true, coverage: false }), [soundOpen, setSoundOpen] = useState(false);
   const visit = useRef<StudioVisit>();
   useEffect(() => () => { if (visit.current) leaveStudio(visit.current); }, []);
   // #5: new users start in Guided; a stored choice is never reset by Studio.
@@ -405,6 +410,7 @@ export default function Studio() {
     setExplode(0);
     setGoTo(kept?.pose ? { ...kept.pose, key: `return-${Date.now()}` } : undefined);
     pose.current = kept?.pose ?? null;
+    livePose.set(pose.current);
     measuredJobs.current.clear();
   }, [id]);
   const restored = useRef<string | null>(null);
@@ -731,6 +737,8 @@ export default function Studio() {
           };
         }
       : (dressProgress ?? ghosts);
+  // The floor map is drawn only while its "geometric only" label is open beside it.
+  const drawnSound = isolated ? undefined : soundExtras(scene, { ...soundView, coverage: soundView.coverage && soundOpen }), sceneExtras = joinExtras(extras, drawnSound), blockoutExtras = joinExtras(ghosts, drawnSound);
   // The Console now shown may be another scene's by the time an undo answers.
   const undoRow = (row: ConsoleRow) => {
     if (shownScene.current === scene.id) setRailRows((rows) => [...rows, row]);
@@ -837,12 +845,12 @@ export default function Studio() {
           assetUrl={resolveAsset}
           onDress={() => changeMode("Dress")}
           estimate={<DressEstimateLine scene={scene} />}
-          extras={ghosts}
+          extras={blockoutExtras}
           refused={query.refused}
           onDismissRefused={query.dismissRefused}
           onNewScene={() => openNewScene({ projectId: scene.projectId })}
           goTo={goTo}
-          onCamera={(p) => (pose.current = p)}
+          onCamera={trackPose}
           view={blockoutView}
           onView={setBlockoutView}
           onJourneyCue={openJourneyCue}
@@ -863,10 +871,10 @@ export default function Studio() {
           disabled={query.pending}
           assetUrl={resolveAsset}
           transformLocked={blockoutSettings(scene).structureLocked}
-          extras={extras}
+          extras={sceneExtras}
           onMeasured={onMeasured}
           goTo={goTo}
-          onCamera={(p) => (pose.current = p)}
+          onCamera={trackPose}
           isolatedId={isolated}
           hoveredId={hovered}
           explode={explode}
@@ -927,6 +935,8 @@ export default function Studio() {
             />
           ))
         : `No ${mode.toLowerCase()} panel registered for ${scene.discipline}.`}
+      {!isolated && <EquipmentPalette scene={scene} selected={selected} onSelect={choose} onEdit={edit} disabled={query.pending} />}
+      {!isolated && <StudioSound scene={scene} view={soundView} onView={setSoundView} open={soundOpen} onOpen={setSoundOpen} onEdit={edit} />}
     </div>
   );
   return (
@@ -938,7 +948,7 @@ export default function Studio() {
         jobs={objectJobs} disabled={query.pending} assetUrl={resolveAsset}
         history={query} connection={query.connection} refused={query.refused?.message} savedAt={savedAt} take={sourceTake}
         view={guidedView} onViewChange={changeGuidedView} measurement={fieldMeasurement} onMeasurement={setFieldMeasurement}
-        notes={fieldNotes} onNote={setFieldNote} goTo={goTo} onCamera={(p) => (pose.current = p)}
+        notes={fieldNotes} onNote={setFieldNote} goTo={goTo} onCamera={trackPose}
         inspector={<Inspector scene={scene} object={selectedObject} selection={selection} mode={mode} onSelect={setSelected} onEdit={edit} disabled={query.pending} />}
       /> : <>{fieldReturn && <FieldReturnNotice scene={scene} selected={selected} view={guided ? guidedView : undefined}
         measurement={fieldMeasurement} drafts={Object.keys(fieldNotes).length} onDismiss={() => { setFieldReturn(false); focusFirstOf([fieldEntry.current, guidedButton.current]); }} />}
@@ -948,7 +958,7 @@ export default function Studio() {
         history={query} connection={query.connection} refusedMessage={query.refused?.message} savedAt={savedAt} take={sourceTake}
         refusedBanner={query.refused ? <RefusedEditBanner scene={scene} refused={query.refused}
           onConsole={() => { applyWorkspace("advanced", null); openConsole(); }} onDismiss={query.dismissRefused} /> : undefined}
-        view={guidedView} onViewChange={changeGuidedView} goTo={goTo} onCamera={(p) => (pose.current = p)}
+        view={guidedView} onViewChange={changeGuidedView} goTo={goTo} onCamera={trackPose}
         onWorkspace={(value) => applyWorkspace(value)}
         onNext={(action) => {
           if (action.id === "export") openExport();
