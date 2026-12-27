@@ -66,6 +66,8 @@ const LOG_ONLY: [RegExp, string][] = [
  */
 const ANY_EMAIL =
   /(?<![\p{L}\p{M}\p{N}\p{Cf}._%+-])[\p{L}\p{M}\p{N}\p{Cf}._%+-]{1,200}(?:[@\uFF20]|%(?:25){0,3}40)(?:[\p{L}\p{M}\p{N}\p{Cf}%-]{1,200}\.){1,8}[\p{L}%][\p{L}\p{M}\p{N}\p{Cf}%-]{1,200}/gu;
+/** The name and password in "https://name:password@host". They go first: a name that is an email address would hide where the password starts. */
+const URL_LOGIN = /(:\/\/)[^\s/?#:]{1,200}:[^\s/?#]{1,200}@/g;
 /**
  * The shared redactors read ASCII only and would leave the part before an
  * accented letter, so other letters in an address become "xx" first, and its
@@ -74,7 +76,7 @@ const ANY_EMAIL =
  * those redactors find a credential by.
  */
 const foldEmails = (text: string) =>
-  text.replace(ANY_EMAIL, (match) => match.replace(/\uFF20|%(?:25){0,3}40/g, "@").replace(/(?:[^\x00-\x7F]|%(?:25){0,3}[89A-F][0-9A-F])+/gi, "xx"));
+  text.replace(URL_LOGIN, `$1${REDACTED}@`).replace(ANY_EMAIL, (match) => match.replace(/\uFF20|%(?:25){0,3}40/g, "@").replace(/(?:[^\x00-\x7F]|%(?:25){0,3}[89A-F][0-9A-F])+/gi, "xx"));
 /** The part of an email name before an apostrophe ("o'brien@"), which those redactors leave. */
 const BEFORE_APOSTROPHE = /(?<![\p{L}\p{M}\p{N}\p{Cf}._%+'’-])[\p{L}\p{M}\p{N}\p{Cf}._%+'’-]{1,200}(?<=[\p{L}\p{M}])['’]\[redacted\]/gu;
 

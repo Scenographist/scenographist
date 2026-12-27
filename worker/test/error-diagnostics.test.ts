@@ -159,6 +159,7 @@ describe("describeError", () => {
     ["body email%3Djos%C3%A9%40example.test%26password%3DTr0ub4!dour99 failed", "body [redacted]%26password%3D[redacted] failed"],
     ["password%3Dhunter2é@example.test/Tr0ub4dour", "password%3D[redacted]"],
     ["josé@example.test_password=hunter22 x", "[redacted]_password=[redacted] x"],
+    ["https://jos%C3%A9%40example.test:Tr0ub4!dour99@host.test/a failed", "https://[redacted][redacted]/a failed"],
     ["josé@example.test.password=hunter22 x", "[redacted]=[redacted] x"],
     ["josé@example.test.session=hunter22 x", "[redacted]=[redacted] x"],
     ["password='abc def'é@example.test x", "password='[redacted]'[redacted] x"],

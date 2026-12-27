@@ -15,6 +15,8 @@ describe("redacting the largest error report", () => {
     // Addresses in any alphabet, and IPv6.
     "é", "e\u0301.", "é@", "é@é.", "%C3%A9", "%40é.", `${"é".repeat(150)}@ `, `${"%40é.".repeat(38)} `,
     ":", "::", "1:", "a::", "1:2:3:4:5:6:7:", "::1.2.", "::1 ", "fe80::1%", "%3A", "1%3A", "a%253A%253A", "[1;", "_1::",
+    // A name and password in a web address.
+    "://", "://a:", "://a:b@", `://${"a".repeat(190)}:`,
     // An email name with apostrophes.
     "'", "é'", "o'[redacted]",
     // The longest runs that are still read.
