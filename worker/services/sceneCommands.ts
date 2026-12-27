@@ -37,6 +37,7 @@ import {
   type ToolCall,
 } from "../../shared/scene-tools";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
+import { pinPlacement, type PlaceInput } from "../../shared/equipment/place";
 import { UNDRESSED_KINDS, type Quality } from "../../shared/dress";
 
 /* ------------------------------------------------------------------ rows */
@@ -122,7 +123,7 @@ function changesOf(op: SceneOp, before: SceneObject | undefined, after: SceneObj
         {
           field: "added",
           before: null,
-          after: `${after!.kind} ${s.width.toFixed(1)} × ${s.depth.toFixed(1)} × ${s.height.toFixed(1)} m`,
+          after: `${after!.kind.replace(/_/g, " ")} ${s.width.toFixed(1)} × ${s.depth.toFixed(1)} × ${s.height.toFixed(1)} m`,
           unit: null,
         },
       ];
@@ -141,7 +142,10 @@ const violationKey = (v: SceneViolation) => `${v.code}:${v.message}`;
  * their tool schema are discarded; calls naming a missing object, or whose
  * result the shared validator refuses, become blocked rows carrying the typed
  * violation. Each call is checked on its own against the scene, so unchecking
- * one row never changes another.
+ * one row never changes another. Placed equipment is the exception: a piece may
+ * belong to one placed earlier in the request, such as a light on a new bar, so
+ * it is checked after those. Where it goes is then written into the call, so
+ * unchecking a row moves nothing, and a light whose bar was unchecked is refused.
  */
 export function planCommands(
   scene: Scene,
@@ -166,6 +170,7 @@ export function planCommands(
     }
   }
   const newId = context.newId ?? newObjectId;
+  let placed = scene;
 
   rawCalls.forEach((raw, index) => {
     const parsed = parseToolCall(raw);
@@ -176,7 +181,8 @@ export function planCommands(
     const { tool, input } = parsed;
     const call: ToolCall = { tool: tool.name as ToolCall["tool"], input };
     const target = callTarget(input);
-    if (target && ambiguous.has(target)) {
+    const place = tool.name === "place equipment" ? (input as PlaceInput) : null, base = place ? placed : scene;
+    if ([target, place?.on, place?.to].some((ref) => ref && ambiguous.has(ref))) {
       discarded++;
       return;
     }
@@ -230,8 +236,15 @@ export function planCommands(
       return;
     }
 
-    const op = tool.toOp!(input, newId);
-    if (op.type === "add") call.input = { ...input, id: op.object.id };
+    let op: SceneOp;
+    try {
+      op = tool.toOp!(input, newId, base);
+    } catch (e) {
+      if (!(e instanceof SceneValidationError)) throw e;
+      return blocked(target ?? "", (input.name as string) ?? (input.type as string), e.violations[0]);
+    }
+    if (place && op.type === "add") call.input = { ...pinPlacement(place, op.object) };
+    else if (op.type === "add") call.input = { ...input, id: op.object.id };
     const opId = op.type === "add" ? op.object.id : target!;
     if (op.type !== "add" && !object)
       return blocked(opId, opId, {
@@ -242,9 +255,9 @@ export function planCommands(
     let next: Scene;
     let along = 0;
     try {
-      const full = carryMounted(scene, [op]);
+      const full = carryMounted(base, [op]);
       along = new Set(full.slice(1).flatMap((o) => ("id" in o && o.id !== opId ? [o.id] : []))).size;
-      next = applyOps(scene, full);
+      next = applyOps(base, full);
     } catch (e) {
       if (e instanceof SceneValidationError) return blocked(opId, object?.name ?? opId, e.violations[0]);
       return blocked(opId, object?.name ?? opId, {
@@ -258,6 +271,7 @@ export function planCommands(
       const own = added.find((v) => v.objectIds?.includes(opId)) ?? added[0];
       return blocked(opId, object?.name ?? (op.type === "add" ? op.object.name : opId), own);
     }
+    if (place) placed = next;
     const after = next.objects.find((o) => o.id === opId);
     const changes = changesOf(op, object, after);
     const objectName = object?.name ?? after!.name;
@@ -339,6 +353,8 @@ Use only the listed tools and object ids from the scene listing. Lengths are met
 rotations degrees. position is the box centre; "height" of an object usually means
 its position.y. Give absolute values: to lower an object by 1.5 m, subtract 1.5 from
 its position.y. Objects in "mentions" are the ones the designer picked with @.
+Use "place equipment" for sound, projection, lighting, screens, rigging, audience and
+cameras, one call each and what others hang on first; use "add" for plain shapes.
 If a phrase could mean more than one object, return no call for it and set
 "ambiguity" to {"phrase":the words,"candidates":[the matching ids]}.`;
 

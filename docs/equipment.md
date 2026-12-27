@@ -110,6 +110,21 @@ A **standing area** is a box on the floor filled with plain figures at a set num
 
 Both switches start off, and none of these choices are saved.
 
+## Placing by command or agent (#1154)
+
+The command rail and the MCP server have a tool, `place equipment`, that adds any one component by name with the palette's defaults. Only `type` is required. `shared/equipment/place.ts` decides the rest, with no model:
+
+- A light hangs on the bar or truss in `on`, else the first one, next to the last light or at `along` metres.
+- A projector goes square to the surface in `on`, at the distance where its image just fits inside. A rear surface gets it behind.
+- `side` puts a loudspeaker or masking leg at the left or right edge as the audience sees it.
+- Seating, standing areas, loudspeakers and cameras turn to face the object in `on`.
+- A hoist goes over the object in `on`. A cable runs from `on` to `to`.
+- `position`, `turn`, `size` and `name` override the defaults. Sizes set by settings, such as a seating block's, are refused.
+
+A piece can belong to one placed earlier in the same request. The preview writes each place into its call, so unchecking a row moves nothing. A light whose bar was unchecked is refused.
+
+Eight stage briefs (`evals/corpus/stage-briefs.ts`) check in CI that the authored rules turn equipment words into typed, laid-out kinds. They were written with those rules, so they guard against regressions and do not measure quality. How well a model uses the tool has not been measured.
+
 ## Tags
 
 An experience plan can tag a box as equipment. A box tagged projection, audio, LED screen, or audio and video offers the typed kinds it may stand for. The change keeps the object's ID, size, place and tag, and is one undo. A box with a generated model, parts or a lock gets no offer.
