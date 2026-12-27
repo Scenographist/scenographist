@@ -286,21 +286,21 @@ The same fixture and command as the 21 December entry. "Main" is `6a23bf2d`. "Co
 
 Main is `1c99ee59`. "PDF at start" is the same commit with #947's on-demand import turned back into a static one, built only for this comparison. Medians of five cold and five warm loads, headless Chromium with SwiftShader (software graphics), on a shared cloud machine. Field is 390 × 844, unthrottled. Studio is 1440 × 900 on emulated 9 Mbit/s with 170 ms. **None of this is phone, GPU or production evidence.** The 500-object hall is the 208-object venue filled with chairs; 500 is the most a scene can hold.
 
-| Route | Cold transfer, main / PDF at start | Warm | First editable, cold | Peak JS heap, cold / warm | Long tasks, total / longest | Orbit p50 / p95 |
+| Route | Cold transfer, main / PDF at start | Warm | First editable, cold | Peak JS heap, cold / warm (medians) | Long tasks, total / longest | Orbit p50 / p95 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Field, 208 | 1,040,994 / 1,223,388 B | 15.7 kB | 5,421 / 5,570 ms | 34.8 / 61.3 MB | 8,245 / 896 ms | 117 / 133 ms |
-| Field, 500 | 1,040,361 / 1,222,784 B | 18.3 kB | 5,918 / 6,077 ms | 59.7 / 91.5 MB | 8,810 / 943 ms | 150 / 167 ms |
-| Studio, 208 | 1,081,605 / 1,264,001 B | 21.0 kB | 3,941 / 4,157 ms | 44.0 / 69.6 MB | 6,985 / 1,162 ms | 67 / 83 ms |
-| Studio, 500 | 1,087,967 / 1,270,408 B | 27.4 kB | 3,984 / 4,227 ms | 69.9 / 109.4 MB | 7,229 / 1,119 ms | 83 / 83 ms |
-| Studio, 980,000-triangle GLB | 18.77 / 18.95 MB | 18.6 kB | 2,815 / 2,954 ms | 24.8 / 31.5 MB | 5,708 / 397 ms | 117 / 117 ms |
+| Field, 208 | 1,040,994 / 1,223,388 B | 15.7 kB | 5,421 / 5,570 ms | 34.5 / 57.2 MB | 8,245 / 896 ms | 117 / 133 ms |
+| Field, 500 | 1,040,361 / 1,222,784 B | 18.3 kB | 5,918 / 6,077 ms | 59.4 / 73.5 MB | 8,810 / 943 ms | 150 / 167 ms |
+| Studio, 208 | 1,081,605 / 1,264,001 B | 21.0 kB | 3,941 / 4,157 ms | 38.1 / 69.3 MB | 6,985 / 1,162 ms | 67 / 83 ms |
+| Studio, 500 | 1,087,967 / 1,270,408 B | 27.4 kB | 3,984 / 4,227 ms | 69.4 / 108.4 MB | 7,229 / 1,119 ms | 83 / 83 ms |
+| Studio, 980,000-triangle GLB | 18.77 / 18.95 MB | 18.6 kB | 2,815 / 2,954 ms | 24.7 / 27.4 MB | 5,708 / 397 ms | 117 / 117 ms |
 
-First contentful paint is 224 ms in Field and 960 ms in Studio. The first editable column is main / PDF at start; the other columns after transfer are main.
+First contentful paint is 224 ms in Field and 960 ms in Studio. The first editable column is main / PDF at start; the other columns after transfer are main. Orbit is one sample per route, not a median.
 
-- **#947's saving is real: 182 kB (15%) on every route.** The 918.6 kB it reported for Field was right for its own commit. Field is 1.041 MB now, because the code grew after it.
-- **Where the growth came from.** Compressed code at Studio's start went from 796.7 kB (`83e1cd76`) to 922.8 kB (`fe546ba4`). Most of it is about 40 small panels of 1 to 4 kB. Three parts are avoidable: the model reader (13.6 kB), which had become part of the start, pages that are not open (about 46 kB), and the database table definitions (10 kB). #1585 removes the first two.
+- **#947's saving is real: about 182 kB on every Field and Studio route.** That is 14 to 15% of the transfer, or 1% where a large GLB loads too. Landing and Projects never loaded the PDF writer and don't change. The 918.6 kB it reported for Field was right for its own commit. Field is 1.041 MB now, because the code grew after it.
+- **Where the growth came from.** Compressed code at Studio's start went from 796.7 kB (`83e1cd76`) to 922.8 kB (`fe546ba4`), gzip of the files in a production build of each; no raw record of that is kept. Most of it is about 40 small panels of 1 to 4 kB. Three parts are avoidable: the model reader (13.6 kB), which had become part of the start, pages that are not open (about 46 kB), and the database table definitions (10 kB). #1585 removes the first two.
 - **Objects cost frames and memory, not transfer.** Going from 208 to 500 adds 26% to Field's p95 frame time and 25 MB of cold heap.
 - **A PDF export after a failed download** works on the next press: `pdf-on-demand.spec.ts` blocks the file, checks the message, then exports.
-- First editable times differ by less than the spread between runs, so no speed-up is claimed for them.
+- First editable is 139 to 243 ms earlier with #947 by median. The runs overlap in Field. In Studio they don't at 208 and 500 objects, but five runs on a shared machine are too few to claim a speed-up.
 
 Raw reports: [Field](2026-12-27-field-main.json), [Studio](2026-12-27-desktop-main.json), [Field, PDF at start](2026-12-27-field-pdf-at-start.json), [Studio, PDF at start](2026-12-27-desktop-pdf-at-start.json).
 
@@ -310,7 +310,7 @@ ROUTE_MEASUREMENTS=1 ROUTE_SAMPLES=5 ROUTE_OBJECTS=500 npx playwright test route
 
 ## 2026-12-27 · How much of the window the scene gets
 
-`viewport-area.spec.ts` on main `fe546ba4`: the part of the scene that is on screen and not covered, as a share of the window. A new scene, nothing selected, emulated sizes.
+`viewport-area.spec.ts` on main `fe546ba4`, and on #1581 at `d719ddea` for its column (a later version changes only the rows' own minimum height): the part of the scene that is on screen and not covered, as a share of the window. A new scene, nothing selected, emulated sizes.
 
 | Window | Advanced | Advanced with #1581 | Guided | Field |
 | --- | ---: | ---: | ---: | ---: |
