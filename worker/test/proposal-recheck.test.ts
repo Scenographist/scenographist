@@ -58,7 +58,7 @@ describe("a proposal read by rules", () => {
     expect(answer).toMatchObject({ revision: scene.revision + 1, answer: "same", rows: [{ call: proposal.calls[0], free: true }] });
     expect(answer.edits).toEqual({
       message: null,
-      list: [{ revision: scene.revision + 1, time: expect.any(String), source: "http", changes: [{ objectId: "deck", objectName: "Deck", op: move("deck", -7, 0.5, 4) }] }],
+      list: [{ revision: scene.revision + 1, time: expect.any(String), source: "http", partial: false, changes: [{ objectId: "deck", objectName: "Deck", op: move("deck", -7, 0.5, 4) }] }],
     });
   });
 
@@ -109,6 +109,34 @@ describe("a proposal read by rules", () => {
     expect(await recheck(beside)).toMatchObject({ answer: "ask-again", rows: [], message: "An object you picked is no longer in the scene. Ask again." });
   });
 
+  it("does not turn to another object when the picked one was renamed", async () => {
+    const wide = await waiting("make the deck 1.5 m wide", { mentions: ["deck"], selection: ["deck"] });
+    const beside = await waiting("put the ring truss 1 m upstage of the column, centre to centre", { mentions: ["column"] });
+    await change(
+      { type: "rename", id: "deck", name: "Riser" }, { type: "add", object: { ...deck, id: "deck-2", position: { x: 6, y: 0.5, z: 4 } } },
+      { type: "rename", id: "column", name: "Pillar" }, { type: "add", object: { ...column, id: "column-2", position: { x: 9, y: 1.5, z: 5 } } },
+    );
+    expect(await recheck(wide)).toMatchObject({ answer: "ask-again", rows: [], message: "These words would now change another object. Ask again." });
+    expect(await recheck(beside)).toMatchObject({ answer: "ask-again", rows: [], message: "An object you picked may have another name now. Ask again." });
+  });
+
+  it("still answers when a selected object that the words do not use was removed or renamed", async () => {
+    const proposal = await waiting("lower the ring truss by 1.5 m", { selection: ["deck"] });
+    await change(move("truss", 0, 10, 0), { type: "rename", id: "deck", name: "Riser" });
+    const renamed = await recheck(proposal);
+    expect([renamed.answer, changes(renamed)]).toEqual(["new", [[["height", 10, 8.5]]]]);
+    await change({ type: "remove", id: "deck" });
+    const removed = await recheck(proposal);
+    expect([removed.answer, changes(removed)]).toEqual(["new", [[["height", 10, 8.5]]]]);
+  });
+
+  it("still follows a picked object that moved when another pick was removed", async () => {
+    const proposal = await waiting("put the ring truss 1 m upstage of the column, centre to centre", { selection: ["column", "deck"] });
+    await change(move("column", 9, 1.5, 3), { type: "remove", id: "deck" });
+    const answer = await recheck(proposal);
+    expect([answer.answer, changes(answer)]).toEqual(["new", [[["z", 0, 2]]]]);
+  });
+
   it("asks again when the words no longer name one object", async () => {
     const proposal = await waiting("make the deck 1.5 m wide");
     await change({ type: "add", object: { ...deck, id: "deck-2", position: { x: 6, y: 0.5, z: 4 } } });
@@ -137,6 +165,22 @@ describe("a proposal read by a model", () => {
     expect(await recheck(byModel([lower]))).toMatchObject({ answer: "lost", message: "Object not found: truss" });
   });
 
+  it("asks again when a fixture that moves along with its lighting position was edited", async () => {
+    const position = { x: 0, y: 6, z: 0 };
+    await change(
+      { type: "add", object: primitive("platform", "lx1", { name: "LX 1", kind: "lighting_position", group: "lights", params: { type: "bar", label: "LX1", length: 4, height: 6 }, position, size: { width: 4, depth: 0.1, height: 0.1 } }) },
+      { type: "add", object: primitive("platform", "lamp", { name: "Lamp", kind: "fixture", group: "lights",
+        params: { type: "profile", mode: "1ch", channel: 1, universe: 1, address: 1, colour: "#ffffff", purpose: "Front", positionId: "lx1", offset: 2, focus: { x: 0, y: 0, z: 2 }, beamAngle: 26 },
+        position: { x: 0, y: 5.75, z: 0 }, size: { width: 0.3, depth: 0.3, height: 0.4 } }) },
+    );
+    scene = await getScene(user, scene.id);
+    const proposal = byModel([{ tool: toolFor("move"), input: { id: "lx1", position: { ...position, y: 5 } } }]);
+    const [row] = (await recheck(proposal)).rows as OperationRow[];
+    expect(row.summary).toContain("LX 1 with 1 fixture");
+    await change(move("lamp", 0, 5.5, 0));
+    expect(await recheck(proposal)).toMatchObject({ answer: "ask-again", rows: [], message: "An object this proposal is about was edited since. Ask again." });
+  });
+
   it("prices a paid row again without starting or charging it", async () => {
     (env as { MESHY_API_KEY?: string }).MESHY_API_KEY = "fake";
     const send = vi.spyOn(env.GENERATION_QUEUE, "send");
@@ -160,6 +204,26 @@ it("lists no edits past the ones the scene keeps; rules still read the words, a 
   // One revision later, the first edit it needs is still kept.
   expect((await recheck({ ...proposal, baseRevision: scene.revision + 1 })).edits.list).toHaveLength(MAX_SCENE_LOG);
 }, 60_000);
+
+it("marks a restored take and a replaced scene, whose operations are not the whole edit", async () => {
+  const take = await requestAs(user, `/api/scenes/${scene.id}/takes`, json("POST", { name: "Before" }));
+  expect(take.status).toBe(201);
+  const { id } = (await take.json()) as { id: string };
+  const replace = async (bounds: Scene["bounds"]) => {
+    const { revision } = await getScene(user, scene.id);
+    expect((await requestAs(user, `/api/scenes/${scene.id}`, json("PUT", { baseRevision: revision, objects: [truss, column, deck], bounds }))).status).toBe(200);
+  };
+  await replace({ ...scene.bounds, width: 29 });
+  const proposal = await waiting("lower the ring truss by 1.5 m");
+  expect((await requestAs(user, `/api/takes/${id}/restore`, json("POST", {}))).status).toBe(200);
+  expect((await getScene(user, scene.id)).bounds.width).toBe(24);
+  await replace({ ...scene.bounds, width: 26 });
+  await change(move("deck", -7, 0.5, 4));
+  const { answer, edits } = await recheck(proposal);
+  expect(answer).toBe("same");
+  // A restore also saves which take is current, as an ordinary edit.
+  expect(edits.list.map((e) => [e.source, e.partial, e.changes.length])).toEqual([["takes", true, 0], ["takes", false, 1], ["replace", true, 0], ["http", false, 1]]);
+});
 
 it("writes nothing, whatever it answers", async () => {
   const proposal = await waiting("lower the ring truss by 1.5 m");

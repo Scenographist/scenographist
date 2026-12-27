@@ -57,10 +57,16 @@ screen uses it yet.
 - `new`: the same words now give another result, which is in `rows`.
 - `lost`: the scene refuses it, and `message` is the scene's own reason.
 - `ask-again`: it cannot be judged, and `message` says why.
-- Words read by rules are read again. A model's reading stands only while no
-  object it changes, and none picked in the text, was edited since. An object a
-  model measured from but nobody picked is not known here.
+- Words read by rules are read again. When they now fall on another object, for
+  example after a rename, the answer is `ask-again`. The same holds when a picked
+  object was removed or renamed and the words now measure from one that was not
+  picked.
+- A model's reading stands only while no object it changes, no fixture that moves
+  along with it, and none picked in the text, was edited since. An object a model
+  measured from but nobody picked is not known here.
 - `edits.list` holds the edits since `baseRevision`, each with its operations.
+  `partial` is true for a restored take or a replaced scene: its title, stage
+  size or settings may have changed too, and the operations do not show that.
   The scene keeps at most 100, and fewer when they are large; past that the list
   is empty and `edits.message` is "Many changes since then".
 
