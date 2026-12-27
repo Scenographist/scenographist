@@ -149,10 +149,10 @@ function wallMesh(cut: WallCut) {
   };
   const indices = faces.flatMap((f) => f.corners.map(at));
   const list = (values: number[][]) => `[${values.map((p) => `(${p.map((n) => Number(n.toPrecision(9))).join(", ")})`).join(", ")}]`;
-  const edge = (pick: (...n: number[]) => number) => [0, 1, 2].map((i) => pick(...points.map((p) => p[i])));
+  const edge = (pick: (a: number, b: number) => number) => [0, 1, 2].map((i) => points.reduce((m, p) => pick(m, p[i]), points[0][i]));
   return [
     { decl: "float3[] extent", value: { raw: list([edge(Math.min), edge(Math.max)]) } },
-    { decl: "int[] faceVertexCounts", value: { raw: `[${faces.map(() => 4).join(", ")}]` } },
+    { decl: "int[] faceVertexCounts", value: { raw: `[${faces.map((f) => f.corners.length).join(", ")}]` } },
     { decl: "int[] faceVertexIndices", value: { raw: `[${indices.join(", ")}]` } },
     { decl: "point3f[] points", value: { raw: list(points) } },
     { decl: "uniform token subdivisionScheme", value: "none" },
