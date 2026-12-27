@@ -179,12 +179,19 @@ export async function applyProposal(
       throw new ApiError(403, "This is more than this token may spend. The user can approve it in Scenographist, or raise the limit with a new token.", { reason: "token_spend_limit", credits: proposal.credits });
     throw new ApiError(409, "Proposal was already decided");
   }
+  // One id for the proposal, whichever rows are named: a repeat after a failure
+  // finds the work the first try started instead of starting it again.
+  const credits = calls.reduce((sum, call) => sum + (proposal.rows[proposal.calls.indexOf(call)]?.credits ?? 0), 0);
+  const guard = {
+    operationId: `proposal:${proposalId}`, commandId: `cmd-${proposalId}`, baseRevision: proposal.revision,
+    ...(credits ? { credits } : {}),
+  };
   try {
     const result = await applyCommand(
       env,
       userId,
       proposal.sceneId,
-      { instruction: mcpInstruction(proposal.clientKind, calls), calls },
+      { instruction: mcpInstruction(proposal.clientKind, calls), calls, guard },
       "mcp",
     );
     await env.DB.prepare("UPDATE mcp_proposals SET command_id = ? WHERE id = ?")
