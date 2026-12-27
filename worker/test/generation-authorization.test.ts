@@ -305,6 +305,42 @@ it("publishes the price only while images are offered, and rejects an unusable o
   expect(await listed(50)).toMatchObject({ state: "available", credits: PRICE });
 });
 
+describe("an answer of the image service that it did not run", () => {
+  const says = (message: string, name = "InferenceUpstreamError") => {
+    image = async () => { throw Object.assign(new Error(message), { name }); };
+  };
+  const recorded = () => env.DB.prepare("SELECT settled_microcredits AS settled, incurred_microcredits AS incurred FROM workspace_credit_reservations").first();
+  beforeEach(async () => { offer(); await fund(100); vi.spyOn(console, "error").mockImplementation(() => {}); });
+
+  it.each(names)("settles at zero at once and does not count towards the limit, for %s", async (name) => {
+    says("3040: Capacity temporarily exceeded, please try again.");
+    spendCeiling.approved = { accountCredits: PRICE, totalCredits: PRICE, days: 30 };
+    const res = await routes[name]({ confirm: confirm() });
+    expect(res.status).toBe(name === "message" ? 201 : 503);
+    expect(await res.text()).toContain("No image was made and nothing was charged. Try again later.");
+    expect([await recorded(), await balance()]).toEqual([{ settled: 0, incurred: 0 }, { available: 100 * MICRO, reserved: 0, spent: 0 }]);
+    image = async () => ({ image: btoa("synthetic") });
+    expect((await routes.generate({ confirm: confirm() })).status).toBe(200);
+  });
+
+  it("settles every one of many refusals that arrive together", async () => {
+    says("5007: No such model or task");
+    const all = await Promise.all(Array.from({ length: 6 }, () => routes.generate({ confirm: confirm() })));
+    expect(all.map((r) => r.status)).toEqual(Array(6).fill(502));
+    expect(await balance()).toEqual({ available: 100 * MICRO, reserved: 0, spent: 0 });
+  });
+
+  it.each([
+    ["a timeout", "3007: Request timeout"], ["an abort", "3008: Request was aborted"],
+    ["an unlisted code", "1031: Internal error"], ["no code", "Network connection lost."],
+    ["a code further on", "Failed after 3040: Capacity"], ["a gateway's own number", "3040: Synthetic", "AiGatewayError"],
+  ])("keeps the credits held after %s", async (_what, message, name?: string) => {
+    says(message, name);
+    expect((await routes.generate({ confirm: confirm() })).status).toBe(503);
+    expect(await recorded()).toEqual({ settled: null, incurred: 0 });
+  });
+});
+
 describe("the spend ceiling (#547)", () => {
   const listed = async () => ((await (await request("/api/capabilities")).json()) as
     { capabilities: { id: string; state: string; reason: string }[] }).capabilities.find((c) => c.id === "generation.image");
@@ -382,6 +418,26 @@ describe("the spend ceiling (#547)", () => {
     await env.DB.prepare("UPDATE workspace_credit_reservations SET settlement_event_id = NULL, settled_microcredits = NULL").run();
     await age(400 * DAY);
     expect((await routes.generate({ confirm: confirm() })).status).toBe(429);
+  });
+
+  it("counts one account's unknown outcomes towards everyone's limit only in their own period", async () => {
+    offer(); await fund(100);
+    const other = await registerUser("other-confirm@example.test");
+    await fund(100, other.id);
+    spendCeiling.approved = { accountCredits: PRICE, totalCredits: PRICE, days: 30 };
+    const works = image;
+    image = async () => { throw new Error("synthetic outage"); };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await routes.generate({ confirm: confirm() });
+    image = works;
+    await age(29 * DAY);
+    expect((await routes.generate({ confirm: confirm() }, other)).status).toBe(429);
+    await age(DAY + 1);
+    // Still held, and still in the way of the account it belongs to.
+    expect((await routes.generate({ confirm: confirm() })).status).toBe(429);
+    const all = await Promise.all([1, 2, 3].map(() => routes.generate({ confirm: confirm() }, other)));
+    expect(all.map((r) => r.status).sort()).toEqual([200, 429, 429]);
+    expect((await balance())!.reserved).toBe(PRICE * MICRO);
   });
 
   it.each(["message", "iterate"] as const)("counts an image that %s could not save, and does not charge for it", async (name) => {

@@ -75,17 +75,22 @@ function timeFilter(value: string | undefined, name: string) {
   return new Date(ms).toISOString();
 }
 
+/** Where a page starts, or a 400. */
+function cursorOf(raw: string | undefined) {
+  if (!raw) return undefined;
+  const cursor = decodeCursor(raw);
+  if (!cursor) throw badRequest("Invalid cursor");
+  return cursor;
+}
+
 admin.get("/api/admin/audit", async (c) => {
-  const raw = c.req.query("cursor");
-  const cursor = raw ? decodeCursor(raw) : undefined;
-  if (raw && !cursor) throw badRequest("Invalid cursor");
   return c.json(
     await listAudit(c.env, {
       actor: c.req.query("actor") || undefined,
       action: c.req.query("action") || undefined,
       from: timeFilter(c.req.query("from"), "from"),
       to: timeFilter(c.req.query("to"), "to"),
-      cursor: cursor ?? undefined,
+      cursor: cursorOf(c.req.query("cursor")),
     }),
   );
 });
@@ -117,7 +122,7 @@ admin.post("/api/admin/grants/:userId/revoke", async (c) => {
 });
 
 /** Credits an unfinished request left reserved (#547): see services/admin/credits.ts. */
-admin.get("/api/admin/credits/held", async (c) => c.json(await listHeldCredits(c.env)));
+admin.get("/api/admin/credits/held", async (c) => c.json(await listHeldCredits(c.env, cursorOf(c.req.query("cursor")))));
 
 admin.post("/api/admin/credits/settle", async (c) => {
   const parsed = settleSchema.safeParse(await c.req.json().catch(() => null));

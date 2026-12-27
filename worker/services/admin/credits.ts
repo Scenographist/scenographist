@@ -7,14 +7,16 @@
  * while the records do not tell, the credits stay reserved and keep counting
  * towards the spend ceiling. Nothing in this file runs on a timer. A finished
  * result that could not be put in the scene is the exception: its job returns the
- * credits after a week (job-credits.ts), and an admin can still settle it before.
+ * credits after a week (job-credits.ts). An admin settles only what no longer ends
+ * by itself.
  */
+import { canonicalJson, sha256Hex } from "../../../shared/export/take-publication";
 import type { Env } from "../../env";
 import { ApiError, notFound } from "../../lib/errors";
 import { now, secureId } from "../../lib/ids";
-import { creditsReturn } from "../job-credits";
+import { ownEnding, type OwnEnding } from "../job-credits";
 import { HELD, HELD_AFTER_SECONDS } from "../workspace-credits";
-import { conditionalAuditStatement, writeAudit } from "./audit";
+import { conditionalAuditStatement, encodeCursor, writeAudit } from "./audit";
 import { ACTOR_AUTHORIZED, actorAuthorized, actorRevoked, type Actor } from "./grants";
 
 /**
@@ -33,27 +35,71 @@ export type HeldOutcome = keyof typeof HELD_OUTCOMES;
 
 /** generation.image, and generation.{kind}.{provider} for Studio jobs. */
 const FIXED_PRICE = "generation.";
+const IMAGE = "generation.image";
 const heldBefore = () => Math.floor(Date.now() / 1000) - HELD_AFTER_SECONDS;
 
-/** Oldest first, all accounts. User ids only, as everywhere in the admin API. */
-export async function listHeldCredits(env: Env, limit = 100) {
-  const { results } = await env.DB.prepare(
-    `SELECT user_id, job_id, quote_id, cap_microcredits, created_at, COUNT(*) OVER () AS total,
-            EXISTS (SELECT 1 FROM generation_jobs g WHERE g.id = workspace_credit_reservations.job_id
-              AND g.user_id = workspace_credit_reservations.user_id AND g.status = 'succeeded' AND g.error IS NOT NULL) AS not_placed
-       FROM workspace_credit_reservations WHERE ${HELD} ORDER BY created_at, user_id, job_id LIMIT ?`,
-  ).bind(heldBefore(), limit)
-    .all<{ user_id: string; job_id: string; quote_id: string; cap_microcredits: number; created_at: number | null; total: number; not_placed: number }>();
+const PAGE = 50;
+interface HeldRow {
+  user_id: string; job_id: string; quote_id: string; cap_microcredits: number; created_at: number | null;
+  status: string | null; provider: string | null; provider_job_id: string | null;
+  started_at: string | null; finished_at: string | null; error: string | null;
+}
+
+/**
+ * The server's own name for a request. A person's page chooses an image's id, and
+ * an id shaped like a secret is hidden wherever admins read it. Short groups never are.
+ */
+async function requestReference(userId: string, jobId: string) {
+  return (await sha256Hex(canonicalJson([userId, jobId]))).slice(0, 24).replace(/(.{8})(?=.)/g, "$1-");
+}
+
+/**
+ * Oldest first, all accounts, one page at a time. User ids only, as everywhere in
+ * the admin API. `cursor` is the last row of the page before.
+ */
+export async function listHeldCredits(env: Env, cursor?: { at: string; id: string }) {
+  const [user, ...job] = cursor?.id.split(" ") ?? [];
+  const after = cursor ? "AND (COALESCE(r.created_at, 0), r.user_id, r.job_id) > (?, ?, ?)" : "";
+  const [counted, page] = await env.DB.batch([
+    env.DB.prepare(`SELECT COUNT(*) AS n FROM workspace_credit_reservations WHERE ${HELD}`).bind(heldBefore()),
+    env.DB.prepare(
+      `SELECT r.user_id, r.job_id, r.quote_id, r.cap_microcredits, r.created_at,
+              g.status, g.provider, g.provider_job_id, g.started_at, g.finished_at, g.error
+         FROM (SELECT * FROM workspace_credit_reservations WHERE ${HELD}) r
+         LEFT JOIN generation_jobs g ON g.id = r.job_id AND g.user_id = r.user_id
+        WHERE 1 ${after} ORDER BY COALESCE(r.created_at, 0), r.user_id, r.job_id LIMIT ?`,
+    ).bind(heldBefore(), ...(cursor ? [Date.parse(cursor.at) / 1000, user, job.join(" ")] : []), PAGE + 1),
+  ]);
+  const rows = page.results as unknown as HeldRow[];
+  const shown = rows.slice(0, PAGE), last = shown[shown.length - 1];
   return {
-    count: results[0]?.total ?? 0,
-    items: await Promise.all(results.map(async (r) => ({
-      userId: r.user_id, jobId: r.job_id, capability: r.quote_id, reserved: r.cap_microcredits,
-      since: r.created_at === null ? null : new Date(r.created_at * 1000).toISOString(),
-      // Made and stored, but not in the scene: only this kind of finished job has an error.
-      notPlaced: r.not_placed === 1,
-      ...(r.not_placed === 1 ? await creditsReturn(env, r.user_id, r.job_id) : {}),
-    }))),
+    count: (counted.results[0] as { n: number }).n,
+    nextCursor: rows.length > PAGE ? encodeCursor(new Date((last.created_at ?? 0) * 1000).toISOString(), `${last.user_id} ${last.job_id}`) : null,
+    items: await Promise.all(shown.map(async (r) => {
+      const { waits, returnsAt, returnPaused } = await ownEnding(env, r.user_id, r.job_id);
+      return {
+        userId: r.user_id, jobId: r.job_id, reference: await requestReference(r.user_id, r.job_id),
+        capability: r.quote_id, reserved: r.cap_microcredits,
+        since: r.created_at === null ? null : new Date(r.created_at * 1000).toISOString(),
+        // What finds it in the provider's own records. An image has no id there that the app knows.
+        provider: r.provider ?? (r.quote_id === IMAGE ? "workersai" : null),
+        providerJobId: r.provider_job_id, status: r.status, startedAt: r.started_at, endedAt: r.finished_at,
+        // Made and stored, but not in the scene: only this kind of finished job has an error.
+        notPlaced: r.status === "succeeded" && r.error !== null,
+        waits, returnsAt, returnPaused,
+      };
+    })),
   };
+}
+
+function stillOwn({ reason, until }: OwnEnding) {
+  const why = {
+    ending: "This is still settled by itself.",
+    placing: "Its result is still being put in the scene, or its credits go back by themselves.",
+    "scene-deleted": "Its scene is in Recently deleted. It is settled by itself once the scene is restored or deleted for good.",
+    unanswered: "The job did not answer, so nobody can say whether it will still settle by itself. Try again later.",
+  }[reason];
+  return new ApiError(409, until ? `${why} You can settle it from ${until} if it is still held then.` : why, { reason, until });
 }
 
 export async function settleHeldCredits(
@@ -66,7 +112,8 @@ export async function settleHeldCredits(
     actorUserId: actor.userId, action: "admin.settle-credits" as const,
     reason: `${input.outcome}: ${input.evidence}`, correlationId: actor.correlationId,
   };
-  const target = `${input.userId} ${input.jobId}`;
+  const target = `${input.userId} ${await requestReference(input.userId, input.jobId)} ${input.jobId}`;
+  const { waits, updatedAt } = await ownEnding(env, input.userId, input.jobId);
   const at = now();
   // One batch: no settlement without its audit row. The conditions are in the
   // UPDATE, so a request that finishes late, or a second admin, cannot settle twice.
@@ -75,9 +122,11 @@ export async function settleHeldCredits(
       `UPDATE workspace_credit_reservations
           SET settlement_event_id = ?, settled_microcredits = cap_microcredits * ?, incurred_microcredits = cap_microcredits * ?
         WHERE user_id = ? AND job_id = ? AND substr(quote_id, 1, length(?)) = ? AND user_id <> ? AND ${HELD} AND ${ACTOR_AUTHORIZED}
+          AND ? AND (SELECT updated_at FROM generation_jobs g WHERE g.id = workspace_credit_reservations.job_id
+            AND g.user_id = workspace_credit_reservations.user_id) IS ?
         RETURNING settled_microcredits AS settled, cap_microcredits AS reserved`,
     ).bind(`review:${secureId()}`, Number(charged), Number(incurred), input.userId, input.jobId, FIXED_PRICE, FIXED_PRICE, actor.userId,
-      heldBefore(), actor.userId, actor.googleSub),
+      heldBefore(), actor.userId, actor.googleSub, Number(!waits), updatedAt),
     conditionalAuditStatement(env.DB, { ...entry, target, outcome: "success" }, "changes() > 0", [], at),
   ]);
   const row = updated.results[0];
@@ -94,5 +143,6 @@ export async function settleHeldCredits(
   if (input.userId === actor.userId) throw new ApiError(409, "Another admin must settle your own credits");
   if (found.settlement_event_id !== null) throw new ApiError(409, "This reservation is already settled");
   if (!found.quote_id.startsWith(FIXED_PRICE)) throw new ApiError(409, "This reservation has no fixed price, so it cannot be settled here");
+  if (waits) throw stillOwn(waits);
   throw new ApiError(409, "This request may still be running. Try again later");
 }

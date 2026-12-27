@@ -48,7 +48,7 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0044, 0045 | #960, fleet fixture | Fleet fixture routes fail | Safe |
 | 0046 | #977, fleet keys and shares | Fleet fixture routes fail | Safe for the schema; the earlier Worker does not read the new tables |
 | 0047 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
-| 0048 | #943, reservation time | No credit can be reserved | Safe |
+| 0048 | #943, reservation time | No credit can be reserved, settled or returned; the hourly credit sweep, the admin recovery report and Held credits fail; Settings shows no credits for an account with a balance | Safe |
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. They were never used and stay
 empty. The next free number is 0049.

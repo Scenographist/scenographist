@@ -60,6 +60,7 @@ session and connector token of that account.
 | P21 | Plan prices and what each plan includes, then Stripe **test-mode** prices and webhook | #132, #361 | Test mode first. Live is a separate decision: a live key does nothing until `STRIPE_LIVE` is `"on"` ([#1043](https://github.com/Scenographist/scenographist/pull/1043)) | |
 | P28 | Is a provider's own failure free to the person, although the provider may charge us? | #360, #547 | Yes, and count it towards the spend limit, as images do | |
 | P29 | Who compares credits with the provider's and Stripe's records after a restore? A restore does not repair them | #548, #360 | One named person who did not run the restore | |
+| P30 | A price in credits for each kind of work that starts from a picture: objects with Meshy and with Tripo, and worlds with World Labs, each as Draft and as Final. The spend limit counts the same number, so it must cover what the provider charges | #360, P20 | Set them from the provider's price for picture work ([providers.md](providers.md)), not from the text price. Until then this work is refused, also when P20 is approved | |
 | P22 | A measured staging run, and the dated tariff to cost it with | #577 | After P1 | |
 
 ## Connections and email

@@ -191,7 +191,9 @@ async function exchange(
     c.env.DB.prepare(
       "UPDATE projects SET status = 'active', last_message = ?, updated_at = ? WHERE id = ?",
     ).bind(body.content.slice(0, 200), now(), project.id),
-  ]);
+  ])
+    // The reply is saved: a failure here must not call it failed, or give it away.
+    .catch((e) => console.error("The chat and project do not show their latest message:", e));
 
   return { userMessage, assistantMessage, applied: aiResponse.applied, replayed: false };
 }

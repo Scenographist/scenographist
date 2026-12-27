@@ -5,6 +5,7 @@
  */
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { pricePictures } from "./fixtures/picture-prices";
 import { registerUser, requestAs, json, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, primitive } from "./scene-fixtures";
 import { handleQueueBatch, type GenerationMessage, type GenerationRequest, type QueueBody } from "../queue";
@@ -38,6 +39,7 @@ beforeEach(async () => {
   Object.assign(env, SETTINGS);
   for (const id of ["tripo", "worldlabs", "sam3d"] as const)
     restore.push(overrideProvider(id, { termsStatus: "confirmed", checkedOn: "2026-12-23", doc: id }));
+  restore.push(pricePictures());
   // Test prices: these two kinds have none until the owner approves one.
   for (const [kind, provider] of [["segmentation", "tripo"], ["image_layout", "sam3d"]]) {
     const price = { kind, provider, quality: "draft" as const, credits: 1, minutes: 1 };

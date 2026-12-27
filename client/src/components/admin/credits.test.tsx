@@ -7,9 +7,13 @@ import { CreditsView } from "./credits";
 const item = { userId: "person-1", jobId: "image:synthetic-1", capability: "generation.image", reserved: 3_000_000, since: "2026-12-25T10:00:00.000Z" };
 type Reply = () => Response | Promise<Response>;
 const posts: unknown[] = [];
+const asked: string[] = [];
 function open(list: unknown, settle: Reply = () => Response.json({}), status = 200) {
-  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
-    if (init?.method !== "POST") return Response.json(list, { status });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method !== "POST") {
+      asked.push(url);
+      return Response.json(typeof list === "function" ? list(url) : list, { status });
+    }
     posts.push(JSON.parse(String(init.body)));
     return settle();
   }));
@@ -22,7 +26,7 @@ const fill = async (label: RegExp) => {
   fireEvent.click(await screen.findByRole("radio", { name: label }));
   fireEvent.change(screen.getByLabelText("What you checked, and where"), { target: { value: " Provider log for that hour " } });
 };
-afterEach(() => { cleanup(); queryClient.clear(); posts.length = 0; vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); queryClient.clear(); posts.length = 0; asked.length = 0; vi.unstubAllGlobals(); });
 
 it.each([
   [/never ran/, "not-run", /not charged and gets 3 credits back\. This does not count/],
@@ -59,10 +63,8 @@ it("shows the day on which the credits go back, or that the days are not counted
   const [day, paused, ...rest] = screen.getAllByTestId("held-credit-returns");
   expect(rest).toEqual([]);
   expect(day.querySelector("time")!.dateTime).toBe("2027-01-03T10:00:00.000Z");
-  expect(day.textContent).toMatch(/2027.*unless it reaches the scene or you settle it first/);
+  expect(day.textContent).toMatch(/2027.*unless it reaches the scene first/);
   expect([paused.closest("li")!.textContent, paused.textContent]).toEqual([expect.stringContaining("job-3"), expect.stringMatching(/Recently deleted/)]);
-  // Settling earlier stays possible.
-  expect(screen.getAllByRole("button", { name: "Settle" })).toHaveLength(4);
 });
 
 it("needs an answer and evidence, offers none for unknown, and asks again after a change", async () => {
@@ -99,4 +101,54 @@ it("hands a refused session to the page and shows nothing", async () => {
   const onDenied = open({ error: "Forbidden" }, undefined, 403);
   await waitFor(() => expect(onDenied).toHaveBeenCalled());
   expect(screen.queryByText("Held credits")).toBeNull();
+});
+
+it("shows what finds a request in the provider's records, and the server's own reference beside a chosen id", async () => {
+  open({ count: 2, items: [
+    { ...item, jobId: "image:a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6", reference: "0a1b2c3d-4e5f6a7b-8c9d0e1f", provider: "workersai", providerJobId: null, status: null },
+    { ...item, jobId: "job-2", reference: "1a1b2c3d-4e5f6a7b-8c9d0e1f", provider: "tripo", providerJobId: "018fa2c4-synthetic", status: "failed", startedAt: "2026-12-25T10:01:00.000Z", endedAt: "2026-12-25T10:05:00.000Z" },
+  ] });
+  const [image, job] = await screen.findAllByTestId("held-credit");
+  expect(image.textContent).toContain("0a1b2c3d-4e5f6a7b-8c9d0e1f");
+  expect(image.textContent).toContain("image:[redacted]");
+  expect(image.textContent).toMatch(/workersai.*Not known here\. Look for the time instead/);
+  expect(job.textContent).toMatch(/tripo.*018fa2c4-synthetic.*2026-12-25 10:01:00 UTC.*failed, 2026-12-25 10:05:00 UTC/);
+});
+
+it("offers no settlement while a job still ends by itself, and says why and from when", async () => {
+  const until = "2027-01-04T10:00:00.000Z";
+  open({ count: 5, items: [
+    ...[["ending", until], ["placing", until], ["scene-deleted", null], ["unanswered", null]].map(([reason, at]) => ({ ...item, jobId: `job-${reason}`, waits: { reason, until: at } })),
+    { ...item, waits: null },
+  ] });
+  const rows = await screen.findAllByTestId("held-credit");
+  const said = screen.getAllByTestId("held-credit-waits").map((n) => n.textContent);
+  expect(said).toEqual([
+    expect.stringMatching(/settled by itself.*from 2027-01-04 10:00:00 UTC, if it is still held then/),
+    expect.stringMatching(/put in the scene.*7 days.*from 2027-01-04/),
+    expect.stringMatching(/Recently deleted.*restored or deleted for good/),
+    expect.stringMatching(/did not answer.*Refresh/),
+  ]);
+  expect(rows.map((r) => r.querySelectorAll("input[type=radio]").length)).toEqual([0, 0, 0, 0, 3]);
+});
+
+it("reaches all held requests in pages, with the true total, and keeps the first page when the next one fails", async () => {
+  let fails = true;
+  const page = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({ ...item, jobId: `image:row-${from + i}` }));
+  open((url: string) => {
+    if (!url.includes("cursor=")) return { count: 5, items: page(0, 3), nextCursor: "next-fixture" };
+    return { count: 5, items: page(3, 2), nextCursor: null };
+  });
+  expect((await screen.findByTestId("held-credits-more")).textContent).toBe("Showing the oldest 3 of 5.");
+  const real = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (fails ? Promise.resolve(Response.json({ error: "away" }, { status: 503 })) : real(url, init)));
+  fireEvent.click(button("Load more"));
+  expect((await screen.findByTestId("admin-failed")).textContent).toContain("More held credits could not be loaded");
+  expect(screen.getAllByTestId("held-credit")).toHaveLength(3);
+  fails = false;
+  fireEvent.click(button("Retry"));
+  await waitFor(() => expect(screen.getAllByTestId("held-credit")).toHaveLength(5));
+  expect(screen.getByTestId("held-credits-more").textContent).toBe("Showing all 5.");
+  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  expect(asked).toEqual(["/api/admin/credits/held", "/api/admin/credits/held?cursor=next-fixture"]);
 });
