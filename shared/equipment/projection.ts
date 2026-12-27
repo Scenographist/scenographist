@@ -120,6 +120,17 @@ export function throwImage(scene: Pick<Scene, "objects" | "bounds">, projector: 
   return out;
 }
 
+/** A test for one starting point: does anything solid stand between it and `from + to`? Gauze lets light and sound through. */
+export function blockerFrom(from: Vec3, solids: Solid[], skip: string[]): (to: Vec3) => boolean {
+  const list = solids.filter((s) => !s.gauze && !skip.includes(s.id)).map((s) => {
+    const local = (v: Vec3) => unrotate(v, s.rotation);
+    return { half: s.half, from: local(sub(from, s.centre)), x: local({ x: 1, y: 0, z: 0 }), y: local({ x: 0, y: 1, z: 0 }), z: local({ x: 0, y: 0, z: 1 }) };
+  });
+  return (d) => list.some(({ half, from: f, x, y, z }) => {
+    const hit = enter(f, { x: d.x * x.x + d.y * y.x + d.z * z.x, y: d.x * x.y + d.y * y.y + d.z * z.y, z: d.x * x.z + d.y * y.z + d.z * z.z }, half);
+    return hit !== null && hit.t < 1 - 1e-6;
+  });
+}
 /** Whether light from a projector reaches a point, worked backwards from the point. `on` is the object the point belongs to. */
 export function reaches(projector: SceneObject, solids: Solid[], point: Vec3, on: string): boolean {
   const p = paramsOf(projector, "projector");
@@ -128,11 +139,7 @@ export function reaches(projector: SceneObject, solids: Solid[], point: Vec3, on
   if (z <= NEAR) return false;
   const u = (dot(to, beam.right) / z) * p.throwRatio - p.shiftX + 0.5, v = ((dot(to, beam.up) / z) * p.throwRatio * p.pixelsWide) / p.pixelsHigh - p.shiftY + 0.5;
   if (u < 0 || u > 1 || v < 0 || v > 1) return false;
-  return !solids.some((s) => {
-    if (s.id === on || s.id === projector.id || s.gauze) return false;
-    const hit = enter(unrotate(sub(beam.lens, s.centre), s.rotation), unrotate(to, s.rotation), s.half);
-    return hit !== null && hit.t < 1 - 1e-6;
-  });
+  return !blockerFrom(beam.lens, solids, [on, projector.id])(to);
 }
 
 export interface SurfaceImage {

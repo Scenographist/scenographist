@@ -48,6 +48,21 @@ All of them are estimates:
 
 The code is `shared/equipment/projection.ts`. `throwImage` follows the image forwards, and `reaches` works backwards from a point. The tests hold each against the other.
 
+## Loudspeaker coverage and sources (#1148)
+
+Each loudspeaker with angles shows its pattern as a net 2 m from the front. **Aim at**, in the Inspector, turns a loudspeaker or projector towards another object.
+
+**Sound**, under the palette, has two switches and the [sound panel](spatial-sound.md):
+
+- **Show sound sources** draws each placed source as a blue ball, grey when muted. In Plan, a white marker shows the listener, which is the 3D camera.
+- **Show loudspeaker coverage on the floor** colours the floor in squares of up to 0.5 m, or larger when the scene is over 40 m across. Yellow is in one loudspeaker's pattern with nothing in between, orange in two or more, and grey is behind something. The label "Geometric only, not acoustic prediction" shows with it, and closing **Sound** hides both.
+
+The angles are nominal and the lines are straight. Level, frequency, reflections and the room are left out. In a room, a pattern has no sharp edge. A square counts by its centre. Objects block as their whole box, except a gauze.
+
+**Link a sound source** makes a source play from the front of a loudspeaker and move with it. Unlinking leaves the source where it is. Changing the loudspeaker's depth later does not move the link point. If the loudspeaker is removed, the source stops and says so.
+
+The code is `shared/equipment/coverage.ts` and `client/src/components/sound/studio-sound.tsx`.
+
 ## Tags
 
 An experience plan can tag a box as equipment. A box tagged projection, audio, LED screen, or audio and video offers the typed kinds it may stand for. The change keeps the object's ID, size, place and tag, and is one undo. A box with a generated model, parts or a lock gets no offer.
@@ -61,7 +76,6 @@ Every format writes these kinds as plain boxes at their real size and place, wit
 - Sound level, room coverage and hearing safety.
 - Measured brightness, focus, keystone correction and lens choice.
 - Weight, rigging, power and heat.
-- Loudspeaker coverage on the floor: [#1148](https://github.com/Scenographist/scenographist/issues/1148).
 
 ## Add a kind
 
