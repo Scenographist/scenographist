@@ -156,7 +156,30 @@ OpenUSD 26.11 and pymvr 1.0.7 read every record, place and body size from a scen
 
 ## Component inventory (#1156)
 
-Under **Production equipment**, the inventory lists every component, whether the 3D view draws it, and what a final render would do. A type with no shape of its own is flagged. A final render draws only stored models, so a piece without one is listed as needing a model (#1157).
+Under **Production equipment**, the inventory lists every component, whether the 3D view draws it, and what a final render would do. A type with no shape of its own is flagged. A final render refuses stand-ins, so a piece with no exact shape or model of its own is listed as needing one, with the reason.
+
+## Exact shapes (#1157)
+
+`shared/equipment/exact.ts` says which exact shape stands for each component, or why there is none. The shapes come from `shared/native/production.ts`: closed meshes in metres, worked out from the piece's own settings. They are first-party, and no third-party model or data is used.
+
+| Component | Exact shape |
+| --- | --- |
+| Truss, tower and corner | Tubes at the section drawn in the 3D view |
+| Lighting bar | A 48 mm pipe |
+| Border and leg | A flat panel at its size |
+| Projection screen and scenery | A flat panel at its size |
+| LED screen | One box a cabinet, when whole cabinets fill it |
+| Curved LED wall | A curve with its picture face on the surface the camera check uses |
+| Seating | A seat under each eye point, and a tier for each raised row |
+| Gauze | None: the still renderer has no see-through material |
+| Loudspeaker, projector, light, hoist, power, control and people | None: models wait for [#1190](https://github.com/Scenographist/scenographist/issues/1190) |
+
+- No setting gives the pipe diameter (48 mm), the seat back height (0.85 m) or the thickness of a curved LED wall (0.1 m). These are drawing values, not product data.
+- `exactRig` turns a scene into one native composition, which the take compiler accepts, and lists every piece that would stop a final render. **Render still** on a take shows that list. No final render is offered in the product yet.
+- A composition holds up to 64 shapes, 256 pieces and 300,000 triangles. Beyond that a piece is refused with that reason.
+- The glTF, USD and MVR files still write equipment as plain boxes.
+
+**Native assets → Production shapes** adds the same shapes by hand, with a drape, a cyclorama and a deck as well. See [Native starter assets](native-starter.md).
 
 ## Not covered
 

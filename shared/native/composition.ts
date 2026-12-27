@@ -1,6 +1,7 @@
 /** Pure parent-relative native composition; never writes the scene or a take. */
 import { z } from 'zod';
-import { canonicalNativeJson, compileNativeRecipe, nativeRecipeSchema } from './recipe';
+import { isProductionKind, MOST_TRIANGLES, productionTriangles, type ProductionRecipe } from './production';
+import { canonicalNativeJson, compileNativeRecipe, nativeFeatureIds, nativeRecipeSchema } from './recipe';
 export const NATIVE_COMPOSITION_KEY = 'native-composition';
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const vector = z.tuple([z.number().finite().min(-1e6).max(1e6),z.number().finite().min(-1e6).max(1e6),z.number().finite().min(-1e6).max(1e6)]);
@@ -16,7 +17,8 @@ export const nativeCompositionSchema = z.object({
   version: z.literal(1), units: z.literal('m'), id,
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   definitions: z.array(nativeRecipeSchema).max(64), instances: z.array(instance).max(256),
-}).strict();
+}).strict().refine(world => world.definitions.reduce((n, r) => n + (isProductionKind(r.kind) ? productionTriangles(r as ProductionRecipe) : 0), 0) <= MOST_TRIANGLES,
+  { message: 'These shapes are too detailed together. Use fewer seats, cabinets or folds', path: ['definitions'] });
 export type NativeComposition = z.infer<typeof nativeCompositionSchema>;
 export type Matrix = number[];
 const identity = (): Matrix => [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
@@ -38,7 +40,7 @@ export function composeNativeWorld(raw: unknown) {
   const instances = new Map(world.instances.map(i => [i.id,i]));
   if (definitions.size !== world.definitions.length || instances.size !== world.instances.length) throw new Error('Duplicate native identity');
   const features = new Map(world.definitions.map(recipe =>
-    [recipe.id, new Set(compileNativeRecipe(recipe).features.map(feature => feature.id))]));
+    [recipe.id, new Set(nativeFeatureIds(recipe))]));
   const resolved = new Map<string, { matrix: Matrix; depth: number }>();
   function resolve(id: string, ancestors = new Set<string>()): { matrix: Matrix; depth: number } {
     const cached = resolved.get(id); if (cached) return cached;

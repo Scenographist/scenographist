@@ -124,7 +124,7 @@ it("lists every component, and flags one the view has no shape for", () => {
   } finally { objectRenderers.set("projector", shape); }
   expect(screen.getByRole("alert", { hidden: true }).textContent).toBe("Projector 1 has no shape of its own in the 3D view.");
   const row = (name: string) => screen.getByRole("button", { name, hidden: true }).closest("tr")!.textContent;
-  expect(row("Projector 1")).toBe("Projector 1ProjectorPlain box: no shape for this typeNeeds a model");
+  expect(row("Projector 1")).toBe("Projector 1ProjectorPlain box: no shape for this typeNeeds a modelThere is no exact projector model yet");
   expect(row("Power cable 1")).toBe("Power cable 1CableDrawnNot drawn");
   expect(row("Power distro 1")).toBe("Power distro 1DistributionHiddenNot drawn");
   fireEvent.click(screen.getByRole("button", { name: "Projector 1", hidden: true }));
