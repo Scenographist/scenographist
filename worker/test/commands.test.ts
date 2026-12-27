@@ -281,6 +281,28 @@ describe("rules, where no model may run", () => {
     }
   });
 
+  it("settles a request that names two objects of one name, or says why it cannot", async () => {
+    await twins();
+    const both = "put the column 2 m upstage of the column, centre to centre", it = "put it 2 m upstage of the column, centre to centre";
+    expect((await ask(both)).body).toMatchObject({ rows: [{ kind: "choice", candidates: [{ id: "one" }, { id: "two" }] }] });
+    expect(await operation(both, { mentions: ["one"] })).toEqual(["operation", "one", ["z", 0, 2]]);
+    expect(await operation(it, { selection: ["two"] })).toEqual(["operation", "two", ["z", 4, -2]]);
+    // The answer names the column measured from. "It" is still the selection.
+    expect((await operation(it, { mentions: ["one"], selection: ["truss"] }))[1]).toBe("truss");
+    expect((await ask(it, { mentions: ["one"] })).body).toMatchObject({ reason: "unknown-object", rows: [] });
+    // A choice between two that are both picked already would come back for ever.
+    expect((await ask(both.replaceAll("the column", "@Column"), { mentions: ["one", "two"] })).body).toMatchObject({
+      reason: "same-name", rows: [], message: "Several objects share that name, so this cannot tell which one is meant. Rename one, or change it in the inspector.",
+    });
+  });
+
+  it("goes on to the next question once the object measured from is picked", async () => {
+    await twins();
+    const words = "put the ring truss 1 m upstage of the column";
+    expect((await ask(words)).body).toMatchObject({ rows: [{ kind: "choice" }] });
+    expect((await ask(words, { mentions: ["two"] })).body).toMatchObject({ reason: "unknown-measure", rows: [] });
+  });
+
   it("says what can be asked when it cannot read the request, with examples that all work here", async () => {
     await edit(user, scene.id, [{ type: "set locked", id: "truss", locked: true }]);
     for (const words of ["make it feel warmer", "widen by 20 cm", "\u00e9largis la fosse", "add a bench"]) {

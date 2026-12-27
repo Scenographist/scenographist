@@ -128,6 +128,26 @@ describe("names", () => {
     expect(read("Don't widen by 20 cm", ["door"])).toEqual({ kind: "none" });
     expect(input("Widen by the door by 20 cm", ["b"], [object("b", "By the door", 0)])).toMatchObject({ id: "b" });
   });
+  it("takes the other of two objects with one name as the one measured from", () => {
+    const twins = [object("one", "Column", 0), object("two", "Column", 4)];
+    const beside = "Put the column 2 m stage left of the column, centre to centre", apart = "Put the column and the column 2 m apart, centre to centre";
+    expect(read(beside, [], twins)).toMatchObject({ kind: "which", ids: ["one", "two"] });
+    expect(input(beside, ["one"], twins)).toMatchObject({ id: "one", position: { x: 6 } });
+    expect(input(beside, ["two"], twins)).toMatchObject({ id: "two", position: { x: 2 } });
+    expect(read(apart, [], twins)).toMatchObject({ kind: "which", ids: ["one", "two"] });
+    expect(input(apart, ["one"], twins)).toMatchObject({ id: "one", position: { x: 2 } });
+    expect(input(apart, ["two"], twins)).toMatchObject({ id: "two", position: { x: 2 } });
+    const three = [...twins, object("three", "Column", 8)];
+    expect(read(beside, ["one"], three)).toMatchObject({ kind: "which", ids: ["two", "three"] });
+    expect(read(apart, ["one"], three)).toMatchObject({ kind: "which", ids: ["one", "two", "three"] });
+    expect(read(apart, [], twins.slice(1))).toEqual({ kind: "ask", about: "same-object" });
+  });
+  it("reads a picked object written as @Name, also when the name ends in a sign", () => {
+    const list = [object("h", "Riser #", 0), object("r", "The Ramp +", 4)];
+    for (const name of ["@Riser #", "Riser #", "the @Riser #"]) expect(input(`Make ${name} 2 m wide`, ["h"], list)).toMatchObject({ id: "h", size: { width: 2 } });
+    for (const name of ["@The Ramp +", "the ramp +"]) expect(input(`Make ${name} 20 cm wider`, [], list)).toMatchObject({ id: "r" });
+    expect(read("Make @Riser < 2 m wide", ["h"], list)).toEqual({ kind: "ask", about: "unknown-object" });
+  });
   it("asks which of two objects with one name", () => {
     expect(read("Make the stage 3 m wide", [], [...objects, object("s2", "stage", 7)])).toMatchObject({ kind: "which", ids: ["stage", "s2"] });
   });
@@ -150,7 +170,7 @@ describe("questions", () => {
     ["Put the stage 1 m stage left of the stage door as the audience sees it, centre to centre", "unknown-observer"],
     ["Put the stage 1 m behind the stage door as the audience sees it, centre to centre", "ambiguous-direction"],
     ["Put the stage 1 m upstage of the ghost, centre to centre", "unknown-object"],
-    ["Put the stage 1 m upstage of the stage, centre to centre", "unknown-object"],
+    ["Put the stage 1 m upstage of the stage, centre to centre", "same-object"],
     ["Put the stage 1 upstage of the stage door, centre to centre", "missing-unit"],
     ["Make the stage 2 m wide and 90 deep", "missing-unit"],
     ["Make the stage 2 m wide and 1 m tall", "height-and-base"],

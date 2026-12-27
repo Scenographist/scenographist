@@ -402,8 +402,8 @@ export async function proposeCommand(
   const scene = await readScene(env, userId, sceneId);
   const inScene = (ids: string[] = []) => ids.filter((id) => scene.objects.some((o) => o.id === id));
   const mentions = inScene(input.mentions);
-  // Rules first: they call no model and propose only free edits. An object picked in the text outranks the selection.
-  const rules = readByRules(scene, input.instruction, mentions.length ? mentions : inScene(input.selection), (calls, ambiguity) =>
+  // Rules first: they call no model and propose only free edits.
+  const rules = readByRules(scene, input.instruction, mentions, inScene(input.selection), (calls, ambiguity) =>
     planCommands(scene, calls, ambiguity, { regenerateCredits: () => { throw new Error("Paid generation is not available here"); } }));
   if (rules.reason !== "not-read" || (model === defaultCommandModel && !hostedModelAllowed(env)))
     return { revision: scene.revision, ...rules };

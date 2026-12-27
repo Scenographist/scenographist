@@ -98,7 +98,8 @@ negated request. Removing an object is never proposed here.
 | 28 held out | 17 | 7 | 3 | 0 |
 
 Version 4 adds sizes in pairs and moves measured from another object. Version 5 adds the everyday
-wordings. Version 6 reads a change that names nothing as the picked object. The counts on both
+wordings. Version 6 reads a change that names nothing as the picked object, and of two objects with one name
+measures the picked one from the other. The counts on both
 splits are the same as version 3, because these families use none of them.
 
 In one held-out family, versions 3 to 6 ask a question that was not needed. Version 2

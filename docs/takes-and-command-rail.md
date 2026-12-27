@@ -41,6 +41,8 @@ How a request is read (`POST /api/scenes/:id/commands/propose`):
   `selection` is what is selected in the Studio. It decides what "it" means and
   which of two objects with one name. It never overrides an exact name, and
   `mentions` outrank it.
+- When objects share a name and picking one cannot settle the request, `reason`
+  is `same-name` and the sentence says to rename one, not the same choice again.
 - A model is asked only for a request the rules do not read, and only where a
   model may run. None may today (`assistanceModels.ts`).
 - The rail does not send `selection` or show `message` and `examples` yet. An

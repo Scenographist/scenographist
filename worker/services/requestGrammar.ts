@@ -12,7 +12,7 @@ import { offsetPosition, readLength, type Direction, type Observer } from "../..
 export const QUESTIONS = [
   "missing-unit", "ambiguous-number", "unsupported-notation", "negative-number", "unknown-object",
   "unknown-observer", "unknown-measure", "unknown-turn", "unknown-material", "height-and-base", "protected", "no-line-between",
-  "ambiguous-direction", "tilted-object", "gap-needs-straight-axis", "contradiction", "tilted-subject",
+  "ambiguous-direction", "tilted-object", "gap-needs-straight-axis", "contradiction", "tilted-subject", "same-object",
 ] as const;
 export type RequestQuestion = (typeof QUESTIONS)[number];
 /** Fixed wording for each question, so an answer never repeats the request. */
@@ -33,6 +33,7 @@ export const ASKED: Record<RequestQuestion, string> = {
   "tilted-object": "That object is tilted, so its own sides are not level. Use upstage, downstage, stage left or stage right.",
   "gap-needs-straight-axis": "That object is turned, so a clear gap cannot be measured in this direction. Measure centre to centre.",
   "tilted-subject": "That object is tilted, so this would also move its base or lean it another way. Change it in the inspector.",
+  "same-object": "That measures an object from itself. Name another object to measure from, or move it directly.",
   contradiction: "That does not agree with the current size. Say only the size you want, for example make it 2 m wide.",
 };
 
@@ -50,7 +51,7 @@ export type RequestReading =
   | { kind: "which"; phrase: string; ids: string[] }
   | { kind: "edit"; call: Call };
 
-const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+export const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 /** An object name as the rules compare it: "The Throne" and "throne" are one name. */
 export const bare = (phrase: string) => plain(phrase).replace(/^(?:the|this|that|a|an|my|our) (?=.)/, "");
 const pointing = new Set(["it", "this", "that", "selection", "selected object"]);
@@ -144,7 +145,8 @@ function usual(request: string, picked: boolean): string {
   return text;
 }
 
-export function readRequest(request: string, objects: ListedObject[], selection: string[]): RequestReading {
+/** `selection` is what "it" means. `preferred` says which of several objects with one name is meant. */
+export function readRequest(request: string, objects: ListedObject[], selection: string[], preferred = selection): RequestReading {
   // One sentence. A longer text is not one, and is not worth reading word by word.
   if (request.length > 500) return { kind: "none" };
   const picked = objects.filter((o) => selection.includes(o.id));
@@ -153,7 +155,10 @@ export function readRequest(request: string, objects: ListedObject[], selection:
   for (const o of objects) { const name = bare(o.name); if (name) names.set(name, [...(names.get(name) ?? []), o]); }
   // "the stage < 2 m": a sign left beside the number means something, so it is not dropped from the name.
   const signed = (phrase: string) => /[^\p{L}\p{N}\s)"'\u2019\u201d.,:]\s*$/u.test(phrase);
-  const named = (phrase: string) => (signed(phrase) && !objects.some((o) => o.name.trim().toLowerCase() === phrase.trim().toLowerCase().replace(/^the /, "")) ? [] : names.get(bare(phrase)) ?? []);
+  // The command field writes a picked object as "@Name".
+  const exact = (phrase: string) => phrase.trim().toLowerCase().replace(/^(?:the )?@?(?:the )?/, "");
+  const named = (phrase: string) => (signed(phrase) && !objects.some((o) => exact(o.name) === exact(phrase)) ? [] : names.get(bare(phrase)) ?? []);
+  const prefer = (found: ListedObject[]) => { const meant = found.filter((o) => preferred.includes(o.id)); return meant.length ? meant : found; };
   const points = (phrase: string) => !signed(phrase) && pointing.has(plain(phrase));
   const tilted = ({ rotation }: ListedObject) => rotation.x % 360 !== 0 || rotation.z % 360 !== 0;
   // "Centre stage left 1 m" may be the object Centre or the object Centre stage, and "this stage left" either too.
@@ -165,7 +170,7 @@ export function readRequest(request: string, objects: ListedObject[], selection:
   const target = (phrase: string): { object: ListedObject } | RequestReading => {
     const byName = named(phrase);
     if (!byName.length && !(points(phrase) && picked.length)) return { kind: "ask", about: "unknown-object" };
-    const both = byName.filter((o) => picked.includes(o));
+    const both = byName.filter((o) => preferred.includes(o.id));
     const options = both.length ? both : [...byName, ...picked];
     return options.length === 1 ? { object: options[0] } : { kind: "which", phrase: phrase.slice(0, 200), ids: options.slice(0, 20).map((o) => o.id) };
   };
@@ -261,9 +266,12 @@ export function readRequest(request: string, objects: ListedObject[], selection:
       .filter((w) => cuts(w.before).length);
     const way = ways.find((w) => named(w.after).length && cuts(w.before).some(([p]) => named(p).length || points(p))) ?? ways[0];
     if (way) {
-      const anchors = named(way.after), [direction, observer] = besideOf[way.words];
+      const others = named(way.after), [direction, observer] = besideOf[way.words];
       return measured(way.before, (o, metres) => {
-        if (!anchors.length || (anchors.length === 1 && anchors[0] === o)) return { kind: "ask", about: "unknown-object" };
+        if (!others.length) return { kind: "ask", about: "unknown-object" };
+        // Nothing is measured from itself, so of two columns the other one is meant.
+        const anchors = prefer(others.filter((a) => a !== o));
+        if (!anchors.length) return { kind: "ask", about: "same-object" };
         if (anchors.length > 1) return { kind: "which", phrase: way.after.slice(0, 200), ids: anchors.slice(0, 20).map((a) => a.id) };
         // "Stage left as the audience sees it" says two different things.
         if (twice || (observer && side && observer !== side)) return { kind: "ask", about: "unknown-observer" };
@@ -275,13 +283,20 @@ export function readRequest(request: string, objects: ListedObject[], selection:
     }
   }
   if ((m = /^(?:put|place|set|move) (.+?) and (.+) apart(, cent(?:re|er) to cent(?:re|er)| between cent(?:re|er)s)?$/i.exec(text))) {
-    const centres = !!m[3], first = named(m[1]), options = cuts(m[2]), option = [...options].reverse().find(([p]) => named(p).length) ?? options[0];
+    const centres = !!m[3], options = cuts(m[2]), option = [...options].reverse().find(([p]) => named(p).length) ?? options[0];
     if (!option) return { kind: "none" };
-    const second = named(option[0]);
+    let first = prefer(named(m[1])), second = prefer(named(option[0]));
+    // "The column and the column": with one of the two picked, the other is the second.
+    if (first.length === 1 && first[0] === second[0]) {
+      const twins = named(m[1]);
+      if (twins.length === 1) return { kind: "ask", about: "same-object" };
+      if (twins.length === 2) second = twins.filter((o) => o !== first[0]);
+      else first = second = twins;
+    }
     if (!first.length || !second.length) return { kind: "ask", about: "unknown-object" };
     if (first.length > 1 || second.length > 1 || first[0] === second[0])
       return { kind: "which", phrase: text.slice(0, 200), ids: [...new Set([...first, ...second].map((o) => o.id))].slice(0, 20) };
-    const pair = [first[0], second[0]], mine = picked.length ? pair.filter((o) => picked.includes(o)) : pair;
+    const pair = [first[0], second[0]], chosen = pair.filter((o) => preferred.includes(o.id)), mine = chosen.length || picked.length ? chosen : pair;
     if (!mine.length) return { kind: "which", phrase: text.slice(0, 200), ids: [...pair, ...picked].slice(0, 20).map((o) => o.id) };
     const metres = length(option[1]);
     if (typeof metres !== "number") return metres;
