@@ -7,19 +7,28 @@ const GAPS = [0.5, 0.1];
 
 const at = (box: Box, x: number, z: number): Box => ({ min: { ...box.min, x: box.min.x + x, z: box.min.z + z }, max: { ...box.max, x: box.max.x + x, z: box.max.z + z } });
 
+/** The way a wall runs along the floor, in degrees from the room's width, either end first: -90 up to 90. */
+const runs = ({ rotation, size }: SceneObject) => (((rotation.y + (size.depth > size.width ? 180 : 90)) % 180) + 180) % 180 - 90;
+
 /** How far to move the copy, to the nearest place that is free and inside the room. An opening stays in its wall. */
 function freePlace(scene: Scene, object: SceneObject) {
-  const box = objectBox(object), others = scene.objects.filter((o) => o.kind !== "part");
+  const others = scene.objects.filter((o) => o.kind !== "part"), wall = object.kind === "opening" ? others.find((o) => o.id === object.parentId) : undefined;
+  // Along a wall that leans there is no level way to go.
+  if (wall && [wall, object].some((o) => o.rotation.x || o.rotation.z)) return null;
+  // A wall is measured along itself, as if it ran along the room's width: the box around a turned one is far larger than it.
+  const turn = wall ? runs(wall) : 0, c = Math.cos((turn * Math.PI) / 180), s = Math.sin((turn * Math.PI) / 180);
+  const boxOf = (o: SceneObject) => objectBox({ ...o, position: { ...o.position, x: o.position.x * c - o.position.z * s, z: o.position.x * s + o.position.z * c }, rotation: { ...o.rotation, y: o.rotation.y - turn } });
+  const box = boxOf(object), along = wall && boxOf(wall), room = objectBox(object);
   // What it stands in or on already, as a volume around it, is not in the way.
-  const inTheWay = others.map((o) => ({ o, box: objectBox(o) })).filter(({ o, box: other }) => o.id === object.id || !boxesOverlap(other, box)).map((other) => other.box);
-  const parent = object.kind === "opening" ? others.find((o) => o.id === object.parentId) : undefined, wall = parent && objectBox(parent);
-  const inWall = (b: Box) => !wall || (["x", "y", "z"] as const).every((k) => b.min[k] >= Math.min(wall.min[k], box.min[k]) - 1e-7 && b.max[k] <= Math.max(wall.max[k], box.max[k]) + 1e-7);
+  const inTheWay = others.map((o) => ({ o, box: boxOf(o) })).filter(({ o, box: other }) => o.id === object.id || !boxesOverlap(other, box)).map((other) => other.box);
+  const inWall = (b: Box) => !along || (b.min.x >= Math.min(along.min.x, box.min.x) - 1e-7 && b.max.x <= Math.max(along.max.x, box.max.x) + 1e-7);
+  const far = Math.hypot(scene.bounds.width, scene.bounds.depth);
   for (const gap of GAPS) {
     const dx = box.max.x - box.min.x + gap, dz = box.max.z - box.min.z + gap;
-    for (let n = 1; n * dx <= scene.bounds.width || n * dz <= scene.bounds.depth; n++)
-      for (const [x, z] of [[n * dx, 0], [-n * dx, 0], [0, n * dz], [0, -n * dz]]) {
-        const place = at(box, x, z);
-        if (!outsideBounds(place, scene.bounds) && inWall(place) && !inTheWay.some((other) => boxesOverlap(other, place))) return { x, z };
+    for (let n = 1; n * Math.min(dx, dz) <= far; n++)
+      for (const [x, z] of wall ? [[n * dx, 0], [-n * dx, 0]] : [[n * dx, 0], [-n * dx, 0], [0, n * dz], [0, -n * dz]]) {
+        const place = at(box, x, z), moved = { x: x * c + z * s, z: z * c - x * s };
+        if (!outsideBounds(at(room, moved.x, moved.z), scene.bounds) && inWall(place) && !inTheWay.some((other) => boxesOverlap(other, place))) return moved;
       }
   }
   return null;

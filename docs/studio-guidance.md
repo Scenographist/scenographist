@@ -67,7 +67,8 @@ fields are in Precision.
 
 **Duplicate** adds one object, saved and undone like any other edit: the same size, turn,
 material and notes under the next free name ("Bench 2"), 0.5 m beside the first on the
-nearest side that is free and inside the room, and selected. An opening stays in its wall.
+nearest side that is free and inside the room, and selected. An opening stays in its wall,
+whichever way the wall is turned; one in a wall that leans, or with no room left, has no Duplicate.
 It is there for basic shapes only, not for a World, a part, a CAD part, an object with a model
 or with children, or a locked one. In a full room it is refused with the scene's own reason.
 

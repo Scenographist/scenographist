@@ -55,6 +55,27 @@ it("keeps an opening in its wall, and does not offer it where the wall has no ro
   expect(canDuplicate(scene([wall, door]), wall)).toBe(false);
 });
 
+it.each([0, 15, 30, 45, 90, 135, 200, -60])("keeps an opening in a wall turned %i degrees, clear of the wall's other openings", (y) => {
+  const c = Math.cos((y * Math.PI) / 180), s = Math.sin((y * Math.PI) / 180), rotation = { x: 0, y, z: 0 };
+  const wall = object("Wall", { kind: "wall", size: { width: 6, height: 3, depth: 0.2 }, position: { x: 1, y: 1.5, z: 0.5 }, rotation });
+  const door = (id: string, along: number) => object(id, { kind: "opening", parentId: "Wall", size: { width: 1, height: 2, depth: 0.3 }, position: { x: 1 + along * c, y: 1, z: 0.5 - along * s }, rotation });
+  const first = door("Door", 0), next = scene([wall, first, door("Left", -1.05), door("Right", 1.05)]);
+  const { made, faults } = copy(next, first), x = made.position.x - 1, z = made.position.z - 0.5;
+  expect(faults).toEqual([]);
+  // Off the middle of the wall's thickness, and along it from its middle.
+  expect(x * s + z * c).toBeCloseTo(0, 5);
+  expect(Math.abs(x * c - z * s)).toBeGreaterThanOrEqual(2.05);
+  expect(Math.abs(x * c - z * s)).toBeLessThanOrEqual(2.5);
+  expect(canDuplicate(scene([{ ...wall, size: { ...wall.size, width: 4 } }, ...next.objects.slice(1)]), first)).toBe(false);
+});
+
+it("follows a wall that is drawn along its depth, and does not offer an opening in one that leans", () => {
+  const wall = object("Wall", { kind: "wall", size: { width: 0.2, height: 3, depth: 6 }, position: { x: 0, y: 1.5, z: 0 } });
+  const door = object("Door", { kind: "opening", parentId: "Wall", size: { width: 0.3, height: 2, depth: 1 }, position: { x: 0, y: 1, z: 0 } });
+  expect(copy(scene([wall, door]), door)).toMatchObject({ made: { position: { x: 0, y: 1, z: 1.5 } }, faults: [] });
+  expect(canDuplicate(scene([{ ...wall, rotation: { x: 0, y: 0, z: 20 } }, door]), door)).toBe(false);
+});
+
 it("is for basic shapes that nothing holds in place", () => {
   const can = (extra: Partial<SceneObject>, settings: Scene["settings"] = {}) => { const o = object("One", extra); return canDuplicate(scene([o], { settings }), o); };
   for (const kind of ["box", "wall", "platform", "stair", "ramp", "column", "volume", "figure"]) expect(can({ kind }), kind).toBe(true);

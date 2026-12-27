@@ -183,6 +183,8 @@ interface Props {
   /** Filled with the drawn scene, for a headset session to draw it too (#384). */
   xrStage?: MutableRefObject<XrStage | null>;
 }
+/** The scale and the selection's sizes lie on the drawing in Front, so they have the ground the canvas names have. */
+const ON_DRAWING = "w-fit bg-[#0b0f0e]/80 px-1";
 export function Viewport({
   scene,
   assetUrl,
@@ -1549,7 +1551,7 @@ export function Viewport({
         {flat && bar > 0 && !unavailable && (
           // In the left stack so it cannot collide with the caption when the
           // plan pane is narrow (blockout split view).
-          <div role="group" aria-label="Scale bar">
+          <div role="group" aria-label="Scale bar" className={front ? ON_DRAWING : undefined}>
             <div
               className="h-1.5 border border-gray-300 border-t-0"
               style={{ width: bar * metrePixels }}
@@ -1558,8 +1560,9 @@ export function Viewport({
           </div>
         )}
         {box && minimalReadouts !== "scale" && (
-          // At large text it would cover a phone's scene; the size panel says the same.
-          <p className="large-text:max-md:hidden">
+          // At large text it would cover a phone's scene; the size panel says the same. Front, on a screen this low, has
+          // its objects there, with their sizes written on them.
+          <p className={`large-text:max-md:hidden ${front ? `${ON_DRAWING} [@media(max-height:500px)]:hidden` : ""}`}>
             Selection · W {formatLength(box.max.x - box.min.x)} · D{" "}
             {formatLength(box.max.z - box.min.z)} · H{" "}
             {formatLength(box.max.y - box.min.y)}

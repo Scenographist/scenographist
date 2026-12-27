@@ -306,6 +306,7 @@ export function GuidedStudio({
     aside = useRef<HTMLElement>(null),
     region = useRef<HTMLElement>(null),
     moreButton = useRef<HTMLButtonElement>(null),
+    aloneToggle = useRef<HTMLButtonElement>(null),
     nameField = useRef<HTMLInputElement>(null),
     placeButton = useRef<HTMLButtonElement>(null),
     placingLine = useRef<HTMLParagraphElement>(null),
@@ -693,7 +694,12 @@ export function GuidedStudio({
   useEffect(() => {
     const copy = copied.current, there = !!copy && scene.objects.some((o) => o.id === copy.id);
     if (!copy || there === copy.there) return;
-    if (there) { copy.there = true; return setSelected([copy.id]); }
+    if (there) {
+      copy.there = true;
+      setSelected([copy.id]);
+      // The copy may have no Duplicate itself, as an opening that took the wall's last place.
+      return void handOn(() => aloneToggle.current, () => moreButton.current, () => toolsButton.current);
+    }
     copied.current = null;
     if (!(selected.length === 1 && selected[0] === copy.id)) return;
     if (!panelOpen) quietId.current = copy.of;
@@ -789,7 +795,7 @@ export function GuidedStudio({
       <Button size="sm" type="button" variant="outline" className="min-h-11" onClick={() => { showAlone(false); handOn(() => moreButton.current, () => toolsButton.current); }}>Show all</Button>
     </div>
   );
-  const aloneButton = canBeAlone && <Button size="sm" type="button" variant={alone ? "secondary" : "ghost"} className="min-h-11" aria-pressed={alone} onClick={() => showAlone(!alone)}>Show only {selected.length > 1 ? "these" : "this"}</Button>;
+  const aloneButton = canBeAlone && <Button ref={aloneToggle} size="sm" type="button" variant={alone ? "secondary" : "ghost"} className="min-h-11" aria-pressed={alone} onClick={() => showAlone(!alone)}>Show only {selected.length > 1 ? "these" : "this"}</Button>;
   // In Precision and at the top of a phone's Scene tools: its size sheet has no height to spare.
   const objectActions = <>
     {duplicable && <Button size="sm" type="button" variant="ghost" className="min-h-11 px-2" aria-disabled={held || undefined} onClick={duplicate}>Duplicate</Button>}

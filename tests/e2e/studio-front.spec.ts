@@ -194,6 +194,10 @@ for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }, { 
   await page.screenshot({ path: info.outputPath(`studio-front-${size.width}.png`) });
   if (size.width < 768) await expect.poll(() => unobstructedScene(page)).toBeGreaterThanOrEqual(0.55);
   await pickObject(page, 'Bench');
+  // On a screen this low the objects are behind the readouts: the sizes are on the object alone.
+  await expect(page.getByText(/^Selection · W/)).toBeVisible({ visible: size.height > 500 });
+  await expect(page.getByRole('group', { name: 'Scale bar' })).toHaveCSS('background-color', 'rgba(11, 15, 14, 0.8)');
+  if (size.width === 844) await page.screenshot({ path: info.outputPath('studio-front-844-selected.png') });
   if (phone) await openTools(page);
   // A phone's Scene tools name the group after the object, as the object bar does.
   const panel = (name: string) => phone ? page.getByRole('region', { name: 'Scene tools' }).getByRole('group', { name, exact: true }) : sizePanel(page, name);

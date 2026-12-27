@@ -167,6 +167,18 @@ it("duplicates with one added object, selects the copy with the focus still on t
   expect(screen.getByRole("toolbar", { name: "Bench" })).toBeTruthy();
 });
 
+it.each([false, true])("hands the focus on when the copy has no Duplicate of its own (phone: %s)", async (mobile) => {
+  const wall = object("Wall", { kind: "wall", size: { width: 3, height: 3, depth: 0.2 }, position: { x: 0, y: 1.5, z: 0 } });
+  const door = object("Door", { kind: "opening", parentId: "Wall", params: { type: "door" }, size: { width: 1, height: 2, depth: 0.3 }, position: { x: -0.9, y: 1, z: 0 } });
+  render(<Page objects={[wall, door]} start={["Door"]} edits={[]} mobile={mobile} />);
+  if (mobile) await press("Scene tools");
+  screen.getByRole("button", { name: "Duplicate" }).focus();
+  await press("Duplicate");
+  await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+  expect(screen.queryByRole("button", { name: "Duplicate" })).toBeNull();
+  expect(screen.getByRole(mobile ? "group" : "toolbar", { name: "Door 2" }).contains(document.activeElement)).toBe(true);
+});
+
 it("has no Duplicate for what it cannot copy whole, and no way to show a world alone", () => {
   const offered = (o: SceneObject, others: SceneObject[] = []) => {
     const { unmount } = show([o, ...others], [o.id]), found = [screen.queryByRole("button", { name: "Duplicate" }), screen.queryByRole("button", { name: "Show only this" })].map(Boolean);
