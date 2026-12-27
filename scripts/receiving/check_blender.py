@@ -64,7 +64,7 @@ EXPECTED_IMPORTS: tuple[tuple[str, str, str, str], ...] = (
 
 # Kinds with no collider, as shared/lens/games/collision.ts decides (a world
 # is left out by worker/services/export/collision.ts as well).
-NON_SOLID = frozenset(("world", "opening", "figure", "camera", "fixture", "lighting_position", "seating_block"))
+NON_SOLID = frozenset(("world", "opening", "figure", "camera", "fixture", "lighting_position", "seating_block", "rigging_point", "cable"))
 
 # The reference scene's mesh counts per GLB, pinned: if the scene document or
 # the rule above drifts, the row fails instead of quietly expecting less. The
