@@ -28,6 +28,7 @@ import Sessions from "@/pages/sessions";
 import NewSession from "@/pages/session-new";
 import RecentlyDeleted from "@/pages/recently-deleted";
 import { ItemDialogs } from "@/components/lists/item-dialogs";
+import ProjectPage from "@/pages/project";
 import ProjectDetail from "@/pages/project-detail";
 import AppsPage from "@/pages/apps";
 import FilesPage from "@/pages/files";
@@ -114,7 +115,8 @@ function Router() {
         <Route path="/projects/:id/estimates">
           <Suspense fallback={<p role="status" className="p-8">Opening project estimates…</p>}><ProjectEstimates /></Suspense>
         </Route>
-        <Route path="/projects/:id" component={ProjectDetail} />
+        <Route path="/projects/:id/conversations" component={ProjectDetail} />
+        <Route path="/projects/:id" component={ProjectPage} />
         <Route path="/studio/:id">
           <Suspense
             fallback={

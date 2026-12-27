@@ -100,7 +100,7 @@ test('a phone reaches sessions from More, and a deleted scene or an old chat is 
   // The older of two chats opens, not the newest one.
   const read = page.waitForRequest((request) => request.url().endsWith(`/api/chats/${chats[0]}/messages`));
   await page.getByTestId(`session-${chats[0]}`).getByRole('link').click();
-  await expect(page).toHaveURL(new RegExp(`/projects/${id}\\?chat=${chats[0]}$`));
+  await expect(page).toHaveURL(new RegExp(`/projects/${id}/conversations\\?chat=${chats[0]}$`));
   await read;
   // A chat made since the project's page read its list opens too, and a deleted one opens no other chat.
   const { id: late } = await (await context.request.post(`/api/projects/${id}/chats`, { data: { title: 'Late chat' } })).json() as { id: string };

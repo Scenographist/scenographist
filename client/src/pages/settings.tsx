@@ -473,7 +473,7 @@ export default function SettingsPage() {
             </Destination>
 
             <Destination title="Conversations" href="/projects" action="Open Projects" testId="link-manage-conversations">
-              Delete a conversation from its project, under Project options. It is deleted at once and cannot be restored.
+              From a project, choose Open conversations. Delete conversation is there, under Project options. It is deleted at once and cannot be restored.
             </Destination>
 
             <Separator />

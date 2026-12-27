@@ -32,14 +32,14 @@ const show = (path: string) => { window.history.replaceState(null, "", path); re
 
 it("opens a linked chat that an earlier list lacks, and no other one", async () => {
   chats = () => Response.json([chat("second"), chat("first")]);
-  show("/projects/p1?chat=second");
+  show("/projects/p1/conversations?chat=second");
   await waitFor(() => expect(messagesRead()).toEqual(["/api/chats/second/messages"]), { timeout: 10_000 });
   expect(screen.queryByTestId("linked-chat")).toBeNull();
 }, 20_000);
 
 it("says when the linked chat is gone or could not be looked for, and opens another only when asked", async () => {
   chats = () => Response.json({ error: "x" }, { status: 500 });
-  show("/projects/p1?chat=second");
+  show("/projects/p1/conversations?chat=second");
   await waitFor(() => expect(screen.getByTestId("linked-chat").textContent).toContain("could not be read"), { timeout: 10_000 });
   chats = () => Response.json([chat("first")]);
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));

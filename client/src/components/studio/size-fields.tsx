@@ -62,7 +62,7 @@ export const SizeFields = forwardRef<HTMLFieldSetElement, {
             <LengthInput aria-label={NAMES[axis]} value={was} positive={axis !== "floor"}
               className={cn("min-h-11", inline && "w-20 text-foreground", mobile && "text-base")} readOnly={saving || undefined} noteId={noteId}
               data-axis={axis} onFocus={() => onIn(axis)} typed={draft?.axis === axis ? draft.text : undefined}
-              onDraft={(value) => onDraft(value === was ? null : { axis, was, value, text: text.current })}
+              onDraft={(value = null) => onDraft(value === was ? null : { axis, was, value, text: text.current })}
               onCommit={(value) => {
                 onDraft(null);
                 onSet({ axis, name: NAMES[axis], was, value, ops: opsFor(object, axis, value) });
