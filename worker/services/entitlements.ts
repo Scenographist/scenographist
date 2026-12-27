@@ -20,7 +20,7 @@ import {
 import { liveProject } from "../db/deleted";
 import type { Env } from "../env";
 import { ApiError, unauthorized } from "../lib/errors";
-import { storedBytes } from "./storage-limit";
+import { measureStorage } from "./storage-limit";
 
 interface Period { start: number; end: number | null }
 export interface AccountPlan {
@@ -248,7 +248,7 @@ export async function accountEntitlements(env: Env, userId: string): Promise<Acc
   const keys = [...Object.keys(IN_USE), ...COUNTED_KEYS] as LimitKey[], uses = keys.map((key) => usage(account, key));
   const [counts, bytes] = await Promise.all([
     env.DB.prepare(`SELECT ${uses.map((use, i) => `(${use.sql}) AS n${i}`).join(", ")}`).bind(...uses.flatMap((use) => use.args)).first<Record<string, number>>(),
-    storedBytes(env, userId),
+    measureStorage(env, userId).then((m) => m.usedBytes),
   ]);
   const used: Partial<Record<EntitlementKey, number>> = { "storage.bytes": bytes, ...Object.fromEntries(keys.map((key, i) => [key, counts![`n${i}`]])) };
   return {

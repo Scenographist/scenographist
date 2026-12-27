@@ -180,6 +180,10 @@
     {
       "name": "0054_account_deletions.sql",
       "sha256": "5bd04d45f6892b744d5bd5cbe6de06670719a0ef07c1099ceada7005c8c0adf4"
+    },
+    {
+      "name": "0055_storage_holds.sql",
+      "sha256": "c74e44d0703ea0b90b3d001f1c9e5367cac6ac24e13b99d21d8a59335a407519"
     }
   ],
   "durableObjects": [

@@ -63,13 +63,14 @@ it.each(["", "0", "-5", "1e9", "ten"])("refuses uploads when the limit is set to
 it("counts past the first page of a listing", async () => {
   const alice = await registerUser("alice@example.com");
   const files = `/api/projects/${await projectOf(alice)}/files`;
-  const pages = [{ objects: [{ size: 600 }], truncated: true, cursor: "next" }, { objects: [{ size: 300 }], truncated: false }];
+  const pages = [{ objects: [{ key: "users/a/x", size: 600 }], truncated: true, cursor: "next" }, { objects: [{ key: "users/a/y", size: 300 }], truncated: false }];
   const list = vi.fn(async ({ prefix, cursor }: { prefix: string; cursor?: string }) =>
     prefix.startsWith("users/") ? pages[cursor ? 1 : 0] : { objects: [], truncated: false });
   const BUCKET = { list, head: async () => null, put: vi.fn() };
   const on = withSettings({ ACCOUNT_STORAGE_LIMIT_BYTES: String(LIMIT), BUCKET });
   expect((await send(alice, files, "POST", bytes(101, 1), on)).status).toBe(413);
-  expect(list).toHaveBeenCalledTimes(2);
+  // Two pages of the account's files, and one of its estimates.
+  expect(list).toHaveBeenCalledTimes(3);
   expect(BUCKET.put).not.toHaveBeenCalled();
 });
 
@@ -86,4 +87,43 @@ it("covers saved estimates, and still answers a version that is already saved", 
   const on = withSettings({ ACCOUNT_STORAGE_LIMIT_BYTES: String(await stored(alice)) });
   expect((await save(estimate("First"), on)).status).toBe(200);
   expect((await save(estimate("Other"), on)).status).toBe(413);
+});
+
+it("shows the same figure and limit that decide an upload", async () => {
+  const alice = await registerUser("alice@example.com"), project = await projectOf(alice);
+  const files = `/api/projects/${project}/files`, on = withSettings({ ACCOUNT_STORAGE_LIMIT_BYTES: String(LIMIT) });
+  const status = async (where: Env) => (await (await app.fetch(new Request(`${TEST_ORIGIN}/api/account/storage`, { headers: { Cookie: alice.cookie } }), where)).json()) as Record<string, unknown>;
+  await send(alice, files, "POST", bytes(100, 1), on);
+  for (const [path, size] of [["worlds/scans/a.ply", 20], ["2026-01-02/asset.png", 3], ["exports/p/a.glb", 40], ["models/j.glb", 50], ["worlds/n/j/splat.spz", 6], [`projects/${project}/cad/a.glb`, 7], ["new-folder/a", 8]] as const)
+    await env.BUCKET.put(`users/${alice.id}/${path}`, bytes(size, 1));
+  await env.BUCKET.put(`project-estimates/${alice.id}/${project}/a`, bytes(9, 1));
+  const shown = await status(on);
+  expect(shown).toEqual({ usedBytes: 243, limitBytes: LIMIT, asOf: expect.any(String),
+    byCategory: { uploads: 120, images: 3, exports: 40, generated: 63, estimates: 9, other: 8 } });
+  expect(await status(env as Env)).toMatchObject({ usedBytes: 243, limitBytes: null });
+  expect((await send(alice, files, "POST", bytes(LIMIT - 243 + 1, 2), on)).status).toBe(413);
+  expect((await send(alice, files, "POST", bytes(LIMIT - 243, 2), on)).status).toBe(201);
+  expect(await status(on)).toMatchObject({ usedBytes: LIMIT });
+});
+
+it("never passes the limit with several uploads at once, and gives the room back", async () => {
+  const alice = await registerUser("alice@example.com"), bob = await registerUser("bob@example.com");
+  const files = `/api/projects/${await projectOf(alice)}/files`, on = withSettings({ ACCOUNT_STORAGE_LIMIT_BYTES: String(LIMIT) });
+  const statuses = (await Promise.all(Array.from({ length: 8 }, (_, i) => send(alice, files, "POST", bytes(400, i + 1), on)))).map((r) => r.status);
+  expect(statuses.filter((s) => s === 201).length).toBeGreaterThan(0);
+  expect(new Set(statuses)).toEqual(new Set([201, 413]));
+  expect(await stored(alice)).toBeLessThanOrEqual(LIMIT);
+  expect(await env.DB.prepare("SELECT count(*) AS n FROM storage_holds").first("n")).toBe(0);
+  // Room held by someone else, or by an upload that was cut off long ago, does not count.
+  await env.DB.batch([env.DB.prepare("INSERT INTO storage_holds (user_id, bytes, expires_at) VALUES (?, 1000, 9999999999)").bind(alice.id), env.DB.prepare("INSERT INTO storage_holds (user_id, bytes, expires_at) VALUES (?, 1000, 1)").bind(bob.id)]);
+  const bobs = `/api/projects/${await projectOf(bob)}/files`;
+  expect((await send(bob, bobs, "POST", bytes(LIMIT, 1), on)).status).toBe(201);
+  expect((await send(alice, files, "POST", bytes(1, 99), on)).status).toBe(413);
+});
+
+it("gives the room back when the file cannot be stored", async () => {
+  const alice = await registerUser("alice@example.com"), files = `/api/projects/${await projectOf(alice)}/files`;
+  const BUCKET = { list: async () => ({ objects: [], truncated: false }), head: async () => null, put: async () => { throw new Error("synthetic"); } };
+  expect((await send(alice, files, "POST", bytes(10, 1), withSettings({ ACCOUNT_STORAGE_LIMIT_BYTES: String(LIMIT), BUCKET }))).status).toBe(500);
+  expect(await env.DB.prepare("SELECT count(*) AS n FROM storage_holds").first("n")).toBe(0);
 });
