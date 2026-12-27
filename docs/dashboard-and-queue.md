@@ -112,7 +112,8 @@ no other. "No scenes in this project" shows only after the list was read.
 
 Messages, outputs, parameters and saved versions are at
 `/projects/:id/conversations`. `?chat=` opens one conversation and
-`?instructions=1` opens the project's title and instructions. Draw goes there
+`?instructions=1` opens the project's title and instructions, once. That dialog
+reads them again when it opens and sends only what was changed. Draw goes there
 after Generate, because the message box reads the text Draw leaves.
 `/tasks?project=` shows one project's tasks.
 

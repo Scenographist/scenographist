@@ -129,6 +129,70 @@ it("keeps every other tool of the project one step away", async () => {
 });
 
 it.each([
+  ["files", "No files yet", "Files · 1", file(1)],
+  ["chats", "No conversations yet", "Conversations · 1", chat("c1", "Ring truss", 4)],
+])("does not believe an earlier empty list of %s, nor one that could not be read", async (part, none, heading, one) => {
+  queryClient.setQueryData(["/api/projects", "p1", part], []);
+  let release!: (answer: Response) => void;
+  open("/projects/p1", { [`/api/projects/p1/${part}`]: () => new Promise<Response>((done) => { release = done; }) });
+  const what = part === "chats" ? "conversations" : part;
+  await screen.findByText(`Reading ${what}…`);
+  expect(screen.queryByText(new RegExp(none))).toBeNull();
+  await act(async () => release(down()));
+  expect((await screen.findByRole("alert")).textContent).toBe(`Your ${what} could not be read. Synthetic outageRetry`);
+  expect(screen.queryByText(new RegExp(none))).toBeNull();
+  answers[`/api/projects/p1/${part}`] = [one];
+  fireEvent.click(screen.getByRole("button", { name: `Retry reading ${what}` }));
+  expect(await screen.findByRole("heading", { level: 2, name: heading })).toBeTruthy();
+});
+
+const older = { id: "p1", title: "Orig", category: "stage-design", chatType: "concept", instructions: "" };
+const newer = { ...older, title: "Newer title", instructions: "Written elsewhere" };
+
+it("reads the project's own record again, and says when it could not", async () => {
+  queryClient.setQueryData(["/api/projects", "p1"], older);
+  open("/projects/p1", { "/api/projects/p1": down });
+  expect((await screen.findByRole("alert")).textContent).toContain("Your project could not be read. Synthetic outage What is shown may be out of date.");
+  answers["/api/projects/p1"] = newer;
+  fireEvent.click(screen.getByRole("button", { name: "Retry reading project" }));
+  expect(document.activeElement).toBe(await screen.findByRole("heading", { level: 1, name: "Newer title" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+it("a project deleted elsewhere is not shown from memory", async () => {
+  queryClient.setQueryData(["/api/projects", "p1"], older);
+  open("/projects/p1", { "/api/projects/p1": () => Response.json({ error: "Project not found" }, { status: 404 }) });
+  expect(await screen.findByRole("heading", { level: 1, name: "You cannot open this project" })).toBeTruthy();
+});
+
+it("Instructions opens on the newest text, sends only what changed, and opens once", async () => {
+  queryClient.setQueryData(["/api/projects", "p1"], older);
+  open("/projects/p1/conversations?chat=c1&instructions=1", { "/api/projects/p1": down });
+  const dialog = within(await screen.findByRole("dialog", { name: "Edit Project" }));
+  // Nothing can be saved over text that was not read.
+  expect((await dialog.findByRole("alert")).textContent).toContain("Your title and instructions could not be read. Synthetic outage");
+  expect(dialog.queryByLabelText("Instructions")).toBeNull();
+  expect(dialog.getByRole<HTMLButtonElement>("button", { name: "Save Changes" }).disabled).toBe(true);
+  answers["/api/projects/p1"] = newer;
+  fireEvent.click(dialog.getByRole("button", { name: "Retry reading title and instructions" }));
+  const instructions = await dialog.findByLabelText<HTMLTextAreaElement>("Instructions");
+  expect(instructions.value).toBe("Written elsewhere");
+  expect(dialog.getByLabelText<HTMLInputElement>("Project Title").value).toBe("Newer title");
+  // A reload does not ask for it again; the conversation stays in the address.
+  expect(window.location.search).toBe("?chat=c1");
+
+  fireEvent.change(instructions, { target: { value: "My line" } });
+  // A later read does not replace what is being typed.
+  await act(async () => { queryClient.setQueryData(["/api/projects", "p1"], { ...newer, instructions: "Later" }); });
+  expect(instructions.value).toBe("My line");
+  fireEvent.click(dialog.getByRole("button", { name: "Save Changes" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const saved = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "PATCH");
+  expect(saved.map(([url, init]) => [url, JSON.parse(String(init!.body))])).toEqual([["/api/projects/p1", { instructions: "My line" }]]);
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Project options" })));
+});
+
+it.each([
   ["the one its link names", "?chat=c1", "First ideas"],
   ["the newest when that one is gone", "?chat=gone", "Ring truss"],
 ])("conversations open %s", async (_, search, title) => {

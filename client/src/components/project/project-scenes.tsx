@@ -13,12 +13,12 @@ import { stageLabels, type DashboardScene, type SceneReviewStatus } from "@share
 export const partTitle = "text-xs uppercase tracking-wider text-muted-foreground focus:outline-none";
 export const partCard = "rounded-md border bg-card";
 
-/** One part of the project page that is not read yet, or `again`: the other parts stay as they are. */
+/** One part of the project page that is not read yet, or `again`, when an earlier answer is not shown. */
 export function PartState({ query, what, again = false }: { query: UseQueryResult<unknown>; what: string; again?: boolean }) {
   if (query.isError)
     return (
       <div role="alert" className={`${partCard} flex flex-wrap items-center justify-between gap-3 p-4`}>
-        <p>Your {what} could not be read. {serverReason((query.error as Error).message)}{query.data !== undefined && " This list may be out of date."}</p>
+        <p>Your {what} could not be read. {serverReason((query.error as Error).message)}{query.data !== undefined && !again && " What is shown may be out of date."}</p>
         <Button
           variant="outline"
           className="min-h-11"
@@ -27,7 +27,7 @@ export function PartState({ query, what, again = false }: { query: UseQueryResul
           onClick={(event) => {
             if (query.isFetching) return;
             // This button goes while the list is read again; its heading stays.
-            event.currentTarget.closest("section")?.querySelector("h2")?.focus();
+            event.currentTarget.closest<HTMLElement>("section, header")?.querySelector<HTMLElement>("h1, h2")?.focus();
             void query.refetch();
           }}
         >

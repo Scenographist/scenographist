@@ -4,10 +4,10 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Link, useRoute } from "wouter";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { MoreHorizontal, Share } from "lucide-react";
 import { useAppContext } from "@/App";
-import { LoadFailed } from "@/components/no-access";
+import { LoadFailed, noAccess } from "@/components/no-access";
 import { openDelete, openRename } from "@/components/lists/item-dialogs";
 import { lastUsed } from "@/components/project/delete-conversation";
 import { NewSceneHere, PartState, ProjectScenes, ResumeScene, partCard, partTitle } from "@/components/project/project-scenes";
@@ -28,9 +28,13 @@ const tile = `${partCard} flex min-h-11 min-w-0 flex-col gap-1 px-4 py-3 hover:b
 const note = "text-xs text-muted-foreground";
 const link = "inline-flex min-h-11 items-center underline underline-offset-4";
 
+const empty = (query: UseQueryResult<unknown[]>) => query.data?.length === 0 && query.fetchStatus === "idle" && !query.isError;
+/** An earlier empty list may miss something just added, so it is read again before it is believed. */
+const unsure = (query: UseQueryResult<unknown[]>) => query.data?.length === 0 && !empty(query);
+
 function ProjectPage({ id }: { id: string }) {
   const { setHeaderActions } = useAppContext();
-  const project = useQuery<Project>({ queryKey: ["/api/projects", id] });
+  const project = useQuery<Project>({ queryKey: ["/api/projects", id], staleTime: 0 });
   const scenes = useQuery<DashboardScene[]>({ queryKey: ["/api/dashboard/scenes"], staleTime: 0 });
   const files = useQuery<ProjectFile[]>({ queryKey: ["/api/projects", id, "files"], staleTime: 0 });
   const chats = useQuery<ProjectChat[]>({ queryKey: ["/api/projects", id, "chats"], staleTime: 0 });
@@ -67,7 +71,7 @@ function ProjectPage({ id }: { id: string }) {
   }, [id, title, count, setHeaderActions, share]);
 
   if (project.isLoading) return <p role="status" className="p-8">Opening project…</p>;
-  if (!project.data)
+  if (!project.data || noAccess(project.error))
     return (
       <LoadFailed
         thing="project"
@@ -83,15 +87,16 @@ function ProjectPage({ id }: { id: string }) {
   return (
     <div className="flex-1 overflow-auto">
       <div className="space-y-6 px-4 pb-8 pt-2 text-sm sm:px-8 lg:px-11">
-        <div className="flex flex-wrap items-end gap-3">
+        <header className="flex flex-wrap items-end gap-3">
           <div className="min-w-0 flex-1 basis-80">
             <Link href="/projects" className={`${link} text-xs text-muted-foreground`}>Projects</Link>
-            <h1 className="font-serif text-4xl leading-none sm:text-[2.75rem] [overflow-wrap:anywhere]">{project.data.title}</h1>
+            <h1 tabIndex={-1} className="font-serif text-4xl leading-none focus:outline-none sm:text-[2.75rem] [overflow-wrap:anywhere]">{project.data.title}</h1>
           </div>
           {/* An empty project offers these where its scenes would be. */}
           {(count !== 0 || scenes.isError) && <NewSceneHere projectId={id} />}
           {here?.[0] && <ResumeScene scene={here[0]} first />}
-        </div>
+          {project.isError && <div className="basis-full"><PartState query={project} what="project" /></div>}
+        </header>
         <div className="flex flex-wrap gap-7">
           <div className="min-w-0 flex-[999_1_min(35rem,100%)] space-y-6">
             <ProjectScenes projectId={id} query={scenes} scenes={here} elsewhere={all.filter((scene) => scene.projectId !== id)} />
@@ -100,8 +105,8 @@ function ProjectPage({ id }: { id: string }) {
                 <h2 id="project-files" tabIndex={-1} className={partTitle}>Files{newest.length ? ` · ${newest.length}` : ""}</h2>
                 <Button asChild variant="outline" className="min-h-11"><Link href={`/files?project=${encodeURIComponent(id)}`}>Add files</Link></Button>
               </div>
-              <PartState query={files} what="files" />
-              {files.data?.length === 0 && <p className="text-muted-foreground">No files yet. Plans, photos and models you add stay with this project.</p>}
+              <PartState query={files} what="files" again={unsure(files)} />
+              {empty(files) && <p className="text-muted-foreground">No files yet. Plans, photos and models you add stay with this project.</p>}
               {shown.length > 0 && (
                 <ul className="grid gap-2.5 [grid-template-columns:repeat(auto-fill,minmax(min(165px,100%),1fr))]">
                   {shown.map((file) => (
@@ -128,8 +133,8 @@ function ProjectPage({ id }: { id: string }) {
           <div className="min-w-0 flex-[1_1_min(20rem,100%)] space-y-6">
             <section aria-labelledby="project-conversations" className="space-y-3">
               <h2 id="project-conversations" tabIndex={-1} className={partTitle}>Conversations{chats.data?.length ? ` · ${chats.data.length}` : ""}</h2>
-              <PartState query={chats} what="conversations" />
-              {chats.data?.length === 0 && <p className="text-muted-foreground">No conversations yet.</p>}
+              <PartState query={chats} what="conversations" again={unsure(chats)} />
+              {empty(chats) && <p className="text-muted-foreground">No conversations yet.</p>}
               {!!chats.data?.length && (
                 <ul className="space-y-3">
                   {chats.data.slice(0, CHATS).map((chat) => (

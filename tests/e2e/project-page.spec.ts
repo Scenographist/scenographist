@@ -88,3 +88,36 @@ for (const [width, height] of [[1440, 900], [1024, 768], [834, 1112], [390, 844]
     expect(await violations(page)).toEqual([]);
   });
 }
+
+test('Instructions keeps what was written elsewhere, and a reload does not open it again', async ({ page, context }) => {
+  await fixtureOwner(context, 'project-instructions');
+  const { id } = await make(context, 'Orig', []);
+  await page.goto(`/projects/${id}`);
+  await expect(page.getByRole('heading', { name: 'Orig', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Projects', exact: true }).last().click();
+  expect((await context.request.patch(`/api/projects/${id}`, { data: { title: 'Newer title' } })).status()).toBe(200);
+  await page.getByTestId(`card-project-${id}`).click();
+  await expect(page.getByRole('heading', { name: 'Newer title', level: 1 })).toBeVisible();
+
+  // Written while the project page is open, so only the dialog's own read can see it.
+  expect((await context.request.patch(`/api/projects/${id}`, { data: { title: 'Newest title', instructions: 'Written elsewhere' } })).status()).toBe(200);
+  await page.getByRole('link', { name: 'Instructions' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit Project' });
+  await expect(dialog.getByLabel('Project Title')).toBeFocused();
+  await expect(dialog.getByLabel('Project Title')).toHaveValue('Newest title');
+  await expect(dialog.getByLabel('Instructions')).toHaveValue('Written elsewhere');
+  await dialog.getByLabel('Instructions').fill('Written elsewhere. My line');
+  expect((await context.request.patch(`/api/projects/${id}`, { data: { title: 'Last title' } })).status()).toBe(200);
+  await dialog.getByRole('button', { name: 'Save Changes' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Project options' })).toBeFocused();
+  expect(await (await context.request.get(`/api/projects/${id}`)).json()).toMatchObject({ title: 'Last title', instructions: 'Written elsewhere. My line' });
+
+  await page.reload();
+  await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await page.goto(`/projects/${id}/conversations?instructions=1`);
+  await expect(dialog.getByLabel('Project Title')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Project options' })).toBeFocused();
+});
