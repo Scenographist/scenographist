@@ -8,7 +8,7 @@
  * support. Pure state and maths: no camera, location or device access.
  */
 import {
-  baselineOrientationErrorDeg, checkpoint, confidenceText, declareTolerance, driftReport, finitePoint, onTracking, realign as markRealigned, solveCalibration, toMetres,
+  baselineOrientationErrorDeg, checkpoint, confidenceText, declareTolerance, finitePoint, onTracking, realign as markRealigned, solveCalibration, toMetres,
   type Alignment, type Calibration, type CheckpointResult, type Confidence, type Declared, type SurveyedReference, type Unit, type Use,
 } from "./calibration";
 import { horizontal, length, vec, type Vec3 } from "./space";
@@ -83,8 +83,13 @@ export interface ArReceipt {
   references: { id: string; method: string | null; unit: Unit | null; accuracyM: number | null }[];
   use: Use | null; toleranceM: number | null; declaredAt: string | null;
   floorTiltDeg: number | null;
+  /** How well the two pointed marks agree with the survey, or null when they were not pointed at. */
+  marks: { distanceErrorM: number; heightErrorM: number } | null;
   /** Translation error at the independent checkpoint, before and after the walk. */
-  initialCheckpointM: number | null; afterWalkCheckpointM: number | null; driftM: number | null;
+  initialCheckpointM: number | null; afterWalkCheckpointM: number | null;
+  initialHeightErrorM: number | null; afterWalkHeightErrorM: number | null;
+  /** How far the checkpoint moved between the two checks, in any direction. */
+  driftM: number | null;
   /** Heading error of the re-measured baseline, recorded separately from translation. */
   orientationErrorDeg: number | null;
   uncertaintyM: number | null; verdict: Verdict | null;
@@ -101,7 +106,11 @@ export class ArCalibrationFlow {
   private trackingNow: "tracking" | "lost" = "tracking";
   private checkpoints: Partial<Record<"initial" | "after-walk", CheckpointView>> = {};
   private orientationDeg: number | null = null;
-  private floor: FloorCheck | null = null;
+  /** Where the checkpoint was measured, in site metres. */
+  private at: Partial<Record<"initial" | "after-walk", Vec3>> = {};
+  /** Tilt read when the draft was solved, and the one the alignment in use was made from. */
+  private draftTilt: number | null = null;
+  private floorTilt: number | null = null;
   private losses = 0;
   private realignments = 0;
 
@@ -140,7 +149,8 @@ export class ArCalibrationFlow {
     return s.some((x) => x == null) ? null : Math.max(...(s as number[]));
   }
 
-  declare(use: Use, at: string) { this.declared = declareTolerance(use, at); return this.declared; }
+  /** A check is judged against the use declared before it, so a new declaration drops the checks made so far. */
+  declare(use: Use, at: string) { this.forgetChecks(); this.declared = declareTolerance(use, at); return this.declared; }
 
   /** Warn before measuring when the chosen pair cannot hold the declared tolerance across the take. */
   spacingWarning(): string | null {
@@ -154,20 +164,22 @@ export class ArCalibrationFlow {
   }
 
   checkFloor(normal: Vec3 | null | undefined) {
-    this.floor = floorCheck(normal, this.picked.length ? this.candidate(this.picked[0]).unit ?? null : null);
-    return this.floor;
+    return floorCheck(normal, this.picked.length ? this.candidate(this.picked[0]).unit ?? null : null);
   }
 
-  /** Solve a calibration draft. It is not in use until `commit`. Refused while tracking is lost. */
-  solve(input: { floorNormal: Vec3; observedAt: string; id: string }): { ok: true; calibration: Calibration } | { ok: false; error: string } {
+  /**
+   * Solve a calibration draft. It is not in use until `commit`. Refused while tracking is lost.
+   * `measuredFloor` is the floor as the device read it, when `floorNormal` was levelled from it.
+   */
+  solve(input: { floorNormal: Vec3; measuredFloor?: Vec3; observedAt: string; id: string }): { ok: true; calibration: Calibration } | { ok: false; error: string } {
     if (this.trackingNow === "lost") return { ok: false, error: "Tracking is lost; wait for it to return before calibrating" };
     const issues = this.issues();
     if (issues.length) return { ok: false, error: issues.map((i) => i.message).join("; ") };
-    const floor = this.checkFloor(input.floorNormal);
+    const floor = this.checkFloor(input.measuredFloor ?? input.floorNormal);
     if (!floor.ok) return { ok: false, error: floor.text };
     const refs = this.picked.map((id) => { const c = this.candidate(id); return { id: c.id, take: c.take, site: c.site!, unit: c.unit!, provenance: c.provenance!, verified: true }; });
     const r = solveCalibration({ takeId: this.take, references: refs, floorNormal: input.floorNormal, observedAt: input.observedAt, id: input.id, supersedes: this.committed?.id ?? null });
-    if (r.ok) this.cal = r.calibration;
+    if (r.ok) { this.cal = r.calibration; this.draftTilt = floor.tiltDeg; }
     return r;
   }
 
@@ -177,14 +189,14 @@ export class ArCalibrationFlow {
     const draft = this.draft;
     if (!draft) throw new Error("Calibrate again before using the alignment");
     if (this.alignment.state === "needs-realignment") this.realignments++;
-    this.checkpoints = {}; this.orientationDeg = null;
-    this.committed = draft;
+    this.forgetChecks();
+    this.committed = draft; this.floorTilt = this.draftTilt;
     this.alignment = markRealigned(this.alignment, draft);
     return this.status();
   }
 
   /** The marks were pointed at again: checks made from the old placement no longer compare with new ones. */
-  forgetChecks() { this.checkpoints = {}; this.orientationDeg = null; }
+  forgetChecks() { this.checkpoints = {}; this.at = {}; this.orientationDeg = null; }
 
   /** Abandon the draft: the committed calibration (or none) and the take are unchanged. */
   cancel() { this.cal = this.committed; return this.status(); }
@@ -192,7 +204,7 @@ export class ArCalibrationFlow {
   /** Forget the alignment on this device. Only placement is reset; the take and earlier records are untouched. */
   reset() {
     this.cal = null; this.committed = null; this.alignment = { state: "unaligned" };
-    this.checkpoints = {}; this.orientationDeg = null;
+    this.forgetChecks(); this.floorTilt = null;
     return this.status();
   }
 
@@ -233,11 +245,14 @@ export class ArCalibrationFlow {
     const [a, b] = cal.references.map(reference => reference.take);
     const u = Math.hypot(placementBoundM(a, b, sigma, point.take), own);
     const tol = this.declared.toleranceM;
-    const verdict: Verdict = r.horizontalM + u <= tol ? "pass" : r.horizontalM - u > tol ? "fail" : "inconclusive";
+    // Height counts as much as the floor position: a take floating above its marks is not in tolerance.
+    const worst = Math.max(r.horizontalM, r.verticalM);
+    const verdict: Verdict = worst + u <= tol ? "pass" : worst - u > tol ? "fail" : "inconclusive";
     const said = verdict === "pass" ? "within" : verdict === "fail" ? "outside" : "too close to call against";
-    const text = `${phase === "initial" ? "Checkpoint" : "After walking"}: ${formatM(r.horizontalM, u)} — ${said} the ${tol} m tolerance${verdict === "inconclusive" ? "; measure more accurately to decide" : ""}`;
+    const text = `${phase === "initial" ? "Checkpoint" : "After walking"}: ${formatM(r.horizontalM, u)}, height ${formatM(r.verticalM, u)} — ${said} the ${tol} m tolerance${verdict === "inconclusive" ? "; measure more accurately to decide" : ""}`;
     const view: CheckpointView = { ...r, phase, uncertaintyM: u, verdict, text };
     this.checkpoints[phase] = view;
+    this.at[phase] = toMetres(point.site, point.unit);
     return view;
   }
 
@@ -264,11 +279,12 @@ export class ArCalibrationFlow {
 
   drift() {
     const i = this.checkpoints.initial, w = this.checkpoints["after-walk"];
-    return i && w ? driftReport(i, w) : null;
+    const from = this.at.initial, to = this.at["after-walk"];
+    return i && w && from && to ? { initialM: i.horizontalM, afterWalkM: w.horizontalM, driftM: length(vec(to.x - from.x, to.y - from.y, to.z - from.z)) } : null;
   }
 
   /** The record S12 attaches to a physical AR receipt. Device fields stay null until a person observes them. */
-  receipt(device: Partial<Pick<ArReceipt, "device" | "browser" | "operator" | "observedAt" | "captureRef">> = {}): ArReceipt {
+  receipt(device: Partial<Pick<ArReceipt, "device" | "browser" | "operator" | "observedAt" | "captureRef" | "marks">> = {}): ArReceipt {
     const cal = this.committed;
     const last = this.checkpoints["after-walk"] ?? this.checkpoints.initial ?? null;
     const observed = device.device != null && device.operator != null && device.observedAt != null;
@@ -279,8 +295,9 @@ export class ArCalibrationFlow {
         const c = this.candidate(id); return { id, method: c.provenance?.method ?? null, unit: c.unit ?? null, accuracyM: accuracyM(c) };
       }),
       use: this.declared?.use ?? null, toleranceM: this.declared?.toleranceM ?? null, declaredAt: this.declared?.declaredAt ?? null,
-      floorTiltDeg: this.floor?.tiltDeg ?? null,
+      floorTiltDeg: this.floorTilt, marks: device.marks ?? null,
       initialCheckpointM: this.checkpoints.initial?.horizontalM ?? null, afterWalkCheckpointM: this.checkpoints["after-walk"]?.horizontalM ?? null,
+      initialHeightErrorM: this.checkpoints.initial?.verticalM ?? null, afterWalkHeightErrorM: this.checkpoints["after-walk"]?.verticalM ?? null,
       driftM: this.drift()?.driftM ?? null, orientationErrorDeg: this.orientationDeg,
       uncertaintyM: last?.uncertaintyM ?? null, verdict: this.status().kind === "aligned" ? last?.verdict ?? null : null,
       trackingLossEvents: this.losses, realignments: this.realignments,

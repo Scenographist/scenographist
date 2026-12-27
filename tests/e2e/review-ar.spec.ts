@@ -93,7 +93,7 @@ test('a frozen take is placed on site from two surveyed marks, checked at a thir
     await set(page, { floor: device(marks[1]) });
     await look(page);
     await panel.getByRole('button', { name: 'Mark Second mark' }).click();
-    await expect(panel.getByTestId('ar-place')).toContainText('agree with the survey to 0 mm');
+    await expect(panel.getByTestId('ar-place')).toContainText('agree with the survey to 0 mm, and to 0 mm in height');
     const placed = await look(page);
     await save(page, info.outputPath('ar-placed.png'));
     // The camera supplies the background, so an empty picture is black here.
@@ -134,6 +134,13 @@ test('a frozen take is placed on site from two surveyed marks, checked at a thir
     const after = await look(page);
     await save(page, info.outputPath('ar-lost.png'));
     expect(drawn(after.left)).toBeLessThan(4);
+
+    // The device moving its origin counts as a loss too, though the pose never stopped.
+    await panel.getByRole('button', { name: 'Realign' }).click();
+    await panel.getByRole('button', { name: 'Use this alignment' }).click();
+    await expect(panel.getByTestId('ar-status')).toContainText('Aligned to take');
+    await page.evaluate(() => (window as unknown as { emulatedHeadset: EmulatedHeadset }).emulatedHeadset.resetSpace());
+    await expect(panel.getByTestId('ar-status')).toContainText('realign before relying');
 
     await panel.getByRole('button', { name: 'Return to plan' }).click();
     await expect(panel.getByTestId('ar-plan')).toContainText('AR ended');

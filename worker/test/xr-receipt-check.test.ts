@@ -16,7 +16,7 @@ const headset = () => structuredClone({
 const ar = () => structuredClone({
   ...common, kind: "ar", declared: { at: "2027-01-11T08:00:00Z", driftM: 0.03, orientationDeg: 1 },
   receipt: { ...new ArCalibrationFlow("take-7", []).receipt(), kind: "device", calibrationId: "cal-1", references: [{ id: "A", method: "Total station", unit: "m", accuracyM: 0.002 }, { id: "B", method: "Total station", unit: "m", accuracyM: 0.002 }],
-    use: "review", toleranceM: 0.05, declaredAt: "2027-01-11T08:00:00Z", floorTiltDeg: 0.4, initialCheckpointM: 0.02, afterWalkCheckpointM: 0.03, driftM: 0.01, orientationErrorDeg: -0.5, uncertaintyM: 0.01, verdict: "pass",
+    use: "review", toleranceM: 0.05, declaredAt: "2027-01-11T08:00:00Z", floorTiltDeg: 0.4, initialCheckpointM: 0.02, afterWalkCheckpointM: 0.03, marks: { distanceErrorM: 0.01, heightErrorM: 0 }, initialHeightErrorM: 0.01, afterWalkHeightErrorM: 0.02, driftM: 0.01, orientationErrorDeg: -0.5, uncertaintyM: 0.01, verdict: "pass",
     trackingLossEvents: 1, realignments: 1, device: "Vendor Phone 12", browser: "Browser 141", operator: "Site surveyor", observedAt: "2027-01-11T10:00:00Z", captureRef: "run-0002" },
 });
 type Edit<T> = (run: T) => void;

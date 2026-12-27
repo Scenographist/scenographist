@@ -18,6 +18,8 @@ export interface EmulatedHeadset {
   floor: { x: number; y: number; z: number } | null;
   frames: number;
   select(): void;
+  /** The device moves the origin of its spaces, as after it finds itself again. */
+  resetSpace(): void;
   /** Average RGB of a grid over each eye, from the last frame. */
   eyes(): { left: number[]; right: number[] };
   /** The last frame as a PNG, left eye first. */
@@ -70,7 +72,8 @@ export function installEmulatedHeadset() {
       setTimeout(() => this.dispatchEvent(Object.assign(new Event("inputsourceschange"), { added: [this.source], removed: [], session: this })), 0);
     }
     updateRenderState(state: object) { Object.assign(this.renderState, state); }
-    async requestReferenceSpace(type: string) { return { type }; }
+    spaces: EventTarget[] = [];
+    async requestReferenceSpace(type: string) { const space = Object.assign(new EventTarget(), { type }); this.spaces.push(space); return space; }
     async requestHitTestSource() { return { cancel() {} }; }
     requestAnimationFrame(cb: (time: number, frame: unknown) => void) { this.queue.set(this.next, cb); return this.next++; }
     cancelAnimationFrame(id: number) { this.queue.delete(id); }
@@ -111,6 +114,7 @@ export function installEmulatedHeadset() {
 
   const headset: EmulatedHeadset = {
     sessions: 0, ended: 0, head: { x: 0, y: 1.6, z: 0, yaw: 0 }, hand: { x: 0.2, y: 1.2, z: -0.2, yaw: 0, pitch: 0 }, stick: 0, refuse: false, frames: 0, mode: "immersive-vr", floor: { x: 0, y: 0, z: -1 },
+    resetSpace() { current?.spaces.forEach((space) => space.dispatchEvent(new Event("reset"))); },
     select() { current?.dispatchEvent(Object.assign(new Event("select"), { inputSource: current.source, frame: current.frame() })); },
     eyes() {
       const read = (from: number) => {

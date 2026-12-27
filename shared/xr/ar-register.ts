@@ -11,7 +11,7 @@ import { place, type Calibration } from "./calibration";
 import { add, horizontal, length, rotateY, sub, vec, wrapAngle, yawOf, type Vec3 } from "./space";
 
 export interface Turn { yaw: number; translation: Vec3 }
-export interface Registration extends Turn { calibrationId: string; /** Distance between the marks: pointed minus surveyed, without its sign. */ mismatchM: number }
+export interface Registration extends Turn { calibrationId: string; /** Distance between the marks: pointed minus surveyed, without its sign. */ mismatchM: number; /** Height between the marks: pointed minus surveyed, without its sign. */ heightMismatchM: number }
 
 const MIN_APART_M = 0.5;
 
@@ -23,10 +23,13 @@ export function registerSite(cal: Calibration, points: readonly [Vec3, Vec3], li
   const mismatchM = Math.abs(horizontal(a, b) - horizontal(sa, sb));
   if (mismatchM > limitM)
     return { ok: false, error: `The marks are ${horizontal(a, b).toFixed(2)} m apart here and ${horizontal(sa, sb).toFixed(2)} m apart in the survey. Check that these are the right marks, then mark both again.` };
+  const heightMismatchM = Math.abs((b.y - a.y) - (sb.y - sa.y));
+  if (heightMismatchM > limitM)
+    return { ok: false, error: `The marks differ in height by ${(b.y - a.y).toFixed(2)} m here and ${(sb.y - sa.y).toFixed(2)} m in the survey. Check the heights and that the ring is on the floor, then mark both again.` };
   const yaw = wrapAngle(yawOf(sub(b, a)) - yawOf(sub(sb, sa)));
   // Share the difference between the two marks.
   const middle = (p: Vec3, q: Vec3) => vec((p.x + q.x) / 2, (p.y + q.y) / 2, (p.z + q.z) / 2);
-  return { ok: true, registration: { calibrationId: cal.id, mismatchM, yaw, translation: sub(middle(a, b), rotateY(middle(sa, sb), yaw)) } };
+  return { ok: true, registration: { calibrationId: cal.id, mismatchM, heightMismatchM, yaw, translation: sub(middle(a, b), rotateY(middle(sa, sb), yaw)) } };
 }
 
 /** A site point in the session's space, and the way back. */
@@ -41,7 +44,8 @@ export function takeToDevice(cal: Calibration, r: Turn): Turn {
 /**
  * WebXR spaces are level, so a floor found within the limit is read as level: its
  * small tilt is noise from the camera, not a slope to correct surveyed points by.
- * Anything else is passed on, and refused by the calibration.
+ * Anything else is passed on, and refused by the calibration. The record keeps the
+ * tilt as it was read.
  */
 export function levelFloor(normal: Vec3 | null, limitDeg = 10): Vec3 | null {
   if (!normal || !(length(normal) > 0)) return null;

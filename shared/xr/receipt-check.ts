@@ -36,7 +36,8 @@ const arRun = z.object({
   receipt: z.object({
     format: z.literal("scenographist.ar-receipt/1"), kind: z.literal("device"), takeId: text, calibrationId: text, supersedes: z.string().nullable(),
     references: z.array(z.object({ id: z.string().min(1).max(200), method: text, unit: z.string().min(1), accuracyM: amount }).strict()).length(2),
-    use: text, toleranceM: limit, declaredAt: when, floorTiltDeg: amount, initialCheckpointM: amount, afterWalkCheckpointM: amount, driftM: amount,
+    use: text, toleranceM: limit, declaredAt: when, floorTiltDeg: amount, initialCheckpointM: amount, afterWalkCheckpointM: amount,
+    marks: z.object({ distanceErrorM: amount, heightErrorM: amount }).strict(), initialHeightErrorM: amount, afterWalkHeightErrorM: amount, driftM: amount,
     orientationErrorDeg: z.number().finite(), uncertaintyM: amount, verdict: z.enum(["pass", "fail", "inconclusive"]), trackingLossEvents: count, realignments: count,
     device: real, browser: real, operator: real, observedAt: when, captureRef: text,
   }).strict(),
@@ -71,8 +72,8 @@ export function checkXrRun(raw: unknown): RunCheck {
     need(a.takeId === r.take.id, "The receipt names another take");
     need(a.references[0].id !== a.references[1].id, "Two different surveyed references are needed");
     // The verdict is worked out again, so an edited one does not count.
-    expect(a.initialCheckpointM + a.uncertaintyM <= a.toleranceM, "The first checkpoint is not inside tolerance once its uncertainty is added");
-    expect(a.afterWalkCheckpointM + a.uncertaintyM <= a.toleranceM, "The checkpoint after the walk is not inside tolerance once its uncertainty is added");
+    expect(Math.max(a.initialCheckpointM, a.initialHeightErrorM) + a.uncertaintyM <= a.toleranceM, "The first checkpoint is not inside tolerance once its uncertainty is added");
+    expect(Math.max(a.afterWalkCheckpointM, a.afterWalkHeightErrorM) + a.uncertaintyM <= a.toleranceM, "The checkpoint after the walk is not inside tolerance once its uncertainty is added");
     expect(a.verdict === "pass", `The recorded verdict is ${a.verdict}`);
     expect(a.driftM <= d.driftM, `Drift ${a.driftM} m is above the declared ${d.driftM} m`);
     expect(Math.abs(a.orientationErrorDeg) <= d.orientationDeg, `Heading error ${a.orientationErrorDeg}° is above the declared ${d.orientationDeg}°`);

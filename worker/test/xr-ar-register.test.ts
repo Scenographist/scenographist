@@ -34,6 +34,14 @@ describe("tying an AR session to the survey (#385)", () => {
     expect(r.registration.mismatchM).toBeCloseTo(Math.hypot(6.06, 2.02) - Math.hypot(6, 2), 9);
     expect(Math.hypot(...Object.values(deviceToSite(r.registration, long)).map((v, i) => v - Object.values(site(B))[i]))).toBeCloseTo(r.registration.mismatchM / 2, 9);
   });
+  it("refuses marks at the wrong height, and reports a small difference", () => {
+    const raised = (by: number) => add(device(site(B)), vec(0, by, 0));
+    expect(registerSite(cal, [device(site(A)), raised(0.75)], 0.1)).toMatchObject({ ok: false, error: expect.stringContaining("differ in height by 0.75 m here and 0.00 m in the survey") });
+    const r = registerSite(cal, [device(site(A)), raised(-0.04)], 0.1);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.registration.heightMismatchM).toBeCloseTo(0.04, 9);
+    expect(r.registration.mismatchM).toBeLessThan(1e-9);
+  });
   it("refuses the wrong marks, the same mark twice and a missing position", () => {
     expect(registerSite(cal, [device(site(A)), device(site(C))], 0.1)).toMatchObject({ ok: false, error: expect.stringContaining("apart in the survey") });
     expect(registerSite(cal, [device(site(A)), device(site(vec(0.1, 0, 0)))], 9)).toMatchObject({ ok: false, error: expect.stringContaining("same place") });

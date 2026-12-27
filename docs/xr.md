@@ -86,7 +86,7 @@ Tests: `worker/test/xr-ar.test.ts`, using the #385 fixture: A=(0,0,0), B=(1,0,0)
   - **Reset** forgets the device alignment but keeps the chosen references.
   - **Neither** changes the take, which tests check by hashing it before and after.
   - **Switching take** starts clean.
-  - **`receipt()`:** the field list S12 attaches to a physical AR receipt.
+  - **`receipt()`:** the field list S12 attaches to a physical AR receipt. It holds the height error of the marks and of each check, the floor tilt as read, and how far the check moved. A check is judged on the worse of its floor and height errors, and a new intended use drops the checks made before it.
     - It stays `kind: "fixture"` until device, operator and observation time are all filled in by a person.
 - **`client/src/components/xr/ar-calibration-panel.tsx`**
   - Opened from **AR on site** in a review of a frozen take (`client/src/components/review/site-review.tsx`), where the person types the survey first. The survey stays on that device.

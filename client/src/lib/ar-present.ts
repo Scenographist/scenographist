@@ -81,10 +81,14 @@ export async function presentAr(stage: () => XrStage | null, session: SessionLik
     }
     renderer.render(rig.parent as THREE.Scene, camera);
   };
+  // The device moved the origin of its space: every position read before this is somewhere else now.
+  let origin: XRReferenceSpace | null = null;
+  const jumped = () => { tracking("lost"); if (!lost) tracking("restored"); };
   const gone = () => void session.end().catch(() => undefined);
   const finish = () => {
     renderer.domElement.removeEventListener("webglcontextlost", gone);
     session.removeEventListener("end", finish);
+    origin?.removeEventListener("reset", jumped);
     renderer.setAnimationLoop(null);
     xr.enabled = false;
     source?.cancel?.();
@@ -98,6 +102,8 @@ export async function presentAr(stage: () => XrStage | null, session: SessionLik
     const space = await native.requestReferenceSpace("local-floor").then(() => "local-floor" as const, () => "local" as const);
     xr.setReferenceSpaceType(space);
     await xr.setSession(native);
+    origin = xr.getReferenceSpace();
+    origin?.addEventListener("reset", jumped);
     source = (await native.requestHitTestSource?.({ space: await native.requestReferenceSpace("viewer") })) ?? null;
   } catch (error) {
     finish();

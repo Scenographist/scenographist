@@ -151,7 +151,8 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
     flow.select(next);
     setError(null); refresh();
   };
-  const floorNormal = () => openDevice ? levelFloor(device.current?.floorNormal() ?? null) : sensors.floorNormal();
+  /** The floor as it was read. The record keeps this, not the levelled one. */
+  const floorNormal = () => openDevice ? device.current?.floorNormal() ?? null : sensors.floorNormal();
   // The floor under the marker changes without an event.
   useEffect(() => {
     if (!ready) return;
@@ -160,7 +161,8 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
   }, [ready]);
   const calibrate = () => {
     flow.forgetChecks(); forget();
-    const r = flow.solve({ floorNormal: floorNormal() ?? { x: 0, y: 0, z: 0 }, observedAt: sensors.now(), id: sensors.newId() });
+    const measuredFloor = floorNormal() ?? { x: 0, y: 0, z: 0 };
+    const r = flow.solve({ floorNormal: openDevice ? levelFloor(measuredFloor) ?? measuredFloor : measuredFloor, measuredFloor, observedAt: sensors.now(), id: sensors.newId() });
     setError(r.ok ? null : r.error);
     if (!r.ok) calibrateRef.current?.focus();
     refresh();
@@ -207,7 +209,8 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
     refresh();
   };
   const receipt = () => {
-    const body = JSON.stringify(flow.receipt({ device: who.device.trim() || null, operator: who.operator.trim() || null, browser: navigator.userAgent, observedAt: sensors.now() }), null, 2);
+    const body = JSON.stringify(flow.receipt({ device: who.device.trim() || null, operator: who.operator.trim() || null, browser: navigator.userAgent, observedAt: sensors.now(),
+      marks: placed && { distanceErrorM: placed.mismatchM, heightErrorM: placed.heightMismatchM } }), null, 2);
     const url = URL.createObjectURL(new Blob([body], { type: "application/json" })), link = document.createElement("a");
     link.href = url; link.download = `ar-receipt-${takeId}.json`; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1_000);
@@ -249,7 +252,10 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
       {issues.length > 0 && <ul aria-label="Before calibrating" data-testid="ar-issues">{issues.map((i) => <li key={i.message}>{i.message}</li>)}</ul>}
 
       <label className="flex items-center gap-1">Intended use
-        <select value={flow.declaration?.use ?? ""} onChange={(e) => { flow.declare(e.target.value as Use, sensors.now()); refresh(); }}>
+        <select value={flow.declaration?.use ?? ""} onChange={(e) => {
+          // The marks were accepted for the old tolerance, so they are pointed at again for the new one.
+          flow.declare(e.target.value as Use, sensors.now()); forget(); refresh();
+        }}>
           <option value="" disabled>Choose before measuring</option>
           {(Object.keys(USES) as Use[]).map((u) => <option key={u} value={u}>{USES[u]} (±{TOLERANCES[u]} m)</option>)}
         </select>
@@ -277,7 +283,7 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
             </>
           ) : (
             <>
-              <p role="status">{`The take is placed. The marks agree with the survey to ${Math.round(placed.mismatchM * 1000)} mm.`}</p>
+              <p role="status">{`The take is placed. The marks agree with the survey to ${Math.round(placed.mismatchM * 1000)} mm, and to ${Math.round(placed.heightMismatchM * 1000)} mm in height.`}</p>
               <div className="flex flex-wrap gap-2">
                 {checks.map((c) => <button key={c.id} type="button" className="h-11 rounded border px-3" onClick={() => measure(c)}>Check {c.label}{flow.confidence().kind === "measured" && " after walking"}</button>)}
                 <button type="button" className="h-11 rounded border px-3" onClick={() => setCheckingHeading(true)}>Check heading</button>
