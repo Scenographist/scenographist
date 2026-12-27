@@ -28,11 +28,11 @@ export function projectionFacts(scene: Scene, projector: SceneObject, units: Dis
   if (!thrown.shares.size) facts.push({ label: "Image", text: "Meets nothing in the scene" });
   return facts;
 }
-const covers = new WeakMap<Scene["objects"], Map<string, ReturnType<typeof surfaceCover>>>();
+const covers = new WeakMap<Scene, Map<string, ReturnType<typeof surfaceCover>>>();
 export function surfaceFacts(scene: Scene, surface: SceneObject): EquipmentFact[] {
   if (!scene.objects.some((o) => o.kind === "projector" && o.visible)) return [{ label: "Projected light", text: "No projector in this scene" }];
-  const map = covers.get(scene.objects) ?? new Map<string, ReturnType<typeof surfaceCover>>();
-  covers.set(scene.objects, map);
+  const map = covers.get(scene) ?? new Map<string, ReturnType<typeof surfaceCover>>();
+  covers.set(scene, map);
   if (!map.has(surface.id)) map.set(surface.id, surfaceCover(scene, surface));
   const c = map.get(surface.id);
   return c ? [{ label: "Covered by an image, estimate", text: percent(c.lit) }, ...(c.overlap ? [{ label: "Covered twice or more, estimate", text: percent(c.overlap) }] : [])] : [];

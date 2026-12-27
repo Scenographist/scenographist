@@ -119,6 +119,11 @@ describe("projected image (#1149)", () => {
     }
     expect(checked).toBeGreaterThan(1000);
   });
+  it("works the image out again when only the size of the scene changes", () => {
+    const down = projector("p", 6, {}, { position: { x: 5, y: 3, z: 5 }, rotation: { x: 90, y: 0, z: 0 } }), s = scene(down);
+    expect(share(s, FLOOR)).toBeCloseTo(1, 6);
+    expect(share({ ...s, bounds: { ...s.bounds, width: 4, depth: 4 } }, FLOOR)).toBe(0);
+  });
   it("words every figure as an estimate and names what is wrong", () => {
     const facts = (s: Scene) => projectionFacts(s, s.objects[0], "metric").map((f) => `${f.label}: ${f.text}`);
     expect(facts(scene(projector("p", 6), screen("screen")))).toEqual(["screen, estimate: 100% of the image lands here, 0% misses", "Whole image on its plane: 4.00 m to 4.00 m wide, 2.25 m to 2.25 m high", "Keystone: None", "Pixel size, estimate: 2.08 mm", "Average light, estimate: 1000 lux"]);

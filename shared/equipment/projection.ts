@@ -195,14 +195,14 @@ export function surfaceCover(scene: Pick<Scene, "objects" | "bounds">, surface: 
 }
 
 /** Results are kept per scene state, since the viewport and the Inspector ask for the same ones. */
-const kept = new WeakMap<Scene["objects"], Map<string, Throw>>();
+const kept = new WeakMap<Pick<Scene, "objects" | "bounds">, Map<string, Throw>>();
 export function sceneThrows(scene: Pick<Scene, "objects" | "bounds">): Map<string, Throw> {
-  let map = kept.get(scene.objects);
+  let map = kept.get(scene);
   if (!map) {
     map = new Map();
     const on = scene.objects.filter((o) => o.kind === "projector" && o.visible), solids = on.length ? solidsOf(scene) : [];
     for (const o of on) { const t = throwImage(scene, o, solids); if (t) map.set(o.id, t); }
-    kept.set(scene.objects, map);
+    kept.set(scene, map);
   }
   return map;
 }
