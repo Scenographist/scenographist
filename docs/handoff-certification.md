@@ -1,0 +1,147 @@
+# Handoff evidence by requirement, 27 December 2026
+
+This table maps each acceptance requirement to evidence that was run on one commit of main, `0db85178`. The [receipt](receiving/2026-12-27-handoff-certification.json) holds versions, commands, digests and counts.
+
+**Result.** Everything that software here can check passed. Unity, Unreal, desktop BIM, CAD and editing programs, lighting consoles, physical devices and venues have not been tried. A library that reads a file does not show that an application accepts it.
+
+| Mark | Meaning |
+| --- | --- |
+| Checked | Ran on this commit and passed. |
+| Part | Some of the requirement ran. The rest is named. |
+| Open | Not run here. What it needs is named. |
+
+Every issue from #559 to #575, and #552, also asks for redacted results with fixture, revision and unrun cases marked. This page and its receipt are that record. Tests are in `worker/test/` unless a path is given.
+
+## The A and B revision (#543, #150)
+
+| Requirement | Result | Evidence |
+| --- | --- | --- |
+| Aperture 2.00 to 2.20 m, volume 0.300 to 0.270 m³ | Checked | `pair_check.py` measures it in the engine, film and architecture files. The stage package carries the rig only. |
+| Four stable feature identifiers | Checked | `native-q1-opening`: both takes have the same four frame parts. |
+| Reordered route, moved sound source | Checked | `full-second-revision.spec.ts` and `pair_check.py`: source x from 5 to 4 m. |
+| One second later is 24 frames and 48,000 samples | Checked | Frame 24 to 48, sample 48,000 to 96,000, exactly. |
+| Take A unchanged after B | Checked | The browser test reads A's snapshot digest again at the end. A's four packages, made after B, name A's digest. |
+| Four packages tied to the right revision | Checked | Eight packages read. 26 planted faults refused, one of them a package from the other revision. |
+| Duplicate delivery, cancellation, overlap, finish order | Checked | `completion-orders` and `completion-orders-exhibition`: 200 seeded orders across the four packages. `duplicate-delivery` and `job-cancel` cover repeats and cancelling. |
+| Guided and Advanced share one scene and history | Checked | `full-second-revision.spec.ts` uses both. |
+| The same on deployed Cloudflare | Open | A deployed release and a run against it. |
+| Review of B, and a late approval on A | Checked | `second-revision.spec.ts`: a reviewer asks for changes on B, and a later approval on A does not clear them. |
+| Receiver build and named disposition for each profile | Open | Unity, Unreal, a desktop BIM program and a stage visualiser. |
+| Participant and venue results | Open | People and a venue. |
+| #150: rendering, XR and the other work orders | Open | Outside this pass. The program issue stays open until its own items close. |
+
+## Native geometry and engine
+
+| Issue | Requirement | Result | Evidence |
+| --- | --- | --- | --- |
+| #32 | Parts keep their identity when a shape is regenerated | Checked | `native-frozen-take`: a renamed, locked part survives regeneration, and lost overrides are named. |
+| #32 | Lost mapping after an imported asset is replaced | Open | Not rerun in this pass. |
+| #41 | Create, save, edit and reopen a native part | Checked | `cad-planar-sketch.spec.ts`, `cad-recipe-history.spec.ts`, `cad-bore-editor.spec.ts` |
+| #41 | Hosted CAD provider items in the checklist | Open | The owner's 22 December direction replaces them. The issue text needs the owner's edit. |
+| #373 | Starter kit made and frozen without a hosted provider | Checked | `native-starter-edit.spec.ts`, `native-starter` |
+| #374 | Takes hold full inputs and regenerate the same bytes | Checked | `native-frozen-take` |
+| #377 | Walk through a hosted door in Godot | Checked | `run_godot.sh`: passed from both sides, stopped at the jamb and the solid wall. 17 planted faults refused. |
+| #377 | Level of detail attached by itself in Godot | Open | Files are separate. No automatic hookup was tested. |
+| #378 | Planar profiles, holes, pockets, bad outlines | Checked | Kit: 800 valid parts exact, 8 invalid refused. `planar-corpus`: 37 cases, including self-crossing and far from the origin. |
+| #379 | Copies, groups and shared size edits | Checked | `native-linked-copies.spec.ts` at two sizes |
+| #380 | Versioned score and playback | Checked | `playback-score`, `playback-engine`, `playback-replay`, `playback-continuity` |
+| #381 | Compatible scheduling and expired leases | Part | `fleet-leases`, `fleet-fairness`, `fleet-recovery` against a local fixture. No machine was used. |
+| #382 | Round holes and cylinders | Checked | Kit: 512 valid round parts match the circle formulas, 12 invalid refused. |
+| #383 | Large scene cells, loss and recovery | Part | `frozen-cell-preview.spec.ts`, `native-world-cells`. Needs measurements on a physical device. |
+| #389 | Assemblies and STEP | Part | OpenCascade reads three occurrences of two parts and refuses six changed files. No CAD application opened them in this pass. |
+| #445 | Compiled take: fields, IDs, repeat build, corners | Checked | `native-q1-opening`, `native-frozen-take` |
+| #445 | The CPU renderer reads only the compiled take | Open | `native/render` still renders a synthetic take. |
+
+Wall, door and window placement: 44 cases in four readers, 24 random walls with up to 499 openings, turned and tilted walls, and a wall far from the origin. A part's own origin may be at most 100 m away, and a larger value is refused.
+
+## Exchange and production handoff
+
+| Issue | Requirement | Result | Evidence |
+| --- | --- | --- | --- |
+| #148 | A dated record for each tool and version | Part | The receipt. Unity, Unreal, desktop BIM and consoles have none. |
+| #148 | No pass on file validity alone | Checked | The receipt states what kind of program each reader is. |
+| #552 | Two points, 3 m minimum, either order | Checked | `workspace-edit` |
+| #552 | Duplicate delivery, two tabs, reconnect | Checked | `workspace-edit`, `studio-conflict-recovery.spec.ts` |
+| #552 | Undo makes a new revision, frozen bytes stay | Checked | `workspace-edit`, `workspace-edit.spec.ts` |
+| #559 | Rename, replay, same-size substitution, tied times | Checked | `export-receipts`, `export-take-identity` |
+| #559 | A claim covers its own aspect only | Checked | `export-receipts` |
+| #559 | A required omission blocks completion | Checked | `export-receipts`, `export-target-status` |
+| #560 | Moved offline, nested layers, same file names | Checked | `portable-usdz`, `portable-handoff`, OpenUSD, OpenTimelineIO |
+| #560 | Missing, ambiguous or oversized files are held | Checked | `portable-handoff`, `portable-usdz` |
+| #560 | A visual-only return is not an editable round trip | Checked | `external-return` |
+| #561 | Rename, local and outside edits, no silent delete | Checked | `external-return`, `review-return.spec.ts` |
+| #561 | Conflicts held, second import adds nothing | Checked | `external-return` |
+| #561 | A return from a real editor through the screen | Open | A person with Blender or another editor. |
+| #562 | Import into clean Unity and Unreal projects | Open | Both engines. See the steps in [Geometry checks](geometry-qualification.md#run-unity-or-unreal). |
+| #562 | Labels never steer the importer | Part | `engine-portability`, `engine-collision-names`. Not seen in Unity or Unreal. |
+| #563 | Three cameras, 10 mm focus line | Checked | `check_film_plan.py`, `film-continuity` |
+| #563 | 1,920 columns at 39 and 40 degrees | Checked | `film-continuity` |
+| #563 | A moved mark affects only its shots | Checked | `film-continuity` |
+| #564 | 96 frames, missing handles, moved package | Checked | `check_editorial.py` at three rates, `editorial` |
+| #564 | Frame identity and rate decisions | Checked | `editorial` |
+| #564 | A desktop editor opens the timeline | Open | An editing program. |
+| #565 | Patch 501, 502, 509, 510, overlap, overflow | Checked | `mvr-sparse-stage` |
+| #565 | 15 fixtures through a named reader | Open | BlenderDMX was not run in this pass. Its earlier record is in `receiving/2026-12-21-stage-sparse.json`. |
+| #565 | Accept one returned property | Checked | `mvr-sparse-stage` |
+| #566 | Openings are real voids with no material | Checked | Kit: all 44 files. A planted material is refused. |
+| #566 | Walls keep their coordinates, four control points | Checked | Kit: eight corners in 44 files. `check_ifc_site.py` for the control points. |
+| #566 | IDS counts, DXF faces, BCF issue | Checked | `check_ifc_site.py`, including the missing-face control |
+| #566 | Reopen A and B in a named BIM program | Open | A desktop BIM program. |
+| #567 | Second occurrence, captions, missing stem, A kept | Checked | `offline-av`, `offline-av-captions.spec.ts` |
+| #567 | Ten markers with a +4,000 sample control | Open | I found no test on main that can be rerun. |
+| #567 | Venue drift record | Open | A venue. |
+| #568 | 128 as data and as colour, materials kept | Checked | `check_usd_look.py`, `usd-look` |
+| #568 | 200 cd at 1, 2 and 4 m | Part | #619 checks the inverse-square law at two distances. No test on main uses these three values. |
+| #569 | Interruption, restarts, competing sources, seam | Checked | `playback-offline-rehearsal`: 20 restarts |
+| #569 | Second operator, venue record | Open | A person and a venue. |
+| #570 | Section kept, reissue against reprint | Checked | `print-proof` |
+| #570 | Arabic, Japanese and look-alike labels, 2,010 × 1,010 mm | Open | Not rerun: the fonts are not in the repository. Earlier record in `receiving/2026-12-21-print-proof.json`. |
+| #570 | A physical print | Open | A printer. |
+| #571 | Oversize sheet, gap bounds, blocked turn | Checked | `fabrication-fit`, `fabrication-review`, `fabrication-fit-check.spec.ts` |
+| #571 | Plate of 196,858.407 mm³ in STEP, twice | Checked | OpenCascade measures 196,858.407 mm³ for both. The faceted control measures 196,894.171 mm³. |
+| #571 | Tabletop part and assembly | Open | A workshop and a second person. |
+| #572 | One of five finishes, quotes, currencies | Checked | `revision-components`, `project-estimates`, `take-components.spec.ts` |
+| #572 | A kept, guest files hide internal terms | Checked | `project-estimates`, `project-estimates.spec.ts` |
+| #573 | Reconnect, one finding, smaller venue | Checked | `scripts/venue/field.test.mts`, `venue-operations` |
+| #573 | A second operator's reinstall | Open | A person and the installation. |
+| #574 | Pending review, changed conditions, consent | Checked | `venue-operations` |
+| #574 | Qualified review and measurements | Open | Qualified reviewers and a venue. |
+| #575 | Fresh offline restore, embargo, component receipts | Checked | `scripts/venue/field.test.mts`, `venue-operations` |
+| #575 | Real custody handoffs and downstream notices | Open | A tour. |
+
+## Receipts and oracles
+
+| Issue | Requirement | Result | Evidence |
+| --- | --- | --- | --- |
+| #591 | Versioned receipts with bad inputs refused | Checked | `scripts/intelligence/spatial-receipts`, `schedule-receipts` |
+| #592 | Timing and gain worked out again from the receipt | Checked | [#1570](https://github.com/Scenographist/scenographist/pull/1570): 285 cases, 0 wrong. 8 are definitions. |
+| #593 | MVR and GDTF receipts | Checked | `scripts/intelligence/domain/mvr`: 43 tests with the pinned readers. No receiving application is claimed. |
+| #594 | GPU receipts | Open | Physical GPU results. The software contract passes 99 tests. |
+| #619 | Rendering and simulation oracles | Checked | #1570: 163 cases, 0 wrong. 45 are definitions. |
+| #620 | Audio interoperability oracles | Checked | #1570: 286 cases, 0 wrong. 43 are definitions. |
+| All six | Independent review | Open | A reviewer who did not write them. |
+
+## Production QA issues
+
+| Issue | Requirement | Result | Evidence |
+| --- | --- | --- | --- |
+| #839 | Units never change geometry, exports or old takes | Checked | `display-units`, `units-exports`, `units.spec.ts` |
+| #839 | Whether units belong to a person or a scene | Open | An owner decision. Today they belong to the scene. |
+| #840 | Readable values, no write on Tab, exact conversion | Checked | `units`, `units.spec.ts` |
+| #842 | Each target included or omitted, with the reason | Checked | `export-target-status`, `export-sheet.spec.ts` |
+| #847 | A bar moves with its fixtures or is refused | Checked | `lighting-bar-moves`, `lighting-bar-moves.spec.ts` |
+| #848 | Bad addresses refused, the same rule on export | Checked | `mvr-sparse-stage`. The issue is closed. |
+| #849 | Playing area named, defaults fit, exceptions shown | Checked | `stage-envelope`, `stage-playing-area.spec.ts` |
+| All six | The served build | Open | One look at each on the live site after a release. |
+
+## Closing issues
+
+No issue was closed by this pass. These have no open software requirement above, and can close after an independent review: #373, #374, #378, #379, #380, #382, #552, #559, #560, #563 and #572. #840, #842, #847 and #849 also need one look at the served build. #592, #619 and #620 need #1570 merged and an independent review.
+
+The rest stay open for the reason in their row.
+
+## Run the open receivers
+
+- **Unity and Unreal:** follow [Geometry checks](geometry-qualification.md#run-unity-or-unreal). The expected package digests are in the receipt.
+- **Desktop BIM:** use the [Bonsai run sheet](receiving/bonsai-run-sheet.md).
+- **Other programs:** follow [Receiving tools](receiving-tools.md). Record the exact version, the file's SHA-256, what was expected and what was seen.
