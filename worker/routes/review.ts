@@ -49,7 +49,7 @@ import { ApiError, badRequest, forbidden, notFound } from "../lib/errors";
 import { rateLimit } from "../middleware/rateLimit";
 import { id as newId } from "../lib/ids";
 import { linkState, type ReviewLinkRow } from "../review/auth";
-import { signGrant } from "../review/grant";
+import { linkToken, signGrant } from "../review/grant";
 import type { Scene, SceneObject } from "../../shared/scene";
 
 async function parseBody<T extends z.ZodTypeAny>(c: Context<AppEnv>, schema: T): Promise<z.infer<T>> {
@@ -422,6 +422,18 @@ review.post("/api/scenes/:id/review-links", async (c) => {
   const userId = c.get("userId");
   const row = await ownedScene(c.env.DB, c.req.param("id"), userId);
   const body = await parseBody(c, createLinkSchema);
+  // An optional Idempotency-Key names one request, as for comments below: a
+  // repeat of it answers with the link that was made instead of a second one.
+  const header = c.req.header("Idempotency-Key");
+  if (header !== undefined && !operationKey.safeParse(header).success) throw badRequest("Idempotency-Key: 8 to 100 letters, digits, - or _");
+  const token = header === undefined ? generateToken() : await linkToken(c.env.SESSION_SECRET, [userId, row.id, header, body]);
+  const tokenHash = await hashToken(token);
+  const made = () => c.env.DB.prepare("SELECT * FROM review_links WHERE token_hash = ?").bind(tokenHash).first<ReviewLinkRow>();
+  const before = header === undefined ? null : await made();
+  if (before) {
+    if (linkState(before) !== "active") throw new ApiError(409, "This link was already made and has ended. Create a new one.");
+    return c.json({ link: toLinkSummary(before), token, path: `/review/${token}` });
+  }
   let take = body.takeId
     ? await takeOf(c.env, userId, body.takeId)
     : await latestTake(c.env, userId, row.id);
@@ -432,7 +444,6 @@ review.post("/api/scenes/:id/review-links", async (c) => {
     take = await latestTake(c.env, userId, row.id);
   }
   const chosen = take!;
-  const token = generateToken();
   const linkId = newId("rvw");
   const expiresAt = body.expiresInHours
     ? new Date(Date.now() + body.expiresInHours * 3600_000).toISOString()
@@ -440,7 +451,8 @@ review.post("/api/scenes/:id/review-links", async (c) => {
   await c.env.DB.prepare(
     `INSERT INTO review_links (id, user_id, scene_id, take_id, take_name, scene_revision,
        token_hash, access, expires_at, password_hash, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(token_hash) DO NOTHING`,
   )
     .bind(
       linkId,
@@ -449,18 +461,15 @@ review.post("/api/scenes/:id/review-links", async (c) => {
       chosen.id,
       chosen.name,
       chosen.scene_revision,
-      await hashToken(token),
+      tokenHash,
       body.access,
       expiresAt,
       body.password ? await hashPassword(body.password) : null,
       new Date().toISOString(),
     )
     .run();
-  const link = await c.env.DB.prepare("SELECT * FROM review_links WHERE id = ?")
-    .bind(linkId)
-    .first<ReviewLinkRow>();
   // The token is shown once; only its hash is stored.
-  return c.json({ link: toLinkSummary(link!), token, path: `/review/${token}` }, 201);
+  return c.json({ link: toLinkSummary((await made())!), token, path: `/review/${token}` }, 201);
 });
 
 review.get("/api/scenes/:id/review-links", async (c) => {

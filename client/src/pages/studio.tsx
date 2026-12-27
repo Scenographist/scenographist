@@ -136,6 +136,8 @@ export default function Studio() {
     [explode, setExplode] = useState(0),
     [shareOpen, setShareOpen] = useState(false),
     [exportOpen, setExportOpen] = useState(false),
+    // What Export hands to Share: a take, or null for the scene as it is now.
+    [shareFrom, setShareFrom] = useState<string | null>(),
     // null: closed; objectId null: open on the "No piece selected" state.
     [buildSheetFor, setBuildSheetFor] = useState<{ objectId: string | null } | null>(null),
     [goTo, setGoTo] = useState<(CameraPose & { key: string }) | undefined>();
@@ -1218,9 +1220,16 @@ export default function Studio() {
       <ShareSheet
         key={`share-${scene.id}`}
         open={shareOpen}
-        onOpenChange={open => { setShareOpen(open); if (!open) setCommentObjectId(undefined); }}
+        onOpenChange={open => { setShareOpen(open); if (!open) { setCommentObjectId(undefined); setShareFrom(undefined); } }}
         projectId={scene.projectId}
         sceneId={scene.id}
+        live={scene}
+        saving={query}
+        startOn={shareFrom}
+        onExport={(takeId) => {
+          if (takeId) exportTakeNext(client, scene.id, takeId);
+          openExport();
+        }}
         showReview
         focusReview={linkedReview}
         commentObjectId={fieldMode ? commentObjectId : undefined}
@@ -1231,6 +1240,10 @@ export default function Studio() {
         scene={scene}
         open={exportOpen}
         onOpenChange={setExportOpen}
+        onShare={(takeId) => {
+          setShareFrom(takeId);
+          openShare();
+        }}
       />
       <Sheet
         open={!!buildSheetFor}

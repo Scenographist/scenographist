@@ -1,8 +1,9 @@
 # Review links (#19)
 
 A review link opens one take (#10) of a scene without an account. The owner
-picks the take; by default it is the latest, and a scene with no take gets one
-saved by `createTake` first. The link stores `take_id` and the take's name, and
+picks the take. The Share sheet starts on the current take; a request without a
+take uses the latest, and a scene with no take gets one saved by `createTake`
+first. The link stores `take_id` and the take's name, and
 reviewers are served the take's snapshot from the `takes` table, so later edits
 and later takes do not change what the link shows.
 
@@ -12,7 +13,7 @@ Owner routes use the session cookie (deny-by-default, like every app route):
 
 | Route | Purpose |
 | --- | --- |
-| `POST /api/scenes/:id/review-links` | `{access: view\|comment, takeId?, expiresInHours?, password?}` → `{link, token, path}`. `takeId` must be a take of this scene (404 otherwise). The token is returned once; only its SHA-256 is stored. |
+| `POST /api/scenes/:id/review-links` | `{access: view\|comment, takeId?, expiresInHours?, password?}` → `{link, token, path}`. `takeId` must be a take of this scene (404 otherwise). The token is returned once; only its SHA-256 is stored. An optional `Idempotency-Key` header names the request: the same key with the same body answers 200 with the link already made and its token, which is worked out from `SESSION_SECRET`, the account, the scene, the key and the body. If that link has ended, the answer is 409. |
 | `GET /api/scenes/:id/review-links` | Links with visit count, last opened, state, latest decision, open comments. |
 | `DELETE /api/review-links/:id` | Revoke; open reviewer sockets are closed (code 4403). |
 | `GET /api/scenes/:id/viewpoints?takeId=` | `{viewpoints, cameras}`: stored stops for the take (its own first, then scene-wide ones) and the take's film-lens cameras as stops. |
@@ -45,6 +46,34 @@ Review requests never spend RL_DEFAULT. The review limiters key by link id plus
 the web app's. Limits (wrangler.toml): strict 10/60 s, reads 120/60 s, assets
 600/60 s. The assets floor is set by the acceptance case of a 60-mesh take opened
 by three reviewers behind one address (180 reads plus snapshots).
+
+## Sharing the scene as it is now (#10, #19)
+
+In Studio the Share sheet compares the open scene with its takes
+(`client/src/components/takes/working-take.ts`, the same rules as the Export
+sheet). When the scene has changed since the current take, and the chosen take
+does not hold it either, the Take list also has **The scene as it is now · saves
+Take N**. The button then reads **Save Take N and create its link**: it saves
+the take first and links to that take. When the chosen take leaves out newer
+work, the sheet says "Your newer changes are not in this link."
+
+- Off, with the reason, while an edit is being saved, not saved, refused or
+  waiting for a choice, or while the connection is lost. Saved takes can still
+  be shared.
+- Not offered for a Field comment, which needs an object in a saved take, or on
+  the project page, which has no open scene.
+- If the take is saved and the link fails, the sheet stays on that take, and
+  Retry links to it.
+- After a lost answer, trying again finds the take that was saved, and sends the
+  same `Idempotency-Key`, so there is no second take and no second link. Other
+  settings, a password included, make another link. The key is kept in the page's memory; after a reload a lost link stays in the
+  Links list, where it can be revoked.
+- If the sheet is closed while the take is being saved, the take stays and no
+  link is made.
+
+**Export files instead** closes the sheet and opens Export on the same take, or
+on the live scene. **Share a link instead** in Export does the reverse. Closing
+the second sheet returns focus to the control that opened the first.
 
 ## Passwords
 
