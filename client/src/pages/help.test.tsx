@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -155,4 +156,12 @@ it("keeps the public chapters, with their workflow, at their new addresses", () 
   expect(document.body.textContent).toContain("Workflow C06");
   expect(within(screen.getByRole("navigation", { name: "Revise an exhibition" })).getAllByRole("link").map((link) => link.getAttribute("href")))
     .toEqual(["/knowledge/exhibition/visitor-reveal", "/knowledge/exhibition/crew-drawing", "/knowledge/exhibition/second-medium"]);
+});
+
+it("gives the app its own title back, though the page arrived with the article's", () => {
+  window.history.replaceState(null, "", "/knowledge/exhibition/crew-drawing");
+  document.title = "Show the crew what changed - Scenographist Help";
+  render(<KnowledgePage article="crew-drawing" />);
+  cleanup();
+  expect(document.title).toBe(/<title>([^<]*)<\/title>/.exec(readFileSync("client/index.html", "utf8"))![1]);
 });

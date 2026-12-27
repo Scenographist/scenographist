@@ -6,6 +6,8 @@ import { ArticleBody, ArticleNote } from "@/components/help/article";
 import { NoIndex } from "@/components/no-index";
 import { publicArticles } from "@/lib/help-articles";
 
+/** The <title> in client/index.html. */
+const APP_TITLE = "Scenographist - AI-Powered Scenography Platform";
 const linkClass = "inline-flex min-h-11 items-center underline underline-offset-4";
 const SECTIONS: Record<HelpSection, { name: string; about?: string }> = {
   examples: { name: "Learn from an example" },
@@ -22,11 +24,11 @@ const articlesIn = (section: HelpSection) => publicArticles.filter((article) => 
 export default function KnowledgePage({ article: wanted }: { article?: string }) {
   const [location] = useLocation();
   const article = publicArticles.find((entry) => entry.id === wanted);
-  // For a step from inside the app, which does not load the page again.
+  // For a step from or to the rest of the app, which does not load the page again.
+  // The title found on arrival can already be the article's, so it is not the one to put back.
   useEffect(() => {
-    const before = document.title;
     document.title = publicTitle(article);
-    return () => { document.title = before; };
+    return () => { document.title = APP_TITLE; };
   }, [article]);
 
   // One address for each page: /help/<name> signed out, or a section that changed, arrives here.

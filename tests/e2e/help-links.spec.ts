@@ -62,6 +62,32 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     expect(await (await request.get('/knowledge/exhibition/visitor-reveal')).text()).toContain('<title>Plan the first reveal - Scenographist Help</title>');
   });
 
+  test(`leaving an article gives the app its own title back at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto('/');
+    const app = await page.title();
+    // The server already gave this page the article's title, so there is no earlier one to return to.
+    await page.goto('/knowledge/examples/build-a-small-gallery');
+    await expect(page).toHaveTitle('Build a small gallery - Scenographist Help');
+    await page.getByRole('main').getByRole('link', { name: 'New scene' }).click();
+    await expect(page).toHaveURL(/\/projects\/new$/);
+    await expect(page).toHaveTitle(app);
+
+    // Signed in, Back from public Help goes through an article that was loaded again.
+    await fixtureOwner(page.context(), 'help-links');
+    await page.goto('/help');
+    await page.getByRole('link', { name: 'Read the exhibition revision guide' }).click();
+    await expect(page).toHaveTitle('Plan the first reveal - Scenographist Help');
+    await page.getByRole('link', { name: 'All help' }).click();
+    await expect(page).toHaveURL(/\/knowledge$/);
+    await page.goBack();
+    await expect(page).toHaveTitle('Plan the first reveal - Scenographist Help');
+    await page.goBack();
+    await expect(page).toHaveURL(/\/help$/);
+    await expect(page.getByRole('searchbox', { name: 'Search help' })).toBeVisible();
+    await expect(page).toHaveTitle(app);
+  });
+
   test(`signed-in Help opens from More and leads to every chapter at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await fixtureOwner(page.context(), 'help-links');
