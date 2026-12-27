@@ -73,6 +73,23 @@ validation rules add a named SceneViolation code. Worker services write through
 The browser renderer registry is `objectRenderers` in viewport.tsx; mode panels
 register with mode and Discipline through mode-panels.ts.
 
+### Assumed sizes
+
+`assumed-sizes` (`shared/assumed-sizes.ts`) records which sizes nobody gave: of
+the room, and of each row of the parts list a scene was made from. One entry names
+every object of its row, so 12 chairs are one part. A mark holds only while the
+size still equals the assumed value, to 0.000001 m: a new size ends it, for that
+object only, and undoing that size brings it back. A person can accept a size
+without changing it. `openParts` lists what is still open and `countOpen` counts
+parts, the room as one; neither counts axes or single objects. Objects that are
+no longer in the scene are ignored. This is separate from `provenance`, which says
+whether a shape is measured, not who chose the number.
+
+Takes keep the setting. Review links do not: `reviewSnapshot` removes it, and no
+export writer reads it. **Nothing in the app writes it yet.** A Worker from before
+this setting refuses every edit to a scene that holds it and would send it to
+review links, so once the app writes marks, do not go back past this version.
+
 ## Brief breakdown
 
 The JSON-mode model is @cf/meta/llama-3.1-8b-instruct with a 4096-token output
@@ -94,6 +111,12 @@ could not be read at source on 2026-12-07, so the row is unconfirmed: references
 are stored, not sent, and the price line says so. PNG, JPEG and WebP up to 5 MB
 each (15 MB in all) are sent; other images are skipped. An element seen only in
 an image has no source phrase, so it is tagged assumed like any other inference.
+That tag, `assumed`, is about the phrase. A row's optional `assumedSize` is about
+its sizes: the assumed value of each axis nobody gave. Missing means not recorded,
+`{}` means checked and nothing assumed. The server drops an axis whose size no
+longer matches, and a model answer that contains the field is refused as invalid.
+Confirm also takes an optional `title`; it is checked, but does not name the scene
+yet.
 Source phrases are verified as verbatim substrings and offsets recomputed,
 including after edits. Unverified or missing phrases become assumed rows. Confirm
 expands quantity one object per unit, including people, under the 500-object
