@@ -14,7 +14,7 @@ import { executionRefused, HOSTED_OFF } from "./services/executionPolicy";
 import { adapterConfig, adapterProblem, findAdapter, type StartInput } from "./services/adapters";
 import { hostAccess } from "./lib/hostUrls";
 import type { ProviderId } from "./services/providers";
-import { quoteJob, refuseQueuedJob } from "./services/jobs";
+import { quoteJob, refuseQueuedJob, showStopped } from "./services/jobs";
 import { SubmissionBusy, SubmissionUnknown } from "./lib/providerHttp";
 import { PROVIDER_OUTCOME_UNKNOWN } from "./lib/job-reconciliation";
 import { assertJobSource } from "./services/jobSource";
@@ -179,12 +179,8 @@ export async function handleGenerationBatch(
       // working on.
       if (message.attempts >= MAX_START_ATTEMPTS || (error instanceof ApiError && error.status >= 400 && error.status < 500)) {
         const reason =
-          error instanceof ApiError ? error.message : "Could not start generation";
-        await env.DB.prepare(
-          "UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'queued'",
-        )
-          .bind(reason, new Date().toISOString(), new Date().toISOString(), message.body.jobId, message.body.userId)
-          .run();
+          error instanceof SubmissionBusy ? "The provider is busy. Try again later." : error instanceof ApiError ? error.message : "Could not start generation";
+        await refuseQueuedJob(env, stoppedJob(message.body), reason);
         await settleJobCredits(env, message.body.userId, message.body.jobId);
         message.ack();
       } else {
@@ -263,6 +259,16 @@ async function recordUnbilledCancellation(
     .bind(disposition, job.jobId, job.userId)
     .run();
 }
+
+/** What the scene needs to show that a job stopped. The scene update checks it against the stored job. */
+const stoppedJob = (job: GenerationMessage) => ({
+  jobId: job.jobId,
+  userId: job.userId,
+  kind: job.kind ?? "prompt",
+  provider: job.provider!,
+  sceneId: "sceneId" in job ? job.sceneId : null,
+  objectId: "objectId" in job ? job.objectId : null,
+});
 
 /** Every stored file a message or a stored request asks the provider to read. */
 function filesNamed(job: Partial<Record<"referenceKey" | "modelKey", unknown>> & { request?: unknown }): string[] {
@@ -451,7 +457,7 @@ export async function startJob(
         error instanceof ApiError && error.status === 409
           ? error
           : new SubmissionUnknown();
-      await env.DB.prepare(
+      const ended = await env.DB.prepare(
         "UPDATE generation_jobs SET status = 'failed', status_reason = ?, error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'running' AND provider_job_id IS NULL",
       )
         .bind(
@@ -463,6 +469,7 @@ export async function startJob(
           job.userId,
         )
         .run();
+      if (ended.meta.changes) await showStopped(env, stoppedJob(job), failure.message);
       throw failure;
     }
     await env.DB.prepare(

@@ -216,7 +216,7 @@ export async function retryJob(env: Env, userId: string, jobId: string) {
 type StoppedJob = Pick<JobState, "jobId" | "userId" | "kind" | "provider" | "sceneId" | "objectId">;
 
 /** A world shows its run's state in the scene; without this it stays "Generating". */
-async function showStopped(env: Env, job: StoppedJob, reason: string, taskId = "") {
+export async function showStopped(env: Env, job: StoppedJob, reason: string, taskId = "") {
   await findAdapter(job.kind, job.provider)
     ?.failed?.(env, { ...job, taskId, stage: "cancelled", quality: null, attempts: 0 }, reason)
     .catch((e) => console.error(`Scene update after job ${job.jobId} stopped failed:`, e));
