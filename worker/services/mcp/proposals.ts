@@ -146,11 +146,13 @@ export async function getProposal(env: Env, userId: string, proposalId: string) 
   return toProposal(row);
 }
 
+/** What `listProposals` shows of the account bound first. */
+export const LISTED = `user_id = ? AND status = 'pending' AND ${liveScene("mcp_proposals.scene_id")}
+        AND unixepoch(created_at) > unixepoch('now', '-${2 * PROPOSAL_DAYS} days')`;
 /** Proposals waiting for an answer, and for a while those that expired without one, with the reason. */
 export async function listProposals(env: Env, userId: string, sceneId: string | null) {
   const { results } = await env.DB.prepare(
-    `SELECT ${FIELDS} FROM mcp_proposals WHERE user_id = ? AND status = 'pending' AND ${liveScene("mcp_proposals.scene_id")}
-        AND unixepoch(created_at) > unixepoch('now', '-${2 * PROPOSAL_DAYS} days') ${sceneId ? "AND scene_id = ?" : ""}
+    `SELECT ${FIELDS} FROM mcp_proposals WHERE ${LISTED} ${sceneId ? "AND scene_id = ?" : ""}
       ORDER BY created_at DESC LIMIT 50`,
   )
     .bind(...[userId, ...(sceneId ? [sceneId] : [])])

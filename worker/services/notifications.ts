@@ -4,10 +4,11 @@
  * `userId` ever reads it, and nothing is sent outside the app.
  */
 import type { Env } from "../env";
-import type { Notice, NoticeKind, NoticeList } from "../../shared/schema";
+import type { Notice, NoticeKind, NoticeList, Waiting } from "../../shared/schema";
 import { liveScene } from "../db/deleted";
 import { id as newId, now } from "../lib/ids";
 import { clip, reviewHref, toIso } from "../lib/dashboard-text";
+import { LISTED } from "./mcp/proposals";
 
 export interface NoticeInput {
   userId: string;
@@ -100,6 +101,20 @@ export async function unreadNotices(env: Env, userId: string) {
     .bind(userId)
     .first<{ n: number }>();
   return row?.n ?? 0;
+}
+/**
+ * Both counts for the account answer that every page reads anyway, so a page
+ * asks for a list only when it has something in it. Null when they cannot be
+ * read: signing in must not depend on them.
+ */
+export async function waiting(env: Env, userId: string): Promise<Waiting | null> {
+  try {
+    const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM mcp_proposals WHERE ${LISTED}`).bind(userId).first<{ n: number }>();
+    return { notices: await unreadNotices(env, userId), proposals: row?.n ?? 0 };
+  } catch {
+    console.error("Waiting counts not read");
+    return null;
+  }
 }
 /** The newest page, newest first; or, after `since`, the next page, oldest first, so none is missed. */
 export async function listNotices(env: Env, userId: string, since: number | null): Promise<NoticeList> {

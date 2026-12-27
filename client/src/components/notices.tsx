@@ -15,6 +15,9 @@ export const NOTICES_KEY = ["/api/notifications"];
  */
 export const useNotices = (enabled = true) =>
   useQuery<NoticeList>({ queryKey: NOTICES_KEY, enabled, staleTime: 0, refetchOnWindowFocus: true, refetchOnReconnect: true });
+/** The unread count. It comes with the account, so opening a page does not ask for the list. */
+export const useUnread = (enabled = true) =>
+  useQuery<NoticeList>({ queryKey: NOTICES_KEY, enabled, staleTime: Infinity, refetchOnWindowFocus: "always", refetchOnReconnect: "always" }).data?.unread ?? 0;
 
 /** The notices on the dashboard. More opens it with ?notices=1, which moves focus here. */
 export function Notices() {
@@ -22,12 +25,12 @@ export function Notices() {
   const asked = new URLSearchParams(useSearch()).get("notices") === "1";
   const list = useNotices();
   const heading = useRef<HTMLHeadingElement>(null);
-  const loaded = list.isSuccess;
+  const loaded = list.isSuccess && list.data.cursor >= 0;
   useEffect(() => { if (asked && loaded) heading.current?.focus(); }, [asked, loaded]);
   const refresh = () => Promise.all([NOTICES_KEY, ["/api/dashboard/needs-you"]].map((queryKey) => client.invalidateQueries({ queryKey })));
   // A notice that could not be marked stays unread and says so by staying.
   const read = (notice: Notice) => { if (!notice.read) void apiRequest("POST", `/api/notifications/${notice.id}/read`, {}).catch(() => {}).then(refresh); };
-  const readAll = () => { if (list.data) void apiRequest("POST", "/api/notifications/read", { through: list.data.cursor }).catch(() => {}).then(refresh); };
+  const readAll = () => { if (loaded) void apiRequest("POST", "/api/notifications/read", { through: list.data.cursor }).catch(() => {}).then(refresh); };
   const rows = list.data?.notifications ?? [];
   if (!asked && !rows.some((n) => !n.read)) return null;
   return (
@@ -36,7 +39,7 @@ export function Notices() {
         <h2 id="notices-title" ref={heading} tabIndex={-1} className="text-xs uppercase tracking-wider text-muted-foreground outline-none">
           Notices{list.data?.unread ? ` · ${list.data.unread} unread` : ""}
         </h2>
-        {!!list.data?.unread && <Button size="sm" variant="outline" className="min-h-11" onClick={readAll}>Mark all read</Button>}
+        {loaded && !!list.data.unread && <Button size="sm" variant="outline" className="min-h-11" onClick={readAll}>Mark all read</Button>}
       </div>
       {list.error ? <p role="alert" className="text-sm">Notices did not load. {serverReason(list.error.message)}</p>
         : loaded && !rows.length && <p className="text-sm text-muted-foreground">No notices yet.</p>}

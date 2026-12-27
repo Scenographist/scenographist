@@ -27,3 +27,20 @@ it("offers approval for a live proposal, and only Dismiss with the reason for an
   expect(posts).toEqual(["/api/live-links/proposals/p1/approve"]);
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(reads + 1));
 });
+
+it("asks for the proposals only when the account answer does not say there are none", async () => {
+  const read = async (waiting: unknown, updatedAt = Date.now()) => {
+    queryClient.clear();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ proposals: [] })));
+    queryClient.setQueryData(["/api/auth/user"], { id: "u1", waiting }, { updatedAt });
+    render(<QueryClientProvider client={queryClient}><McpProposalsList sceneId="s1" /></QueryClientProvider>);
+    await new Promise((done) => setTimeout(done, 20));
+    cleanup();
+    return vi.mocked(fetch).mock.calls.length;
+  };
+  expect(await read({ notices: 0, proposals: 0 })).toBe(0);
+  expect(await read({ notices: 0, proposals: 1 })).toBe(1);
+  expect(await read(null)).toBe(1);
+  // An answer from a while ago cannot speak for now.
+  expect(await read({ notices: 0, proposals: 0 }, Date.now() - 120_000)).toBe(1);
+});

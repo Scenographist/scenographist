@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Coins } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
+import type { Waiting } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 
 export interface McpProposal {
@@ -24,7 +25,13 @@ export interface McpProposal {
 export function McpProposalsList({ sceneId, className = "" }: { sceneId?: string; className?: string }) {
   const client = useQueryClient();
   const path = `/api/live-links/proposals${sceneId ? `?sceneId=${encodeURIComponent(sceneId)}` : ""}`;
-  const { data } = useQuery<{ proposals: McpProposal[] }>({ queryKey: [path], staleTime: 0, refetchOnWindowFocus: true });
+  // The account answer, read when the page opened, says when there is none to ask for.
+  const account = client.getQueryState<{ waiting?: Waiting | null }>(["/api/auth/user"]);
+  const { data } = useQuery<{ proposals: McpProposal[] }>({
+    queryKey: [path], staleTime: 60_000, refetchOnWindowFocus: "always",
+    initialData: account?.data?.waiting?.proposals === 0 ? { proposals: [] } : undefined,
+    initialDataUpdatedAt: account?.dataUpdatedAt,
+  });
   const refresh = () => {
     void client.invalidateQueries({ queryKey: [path] });
     void client.invalidateQueries({ queryKey: ["/api/live-links"] });

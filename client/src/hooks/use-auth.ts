@@ -1,6 +1,10 @@
 import { useCallback } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import type { User } from "@shared/models/auth";
+import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import type { User as Account } from "@shared/models/auth";
+import type { NoticeList, Waiting } from "@shared/schema";
+
+/** `waiting` is null when the server could not count. */
+type User = Account & { waiting?: Waiting | null };
 
 /**
  * A signed-in session that the server no longer accepts (#149). The query
@@ -14,7 +18,8 @@ export class SessionExpiredError extends Error {
   }
 }
 
-async function fetchUser(signedIn: boolean): Promise<User | null> {
+async function fetchUser(client: QueryClient): Promise<User | null> {
+  const signedIn = !!client.getQueryData(["/api/auth/user"]);
   const response = await fetch("/api/auth/user", {
     credentials: "include",
   });
@@ -28,7 +33,11 @@ async function fetchUser(signedIn: boolean): Promise<User | null> {
     throw new Error(`${response.status}: ${response.statusText}`);
   }
 
-  return response.json();
+  const user = (await response.json()) as User;
+  // The count alone, so no page asks for the notices just to mark More. Cursor -1: the list itself is not read yet.
+  const unread = user.waiting?.notices;
+  if (unread !== undefined) client.setQueryData<NoticeList>(["/api/notifications"], (list) => list ?? { notifications: [], unread, cursor: -1 });
+  return user;
 }
 
 async function logout(): Promise<void> {
@@ -39,7 +48,7 @@ export function useAuth() {
   const queryClient = useQueryClient();
   const { data: user, isLoading, error, refetch, isFetching, dataUpdatedAt, errorUpdateCount } = useQuery<User | null>({
     queryKey: ["/api/auth/user"],
-    queryFn: () => fetchUser(!!queryClient.getQueryData(["/api/auth/user"])),
+    queryFn: () => fetchUser(queryClient),
     retry: false,
     staleTime: 1000 * 60 * 5, // 5 minutes
   });

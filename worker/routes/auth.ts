@@ -11,6 +11,7 @@ import { badRequest, unauthorized, capabilityRefused, ApiError } from "../lib/er
 import { secureId, now } from "../lib/ids";
 import { recordAuthEvent } from "../middleware/telemetry";
 import { linkGoogle } from "../services/google-link";
+import { waiting } from "../services/notifications";
 import { bootstrapSuperAdmin, isSuperAdminSession } from "../services/admin/grants";
 import { deleteCookie, getCookie } from "hono/cookie";
 import { OAUTH_RESUME_COOKIE } from "../services/oauth";
@@ -195,7 +196,7 @@ auth.get("/api/auth/user", async (c) => {
   // it would advertise a console the same request cannot open.
   const isSuperAdmin =
     !c.req.header("Authorization") && (await isSuperAdminSession(c.env, session.user.id, session.auth));
-  return c.json({ ...session.user, isSuperAdmin });
+  return c.json({ ...session.user, isSuperAdmin, waiting: await waiting(c.env, session.user.id) });
 });
 
 auth.post("/api/logout", async (c) => {

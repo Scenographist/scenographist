@@ -35,6 +35,20 @@ describe("a reviewer's words reach the owner", () => {
     expect(await stored()).toHaveLength(1);
   });
 
+  it("sends the counts with the account answer, each account its own, and still answers when they cannot be read", async () => {
+    const { token } = await f.link();
+    await f.decide(token);
+    const counts = async (user: TestUser) => (await api(user, "/api/auth/user")).waiting;
+    expect([await counts(f.owner), await counts(f.other)]).toEqual([{ notices: 1, proposals: 0 }, { notices: 0, proposals: 0 }]);
+    const real = env.DB.prepare.bind(env.DB);
+    vi.spyOn(env.DB, "prepare").mockImplementation((sql) => {
+      if (sql.includes("FROM notifications")) throw new Error("Synthetic storage failure");
+      return real(sql);
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await api(f.owner, "/api/auth/user")).toMatchObject({ id: f.owner.id, waiting: null });
+  });
+
   it("makes one notice for a comment however often it is retried", async () => {
     const { token } = await f.link();
     await f.comment(token, {}, "reviewer-key-1");

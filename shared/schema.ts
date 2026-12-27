@@ -424,6 +424,13 @@ export interface Notice {
   href: string;
   read: boolean;
 }
+/** How much waits for the account, sent with GET /api/auth/user. */
+export interface Waiting {
+  /** Unread notices. */
+  notices: number;
+  /** Proposals from connected apps, in every scene. */
+  proposals: number;
+}
 export interface NoticeList {
   notifications: Notice[];
   /** Every unread notice, on this page or not. */

@@ -75,7 +75,7 @@ export function useScene(id: string | undefined) {
   useEffect(() => {
     if (!id) return;
     setConnection("connecting");
-    let retries = 0;
+    let retries = 0, lost = false;
     let closed = false,
       ws: WebSocket | undefined,
       timer: ReturnType<typeof setTimeout>;
@@ -89,8 +89,9 @@ export function useScene(id: string | undefined) {
         setConnection("live");
         void outbox.retry();
         void client.invalidateQueries({ queryKey: ["/api/scenes", id] });
-        // Events sent while this was closed are gone; what they were about is stored.
-        void client.invalidateQueries({ predicate: (q) => /^\/api\/(notifications$|live-links\/proposals)/.test(String(q.queryKey[0])) || q.queryKey[0] === `/api/scenes/${id}/review` || q.queryKey[0] === `/api/scenes/${id}/takes` });
+        // Events sent while this was closed are gone; what they were about is stored. A first
+        // connection has just read it all, and asking twice spends the account's request limit.
+        if (lost) void client.invalidateQueries({ predicate: (q) => /^\/api\/(notifications$|live-links\/proposals)/.test(String(q.queryKey[0])) || q.queryKey[0] === `/api/scenes/${id}/review` || q.queryKey[0] === `/api/scenes/${id}/takes` });
       };
       ws.onmessage = (e) => {
         try {
@@ -143,6 +144,7 @@ export function useScene(id: string | undefined) {
         if (closed) return;
         // Deleted in another tab: read it, so this one says so instead of reconnecting for ever.
         if (event?.reason === "Scene deleted") void client.invalidateQueries({ queryKey: ["/api/scenes", id], exact: true });
+        lost = true;
         setConnection("reconnecting");
         timer = setTimeout(connect, Math.min(1500 * 2 ** retries++, 15000));
       };

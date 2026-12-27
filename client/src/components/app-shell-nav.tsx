@@ -22,7 +22,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { accountDisplayName, accountInitials } from "@/lib/account-identity";
-import { useNotices } from "@/components/notices";
+import { useUnread } from "@/components/notices";
 import { Button } from "@/components/ui/button";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { AppClock } from "@/components/app-chrome";
@@ -375,7 +375,7 @@ function AppsNote() {
   return <>{n ? `${n} ${n === 1 ? "connection" : "connections"}` : "No connections"}</>;
 }
 function NoticesNote() {
-  const unread = useNotices().data?.unread;
+  const unread = useUnread();
   return <>{unread ? `${unread} unread` : "Reviews and jobs"}</>;
 }
 function CreditsNote() {
@@ -400,7 +400,7 @@ export function MoreMenu() {
   const large = useLargeText();
   const [location, navigate] = useLocation();
   const { user } = useAuth();
-  const unread = useNotices(!!user).data?.unread ?? 0;
+  const unread = useUnread(!!user);
   useShortcut({ id: "shell-more", label: "Open More: apps, jobs, files, account", key: "", run: useCallback(() => setOpen(true), []), group: "Shell" });
   // Every destination in More is also a palette command. New scene already has
   // one: Workspace: First project (G F) opens the same /projects/new flow.

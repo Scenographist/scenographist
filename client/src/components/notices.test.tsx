@@ -10,9 +10,10 @@ import { Notices } from "./notices";
 const notice = (seq: number, over: Partial<Notice> = {}): Notice => ({
   id: `n${seq}`, seq, kind: "review_decision", text: `Ada approved Take ${seq}`, sceneId: "s1", sceneTitle: "Hall", at: "2026-12-02T09:00:00Z", href: "/studio/s1?review=1", read: false, ...over,
 });
+let waiting: { notices: number; proposals: number } | null;
 let rows: Notice[], posts: { url: string; body: unknown }[];
 beforeEach(() => {
-  rows = []; posts = [];
+  rows = []; posts = []; waiting = null;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const answer = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
     if (init?.method === "POST") {
@@ -21,7 +22,7 @@ beforeEach(() => {
       rows = rows.map((n) => ({ ...n, read: n.read || (through !== undefined ? n.seq <= through : url.includes(`/${n.id}/`)) }));
       return answer({ unread: 0 });
     }
-    if (url === "/api/auth/user") return answer({ id: "u1", email: "u@example.test" });
+    if (url === "/api/auth/user") return answer({ id: "u1", email: "u@example.test", waiting });
     return answer(url === "/api/notifications" ? { notifications: rows, unread: rows.filter((n) => !n.read).length, cursor: Math.max(0, ...rows.map((n) => n.seq)) } : []);
   }));
   window.history.replaceState(null, "", "/dashboard");
@@ -67,4 +68,26 @@ it("marks More with the unread count, in words too", async () => {
   show(<MoreMenu />);
   await screen.findByTestId("unread-notices");
   expect(screen.getByTestId("button-more").textContent).toContain("1 unread notice");
+});
+
+it("takes the count from the account answer, and asks for the notices only when they are shown or the tab comes back", async () => {
+  rows = [notice(2), notice(1)]; waiting = { notices: 2, proposals: 0 };
+  const lists = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/notifications").length;
+  show(<MoreMenu />);
+  await waitFor(() => expect(screen.getByTestId("button-more").textContent).toContain("2 unread notices"));
+  expect(lists()).toBe(0);
+  rows = [notice(3), ...rows];
+  act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
+  await waitFor(() => expect(screen.getByTestId("button-more").textContent).toContain("3 unread notices"));
+  expect(lists()).toBe(1);
+});
+
+it("does not call a count without its list an empty list", async () => {
+  window.history.replaceState(null, "", "/dashboard?notices=1");
+  queryClient.setQueryData(["/api/notifications"], { notifications: [], unread: 1, cursor: -1 });
+  rows = [notice(1)];
+  show(<Notices />);
+  expect(screen.queryByText("No notices yet.")).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
+  await screen.findByText("Ada approved Take 1");
 });

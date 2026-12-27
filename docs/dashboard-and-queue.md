@@ -282,6 +282,7 @@ Export packages do not write notices.
 
 | Route | Purpose |
 | --- | --- |
+| `GET /api/auth/user` | `waiting: {notices, proposals}`, the two counts, or null when they cannot be read. A page asks for a list only when its count is not 0, it is shown, or the person comes back to the tab, because every request counts toward the account's 100 a minute. |
 | `GET /api/notifications` | The newest 50, `unread` and `cursor`. With `?since=<cursor>`, the next 50 after it, oldest first, so a client that was away misses none. |
 | `POST /api/notifications/:id/read` | Mark one read. 404 for another account's. |
 | `POST /api/notifications/read` | `{through}`: mark all read up to that `seq`. |

@@ -188,9 +188,12 @@ it("reads the review, the takes and the proposals again when the socket says the
   fresh();
   say({ type: "proposal" });
   expect(stale()).toEqual([keys[3]]);
-  // Coming back: whatever was sent while the socket was closed is read from the store.
+  // The page has just read these, so its first connection does not ask for them again.
   fresh();
   act(() => socket.onopen?.());
+  expect(stale()).toEqual([]);
+  // Coming back: whatever was sent while the socket was closed is read from the store.
+  act(() => { socket.onclose?.(); socket.onopen?.(); });
   expect(stale()).toEqual(keys.slice(0, 4));
   say({ type: "review-presence", reviewers: [{ sid: "x", linkId: "l", name: "Ada" }] });
   expect(client.getQueryData(sceneReviewersKey("a"))).toHaveLength(1);

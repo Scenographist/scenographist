@@ -551,6 +551,8 @@ describe("paid tools are two-step", () => {
       expect(needs.proposals).toMatchObject({ count: 1, scenes: [{ sceneId, count: 1 }] });
       expect(needs.items).toMatchObject([{ id: `proposal:${id}`, kind: "proposal", text: "A change from blender needs approval · 20 credits", href: `/studio/${sceneId}` }]);
       expect(((await (await requestAs(other, "/api/dashboard/needs-you")).json()) as any).proposals.count).toBe(0);
+      const told = async (who: typeof user) => ((await (await requestAs(who, "/api/auth/user")).json()) as any).waiting.proposals;
+      expect([await told(user), await told(other)]).toEqual([1, 0]);
       await requestAs(user, `/api/live-links/proposals/${id}/reject`, json("POST", {}));
       expect(await editor.next()).toEqual({ type: "proposal" });
       expect((await waiting()).proposals.count).toBe(0);
