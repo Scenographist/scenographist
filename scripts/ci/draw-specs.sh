@@ -7,6 +7,7 @@
 set -euo pipefail
 root="${1:-tests/e2e}"
 selected=(brief-speak-sketch.spec.ts draw-control-names.spec.ts draw-fit.spec.ts draw-pointers.spec.ts draw-targets.spec.ts site-visit-handoff.spec.ts)
+selected=(brief-speak-sketch.spec.ts draw-control-names.spec.ts draw-fit.spec.ts draw-pointers.spec.ts drawing-reopens.spec.ts site-visit-handoff.spec.ts)
 found=$( (grep -lE "goto\\(['\"\`]/draw(['\"\`?#/])" "$root"/*.spec.ts || true) | xargs -rn1 basename | sort)
 want=$(printf '%s\n' "${selected[@]}" | sort)
 if [ "$found" != "$want" ]; then
