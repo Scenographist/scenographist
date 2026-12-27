@@ -38,9 +38,9 @@ queues, the Pages project and the public address.
    live traffic away from Pages. The intent file can now name the Pages project instead. The
    check then confirms that the address is active on that project, that `main` is its production branch,
    that its live deployment has Functions, that these pass `/api` to this Worker, and that no Worker has
-   the address as its own domain. It cannot see zone routes: look for one in the dashboard. That fix is newer
+   the address as its own domain. It cannot see zone routes, so step 1 has a tick box for them. That fix is newer
    than the release, and the check on `main` cannot be used for `a182cc46`, because it requires the class
-   that `v3` adds. Commit `44bc889d04d6c3b5f1c111a383f8a7cd759732fd`
+   that `v3` adds. Commit `5b41a72c7cd84e08aee587866e83672bfd973121`
    (branch `claude/s39-1348-a182-tools`) is `a182cc46` plus only this fix.
 2. **A deploy replaces variables and bindings with those in the config.** The production part of
    `wrangler.toml` has no AI binding. If the live Worker has one, or variables set in the dashboard,
@@ -70,13 +70,11 @@ Use two tokens, limited to this one account. Nobody pastes one into a chat, a fi
 
 | For | Permissions |
 | --- | --- |
-| Steps 1 and 2 | Read: Workers Scripts, D1, Workers R2 Storage, Queues, Cloudflare Pages. AI Gateway only if one is set |
-| Steps 3 and 4, and going back | Edit: Workers Scripts, D1, Queues, Cloudflare Pages. Read: Workers R2 Storage |
+| Steps 1 and 2 | Read: Workers Scripts, D1, Workers R2 Storage, Queues, Cloudflare Pages. AI Gateway if one is set |
+| Steps 3 and 4, and going back | Edit: Workers Scripts, D1, Queues, Cloudflare Pages. Read: Workers R2 Storage, and AI Gateway if one is set |
 
 Put one in the terminal with `read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN`. These lists
 come from what the tools ask for and were not tried. If one is short, a check says `CF_PERMISSION`.
-**Delete the second token when the release is over.**
-
 If a step says only `OPERATION_FAILED`, Wrangler's own log has the reason: `~/.config/.wrangler/logs/`
 on Linux, `~/Library/Preferences/.wrangler/logs/` on a Mac. Do not share it unread.
 
@@ -89,7 +87,7 @@ With the read token. Two checkouts side by side:
 ```sh
 git worktree add --detach ../release a182cc46541ea7843041fdb375f8bb75e189850f
 git fetch origin claude/s39-1348-a182-tools
-git worktree add --detach ../release-tools 44bc889d04d6c3b5f1c111a383f8a7cd759732fd
+git worktree add --detach ../release-tools 5b41a72c7cd84e08aee587866e83672bfd973121
 cd ../release && npm ci
 ln -s "$PWD/node_modules" ../release-tools/node_modules
 echo wrangler.local.toml >> "$(git rev-parse --git-path info/exclude)"
@@ -99,7 +97,7 @@ export CLOUDFLARE_ACCOUNT_ID=THE_ACCOUNT_ID
 ```
 
 The `exclude` line matters: a checkout with an unknown file cannot state which commit it is. It applies
-to every worktree of this clone, so remove it afterwards. The account id is exported because the Pages
+to every worktree of this clone, so it is removed in step 6. The account id is exported because the Pages
 config names no account.
 
 - [ ] In `wrangler.local.toml`, under `[env.production]`: the account id, the D1 id and
@@ -108,6 +106,8 @@ config names no account.
       binding that is missing. For AI, see the second point above. Write down the names of its secrets.
 - [ ] In `deployment/production.local.json`: the same values, `"target": "production"`,
       `"newWorker": false` and `"pagesProject": "scenographist"`.
+- [ ] In the dashboard, no Worker route of the site's zone matches this address, wildcards such as
+      `*example.com/*` included.
 - [ ] Neither file is ever committed.
 
 ```sh
@@ -126,7 +126,9 @@ is, stop and decide first: the deploy would change it.
 - [ ] The Worker's version id: `npx wrangler deployments list --env production --config wrangler.local.toml`
 - [ ] The Pages deployment that serves now: `npx wrangler pages deployment list --project-name scenographist --environment production --json`
 - [ ] A D1 bookmark, with its time: `npx wrangler d1 time-travel info DB --env production --config wrangler.local.toml --json`
-- [ ] Jobs that are queued or running. Wait until there are none.
+- [ ] Jobs that are queued or running. Wait until there are none. This counts them and reads nothing else:
+      `npx wrangler d1 execute DB --remote --env production --config wrangler.local.toml --command "SELECT status, COUNT(*) FROM generation_jobs GROUP BY status"`.
+      The queue's own backlog is in the dashboard, under Queues.
 - [ ] With a disposable account on the live site: one scene, one take and one unsaved draft, in a tab
       that stays open.
 
@@ -180,12 +182,19 @@ npm run smoke:deployment -- https://HOST production --build dist/public/build.js
 - [ ] The eight issue checks in `first-release-evidence.md`. Record each on its issue.
 - [ ] Error rate and queue after 15 minutes, 1 hour and 24 hours.
 
+### 6. Close
+
+- [ ] The second token is deleted in the dashboard. The first too, if nothing else uses it.
+- [ ] `wrangler.local.toml` is removed from the `exclude` file.
+- [ ] The database copy is stored encrypted, or destroyed on an agreed date.
+
 ## Going back
 
 Go back at once if signed-out people can read projects, people cannot sign in, a scene does not open
 or loses content, or the smoke still fails on a second run.
 
-1. Pages: return to the deployment from step 2.
+1. Pages: in the dashboard, Workers & Pages, the project, **Deployments**, the deployment from step 2,
+   **Rollback to this deployment**. Wrangler has no command for it.
 2. Worker: `npx wrangler rollback VERSION_ID --env production --config wrangler.local.toml`
 3. Leave the migrations applied. The 8 December Worker passed its own tests on newer tables than
    these (#1483). That it can read everything the new Worker wrote is not proved, so open a scene and a
@@ -196,14 +205,41 @@ or loses content, or the smoke still fails on a second run.
 **This holds only until release 2.** Once `main` is deployed, nobody can go back past it. Let release 1
 run well for at least a day first.
 
+## Staging first
+
+A rehearsal of going back needs something to go back to. So staging starts with the 8 December version
+(`4489feba`), and then gets release 1 by the steps above. All of this **writes** and creates resources,
+so it needs the owner's go-ahead. Use synthetic data only: a `pages.dev` address is public.
+
+Rehearsed locally: the check passes offline for both versions, and both package with a dry run.
+
+1. Create a D1 database, a private R2 bucket, a queue and its dead-letter queue with the names under
+   `[env.preview]` in `wrangler.toml`, and an empty Pages project:
+   `npx wrangler pages project create scenographist-staging --production-branch main`.
+   Use the `pages.dev` address it gives; it can differ from the name.
+2. In a second checkout, of `4489feba`, prepare the files as in step 1, but for `[env.preview]`,
+   `"target": "preview"`, the Pages address as `PUBLIC_ORIGIN`, `"pagesProject": "scenographist-staging"`
+   and `"newWorker": true`. Put a new random `SESSION_SECRET` in `deployment/preview.secrets.json`
+   (`chmod 600`), never the production one. That version has no list of its migrations, so make one:
+   `node --import tsx ../release-tools/scripts/deployment/history.ts wrangler.local.toml`.
+3. Run `migrate`, then `deploy`, with `--target preview --intent deployment/preview.local.json
+   --config wrangler.local.toml --secrets-file deployment/preview.secrets.json --online`. The check warns
+   `PAGES_INITIAL`, because Pages has nothing to pass on yet.
+4. Copy `cloudflare-pages` to a folder outside the checkout. In its `wrangler.toml`, set `name` to
+   `scenographist-staging`, `service` to `scenographist-preview` and `pages_build_output_dir` to the full
+   path of that checkout's `dist/public`. Deploy from there with
+   `wrangler pages deploy --project-name scenographist-staging --branch main --force`. **Never deploy the
+   repository's own `cloudflare-pages` folder to staging:** it names the production Worker.
+5. Take `newWorker` out and run the check again. It must pass without `PAGES_INITIAL`.
+6. Make a scene and a take. Then do steps 1 to 5 above for release 1, with the staging names and the
+   copied Pages folder, go back, look at the scene and the take, and release again. Record each result
+   on #1348.
+
 ## Needed from the owner
 
 1. Staging first, or straight to production. Recommended: staging first (#1350, #1317). Going back has
    never been tried on Cloudflare, and #1348 asks for that before the release. It means creating a
    database, a bucket, two queues, a Worker and a Pages project.
-   There the Pages project must be bound to a Worker that does not exist yet, so the first time: create
-   the Pages project, deploy the Worker with `"newWorker": true` and without `pagesProject`, on a
-   temporary `workers.dev` address, then Pages. After that use the same steps as here.
 2. A named person with Cloudflare access for steps 1 to 5.
 3. If the live Worker has an AI binding: confirm the model's terms, or release without AI.
 4. A time, and who may decide to go back.
