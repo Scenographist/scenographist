@@ -49,6 +49,7 @@ it is **settled**, and it is settled once.
 | Submit | Once per operation id | Only with an open reservation; one delivery wins |
 | Provider refuses, or the job never leaves the queue | – | Settled at zero |
 | Usable result stored | Full price | Full price, after the result is in the scene |
+| Putting the result in the scene is interrupted | – | Still reserved. The job finishes it later and then charges, or fails and charges zero |
 | Provider's final answer is a failure, or the files cannot be stored | Zero, counts towards the limit | The same |
 | Cancelled before it is sent, or the provider refused it | – | Settled at zero |
 | Cancelled after the provider accepted it | – | **Held** |
