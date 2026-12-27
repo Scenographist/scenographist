@@ -44,6 +44,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/health": "public",
   "GET /api/release": "public",
   "GET /api/capabilities": "public",
+  "GET /api/pricing": "public",
   "POST /api/auth/login": "public",
   "POST /api/auth/register": "public",
   "POST /api/auth/password/forgot": "public",

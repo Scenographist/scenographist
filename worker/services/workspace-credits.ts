@@ -5,12 +5,19 @@ export interface WorkspaceCreditQuote {
   id: string;
   version: string;
   capMicrocredits: number;
+  /** The price list or tariff the amount came from. */
+  rateVersion?: string;
+  /** Metered work only: the "model unit" pairs that were priced (shared/pricing/tariff.ts). */
+  usageScope?: string[];
+  projectId?: string;
 }
 
 interface Reservation {
   quote_id: string;
   quote_version: string;
   cap_microcredits: number;
+  rate_version: string | null;
+  usage_scope: string | null;
   settlement_event_id: string | null;
   settled_microcredits: number | null;
 }
@@ -36,7 +43,7 @@ export const cannotPay = (reason: string) =>
 
 function reservation(db: D1Database, userId: string, jobId: string) {
   return db.prepare(`
-    SELECT quote_id, quote_version, cap_microcredits, settlement_event_id, settled_microcredits
+    SELECT quote_id, quote_version, cap_microcredits, rate_version, usage_scope, settlement_event_id, settled_microcredits
     FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ?
   `).bind(userId, jobId);
 }
@@ -60,6 +67,7 @@ export async function reserveWorkspaceCredits(
 ): Promise<ReservationStatus> {
   if (!Number.isSafeInteger(quote.capMicrocredits) || quote.capMicrocredits <= 0) throw new RangeError('Invalid credit cap');
   if (limit && ![limit.accountMicrocredits, limit.totalMicrocredits, limit.since].every(Number.isSafeInteger)) throw new RangeError('Invalid spend limit');
+  const scope = quote.usageScope ? JSON.stringify(quote.usageScope) : null;
   const counted = `SELECT COALESCE(SUM(MAX(COALESCE(s.settled_microcredits, s.cap_microcredits), s.incurred_microcredits)), 0)
     FROM workspace_credit_reservations s
     WHERE (s.settlement_event_id IS NULL OR s.created_at IS NULL OR s.created_at > ?)`;
@@ -74,12 +82,13 @@ export async function reserveWorkspaceCredits(
     expireCredits(db, userId) as D1PreparedStatement,
     db.prepare(`
       INSERT INTO workspace_credit_reservations
-        (user_id, job_id, quote_id, quote_version, cap_microcredits, created_at)
-      SELECT w.user_id, ?, ?, ?, ?, ?
+        (user_id, job_id, quote_id, quote_version, cap_microcredits, created_at, rate_version, usage_scope, project_id)
+      SELECT w.user_id, ?, ?, ?, ?, ?, ?, ?, ?
       FROM workspace_credit_wallets w
       WHERE w.user_id = ? AND ${available} >= ? AND w.debt_microcredits = 0 AND NOT ${disputed} ${withinLimit}
       ON CONFLICT(user_id, job_id) DO NOTHING
-    `).bind(jobId, quote.id, quote.version, quote.capMicrocredits, Math.floor(Date.now() / 1000), userId, quote.capMicrocredits, ...limitBinds),
+    `).bind(jobId, quote.id, quote.version, quote.capMicrocredits, Math.floor(Date.now() / 1000),
+      quote.rateVersion ?? null, scope, quote.projectId ?? null, userId, quote.capMicrocredits, ...limitBinds),
     reservation(db, userId, jobId),
     db.prepare(`SELECT ${available} >= ? AS enough, w.debt_microcredits AS debt, ${disputed} AS disputed
       FROM workspace_credit_wallets w WHERE w.user_id = ?`).bind(quote.capMicrocredits, userId),
@@ -93,7 +102,8 @@ export async function reserveWorkspaceCredits(
     if (wallet.debt > 0) return 'debt';
     return wallet.enough ? 'ceiling' : 'insufficient';
   }
-  if (row.quote_id !== quote.id || row.quote_version !== quote.version || row.cap_microcredits !== quote.capMicrocredits) return 'conflict';
+  if (row.quote_id !== quote.id || row.quote_version !== quote.version || row.cap_microcredits !== quote.capMicrocredits
+    || (scope !== null && (row.usage_scope !== scope || row.rate_version !== quote.rateVersion))) return 'conflict';
   return row.settlement_event_id === null ? 'unchanged' : 'finalized';
 }
 

@@ -51,9 +51,10 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0048 | #943, reservation time | No credit can be reserved | Safe |
 | 0049 | #1465, credit ledger | Credit history and adjustments fail | Safe |
 | 0052 | #1500, plan periods | **New projects, jobs, uploads and exports fail** | Safe; use is not counted meanwhile |
+| 0053 | #PRNUM, measured use | **Paid requests do not start** | Safe; new reservations carry no price version |
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. They were never used and stay
-empty. 0050 and 0051 belong to #1497 and #1498. The next free number is 0053.
+empty. 0050 and 0051 belong to #1497 and #1498. The next free number is 0054.
 
 ## Applying and undoing
 

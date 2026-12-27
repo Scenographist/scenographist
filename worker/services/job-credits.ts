@@ -20,7 +20,7 @@ import { ApiError, capabilityRefused } from "../lib/errors";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import type { Confirmation } from "../../shared/confirmation";
 import { requiresReconciliation } from "../lib/job-reconciliation";
-import { approvedCeiling, priceFor, studioJobs } from "./pricing";
+import { PRICE_LIST_VERSION, approvedCeiling, priceFor, studioJobs } from "./pricing";
 import {
   HELD_AFTER_SECONDS,
   cannotPay,
@@ -72,6 +72,7 @@ async function reserveJobCredits(env: Env, userId: string, jobId: string, job: P
     id: capability(job),
     version: `${credits}:${job.quality}:${digest}`,
     capMicrocredits: credits * MICRO,
+    rateVersion: PRICE_LIST_VERSION,
   }, {
     accountMicrocredits: await accountCeiling(env, userId, ceiling.accountCredits) * MICRO,
     totalMicrocredits: ceiling.totalCredits * MICRO,

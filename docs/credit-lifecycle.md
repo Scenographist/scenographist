@@ -101,6 +101,27 @@ it is **settled**, and it is settled once.
 | Cancelled after the provider accepted it | – | **Held** |
 | No final answer: lost response, interruption, timeout, or a key, price, clearance or policy that changed | **Held** | **Held** |
 
+## Paying for measured use
+
+Work on Scenographist's own machines is priced by what it used. **No such price is approved, so none
+can be quoted.** `GET /api/pricing` serves the list the Worker charges from; `metered` is null until then.
+
+- **Prices** are in `shared/pricing/tariff.ts`. A price is never edited: a change is a new version. Every
+  reservation keeps its version and is settled at it.
+- **Readings** are in `usage_events`, once per attempt and unit. A node sends them inside its signed result.
+  A changed number breaks the signature, and a reading longer than the attempt is refused. A signed-in
+  person cannot send any. Nodes do not send readings yet.
+- **The charge** is the readings of the accepted attempt, up to the reserved amount. The tariff says who
+  pays for failed attempts. All work counts towards the spending limit.
+- **A missing reading** keeps the credits reserved. It is never read as zero. An admin sees it under held credits.
+- **A lease that runs out for good** also stays held, because no node said how it ended.
+
+### Plans with several steps
+
+`worker/services/plan-credits.ts` reserves, settles and releases each step under `plan:<plan>:<step>:<attempt>`.
+It reserves all the steps it is given, or none. Each call may be repeated. A step whose provider outcome is
+unknown must be left reserved.
+
 ## Held credits
 
 - They stay reserved, count towards the spend limit, and are never returned or

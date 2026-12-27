@@ -172,6 +172,10 @@
     {
       "name": "0052_plan_periods.sql",
       "sha256": "692837eeedf86325c19a86a94ea569158e2f9034c0d508bd90b9ae0f0b6e1cec"
+    },
+    {
+      "name": "0053_usage_events.sql",
+      "sha256": "a8a906c02433c1a18ae42fd3cd396e1f74daad1f465b34b1aaf4e24e385c5514"
     }
   ],
   "durableObjects": [
