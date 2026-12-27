@@ -88,7 +88,7 @@
     {
       "number": 55,
       "name": "0055_storage_holds.sql",
-      "pr": 0,
+      "pr": 1517,
       "summary": "Adds storage_holds: room set aside while a file is being uploaded.",
       "workerFirst": "Uploads fail once a storage limit is set.",
       "workerRollback": "Safe. The table is no longer used."
