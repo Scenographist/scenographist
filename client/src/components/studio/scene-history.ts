@@ -1,4 +1,4 @@
-import type { SceneLog } from "@shared/scene";
+import type { SceneLog, SceneOp } from "@shared/scene";
 
 const UNIT_NAMES = { metric: "metres", imperial: "feet & inches" } as const;
 type Units = keyof typeof UNIT_NAMES;
@@ -23,13 +23,14 @@ function unitsBefore(log: SceneLog[], entry: SceneLog): Units | undefined {
 
 /** One line for an accepted batch. Display units are a shared scene setting
  * stored with the architecture settings (#839), so a change to them is named
- * with its previous and new value; other settings are named by key. */
-export function describeHistoryOps(log: SceneLog[], entry: SceneLog, name: (id: string) => string | undefined): string {
+ * with its previous and new value; other settings are named by key. `verb` says
+ * an operation in other words than its own name. */
+export function describeHistoryOps(log: SceneLog[], entry: SceneLog, name: (id: string) => string | undefined, verb = (type: SceneOp["type"]): string => type): string {
   let units: Units | undefined;
   return entry.ops
     .map((op) => {
       if (op.type === "set scene setting") {
-        if (op.key !== "lens-arch") return `set scene setting ${op.key}`;
+        if (op.key !== "lens-arch") return `${verb(op.type)} ${op.key}`;
         const before = units ?? unitsBefore(log, entry), after = unitsOf(op.value);
         units = after;
         if (before === undefined) return `set architecture settings · display units ${UNIT_NAMES[after]}`;
@@ -37,7 +38,7 @@ export function describeHistoryOps(log: SceneLog[], entry: SceneLog, name: (id: 
         return `display units ${UNIT_NAMES[before]} → ${UNIT_NAMES[after]} · labels only, sizes unchanged`;
       }
       const target = op.type === "add" ? op.object.name : "id" in op ? name(op.id) : undefined;
-      return target ? `${op.type} ${target}` : op.type;
+      return target ? `${verb(op.type)} ${target}` : verb(op.type);
     })
     .join(", ");
 }
