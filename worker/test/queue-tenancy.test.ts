@@ -149,7 +149,8 @@ describe.each(["object", "world", "segmentation", "image_layout"])("a file whose
     expect(await revokeProjectFile(env, bob.id, project, DIGEST)).toBe(1);
     expect(await deliver(message)).toEqual(["ack"]);
     expect(calls).toEqual([]);
-    expect(await env.DB.prepare("SELECT status, provider_job_id FROM generation_jobs WHERE id = ?").bind(id).first()).toEqual({ status: "failed", provider_job_id: null });
+    expect(await env.DB.prepare("SELECT status, error, provider_job_id FROM generation_jobs WHERE id = ?").bind(id).first())
+      .toEqual({ status: "failed", error: expect.stringContaining("safety check of this file was withdrawn"), provider_job_id: null });
   });
 
   it("starts no job afterwards", async () => {
