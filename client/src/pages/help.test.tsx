@@ -2,11 +2,12 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WORKSPACE_TOOLS } from "@/components/workspace-help";
-import { HELP_SHORTCUTS, helpArticles } from "@/lib/help-articles";
+import { HELP_SHORTCUTS, helpArticles, publicArticles } from "@/lib/help-articles";
 import { queryClient } from "@/lib/queryClient";
 import { registerShortcut } from "@/lib/shortcuts";
-import Guides from "./guides";
+import { publicHref } from "@shared/help-article";
 import HelpPage from "./help";
+import KnowledgePage from "./knowledge";
 
 const user = { id: "user-help", email: "help@example.test" };
 const show = (article?: string) => render(<QueryClientProvider client={queryClient}><HelpPage article={article} /></QueryClientProvider>);
@@ -20,6 +21,7 @@ afterEach(() => {
   cleanup();
   queryClient.clear();
   vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
 });
 
 it("shows the examples, every guide, the limits, every tool and the way to support", () => {
@@ -31,7 +33,7 @@ it("shows the examples, every guide, the limits, every tool and the way to suppo
   expect(screen.getAllByRole("term").map((term) => term.textContent)).toEqual(WORKSPACE_TOOLS.map(([name]) => name));
   expect(screen.getByRole("button", { name: "Open the free sample" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Open the three-room recipe" })).toBeTruthy();
-  expect(href("Read the exhibition revision guide")).toBe("/guides");
+  expect(href("Read the exhibition revision guide")).toBe("/knowledge/exhibition/visitor-reveal");
   expect(href("Contact support")).toBe("/support.html");
 });
 
@@ -123,12 +125,34 @@ it("opens an article, and says so when there is none", () => {
   expect(screen.getByRole("link", { name: "All help" }).getAttribute("href")).toBe("/help");
 });
 
-it("keeps the public chapters at their addresses, with their workflow", () => {
-  render(<Guides chapter="crew-drawing" />);
+it("lists every public article at /knowledge, with a way to support", () => {
+  window.history.replaceState(null, "", "/knowledge");
+  render(<KnowledgePage />);
+  expect(screen.getByRole("heading", { level: 1, name: "Help" })).toBeTruthy();
+  expect(document.title).toBe("Scenographist Help");
+  for (const article of publicArticles)
+    expect(screen.getByRole("link", { name: article.title }).getAttribute("href")).toBe(publicHref(article));
+  expect(screen.getByRole("link", { name: "Contact support" }).getAttribute("href")).toBe("/support.html");
+  expect(document.head.querySelector('meta[name="robots"]')).toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("says so when a public address has no article, and keeps it out of search engines", () => {
+  window.history.replaceState(null, "", "/knowledge/examples/gone");
+  render(<KnowledgePage article="gone" />);
+  expect(screen.getByRole("heading", { level: 1, name: "Help article not found" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "All help" }).getAttribute("href")).toBe("/knowledge");
+  expect(document.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex, nofollow");
+});
+
+it("keeps the public chapters, with their workflow, at their new addresses", () => {
+  window.history.replaceState(null, "", "/knowledge/exhibition/crew-drawing");
+  render(<KnowledgePage article="crew-drawing" />);
+  expect(document.title).toBe("Show the crew what changed - Scenographist Help");
   expect(screen.getByRole("heading", { name: "Show the crew what changed" })).toBeTruthy();
   expect(document.body.textContent).toContain("Change its width from 2.00 m to 2.20 m");
   expect(document.body.textContent).toContain("Reopen the prior take");
   expect(document.body.textContent).toContain("Workflow C06");
-  expect(within(screen.getByRole("navigation", { name: "Guide chapters" })).getAllByRole("link").map((link) => link.getAttribute("href")))
-    .toEqual(["/guides", "/guides/visitor-reveal", "/guides/crew-drawing", "/guides/second-medium"]);
+  expect(within(screen.getByRole("navigation", { name: "Revise an exhibition" })).getAllByRole("link").map((link) => link.getAttribute("href")))
+    .toEqual(["/knowledge/exhibition/visitor-reveal", "/knowledge/exhibition/crew-drawing", "/knowledge/exhibition/second-medium"]);
 });

@@ -1,13 +1,14 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
+import type { HelpArticle } from "@shared/help-article";
 import type { Scene } from "@shared/scene";
 import { useLastWorkspace } from "@/components/app-shell-nav";
-import { ArticleBody, ArticleItems } from "@/components/help/article";
+import { ArticleBody, ArticleItems, ArticleNote } from "@/components/help/article";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { FREE_SAMPLE_START, THREE_ROOM_START, WORKSPACE_HELP_VERSION, WORKSPACE_TOOLS, WorkspaceHelpContent } from "@/components/workspace-help";
-import { articlesIn, articleText, HELP_SHORTCUTS, helpArticles, searchHelp, type HelpArticle, type HelpEntry } from "@/lib/help-articles";
+import { EXHIBITION_GUIDE, FREE_SAMPLE_START, THREE_ROOM_START, WORKSPACE_HELP_VERSION, WORKSPACE_TOOLS, WorkspaceHelpContent } from "@/components/workspace-help";
+import { articlesIn, articleText, HELP_SHORTCUTS, helpArticles, searchHelp, type HelpEntry } from "@/lib/help-articles";
 import { formatKey, useShortcuts } from "@/lib/shortcuts";
 import { sceneIdOf } from "@/lib/workspaces";
 
@@ -18,7 +19,7 @@ const articleHref = (article: HelpArticle) => `/help/${article.id}`;
 const ENTRIES: (HelpEntry & { href?: string; open?: () => void; line: string })[] = [
   ...helpArticles.map((article) => ({ title: article.title, text: articleText(article), href: articleHref(article), line: article.useCase })),
   ...[FREE_SAMPLE_START, THREE_ROOM_START].map(({ name, about, open }) => ({ title: name, text: about, open, line: about })),
-  { title: "Read the exhibition revision guide", text: "Guides chapters", href: "/guides", line: "The three exhibition chapters, open without an account" },
+  { title: "Read the exhibition revision guide", text: "Guides chapters", href: EXHIBITION_GUIDE, line: "The three exhibition chapters, open without an account" },
   ...HELP_SHORTCUTS.map(({ label, key }) => ({ title: label, text: `${formatKey(key)} keyboard shortcut key press`, line: `Press ${formatKey(key)}` })),
   ...WORKSPACE_TOOLS.map(([name, inputs, outputs, availability]) => ({ title: name, text: `${inputs} ${outputs} ${availability}`, line: `${outputs}. ${availability}` })),
 ];
@@ -55,7 +56,7 @@ function Article({ id }: { id: string }) {
     <h1 className="font-serif text-4xl">{article?.title ?? "Help article not found"}</h1>
     {article ? <>
       <ArticleBody article={article} />
-      <p className="text-xs text-muted-foreground">For: {article.audience}. Updated {new Date(article.updated).toLocaleDateString(undefined, { dateStyle: "long", timeZone: "UTC" })}.</p>
+      <ArticleNote article={article} />
     </> : <p>It may have been renamed. Look for it in All help.</p>}
   </article>;
 }

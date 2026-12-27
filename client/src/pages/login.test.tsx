@@ -67,14 +67,21 @@ it("offers recovery from email sign-in, keeps the address, and never says whethe
   expect((screen.getByTestId("input-email") as HTMLInputElement).value).toBe("alice@example.com");
 });
 
-it("opens a shared Help address of a public guide without an account, and asks for sign-in on the others", async () => {
-  open("/help/visitor-reveal");
-  expect(await screen.findByRole("heading", { name: "Plan the first reveal" }, { timeout: 5000 })).toBeTruthy();
-  expect(window.location.pathname).toBe("/guides/visitor-reveal");
-  cleanup();
-  open("/help/change-one-size");
-  expect(await screen.findByTestId("button-login-email")).toBeTruthy();
-  expect(window.location.pathname).toBe("/help/change-one-size");
+it.each([
+  ["/help", "Help", "/knowledge"],
+  ["/help/visitor-reveal", "Plan the first reveal", "/knowledge/exhibition/visitor-reveal"],
+  ["/help/change-one-size", "Change one size and check it", "/knowledge/examples/change-one-size"],
+  ["/guides", "Help", "/knowledge"],
+  ["/guides/crew-drawing", "Show the crew what changed", "/knowledge/exhibition/crew-drawing"],
+  ["/guides/gone", "Help article not found", "/knowledge/exhibition/gone"],
+  ["/knowledge/examples", "Help", "/knowledge"],
+  ["/knowledge/examples/crew-drawing/", "Show the crew what changed", "/knowledge/exhibition/crew-drawing"],
+])("opens %s without an account, and leaves no step in the history that Back could loop on", async (path, title, address) => {
+  const steps = window.history.length;
+  open(path);
+  expect(await screen.findByRole("heading", { level: 1, name: title }, { timeout: 5000 })).toBeTruthy();
+  expect(window.location.pathname).toBe(address);
+  expect(window.history.length).toBe(steps);
 });
 
 it.each([

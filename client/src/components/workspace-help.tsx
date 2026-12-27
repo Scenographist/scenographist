@@ -20,6 +20,8 @@ export const WORKSPACE_TOOLS=[
   ['Render queue','A submitted job','Job status, failure reason and permitted retry/cancel','No job is started by opening Queue. Execution needs its configured capability and approved versioned quote.'],
   ['Review and Export','A saved take or frozen revision','Review link or a one-way handoff package','Link access, expiry and revocation apply. File validation is not receiving-tool interoperability.'],
 ] as const;
+/** The first of the exhibition chapters; the page leads to the others. */
+export const EXHIBITION_GUIDE='/knowledge/exhibition/visitor-reveal';
 /** The two scenes Help can start; search at /help finds them by these names too. */
 export const FREE_SAMPLE_START={name:'Open the free sample',about:`${FREE_SAMPLES[SAMPLE].label}: ${FREE_SAMPLES[SAMPLE].summary}. Free.`,open:()=>openNewScene({start:SAMPLE})};
 export const THREE_ROOM_START={name:'Open the three-room recipe',about:'Written rooms with explicit dimensions, to parse and review before you draft a blockout. Free.',open:()=>openNewScene({newProject:{title:'Three-room exhibition',category:'stage-design'},brief:THREE_ROOM_BRIEF})};
@@ -31,7 +33,7 @@ export function WorkspaceHelpContent({onLeave}:{onLeave?:()=>void}){
           <p className="text-sm">Open the sample and choose its project. The scene is your own copy: {FREE_SAMPLES[SAMPLE].summary}, with a measured opening between each pair of rooms. Its sizes are authored for the sample, not surveyed.</p>
           <p className="text-sm">In Studio widen Opening B to 2.20 m, then undo it. Rehearse plays the sample's three silent light cues. Experience / Exhibition planning holds its route. Save a take before sharing or handing off its frozen revision.</p>
           <Button onClick={()=>{onLeave?.();FREE_SAMPLE_START.open();}}>{FREE_SAMPLE_START.name}</Button>
-          <Link href="/guides" className="block underline underline-offset-4" onClick={() => onLeave?.()}>Read the exhibition revision guide</Link>
+          <Link href={EXHIBITION_GUIDE} className="block underline underline-offset-4" onClick={() => onLeave?.()}>Read the exhibition revision guide</Link>
           <p className="text-xs text-muted-foreground">Synthetic inputs only. No generation, upload or credits are requested by opening this sample.</p>
         </section>
         <section className="space-y-2" aria-label="Three-room recipe">
