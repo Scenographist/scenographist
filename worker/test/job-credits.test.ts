@@ -321,9 +321,12 @@ it("does not send a job that has no open reservation", async () => {
 });
 
 it("leaves a job finished by an earlier version as it is", async () => {
-  const job = await running();
+  // That version reserved nothing.
+  studioJobs.charge = false;
+  const job = await insert();
+  expect(await deliver()).toEqual(["ack"]);
+  studioJobs.charge = true;
   await env.DB.prepare("UPDATE generation_jobs SET status = 'succeeded', finished_at = '2026-12-01T00:00:00.000Z' WHERE id = ?").bind(job.id).run();
-  await env.DB.prepare("DELETE FROM workspace_credit_reservations").run();
   await alarm(job.id);
   expect(await env.DB.prepare("SELECT status, error FROM generation_jobs WHERE id = ?").bind(job.id).first()).toEqual({ status: "succeeded", error: null });
   expect(await (await stub(job.id).fetch("https://job/status")).json()).toEqual({ job: null });
