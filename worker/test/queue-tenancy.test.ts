@@ -11,6 +11,7 @@ import { handleQueueBatch, type GenerationMessage, type GenerationRequest, type 
 import { overrideProvider } from "../services/providers";
 import { insertJob } from "../services/jobs";
 import { priceTable } from "../services/pricing";
+import { revokeProjectFile } from "../services/file-scan";
 import { userRoot } from "../lib/storage-keys";
 
 const SETTINGS = { TRIPO_API_KEY: "synthetic", WORLDLABS_API_KEY: "synthetic", SAM3D_API_KEY: "synthetic", SAM3D_ENDPOINT: "https://api.runpod.ai/v2/synthetic", PUBLIC_ORIGIN: "https://app.example.test" };
@@ -128,6 +129,35 @@ it("ends a job whose own stored request names another user's file, without a cal
   expect(calls).toEqual([]);
   expect(await env.DB.prepare("SELECT status, error, provider_job_id FROM generation_jobs WHERE id = ?").bind(id).first())
     .toEqual({ status: "failed", error: "Every file must belong to the job owner", provider_job_id: null });
+});
+
+describe.each(["object", "world", "segmentation", "image_layout"])("a file whose safety check is withdrawn (%s)", (kind) => {
+  const DIGEST = "a".repeat(64);
+  const withFile = async () => {
+    const project = (await env.DB.prepare("SELECT project_id FROM scenes WHERE id = ?").bind(scenes.bob).first<string>("project_id"))!;
+    const key = `${userRoot(bob.id)}projects/${project}/files/${DIGEST}`;
+    await env.BUCKET.put(key, new Uint8Array([1, 2, 3]), { httpMetadata: { contentType: "image/png" } });
+    await env.DB.prepare(`INSERT INTO project_media_versions (project_id, tenant_id, source_id, revision, digest, byte_length, policy_version, verifier, media_type, state, attempts, created_at, updated_at)
+      VALUES (?, ?, 'project-file:synthetic:image/png', ?, ?, 3, 'v', 'synthetic', 'image/png', 'released', 1, 1, 1)`).bind(project, bob.id, DIGEST, DIGEST).run();
+    const request = requests()[kind], from = kind === "segmentation" ? model(bob) : image(bob);
+    return { project, request: JSON.parse(JSON.stringify(request).replaceAll(from, key)) as Record<string, unknown> };
+  };
+
+  it("is not sent when that happens while the job waits", async () => {
+    const { project, request } = await withFile();
+    const { id, message } = await queueJob(request);
+    expect(await revokeProjectFile(env, bob.id, project, DIGEST)).toBe(1);
+    expect(await deliver(message)).toEqual(["ack"]);
+    expect(calls).toEqual([]);
+    expect(await env.DB.prepare("SELECT status, provider_job_id FROM generation_jobs WHERE id = ?").bind(id).first()).toEqual({ status: "failed", provider_job_id: null });
+  });
+
+  it("starts no job afterwards", async () => {
+    const { project, request } = await withFile();
+    await revokeProjectFile(env, bob.id, project, DIGEST);
+    await expect(queueJob(request)).rejects.toMatchObject({ status: 422, details: { reason: "file_rejected" } });
+    expect([sent, await env.DB.prepare("SELECT count(*) AS n FROM generation_jobs").first("n")]).toEqual([[], 0]);
+  });
 });
 
 it("drops a package message that names another package's file", async () => {

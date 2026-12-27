@@ -15,6 +15,7 @@ import { verifyHostGrant, type HostGrant } from "../lib/hostUrls";
 import { verifySecrets } from "../lib/signingSecrets";
 import type { Env } from "../env";
 import { hostAssetBody } from "../lib/hostAsset";
+import { storedFileRevoked } from "../services/file-scan";
 import { liveScene } from "../db/deleted";
 
 export const MAX_HOST_UPLOAD_BYTES = 100 * 1024 * 1024;
@@ -67,7 +68,7 @@ hostFiles.get("/api/host-files/:token", async (c) => {
     throw new ApiError(403, "Invalid or expired file link");
   if (!(await active(c.env, grant)))
     throw new ApiError(403, "File link job is no longer active");
-  const object = await c.env.BUCKET.get(grant.k);
+  const object = (await storedFileRevoked(c.env, grant.u, grant.k)) ? null : await c.env.BUCKET.get(grant.k);
   if (!object) throw new ApiError(404, "File not found");
   return new Response(object.body, {
     headers: {

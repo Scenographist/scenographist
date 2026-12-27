@@ -14,6 +14,7 @@ import { requiresReconciliation } from "../lib/job-reconciliation";
 import { assertProvider, isProviderId, type ProviderId } from "./providers";
 import { findAdapter, requireAdapter } from "./adapters";
 import { priceFor } from "./pricing";
+import { filesNamed, requireUsableFiles } from "./file-scan";
 
 export interface JobInput {
   userId: string;
@@ -51,6 +52,7 @@ export function quoteJob(env: Env, request: GenerationRequest) {
 
 export async function insertJob(env: Env, input: JobInput) {
   const { kind, provider, cost } = quoteJob(env, input.request);
+  await requireUsableFiles(env, input.userId, filesNamed(input.request));
   const jobId = id("job"),
     time = now();
   // Register durable recovery before INSERT, closing the insert-to-send

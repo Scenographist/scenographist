@@ -31,6 +31,7 @@ import {
   MAX_CANDIDATES,
 } from "../services/jobs";
 import { estimate, CREDIT } from "../services/pricing";
+import { filesNamed, requireUsableFiles } from "../services/file-scan";
 import { providers, type ProviderId } from "../services/providers";
 import { findAdapter } from "../services/adapters";
 import { qualitySchema } from "../../shared/dress";
@@ -151,8 +152,9 @@ dress.post("/api/scenes/:id/dress-all", async (c) => {
   const planned = body.objects.map((input) =>
     objectJob(userId, scene, sceneObject(scene, input.objectId), input, null),
   );
-  // Refuse the whole run before any row when a provider is not configured.
+  // Refuse the whole run before any row when a provider is not configured or a file is withdrawn.
   for (const p of planned) quoteJob(c.env, p.request);
+  await requireUsableFiles(c.env, userId, planned.flatMap((p) => filesNamed(p.request)));
   const batchId = id("batch");
   const jobs = [];
   for (const p of planned)

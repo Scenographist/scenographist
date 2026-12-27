@@ -20,6 +20,7 @@ import { PROVIDER_OUTCOME_UNKNOWN } from "./lib/job-reconciliation";
 import { assertJobSource } from "./services/jobSource";
 import { ApiError } from "./lib/errors";
 import { ownsKey } from "./lib/storage-keys";
+import { filesNamed, requireUsableFiles } from "./services/file-scan";
 import { handleExportMessage, type ExportMessage } from "./services/export/handler";
 import { recordExportRepair } from "./services/export/dispatch";
 import { recentTripoSource } from "./services/tripo";
@@ -260,12 +261,6 @@ async function recordUnbilledCancellation(
     .run();
 }
 
-/** Every stored file a message or a stored request asks the provider to read. */
-function filesNamed(job: Partial<Record<"referenceKey" | "modelKey", unknown>> & { request?: unknown }): string[] {
-  const { assetKey } = (job.request ?? {}) as { assetKey?: unknown };
-  return [job.referenceKey, job.modelKey, assetKey].filter((key): key is string => typeof key === "string" && key !== "");
-}
-
 export async function startJob(
   job: GenerationMessage,
   env: Env,
@@ -288,13 +283,15 @@ export async function startJob(
   // stored job's own scene, object and the owner's files, before any write.
   const named = job as { sceneId?: string | null; objectId?: string | null };
   if ((named.sceneId ?? null) !== row.scene_id || (named.objectId ?? null) !== row.object_id) return "skipped";
-  const foreign = filesNamed(job as object).filter((key) => !ownsKey(job.userId, key));
+  const foreign = filesNamed(job).filter((key) => !ownsKey(job.userId, key));
   if (foreign.length) {
     // The stored request itself is wrong: end the job. Otherwise only the message is.
     const stored = filesNamed(JSON.parse(row.request_json ?? "{}"));
     if (foreign.every((key) => stored.includes(key))) throw new ApiError(400, "Every file must belong to the job owner");
     return "skipped";
   }
+  // Checked again here: a check can be withdrawn while the job waits.
+  await requireUsableFiles(env, job.userId, filesNamed(job));
 
   if (executionRefused(env, provider)) {
     // Decided before the cap and the retry budget, so a redelivered or
