@@ -220,3 +220,33 @@ for (const size of [{ width: 667, height: 375 }, { width: 844, height: 390 }, { 
     await expect(walk).toHaveCount(0);
   } finally { await context.close(); }
 });
+
+test('a stop editor left open in another tab cannot remove a view saved from the walk', async ({ context }) => {
+  test.setTimeout(90_000);
+  await fixtureOwner(context, 'guided-walk-two-tabs');
+  const scene = await stage(context);
+  const names = async () => ((await (await context.request.get(`/api/scenes/${scene.id}/viewpoints`)).json()) as { viewpoints: { name: string }[] }).viewpoints.map((v) => v.name);
+  const advanced = await context.newPage();
+  await advanced.goto(`/studio/${scene.id}?workspace=advanced`);
+  await advanced.getByRole('button', { name: 'Viewpoints', exact: true }).click();
+  const editor = advanced.getByTestId('viewpoint-editor');
+  await editor.getByRole('button', { name: 'Add this view' }).click();
+  await editor.getByRole('textbox').fill('From the editor');
+
+  const guided = await context.newPage();
+  await guided.goto(`/studio/${scene.id}?workspace=guided`);
+  await guided.getByRole('button', { name: 'Walk the stage' }).click();
+  const walk = guided.getByRole('group', { name: 'Walking the scene' });
+  await walk.getByRole('button', { name: 'Save this view for reviewers' }).click();
+  await walk.getByRole('textbox', { name: 'Name' }).fill('From the walk');
+  await walk.getByRole('button', { name: 'Save view' }).click();
+  await expect(walk.getByText('“From the walk” is saved.')).toBeVisible();
+
+  await advanced.bringToFront();
+  await editor.getByRole('button', { name: 'Save stops' }).click();
+  await expect(editor.getByRole('alert')).toContainText('Saved now: From the walk.');
+  await expect(editor.getByRole('textbox')).toHaveValue('From the editor');
+  expect(await names()).toEqual(['From the walk']);
+  await editor.getByRole('button', { name: 'Discard mine and load the saved stops' }).click();
+  await expect(editor.getByRole('textbox')).toHaveValue('From the walk');
+});
