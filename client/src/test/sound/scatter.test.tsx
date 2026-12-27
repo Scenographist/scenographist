@@ -5,6 +5,7 @@ import { SoundPanel } from "@/components/sound/sound-panel";
 import { SCATTER_AHEAD, SCATTER_EVERY, startPreview } from "@/lib/sound/preview";
 import { buildSoundExchange, localTakeIdentity, readSoundExchange, SOUND_EXCHANGE_V2 } from "@shared/sound/exchange";
 import { DEFAULT_DISTANCE, emptySoundLayout, placeEmitters, setScatter, soundLayoutSchema, type ScatterEmitter, type SoundLayout } from "@shared/sound/layout";
+import { TIMING_PATHS, writeTimingFile } from "@shared/export/timing-files";
 import { listenerFromCamera } from "@shared/sound/listener";
 import { maxDifference, onset, renderOffline, signals } from "@shared/sound/offline";
 import { atRate, callPosition, scatterCalls, scatterSources, SCATTER_TICKS } from "@shared/sound/scatter";
@@ -104,6 +105,12 @@ describe("a frozen take", () => {
     // A version 1 reader refuses the name; one claiming version 1 is refused here.
     const old = await readSoundExchange(JSON.stringify({ ...x.manifest, format: "scenographist.sound-layout/v1" }), { digest: x.digest });
     expect(old.ok ? "" : old.reasons.join()).toMatch(/^format/);
+  });
+  it("lists every recording in the package's sound sheet", async () => {
+    const { layout } = await birds();
+    const rows = writeTimingFile(TIMING_PATHS.sound, scene([tree()], layout), { sceneId: "s", takeId: "t", revision: 7 } as Parameters<typeof writeTimingFile>[2]).trim().split(/\r?\n/).slice(1);
+    expect(rows).toHaveLength(3);
+    ["ast_one", "ast_two", "ast_three"].forEach((id, i) => { expect(rows[i]).toContain(id); expect(rows[i]).toContain('"scatter",5,4,-2,"known"'); });
   });
   it("is silent, with the reason, when one recording is not released", async () => {
     const { assets, layout, s05 } = await birds();
