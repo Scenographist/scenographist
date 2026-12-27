@@ -205,7 +205,7 @@ test('no part of a credential survives a spelling that is hard to read', () => {
 
 test('what redaction does not recognise is written down, not claimed', () => {
   const a = `${filler('k', 10)}1`;
-  for (const text of [`the password is ${a}`, `mysql -p${a}`, Buffer.from(`password=${a}`).toString('base64'), `https://h.test/cb?code=${a}`, 'password=abc', `Authorization%3A%20Basic%20${a}`, `Cookie%3A%20sid%3D${a}`, `Cookie: ${a}`, `\u001b[32mCookie\u001b[0m: sid=${a}`, `x[2J${['gh', 'p_', filler('gh', 36)].join('')}`])
+  for (const text of [`the password is ${a}`, `mysql -p${a}`, Buffer.from(`password=${a}`).toString('base64'), `https://h.test/cb?code=${a}`, 'password=abc', `Authorization%3A%20Basic%20${a}`, `Cookie%3A%20sid%3D${a}`, `Cookie: ${a}`, `\u001b[32mCookie\u001b[0m: sid=${a}`, `cookies = {"sid":"${a}"}`, `Coo\u200bkie: sid=${a}`, `Cookie\uff1a sid=${a}`, `cookie = plain; sid=${a}`, `other -b sid=${a}`, `x[2J${['gh', 'p_', filler('gh', 36)].join('')}`])
     assert.equal(redactString(text).text, text);
   for (const value of [{ name: 'PASSWORD', value: a }, ['--password', a], { name: 'Cookie', value: `sid=${a}` }]) assert.deepEqual(redactValue(value).value, value);
 });
@@ -243,6 +243,12 @@ test('cookie headers and signed URLs lose the credential and nothing outside it'
     [`curl -b 'sid=${a}; t=${b}' https://h.test`, "curl -b '[REDACTED:cookie-header]' https://h.test"],
     [`curl --cookie "sid=${a}" https://h.test`, 'curl --cookie "[REDACTED:cookie-header]" https://h.test'],
     [`curl --cookie=sid=${a}`, 'curl --cookie=[REDACTED:cookie-header]'],
+    [`curl -sb 'sid=${a}' https://h.test`, "curl -sb '[REDACTED:cookie-header]' https://h.test"],
+    [`curl https://h.test -bsid=${a}`, 'curl https://h.test -b[REDACTED:cookie-header]'],
+    [`curl 'https://h.test' \\\n  -b sid=${a}`, "curl 'https://h.test' \\\n  -b [REDACTED:cookie-header]"],
+    [`Cookies: sid=${a}`, 'Cookies: [REDACTED:cookie-header]'],
+    [`const cookieHeader = "sid=${a}";`, 'const cookieHeader = "[REDACTED:cookie-header]";'],
+    [`Cookie -> sid=${a}`, 'Cookie -> [REDACTED:cookie-header]'],
     // Longer than any cap: nothing of it stays, and nothing is left to find.
     [`Cookie: ${'k=v; '.repeat(3000)}\nok`, 'Cookie: [REDACTED:cookie-header]\nok'],
     [`Cookie: sid=${'q'.repeat(9000)}`, 'Cookie: [REDACTED:cookie-header]'],
@@ -259,6 +265,9 @@ test('cookie headers and signed URLs lose the credential and nothing outside it'
     ['Cookie:\nPATH=/usr/bin', 'Cookie:\nPATH=/usr/bin'],
     ['curl -b jar.txt https://h.test', 'curl -b jar.txt https://h.test'],
     ['git checkout -b fix-cookie', 'git checkout -b fix-cookie'],
+    ['git checkout -b feature=one', 'git checkout -b feature=one'],
+    ['mount -b a=b; rm c=d', 'mount -b a=b; rm c=d'],
+    ['const cookie = parse(h); const a = 1;', 'const cookie = parse(h); const a = 1;'],
     ['cookies = 3 of 4 loaded, retries=2', 'cookies = 3 of 4 loaded, retries=2'],
     ['cfat_configuration_settings_default_value', 'cfat_configuration_settings_default_value'],
     ['a signature = b, design=1', 'a signature = b, design=1'],
@@ -412,6 +421,8 @@ test('worst-case strings at the 256 KiB string limit are scanned in linear time'
     'cookie = a '.repeat(Math.floor(n / 11)),
     `cookie=${'a        '.repeat((n - 8) / 9)}`,
     '-b '.repeat(Math.floor(n / 3)),
+    `curl${' -b a'.repeat((n - 4) / 5)}`,
+    'curl '.repeat(Math.floor(n / 5)),
     `token=${'a,'.repeat((n - 6) / 2)}`,
     'token=a&'.repeat(Math.floor(n / 8)),
     'token="'.repeat(Math.floor(n / 7)),

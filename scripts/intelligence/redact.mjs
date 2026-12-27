@@ -49,14 +49,25 @@ const shape = (source) => new RegExp(START + source, 'g');
 // to the end of the line when it is not (a cookie value may hold quotes). The
 // value must start with a "name=" or a "name;", so prose after "cookie:" stays;
 // one that starts with a mark, or an e-mail address that becomes one, is read
-// on, so a mark cannot hide a pair. curl's -b and --cookie, and "cookie=", take
-// the same pairs.
+// on, so a mark cannot hide a pair. "cookie =" and curl's -b and --cookie take
+// the same pairs, but a bare value there must start with a "name=", because
+// "cookie = parse(h);" is code. Other commands have a -b too: a bare one counts
+// only after "curl" on its line, or at the start of a line, where a copied curl
+// command goes on.
 const COOKIES = (() => {
-  const pairs = (char) => `(?=(?:\\[REDACTED:|${char('\\s=;')}{0,512};|${char('\\s=;@')}{1,64}@)${char('=')}{0,512}=|${char('\\s=;')}{1,512}[ \\t]{0,8}=)`;
-  const body = (stop) => pairs((not) => `(?:(?!${stop})[^\\r\\n${not}])`) + `(?:(?!${stop})[^\\r\\n])+`;
+  const pairs = (char, code) => `(?=(?:\\[REDACTED:|${code ? '' : `${char('\\s=;')}{0,512};|`}${char('\\s=;@')}{1,64}@)${char('=')}{0,512}=|${char('\\s=;')}{1,512}[ \\t]{0,8}=)`;
+  const body = (stop, code) => pairs((not) => `(?:(?!${stop})[^\\r\\n${not}])`, code) + `(?:(?!${stop})[^\\r\\n])+`;
   const quoted = [['\\\\"', '\\\\"'], ["\\\\'", "\\\\'"], ['(?<!\\\\)"', '(?<!\\\\)"'], ["(?<!\\\\)'", "(?<!\\\\)'"]].map(([open, close]) => `(?<=${open})${body(close)}`);
-  const bare = `(?![\\s\\\\"'])(?<!["'])${body('[\\r\\n]')}(?:\\r?\\n[ \\t]+[^\\r\\n]+)*`;
-  return new RegExp(`((?:${WORD}cookie2?(?:\\\\?["'])?[ \\t]{0,8}(?::|=>?)|HTTP_COOKIE[ \\t]{0,8}[:=]|(?<![\\w-])(?:-b|--cookie)[ \\t=])[ \\t]{0,64}(?:\\\\?["'])?)(?:${[...quoted, bare].join('|')})`, 'gi');
+  const bare = (code) => `(?![\\s\\\\"'])(?<!["'])${body('[\\r\\n]', code)}`;
+  const name = `${WORD}cookies?2?(?:[-_]?(?:header|string))?(?:\\\\?["'])?[ \\t]{0,8}`;
+  const rule = (before, ...values) => new RegExp(`(${before}[ \\t]{0,64}(?:\\\\?["'])?)(?:${values.join('|')})`, 'gi');
+  return [
+    rule(`(?:${name}:|HTTP_COOKIE[ \\t]{0,8}[:=])`, ...quoted, `${bare(false)}(?:\\r?\\n[ \\t]+[^\\r\\n]+)*`),
+    rule(`(?:${name}(?:=>?|->)|(?<![\\w-])--cookie[ \\t=])`, ...quoted, bare(true)),
+    rule('(?<![\\w-])-[A-Za-z]{0,8}b', ...quoted),
+    // Looks back only once a flag is found, so that a long line stays quick.
+    rule('(?<![\\w-])-[A-Za-z]{0,8}b(?<=(?:\\bcurl\\b[^\\r\\n]{0,1000}|(?:^|[\\r\\n])[ \\t]{0,64})-[A-Za-z]{0,8}b)', bare(true)),
+  ];
 })();
 
 // A credential's value in text. A quoted one goes to its closing quote. A bare
@@ -136,11 +147,7 @@ export const PATTERNS = Object.freeze([
   // This app's own: an API token, and a connected app's access and refresh tokens (worker/routes/tokens.ts, worker/services/oauth.ts).
   { kind: 'app-token', re: shape('sg[tor]_[A-Za-z0-9_-]{20,}') },
   { kind: 'jwt', re: shape('eyJ[A-Za-z0-9_-]{16,}(?:\\.[A-Za-z0-9_-]+){0,4}') },
-  {
-    kind: 'cookie-header',
-    re: COOKIES,
-    keep: 1,
-  },
+  { kind: 'cookie-header', re: COOKIES, keep: 1 },
   // The signature of a signed storage URL is the credential.
   { kind: 'url-signature', re: new RegExp(`((?:[?&;]|\\\\u0026|%3F|%26)(?:sig|signature|x-(?:amz|goog)-signature)(?:=|%3D))${NOT_MARK}[^\\s"'&]{4,}`, 'gi'), keep: 1 },
   {
@@ -188,8 +195,8 @@ export function redactString(text) {
   let out = text;
   for (let pass = 0; pass < 5; pass++) {
     const before = out;
-    for (const { kind, re, keep, replace } of PATTERNS) {
-      out = out.replace(re, (...m) => {
+    for (const { kind, re, keep, replace } of PATTERNS) for (const one of [re].flat()) {
+      out = out.replace(one, (...m) => {
         const own = replace?.(m[0]);
         if (own === null) return m[0];
         redactions[kind] = (redactions[kind] ?? 0) + 1;

@@ -52,11 +52,11 @@ export function checkReleaseClaim(raw:unknown,now=Date.now()):ClaimVerdict {
     if(r.device?.class!==c.deviceClass)reasonCodes.push('wrong-device-class');
     if(r.build?.commit!==c.commit)reasonCodes.push('wrong-build-commit');
     if(!realTimestamp(r.recordedAt)||Date.parse(r.recordedAt)<Date.parse(c.releasedAt))reasonCodes.push('record-predates-release');
-    if(!named(r.operatorRole)||automated(seen(r.operatorRole)))reasonCodes.push('synthetic-or-automated-record');
+    if(!named(seen(r.operatorRole))||automated(seen(r.operatorRole)))reasonCodes.push('synthetic-or-automated-record');
     const rows=(Array.isArray(r.collected)?r.collected:[]).filter((x:any)=>x&&typeof x==='object'&&!isVoid(x)) as Record<string,any>[],env=rows.map(x=>x.environment??{});
     if([r.device?.model,r.device?.os,r.device?.osVersion,r.device?.browser,r.device?.browserVersion,r.device?.renderer,r.network?.kind,...env.flatMap(e=>[e.renderer,e.vendor,e.userAgent])].some(v=>software.test(seen(v))))reasonCodes.push('emulated-or-software-device');
     // The collector reads both from the page. Without them nothing says which hardware drew it.
-    if(!env.length||env.some(e=>[e.renderer,e.vendor].some(v=>!valueText(v)||noGpu.test(v.trim()))))reasonCodes.push('unidentified-graphics-hardware');
+    if(!env.length||env.some(e=>[e.renderer,e.vendor].some(v=>!valueText(v)||noGpu.test(seen(v).trim()))))reasonCodes.push('unidentified-graphics-hardware');
     // A Windows tablet may have a desktop GPU; an Android or iPad one does not.
     if(c.deviceClass==='tablet'&&/android|ipad|\bios\b|fire ?os|harmony|lineage|hyperos/i.test(String(r.device?.os??''))&&env.some(e=>DESKTOP_GPU.test(`${e.renderer??''} ${e.vendor??''}`)))reasonCodes.push('emulated-or-software-device');
     if([r.recordedAt,...rows.map(x=>x.recordedAt)].some(future))reasonCodes.push('record-in-the-future');
