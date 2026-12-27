@@ -76,3 +76,27 @@ test('twenty lights keep to four shadows', async ({ page, context }, testInfo) =
   console.log(await view.getAttribute('data-render-stats'));
   await testInfo.attach('rig.png', { body: await page.screenshot({ path: testInfo.outputPath('rig.png') }), contentType: 'image/png' });
 });
+
+// Each light with a pattern once took a texture in every surface, and past the device's limit no surface was drawn.
+test('thirty gobo lights still light the floor', async ({ page, context }, testInfo) => {
+  test.setTimeout(150_000);
+  const errors: string[] = [];
+  page.on('console', (m) => { if (/TEXTURE_IMAGE_UNITS|Shader Error/i.test(m.text())) errors.push(m.text().slice(0, 300)); });
+  await fixtureOwner(context, 'lighting-gobos');
+  const api = context.request;
+  const project = await payload<{ id: string }>(await api.post('/api/projects', { data: { title: 'Gobos', category: 'stage-design', chatType: 'concept' } }), 201);
+  const scene = await payload<Scene>(await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Gobos', discipline: 'stage', bounds: { width: 12, depth: 10, height: 8 } } }), 201);
+  const ops = Array.from({ length: 30 }, (_, i) => ({ type: 'add', object: { id: `g${i}`, parentId: null, name: `G${i}`, group: 'lights', role: 'light', kind: 'fixture', params: { type: 'profile', mode: '1ch', channel: i + 1, universe: 1, address: i + 1, colour: '#ffffff', purpose: '', positionId: null, offset: 0, focus: { x: (i % 10) - 4.5, y: 0, z: Math.floor(i / 10) - 1 }, beamAngle: 40, gobo: 'dots' }, position: { x: (i % 10) - 4.5, y: 6, z: Math.floor(i / 10) * 1.5 - 1.5 }, size: { width: 0.3, height: 0.4, depth: 0.3 }, rotation: { x: 0, y: 0, z: 0 }, status: 'blockout', asset: null, material: null, notes: null, visible: true, locked: false } }));
+  await payload(await api.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops } }));
+  await page.goto(`/studio/${scene.id}`);
+  const view = page.getByRole('group', { name: 'Scene viewport' }).last();
+  await expect(view).toHaveAttribute('data-shadow-lights', /^[46]$/, { timeout: 60_000 });
+  await expect(view).toHaveAttribute('data-render-stats', /fps/, { timeout: 60_000 });
+  await page.waitForTimeout(4000);
+  const b = (await view.locator('canvas').boundingBox())!;
+  await testInfo.attach('gobos.png', { body: await page.screenshot({ path: testInfo.outputPath('gobos.png') }), contentType: 'image/png' });
+  const floor = await patch(page, { x: b.x + b.width * 0.42, y: b.y + b.height * 0.58, width: b.width * 0.16, height: b.height * 0.12 });
+  console.log(JSON.stringify({ floor }));
+  expect(errors).toEqual([]);
+  expect(floor.mean).toBeGreaterThan(60);
+});
