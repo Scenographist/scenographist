@@ -44,7 +44,7 @@ import messageRoutes from "./routes/messages";
 import taskRoutes from "./routes/tasks";
 import assetRoutes from "./routes/assets";
 import briefDraftRoutes from "./routes/briefDrafts";
-import sessionRoutes from "./routes/sessions";
+import sessionRoutes from "./routes/account-sessions";
 import billingRoutes from "./routes/billing";
 import generationRoutes from "./routes/generation";
 import dressRoutes from "./routes/dress";
