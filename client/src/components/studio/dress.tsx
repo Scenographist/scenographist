@@ -3,7 +3,7 @@
  * a candidates strip, a fit row, the Dress all sheet and the budget bar.
  */
 import { useMemo, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as THREE from "three";
 import {
   dressSettings,
@@ -64,12 +64,15 @@ export function useEstimate(
   sceneId: string,
   objects: { objectId: string; quality: Quality; provider?: string }[],
 ) {
-  return useQuery<Estimate & { unit: string }>({
+  return useQuery({ ...estimateOptions(sceneId, objects), enabled: objects.length > 0 });
+}
+
+function estimateOptions(sceneId: string, objects: { objectId: string; quality: Quality; provider?: string }[]) {
+  return {
     queryKey: [`/api/scenes/${sceneId}/estimate`, JSON.stringify(objects)],
-    enabled: objects.length > 0,
     queryFn: async () =>
-      (await apiRequest("POST", `/api/scenes/${sceneId}/estimate`, { objects })).json(),
-  });
+      (await (await apiRequest("POST", `/api/scenes/${sceneId}/estimate`, { objects })).json()) as Estimate & { unit: string },
+  };
 }
 
 /**
@@ -85,16 +88,17 @@ function useRepeatPrices(sceneId: string, jobs: GenerationJob[]) {
     }),
   );
   const keys = Array.from(wanted.keys());
-  const prices = useEstimate(sceneId, Array.from(wanted.values()));
-  const creditsFor = (job: GenerationJob) =>
-    prices.data?.objects[keys.indexOf(`${job.quality ?? "draft"} ${job.provider}`)]?.credits;
+  // Each by itself: the server prices all of a request or none of it.
+  const prices = useQueries({ queries: Array.from(wanted.values()).map((object) => estimateOptions(sceneId, [object])) });
+  const priceOf = (job: GenerationJob) => prices[keys.indexOf(`${job.quality ?? "draft"} ${job.provider}`)];
+  const creditsFor = (job: GenerationJob) => priceOf(job)?.data?.objects[0]?.credits;
   return {
     creditsFor,
     label: (verb: string, job: GenerationJob) => {
       const credits = creditsFor(job);
       return credits !== undefined
-        ? `${verb} · ${credits} ${prices.data!.unit}`
-        : prices.error
+        ? `${verb} · ${credits} ${priceOf(job).data!.unit}`
+        : priceOf(job)?.error
           ? `${verb} · price unavailable`
           : `${verb} · pricing…`;
     },

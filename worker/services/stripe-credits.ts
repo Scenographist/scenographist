@@ -163,7 +163,8 @@ async function topUp(db: D1Database, event: StripeEvent): Promise<CreditPlan> {
  * Never more than the payment brought, less what expired or was taken back
  * before. What was already spent becomes debt. Computed in the statement, so two
  * partial refunds at once cannot both use the same remainder. A refund that the
- * bank sent back does not count.
+ * bank sent back does not count; the credits it gave back are a lot of their own,
+ * and what expired of those does.
  */
 const STANDS = `NOT EXISTS (SELECT 1 FROM credit_ledger f WHERE f.source_id = 'refund-failed:' || substr(e.source_id, 8))`;
 const takeBack = (kind: "refund" | "dispute_lost", sourceId: string, paymentRef: string, amount: number, at: number): Fragment => ({
@@ -172,7 +173,9 @@ const takeBack = (kind: "refund" | "dispute_lost", sourceId: string, paymentRef:
         CAST(granted * MIN(paid, returned + ?) / paid AS INTEGER) - CAST(granted * MIN(paid, returned) / paid AS INTEGER))),
       ?, id, payment_ref, ?, payment_currency, ?
     FROM (SELECT l.id, l.user_id, l.payment_ref, l.payment_currency, l.payment_amount AS paid, l.granted_microcredits AS granted,
-        COALESCE((SELECT -SUM(e.microcredits) FROM credit_ledger e WHERE e.lot_id = l.id AND e.kind IN ('expiry', 'refund', 'dispute_lost') AND ${STANDS}), 0) AS taken,
+        COALESCE((SELECT -SUM(e.microcredits) FROM credit_ledger e WHERE e.lot_id = l.id AND e.kind IN ('expiry', 'refund', 'dispute_lost') AND ${STANDS}), 0)
+          + COALESCE((SELECT -SUM(x.microcredits) FROM credit_ledger e JOIN credit_ledger x ON x.kind = 'expiry' AND x.lot_id = 'refund-failed:' || substr(e.source_id, 8)
+            WHERE e.lot_id = l.id AND e.kind = 'refund'), 0) AS taken,
         COALESCE((SELECT SUM(e.payment_amount) FROM credit_ledger e WHERE e.lot_id = l.id AND e.kind IN ('refund', 'dispute_lost') AND ${STANDS}), 0) AS returned
       FROM credit_lots l WHERE l.payment_ref = ? AND l.origin IN ('top_up', 'monthly_grant') AND l.payment_amount > 0)
     WHERE NOT EXISTS (SELECT 1 FROM credit_ledger WHERE source_id = ?)`,
@@ -223,18 +226,26 @@ async function refund(db: D1Database, event: StripeEvent): Promise<CreditPlan> {
   };
 }
 
-/** An open dispute stops new paid work. A lost one takes the credits back; a won one changes nothing. */
+/**
+ * An open dispute stops new paid work. A lost one takes the credits back; a won
+ * one changes nothing. A dispute that ends any other way, such as `prevented`,
+ * must not leave the account stopped for good. It is recorded like a won one:
+ * decided, nothing taken here. If the money went back to the buyer, a refund
+ * event takes the credits; the log line lets an operator check that it came.
+ */
 async function dispute(db: D1Database, event: StripeEvent): Promise<CreditPlan> {
   const item = event.data.object;
   const id = text(item.id), status = text(item.status), amount = integer(item.amount), ref = idOf(item.payment_intent);
   if (!id || !status || amount === null || amount <= 0) return alert("a dispute could not be read", event);
-  // The bank only asks a question; no money has moved.
-  if (status.startsWith("warning")) return NOTHING;
+  // The bank only asks a question; no money has moved. If one ever followed a dispute, its end ends that too.
+  if (status.startsWith("warning") && status !== "warning_closed") return NOTHING;
+  if (status === "warning_closed" && !(await db.prepare("SELECT 1 FROM credit_disputes WHERE id = ? AND status = 'open'").bind(id).first())) return NOTHING;
   const lot = await requireLot(db, event, ref);
   if (!lot) return NOTHING;
   const at = integer(event.created) ?? Math.floor(Date.now() / 1000);
-  const state = status === "won" || status === "lost" ? status : "open";
-  alert(`a payment dispute is ${state}`, event);
+  const ended = event.type === "charge.dispute.closed" || status === "prevented" || status === "warning_closed";
+  const state = status === "won" || status === "lost" ? status : ended ? "won" : "open";
+  alert(state === "won" && status !== "won" ? "a payment dispute ended without a decision; check whether the money was returned" : `a payment dispute is ${state}`, event);
   const closed = state === "open" ? null : at;
   return {
     precondition: NOTHING.precondition,

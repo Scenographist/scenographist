@@ -218,6 +218,22 @@ it("keeps Retry of a failed generation disabled with 'price unavailable' without
   expect(calls.some((c) => c.url.endsWith("/retry"))).toBe(false);
 });
 
+it("still prices a Retry when another job in the list has no price", async () => {
+  serve((url, init) => {
+    if (url.endsWith("/candidates"))
+      return Response.json([job("f1", "Bar counter", { status: "failed", error: "Timed out" }), job("f2", "Bar counter", { status: "failed", error: "Timed out", provider: "gone" })]);
+    if (!url.endsWith("/estimate")) return undefined;
+    const { objects } = JSON.parse(String(init?.body)) as { objects: { objectId: string; quality: string; provider?: string }[] };
+    return objects.some((o) => o.provider === "gone") ? Response.json({ error: "No verified quote" }, { status: 400 })
+      : Response.json({ objects: objects.map((o) => ({ ...o, credits: 7, minutes: 1 })), totalCredits: 7, totalMinutes: 1, unit: "credits", usdPerCredit: 0.02 });
+  });
+  wrap(<DressControls scene={scene} object={scene.objects[0]} />);
+  const alert = await screen.findByRole("alert");
+  expect((await within(alert).findByRole<HTMLButtonElement>("button", { name: "Retry · 7 credits" })).disabled).toBe(false);
+  const tiles = within(screen.getByRole("region", { name: "Candidates" }));
+  expect((await tiles.findByRole<HTMLButtonElement>("button", { name: "Retry · price unavailable" })).disabled).toBe(true);
+});
+
 it("prices Regenerate before it can run and disables it with 'price unavailable'", async () => {
   serve((url) =>
     url.endsWith("/candidates") ? Response.json([job("ok", "Bar counter", { assetKey: "users/u/a.glb" })]) : undefined,

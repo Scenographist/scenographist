@@ -6,7 +6,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../index";
-import { creditAccount, creditHistory, reconcileCredits } from "../services/credit-ledger";
+import { creditAccount, creditHistory, expireCredits, reconcileCredits } from "../services/credit-ledger";
 import { creditPolicy } from "../services/credit-policy";
 import { listPrices } from "../services/stripe";
 import { reserveWorkspaceCredits, settleWorkspaceCredits } from "../services/workspace-credits";
@@ -277,6 +277,19 @@ describe("refunds and disputes", () => {
     expect(await rows()).toEqual([["monthly_grant", 100], ["expiry", -100], ["refund", 0]]);
   });
 
+  it("does not take credits again that expired after a failed refund gave them back", async () => {
+    await link("cus_1");
+    const end = NOW + 3600, of = { payment_intent: "pi_in_1" };
+    await send(invoice("in_1", {}, { period: { end } }));
+    await send(refund("re_1", 2000, of)); await send(refund("re_1", 2000, { ...of, status: "failed" }));
+    expect((await account())!.available).toBe(100 * M);
+    await expireCredits(env.DB, null, end + 1).run();
+    await send(invoice("in_2", {}, { period: { end: end + 30 * 86_400 } }));
+    await send(refund("re_2", 2000, of));
+    expect(await account()).toMatchObject({ available: 100 * M, debt: 0 });
+    expect((await rows()).at(-1)).toEqual(["refund", 0]);
+  });
+
   it("waits for a pending refund, and gives the credits back when the bank rejects one", async () => {
     await send(paid());
     await send(refund("re_1", 1000, { status: "pending" }));
@@ -324,6 +337,19 @@ describe("refunds and disputes", () => {
     expect(await account()).toMatchObject({ frozen: false, available: available * M, debt: 0 });
     expect((await rows()).filter(([kind]) => kind === "dispute_lost")).toHaveLength(taken);
   });
+
+  it.each([["prevented", "charge.dispute.closed"], ["prevented", "charge.dispute.updated"], ["a_new_status", "charge.dispute.closed"], ["warning_closed", "charge.dispute.closed"]])(
+    "does not leave the account stopped when a dispute ends as %s (%s)", async (status, type) => {
+      await send(paid());
+      await send(dispute("needs_response"));
+      expect((await account())!.frozen).toBe(true);
+      await send({ ...dispute(status), type }); await send(dispute("needs_response"));
+      expect(await account()).toMatchObject({ frozen: false, available: 10 * M, debt: 0 });
+      expect(logged()).toContain("Stripe credits: a payment dispute ended without a decision; check whether the money was returned");
+      // The buyer got the money back: its refund takes the credits, once.
+      await send(refund("re_1", 1000));
+      expect(await account()).toMatchObject({ available: 0, debt: 0 });
+    });
 
   it("understands a decision that arrives before the dispute, and ignores a bank's question", async () => {
     await send(paid());

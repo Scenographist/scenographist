@@ -100,6 +100,10 @@ describe("Split into parts", () => {
     cleanup();
     mount(estimate({ hasModel: false }), [[]]);
     expect(await screen.findByText(/Dress this object/)).toBeTruthy();
+    cleanup();
+    mount(estimate({ price: null }), [[]]);
+    expect(await screen.findByText(/price is not available/)).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Split into parts" }).disabled).toBe(true);
   });
 
   it("offers Retry after a provider failure but not after a cancel", async () => {

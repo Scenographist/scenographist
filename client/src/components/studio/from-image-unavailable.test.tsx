@@ -29,15 +29,38 @@ function mount(estimate: object, start: () => Response, file = new File([new Uin
   return calls;
 }
 
-it("names an unavailable reconstruction host, states nothing ran or was charged, and starts no job", async () => {
+it("names an unavailable reconstruction host and starts nothing without a price", async () => {
   const calls = mount({ configured: false, price: null }, () => new Response(JSON.stringify({ error: refusal }), { status: 503 }));
-  // Before Start, the cost line names the missing host, not a missing price.
+  // The cost line names the missing host, not a missing price.
   expect((await screen.findByText(/^Estimate unavailable/)).textContent).toBe("Estimate unavailable · no image-to-layout host is set up");
-  fireEvent.click(await screen.findByText("Make blockout"));
+  const start = screen.getByRole<HTMLButtonElement>("button", { name: "Make blockout" });
+  expect(start.disabled).toBe(true);
+  fireEvent.click(start);
+  expect(calls.filter((c) => c.startsWith("POST /api/scenes/scene/image-layouts"))).toEqual([]);
+  // The picture is kept, and the price can be read again.
+  fireEvent.click(screen.getByRole("button", { name: "Check the price again" }));
+  await screen.findByText(/^Estimate unavailable/);
+  expect(screen.getByAltText("Reference")).toBeTruthy();
+  expect(calls.filter((c) => c.endsWith("/image-layouts/estimate"))).toHaveLength(2);
+});
+
+it("states that nothing ran or was charged when the host went away after the price was read", async () => {
+  const calls = mount(ready, () => new Response(JSON.stringify({ error: refusal }), { status: 503 }));
+  await screen.findByText("Estimate · 16 credits");
+  fireEvent.click(screen.getByText("Make blockout"));
   expect((await screen.findByText(new RegExp(refusal))).textContent).toBe(`${refusal}. Nothing was run and nothing was charged.`);
   expect(screen.queryByText("Reading the image into objects…")).toBeNull();
-  expect(calls.filter((c) => c.includes("/image-layouts/"))).toEqual(["GET /api/scenes/scene/image-layouts/estimate"]);
   expect(calls.filter((c) => c.startsWith("POST /api/scenes/scene/image-layouts"))).toHaveLength(1);
+});
+
+it("keeps the picture when the price changed, and asks for the new price", async () => {
+  mount(ready, () => Response.json({ error: "The price changed. Check it and confirm again.", details: { reason: "price_changed", credits: 16 } }, { status: 409 }));
+  await screen.findByText("Estimate · 16 credits");
+  fireEvent.click(screen.getByText("Make blockout"));
+  expect((await screen.findByRole("alert")).textContent).toContain("The price changed");
+  await screen.findByText("Estimate · 16 credits");
+  expect(screen.getByAltText("Reference")).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Make blockout" }).disabled).toBe(false);
 });
 
 it("shows a ready host's quote and an unpriced host differently from a missing host", async () => {

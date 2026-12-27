@@ -28,7 +28,7 @@ import { CostLine } from "@/components/ui/cost-line";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { uploadFailure } from "@/lib/upload-failure";
 import { apiRequest } from "@/lib/queryClient";
-import { paidRequest } from "@/lib/paid-request";
+import { paidRequest, priceChanged } from "@/lib/paid-request";
 import { serverReason } from "@/lib/request-reason";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
@@ -126,6 +126,7 @@ export function WorldInspector({
       }, price.credits);
     } catch (e) {
       setMessage(errorText(e instanceof Error ? e.message : "Could not start the world"));
+      if (priceChanged(e)) void estimate.refetch();
     } finally {
       setBusy(false);
     }
@@ -139,6 +140,7 @@ export function WorldInspector({
       await client.invalidateQueries({ queryKey: [`/api/scenes/${scene.id}/worlds/${object.id}/jobs`] });
     } catch (e) {
       setMessage(errorText(e instanceof Error ? e.message : "Retry failed"));
+      if (priceChanged(e)) void estimate.refetch();
     } finally {
       setBusy(false);
     }
@@ -252,16 +254,16 @@ export function WorldInspector({
             <CostLine state={estimate.isError ? "unavailable" : "estimating"} unavailableReason="price could not be read" />
           )}
           <Button
-            className="w-full"
+            className="h-auto min-h-9 w-full whitespace-normal aria-disabled:opacity-50"
+            // Not `disabled` while it works: that would drop the keyboard focus.
+            aria-disabled={busy || working || undefined}
             disabled={
               disabled ||
-              !priceReady ||
-              busy ||
-              working ||
+              (!priceReady && !busy && !working) ||
               (source === "text" && !prompt.trim()) ||
               ((source === "image" || source === "panorama") && !referenceKey)
             }
-            onClick={() => void generate()}
+            onClick={() => { if (!busy && !working) void generate(); }}
           >
             {working ? "Generating…" : params.state === "succeeded" ? "Generate again" : "Generate"}
             {!priceVerified ? " · price unavailable" : price ? ` · ${price.credits} ${estimate.data!.unit}` : ""}

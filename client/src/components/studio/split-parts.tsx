@@ -238,9 +238,9 @@ export function SplitParts({
     );
   const blocked =
     estimate.unavailable ??
-    (estimate.hasModel
-      ? null
-      : "Dress this object with a model before splitting it.");
+    (!estimate.hasModel
+      ? "Dress this object with a model before splitting it."
+      : estimate.price ? null : "The price is not available, so nothing can be started.");
   return (
     <section
       aria-label="Split into parts"

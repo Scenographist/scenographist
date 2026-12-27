@@ -88,6 +88,19 @@ describe.each(names)("%s", (name) => {
     expect(await state()).toEqual(NOTHING);
   });
 
+  it("recognises a press that ran before its price changed, and does not run it again", async () => {
+    offer(); await fund(100);
+    const press = { confirm: confirm() };
+    expect((await send(press)).status).toBeLessThan(300);
+    const after = await state(), row = priceTable.find((r) => r.kind === "image")!, was = row.credits;
+    row.credits = was + 1;
+    try {
+      const again = await send({ confirm: { ...press.confirm, credits: was + 1 } });
+      expect([again.status, await reason(again)]).toEqual([409, "already_finished"]);
+      expect(await state()).toEqual(after);
+    } finally { row.credits = was; }
+  });
+
   it("is refused without a balance that covers it", async () => {
     offer();
     const unfunded = await send({ confirm: confirm() });
@@ -347,7 +360,9 @@ describe("the spend ceiling (#547)", () => {
       await env.DB.prepare("INSERT OR IGNORE INTO project_chats (id, project_id, user_id, title) VALUES (?, ?, ?, 'C')").bind(goneChat, gone, user.id).run();
       seen.push((await routes[name]({ confirm: confirm() })).status);
     }
-    expect(seen).toEqual([500, 500, 429]);
+    // A message says that its chat is gone; its image goes too (chat-outputs.test.ts).
+    const lost = name === "message" ? 404 : 500;
+    expect(seen).toEqual([lost, lost, 429]);
     expect(await balance()).toEqual({ available: 100 * MICRO, reserved: 0, spent: 0 });
   });
 
@@ -370,8 +385,9 @@ it("shows credits left reserved by an unknown outcome to their owner and, as a c
   // Ten minutes: it may still be running.
   expect(await credits()).toEqual({ count: 0, items: [] });
   expect(await recoverySection(env)).toMatchObject({ status: "ok", data: { heldCredits: { count: 0, oldestAt: null } } });
-  await env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = 1700000000").run();
-  const since = "2023-11-14T22:13:20.000Z";
+  await ageReservations(30 * 86_400);
+  const at = await env.DB.prepare("SELECT created_at AS at FROM workspace_credit_reservations").first<number>("at");
+  const since = new Date(at! * 1000).toISOString();
   expect(await credits()).toEqual({ count: 1, items: [{ capability: "generation.image", reserved: PRICE * MICRO, since }] });
   const other = await registerUser("other-confirm@example.test");
   await fund(100, other.id);

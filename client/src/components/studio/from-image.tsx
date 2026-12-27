@@ -34,7 +34,7 @@ interface Proposed {
 type State =
   | { step: "empty" }
   | { step: "uploading" }
-  | { step: "confirm"; key: string; preview: string; price?: Estimate["price"]; configured?: boolean }
+  | { step: "confirm"; key: string; preview: string; price?: Estimate["price"]; configured?: boolean; pricing?: boolean; changed?: string }
   | { step: "working"; key: string; preview: string; jobId?: string }
   | { step: "done"; preview: string; jobId: string; objects: Proposed[] }
   | { step: "failed"; message: string; preview?: string };
@@ -109,21 +109,25 @@ function SceneFromImage({ scene }: { scene: Scene }) {
     if (!key) return setState(unfinished);
     // The stored picture, as the server will read it, not the local file.
     const preview = assetUrl(key);
-    setState({ step: "confirm", key, preview });
-    const est = await fetch(`/api/scenes/${scene.id}/image-layouts/estimate`, { credentials: "include" }).catch(() => null);
-    if (!est?.ok) return;
-    const { price, configured } = (await est.json()) as Estimate;
-    setState((s) => (s.step === "confirm" && s.key === key ? { ...s, price, configured } : s));
+    await confirm(key, preview);
   }
 
-  async function start(key: string, preview: string, credits?: number) {
+  /** Show the picture with the price as it is now. Nothing can be started before it is known. */
+  async function confirm(key: string, preview: string, changed?: string) {
+    setState({ step: "confirm", key, preview, pricing: true, changed });
+    const est = await fetch(`/api/scenes/${scene.id}/image-layouts/estimate`, { credentials: "include" }).catch(() => null);
+    const known = est?.ok ? ((await est.json().catch(() => null)) as Estimate | null) : null;
+    setState((s) => (s.step === "confirm" && s.key === key ? { ...s, pricing: false, price: known?.price ?? null, configured: known?.configured } : s));
+  }
+
+  async function start(key: string, preview: string, credits: number) {
     setState({ step: "working", key, preview });
     setNote(null);
     const res = await fetch(`/api/scenes/${scene.id}/image-layouts`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       // A new id every time: a lost answer sends the person to the queue, not to a second press.
-      body: JSON.stringify({ assetKey: key, ...(credits ? { confirm: { credits, operationId: crypto.randomUUID() } } : {}) }),
+      body: JSON.stringify({ assetKey: key, confirm: { credits, operationId: crypto.randomUUID() } }),
       credentials: "include",
     }).catch(() => null);
     // The job may exist. Starting another could run, and cost, twice.
@@ -135,7 +139,12 @@ function SceneFromImage({ scene }: { scene: Scene }) {
         preview,
         message: `${await errorText(res)}. Nothing was run and nothing was charged.`,
       });
-    if (!res.ok) return setState({ step: "failed", preview, message: await errorText(res) });
+    if (!res.ok) {
+      const reason = ((await res.clone().json().catch(() => null)) as { details?: { reason?: string } } | null)?.details?.reason;
+      const message = await errorText(res);
+      // The picture stays: only the price has to be read and confirmed again.
+      return reason === "price_changed" ? confirm(key, preview, message) : setState({ step: "failed", preview, message });
+    }
     const jobId = ((await res.json().catch(() => null)) as { jobId?: string } | null)?.jobId;
     if (!jobId) return setState(unknown);
     // Here and not only in the effect: the panel may have closed meanwhile.
@@ -258,8 +267,11 @@ function SceneFromImage({ scene }: { scene: Scene }) {
       {state.step === "confirm" && (
         <div className="space-y-2">
           <img src={state.preview} alt="Reference" className="max-h-32" />
+          {state.changed && <p role="alert">{state.changed}</p>}
           {state.price ? (
             <CostLine state="known" amount={state.price.credits} unit="credits" />
+          ) : state.pricing ? (
+            <CostLine state="estimating" />
           ) : (
             <CostLine
               state="unavailable"
@@ -268,9 +280,14 @@ function SceneFromImage({ scene }: { scene: Scene }) {
             />
           )}
           <div className="flex gap-2">
-            <Button size="sm" onClick={() => start(state.key, state.preview, state.price?.credits)}>
+            <Button size="sm" disabled={!state.price} onClick={() => state.price && void start(state.key, state.preview, state.price.credits)}>
               Make blockout
             </Button>
+            {!state.price && !state.pricing && (
+              <Button size="sm" variant="outline" onClick={() => void confirm(state.key, state.preview)}>
+                Check the price again
+              </Button>
+            )}
             <Button size="sm" variant="outline" onClick={() => setState({ step: "empty" })}>
               Cancel
             </Button>

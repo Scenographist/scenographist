@@ -50,7 +50,7 @@ monthly credits are granted and nothing is sold until those values exist.
 | `checkout.session.completed` or `async_payment_succeeded`, paid | The bought amount, if amount, currency, pack and account all match | payment |
 | `refund.*`, succeeded | Takes back the same share of the credits as of the money, less what already expired | refund |
 | `refund.*`, failed | Gives those credits back | refund |
-| `charge.dispute.*` | Open: no new paid work. Lost: takes the credits back. Won: nothing | dispute |
+| `charge.dispute.*` | Open: no new paid work. Lost: takes the credits back. Won, prevented or closed another way: nothing | dispute |
 
 - **The return page grants nothing.** Only a signed event does, and only in the Stripe
   mode (test or live) of the Worker's own key.
@@ -62,6 +62,11 @@ monthly credits are granted and nothing is sold until those values exist.
 - **Older and newer events:** since the Stripe API of March 2025 an invoice event no longer names
   the plan or the payment. Both are then read from Stripe, so the key needs to read prices and
   invoices. If Stripe does not answer, the event is refused and comes again.
+- **Disputes that end without a decision** are logged. Stripe's prevention refunds the buyer; check that
+  the refund event came and took the credits. This has not been tried against Stripe.
+- **Known limits:** a top-up records its price before tax, while Stripe refunds with tax, so a partial
+  refund would take too many credits once tax is charged. A dispute that is lost and later won keeps the
+  credits taken. One that is won and later lost takes them but stays "won", and reconciliation reports it.
 - **Before going live,** the webhook in Stripe must also send `invoice.paid`,
   `checkout.session.async_payment_succeeded`, `refund.created`, `refund.updated`,
   `refund.failed`, and `charge.dispute.created`, `.updated` and `.closed`.
@@ -76,7 +81,7 @@ Images already did. A command sends `credits` in its `guard`.
 | --- | --- | --- |
 | 409 | `confirmation_required`, `price_changed` | Show `details.credits` and ask again |
 | 409 | `operation_reused` | The id belongs to another request. Use a new one |
-| 409 | `already_submitted` | The first press is still being started. Look in Queue |
+| 409 | `already_submitted` | The first press is still open. Keep the id and look in Queue |
 | 409 | `already_finished` | It ended. For a Studio job: nothing started and nothing was charged |
 | 402 | `unfunded`, `insufficient`, `debt`, `frozen` | The account cannot pay |
 | 429 | `spend_ceiling` | The approved spending limit is reached |
@@ -86,8 +91,8 @@ first run's jobs then come back. `client/src/lib/paid-request.ts` does this for 
 dress all, retry, regenerate, split and world buttons. All credits of a run are reserved before anything is written, and a job that was not started gives its back.
 
 A scene breakdown is one charged call without a job row. Creating one and trying a failed one
-again both take `confirm`; the same confirmation again returns the first breakdown, or 409
-`already_submitted` for a retry. Without an approved price it is refused before anything is stored.
+again both take `confirm`; the same confirmation again returns the first breakdown. For a retry it
+is 409 `already_submitted` while the first is open, and `already_finished` once it has ended. Without an approved price it is refused before anything is stored.
 Editing by written command has no price and nothing charges for it, so its model call is refused
 wherever work is charged.
 
