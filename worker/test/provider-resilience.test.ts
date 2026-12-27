@@ -247,8 +247,9 @@ it("does not retry an old job that has no approved price", async () => {
 it("creates only one continuation for concurrent manual retry requests", async () => {
   await setup();
   // A priced job: 3D from a prompt has no approved price and is not retried (#838).
+  // It names no scene: one that is named and missing is refused as deleted (#1476).
   const message = { jobId: (await insertJob(env, {
-    userId, request: { kind: "object", provider: "tripo", userId, prompt: "Authored mock", quality: "draft", sceneId: "scene", objectId: "deck" } as GenerationRequest,
+    userId, request: { kind: "object", provider: "tripo", userId, prompt: "Authored mock", quality: "draft", objectId: "deck" } as GenerationRequest,
   })).id };
   await env.DB.prepare("DELETE FROM generation_jobs WHERE id != ?").bind(message.jobId).run();
   await env.DB.prepare(
