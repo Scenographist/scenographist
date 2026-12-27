@@ -27,6 +27,7 @@ function open(path: string, over: Record<string, unknown> = {}) {
     "/api/auth/user": { id: "u1", email: "project@example.test", firstName: "Sam", lastName: "Fixture", subscriptionTier: "concept" },
     "/api/projects": [{ id: "p1", title: "Gallery study", category: "stage-design", chatType: "concept", status: "draft", updatedAt: at(1) }],
     "/api/projects/p1": { id: "p1", title: "Gallery study", category: "stage-design", chatType: "concept" },
+    "/api/sessions": { items: [], next: null, counts: { active: 0, archived: 0 } },
     ...over,
   };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -48,6 +49,13 @@ afterEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
   window.history.replaceState(null, "", "/");
+});
+
+it("lists the project's open sessions, each opening on its scene", async () => {
+  open("/projects/p1", { "/api/sessions": { items: [{ id: "s1", title: "The reveal", projectId: "p1", sceneId: "sc1", sceneTitle: "Gallery A", origin: "session", state: "active", waiting: 0, updatedAt: at(3) }], next: null, counts: { active: 1, archived: 0 } } });
+  const part = within(await screen.findByRole("region", { name: "Sessions · 1" }));
+  expect(part.getByRole("heading", { name: "Sessions · 1", level: 2 })).toBeTruthy();
+  expect(href(/^The reveal/, part)).toMatch(/^\/studio\/sc1\?session=s1/);
 });
 
 it("lists the project's own scenes, newest first, each with a way into the Studio", async () => {

@@ -1,15 +1,18 @@
 import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
+import { partTitle } from "@/components/project/project-scenes";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { sessionHref, sessionNote, sessionsKey } from "@/lib/sessions";
 import type { SessionList } from "@shared/session-api";
 
-/** One project's open sessions, under its chats: the five newest, and the way to all of them. */
-export function ProjectSessions({ projectId }: { projectId: string }) {
+/** One project's open sessions: the five newest, and the way to all of them. Under its chats, or as a part of the project's page. */
+export function ProjectSessions({ projectId, part }: { projectId: string; part?: boolean }) {
   const { data, isError, isFetching, refetch } = useQuery<SessionList>({ queryKey: sessionsKey({ projectId, limit: "5" }), staleTime: 0 });
+  const Title = part ? "h2" : "h4";
   return (
-    <section aria-labelledby="project-sessions" className="space-y-1 border-t p-2 text-sm">
-      <h4 id="project-sessions" className="px-3 py-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Sessions{data && ` · ${data.counts.active}`}</h4>
+    <section aria-labelledby="project-sessions" className={cn("space-y-1 text-sm", part ? "-mx-3" : "border-t p-2")}>
+      <Title id="project-sessions" className={part ? `px-3 ${partTitle}` : "px-3 py-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground"}>Sessions{data && ` · ${data.counts.active}`}</Title>
       {data?.items.map((s) => {
         const words = (note: string) => (
           <>

@@ -19,6 +19,7 @@ function openProject(answer: () => Response) {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const path = new URL(String(input), "http://access.test").pathname;
     if (path === "/api/auth/user") return Response.json(user);
+    if (path === "/api/sessions") return Response.json({ items: [], next: null, counts: { active: 0, archived: 0 } });
     return path === "/api/projects/project-7" ? answer() : Response.json([]);
   }));
   window.history.replaceState(null, "", "/projects/project-7");

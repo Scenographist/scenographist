@@ -10,6 +10,7 @@ import { useAppContext } from "@/App";
 import { LoadFailed, noAccess } from "@/components/no-access";
 import { openDelete, openRename } from "@/components/lists/item-dialogs";
 import { lastUsed } from "@/components/project/delete-conversation";
+import { ProjectSessions } from "@/components/sessions/project-sessions";
 import { NewSceneHere, PartState, ProjectScenes, ResumeScene, partCard, partTitle } from "@/components/project/project-scenes";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
 import { Button } from "@/components/ui/button";
@@ -152,6 +153,7 @@ function ProjectPage({ id }: { id: string }) {
                 <p className={note}>Messages, outputs, parameters, saved versions and connectors are there.</p>
               </div>
             </section>
+            <ProjectSessions projectId={id} part />
             <nav aria-labelledby="project-more" className="space-y-1">
               <h2 id="project-more" className={partTitle}>Also in this project</h2>
               <ul className="flex flex-wrap gap-x-5">
