@@ -1,3 +1,4 @@
+import { EquipmentOffer } from "@/components/equipment/inspector";
 import { useQuery } from "@tanstack/react-query";
 import { resizeOps } from "@shared/resize";
 import { combinedBox, paletteOf, type Scene, type SceneObject, type SceneOp, type SceneLog } from "@shared/scene";
@@ -226,6 +227,7 @@ export function Inspector({
           <Section scene={scene} object={object} onEdit={onEdit} disabled={disabled} />
         ) : null;
       })()}
+      <EquipmentOffer key={`offer-${object.id}`} scene={scene} object={object} onEdit={onEdit} disabled={disabled} />
       {palette ? (
         <label className="block text-xs">
           Material
