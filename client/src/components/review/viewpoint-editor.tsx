@@ -33,6 +33,8 @@ type SavedList = { stops: ReviewViewpoint[]; revision?: string };
 /** The same stops in the same order; one that was just saved here has no id yet. */
 const same = (a: ReviewViewpoint[], b: ReviewViewpoint[]) =>
   a.length === b.length && a.every((v, i) => JSON.stringify({ ...v, id: v.id && b[i].id }) === JSON.stringify({ ...b[i], id: v.id && b[i].id }) && (!v.id || v.id === b[i].id));
+/** The dock is low: what is said under the list would otherwise be out of sight. */
+const showNew = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: "start" });
 
 /**
  * Guided review stops (#19) for one take, edited in Studio. Stops saved with a
@@ -63,8 +65,11 @@ export function ViewpointEditor({
   const [base, setBase] = useState<SavedList>({ stops: [] });
   const [state, setState] = useState<"idle" | "saving" | "failed">("idle");
   const [error, setError] = useState("");
+  const [refused, setRefused] = useState(false);
   const [noView, setNoView] = useState(false);
   const section = useRef<HTMLElement>(null);
+  /** A list that came in while something was being edited. */
+  const waiting = useRef(false);
   // Only this take's own stops are edited here; scene-wide ones are shown below.
   const own = (stops.data?.viewpoints ?? []).filter((v) => (v.takeId ?? null) === (takeId ?? null));
   const shared = (stops.data?.viewpoints ?? []).filter((v) => (v.takeId ?? null) !== (takeId ?? null));
@@ -83,8 +88,16 @@ export function ViewpointEditor({
   };
   // A list that comes in never takes away what somebody is still editing.
   useEffect(() => {
-    if (stops.data && (!dirty || same(draft, latest.stops))) adopt(latest);
+    if (!stops.data) return;
+    waiting.current = dirty && !same(draft, latest.stops);
+    if (!waiting.current) adopt(latest);
   }, [stops.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Once the edit is taken back, the list that came in is shown after all.
+  useEffect(() => {
+    if (dirty || !waiting.current) return;
+    waiting.current = false;
+    adopt(latest);
+  }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
   const outdated = dirty && !!stops.data && latest.revision !== base.revision && !same(draft, latest.stops);
   const move = (i: number, d: number) =>
     setDraft((list) => {
@@ -117,6 +130,7 @@ export function ViewpointEditor({
       });
       const saved = (await answer.json()) as Omit<Stops, "cameras">;
       const kept = saved.viewpoints.filter((v) => (v.takeId ?? null) === (takeId ?? null)).map(editable);
+      waiting.current = false;
       setBase({ stops: kept, revision: saved.revision });
       // What was typed while this was being saved is not in it.
       setDraft((now) => (now === sent ? kept : now));
@@ -124,6 +138,7 @@ export function ViewpointEditor({
       setState("idle");
     } catch (e) {
       setState("failed");
+      setRefused(errorStatus(e) === 409);
       setError(e instanceof Error ? serverReason(e.message) : "Could not save the stops");
       // Refused as outdated, or no answer: see what is stored now. The draft stays.
       if ([409, undefined].includes(errorStatus(e))) await client.invalidateQueries({ queryKey: key });
@@ -193,11 +208,16 @@ export function ViewpointEditor({
         {noView && "Open a 3D view first. The stop is saved from its camera."}
       </p>
       {outdated && (
-        <div role="alert" className="space-y-2 text-sm" data-testid="viewpoints-outdated">
+        <div key={latest.revision} ref={showNew} role="alert" className="space-y-2 text-sm" data-testid="viewpoints-outdated">
           <p>
             The saved stops were changed somewhere else, so yours are not saved. They are still in the list above. Saved now:{" "}
             {latest.stops.map((v) => v.name).join(", ") || "no stops"}.
           </p>
+          {state === "failed" && !refused && (
+            <p ref={showNew} className="text-destructive">
+              {error}
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
@@ -215,7 +235,7 @@ export function ViewpointEditor({
               size="sm"
               variant="outline"
               onClick={() => {
-                section.current?.focus();
+                section.current?.focus({ preventScroll: true });
                 void save(latest.revision);
               }}
               disabled={state === "saving" || draft.some((v) => !v.name.trim())}
@@ -226,7 +246,7 @@ export function ViewpointEditor({
         </div>
       )}
       {state === "failed" && !outdated && dirty && (
-        <p role="alert" className="text-sm text-destructive">
+        <p ref={showNew} role="alert" className="text-sm text-destructive">
           {error}
         </p>
       )}

@@ -26,7 +26,7 @@ beforeEach(() => {
     return list();
   }));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); Reflect.deleteProperty(Element.prototype, "scrollIntoView"); });
 
 const names = () => screen.queryAllByRole("textbox").map((i) => (i as HTMLInputElement).value);
 const rename = (to: string, i = 0) => fireEvent.change(screen.getAllByRole("textbox")[i], { target: { value: to } });
@@ -69,6 +69,40 @@ it("replaces the saved stops only when told to, and asks again after yet another
   press("Replace the saved stops with mine");
   await waitFor(() => expect(stored.map((v) => v.name)).toEqual(["Mine"]));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+it("says why the saved stops were not replaced, and brings what it says into sight", async () => {
+  const shown: string[] = [];
+  Element.prototype.scrollIntoView = function (this: Element) { shown.push(this.textContent ?? ""); };
+  await open();
+  stored = [stop("vp-2", "Second tab")];
+  rename("Mine");
+  press("Save stops");
+  const notice = await screen.findByTestId("viewpoints-outdated");
+  expect(shown.at(-1)).toContain("Saved now: Second tab.");
+  expect(notice.textContent).not.toContain("changed somewhere else in the meantime");
+  instead = () => json({ error: "Too many requests. Please try again later." }, 429);
+  press("Replace the saved stops with mine");
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Too many requests."));
+  expect(shown.at(-1)).toBe("Too many requests. Please try again later.");
+  instead = () => { throw new TypeError("Failed to fetch"); };
+  press("Replace the saved stops with mine");
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("could not be reached"));
+  expect([names(), stored.map((v) => v.name)]).toEqual([["Mine"], ["Second tab"]]);
+  stored = [stop("vp-3", "Third tab")];
+  press("Replace the saved stops with mine");
+  await waitFor(() => expect(shown.at(-1)).toContain("Saved now: Third tab."));
+});
+
+it("shows the list that came in once the typing is taken back", async () => {
+  await open();
+  rename("Typing");
+  stored = [stop("vp-2", "Second tab")];
+  await act(() => queryClient.invalidateQueries());
+  await screen.findByText(/Saved now: Second tab\./);
+  rename("Door");
+  await waitFor(() => expect(names()).toEqual(["Second tab"]));
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("shows a list that comes in, unless something is being edited", async () => {
