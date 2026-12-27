@@ -47,10 +47,16 @@ it("reads the older answer too, where the subscription holds the date", async ()
 
 it.each([
   ["at the end of the month", { cancel_at_period_end: true }, END],
-  ["on a set day", { cancel_at: END + 86_400 }, END + 86_400],
+  ["on a set day before then", { cancel_at: END - 86_400 }, END - 86_400],
+  ["on the day the month ends", { cancel_at: END }, END],
 ])("says that it ends, and does not renew, when it is cancelled %s", async (_, extra, at) => {
   listed(subscription(extra));
   expect(await ask()).toEqual({ ...NOTHING, endsAt: iso(at) });
+});
+
+it("says that it renews first when it ends after this month, without an amount for a month that can be short", async () => {
+  listed(subscription({ cancel_at: END + 340 * 86_400 }));
+  expect(await ask()).toEqual({ ...NOTHING, renewsAt: iso(END), endsAt: iso(END + 340 * 86_400) });
 });
 
 it.each([
@@ -64,6 +70,8 @@ it.each([
 
 it.each([
   ["a planned change", { schedule: "sub_sched_1" }], ["a pause", { pause_collection: { behavior: "void" } }],
+  ["an end when the month is not known", { cancel_at: END, items: { data: [{ price }] } }],
+  ["a later end while payment is paused", { cancel_at: END + 86_400, pause_collection: { behavior: "void" } }],
   ["a date that has passed", { items: { data: [{ ...item, current_period_end: NOW - 60 }] } }],
   ["no date", { items: { data: [{ price }] } }], ["no items", { items: { data: [] } }],
   ["another plan than the one recorded", { items: { data: [{ ...item, price: { ...price, lookup_key: "production" } }] } }],

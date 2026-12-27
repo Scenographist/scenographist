@@ -154,9 +154,13 @@ function renewalOf(subscription: StripeSubscription): PlanRenewal {
   const periodEnd = item?.current_period_end ?? subscription.current_period_end;
   const later = (at: unknown) => (typeof at === "number" && Number.isSafeInteger(at) && at * 1000 > Date.now() ? new Date(at * 1000).toISOString() : null);
   const cancelAt = subscription.cancel_at ?? (subscription.cancel_at_period_end ? periodEnd : null);
-  if (cancelAt || subscription.cancel_at_period_end) return { ...NO_RENEWAL, endsAt: later(cancelAt) };
+  // An end after this month is no reason to say that the plan does not renew: it is charged until then.
+  const renewsFirst = !!cancelAt && !(periodEnd && cancelAt <= periodEnd);
+  if (!renewsFirst && (cancelAt || subscription.cancel_at_period_end)) return { ...NO_RENEWAL, endsAt: later(cancelAt) };
   const renewsAt = subscription.schedule || subscription.pause_collection ? null : later(periodEnd);
   if (!renewsAt) return NO_RENEWAL;
+  // Without an amount: the last month can be a short one.
+  if (renewsFirst) return { ...NO_RENEWAL, renewsAt, endsAt: later(cancelAt) };
   const { unit_amount: amount, currency, recurring } = item.price;
   const plain = !others.length && (item.quantity ?? 1) === 1 && recurring?.interval === "month" && (recurring.interval_count ?? 1) === 1
     && !subscription.discount && !subscription.discounts?.length && !subscription.automatic_tax?.enabled;

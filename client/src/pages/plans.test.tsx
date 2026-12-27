@@ -102,6 +102,7 @@ it.each([
   ["renews", renewal(), `Renews on ${day} at $49 a month.`],
   ["renews for an amount that is not certain", renewal({ amount: null, currency: null }), `Renews on ${day}.`],
   ["ends", renewal({ renewsAt: null, endsAt: "2099-01-14T12:00:00.000Z", amount: null, currency: null }), `Ends on ${day} and does not renew.`],
+  ["renews and ends later", renewal({ endsAt: "2099-03-20T12:00:00.000Z", amount: null, currency: null }), `Renews on ${day}. Ends on ${new Date("2099-03-20T12:00:00.000Z").toLocaleDateString(undefined, { dateStyle: "medium" })}.`],
 ])("shows on the current plan alone when it %s", async (_, answer, text) => {
   open(() => Response.json({ data: products }), "studio", "none", () => Response.json(answer));
   expect((await within(await screen.findByTestId("plan-card-studio")).findByTestId("plan-renewal")).textContent).toBe(text);

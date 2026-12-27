@@ -180,12 +180,12 @@ Stripe is asked (a read) only while an attempt is unsettled. Nothing is written.
 
 `GET /api/billing/plan` reads the caller's subscriptions from Stripe each time and stores nothing:
 `renewsAt`, `endsAt`, `amount` (one month, smallest unit) and `currency`. `endsAt` replaces `renewsAt`
-when the plan is set to stop.
+when the plan stops by the end of the paid month. If it is set to stop later, both are given: it renews until then.
 
 - Every field is null when Stripe cannot be read, for the free plan, for an account without a customer
   record, while Stripe names another plan than the one recorded here, and while a change or a pause is
   planned in Stripe. Screens then show no date.
-- `amount` is null when the next charge can differ from the plan's price: a discount, tax, or more than
-  one item.
+- `amount` is null when the next charge can differ from the plan's price: a discount, tax, more than
+  one item, or a planned end.
 - The date never comes from the credits: their expiry is not the renewal, and used-up credits are not listed.
 - Changing or leaving a plan stays in Stripe's billing portal.

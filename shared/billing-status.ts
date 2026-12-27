@@ -11,7 +11,7 @@ export type PendingCheckout = "none" | "open" | "confirming" | "unknown";
  */
 export interface PlanRenewal {
   renewsAt: string | null;
-  /** Set when the plan stops instead of renewing. */
+  /** Set when the plan is set to stop. With `renewsAt` as well, it renews before that. */
   endsAt: string | null;
   /** The price of one month in the currency's smallest unit; null when the next charge can differ from it. */
   amount: number | null;

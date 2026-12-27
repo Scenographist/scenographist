@@ -22,10 +22,10 @@ function Renewal({ user }: { user: { id: string } & BillingUser }) {
     queryFn: async () => (await apiRequest("GET", "/api/billing/plan")).json(),
     staleTime: 0,
   });
-  if (data?.endsAt) return <p className="text-sm" data-testid="plan-renewal">Ends on {planDate(data.endsAt)} and does not renew.</p>;
+  if (data?.endsAt && !data.renewsAt) return <p className="text-sm" data-testid="plan-renewal">Ends on {planDate(data.endsAt)} and does not renew.</p>;
   if (!data?.renewsAt) return null;
   const price = formatStripeUnitAmount(data.amount, data.currency);
-  return <p className="text-sm" data-testid="plan-renewal">Renews on {planDate(data.renewsAt)}{price && ` at ${price} a month`}.</p>;
+  return <p className="text-sm" data-testid="plan-renewal">Renews on {planDate(data.renewsAt)}{price && ` at ${price} a month`}.{data.endsAt && <> Ends on {planDate(data.endsAt)}.</>}</p>;
 }
 
 /** The plan cards and the way to Stripe's billing page, the same in Settings and on Plans. `className` lays out the cards. */
