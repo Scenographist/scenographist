@@ -45,5 +45,5 @@ export async function beginSignIn(db: D1Database, email: string, at = Date.now()
 export const signInSucceeded = async (db: D1Database, email: string) =>
   db.prepare("DELETE FROM sign_in_failures WHERE account_hash = ?").bind(await signInKey(email)).run();
 
-export const pruneSignInFailures = (env: Env, at: number) =>
+export const pruneSignInFailures = async (env: Env, at: number) =>
   env.DB.prepare("DELETE FROM sign_in_failures WHERE last_at <= ?").bind(Math.floor(at / 1000) - FORGET_AFTER).run();
