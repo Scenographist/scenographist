@@ -25,13 +25,14 @@ import { readScene as readSceneSnapshot } from "../takes";
 import { liveScene } from "../../db/deleted";
 import {
   applyCommand,
-  commandJobs,
   planCommands,
   planContext,
+  type AppliedCommand,
   type BlockedRow,
   type OperationRow,
 } from "../sceneCommands";
 import {
+  appliedProposal,
   applyProposal,
   createProposal,
   getProposal,
@@ -385,6 +386,10 @@ async function runCalls(caller: Caller, sceneId: string, calls: ToolCall[]) {
   return commandResult(caller, sceneId, result);
 }
 
+/** The paid rows that did not start, only when there are any. */
+const notStarted = (result: Pick<AppliedCommand, "notStarted"> & Partial<AppliedProposal>) =>
+  result.notStarted.length ? { notStarted: result.notStarted, restProposalId: result.restProposalId ?? null } : {};
+
 async function commandResult(caller: Caller, sceneId: string, result: Awaited<ReturnType<typeof applyCommand>> & Partial<AppliedProposal>) {
   const after = await readScene(caller, sceneId);
   await touchLink(caller, sceneId, after.revision);
@@ -397,7 +402,7 @@ async function commandResult(caller: Caller, sceneId: string, result: Awaited<Re
     takeId: result.takeId,
     jobs: result.jobs,
     rows: result.rows.map(rowView),
-    ...(result.notStarted.length ? { notStarted: result.notStarted, restProposalId: result.restProposalId ?? null } : {}),
+    ...notStarted(result),
     objects: after.objects.filter((o) => touched.has(o.id)),
   };
 }
@@ -507,8 +512,9 @@ async function callTool(
     const proposal = await service(() => getProposal(caller.env, caller.userId, proposalId));
     if (proposal.tokenId !== caller.token.id) throw new ToolError("Proposal not found", { status: 404 });
     await checkSceneScope(caller, proposal.sceneId);
-    if (proposal.status === "applied" && proposal.commandId)
-      return { applied: true, proposalId, status: "applied", commandId: proposal.commandId, jobs: (await commandJobs(caller.env, caller.userId, proposal.commandId)).map((j) => j.id) };
+    const earlier = proposal.status === "applied" && (await service(() => appliedProposal(caller.env, caller.userId, proposal)));
+    if (earlier)
+      return { applied: true, proposalId, status: "applied", commandId: proposal.commandId, jobs: earlier.jobs, ...notStarted(earlier) };
     if (proposal.status === "rejected")
       throw new ToolError("The user rejected this proposal; nothing was applied", { status: 409, proposal: "rejected" });
     if (!(await tokenMaySpend(caller.env, caller.token.id)))

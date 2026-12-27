@@ -207,8 +207,10 @@ describe("a refused World request", () => {
   it("changes nothing in the scene, and the World that is being made is finished and charged", async () => {
     const { id, worldId } = await world(), before = await scene();
     await fund(WORLD);
-    const answers = await Promise.all([ask({ worldId }), ask({ worldId, prompt: "a harbour" }), ask()]);
+    const answers = await Promise.all([ask({ worldId, prompt: "a desert" }), ask({ worldId, prompt: "a harbour" }), ask()]);
     expect(answers.map((r) => r.status)).toEqual([402, 402, 402]);
+    // The same request again is no new one: it finds the World that is being made.
+    expect(((await (await ask({ worldId })).json()) as { job: { id: string } }).job.id).toBe(id);
     expect([await scene(), await count("generation_jobs"), await count("workspace_credit_reservations")]).toEqual([before, 1, 1]);
     await alarm(id);
     expect((await object(worldId)).params).toMatchObject({ state: "succeeded", prompt: "a city at dusk" });

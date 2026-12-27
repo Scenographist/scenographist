@@ -113,6 +113,15 @@ describe("Dress all", () => {
     expect((await dressAll()).body.jobs.map((j: any) => j.objectId)).toEqual(["deck", "second"]);
   });
 
+  it("says in the estimate which requests are not made again", async () => {
+    const marks = async (quality = "draft") => (await read(await post(`/api/scenes/${sceneId}/estimate`, { objects: OBJECTS.map((objectId) => ({ objectId, quality })) }))).body.objects.map((o: any) => o.already);
+    await dressAll(["deck", "second"]);
+    expect(await marks()).toEqual([true, true, undefined]);
+    expect(await marks("final")).toEqual([undefined, undefined, undefined]);
+    await env.DB.prepare("UPDATE generation_jobs SET status = 'failed', error = 'Refused' WHERE object_id = 'deck'").run();
+    expect(await marks()).toEqual([undefined, true, undefined]);
+  });
+
   it("starts nothing at another price or provider than the one shown, and names the current one", async () => {
     await withPrice(PRICE + 1, async () => {
       const { status, body } = await dressAll();
@@ -166,6 +175,37 @@ describe("one object", () => {
   });
 });
 
+describe("a World", () => {
+  const WORLD = priceTable.find((r) => r.kind === "world" && r.quality === "draft")!.credits;
+  beforeEach(() => {
+    undo.push(overrideProvider("worldlabs", { termsStatus: "confirmed", checkedOn: "2026-12-27", doc: "worldlabs" }));
+    settings.WORLDLABS_API_KEY = "synthetic";
+    undo.push(() => { delete settings.WORLDLABS_API_KEY; });
+  });
+  const ask = async (body: object) => read(await post(`/api/scenes/${sceneId}/worlds`, { source: "text", prompt: "a city", quality: "draft", prices: [{ credits: WORLD, provider: "worldlabs" }], ...body }));
+
+  it("is made once per action, also when it arrives three times at once, and shows the earlier job afterwards", async () => {
+    const operationId = crypto.randomUUID();
+    const all = await Promise.all([1, 2, 3].map(() => ask({ operationId })));
+    const made = all.find((r) => r.status === 202)!.body;
+    await env.DB.prepare("UPDATE generation_jobs SET status = 'succeeded'").run();
+    expect(await ask({ operationId })).toMatchObject({ status: 202, body: { job: { id: made.job.id, status: "succeeded" }, world: { id: made.job.objectId } } });
+    expect([(await jobs()).length, await reserved()]).toEqual([1, WORLD]);
+    expect((await getScene(user, sceneId)).objects.filter((o) => o.kind === "world")).toHaveLength(1);
+  });
+
+  it("finds the equal request that still runs for the same world, but makes another one", async () => {
+    const { body: { job } } = await ask({});
+    const same = { worldId: job.objectId };
+    expect((await ask(same)).body.job.id).toBe(job.id);
+    expect([(await jobs()).length, await reserved()]).toEqual([1, WORLD]);
+    expect((await ask({ ...same, prompt: "a harbour" })).body.job.id).not.toBe(job.id);
+    // The world shows the harbour now, so the city is a new request.
+    expect((await ask(same)).body.job.id).not.toBe(job.id);
+    expect(await jobs()).toHaveLength(3);
+  });
+});
+
 describe("Retry failed", () => {
   let failed: string[];
   beforeEach(async () => {
@@ -182,11 +222,22 @@ describe("Retry failed", () => {
     await fund(PRICE * 3 - 1);
     expect((await retry()).status).toBe(402);
     await fund(PRICE * 3);
-    expect((await retry({ jobs: failed.map((id) => ({ id, price: SHOWN })), runCredits: PRICE * 4 })).status).toBe(402);
+    // The rest of the run, in another scene, counts and is compared too.
+    const elsewhere = (await createScene(user)).id;
+    await env.DB.prepare(
+      `INSERT INTO generation_jobs (id, user_id, kind, status, error, prompt, refined_prompt, provider, scene_id, object_id, quality, request_json, created_at, updated_at)
+       SELECT 'failed-elsewhere', user_id, kind, status, error, prompt, refined_prompt, provider, ?, object_id, quality, request_json, created_at, updated_at FROM generation_jobs WHERE id = ?`,
+    ).bind(elsewhere, failed[0]).run();
+    const run = (price: object) => ({ jobs: failed.map((id) => ({ id, price: SHOWN })), later: [{ id: "failed-elsewhere", price }] });
+    expect((await retry(run(SHOWN))).status).toBe(402);
+    await fund(PRICE * 4);
+    expect((await retry(run({ ...SHOWN, provider: "tripo" }))).body.details.reason).toBe("price_changed");
     expect((await retry({})).body.details.reason).toBe("confirmation_required");
     await withPrice(PRICE + 1, async () => expect((await retry()).body.details.reason).toBe("price_changed"));
-    expect(await jobs()).toHaveLength(3);
-    expect((await retry()).body.retried).toEqual(failed);
+    expect(await jobs()).toHaveLength(4);
+    // Checked with this scene, but only sent by a request of its own.
+    expect((await retry(run(SHOWN))).body).toMatchObject({ retried: failed, skipped: [] });
+    expect(await jobs()).toHaveLength(7);
   });
 
   it("sends only the jobs that were confirmed, and names one that needs no retry", async () => {
@@ -252,6 +303,16 @@ describe("Apply", () => {
     revision = again.body.restRevision;
     expect((await apply(again.body.notStarted.map((n: any) => calls[n.index]))).status).toBe(201);
     expect([await jobs(), await reserved()]).toEqual([OBJECTS, PRICE * 3]);
+  });
+
+  it("changes and starts nothing while the earlier result of one object is unknown", async () => {
+    await apply([regenerate("second")]);
+    await env.DB.prepare("UPDATE generation_jobs SET status = 'failed', status_reason = 'provider-outcome-unknown'").run();
+    revision = (await getScene(user, sceneId)).revision;
+    const { status, body } = await apply([raise, ...three]);
+    expect([status, body.error]).toEqual([422, expect.stringMatching(/^second: The provider outcome is unknown/)]);
+    expect([(await getScene(user, sceneId)).revision, await jobs()]).toEqual([revision, ["second"]]);
+    expect((await apply([raise, three[0], three[2]])).body.notStarted).toEqual([]);
   });
 
   it("can be sent again unchanged when nothing was done", async () => {
@@ -331,11 +392,35 @@ describe("a proposal of a connected app", () => {
       rest = body.restProposalId;
     });
     expect(await waiting()).toMatchObject([{ id: rest, credits: PRICE * 2, rows: [{ index: 0, objectId: "second" }, { index: 1, objectId: "third" }] }]);
-    expect((await approve(id)).status).toBe(409);
+    expect(await approve(id)).toMatchObject({ status: 409, body: { error: "Proposal was already applied. Started: deck. Not started: second, third." } });
     expect(await jobs()).toEqual(["deck"]);
     const done = await approve(rest, [SHOWN, SHOWN]);
     expect(done).toMatchObject({ status: 201, body: { notStarted: [], restProposalId: null } });
     expect([await jobs(), await reserved(), await waiting()]).toEqual([OBJECTS, PRICE * 3, []]);
+  });
+
+  it("stays waiting while the earlier result of one of its objects is unknown", async () => {
+    const id = await propose(await token());
+    await post(`/api/scenes/${sceneId}/dress`, { objectId: "second", quality: "draft", prices: [SHOWN] });
+    await env.DB.prepare("UPDATE generation_jobs SET status = 'failed', status_reason = 'provider-outcome-unknown'").run();
+    expect(await approve(id)).toMatchObject({ status: 422, body: { error: expect.stringContaining("second: The provider outcome is unknown") } });
+    expect([await jobs(), (await waiting()).map((p) => p.id)]).toEqual([["second"], [id]]);
+  });
+
+  it("still says what started when the rest cannot be saved", async () => {
+    const id = await propose(await token());
+    await env.DB.prepare("CREATE TRIGGER refuse_rest BEFORE INSERT ON mcp_proposals BEGIN SELECT RAISE(ABORT, 'synthetic'); END").run();
+    await env.DB.prepare("CREATE TRIGGER refuse_link BEFORE UPDATE OF command_id ON mcp_proposals BEGIN SELECT RAISE(ABORT, 'synthetic'); END").run();
+    try {
+      await refusing("second", async () => expect(await approve(id)).toMatchObject({
+        status: 201, body: { jobs: [expect.any(String)], notStarted: [{ objectId: "second" }, { objectId: "third" }], restProposalId: null },
+      }));
+    } finally {
+      await env.DB.prepare("DROP TRIGGER refuse_rest").run();
+      await env.DB.prepare("DROP TRIGGER refuse_link").run();
+    }
+    expect((await approve(id)).body.error).toContain("its result is not known yet");
+    expect(await jobs()).toEqual(["deck"]);
   });
 
   it("does not wait again when its result could not be recorded", async () => {
@@ -371,7 +456,10 @@ describe("a proposal of a connected app", () => {
       const { structuredContent } = await tool(spender, "apply_proposal", { proposalId: id });
       expect(structuredContent).toMatchObject({ applied: true, cost: { credits: PRICE * 2 }, notStarted: [{ objectId: "third" }], restProposalId: expect.any(String) });
     });
-    expect((await tool(spender, "apply_proposal", { proposalId: id })).structuredContent.jobs).toHaveLength(2);
+    // Asked again after a lost answer: the same account, with the proposal that waits.
+    expect((await tool(spender, "apply_proposal", { proposalId: id })).structuredContent).toMatchObject({
+      applied: true, jobs: [expect.any(String), expect.any(String)], notStarted: [{ objectId: "third" }], restProposalId: (await waiting())[0].id,
+    });
     expect(await jobs()).toEqual(["deck", "second"]);
   });
 });

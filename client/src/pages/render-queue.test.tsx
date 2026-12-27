@@ -435,7 +435,7 @@ it("with a provider filter, retry all sends only the shown jobs, not every faile
   // One request, so that the whole run is checked first, naming the shown job and its price only.
   await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toEqual([{
     url: "/api/scenes/s1/jobs/retry-failed", method: "POST",
-    body: { jobs: [{ id: "fail-0001", price: { credits: 2, provider: "meshy" } }], runCredits: 2 },
+    body: { jobs: [{ id: "fail-0001", price: { credits: 2, provider: "meshy" } }] },
   }]));
 });
 
@@ -460,7 +460,8 @@ describe("a run of retries over two scenes", () => {
     });
     expect(await screen.findByText("Started: Sofa. Not started: Lamp (Job is still running), Desk (There are not enough credits for this).")).toBeTruthy();
     expect(screen.getByText("Some jobs were not retried")).toBeTruthy();
-    expect(posts().map((c) => (c.body as { runCredits: number }).runCredits)).toEqual([7, 3]);
+    // The first request also names what is still to come, so that all of it is checked before anything starts.
+    expect(posts().map((c) => (c.body as { later?: unknown }).later)).toEqual([[{ id: "fail-0003", price: { credits: 3, provider: "meshy" } }], undefined]);
   });
 
   it("stops at the first scene when the whole run is refused, and shows the reason in plain words", async () => {
@@ -474,6 +475,19 @@ describe("a run of retries over two scenes", () => {
     expect((await screen.findAllByText(/Not known: Sofa \(No answer\. The list shows whether it started/)).length).toBeGreaterThan(0);
     expect(screen.queryByText(/Nothing was sent or charged/)).toBeNull();
   });
+});
+
+it("does not call a single retry refused when there was no answer", async () => {
+  serve({
+    "/api/jobs/tree": tree([group("s1", "Lobby", [job({ id: "fail-0001", objectName: "Sofa", status: "failed", retryCost: 2 })])]),
+    "/api/jobs/fail-0001/retry": () => { throw new TypeError("Failed to fetch"); },
+  });
+  withClient(<><RenderQueue /><Toaster /></>);
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Result not known yet")).toBeTruthy();
+  expect(screen.getByText("Sofa: No answer. The list shows whether it started; a job is never retried twice.")).toBeTruthy();
+  expect(screen.queryByText("Retry refused")).toBeNull();
 });
 
 it("leaves Enter to the Retry button inside a row instead of opening the job", async () => {

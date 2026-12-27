@@ -75,6 +75,8 @@ const sceneKey = (g: JobSceneGroup) => g.sceneId ?? "none";
 /** The price a retry was shown with; null when it has none. */
 const retryPrice = (j: JobChild) => (j.retryCost !== null && j.provider ? { credits: j.retryCost, provider: j.provider } : null);
 const jobLabel = (j: JobChild) => j.objectName ?? j.id.slice(0, 8);
+const confirmed = (j: JobChild) => ({ id: j.id, price: retryPrice(j) });
+const NO_ANSWER = "No answer. The list shows whether it started; a job is never retried twice.";
 /** Sum of retry estimates, or null when any job has no estimate. */
 const sumCosts = (jobs: JobChild[]) =>
   jobs.every((j) => j.retryCost !== null) ? jobs.reduce<number>((s, j) => s + (j.retryCost ?? 0), 0) : null;
@@ -473,17 +475,20 @@ export default function RenderQueue() {
           const price = retryPrice(j);
           try {
             await apiRequest("POST", `/api/jobs/${j.id}/retry`, price ? { prices: [price] } : {});
+          } catch (e) {
+            if (!outcomeUnknown(e)) throw e;
+            toast({ title: "Result not known yet", description: `${jobLabel(j)}: ${NO_ANSWER}`, variant: "destructive" });
           } finally {
             await client.invalidateQueries({ queryKey: ["/api/jobs/tree"] });
           }
         },
       }),
-    [client],
+    [client, toast],
   );
   // Each scene is one request that names exactly the jobs shown and their
-  // prices, so the confirmed estimate covers everything that is sent. The first
-  // request already carries the total of all scenes, so that it is refused when
-  // that cannot be paid.
+  // prices, so the confirmed estimate covers everything that is sent. Each also
+  // names the jobs still to come, so that the first is refused when the whole run
+  // cannot be paid or a price in it changed.
   const retryScenes = useCallback(
     (groups: JobSceneGroup[], title: string) => {
       const jobs = groups.flatMap((g) => g.jobs.filter(retryable));
@@ -503,8 +508,8 @@ export default function RenderQueue() {
               }
               try {
                 const res = await apiRequest("POST", `/api/scenes/${g.sceneId}/jobs/retry-failed`, {
-                  jobs: own.map((j) => ({ id: j.id, price: retryPrice(j) })),
-                  runCredits: left.reduce((s, j) => s + (j.retryCost ?? 0), 0),
+                  jobs: own.map(confirmed),
+                  ...(left.length > own.length ? { later: left.filter((j) => !own.includes(j)).map(confirmed) } : {}),
                 });
                 const body = (await res.json()) as RetryFailedBody;
                 for (const j of own) {
@@ -518,7 +523,7 @@ export default function RenderQueue() {
                 if (!started.length && !unknown) throw e;
                 stopped = true;
                 notStarted.push(...own.map((j) => unknown
-                  ? { objectName: jobLabel(j), reason: "No answer. The list shows whether it started; a job is never retried twice.", unknown }
+                  ? { objectName: jobLabel(j), reason: NO_ANSWER, unknown }
                   : { objectName: jobLabel(j), reason: serverReason((e as Error).message).replace(/ Nothing was sent or charged\.$/, "") }));
               }
               left = left.filter((j) => !own.includes(j));

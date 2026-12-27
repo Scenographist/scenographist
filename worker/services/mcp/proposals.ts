@@ -17,7 +17,7 @@ import { ApiError, badRequest, notFound } from "../../lib/errors";
 import { liveScene } from "../../db/deleted";
 import { id as prefixedId, now } from "../../lib/ids";
 import type { ShownPrice } from "../job-credits";
-import { applyCommand, type AppliedCommand, type ApplyOptions, type OperationRow } from "../sceneCommands";
+import { appliedCommand, applyCommand, type AppliedCommand, type ApplyOptions, type OperationRow } from "../sceneCommands";
 import type { ToolCall } from "../../../shared/scene-tools";
 
 export type ProposalStatus = "pending" | "applied" | "rejected";
@@ -80,10 +80,11 @@ export async function createProposal(
     calls: ToolCall[];
     rows: ProposalRow[];
     revision: number;
+    id?: string;
   },
 ): Promise<Proposal> {
   const row: Row = {
-    id: prefixedId("prop"),
+    id: input.id ?? prefixedId("prop"),
     scene_id: input.sceneId,
     token_id: input.tokenId,
     client_kind: input.clientKind,
@@ -146,8 +147,34 @@ export const proposalPrices = (proposal: Proposal, indexes?: number[]): ShownPri
     .map(({ credits, provider }) => ({ credits, provider: provider ?? "" }));
 
 export interface AppliedProposal extends AppliedCommand {
-  /** A new proposal with only the paid calls that did not start; it needs an approval of its own. */
+  /** A new proposal with only the paid calls that did not start; it needs an approval of its own. Null when nothing is left or it could not be saved. */
   restProposalId: string | null;
+}
+
+/** What did not start of a proposal waits under an id that follows from it, so that asking again finds it. */
+const restId = (proposalId: string) => `${proposalId}-rest`;
+
+/** What an applied proposal did, for whoever asks again. Null while nothing about it is recorded. */
+export async function appliedProposal(env: Env, userId: string, proposal: Proposal) {
+  const earlier = proposal.commandId && (await appliedCommand(env, userId, proposal.commandId, proposal.calls, true));
+  if (!earlier) return null;
+  const rest = await env.DB.prepare("SELECT id FROM mcp_proposals WHERE id = ? AND user_id = ?")
+    .bind(restId(proposal.id), userId)
+    .first<{ id: string }>();
+  return { ...earlier, restProposalId: rest?.id ?? null };
+}
+
+/** The refusal of a second approval says what the first one did. */
+async function alreadyApplied(env: Env, userId: string, proposal: Proposal) {
+  const earlier = await appliedProposal(env, userId, proposal);
+  if (!earlier) return "This proposal was already approved, but its result is not known yet. Look at the scene and its jobs. It is not started again.";
+  const missing = new Map(earlier.notStarted.map((n) => [n.index, n]));
+  const started = proposal.rows.filter((r) => !r.free && !missing.has(r.index)).map((r) => r.objectName);
+  return [
+    "Proposal was already applied.",
+    started.length ? `Started: ${started.join(", ")}.` : "",
+    missing.size ? `Not started: ${earlier.notStarted.map((n) => n.objectName).join(", ")}.` : "",
+  ].filter(Boolean).join(" ");
 }
 
 /**
@@ -165,7 +192,7 @@ export async function applyProposal(
 ): Promise<AppliedProposal> {
   const proposal = await getProposal(env, userId, proposalId);
   if (proposal.status !== "pending")
-    throw new ApiError(409, `Proposal was already ${proposal.status}`);
+    throw new ApiError(409, proposal.status === "applied" ? await alreadyApplied(env, userId, proposal) : `Proposal was already ${proposal.status}`);
   const indexes = rows ?? proposal.calls.map((_, i) => i);
   if (!indexes.length || indexes.some((i) => !Number.isInteger(i) || i < 0 || i >= proposal.calls.length))
     throw badRequest("rows must name calls of this proposal by index");
@@ -197,13 +224,20 @@ export async function applyProposal(
       .run();
     throw error;
   }
+  // Work has started: from here a write that fails must not hide what did.
+  const unsaved = (what: string) => (error: unknown) => {
+    console.error(`Proposal ${proposalId} was applied, but ${what} was not saved:`, error);
+    return null;
+  };
   await env.DB.prepare("UPDATE mcp_proposals SET command_id = ? WHERE id = ?")
     .bind(result.command.id, proposalId)
-    .run();
+    .run()
+    .catch(unsaved("its command"));
   // One whose outcome is unknown may have started, so it is never offered again.
   const rest = result.notStarted.filter((n) => !n.unknown).map((n) => chosen[n.index]);
   if (!rest.length) return { ...result, restProposalId: null };
   const next = await createProposal(env, {
+    id: restId(proposalId),
     userId,
     sceneId: proposal.sceneId,
     tokenId: proposal.tokenId,
@@ -211,8 +245,8 @@ export async function applyProposal(
     calls: rest.map((i) => proposal.calls[i]),
     rows: rest.flatMap((i, index) => proposal.rows.filter((r) => r.index === i).map((r) => ({ ...r, index }))),
     revision: result.restRevision ?? proposal.revision,
-  });
-  return { ...result, restProposalId: next.id };
+  }).catch(unsaved("the rest of it"));
+  return { ...result, restProposalId: next?.id ?? null };
 }
 
 export async function rejectProposal(env: Env, userId: string, proposalId: string) {

@@ -8,7 +8,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import * as THREE from "three";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
-import { outcomeUnknown, serverReason } from "@/lib/request-reason";
+import { outcomeUnknown, refusalDetails, serverReason } from "@/lib/request-reason";
 import { changedPrices, runOutcome, type NotStarted, type ShownPrice } from "@/lib/run-outcome";
 import { registerShortcut, useShortcuts } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
@@ -146,6 +146,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     [checked, setChecked] = useState<Set<number>>(new Set()),
     [error, setError] = useState<string | null>(null),
     [failed, setFailed] = useState<ProposeBody | null>(null),
+    // An Apply without a known result. Until it has one, only that same request can be sent again.
+    [unresolved, setUnresolved] = useState(false),
     [active, setActive] = useState(0),
     [pickerClosed, setPickerClosed] = useState(false),
     [focused, setFocused] = useState(false);
@@ -159,7 +161,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   // Each propose gets a number; a response for an older number (cancelled with
   // Esc, or overtaken) is ignored.
   const latest = useRef(0);
-  const attempt = useRef<{ key: string; operationId: string }>();
+  const attempt = useRef<{ key: string; operationId: string; typed: string }>();
   // Requests outlive the rail: an answer for a scene left behind changes nothing here.
   const left = useRef(false);
   useEffect(() => {
@@ -175,6 +177,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     setChecked(new Set());
     setError(null);
     setFailed(null);
+    setUnresolved(false);
     onGhosts(undefined);
   };
 
@@ -198,11 +201,12 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   });
   const planning = propose.isPending && propose.variables?.seq === latest.current;
   const apply = useMutation({
-    mutationFn: async ({ body }: { body: ApplyBody; typed: string; sent: Extract<RailRow, { kind: "operation" }>[] }) =>
+    mutationFn: async ({ body }: { body: ApplyBody; typed: string; card: NonNullable<typeof proposal>; sent: Extract<RailRow, { kind: "operation" }>[] }) =>
       (await (await apiRequest("POST", `/api/scenes/${scene.id}/commands/apply`, body)).json()) as Applied,
     onSuccess: (applied, { typed, sent }) => {
       if (!left.current && applied.notStarted?.length && proposal) {
         attempt.current = undefined;
+        setUnresolved(false);
         onApplied(applied);
         // Only what surely did not start can be applied again, as a new command.
         const rest = applied.notStarted.filter((n) => !n.unknown).map((n) => sent[n.index]);
@@ -229,16 +233,25 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
         predicate: (q) => typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith(`/api/scenes`),
       });
     },
-    onError: (e: Error, { sent, body }) => {
+    onError: (e: Error, { sent, body, card }) => {
       if (left.current) return;
+      const unknown = outcomeUnknown(e);
+      if (unknown || refusalDetails(e)?.reason === "in_progress") {
+        // The card goes back to what was sent, so that applying again is that request.
+        const kept = new Set(sent.map((r) => r.index));
+        setProposal(card);
+        setChecked(kept);
+        ghosts(card, kept);
+        setUnresolved(true);
+        return setError(!unknown ? serverReason(e.message) : `${serverReason(e.message)} Apply again to see what ${body.prices ? "started. Nothing is started or paid" : "was applied. Nothing is applied"} twice.`);
+      }
+      setUnresolved(false);
       const prices = changedPrices(e);
       if (prices && proposal) {
         // The new price stands in the card, and applying again confirms it.
         const paid = sent.filter((r) => !r.free);
         setProposal({ ...proposal, rows: proposal.rows.map((r) => (r.kind === "operation" && paid.includes(r) ? { ...r, ...prices[paid.indexOf(r)] } : r)) });
       }
-      if (body.prices && outcomeUnknown(e))
-        return setError(`${serverReason(e.message)} Apply again to see what started. Nothing is started or paid twice.`);
       // Only a stale preview names the revision the scene is at now. Any other
       // 409 is a refusal with its own reason, such as resizing a CAD part.
       if (!/^409:.*"revision":\d/.test(e.message)) return setError(serverReason(e.message));
@@ -251,6 +264,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   const send = (body: ProposeBody) => {
     // One request at a time: a second submit while planning or applying is ignored.
     if (planning || apply.isPending) return;
+    if (unresolved) return setError("The last Apply has no answer yet. Apply again to see its result, or discard it first.");
     setError(null);
     propose.mutate({ body, seq: ++latest.current });
   };
@@ -299,10 +313,11 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     if (!proposal || !canApply) return;
     const body = { instruction: proposal.request.instruction, calls: selected.map((r) => r.call) };
     const key = JSON.stringify([proposal.revision, body]);
-    if (attempt.current?.key !== key) attempt.current = { key, operationId: crypto.randomUUID() };
+    if (attempt.current?.key !== key) attempt.current = { key, operationId: crypto.randomUUID(), typed: text };
     const prices = selected.filter((r) => !r.free).map((r) => ({ credits: r.credits, provider: r.provider ?? "unknown" }));
     apply.mutate({
-      typed: text,
+      typed: attempt.current.typed,
+      card: proposal,
       sent: selected,
       body: {
         ...body,
@@ -366,7 +381,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
                   <input
                     type="checkbox"
                     aria-label={`${row.tool} ${row.objectName}`}
-                    disabled={row.kind === "blocked"}
+                    disabled={row.kind === "blocked" || unresolved}
                     checked={row.kind === "operation" && checked.has(row.index)}
                     onChange={(e) => {
                       const next = new Set(checked);
@@ -412,7 +427,10 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
               <span>Apply selected</span> · {selected.length}
               <kbd className="ml-1 opacity-70">⌘⏎</kbd>
             </Button>
-            <Button size="sm" variant="ghost" onClick={reset}>
+            <Button size="sm" variant="ghost" onClick={() => {
+              reset();
+              if (unresolved) setError("The last Apply may have been carried out. Look at the scene and its jobs before you ask for it again.");
+            }}>
               Discard
             </Button>
           </div>
@@ -521,7 +539,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
               // Close an open picker first, then cancel planning, then clear the card.
               if (options > 0) setPickerClosed(true);
               else if (planning) cancel();
-              else {
+              else if (!unresolved) {
                 reset();
                 input.current?.blur();
               }

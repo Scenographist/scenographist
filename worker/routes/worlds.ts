@@ -8,6 +8,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv, Env } from "../env";
 import { parseBody } from "./projects";
+import { toJob, type JobRow } from "../db/rows";
+import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { rateLimit } from "../middleware/rateLimit";
 import { ApiError, badRequest } from "../lib/errors";
 import { objectId as newObjectId } from "../lib/ids";
@@ -15,6 +17,7 @@ import { ownedScene, writeScene } from "../services/scene";
 import { readScene } from "../services/takes";
 import { insertJob, objectJobs, quoteJob } from "../services/jobs";
 import { shownPriceSchema } from "../services/job-credits";
+import { confirmationSchema } from "../services/generation-authorization";
 import { requireAdapter } from "../services/adapters";
 import { CREDIT, estimate } from "../services/pricing";
 import { blockoutLayout, layoutPrompt } from "../services/worldLayout";
@@ -43,6 +46,8 @@ const createSchema = z
     name: z.string().min(1).max(200).optional(),
     /** The price the person saw. */
     prices: z.array(shownPriceSchema).max(1).optional(),
+    /** One id per action, repeated when the answer was lost. */
+    operationId: confirmationSchema.shape.operationId.optional(),
   })
   .strict();
 const scanSchema = z
@@ -112,6 +117,19 @@ async function undoWorld(env: Env, userId: string, before: Scene, objectId: stri
   throw new Error("World undo: the scene kept changing");
 }
 
+/** The job that is making exactly this in the world as it is now, for a request sent again after a lost answer. */
+async function runningWorld(env: Env, userId: string, world: SceneObject | undefined, request: { sceneId: string; objectId: string }) {
+  const { results } = await env.DB.prepare(
+    "SELECT * FROM generation_jobs WHERE user_id = ? AND scene_id = ? AND object_id = ? AND kind = 'world' AND status IN ('queued','running')",
+  ).bind(userId, request.sceneId, request.objectId).all<JobRow>();
+  return results.find((r) => {
+    const sent = JSON.parse(r.request_json ?? "{}") as { request?: { generationTag?: string } };
+    const tag = sent.request?.generationTag;
+    delete sent.request?.generationTag;
+    return tag === world?.params.generationTag && JSON.stringify(sent) === JSON.stringify(request);
+  });
+}
+
 const worlds = new Hono<AppEnv>();
 worlds.use("/api/scenes/:id/worlds", rateLimit("RL_GENERATION"));
 
@@ -171,7 +189,13 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
   };
   quoteJob(c.env, request as GenerationRequest);
   const generationTag = crypto.randomUUID();
-  const objectId = input.worldId ?? newObjectId();
+  // The same action names the same new world, so that sending it again finds its job.
+  const operation = input.operationId && `world:${input.operationId}`;
+  const objectId = input.worldId ??
+    (operation ? `object-${(await sha256Hex(canonicalJson([userId, operation]))).slice(0, 32)}` : newObjectId());
+  let world = scene.objects.find((o) => o.id === objectId);
+  const running = await runningWorld(c.env, userId, world, { ...request, objectId });
+  if (running) return c.json({ job: toJob(running), world }, 202);
   const params: Partial<WorldParams> = {
     source: input.source,
     prompt: input.prompt ?? null,
@@ -180,7 +204,6 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
     error: null,
     generationTag,
   };
-  let world: SceneObject | undefined;
   // The scene changes last: the new tag ends a world that is still being made.
   const job = await insertJob(c.env, {
     userId,
@@ -188,6 +211,7 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
     sceneId: scene.id,
     objectId,
     prompt: input.prompt ?? textPrompt,
+    operation,
     confirm: { prices: input.prices },
     request: {
       ...request,

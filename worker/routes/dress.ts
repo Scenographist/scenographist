@@ -129,20 +129,19 @@ dress.get("/api/dress/options", (c) =>
 
 dress.post("/api/scenes/:id/estimate", async (c) => {
   const body = await parseBody(await c.req.json().catch(() => null), estimateSchema);
-  const scene = await loadScene(c.env, c.req.param("id"), c.get("userId"));
-  return c.json(
-    estimate(
-      body.objects.map((o) => {
-        sceneObject(scene, o.objectId);
-        return {
-          objectId: o.objectId,
-          kind: "object",
-          provider: providerFor(o.quality, o.provider),
-          quality: o.quality,
-        };
-      }),
-    ),
+  const userId = c.get("userId");
+  const scene = await loadScene(c.env, c.req.param("id"), userId);
+  const find = await earlierDress(c.env, userId, scene.id);
+  const equal = body.objects.map((o) => !!find(objectJob(userId, scene, sceneObject(scene, o.objectId), o, null).request));
+  const quote = estimate(
+    body.objects.map((o) => ({
+      objectId: o.objectId,
+      kind: "object",
+      provider: providerFor(o.quality, o.provider),
+      quality: o.quality,
+    })),
   );
+  return c.json({ ...quote, objects: quote.objects.map((o, i) => (equal[i] ? { ...o, already: true } : o)) });
 });
 
 dress.post("/api/scenes/:id/dress", async (c) => {

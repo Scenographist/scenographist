@@ -38,11 +38,12 @@ export function McpProposalsList({ sceneId }: { sceneId?: string }) {
         action === "approve" ? { prices: paid(proposal).map(({ credits, provider }) => ({ credits, provider: provider ?? "unknown" })) } : {})).json() as Promise<{
         rows?: { objectName: string }[];
         notStarted?: NotStarted[];
+        restProposalId?: string | null;
       }>,
     onMutate: () => setOutcome(null),
-    onSuccess: ({ rows, notStarted }) => {
+    onSuccess: ({ rows, notStarted, restProposalId }) => {
       if (rows && notStarted?.length)
-        setOutcome(`${runOutcome({ started: rows.map((r) => r.objectName), notStarted })} What did not start waits below for a new approval.`);
+        setOutcome(`${runOutcome({ started: rows.map((r) => r.objectName), notStarted })}${restProposalId ? " What did not start waits below for a new approval." : ""}`);
     },
     onError: (e: Error, { proposal }) => {
       const prices = changedPrices(e);

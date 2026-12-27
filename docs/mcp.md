@@ -121,8 +121,10 @@ proposal.
 A proposal applies once (409 after), also when it is approved several times at
 once. It waits again only when it was refused before anything started. When a
 part started, `notStarted` names the other paid rows with the reason, and those
-wait as a new proposal (`restProposalId`) that needs an approval of its own. A
-row that may have started after all is named, and not offered again.
+wait as a new proposal (`restProposalId`) that needs an approval of its own;
+`null` means it could not be saved. A row that may have started after all is
+named, and not offered again. Asking again gives the same account. An object
+whose earlier result is unknown blocks the whole proposal before anything starts.
 
 When `since` is older than the capped log (100 entries / 1 MB), `changes_since`
 returns `{ resync: true }`: re-read the scene with `get_scene`.

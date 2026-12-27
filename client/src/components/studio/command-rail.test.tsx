@@ -323,13 +323,15 @@ it("apply: a retry after a lost response reuses its operation id; a different se
   await answer(proposal);
   await screen.findByLabelText("Proposed operations");
   const operation = (n: number) => (calls[n].body as { guard: { operationId: string } }).guard.operationId;
-  const apply = async (n: number) => {
+  const apply = async (n: number, status = 502) => {
     fireEvent.click(screen.getByText("Apply selected"));
     await waitFor(() => expect(calls).toHaveLength(n + 1));
-    await answer({ error: "Bad gateway" }, 502);
+    await answer({ error: status === 502 ? "Bad gateway" : "The scene refused the command" }, status);
   };
   await apply(1);
-  await apply(2);
+  // Nobody knows what the first one did, so only that same request can be sent until there is an answer.
+  expect(screen.getByLabelText("regenerate Stepped platform A")).toHaveProperty("disabled", true);
+  await apply(2, 422);
   expect(operation(2)).toBe(operation(1));
   fireEvent.click(screen.getByLabelText("regenerate Stepped platform A"));
   await apply(3);
@@ -416,6 +418,52 @@ it("apply: a paid command without an answer says how to see what started", async
   await waitFor(() => expect(calls).toHaveLength(2));
   await answer("", 502);
   expect(screen.getByRole("alert").textContent).toContain("Apply again to see what started. Nothing is started or paid twice.");
+});
+
+it("apply: without a known result, sends the same request again whatever was ticked or typed since", async () => {
+  const { calls, answer, submit, applied, input } = controlled();
+  await submit("lower the truss");
+  await answer(proposal);
+  await screen.findByLabelText("Proposed operations");
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(2));
+  // Unticked while the answer was on its way.
+  fireEvent.click(screen.getByLabelText("move Ring truss"));
+  await answer("", 502);
+  expect(screen.getByLabelText("move Ring truss")).toHaveProperty("checked", true);
+  fireEvent.change(input, { target: { value: "raise platform A" } });
+  fireEvent.submit(input.closest("form")!);
+  expect(calls).toHaveLength(2);
+  expect(screen.getByRole("alert").textContent).toContain("Apply again to see its result, or discard it first");
+  fireEvent.keyDown(screen.getByLabelText("Command"), { key: "Escape" });
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(3));
+  expect(calls[2].body).toEqual(calls[1].body);
+  // Still being started is no result either.
+  await answer({ error: "This is still being started.", details: { reason: "in_progress" } }, 409);
+  expect(screen.getByLabelText("move Ring truss")).toHaveProperty("disabled", true);
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(4));
+  expect(calls[3].body).toEqual(calls[1].body);
+  await answer({ command: { id: "cmd_1" }, summary: "", takeId: "t", takeName: "Take 2" });
+  expect(applied).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(input.value).toBe("raise platform A");
+});
+
+it("apply: discarding a command without a known result says that it may have been carried out", async () => {
+  const { calls, answer, submit } = controlled();
+  await submit("lower the truss");
+  await answer(proposal);
+  await screen.findByLabelText("Proposed operations");
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(2));
+  await answer("", 502);
+  fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+  expect(screen.queryByLabelText("Proposed operations")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("may have been carried out");
+  await submit("raise platform A");
+  expect(calls).toHaveLength(3);
 });
 
 it("apply: a refusal that is not a stale preview keeps its own reason", async () => {

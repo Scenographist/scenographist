@@ -72,6 +72,7 @@ it("derives each object's Dress state from real jobs, newest first", () => {
   expect(objectDressState(o, [job("a", "Stool", { status: "running", progress: 30 })])).toEqual({ kind: "generating", progress: 30 });
   expect(objectDressState(o, [job("b", "Stool", { status: "failed", error: "Timed out" }), job("a", "Stool")])).toMatchObject({ kind: "failed", error: "Timed out" });
   expect(objectDressState(o, [job("b", "Stool", { status: "failed", supersededBy: "c" })])).toEqual({ kind: "blockout" });
+  expect(objectDressState(o, [job("b", "Stool", { status: "failed", error: "Timed out", reconciliationRequired: true })])).toEqual({ kind: "unknown" });
   expect(objectDressState(o, [job("a", "Stool", { assetKey: "users/u/a.glb" })])).toEqual({ kind: "candidates" });
   expect(objectDressState({ ...o, status: "draft", asset: "users/u/a.glb" }, [job("a", "Stool", { assetKey: "users/u/a.glb" })])).toEqual({ kind: "draft" });
 });
@@ -167,6 +168,27 @@ it("Dress all leaves out what is being made or has a result, until it is checked
   expect(screen.getByLabelText("Dress Stool").getAttribute("aria-checked")).toBe("false");
   fireEvent.click(screen.getByLabelText("Dress Stool"));
   expect(await screen.findByRole("button", { name: "Start · 11 credits" })).toBeTruthy();
+});
+
+it("Dress all neither prices nor sends an equal request again, and says so before Start", async () => {
+  const calls = serve((url, init) => {
+    if (url.endsWith("/dress-all")) return Response.json({ jobs: [] });
+    if (!url.endsWith("/estimate")) return undefined;
+    const { objects } = JSON.parse(String(init!.body)) as { objects: { objectId: string; quality: string }[] };
+    return Response.json({
+      unit: "credits", totalCredits: objects.length * 5, totalMinutes: 2,
+      objects: objects.map((o) => ({ ...o, provider: "meshy", credits: 5, minutes: 2, ...(o.objectId === "Stool" && o.quality === "draft" ? { already: true } : {}) })),
+    });
+  });
+  wrap(<DressAllSheet scene={scene} open onOpenChange={vi.fn()} />);
+  expect(await screen.findByRole("button", { name: "Start · 5 credits" })).toBeTruthy();
+  expect(screen.getByText(/not made or paid again here: Stool\./)).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Dress Bar counter"));
+  expect(await screen.findByRole("button", { name: "Start · 0 credits" })).toHaveProperty("disabled", true);
+  // Another quality is another request.
+  fireEvent.change(screen.getByLabelText("Stool quality"), { target: { value: "final" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Start · 5 credits" }));
+  await waitFor(() => expect(calls.find((c) => c.url.endsWith("/dress-all"))?.body).toEqual({ objects: [{ objectId: "Stool", quality: "final" }], prices: [{ credits: 5, provider: "meshy" }] }));
 });
 
 it("sends the price shown, repeats the operation after a lost answer, and starts a new one after a reply", async () => {

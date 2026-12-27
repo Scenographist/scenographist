@@ -97,6 +97,32 @@ describe("with a verified World price", () => {
     expect(calls).toContain("POST /api/scenes/s1/worlds");
   });
 
+  it("sends the same request again after a lost answer, and a new one after a reply", async () => {
+    mount(world({}));
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    const sent: { operationId: string; prompt: string }[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (init?.method !== "POST") return answered(url, init);
+      sent.push(JSON.parse(String(init.body)));
+      if (sent.length === 1) throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify({ error: "Refused" }), { status: 409 });
+    });
+    const prompt = screen.getByLabelText("World prompt");
+    fireEvent.change(prompt, { target: { value: "a city at dusk" } });
+    for (const n of [1, 2, 3]) {
+      await waitFor(() => expect(screen.getByRole("button", { name: /^Generate · 13 credits/ })).toHaveProperty("disabled", false));
+      fireEvent.click(screen.getByRole("button", { name: /^Generate/ }));
+      await waitFor(() => expect(sent).toHaveLength(n));
+      if (n === 1) {
+        expect((await screen.findByRole("alert")).textContent).toContain("Generate again to see whether it started. It is not started twice.");
+        expect(prompt).toHaveProperty("disabled", true);
+      } else await screen.findByText("Refused");
+    }
+    expect(sent[1]).toEqual(sent[0]);
+    expect(prompt).toHaveProperty("disabled", false);
+    expect(sent[2].operationId).not.toBe(sent[0].operationId);
+  });
+
   it("shows the provider's reason on failure and retries the failed run", async () => {
     const calls: string[] = [];
     mount(world({ state: "failed", error: "Prompt was refused" }), calls);

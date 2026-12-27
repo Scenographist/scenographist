@@ -293,10 +293,11 @@ function retryRequest(old: JobRow): GenerationRequest {
   return request;
 }
 
-/** What the person confirmed for a run of retries. `runCredits` is the whole run's total when it spans several scenes. */
+interface ConfirmedRetry { id: string; price: ShownPrice | null }
+/** What the person confirmed for a run of retries. `later` holds the jobs of scenes whose own request follows: checked now, started then. */
 export interface RetryRun {
-  jobs?: { id: string; price: ShownPrice | null }[];
-  runCredits?: number;
+  jobs?: ConfirmedRetry[];
+  later?: ConfirmedRetry[];
 }
 
 /**
@@ -308,7 +309,8 @@ export async function planRetries(env: Env, userId: string, ids: string[], run: 
   const ready: { id: string; price: ShownPrice | null; quote: { kind: string; provider: string; quality: Quality | null } }[] = [];
   const skipped: { id: string; reason: string }[] = [];
   let refusal: ApiError | undefined;
-  for (const jobId of ids) {
+  const shown = run.jobs && [...run.jobs, ...(run.later ?? [])];
+  for (const jobId of [...ids, ...(run.later ?? []).map((j) => j.id).filter((later) => !ids.includes(later))]) {
     try {
       const request = retryRequest(await jobRow(env, userId, jobId));
       const { kind, provider, cost } = quoteJob(env, request);
@@ -319,11 +321,12 @@ export async function planRetries(env: Env, userId: string, ids: string[], run: 
       skipped.push({ id: jobId, reason: itemReason(e) });
     }
   }
-  if (!ready.length && refusal) throw refusal;
+  const own = ready.filter((r) => ids.includes(r.id));
+  if (!own.length && refusal) throw refusal;
   const paid = ready.filter((r) => r.price);
-  requireShownPrices(paid.map((r) => r.price!), run.jobs && paid.flatMap((r) => run.jobs!.find((j) => j.id === r.id)?.price ?? []));
-  await requireBalance(env, userId, ready.map((r) => r.quote), run.runCredits);
-  return { ready: ready.map(({ id, price }) => ({ id, price })), skipped };
+  requireShownPrices(paid.map((r) => r.price!), shown && paid.flatMap((r) => shown.find((j) => j.id === r.id)?.price ?? []));
+  await requireBalance(env, userId, ready.map((r) => r.quote));
+  return { ready: own.map(({ id, price }) => ({ id, price })), skipped: skipped.filter((s) => ids.includes(s.id)) };
 }
 
 type StoppedJob = Pick<JobState, "jobId" | "userId" | "kind" | "provider" | "sceneId" | "objectId">;

@@ -204,6 +204,8 @@ export function Outliner({
                 ? `generating ${state.progress}%`
                 : state?.kind === "failed"
                   ? "failed"
+                  : state?.kind === "unknown"
+                  ? "result not known"
                   : state?.kind === "candidates"
                     ? "candidates ready"
                     : null;

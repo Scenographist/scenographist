@@ -28,6 +28,7 @@ function show(waiting: McpProposal[], approve: (() => Response)[], after = waiti
 it("names what started and leaves only the rest for a new approval", async () => {
   const bodies = show([proposal("p1", ["Wall", "Deck"])], [() => Response.json({
     rows: [{ objectName: "Wall" }], notStarted: [{ index: 1, objectName: "Deck", reason: "There are not enough credits for this." }],
+    restProposalId: "p2",
   }, { status: 201 })], [proposal("p2", ["Deck"])]);
   fireEvent.click(await screen.findByRole("button", { name: "Approve · 40 credits" }));
   expect(await screen.findByRole("button", { name: "Approve · 20 credits" })).toBeTruthy();
@@ -36,6 +37,14 @@ it("names what started and leaves only the rest for a new approval", async () =>
   );
   expect(screen.queryByTestId("row-proposal-p1")).toBeNull();
   expect(bodies).toEqual([{ prices: [{ credits: 20, provider: "meshy" }, { credits: 20, provider: "meshy" }] }]);
+});
+
+it("does not promise a new approval when the rest could not be saved", async () => {
+  show([proposal("p1", ["Wall", "Deck"])], [() => Response.json({
+    rows: [{ objectName: "Wall" }], notStarted: [{ index: 1, objectName: "Deck", reason: "Something went wrong on our side." }], restProposalId: null,
+  }, { status: 201 })], []);
+  fireEvent.click(await screen.findByRole("button", { name: "Approve · 40 credits" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("Started: Wall. Not started: Deck (Something went wrong on our side).");
 });
 
 it("shows a changed price, and confirms that one with the next approval", async () => {

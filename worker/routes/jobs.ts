@@ -61,10 +61,12 @@ const STOPPED = new Set<string>(["blocked", "interrupted", "cancelled"]);
 const RETRYABLE = new Set<string>(["failed", "interrupted"]);
 const cancelSchema = z.object({ reason: z.string().trim().min(1).max(200).optional() }).strict();
 /** The jobs a person confirmed, each with the price shown. Without `jobs`, every failed job of the scene. */
+const confirmedJobs = z.array(z.object({ id: z.string().min(1).max(100), price: shownPriceSchema.nullable() }).strict()).min(1).max(5000).optional();
 const retrySchema = z
   .object({
-    jobs: z.array(z.object({ id: z.string().min(1).max(100), price: shownPriceSchema.nullable() }).strict()).min(1).max(5000).optional(),
-    runCredits: z.number().int().nonnegative().optional(),
+    jobs: confirmedJobs,
+    /** The rest of a run over several scenes: checked with these, and sent in requests of their own. */
+    later: confirmedJobs,
   })
   .strict();
 const filterSchema = z

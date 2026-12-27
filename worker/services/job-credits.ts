@@ -95,12 +95,11 @@ export function requireShownPrices(current: ShownPrice[], shown: ShownPrice[] | 
 
 /**
  * Refuse a whole run before its first job when the balance or a spend ceiling
- * cannot cover it. `runCredits` is the total when these jobs are one part of a longer run.
+ * cannot cover it.
  */
-export async function requireBalance(env: Env, userId: string, jobs: Priced[], runCredits = 0) {
-  const own = jobs.filter(charged).reduce((sum, j) => sum + priceFor(j.kind, j.provider, j.quality!).credits, 0);
-  if (!own) return;
-  const credits = Math.max(own, runCredits);
+export async function requireBalance(env: Env, userId: string, jobs: Priced[]) {
+  const credits = jobs.filter(charged).reduce((sum, j) => sum + priceFor(j.kind, j.provider, j.quality!).credits, 0);
+  if (!credits) return;
   const balance = await workspaceCreditBalance(env.DB, userId);
   if (!balance) throw refused(402, "unfunded", credits);
   if (balance.available < credits * MICRO) throw refused(402, "insufficient", credits);

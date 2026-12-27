@@ -16,7 +16,7 @@ import { readScene, createTake } from "./takes";
 import { carryMounted } from "../../shared/lens/stage/mounting";
 import { writeScene, sceneRequest } from "./scene";
 import { candidatePrice, dressableObject, newCandidate } from "./dress";
-import { quoteJob, startRun } from "./jobs";
+import { objectJobs, quoteJob, startRun } from "./jobs";
 import { requireBalance, requireShownPrices, type ShownPrice } from "./job-credits";
 import {
   applyOps,
@@ -39,7 +39,7 @@ import {
   type ToolCall,
 } from "../../shared/scene-tools";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
-import { UNDRESSED_KINDS, type Quality } from "../../shared/dress";
+import { RECONCILIATION_REQUIRED, UNDRESSED_KINDS, type Quality } from "../../shared/dress";
 
 /* ------------------------------------------------------------------ rows */
 
@@ -373,12 +373,19 @@ export const defaultCommandModel: CommandModel = async (env, request) => {
 /** Prices for every regenerate call, looked up before the pure planner runs. */
 export async function planContext(env: Env, userId: string, scene: Scene, calls: unknown[]): Promise<PlanContext> {
   const prices = new Map<string, ShownPrice>();
+  const held = new Map<string, string>();
   for (const raw of calls) {
     const parsed = parseToolCall(raw);
     if (parsed?.tool.name !== "regenerate") continue;
     const target = callTarget(parsed.input);
     const quality = (parsed.input.quality as Quality) ?? "draft";
     if (!target || !scene.objects.some((o) => o.id === target)) continue;
+    // regenerateObject refuses this one, so it must not be approved as one part of a run.
+    const [latest] = await objectJobs(env, userId, scene.id, target);
+    if (latest?.kind === "object" && latest.reconciliationRequired) {
+      held.set(target, `${scene.objects.find((o) => o.id === target)!.name}: ${RECONCILIATION_REQUIRED}`);
+      continue;
+    }
     try {
       prices.set(`${target}:${quality}`, await candidatePrice(env, userId, scene.id, target, quality));
     } catch {
@@ -388,7 +395,7 @@ export async function planContext(env: Env, userId: string, scene: Scene, calls:
   return {
     regenerateCredits: (objectId, quality) => {
       const price = prices.get(`${objectId}:${quality}`);
-      if (!price) throw new Error("No price for this generation");
+      if (!price) throw new Error(held.get(objectId) ?? "No price for this generation");
       return price.credits;
     },
     regenerateProvider: (objectId, quality) => prices.get(`${objectId}:${quality}`)?.provider,
@@ -524,7 +531,7 @@ export interface AppliedCommand {
 }
 
 /** The jobs a command started, oldest first. A retry keeps its batch, so it is left out. */
-export async function commandJobs(env: Env, userId: string, commandId: string) {
+async function commandJobs(env: Env, userId: string, commandId: string) {
   return (await env.DB.prepare(
     "SELECT id, object_id FROM generation_jobs WHERE batch_id = ? AND user_id = ? AND retry_of IS NULL ORDER BY created_at, id",
   ).bind(commandId, userId).all<{ id: string; object_id: string | null }>()).results;
@@ -533,8 +540,8 @@ export async function commandJobs(env: Env, userId: string, commandId: string) {
 /** Long after any request has ended. Until then a paid call without a job may still be starting. */
 const STARTING_MS = 5 * 60_000;
 
-/** What an earlier delivery of this request recorded, or null. Nothing is written or charged. */
-async function appliedCommand(env: Env, userId: string, commandId: string, calls: ToolCall[]): Promise<AppliedCommand | null> {
+/** What an earlier delivery of this request recorded, or null. Nothing is written or charged. `ended`: it is known to be over. */
+export async function appliedCommand(env: Env, userId: string, commandId: string, calls: ToolCall[], ended = false): Promise<AppliedCommand | null> {
   const row = await env.DB.prepare(
     `SELECT c.*, t.name AS take_name, t.summary AS take_summary FROM scene_commands c
      LEFT JOIN takes t ON t.id = c.take_id WHERE c.id = ? AND c.user_id = ?`,
@@ -552,7 +559,7 @@ async function appliedCommand(env: Env, userId: string, commandId: string, calls
     left.splice(at, 1);
     return [];
   });
-  if (missing.length && !row.take_id && Date.now() - Date.parse(row.created_at) < STARTING_MS)
+  if (!ended && missing.length && !row.take_id && Date.now() - Date.parse(row.created_at) < STARTING_MS)
     throw new ApiError(409, "This is still being started. Apply it again in a moment to see the result. Nothing is started twice.", { reason: "in_progress" });
   const scene = missing.length ? await readScene(env, userId, row.scene_id) : null;
   return {

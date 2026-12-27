@@ -63,9 +63,11 @@ export function useDressOptions() {
 export function useEstimate(
   sceneId: string,
   objects: { objectId: string; quality: Quality; provider?: string }[],
+  /** Changes when the same objects need a new answer. */
+  version = "",
 ) {
   return useQuery<Estimate & { unit: string }>({
-    queryKey: [`/api/scenes/${sceneId}/estimate`, JSON.stringify(objects)],
+    queryKey: [`/api/scenes/${sceneId}/estimate`, JSON.stringify(objects), version],
     enabled: objects.length > 0,
     queryFn: async () =>
       (await apiRequest("POST", `/api/scenes/${sceneId}/estimate`, { objects })).json(),
@@ -91,6 +93,8 @@ export function latestJob(objectId: string, jobs: GenerationJob[]) {
 export type DressState =
   | { kind: "generating"; progress: number }
   | { kind: "failed"; error: string | null; jobId: string }
+  /** Nobody knows whether the provider made it. */
+  | { kind: "unknown" }
   | { kind: "candidates" }
   | { kind: SceneObject["status"] };
 
@@ -99,6 +103,7 @@ export function objectDressState(object: SceneObject, jobs: GenerationJob[]): Dr
   const active = activeJob(object.id, jobs);
   if (active) return { kind: "generating", progress: active.progress };
   const latest = latestJob(object.id, jobs);
+  if (latest?.reconciliationRequired) return { kind: "unknown" };
   if (latest?.status === "failed") return { kind: "failed", error: latest.error, jobId: latest.id };
   if (latest?.status === "succeeded" && latest.assetKey && latest.assetKey !== object.asset)
     return { kind: "candidates" };
@@ -490,7 +495,7 @@ export function DressControls({
                 <img alt={`Candidate ${job.candidateIndex ?? ""}`} src={job.thumbnailUrl} className="aspect-square object-cover" />
               ) : (
                 <div className="aspect-square bg-muted grid place-items-center">
-                  {job.status === "failed" ? "failed" : `${job.progress}%`}
+                  {job.reconciliationRequired ? "not known" : job.status === "failed" ? "failed" : `${job.progress}%`}
                 </div>
               )}
               <figcaption className="capitalize">{job.quality}</figcaption>
@@ -591,18 +596,19 @@ export function DressAllSheet({
   const [batch, setBatch] = useState<string[]>([]),
     [error, setError] = useState("");
   const jobs = useSceneJobs(scene.id);
-  // One that is being made, or has a result to choose from, is only made again when it is checked here.
+  // One that is being made, or has a result to choose from, starts unchecked.
   const asked = new Set((jobs.data?.jobs ?? [])
     .filter((j) => j.kind === "object" && !j.supersededBy && (j.status === "queued" || j.status === "running" || j.status === "succeeded"))
     .map((j) => j.objectId));
   const row = (id: string) => rows[id] ?? { checked: !asked.has(id), quality: "draft" as Quality, provider: "" };
   const checked = undressed.filter((o) => row(o.id).checked);
-  const request = checked.map((o) => ({
+  const asRequest = (o: SceneObject) => ({
     objectId: o.id,
     quality: row(o.id).quality,
     ...(row(o.id).provider ? { provider: row(o.id).provider } : {}),
-  }));
-  const estimate = useEstimate(scene.id, request);
+  });
+  // Another size, or a job that ended, can make an equal request a new one.
+  const estimate = useEstimate(scene.id, checked.map(asRequest), `${scene.revision}:${Array.from(asked).join()}`);
   const options = useDressOptions();
   const action = useJobAction(scene.id);
   const priced = useMemo(
@@ -612,7 +618,16 @@ export function DressAllSheet({
   // A failed estimate, or one without a row for a checked object, is not a price.
   const missing = !!estimate.data && checked.some((o) => !priced.has(o.id));
   const unavailable = !!estimate.error || missing;
-  const total = !unavailable && estimate.data ? estimate.data : null;
+  // The server does not make an equal request again, so it is neither sent nor counted.
+  const equal = checked.filter((o) => priced.get(o.id)?.already);
+  const fresh = checked.filter((o) => !priced.get(o.id)?.already);
+  const total = !unavailable && estimate.data ? {
+    ...estimate.data,
+    ...(equal.length ? {
+      totalCredits: fresh.reduce((sum, o) => sum + priced.get(o.id)!.credits, 0),
+      totalMinutes: fresh.reduce((max, o) => Math.max(max, priced.get(o.id)!.minutes), 0),
+    } : {}),
+  } : null;
   const running = (jobs.data?.jobs ?? []).filter((j) => batch.includes(j.id));
   const retryable = running.filter((j) => j.status === "failed" && !j.supersededBy && !j.reconciliationRequired && j.objectId);
   const retries = useEstimate(scene.id, retryable.map((j) => ({ objectId: j.objectId!, quality: j.quality ?? "draft", ...(j.provider ? { provider: j.provider } : {}) })));
@@ -695,7 +710,7 @@ export function DressAllSheet({
                       {!r.checked
                         ? "—"
                         : priced.get(o.id)
-                          ? priced.get(o.id)!.credits
+                          ? priced.get(o.id)!.already ? "Already asked for" : priced.get(o.id)!.credits
                           : unavailable
                             ? "Price unavailable"
                             : "…"}
@@ -751,7 +766,7 @@ export function DressAllSheet({
             <tfoot>
               <tr className="border-t">
                 <td colSpan={4} className="py-2">
-                  Total for {checked.length} {checked.length === 1 ? "object" : "objects"}
+                  Total for {fresh.length} {fresh.length === 1 ? "object" : "objects"}
                 </td>
                 <td className="text-right py-2" aria-label="Total minutes">
                   {total ? `~${total.totalMinutes} min` : unavailable ? "unavailable" : "—"}
@@ -775,6 +790,11 @@ export function DressAllSheet({
               : "no verified price for every checked object, so nothing can start."}
           </p>
         )}
+        {equal.length > 0 && (
+          <p role="status" className="text-xs text-muted-foreground mt-2">
+            Already asked for like this, so not made or paid again here: {equal.map((o) => o.name).join(", ")}. Regenerate in the inspector makes another result.
+          </p>
+        )}
         {error && (
           <p role="alert" className="text-xs text-destructive mt-2">
             {error}
@@ -782,12 +802,12 @@ export function DressAllSheet({
         )}
         <Button
           className="mt-4"
-          disabled={!checked.length || !total || action.isPending}
+          disabled={!fresh.length || !total || action.isPending}
           onClick={() =>
             action.mutate(
               { path: `/api/scenes/${scene.id}/dress-all`, body: {
-                objects: request,
-                prices: checked.map((o) => ({ credits: priced.get(o.id)!.credits, provider: priced.get(o.id)!.provider })),
+                objects: fresh.map(asRequest),
+                prices: fresh.map((o) => ({ credits: priced.get(o.id)!.credits, provider: priced.get(o.id)!.provider })),
               } },
               {
                 onSuccess: ({ jobs: made, already = [], notStarted = [] }: {

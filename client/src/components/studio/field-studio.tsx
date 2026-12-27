@@ -57,7 +57,7 @@ export function FieldStudio({ scene, selected, tool, panel, onPanelChange, onSel
   const setMeasurement = onMeasurement;
   const primary = selected.length === 1 ? scene.objects.find(o => o.id === selected[0]) : undefined;
   // A failed or generating object says so here too, not only in the chooser.
-  const dress = primary && { generating: "generating", failed: "generation failed", candidates: "candidates ready" }[objectDressState(primary, jobs).kind as string];
+  const dress = primary && { generating: "generating", failed: "generation failed", unknown: "result not known", candidates: "candidates ready" }[objectDressState(primary, jobs).kind as string];
   const name = primary ? primary.kind === "part" ? partParams(primary).name : primary.name : selected.length ? `${selected.length} objects selected` : "No object selected";
   const triggers = { select: useRef<HTMLButtonElement>(null), measure: useRef<HTMLButtonElement>(null), note: useRef<HTMLButtonElement>(null), more: useRef<HTMLButtonElement>(null), inspect: useRef<HTMLButtonElement>(null) };
   const draft = primary ? notes[primary.id] ?? "" : "";
