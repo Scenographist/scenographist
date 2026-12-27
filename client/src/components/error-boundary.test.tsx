@@ -37,6 +37,6 @@ it("everything that loads on demand uses the loader that offers a reload", () =>
   // React keeps a failed plain lazy() import, so "Try Again" could never work for it.
   const plain = readdirSync("client/src", { recursive: true, encoding: "utf8" })
     .filter((file) => /\.tsx?$/.test(file) && !/\.test\.|error-boundary/.test(file))
-    .filter((file) => /(?<![A-Za-z])lazy\(/.test(readFileSync(`client/src/${file}`, "utf8")));
+    .filter((file) => /import\s*(?:\w+\s*,\s*)?\{[^}]*\blazy\b[^}]*\}\s*from\s*["']react["']|\bReact\.lazy\b/.test(readFileSync(`client/src/${file}`, "utf8")));
   expect(plain).toEqual([]);
 });

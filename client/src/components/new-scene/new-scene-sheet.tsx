@@ -1326,7 +1326,7 @@ function BreakdownFlow({
           <DialogDescription className="sr-only">Draw a plan or an idea. Add to brief puts it with the reference images; nothing is generated here.</DialogDescription>
           {error && <p role="alert" className="border-b border-destructive px-4 py-2 text-xs text-destructive">{error}</p>}
           <div className="min-h-0 flex-1">
-            <ErrorBoundary fallback={<PartUnavailable part="The sketch board" kept="What you wrote is still in the brief." back="Back to the brief" onBack={closeBoard} />}>
+            <ErrorBoundary fallback={<PartUnavailable part="The sketch board" reload="What you wrote is still in the brief, but reloading the page clears it. Copy your brief before you reload to try again." back="Back to the brief" onBack={closeBoard} />}>
               <Suspense fallback={<p role="status" className="p-4 text-sm">Opening the board…</p>}>
                 <SketchBoard sketch={{ onDrawn: setDrawn, onCancel: leaveBoard, onUse: addSketch }} />
               </Suspense>

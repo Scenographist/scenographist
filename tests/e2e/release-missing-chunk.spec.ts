@@ -104,7 +104,7 @@ test("missing parts of a page say so in their place, and the app stays", async (
   await brief.fill("A bare black-box stage.");
   await page.getByTestId("button-brief-sketch").click();
   const board = page.getByTestId("brief-sketch");
-  await expect(board.getByRole("alert")).toContainText("What you wrote is still in the brief");
+  await expect(board.getByRole("alert")).toContainText("Copy your brief before you reload");
   await expect(board.getByRole("button", { name: "Reload page" })).toBeVisible();
   await board.getByRole("button", { name: "Back to the brief" }).click();
   await expect(board).toHaveCount(0);
