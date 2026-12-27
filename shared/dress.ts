@@ -2,10 +2,11 @@
  * Dress mode shared types (#9). A generation job tied to one scene object.
  */
 import { z } from "zod";
+import { TYPED_EQUIPMENT } from "./equipment/kinds";
 import type { Scene, SceneObject } from "./scene";
 
-/** Kinds left as they are when a blockout is dressed: scale proxies and voids. */
-export const UNDRESSED_KINDS = new Set(["figure", "opening", "world"]);
+/** Kinds left as they are when a blockout is dressed: scale proxies, voids, and equipment, whose shape comes from its settings. */
+export const UNDRESSED_KINDS: ReadonlySet<string> = new Set(["figure", "opening", "world", ...TYPED_EQUIPMENT]);
 
 /** Objects "Dress this blockout" would generate: undressed, visible, dressable kinds. */
 export function objectsToDress(scene: Pick<Scene, "objects">): SceneObject[] {
