@@ -23,6 +23,10 @@ const cueId = Q1_FIXTURE.transition.cue;
 const revisedStops = [stopIds[0], stopIds[2], stopIds[1], stopIds[3]];
 const primary = { engine: 'engine/scene.glb', previs: 'previs/cameras.usda', stage: 'stage/rig.mvr', bim: 'bim/scene.ifc' } as const;
 
+// The page and this test share one account's 100 requests a minute. Asking faster than
+// this spent 101 in 33 s, so the last read was sometimes refused (429).
+const onceASecond = { timeout: 30_000, intervals: [1_000] };
+
 async function payload<T>(reply: APIResponse, status = 200): Promise<T> {
   const body = await reply.text();
   expect(reply.status(), body).toBe(status);
@@ -110,7 +114,7 @@ test('Take B widens the aperture, reorders the route, moves the emitter and shif
   const packages: { kind: string; sha256: string; files: string[]; route: true; cue: boolean; emitter: boolean; assumptions: string[] }[] = [];
   for (const [kind, file] of Object.entries(primary)) {
     const { id } = await payload<{ id: string }>(await api.post(`/api/scenes/${scene.id}/exports`, { data: { kind, options: { takeId: b.id, ...(kind === 'stage' ? { mvrHierarchy: 'flat' } : kind === 'engine' ? { target: 'godot4' } : {}) } } }), 202);
-    await expect.poll(async () => (await payload<{ status: string }>(await api.get(`/api/exports/${id}`))).status, { timeout: 30_000 }).toBe('succeeded');
+    await expect.poll(async () => (await payload<{ status: string }>(await api.get(`/api/exports/${id}`))).status, onceASecond).toBe('succeeded');
     const readiness = await payload<{ source: { take: unknown; revision: number }; assumptions: string[] }>(await api.get(`/api/exports/${id}/readiness`));
     expect(readiness.source).toMatchObject({ take: { id: b.id, name: 'B' }, revision: b.sceneRevision });
     const archive = await api.get(`/api/exports/${id}/archive`);
@@ -134,7 +138,7 @@ test('Take B widens the aperture, reorders the route, moves the emitter and shif
   // The same four from A, exported after B is the working scene, so a receiver can measure 2.00 m against 2.20 m.
   for (const [kind, file] of Object.entries(primary)) {
     const { id } = await payload<{ id: string }>(await api.post(`/api/scenes/${scene.id}/exports`, { data: { kind, options: { takeId: a.id, ...(kind === 'stage' ? { mvrHierarchy: 'flat' } : kind === 'engine' ? { target: 'godot4' } : {}) } } }), 202);
-    await expect.poll(async () => (await payload<{ status: string }>(await api.get(`/api/exports/${id}`))).status, { timeout: 30_000 }).toBe('succeeded');
+    await expect.poll(async () => (await payload<{ status: string }>(await api.get(`/api/exports/${id}`))).status, onceASecond).toBe('succeeded');
     const readiness = await payload<{ source: { take: unknown; revision: number } }>(await api.get(`/api/exports/${id}/readiness`));
     expect(readiness.source).toMatchObject({ take: { id: a.id, name: 'A' }, revision: a.sceneRevision });
     const bytes = await (await api.get(`/api/exports/${id}/archive`)).body(), files = unzipSync(bytes);
