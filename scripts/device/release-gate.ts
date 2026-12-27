@@ -58,7 +58,7 @@ export function checkReleaseClaim(raw:unknown,now=Date.now()):ClaimVerdict {
     // The collector reads both from the page. Without them nothing says which hardware drew it.
     if(!env.length||env.some(e=>[e.renderer,e.vendor].some(v=>!valueText(v)||noGpu.test(seen(v).trim()))))reasonCodes.push('unidentified-graphics-hardware');
     // A Windows tablet may have a desktop GPU; an Android or iPad one does not.
-    if(c.deviceClass==='tablet'&&/android|ipad|\bios\b|fire ?os|harmony|lineage|hyperos/i.test(seen(r.device?.os))&&env.some(e=>DESKTOP_GPU.test(`${e.renderer??''} ${e.vendor??''}`)))reasonCodes.push('emulated-or-software-device');
+    if(c.deviceClass==='tablet'&&/android|ipad|\bios(?![a-z])|fire ?os|harmony|lineage|hyperos/i.test(seen(r.device?.os))&&env.some(e=>DESKTOP_GPU.test(`${e.renderer??''} ${e.vendor??''}`)))reasonCodes.push('emulated-or-software-device');
     if([r.recordedAt,...rows.map(x=>x.recordedAt)].some(future))reasonCodes.push('record-in-the-future');
     if(rows.some(x=>!realTimestamp(x.recordedAt)||Date.parse(x.recordedAt)<Date.parse(c.releasedAt)))reasonCodes.push('rows-predate-release');
     try{if(validate(r,{draft:false}).errors.length)reasonCodes.push('device-record-invalid-or-incomplete');}catch{reasonCodes.push('device-record-invalid-or-incomplete');}

@@ -126,7 +126,7 @@ The kinds, in the order they are applied:
 | `app-token` | this app's own `sgt_ sgo_ sgr_` + 20 or more |
 | `jwt` | `eyJ` + 16 or more, with the parts that follow it after a `.` |
 | `cookie-header` | the `name=value` pairs after `Cookie:`, `Set-Cookie:` or `HTTP_COOKIE=`, to the closing quote if quoted, otherwise to the end of the line and of any folded lines after it |
-| `cookie-value` | the same pairs in other spellings: after `cookie =`, `cookie =>`, `cookie ->`, `Cookies:`, `Cookie2:`, `cookieHeader =`, `sessionCookie =`, `CURLOPT_COOKIE,`, and after `--cookie` or curl's `-b` (`-sb` and `-bname=` too), also on the next line after a `\`. To the closing quote if quoted, otherwise to the end of the line. It runs after every other pattern, so it only adds to what they hide |
+| `cookie-value` | the same pairs in other spellings: after `cookie =`, `cookie =>`, `cookie ->`, `Cookies:`, `Cookie2:`, `cookieHeader =`, `sessionCookie =`, `CURLOPT_COOKIE,`, and after `--cookie` or curl's `-b` (`-sb` and `-bname=` too), also on the next line after a `\`. To the closing quote if quoted, otherwise to the end of the line. It starts only on text that the other patterns have finished, so it never uncovers what they hide |
 | `url-signature` | the value of `sig`, `signature`, `X-Amz-Signature` or `X-Goog-Signature` in a URL query, also where the `&`, `?` or `=` is written `\u0026`, `%26`, `%3F` or `%3D` |
 | `authorization-header` | the value after `Authorization:` / `Proxy-Authorization:` with `Bearer`, `Basic`, `Token` or `Digest` (the header name is kept) |
 | `authorization-value` | any other `Authorization:` value with a digit in it (Digest, AWS4, a custom scheme or none), to the closing quote or the end of the line |

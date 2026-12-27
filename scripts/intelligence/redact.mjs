@@ -63,7 +63,7 @@ const COOKIES = (() => {
 // "cookie = parse(h);" is code. Other commands have a -b too: there a bare one
 // counts only after "curl" on its line, or at the start of a line, where a
 // copied curl command goes on. Its value goes to the end of the line, so this
-// runs last: what an earlier pattern needs to find a secret is still there.
+// must stay last in PATTERNS: redactString runs it when the others are done.
 const COOKIE_VALUES = (() => {
   const starts = (stop, first) => {
     const char = (not) => `(?:(?!${stop})[^\\r\\n${not}])`;
@@ -207,21 +207,27 @@ export const isSensitiveKey = (key) => SENSITIVE_KEY.test(snake(key));
  * Redacts one string. Returns { text, redactions: { kind: count } }. A mark left
  * by a later pattern can show an earlier one that its value goes on, so it reads
  * again until nothing changes: assertNoSecrets then agrees with it.
+ *
+ * The last pattern, cookie-value, takes the rest of a line, and with it a name
+ * that another one needs. So it starts on the text the others have finished: a
+ * secret that they hide is gone by then, and no mark brings one back.
  */
 export function redactString(text) {
   const redactions = {};
   let out = text;
-  for (let pass = 0; pass < 5; pass++) {
-    const before = out;
-    for (const { kind, re, keep, replace } of PATTERNS) {
-      out = out.replace(re, (...m) => {
-        const own = replace?.(m[0]);
-        if (own === null) return m[0];
-        redactions[kind] = (redactions[kind] ?? 0) + 1;
-        return own ?? (keep ? m[keep] : '') + (m.at(-1)?.open ?? '') + MARK(kind);
-      });
+  for (const patterns of [PATTERNS.slice(0, -1), PATTERNS]) {
+    for (let pass = 0; pass < 5; pass++) {
+      const before = out;
+      for (const { kind, re, keep, replace } of patterns) {
+        out = out.replace(re, (...m) => {
+          const own = replace?.(m[0]);
+          if (own === null) return m[0];
+          redactions[kind] = (redactions[kind] ?? 0) + 1;
+          return own ?? (keep ? m[keep] : '') + (m.at(-1)?.open ?? '') + MARK(kind);
+        });
+      }
+      if (out === before) break;
     }
-    if (out === before) break;
   }
   return { text: out, redactions };
 }

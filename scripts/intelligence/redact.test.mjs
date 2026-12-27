@@ -260,6 +260,12 @@ test('cookie headers and signed URLs lose the credential and nothing outside it'
     [`curl u -b sid=1 -d password="first\n${a}"`, 'curl u -b [REDACTED:cookie-value]'],
     [`login(cookies=dict(a=1), password=\n "${a}")`, 'login(cookies=[REDACTED:cookie-value]\n "[REDACTED:assignment]")'],
     [`curl -b sid=1 -H "Authorization:\n ${a}"`, 'curl -b [REDACTED:cookie-value]\n [REDACTED:authorization-value]'],
+    // Nor when the first line of the secret holds the other quote, which takes the other patterns two passes.
+    [`curl u -b sid=abc -d password="it's line one\n${a}"`, 'curl u -b [REDACTED:cookie-value]'],
+    [`docker run -e COOKIE=sid=1 -e PASSWORD="it's one\n${a}" app`, 'docker run -e COOKIE=[REDACTED:cookie-value]'],
+    [`login(cookies=dict(a=1), password="it's one\n${a}")`, 'login(cookies=[REDACTED:cookie-value]'],
+    [`cookieStr = "sid=${a}"`, 'cookieStr = "[REDACTED:cookie-value]"'],
+    [`curl -#b 'sid=${a}' u`, "curl -#b '[REDACTED:cookie-value]' u"],
     // Longer than any cap: nothing of it stays, and nothing is left to find.
     [`Cookie: ${'k=v; '.repeat(3000)}\nok`, 'Cookie: [REDACTED:cookie-header]\nok'],
     [`Cookie: sid=${'q'.repeat(9000)}`, 'Cookie: [REDACTED:cookie-header]'],
@@ -436,6 +442,7 @@ test('worst-case strings at the 256 KiB string limit are scanned in linear time'
     `cookie=${'a        '.repeat((n - 8) / 9)}`,
     '-b '.repeat(Math.floor(n / 3)),
     `curl${' -b a'.repeat((n - 4) / 5)}`,
+    `x${' -b a=1'.repeat((n - 1) / 7)}`,
     'curl '.repeat(Math.floor(n / 5)),
     ...['-bbbbbbbb ', '-b "a=b" ', 'curl -b a=1\n', '-b \\\n'].map((s) => s.repeat(Math.floor(n / s.length))),
     `token=${'a,'.repeat((n - 6) / 2)}`,
