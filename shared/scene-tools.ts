@@ -265,6 +265,10 @@ export function callTarget(input: Record<string, unknown>) {
   return typeof input.id === "string" ? input.id : null;
 }
 
+/** Every object a call depends on: the one it changes, and the ones it places something on or connects. */
+export const callRefs = (input: Record<string, unknown>) =>
+  [input.id, input.on, input.to].filter((v): v is string => typeof v === "string");
+
 /** Compact listing sent to the model: no assets, notes or params. */
 export function sceneListing(objects: SceneObject[]) {
   return objects.map((o) => ({

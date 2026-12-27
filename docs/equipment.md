@@ -90,7 +90,7 @@ A light can now carry its output in lumens, a saved level, a field angle, a zoom
 - **Lux at the focus** is the peak divided by distance squared, times the level. It is an estimate, not photometry: lens, colour and dimmer losses are left out.
 - **In the 3D view,** lights with lumens compare as their figures say, to one fixed scale. A light without lumens has one generic strength.
 - **Gobos** (breakup, window, bars, dots) are drawn by our code. No maker's pattern is used.
-- **Shadows:** the four nearest lights that are on cast them, plus up to two more with a gobo, because a gobo needs its shadow map. A gobo beyond that shows as plain light. Shadows refresh four times a second.
+- **Shadows:** the four nearest lights that are on cast them, plus up to two more with a gobo, because a gobo needs its shadow map. A gobo beyond that shows as plain light. A device with 16 textures for a surface, the least WebGL 2 allows, gets fewer: four when all of them have gobos. Shadows refresh four times a second.
 - **Floor:** light, shadows and gobos show on the floor. Lights used to start 1 m above their fixture; they now start in it, so older scenes look slightly different.
 - **Cues:** once a rehearsal has started, the view shows its light levels. At its start, and after it closes, the view shows the saved levels.
 

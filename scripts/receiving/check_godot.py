@@ -23,7 +23,8 @@ rising above it, stops at the solid wall, passes the 1 m gap, stops at a jamb it
 overlaps by 0.1 m and passes one it clears by 0.05 m, settles on the floor when
 dropped from 1 m, walks through the hosted door from both sides, stops at that
 door's jamb, and never falls. Each rendered wall encloses the wall's volume less
-its doors, and a door that opens a wall is a node with no mesh. Every render MeshInstance3D must be visible. The ue5 packages are
+its doors and windows, and an opening that is cut out is a node with no mesh. A
+window is still solid in collision.glb. Every render MeshInstance3D must be visible. The ue5 packages are
 recorded, not imported as Godot collision: Godot makes no bodies of UCX_ nodes.
 A missing readback is "not run" and a malformed one "fail", never a pass. --self-test also checks that
 broken readbacks are rejected.
@@ -103,18 +104,20 @@ def own_box(o, frame):
     return [(c[i] - s[i], c[i] + s[i]) for i in range(3)]
 
 
-def wall_without_doors(scene, wall_id):
+def wall_without_openings(scene, wall_id, types=None):
+    """What is left of a wall once its openings are out: every one, or only the types named."""
     objects = {o["id"]: o for o in scene["objects"]}
     wall = objects[wall_id]
-    doors = [own_box(o, wall) for o in scene["objects"]
-             if o["kind"] == "opening" and o.get("parentId") == wall_id and o["params"].get("type") == "door"]
+    holes = [own_box(o, wall) for o in scene["objects"]
+             if o["kind"] == "opening" and o.get("parentId") == wall_id and (types is None or o["params"].get("type") in types)]
     whole = own_box(wall, wall)
-    return wall, whole, doors, volume(whole) - sum(overlap(whole, d) for d in doors)
+    need(all(overlap(a, b) == 0 for i, a in enumerate(holes) for b in holes[i + 1:]), f"{wall_id}: this check cannot add up overlapping openings")
+    return wall, whole, holes, volume(whole) - sum(overlap(whole, h) for h in holes)
 
 
 def check_pieces(scene, o, hulls):
     """The bodies of one cut wall, against the source scene only."""
-    wall, whole, doors, rest = wall_without_doors(scene, o["id"])
+    wall, whole, doors, rest = wall_without_openings(scene, o["id"], ("door",))
     need(doors, f"{o['id']}: several bodies but no door in the scene")
     boxes = [local_box(h, wall) for h in hulls]
     for b in boxes:
@@ -172,10 +175,10 @@ def check_render(case, packages, readback, manifest):
     scene = json.loads((Path(packages) / case / "scene.json").read_text())
     walls = {}
     for wall in sorted(set(opens.values())):
-        rest = wall_without_doors(scene, wall)[3]
+        rest = wall_without_openings(scene, wall)[3]
         got_volume = abs(by_id[wall]["volume"])
         need(abs(got_volume - rest) <= 1e-3, f"{case}: {wall} is drawn with {got_volume:.4f} m³ of {rest:.4f} m³")
-        walls[wall] = {"doors": sorted(d for d, w in opens.items() if w == wall), "volume_m3": round(got_volume, 5)}
+        walls[wall] = {"openings": sorted(d for d, w in opens.items() if w == wall), "volume_m3": round(got_volume, 5)}
     # Every solid faces outward: one sign of volume for the whole file.
     need(len({n["volume"] > 0 for n in inst}) == 1, f"{case}: a render mesh is inside out")
     renamed = []
@@ -197,7 +200,7 @@ def check_render(case, packages, readback, manifest):
             renamed.append({"id": i, "file": source[i]["name"], "godot": by_id[i]["name"]})
     lods = sorted({n.get("lods", -1) for n in inst})
     return {"instances": len(inst), "visible": len(inst), "meshes": {"file": len(src["meshes"]), "godot": got["meshResources"]},
-            "wallsWithDoors": walls, "lodCounts": lods, "renamedNodes": renamed}
+            "wallsWithOpenings": walls, "lodCounts": lods, "renamedNodes": renamed}
 
 
 def check_package(case, packages, project, readback, plan):
@@ -389,6 +392,11 @@ def self_test(packages, project, readback, walk):
         if n.get("extras", {}).get("id") == "door-wall":
             n["volume"] = math.copysign(2.4, n["volume"])
     bad.append(("a wall drawn without its door", filled, walk))
+    glazed = copy.deepcopy(readback)
+    for n in glazed["files"]["res://walk/godot4/engine/scene.glb"]["nodes"]:
+        if n.get("extras", {}).get("id") == "turned-wall":
+            n["volume"] = math.copysign(abs(n["volume"]) + .25 * .9 * .8, n["volume"])
+    bad.append(("a wall drawn without its window", glazed, walk))
     sank = copy.deepcopy(walk)
     for x in sank["walks"]:
         if x["name"] == "drop":
