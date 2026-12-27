@@ -6,22 +6,10 @@ export type ChatType = "concept" | "studio" | "production";
 export type ProjectCategory = "set-design" | "stage-design" | "film-scenography" | "interior-design" | "architecture-concept";
 export type ProjectStatus = "draft" | "active" | "completed";
 
-export const chatTypeInfo: Record<ChatType, { name: string; description: string; features: string[] }> = {
-  concept: {
-    name: "Concept",
-    description: "Manual scene editing and limited CAD",
-    features: ["Manual scene editing", "Generation subject to workspace availability", "Limited CAD import"],
-  },
-  studio: {
-    name: "Studio",
-    description: "High-fidelity images, SD video and full CAD",
-    features: ["High-fidelity images", "SD video where available", "Full CAD import/export"],
-  },
-  production: {
-    name: "Production",
-    description: "Team collaboration, rendering and custom features",
-    features: ["Rendering where available", "Team collaboration", "Custom features", "Priority support"],
-  },
+export const chatTypeInfo: Record<ChatType, { name: string }> = {
+  concept: { name: "Concept" },
+  studio: { name: "Studio" },
+  production: { name: "Production" },
 };
 
 export const categoryInfo: Record<ProjectCategory, { name: string; icon: string }> = {

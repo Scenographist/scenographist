@@ -99,10 +99,6 @@ import {
 import { DeleteConversation, lastUsed, type OpenConversation } from "@/components/project/delete-conversation";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
-import { useAuth } from "@/hooks/use-auth";
-import { useCheckoutConfirming } from "@/hooks/use-checkout-confirming";
-import { planAction, planActionMessage, runPlanAction, type BillingUser, type PlanAction } from "@/lib/plan-checkout";
-import { usePlanPrices } from "@/components/billing/plan-prices";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import { categoryInfo, chatTypeInfo, styleOptions, materialOptions, lightingOptions, cameraOptions, colorPaletteOptions, densityOptions } from "@shared/schema";
@@ -281,22 +277,6 @@ export default function ProjectDetail() {
       toast({
         title: "Generation failed",
         description: serverReason(error.message),
-        variant: "destructive",
-      });
-    },
-  });
-
-  const { user: billingUser } = useAuth();
-  const confirming = useCheckoutConfirming(billingUser as BillingUser | null | undefined);
-  const { products: stripeProducts } = usePlanPrices();
-
-  // Checkout for a free user, the billing portal for a paid subscriber.
-  const checkoutMutation = useMutation({
-    mutationFn: (action: PlanAction) => runPlanAction(action),
-    onError: () => {
-      toast({
-        title: "Stripe could not be opened",
-        description: "Nothing was charged. Please try again.",
         variant: "destructive",
       });
     },
@@ -795,7 +775,6 @@ export default function ProjectDetail() {
     );
   }
 
-  const chatInfo = chatTypeInfo[project.chatType];
   const TierIcon = chatTypeIcons[project.chatType];
 
   return (
@@ -1254,45 +1233,9 @@ export default function ProjectDetail() {
                         </ul>
                         <Separator />
                         <div className="p-3">
-                          <div className="flex items-center justify-between p-2 rounded-md bg-muted">
-                            <div className="flex items-center gap-2">
-                              <Users className="h-4 w-4" />
-                              <div>
-                                <p className="text-sm font-medium">Production</p>
-                                <p className="text-xs text-muted-foreground">Unlock all capabilities</p>
-                              </div>
-                            </div>
-                            <Button 
-                              size="sm" 
-                              variant="default" 
-                              data-testid="button-upgrade"
-                              disabled={checkoutMutation.isPending}
-                              onClick={() => {
-                                const action = planAction(
-                                  (billingUser ?? null) as BillingUser | null,
-                                  "production",
-                                  stripeProducts,
-                                  confirming,
-                                );
-                                const message = planActionMessage(action, "Production");
-                                if (message) {
-                                  toast({
-                                    title: "Production plan",
-                                    description: message,
-                                    variant: action.kind === "unavailable" ? "destructive" : "default",
-                                  });
-                                } else {
-                                  checkoutMutation.mutate(action);
-                                }
-                              }}
-                            >
-                              {checkoutMutation.isPending ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                "Upgrade"
-                              )}
-                            </Button>
-                          </div>
+                          <Button asChild variant="outline" className="w-full min-h-11 sm:min-h-9">
+                            <Link href="/settings/plans" data-testid="link-plans">See plans</Link>
+                          </Button>
                         </div>
                       </PopoverContent>
                     </Popover>

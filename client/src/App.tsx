@@ -30,6 +30,7 @@ import ProjectDetail from "@/pages/project-detail";
 import AppsPage from "@/pages/apps";
 import FilesPage from "@/pages/files";
 import SettingsPage from "@/pages/settings";
+import PlansPage from "@/pages/plans";
 import TasksPage from "@/pages/tasks";
 import { photoSource } from "@/lib/photo-source";
 import LoginPage from "@/pages/login";
@@ -136,6 +137,7 @@ function Router() {
         <Route path="/apps" component={AppsPage} />
         <Route path="/files" component={FilesPage} />
         <Route path="/settings" component={SettingsPage} />
+        <Route path="/settings/plans" component={PlansPage} />
         <Route path="/help">
           <Suspense fallback={<p role="status" className="p-6 text-sm">Opening help…</p>}><HelpPage /></Suspense>
         </Route>

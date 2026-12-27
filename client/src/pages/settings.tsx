@@ -1,5 +1,5 @@
 import { useState, useEffect, useId, useRef, type ReactNode } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import {
   User,
@@ -12,12 +12,7 @@ import {
   Monitor,
   Languages,
   Shield,
-  CreditCard,
   RefreshCw,
-  Sparkles,
-  Box,
-  Users,
-  Check,
   ChevronDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -27,7 +22,6 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { AccountIdentity } from "@/components/settings/account-identity";
 import { StorageUsage } from "@/components/settings/storage-usage";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
   DialogContent,
@@ -39,21 +33,8 @@ import { useTheme } from "@/components/theme-provider";
 import { useToast } from "@/hooks/use-toast";
 import { creditAmount } from "@/lib/credits";
 import { useAuth } from "@/hooks/use-auth";
-import { useCheckoutConfirming } from "@/hooks/use-checkout-confirming";
-import { PlanPricesNotice, usePlanPrices } from "@/components/billing/plan-prices";
+import { PlanChooser } from "@/components/billing/plan-chooser";
 import { useShortcut } from "@/lib/shortcuts";
-import {
-  BILLING_UNAVAILABLE_MESSAGE,
-  currentTier,
-  isBillingUnavailable,
-  planAction,
-  planActionMessage,
-  planPriceText,
-  runPlanAction,
-  type BillingUser,
-  type PlanAction,
-  type PlanTier,
-} from "@/lib/plan-checkout";
 import { ApiTokensPanel } from "@/components/live-link/api-tokens-panel";
 
 type SettingsTab = "account" | "appearance" | "behavior" | "data";
@@ -87,48 +68,6 @@ function WorkspaceCredits() {
     </dl>}
   </section>;
 }
-
-const plans: Array<{ id: PlanTier; name: string; description: string; icon: typeof Sparkles; features: string[]; popular?: boolean }> = [
-  {
-    id: "concept",
-    name: "Concept",
-    description: "For exploring and experimenting",
-    icon: Sparkles,
-    features: [
-      "Manual scene editing",
-      "Generation subject to workspace availability",
-      "Limited CAD exports",
-      "Community support",
-    ],
-  },
-  {
-    id: "studio",
-    name: "Studio",
-    description: "For professional designers",
-    icon: Box,
-    features: [
-      "High-fidelity images",
-      "SD video where available",
-      "Full CAD export suite",
-      "Priority support",
-      "Advanced rendering",
-    ],
-    popular: true,
-  },
-  {
-    id: "production",
-    name: "Production",
-    description: "For teams and studios",
-    icon: Users,
-    features: [
-      "Everything in Studio",
-      "Team collaboration",
-      "Custom integrations",
-      "Dedicated support",
-    ],
-  },
-];
-
 
 /** 44 px on phones, the compact size from 640 px. */
 const touch = "min-h-11 sm:min-h-9";
@@ -187,20 +126,6 @@ export default function SettingsPage() {
   };
   
   const { user, isLoading: authLoading } = useAuth();
-  const billingUser = (user ?? null) as BillingUser | null;
-  const currentPlan = currentTier(billingUser);
-  const confirming = useCheckoutConfirming(billingUser);
-  const products = usePlanPrices();
-  const stripeProducts = products.products;
-  const planMutation = useMutation({
-    mutationFn: (action: PlanAction) => runPlanAction(action),
-    onError: () =>
-      toast({
-        title: "Stripe could not be opened",
-        description: "Check billing status before starting another checkout.",
-        variant: "destructive",
-      }),
-  });
 
   useEffect(() => {
     // Language never changed anything on screen: clear the choice an earlier version stored.
@@ -223,37 +148,6 @@ export default function SettingsPage() {
     setTimeout(() => setLocation("/dashboard"), 150);
   };
 
-  const planPrice = (planId: PlanTier) => {
-    const price = planPriceText(stripeProducts, planId);
-    if (price === "Free") return price;
-    if (products.isLoading) return "Loading price";
-    return price ? `${price}/mo` : "Price unavailable";
-  };
-  const planButton = (planId: PlanTier, action: PlanAction) => {
-    switch (action.kind) {
-      case "current":
-        return "Current Plan";
-      case "portal":
-        return planId === "concept" ? "Downgrade in billing" : "Change in billing";
-      case "checkout":
-        return "Upgrade";
-      case "pending":
-        return "Confirming payment…";
-      default:
-        return products.isLoading ? "Loading…" : "Unavailable";
-    }
-  };
-  const handleUpgradePlan = (planId: PlanTier) => {
-    const plan = plans.find((p) => p.id === planId)!;
-    const action = planAction(billingUser, planId, stripeProducts, confirming);
-    const message = planActionMessage(action, plan.name);
-    if (message) {
-      toast({ title: `${plan.name} plan`, description: message });
-      return;
-    }
-    planMutation.mutate(action);
-  };
-
   const renderTabContent = () => {
     switch (activeTab) {
       case "account":
@@ -264,79 +158,14 @@ export default function SettingsPage() {
             <Separator />
             
             <div className="space-y-4">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Shield className="h-5 w-5 text-muted-foreground" />
                 <Label className="text-base font-medium">Subscription Plans</Label>
+                <Button asChild variant="outline" className={`ml-auto ${touch}`}>
+                  <Link href="/settings/plans" data-testid="link-plans">See plans</Link>
+                </Button>
               </div>
-              <PlanPricesNotice prices={products} />
-              
-              <div className="grid gap-4">
-                {plans.map((plan) => {
-                  const Icon = plan.icon;
-                  const isCurrentPlan = plan.id === currentPlan;
-                  const action = planAction(billingUser, plan.id, stripeProducts, confirming);
-                  const label = planButton(plan.id, action);
-                  return (
-                    <div
-                      key={plan.id}
-                      className={`relative rounded-lg border p-4 ${
-                        isCurrentPlan ? "border-primary bg-primary/5" : ""
-                      }`}
-                      data-testid={`plan-card-${plan.id}`}
-                    >
-                      {plan.popular && (
-                        <Badge className="absolute -top-2 right-4" data-testid="badge-popular">
-                          Popular
-                        </Badge>
-                      )}
-                      <div className="flex flex-wrap items-start justify-between gap-4">
-                        <div className="flex items-start gap-3">
-                          <div className="rounded-lg bg-muted p-2 large-text:max-sm:hidden">
-                            <Icon className="h-5 w-5" />
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2 large-text:flex-wrap">
-                              <h3 className="font-semibold">{plan.name}</h3>
-                              {isCurrentPlan && (
-                                <Badge variant="outline" className="text-xs">
-                                  Current
-                                </Badge>
-                              )}
-                            </div>
-                            <p className="text-sm text-muted-foreground">{plan.description}</p>
-                            <p className="text-lg font-bold mt-1" data-testid={`text-plan-price-${plan.id}`}>{planPrice(plan.id)}</p>
-                          </div>
-                        </div>
-                        <Button
-                          variant={isCurrentPlan ? "outline" : "default"}
-                          disabled={
-                            isCurrentPlan ||
-                            // Stay disabled once Stripe is opening, so a second click cannot start another session.
-                            planMutation.isPending ||
-                            planMutation.isSuccess ||
-                            action.kind === "unavailable" ||
-                            action.kind === "pending"
-                          }
-                          className={touch}
-                          onClick={() => handleUpgradePlan(plan.id)}
-                          aria-label={`${label} – ${plan.name} plan`}
-                          data-testid={`button-plan-${plan.id}`}
-                        >
-                          {label}
-                        </Button>
-                      </div>
-                      <div className="mt-4 grid sm:grid-cols-2 gap-2">
-                        {plan.features.map((feature, idx) => (
-                          <div key={idx} className="flex items-center gap-2 text-sm text-muted-foreground">
-                            <Check className="h-3 w-3 text-primary" />
-                            {feature}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              <PlanChooser className="grid gap-4" />
             </div>
             
             <Separator />
@@ -345,31 +174,6 @@ export default function SettingsPage() {
 
             <Separator />
 
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex items-center gap-3">
-                <CreditCard className="h-5 w-5 text-muted-foreground" />
-                <div>
-                  <span className="font-medium">Billing & Payment</span>
-                  <p className="text-sm text-muted-foreground">
-                    {billingUser?.stripeCustomerId
-                      ? "Manage payment methods and invoices"
-                      : "Available after your first subscription"}
-                  </p>
-                </div>
-              </div>
-              <Button
-                variant="outline"
-                className={touch}
-                disabled={!billingUser?.stripeCustomerId || planMutation.isPending || planMutation.isSuccess}
-                onClick={() => planMutation.mutate({ kind: "portal" })}
-                data-testid="button-manage-billing"
-              >
-                Manage
-              </Button>
-            </div>
-            
-            <Separator />
-            
             <div className="flex items-center gap-3" data-testid="settings-language">
               <Languages className="h-5 w-5 text-muted-foreground" aria-hidden />
               <div>

@@ -120,6 +120,27 @@ it("starts checkout only for an active monthly price of a paid plan", async () =
   expect(sessions).toHaveBeenCalledTimes(1);
 });
 
+it("refuses a Production checkout with a valid price, before and after one was started", async () => {
+  await resetDatabase();
+  const user = await registerUser("checkout-production@example.test");
+  const sessions = vi.fn(() => Response.json({ id: "cs_test_synthetic", url: "https://checkout.stripe.com/c/pay/synthetic" }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.startsWith("https://api.stripe.com/v1/prices") ? Response.json({ data: prices }) : sessions())));
+  const start = (priceId: string) => requestAs(user, "/api/stripe/checkout", json("POST", { priceId }));
+  expect((await start("price_production_fixture")).status).toBe(400);
+  expect(sessions).not.toHaveBeenCalled();
+  const key = `billing-checkouts/${user.id}`;
+  expect(await env.BUCKET.get(key)).toBeNull();
+
+  // An attempt an earlier version started an hour ago or less: its payment page is not handed out again.
+  expect((await start("price_studio_fixture")).status).toBe(200);
+  const stored = await (await env.BUCKET.get(key))!.json<object>();
+  await env.BUCKET.put(key, JSON.stringify({ ...stored, priceId: "price_production_fixture" }));
+  const resumed = await start("price_production_fixture");
+  expect(resumed.status).toBe(400);
+  expect(await resumed.text()).not.toContain("checkout.stripe.com");
+  expect(sessions).toHaveBeenCalledTimes(1);
+});
+
 it("exposes only the signed-in workspace balance and distinguishes an unfunded wallet", async () => {
   await resetDatabase();
   const funded = await registerUser("workspace-funded@example.test");
