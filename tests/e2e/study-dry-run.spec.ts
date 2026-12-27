@@ -13,6 +13,7 @@ import { expect, test, type Page, type Request } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { fixtureOwner } from './fixture-auth';
+import { projectName, trySample } from './new-scene';
 // @ts-expect-error plain ESM helper without type declarations
 import { SCHEMA, validate, score } from '../../scripts/study/score.mjs';
 import { briefDestinationKnown, openBrief } from './brief-destination';
@@ -61,8 +62,8 @@ test('one complete synthetic journey on the sample, scored as a dry run', async 
   let start = await now();
   const sheet = page.getByRole('dialog', { name: 'New scene' });
   await page.getByTestId('button-try-sample').click();
-  await expect(sheet.getByText('Proposed together · no project to pick')).toBeVisible();
-  await sheet.getByRole('button', { name: /^Create project and scene/ }).click();
+  await expect(projectName(page)).toHaveValue('My first project');
+  await trySample(page);
   await expect(page).toHaveURL(/\/studio\//);
   const sceneId = page.url().split('/studio/')[1].split(/[?#]/)[0];
   type Item = { id: string; name: string; size: { width: number } };
@@ -144,7 +145,7 @@ test('one complete synthetic journey on the sample, scored as a dry run', async 
   await page.goto('/dashboard');
   await openBrief(page);
   await briefDestinationKnown(page);
-  await brief.fill('Gallery room with three plinths and a projection wall');
+  await brief.fill('Gallery room with three plinths, one long bench and a projection wall');
   await brief.press('ControlOrMeta+Enter');
   await expect(sheet).toBeVisible();
   const capabilities=await (await context.request.get('/api/capabilities')).json();

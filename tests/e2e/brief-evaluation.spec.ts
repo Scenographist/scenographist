@@ -1,6 +1,7 @@
 import { recordedAssistance } from './recorded-assistance';
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { brief, startBreakdown, toBreakdown } from './new-scene';
 import cases from '../../evals/breakdown/cases.json' with { type: 'json' };
 
 test('an interrupted second reference preserves the first R2 receipt and retries only the missing image', async ({ page, context }, testInfo) => {
@@ -30,9 +31,7 @@ test('an interrupted second reference preserves the first R2 receipt and retries
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(`/studio/${scene.id}`);
   await page.getByRole('button', { name: '+ New scene N', exact: true }).click();
-  // #353: the sheet opens on creation; the brief is under More options.
-  await page.getByText('More options').click(); await page.getByRole('button', { name: 'Write a brief instead' }).click();
-  await page.getByLabel('Design brief or script page').fill(cases[0].brief);
+  await (await brief(page)).fill(cases[0].brief);
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
   const first = { name: 'first.png', mimeType: 'image/png', buffer: png };
   const second = { name: 'second.png', mimeType: 'image/png', buffer: png };
@@ -49,6 +48,7 @@ test('an interrupted second reference preserves the first R2 receipt and retries
     expect(read.ok()).toBe(true);
     expect(await read.body()).toEqual(png);
   }
+  await toBreakdown(page);
   const start = page.getByRole('button', { name: 'Start breakdown', exact: true });
   await expect(start).toBeEnabled();
   await start.focus();
@@ -74,12 +74,12 @@ test('brief references and keyboard attribution remain usable at desktop, tablet
     await page.setViewportSize(viewport);await page.emulateMedia({reducedMotion:'reduce'});
     await page.goto(`/studio/${scene.id}`);
     await page.getByRole('button',{name:'+ New scene N',exact:true}).click();
-    await page.getByText('More options').click(); await page.getByRole('button', { name: 'Write a brief instead' }).click();
+    const field=await brief(page);
     await page.getByLabel('Reference images').setInputFiles({name:'oversize.png',mimeType:'image/png',buffer:Buffer.alloc(5*1024*1024+1)});
     await expect(page.getByRole('alert')).toContainText('at most 5 MB');
     expect(uploads).toBe(0);
-    await page.getByLabel('Design brief or script page').fill(fixture.brief);
-    await page.getByRole('button',{name:'Start breakdown',exact:true}).click();
+    await field.fill(fixture.brief);
+    await startBreakdown(page);
     const element=page.getByLabel('Element 1',{exact:true});await expect(element).toBeVisible();await element.focus();
     expect((await element.boundingBox())!.width).toBeGreaterThanOrEqual(120);
     const source=page.getByRole('region',{name:'Brief source',exact:true});
@@ -115,9 +115,8 @@ test('price failure blocks model actions and a recorded failed run reopens for r
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(`/studio/${scene.id}`);
   await page.getByRole('button', { name: '+ New scene N', exact: true }).click();
-  // #353: the sheet opens on creation; the brief is under More options.
-  await page.getByText('More options').click(); await page.getByRole('button', { name: 'Write a brief instead' }).click();
-  await page.getByLabel('Design brief or script page').fill(fixture.brief);
+  await (await brief(page)).fill(fixture.brief);
+  await toBreakdown(page);
   await expect(page.getByRole('button', { name: 'Retry price', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Start breakdown', exact: true })).toBeDisabled();
   expect(modelSubmissions).toBe(0);

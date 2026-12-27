@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { openBrief } from './brief-destination';
 import { fixtureOwner } from './fixture-auth';
+import { brief as briefInSheet, projectName, projectPicker } from './new-scene';
 
 // #514: the dashboard Brief starts only into a known destination. The real
 // GET /api/projects is held, failed or answered; typing stays open, the
@@ -65,13 +66,15 @@ test('a held project list blocks click and keyboard alike, then the brief starts
     await select.selectOption(older.id);
     await expect(line).toContainText('chosen');
     await start.dblclick();
-    await expect(sheet.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue(older.id);
+    await briefInSheet(page);
+    await expect(projectPicker(page)).toHaveValue(older.id);
     expect(await opens()).toBe(1);
     await page.keyboard.press('Escape');
     await expect(sheet).toHaveCount(0);
     await brief.focus();
     await brief.press('ControlOrMeta+Enter');
-    await expect(sheet.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue(older.id);
+    await briefInSheet(page);
+    await expect(projectPicker(page)).toHaveValue(older.id);
     expect(await opens()).toBe(2);
     // No mutation, quote or model request: the model is unavailable here.
     expect(writes).toEqual([]);
@@ -146,7 +149,9 @@ test('a confirmed empty list names the new project before the action, and cancel
   await name.fill('Harbour light exhibition');
   const opens = await countOpens(page);
   await start.dblclick();
-  await expect(sheet.getByRole('option', { name: 'New project: Harbour light exhibition', exact: true })).toBeAttached();
+  await briefInSheet(page);
+  await expect(projectPicker(page)).toHaveValue('new');
+  await expect(projectName(page)).toHaveValue('Harbour light exhibition');
   expect(await opens()).toBe(1);
   await page.keyboard.press('Escape');
   await expect(sheet).toHaveCount(0);

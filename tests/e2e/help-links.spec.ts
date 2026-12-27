@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { expectStart } from './new-scene';
 
 // #550 (production QA, 23 December 2026): Docs and Knowledge base opened a
 // site that answered 404, and /help was "Page not found". These cases follow
@@ -49,6 +50,6 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     // The free sample starts from here too, and sends nothing by itself.
     await page.goto('/help');
     await page.getByRole('button', { name: 'Open the free sample' }).click();
-    await expect(page.getByRole('dialog', { name: /New scene/ }).getByRole('radio', { name: /Try a sample/ })).toBeChecked();
+    await expectStart(page, 'sample');
   });
 }

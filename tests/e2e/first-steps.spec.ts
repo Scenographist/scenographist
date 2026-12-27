@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { projectName, trySample } from './new-scene';
 
 // A new browser: no stored workspace, so Studio opens in Guided.
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -13,9 +14,8 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   await fixtureOwner(context, `first-steps-${size.width}`);
   await page.goto('/dashboard');
   await page.getByTestId('first-run').getByRole('button', { name: /^Try a sample/ }).click();
-  const sheet = page.getByRole('dialog', { name: 'New scene' });
-  await sheet.getByLabel('Project name', { exact: true }).fill('Synthetic first project');
-  await sheet.getByRole('button', { name: /^Create project and scene/ }).click();
+  await projectName(page).fill('Synthetic first project');
+  await trySample(page);
   await expect(page).toHaveURL(/\/studio\//);
   const id = new URL(page.url()).pathname.split('/').pop()!;
   const steps = page.getByTestId('first-steps'), next = page.getByTestId('first-steps-next');

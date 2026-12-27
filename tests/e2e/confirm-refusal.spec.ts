@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import compatibility from '../../evals/breakdown/compatibility.json' with { type: 'json' };
 import { fixtureOwner } from './fixture-auth';
+import { reviewParts } from './new-scene';
 import { briefDestinationKnown, openBrief } from './brief-destination';
 
 // #6 (S04 handoff): a stale New scene sheet confirms a breakdown that another
@@ -49,8 +50,7 @@ async function atConfirm(page: Page, context: BrowserContext, group: string, tit
   const start = page.getByRole('button', { name: 'Start breakdown', exact: true });
   if (await start.isVisible().catch(() => false)) await start.click();
   await expect(page.getByLabel('Element 1', { exact: true })).toHaveValue('Bench');
-  await page.getByRole('button', { name: 'Review confirmation' }).click();
-  const draft = page.getByRole('button', { name: /Draft blockout/ });
+  const draft = await reviewParts(page);
   await expect(draft).toBeVisible();
   return { project, breakdownId, draft };
 }
@@ -73,8 +73,7 @@ test('a confirm refused because the confirmed scene was deleted reads plainly an
   const start = page.getByRole('button', { name: 'Start breakdown', exact: true });
   if (await start.isVisible().catch(() => false)) await start.click();
   await expect(page.getByLabel('Element 1', { exact: true })).toHaveValue('Bench');
-  await page.getByRole('button', { name: 'Review confirmation' }).click();
-  const draft = page.getByRole('button', { name: /Draft blockout/ });
+  const draft = await reviewParts(page);
   await expect(draft).toBeVisible();
 
   // Another session confirms, then deletes the scene.

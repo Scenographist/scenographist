@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { expect, test, type BrowserContext } from '@playwright/test';
 import compatibility from '../../evals/breakdown/compatibility.json' with { type: 'json' };
 import { fixtureOwner } from './fixture-auth';
+import { blankButton, brief, form, reviewParts, sheet } from './new-scene';
 
 // #6 designer handoff: a stored draft breakdown (a recorded response, seeded in
 // the local D1 because the e2e Worker has no AI binding) is edited in the New
@@ -65,9 +66,9 @@ test('an edited breakdown opens in Studio with its quantities, units, provenance
   await page.getByLabel('Material 2', { exact: true }).blur();
   await expect.poll(async () => ((await (await context.request.get(`/api/breakdowns/${breakdownId}`)).json()) as { rows: { quantity: number; material: string }[] }).rows.map((r) => [r.quantity, r.material]))
     .toEqual([[5, 'oak'], [1, 'birch ply']]);
-  await page.getByRole('button', { name: 'Review confirmation' }).click();
+  const draft = await reviewParts(page);
   await expect(page.getByTestId('confirm-type-counts')).toContainText('6');
-  await page.getByRole('button', { name: /Draft blockout/ }).click();
+  await draft.click();
   await expect(page).toHaveURL(/\/studio\//);
   const sceneId = page.url().split('/studio/')[1].split(/[?#]/)[0];
 
@@ -163,7 +164,7 @@ test('a size and quantity edit survives a reload, the Confirm summary reflects i
   await expect(page.getByText('4 elements', { exact: true })).toBeVisible();
   expect(creates).toBe(1);
 
-  await page.getByRole('button', { name: 'Review confirmation' }).click();
+  await reviewParts(page);
   await expect(page.getByText('4 elements · footprint 10.0 m × 8.0 m · height 4.0 m', { exact: true })).toBeVisible();
   await expect(page.getByTestId('confirm-type-counts')).toHaveText('4 prop');
   // No click: the registered shortcut confirms.
@@ -179,25 +180,19 @@ test('a size and quantity edit survives a reload, the Confirm summary reflects i
 test('the header New scene opens the creation sheet, whose Brief step is one choice away, from the Dashboard and /projects/new', async ({ page, context }) => {
   test.setTimeout(90_000);
   await fixtureOwner(context, 'header-new-scene');
-  const dialog = page.getByRole('dialog', { name: 'New scene' });
-  const brief = dialog.getByLabel('Design brief or script page');
+  const dialog = sheet(page);
   await page.goto('/dashboard');
   await expect(page.getByRole('heading', { name: 'Scenes' })).toBeVisible();
   await page.getByTestId('button-new-scene-header').click();
-  // #353: the sheet opens on Start blank / Try a sample; the brief is under More options.
-  await expect(dialog.getByTestId('creation-panel')).toBeVisible();
-  await dialog.getByText('More options').click();
-  await dialog.getByRole('button', { name: 'Write a brief instead' }).click();
-  await expect(brief).toBeVisible();
+  await expect(form(page)).toBeVisible();
+  await expect(await brief(page)).toBeVisible();
   // #6: the relocated whole-scene controls and the no-model empty scene are on the Brief step.
   await expect(dialog.getByText('Advanced · whole-scene parameters')).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Create empty scene' })).toBeVisible();
+  await expect(blankButton(page)).toBeVisible();
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(dialog).toHaveCount(0);
   await page.goto('/projects/new');
   await expect(page).toHaveURL(/\/dashboard$/);
-  await expect(dialog.getByTestId('creation-panel')).toBeVisible();
-  await dialog.getByText('More options').click();
-  await dialog.getByRole('button', { name: 'Write a brief instead' }).click();
-  await expect(brief).toBeVisible();
+  await expect(form(page)).toBeVisible();
+  await expect(await brief(page)).toBeVisible();
 });

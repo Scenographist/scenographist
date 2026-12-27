@@ -1,13 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { chooseProject, expectProject, form, projectName, sceneName, sheet, startBlank, trySample } from './new-scene';
 
 // #353: Projects, Scenes (dashboard) and Studio open one shared creation
 // sheet. Start blank and Try a sample are both free; one action opens one
 // saved scene, Cancel leaves no orphan, reload shows that scene and no
 // priced request is sent.
 
-const sheet = (page: Page) => page.getByRole('dialog', { name: 'New scene' });
-const panel = (page: Page) => sheet(page).getByTestId('creation-panel');
 const countOpens = (page: Page) => page.addInitScript(() => {
   (window as unknown as { opens: number }).opens = 0;
   window.addEventListener('scenographist:new-scene', () => { (window as unknown as { opens: number }).opens++; });
@@ -36,15 +35,15 @@ test('every entry opens the same free sheet; Cancel writes nothing; one Try a sa
   ];
   for (const [name, enter] of entries) {
     await enter();
-    await expect(panel(page), name).toBeVisible();
+    await expect(form(page), name).toBeVisible();
     // Each entry loads its page afresh and dispatches the one shared open event once.
     expect(await opens(page), name).toBe(1);
     // Zero projects: the project and scene are proposed together, both free.
-    await expect(panel(page).getByText('Proposed together · no project to pick')).toBeVisible();
-    await expect(panel(page).getByText('Free · 0 credits')).toHaveCount(2);
-    await expect(panel(page).getByRole('button', { name: /^Create project and scene/ })).toBeEnabled();
+    await expect(form(page).getByText('Proposed together · no project to pick')).toBeVisible();
+    await expect(form(page).getByText('Free · 0 credits')).toHaveCount(2);
+    await expect(form(page).getByRole('button', { name: /^Create project and scene/ })).toBeEnabled();
     await expect(sheet(page).getByLabel('Design brief or script page')).toHaveCount(0);
-    await panel(page).getByRole('button', { name: /^Cancel/ }).click();
+    await form(page).getByRole('button', { name: /^Cancel/ }).click();
     await expect(sheet(page)).toHaveCount(0);
   }
   expect(writes).toEqual([]);
@@ -52,11 +51,8 @@ test('every entry opens the same free sheet; Cancel writes nothing; one Try a sa
 
   await page.goto('/projects');
   await page.getByRole('button', { name: 'New scene · free' }).click();
-  await panel(page).getByRole('radio', { name: /Try a sample/ }).check();
-  await expect(panel(page).getByLabel('Scene name', { exact: true })).toHaveValue('Harbour light exhibition');
-  await panel(page).getByLabel('Project name', { exact: true }).fill('Synthetic sample project');
-  const create = panel(page).getByRole('button', { name: /^Create project and scene/ });
-  await create.dblclick();
+  await projectName(page).fill('Synthetic sample project');
+  await trySample(page, (create) => create.dblclick());
   await expect(page).toHaveURL(/\/studio\//);
   const sceneId = new URL(page.url()).pathname.split('/').pop()!;
   // Sample rooms are dressable, so Studio quotes a price with POST …/estimate.
@@ -65,8 +61,8 @@ test('every entry opens the same free sheet; Cancel writes nothing; one Try a sa
   expect(writes.filter((write) => write !== `POST /api/scenes/${sceneId}/estimate`)).toEqual(['POST /api/scenes/create']);
   const projects = await (await context.request.get('/api/projects')).json() as { id: string; title: string }[];
   expect(projects.map((p) => p.title)).toEqual(['Synthetic sample project']);
-  const scenes = await (await context.request.get(`/api/projects/${projects[0].id}/scenes`)).json() as { id: string }[];
-  expect(scenes.map((s) => s.id)).toEqual([sceneId]);
+  const scenes = await (await context.request.get(`/api/projects/${projects[0].id}/scenes`)).json() as { id: string; title: string }[];
+  expect(scenes.map((s) => [s.id, s.title])).toEqual([[sceneId, 'Harbour light exhibition']]);
   await page.reload();
   for (const room of ['Arrival', 'Archive', 'Reveal']) await expect(page.getByRole('treeitem', { name: new RegExp(`^${room} Hide`) })).toBeVisible();
   expect(await (await context.request.get(`/api/scenes/${sceneId}/jobs`)).json()).toBeNull();
@@ -84,20 +80,17 @@ test('several projects: the most recent is selected, Change picks another, Enter
   await page.goto('/projects');
   const opener = page.getByTestId('button-new-project');
   await opener.click();
-  await expect(panel(page).getByTestId('creation-destination')).toHaveText('Synthetic mirror pavilion');
-  await expect(panel(page).getByRole('combobox', { name: 'Project' })).toHaveCount(0);
+  await expectProject(page, 'Synthetic mirror pavilion');
+  await expect(form(page).getByRole('combobox', { name: 'Project' })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(sheet(page)).toHaveCount(0);
   await expect(opener).toBeFocused();
   expect(writes).toEqual([]);
 
   await opener.click();
-  await panel(page).getByRole('button', { name: 'Change' }).click();
-  const picker = panel(page).getByRole('combobox', { name: 'Project' });
-  await expect(picker).toBeFocused();
-  await picker.selectOption(older.id);
-  await expect(panel(page).getByTestId('creation-destination')).toHaveText('Synthetic harbour exhibition');
-  const name = panel(page).getByLabel('Scene name', { exact: true });
+  await chooseProject(page, older.id);
+  await expectProject(page, 'Synthetic harbour exhibition');
+  const name = await sceneName(page);
   await name.fill('Synthetic second scene');
   await name.press('Enter');
   await expect(page).toHaveURL(/\/studio\//);
@@ -118,7 +111,7 @@ test('an interrupted creation keeps its choices, says so in text, and one retry 
   });
   await page.goto('/projects');
   await page.getByRole('button', { name: 'New scene · free' }).click();
-  await panel(page).getByRole('button', { name: /^Create project and scene/ }).click();
+  await startBlank(page);
   const interrupted = sheet(page).getByTestId('creation-interrupted');
   await expect(interrupted.getByRole('status')).toContainText(/Not confirmed · connection lost \d/);
   await expect(interrupted).toContainText('Start blank · Free');
@@ -140,19 +133,19 @@ test('phone: 44 px targets, no sideways scroll, and a keyboard-only pass from th
   await page.goto('/projects');
   await page.getByRole('button', { name: 'New scene · free' }).focus();
   await page.keyboard.press('Enter');
-  await expect(panel(page)).toBeVisible();
+  await expect(form(page)).toBeVisible();
   for (const target of [
-    panel(page).locator('label').filter({ has: page.getByRole('radio', { name: /Start blank/ }) }),
-    panel(page).locator('label').filter({ has: page.getByRole('radio', { name: /Try a sample/ }) }),
-    panel(page).getByRole('button', { name: /^Create project and scene/ }),
-    panel(page).getByRole('button', { name: /^Cancel/ }),
-    panel(page).getByText('More options'),
+    form(page).locator('label').filter({ has: page.getByRole('radio', { name: /Start blank/ }) }),
+    form(page).locator('label').filter({ has: page.getByRole('radio', { name: /Try a sample/ }) }),
+    form(page).getByRole('button', { name: /^Create project and scene/ }),
+    form(page).getByRole('button', { name: /^Cancel/ }),
+    form(page).getByText('More options'),
   ]) expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   // Keyboard only: arrows move within Start from, Enter creates.
-  await panel(page).getByRole('radio', { name: /Start blank/ }).focus();
+  await form(page).getByRole('radio', { name: /Start blank/ }).focus();
   await page.keyboard.press('ArrowDown');
-  await expect(panel(page).getByRole('radio', { name: /Try a sample/ })).toBeChecked();
+  await expect(form(page).getByRole('radio', { name: /Try a sample/ })).toBeChecked();
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/\/studio\//);
   const sceneId = new URL(page.url()).pathname.split('/').pop()!;

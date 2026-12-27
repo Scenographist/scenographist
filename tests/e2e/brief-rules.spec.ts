@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { blankButton, brief as briefInSheet, openSizes, sheet as sheetOf, sizeField, toBreakdown } from './new-scene';
 
 // #836 (production QA, 23 December 2026): the counter asked for 12 words while
 // Start was offered at one, and an invalid fixed size left both routes open.
@@ -37,20 +38,19 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.reload();
     await page.getByTestId('brief-keys').waitFor({ state: 'attached' });
     await page.keyboard.press('n');
-    await page.getByRole('dialog').getByText('More options').click({ timeout: 10_000 });
     // A bad size typed here must not follow, unseen, into the brief step.
-    await page.getByRole('checkbox', { name: 'Set scene size' }).check();
-    await page.getByRole('textbox', { name: 'Scene width' }).fill('abc');
+    await openSizes(page);
+    await sizeField(page, 'width').fill('abc');
     await page.keyboard.press('Tab'); // the error appears on leaving the field and moves the button
-    await page.getByRole('button', { name: 'Write a brief instead' }).click({ timeout: 10_000 });
-    const sheet = page.getByRole('dialog', { name: /New scene/ }), text = sheet.getByLabel('Design brief or script page'), empty = sheet.getByRole('button', { name: 'Create empty scene' });
-    await text.fill('one');
+    const sheet = sheetOf(page), empty = blankButton(page);
+    await (await briefInSheet(page)).fill('one');
+    await toBreakdown(page);
     await expect(sheet.getByRole('button', { name: 'Start breakdown' })).toBeDisabled();
     // The free route has no word minimum, but it does need real sizes.
     await expect(empty).toBeEnabled();
-    await sheet.getByRole('checkbox', { name: 'Fixed dimensions' }).setChecked(true);
+    await openSizes(page);
     await expect(empty).toBeEnabled();
-    const size = sheet.getByRole('textbox', { name: 'Scene width' });
+    const size = sizeField(page, 'width');
     for (const bad of ['-2', '0', 'abc', '', '10001']) { await size.fill(bad); await expect(empty).toBeDisabled(); }
     await size.press('Tab');
     await expect(size).toHaveAttribute('aria-invalid', 'true');
