@@ -40,6 +40,7 @@ import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
 import { sweepCredits } from "./services/credit-ledger";
+import { sweepStripeComparison } from "./services/stripe-comparison";
 import { pruneSignInFailures } from "./services/sign-in-guard";
 import { sweepJobCredits } from "./services/job-credits";
 import { sweepRevocations } from "./services/withdrawals";
@@ -272,6 +273,8 @@ export default {
     ctx.waitUntil(sweepJobCredits(env,controller.scheduledTime).catch(()=>{console.warn("Job credit sweep failed");}));
     // Expired credits, and a daily comparison of the ledger with the jobs (#1195, #1199).
     ctx.waitUntil(sweepCredits(env.DB,controller.scheduledTime).catch(()=>{console.error("Credit sweep failed");}));
+    // Once a day: payments Stripe lists against the ledger (#1199).
+    ctx.waitUntil(sweepStripeComparison(env,controller.scheduledTime).catch(()=>{console.error("Stripe comparison failed");}));
     ctx.waitUntil(sweepRevocations(env,controller.scheduledTime).catch(()=>{console.warn("Withdrawal sweep failed");}));
   },
   /** Queue consumer: 3D generation, and one file per message for exports (#20). */

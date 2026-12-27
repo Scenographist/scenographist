@@ -263,6 +263,13 @@ describe("refunds and disputes", () => {
     expect(await account()).toMatchObject({ available: 0, debt: 0 });
   });
 
+  it("keeps the credits when the bank's rejection arrives before the refund itself", async () => {
+    await send(paid());
+    expect(await send(refund("re_1", 1000, { status: "failed" }))).toBe(200);
+    expect(await send(refund("re_1", 1000))).toBe(200);
+    expect((await account())!.available).toBe(10 * M);
+  });
+
   it("asks Stripe to send a refund again when its payment has not arrived, but not for ever", async () => {
     const early = refund("re_1", 1000);
     expect(await send(early)).toBe(503);

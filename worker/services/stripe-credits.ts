@@ -195,15 +195,23 @@ async function refund(db: D1Database, event: StripeEvent): Promise<CreditPlan> {
     return { precondition: NOTHING.precondition, effects: [takeBack("refund", `refund:${id}`, ref!, amount, at)] };
   }
   // The bank returned the refund: the person has neither the money nor the credits.
-  if (item.status === "failed" || item.status === "canceled") return {
-    precondition: NOTHING.precondition,
-    effects: [{
+  if (item.status === "failed" || item.status === "canceled") {
+    const taken = await db.prepare("SELECT 1 FROM credit_ledger WHERE source_id = ?").bind(`refund:${id}`).first();
+    if (!taken && !(await requireLot(db, event, ref))) return NOTHING;
+    return { precondition: NOTHING.precondition, effects: [{
       sql: `INSERT INTO credit_ledger (user_id, kind, microcredits, source_id, expires_at, created_at)
         SELECT e.user_id, 'restored', -e.microcredits, ?, l.expires_at, ? FROM credit_ledger e JOIN credit_lots l ON l.id = e.lot_id
         WHERE e.source_id = ? AND e.microcredits < 0 AND NOT EXISTS (SELECT 1 FROM credit_ledger WHERE source_id = ?)`,
       args: [`refund-failed:${id}`, at, `refund:${id}`, `refund-failed:${id}`],
-    }],
-  };
+    }, {
+      // It was never taken back. The empty row uses up the refund's id, so that a
+      // late "succeeded" cannot take the credits after the bank rejected it.
+      sql: `INSERT INTO credit_ledger (user_id, kind, microcredits, source_id, lot_id, payment_ref, payment_amount, payment_currency, created_at)
+        SELECT user_id, 'refund', 0, ?, id, payment_ref, 0, payment_currency, ? FROM credit_lots
+        WHERE payment_ref = ? AND origin IN ('top_up', 'monthly_grant') AND NOT EXISTS (SELECT 1 FROM credit_ledger WHERE source_id = ?)`,
+      args: [`refund:${id}`, at, ref, `refund:${id}`],
+    }] };
+  }
   return NOTHING;
 }
 

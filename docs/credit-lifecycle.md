@@ -30,10 +30,14 @@ does. Triggers in the same transaction update the rest:
   They keep the account's opaque id and no name, address or content.
 - **Comparison:** `GET /api/admin/credits/reconciliation`, and once a day in the hourly
   timer, compares the ledger with the totals, the reservations and the jobs. It
-  reports, and never corrects. It does not read Stripe yet (#1199).
+  reports, and never corrects. `GET /api/admin/credits/stripe-comparison`
+  does the same for Stripe, over the last 1 to 29 days, and once a day over the last two. It finds a payment whose
+  webhook never arrived, a ledger row Stripe does not know, and another amount. It is off until
+  credits are granted for money. It reads Stripe's event list, so a restricted key needs read access to events.
 
 What a person sees: `GET /api/billing/credits` (balance, reserved, lots, debt) and
-`GET /api/billing/credits/history`. An admin can add or take back unused credits, once
+`GET /api/billing/credits/history`, and one month at a time with
+`GET /api/billing/credits/statement?month=2026-12` (`&format=csv` for a file). An admin can add or take back unused credits, once
 the owner approves a limit (`adjustmentLimitCredits` in `credit-policy.ts`; none is).
 
 ## Credits from payments
@@ -152,9 +156,8 @@ every unresolved job alone.
 
 Built and tested here: reservation, settlement, limits, holding and recovery. Not built:
 
-- **Confirming a price.** An image request names the price and an id for the
-  action. A Studio request does neither, so pressing twice starts two jobs and
-  reserves twice.
+- **The Studio buttons.** The server refuses a paid Studio request without `confirm`
+  ([above](#one-press-one-charge)). The screens do not send it yet.
 - **Resuming a held job** once an admin has settled it.
 
 Owner decisions:

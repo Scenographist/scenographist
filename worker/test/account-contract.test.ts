@@ -14,6 +14,7 @@ const ANSWERS: Record<string, string[]> = {
   "/api/billing/status": ["tier", "status", "pendingCheckout"],
   "/api/billing/credits": ["status", "unit", "available", "reserved", "spent"],
   "/api/billing/credits/history": ["unit", "items", "nextBefore"],
+  "/api/billing/credits/statement?month=2026-01": ["month", "ended", "unit", "opening", "closing", "movements", "work"],
   "/api/billing/credits/top-ups": ["offered", "reason", "packs", "expiresAfterDays"],
   "/api/pricing": ["fixed", "metered"],
   "/api/capabilities": ["capabilities"],
@@ -25,7 +26,7 @@ const ANSWERS: Record<string, string[]> = {
 it.each(Object.entries(ANSWERS))("%s has its fields, and is in the guide", async (path, fields) => {
   const answer = await read(path);
   for (const field of fields) expect([field, field in answer]).toEqual([field, true]);
-  expect(contract).toContain(path);
+  expect(contract).toContain(path.split("?")[0]);
 });
 
 it("says unknown and undecided as null, never as zero", async () => {
