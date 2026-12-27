@@ -590,7 +590,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   if (bar) return (
     <section
       ref={root}
-      aria-label="Your AI scenographer"
+      aria-label="Ask for a change"
       data-testid="ask-bar"
       // Low on purpose: with the size panel open 60% of the window stays clear scene (studio-guided.spec.ts).
       className="border-t bg-card px-3 py-1 font-mono text-xs [&_button]:min-h-9 touch:[&_button]:min-h-11"
@@ -660,7 +660,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
             submit();
           }}
         >
-          <label id={`${ids}-label`} htmlFor={`${ids}-ask`} className="shrink-0 text-muted-foreground">Ask your AI scenographer</label>
+          <label id={`${ids}-label`} htmlFor={`${ids}-ask`} className="shrink-0 text-muted-foreground">Ask for a change</label>
           <span className="flex min-w-0 flex-1 items-center gap-2 large-text:basis-[320px]">
             <span className="flex min-w-24 flex-1 border bg-background px-2">{field}</span>
             <Button type="submit" size="sm" variant="outline" disabled={!text.trim() || planning || applying}>Ask</Button>

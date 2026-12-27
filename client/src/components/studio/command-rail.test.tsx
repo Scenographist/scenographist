@@ -539,7 +539,7 @@ const drawn = (ghosts: (ViewportExtras | undefined)[]) => {
 
 it("bar: one free change is one line with Reject and Apply, and says how it ended", async () => {
   const { ask, button, said, ghosts, calls, answer, applied, input } = openBar();
-  expect(screen.getByRole("region", { name: "Your AI scenographer" })).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Ask for a change" })).toBeTruthy();
   expect(said()).toBe("");
   await ask("lower the truss", one);
   expect(screen.queryByRole("region", { name: "Proposed operations" })).toBeNull();
