@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
 import { expectStart, projectName, sheet, trySample } from './new-scene';
-import { openAllScenes, openSceneOptions } from './brief-destination';
+import { homeHeading, openAllScenes, openSceneOptions } from './home';
 import type { DashboardScene } from '../../shared/schema';
 
 // #362: Scenes has two versions. A newcomer sees Try a sample as the primary
@@ -129,7 +129,7 @@ test('many scenes: Resume the last saved, four recent rows, All scenes and filte
   await page.getByLabel('Filter by stage').selectOption('handed_off');
   await expect(page.getByTestId('scene-count')).toHaveText('0 of 6 scenes');
   await expect(all).toContainText('No scenes match these filters.');
-  await page.getByRole('heading', { name: 'Scenes', exact: true }).click();
+  await homeHeading(page).click();
   await page.keyboard.press('x');
   await expect(page.getByTestId('scene-count')).toHaveText('6 of 6 scenes');
 });

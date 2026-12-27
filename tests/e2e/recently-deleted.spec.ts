@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
-import { openAllScenes } from './brief-destination';
+import { openAllScenes } from './home';
 
 // Deleting, restoring and renaming scenes and projects (#353, #514). Synthetic data only.
 const make = async (context: BrowserContext, project: string, titles: string[]) => {

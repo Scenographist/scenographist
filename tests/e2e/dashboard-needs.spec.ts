@@ -1,7 +1,7 @@
 import {expect,test,type BrowserContext,type APIResponse} from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import {fixtureOwner} from './fixture-auth';
-import {openAllScenes,openSceneOptions} from './brief-destination';
+import {openAllScenes,openSceneOptions} from './home';
 import {localD1} from './admin-fixture';
 import {avObjects} from '../fixtures/experience/av';
 import type {Scene} from '../../shared/scene';

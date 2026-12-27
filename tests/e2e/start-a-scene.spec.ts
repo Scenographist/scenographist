@@ -2,6 +2,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, unzipSync } from 'fflate';
 import { openBrief } from './brief-destination';
+import { homeHeading } from './home';
 import { fixtureOwner } from './fixture-auth';
 import { closeSizes, pickObject, simpleStudio, toolsButton } from './simple-studio';
 import { blankButton, brief as briefInSheet, chooseProject, expectProject, expectStart, listParts, openForm, projectPicker, sceneName, sheet as sheetOf, startBlank, trySample } from './new-scene';
@@ -225,7 +226,7 @@ test('no control of the brief takes focus behind the row that stays in view', as
     await page.setViewportSize({ width, height });
     await page.reload();
     await page.addStyleTag({ content: `html { font-size: ${text}px }` });
-    await page.getByRole('heading', { name: 'Scenes', exact: true }).scrollIntoViewIfNeeded();
+    await homeHeading(page).scrollIntoViewIfNeeded();
     const start = briefOf(page).getByTestId('button-start-breakdown');
     await expect(start).toBeEnabled();
     await expect(page.getByTestId('first-run')).toBeVisible();

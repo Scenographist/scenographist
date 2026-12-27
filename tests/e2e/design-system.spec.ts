@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
-import { openAllScenes } from './brief-destination';
+import { openAllScenes } from './home';
 
 const viewports = [
   { name: 'desktop', width: 1440, height: 900 },
