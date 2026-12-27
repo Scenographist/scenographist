@@ -180,7 +180,7 @@ test('dictation says where speech goes before it first listens', async ({ page }
     w.SpeechRecognition = class { onend: any; start() { w.starts++; } stop() { queueMicrotask(() => this.onend?.()); } };
   });
   const { project } = await open(page);
-  await page.goto(`/projects/${project.id}`);
+  await page.goto(`/projects/${project.id}/conversations`);
   const dictate = page.getByTestId('button-voice-record'), message = page.getByRole('textbox', { name: 'Message' });
   const note = page.getByRole('alertdialog', { name: 'Where your speech goes' }), starts = () => page.evaluate(() => (window as any).starts);
   await message.fill('A bare stage');
