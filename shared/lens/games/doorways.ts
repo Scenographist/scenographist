@@ -20,6 +20,8 @@ export interface WallCut {
   solid: boolean[][];
 }
 const EPS = 1e-6;
+/** More separate pieces than this, and the wall is written whole and its openings are named as not cut. */
+export const MAX_WALL_PIECES = 10_000;
 const axes: Vec3[] = [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }];
 const dot = (a: Vec3, b: Vec3) => a.x * b.x + a.y * b.y + a.z * b.z;
 const isOpening = (o: SceneObject) => o.visible && o.kind === "opening";
@@ -68,13 +70,16 @@ function cutsOf(objects: SceneObject[], cuts: (o: SceneObject) => boolean) {
     const wall = byId.get(id)!, along = wall.size.width >= wall.size.depth ? "x" as const : "z" as const;
     const s = edges((along === "x" ? wall.size.width : wall.size.depth) / 2, list.flatMap(({ rect }) => [rect.s0, rect.s1]));
     const y = edges(wall.size.height / 2, list.flatMap(({ rect }) => [rect.y0, rect.y1]));
-    const solid = s.slice(1).map((s1, i) => y.slice(1).map((y1, j) => {
-      const cs = (s[i] + s1) / 2, cy = (y[j] + y1) / 2;
-      return !list.some(({ rect: r }) => cs > r.s0 && cs < r.s1 && cy > r.y0 && cy < r.y1);
-    }));
+    const solid = s.slice(1).map(() => y.slice(1).map(() => true));
+    const inside = (edge: number[], from: number, to: number) => edge.slice(1).flatMap((b, i) => { const c = (edge[i] + b) / 2; return c > from && c < to ? [i] : []; });
+    for (const { rect: r } of list) {
+      const rows = inside(y, r.y0, r.y1);
+      for (const i of inside(s, r.s0, r.s1)) for (const j of rows) solid[i][j] = false;
+    }
+    const cut: WallCut = { along, s, y, solid }, pieces = wallPieces(cut).length;
     // A door as large as its wall leaves nothing to build; keep the wall and report it.
-    if (!solid.some((column) => column.some(Boolean))) return;
-    walls.set(id, { along, s, y, solid });
+    if (!pieces || pieces > MAX_WALL_PIECES) return;
+    walls.set(id, cut);
     for (const { door } of list) doors.set(door, id);
   });
   return { walls, doors };
@@ -95,6 +100,19 @@ export function wallPieces({ s, y, solid }: WallCut): FaceRect[] {
     i = end;
   }
   return out;
+}
+
+/** Windows that cut the wall that is looked at while a player is still stopped there, each with its wall. */
+export function closedWindows(objects: SceneObject[]): Map<string, string> {
+  const byId = new Map(objects.map((o) => [o.id, o])), open = doorCuts(objects), closed = new Map<string, string>();
+  openingCuts(objects).doors.forEach((wallId, id) => {
+    if (open.doors.has(id)) return;
+    const cut = open.walls.get(wallId), wall = byId.get(wallId)!;
+    const r = cut && hole(wall, byId.get(id)!, cut.along);
+    // A window that lies wholly in a door's hole is open there too.
+    if (!cut || !r || wallPieces(cut).some((p) => Math.min(p.s1, r.s1) - Math.max(p.s0, r.s0) > EPS && Math.min(p.y1, r.y1) - Math.max(p.y0, r.y0) > EPS)) closed.set(id, wallId);
+  });
+  return closed;
 }
 
 /** Doors that stand in a visible wall and do not cut it, so a player is stopped. */
