@@ -11,6 +11,7 @@
  * This holds no prices. An estimate can key its lines by `id` and reprice only
  * the changed ones.
  */
+import { TYPED_EQUIPMENT } from "./equipment/kinds";
 import { effectiveMaterialKey, paletteOf, type Scene, type SceneObject } from "./scene";
 import { isFurniture, isRoom, isWall } from "./lens/arch/plan";
 import { objectParts } from "./part-tree";
@@ -73,11 +74,15 @@ export const COMPONENT_SPEC: Record<string, Partial<Record<string, { label: stri
   lighting_position: { type: { label: "Type" }, length: { label: "Length", unit: "m" } },
   masking: { type: { label: "Type" } },
   led_wall: { radius: { label: "Radius", unit: "m" }, arc: { label: "Arc", unit: "°" } },
+  loudspeaker: { type: { label: "Type" }, horizontalAngle: { label: "Across", unit: "°" }, verticalAngle: { label: "Up and down", unit: "°" } },
+  projector: { throwMin: { label: "Shortest throw" }, throwMax: { label: "Longest throw" }, pixelsWide: { label: "Pixels wide" }, pixelsHigh: { label: "Pixels high" }, lumens: { label: "Lumens" } },
+  led_screen: { cabinetWidth: { label: "Cabinet width", unit: "m" }, cabinetHeight: { label: "Cabinet height", unit: "m" }, pixelsWide: { label: "Cabinet pixels wide" }, pixelsHigh: { label: "Cabinet pixels high" } },
+  projection_surface: { type: { label: "Type" }, projection: { label: "Projection" } },
   camera: { sensorFormat: { label: "Sensor" }, focalLength: { label: "Lens", unit: "mm" } },
   seating_block: { rows: { label: "Rows" }, seatsPerRow: { label: "Seats a row" }, rowSpacing: { label: "Row spacing", unit: "m" }, seatSpacing: { label: "Seat spacing", unit: "m" }, risePerRow: { label: "Rise a row", unit: "m" } },
 };
 const structure = new Set(["wall", "platform", "stepped_platform", "stair", "ramp", "column", "opening"]);
-const equipment = new Set(["fixture", "lighting_position", "masking", "led_wall", "camera", "seating_block"]);
+const equipment = new Set<string>(["fixture", "lighting_position", "masking", "led_wall", "camera", "seating_block", ...TYPED_EQUIPMENT]);
 
 /** Null for what nobody buys or builds: a part (it belongs to its object), a massing volume, a room, a scale figure or a world. */
 export function componentCategory(o: SceneObject): ComponentCategory | null {
@@ -97,7 +102,7 @@ export function revisionComponents(scene: Scene): Component[] {
     };
   };
   const spec = (o: SceneObject) => Object.fromEntries(Object.keys(COMPONENT_SPEC[o.kind] ?? {})
-    .flatMap((k) => (o.params[k] === undefined ? [] : [[k, o.params[k] as SpecValue]])));
+    .flatMap((k) => (o.params[k] === undefined || o.params[k] === null ? [] : [[k, o.params[k] as SpecValue]])));
   const listed = scene.objects.flatMap((o) => { const category = componentCategory(o); return category ? [{ o, category }] : []; });
   return listed.map(({ o, category }) => ({
     id: o.id, category, spec: spec(o), item: o.name, size: { ...o.size }, asset: o.asset, provenance: o.provenance,
