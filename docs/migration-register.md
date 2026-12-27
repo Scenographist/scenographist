@@ -47,8 +47,8 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0041 | on `main`, recently deleted | Lists still work; deleting is refused | **Deleted projects and scenes show again.** Restore or purge them first |
 | 0044, 0045 | #960, fleet fixture | Fleet fixture routes fail | Safe |
 | 0046 | #977, fleet keys and shares | Fleet fixture routes fail | Safe for the schema; the earlier Worker does not read the new tables |
-| 0047 | #943, reservation time | No credit can be reserved | Safe |
-| 0048 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
+| 0047 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
+| 0048 | #943, reservation time | No credit can be reserved | Safe |
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. They were never used and stay
 empty. The next free number is 0049.
