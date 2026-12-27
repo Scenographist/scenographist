@@ -202,7 +202,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `scene_operations` | `migrations/0002_scenes.sql` | 1 | `scene_id`, `revision` |
 | `scenes` | `migrations/0002_scenes.sql` | 3 | `id`, `project_id`, `discipline`, `bounds`, `revision`, `created_at`, `updated_at`, `stage`, `deleted_at`, `deleted_with_project` |
 | `sessions` | `migrations/0001_initial_schema.sql` | 3 | `expires_at`, `created_at`, `auth_method` |
-| `sound_stem_versions` | `migrations/0057_sound_stem_versions.sql` | 2 | `project_id`, `asset_id`, `version`, `sha256`, `byte_length`, `sample_rate`, `channels`, `frames`, `bits_per_sample`, `rights`, `created_at`, `released_at`, `withdrawn_at` |
+| `sound_stem_versions` | `migrations/0070_sound_stem_versions.sql` | 2 | `project_id`, `asset_id`, `version`, `sha256`, `byte_length`, `sample_rate`, `channels`, `frames`, `bits_per_sample`, `rights`, `created_at`, `released_at`, `withdrawn_at` |
 | `sprints` | `migrations/0001_initial_schema.sql` | 3 | `id`, `start_date`, `end_date`, `status`, `created_at` |
 | `stripe_events` | `migrations/0018_stripe_event_ledger.sql` | 0 | `id`, `type`, `created`, `processed_at`, `claim` |
 | `stripe_pending_events` | `migrations/0024_stripe_pending_events.sql` | 2 | `seq`, `event_id`, `created`, `tier`, `status`, `received_at` |
