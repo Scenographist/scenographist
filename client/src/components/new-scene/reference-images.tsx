@@ -7,7 +7,7 @@ import { REFERENCE_IMAGE_TYPES, MAX_REFERENCE_IMAGE_BYTES, MAX_REFERENCE_TOTAL_B
 import type { Sketch } from "@/pages/draw";
 import type { SceneForm } from "./new-scene-sheet";
 /** The brief's reference images: chosen files and sketches are uploaded the same way. */
-export function useReferenceImages({ user, references, setReferences, pictureName, setPictureNames, setError }: SceneForm) {
+export function useReferenceImages({ user, references, setReferences, pictureName, setPictureNames, busy, setError }: SceneForm) {
   const [uploading, setUploading] = useState(false);
   /** The file field: Attach, beside the brief, opens it. */
   const picker = useRef<HTMLInputElement>(null);
@@ -19,6 +19,8 @@ export function useReferenceImages({ user, references, setReferences, pictureNam
   };
   /** `sketch` came from the board. One that `replaces` another takes its place once it is stored, so six pictures stay six. */
   const upload = async (files: File[], wanted = () => true, { sketch, replaces }: { sketch?: Sketch; replaces?: string } = {}) => {
+    // The disabled form still takes a dropped file.
+    if (busy) return false;
     if (!replaces && files.length + references.length > 6) {
       setError("Choose up to six reference images");
       return false;

@@ -26,8 +26,12 @@ Closing the sheet, Start blank, the free sample, Open the scene and opening New
 scene again ask first when something in the form is held nowhere else: heard
 words, a typed brief, a picture, or an upload on its way. A typed brief is kept
 as this device's draft when there is room for it, so closing asks about it only
-when another draft is there or the browser keeps none. A reload gets the
-browser's own question.
+when another draft is there or the browser keeps none. The kind of
+scene and the project are kept with it. A reload gets the browser's own question.
+
+While a request is on its way, such as Start blank or the free sample, a
+recording ends and the form cannot be changed: the reply closes the form, and
+what was added meanwhile would go with it. After a refusal it can be used again.
 
 The first press of Voice in a visit says that the browser turns speech into text
 and may send it to the company that makes the browser. Nothing listens until **Start listening**. **Cancel** and

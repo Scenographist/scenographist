@@ -22,7 +22,7 @@ export function placeAfterSentence(written: string, words: string, caret = writt
   const head = spokenAfter(written.slice(0, at), words.trim()), tail = written.slice(at);
   return { text: head + (tail && !/^\s/.test(tail) ? " " : "") + tail, caret: head.length };
 }
-/** Speaking a brief. What is heard waits beside the brief until it is added. `shown`: the Stop button is on screen; a recording ends whenever it is not. */
+/** Speaking a brief. What is heard waits beside the brief until it is added. `shown`: the Stop button can be pressed; a recording ends whenever it cannot. */
 export function useBriefSpeech({ brief, setBrief }: SceneForm, shown: boolean) {
   // Speaking on adds to what was heard before; a refusal leaves the brief to type in.
   const spokenOnto = useRef("");

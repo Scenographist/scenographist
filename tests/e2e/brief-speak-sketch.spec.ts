@@ -296,6 +296,33 @@ test('what is typed while listening stays: typing, Clear and the board each end 
   await expect(speak).toHaveAccessibleName('Voice');
 });
 
+for (const size of [{ width: 1024, height: 768 }, { width: 844, height: 390 }, { width: 320, height: 568 }]) test(`nothing more can be said, typed or drawn once Start blank is sent at ${size.width}`, async ({ page, context }) => {
+  await page.setViewportSize(size);
+  await fixtureOwner(context, `brief-inputs-sent-${size.width}`);
+  await speech(page, 'grant');
+  let answer = () => {};
+  const held = new Promise<void>((done) => { answer = done; });
+  await page.route('**/api/scenes/create', async (route) => { await held; await route.fulfill({ status: 422, json: { error: 'Not this time' } }); });
+  await page.goto('/voice');
+  const brief = briefField(page), speak = page.getByTestId('button-brief-speak'), blank = page.getByRole('button', { name: 'Start blank · free' });
+  await expect(blank).toBeEnabled();
+  await speak.click();
+  await startListening(page);
+  await expect(speak).toHaveAccessibleName('Stop');
+  await blank.click();
+  await expect(page.getByRole('button', { name: 'Creating…' })).toBeDisabled();
+  expect(await page.evaluate(() => (window as any).stops)).toBe(1);
+  await say(page, [['words that go', true]]);
+  await expect(page.getByRole('textbox', { name: /^What was heard/ })).toHaveCount(0);
+  for (const control of [brief, speak, page.getByTestId('button-brief-sketch'), page.getByRole('button', { name: 'Attach' })]) await expect(control).toBeDisabled();
+  // Refused, the form is as it was and can be used again.
+  answer();
+  await expect(page.getByRole('alert').filter({ hasText: 'Not this time' })).toBeVisible();
+  await expect(speak).toHaveAccessibleName('Voice');
+  await brief.fill('A raked stage.');
+  await expect(brief).toHaveValue('A raked stage.');
+});
+
 test('leaving a board that holds a drawing asks first; an empty one just closes', async ({ page, context }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await fixtureOwner(context, 'brief-sketch-leave');

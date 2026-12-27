@@ -378,9 +378,9 @@ function BreakdownFlow({
   const images = useReferenceImages(form);
   const { uploading } = images;
   const board = useSketchBoard({ open: !!initial.sketch, drawn, mounted, images, onWords: (words, told) => speech.addWords(words, told) });
-  // A recording ends whenever its Stop button is not on screen: another step or
-  // view, a creation that lost its reply, or the sketch board over the brief.
-  const speakShown = view === "write" && !board.sketching && !(pendingCreation && !firstReplyDue);
+  // A recording ends whenever its Stop button cannot be pressed: another step or
+  // view, a request on its way or without a reply, or the sketch board over the brief.
+  const speakShown = view === "write" && !board.sketching && !busy && !pendingCreation;
   const speech = useBriefSpeech(form, speakShown);
   const leaveQuestion = useLeaveQuestion(askFirst, {
     form, speech, drawn, uploading,

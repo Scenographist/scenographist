@@ -145,8 +145,11 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
     if (!to && !stay.length) return empty();
     if (!to) forget();
     setBrief(to);
-    // An empty composer takes the pictures kept with the text as well.
-    setReferences(stay.length || !to ? stay : readKeptBrief(user?.id)?.references ?? []);
+    setReferences(stay);
+    // An empty composer takes what was kept with the text as well: this page writes the draft from here on.
+    const there = now.current.brief ? null : readKeptBrief(user?.id);
+    if (!there) return;
+    setReferences(there.references); setDiscipline(there.discipline); setProjectId(there.projectId); setNewName(there.newName);
   }), [user?.id, empty, forget]);
   useEffect(() => onKeptBriefElsewhere(user?.id, () => {
     const there = readKeptBrief(user?.id);

@@ -324,3 +324,48 @@ it("words with nothing drawn can go into the brief, and leaving with them asks",
   expect(brief().value).toBe("A door upstage.");
   expect(document.body.textContent).toContain("Reference images · 0/6");
 }, 30_000);
+
+it.each(["Start blank · free", "Open the free sample"])("takes nothing more once %s is sent, so its reply drops no words, stroke or picture", async (way) => {
+  let recognizer: { onresult?: (e: unknown) => void } = {}, reply!: (r: Response) => void;
+  const stop = vi.fn();
+  vi.stubGlobal("SpeechRecognition", class { constructor() { recognizer = this as never; } start() {} stop = stop; });
+  const plain = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((input, init) => String(input).includes("/api/scenes/create") ? new Promise<Response>((done) => { reply = done; }) : plain(input, init));
+  history.replaceState(null, "", "/voice");
+  render(<App />);
+  const voice = await screen.findByTestId<HTMLButtonElement>("button-brief-speak", {}, { timeout: 15_000 });
+  fireEvent.click(voice);
+  const agree = screen.queryByRole("button", { name: "Start listening" });
+  if (agree) fireEvent.click(agree);
+  await waitFor(() => expect(voice.textContent).toBe("Stop"));
+  const start = screen.getByRole<HTMLButtonElement>("button", { name: way });
+  await waitFor(() => expect(start.disabled).toBe(false));
+  fireEvent.click(start);
+  await waitFor(() => expect(reply).toBeTruthy());
+  // The recording ended with the press, and what comes after it is not taken in and then dropped.
+  expect(stop).toHaveBeenCalledTimes(1);
+  act(() => recognizer.onresult?.({ resultIndex: 0, results: [Object.assign([{ transcript: "words that go" }], { isFinal: true })] }));
+  expect([voice.textContent, heard()]).toEqual(["Voice", null]);
+  for (const control of [brief(), voice, screen.getByTestId("button-brief-sketch"), screen.getByRole("button", { name: "Attach" })]) expect(control.matches(":disabled")).toBe(true);
+  fireEvent.drop(screen.getByText(/^Reference images/).parentElement!, { dataTransfer: { files: [new File(["x"], "plan.png", { type: "image/png" })] } });
+  await act(async () => {});
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url) === "/api/assets")).toBe(false);
+  // Refused, the form can be filled in again.
+  await act(async () => reply(Response.json({ error: "Title is taken" }, { status: 422 })));
+  await waitFor(() => expect(brief().matches(":disabled")).toBe(false));
+}, 30_000);
+
+it("closing keeps the kind of scene and the new project's name with the words, with Scenes behind the sheet", async () => {
+  history.replaceState(null, "", "/voice");
+  render(<App />);
+  await screen.findByTestId("button-brief-speak", {}, { timeout: 15_000 });
+  const composer = await screen.findByTestId<HTMLTextAreaElement>("input-brief");
+  fireEvent.change(screen.getByLabelText("Kind of scene"), { target: { value: "film" } });
+  fireEvent.change(await screen.findByLabelText("Name of the new project"), { target: { value: "Harbour gala" } });
+  fireEvent.change(brief(), { target: { value: "A raked stage." } });
+  fireEvent.click(within(screen.getByRole("dialog", { name: "New scene" })).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(composer.value).toBe("A raked stage."));
+  // Scenes writes the draft from here on, so this is what it holds after its own write.
+  await waitFor(() => expect(readKeptBrief("user-sketch")?.open).toBe(false));
+  expect(readKeptBrief("user-sketch")).toMatchObject({ brief: "A raked stage.", discipline: "film", projectId: "", newName: "Harbour gala" });
+}, 30_000);
