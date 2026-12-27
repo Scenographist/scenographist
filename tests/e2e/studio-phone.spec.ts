@@ -166,3 +166,124 @@ for (const [width, height] of [[834, 1112], [768, 1024]] as const) test(`a ${wid
   await page.getByRole('button', { name: 'Close Precision' }).tap();
   await expect(command).toHaveValue('widen it');
 });
+
+/** The part of it, from 0 to 1, that a person sees and can hit above a line on the screen. */
+const seen = (control: Locator, bottom: number) => control.evaluate((el, floor) => {
+  const r = el.getBoundingClientRect(), at = [0.02, 0.2, 0.4, 0.6, 0.8, 0.98];
+  const hits = at.flatMap((x) => at.map((y) => [r.x + r.width * x, r.y + r.height * y])).filter(([x, y]) => y <= floor && el.contains(document.elementFromPoint(x, y)));
+  return hits.length / at.length ** 2;
+}, bottom);
+const showing = (page: Page, height: number) => page.evaluate((value) => {
+  Object.defineProperty(visualViewport, 'height', { value, configurable: true });
+  visualViewport!.dispatchEvent(new Event('resize'));
+}, height);
+
+test('the digits typed in a size stay in view on low phones, above the buttons that set it', async ({ page, context }, info) => {
+  test.setTimeout(120_000);
+  const { sent, scene } = await open(page, context, 'low', [375, 667]);
+  const sheet = await pickObject(page, 'Opening'), width = sheet.getByLabel('Width', { exact: true });
+  for (const [wide, tall, left, shorter] of [[375, 667, 400, true], [360, 560, 310, true], [844, 390, 200, true], [375, 553, 290, false], [390, 664, 330, false]] as const) {
+    await page.setViewportSize({ width: wide, height: tall });
+    await showing(page, tall);
+    await expect(studioActions(page)).toBeVisible();
+    await width.tap();
+    if (shorter) await page.setViewportSize({ width: wide, height: left });
+    await showing(page, left);
+    await expect(studioActions(page)).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+a');
+    for (const key of '2.35') await page.keyboard.press(key);
+    const set = sheet.getByRole('button', { name: 'Set width 2.35 m' });
+    await expect(set).toBeVisible();
+    await expect.poll(() => seen(width, left), { message: `Width at ${wide} × ${left}` }).toBe(1);
+    expect(await seen(set, left), `Set at ${wide} × ${left}`).toBe(1);
+    expect((await scene.boundingBox())!.height).toBeGreaterThanOrEqual(50);
+    await info.attach(`low-${wide}-${left}`, { body: await page.screenshot(), contentType: 'image/png' });
+    await sheet.getByRole('button', { name: 'Back to 2.00 m' }).tap();
+    await expect(width).toHaveValue('2');
+  }
+  expect(sent).toEqual([]);
+});
+
+test('typing in Ask on a tablet goes on when the keyboard takes the height and when it is turned', async ({ page, context }) => {
+  const { command } = await open(page, context, 'tablet-ask', [960, 600]);
+  await command.tap();
+  await page.keyboard.type('wid');
+  // A browser that makes the page shorter for its keyboard: this is still a tablet.
+  await page.setViewportSize({ width: 960, height: 320 });
+  await page.keyboard.type('en');
+  await expect(command).toBeFocused();
+  await expect(command).toHaveValue('widen');
+  await expect(command).toBeInViewport({ ratio: 1 });
+  await expect(studioActions(page)).toHaveCount(0);
+  // As low without a field in use, it is the phone's layout.
+  await command.blur();
+  await expect(studioActions(page)).toBeVisible();
+  await page.setViewportSize({ width: 1133, height: 744 });
+  await command.tap();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' i');
+  await page.setViewportSize({ width: 744, height: 1133 });
+  await expect(studioActions(page)).toBeVisible();
+  await expect(command).toBeFocused();
+  await page.keyboard.type('t n');
+  await page.setViewportSize({ width: 1133, height: 744 });
+  await expect(studioActions(page)).toHaveCount(0);
+  await expect(command).toBeFocused();
+  await page.keyboard.type('ow');
+  await expect(command).toHaveValue('widen it now');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('a phone gets its bottom row back once no field is in use, also in a lower window', async ({ page, context }) => {
+  await open(page, context, 'row', [390, 844]);
+  const sheet = await pickObject(page, 'Opening'), nav = studioActions(page);
+  await sheet.getByLabel('Width', { exact: true }).tap();
+  await page.setViewportSize({ width: 390, height: 500 });
+  await expect(nav).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(nav).toBeVisible();
+  // Split screen, with the focus still in the field.
+  await page.setViewportSize({ width: 390, height: 420 });
+  await sheet.getByRole('button', { name: 'Close', exact: true }).tap();
+  await expect(nav).toBeVisible();
+});
+
+test('a request that fails while Ask is closed says so', async ({ page, context }) => {
+  const { command } = await open(page, context, 'failed', [390, 844]);
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => { answer = resolve; });
+  await page.route('**/commands/propose', async (route) => { await held; await route.fulfill({ status: 503, json: { message: 'Commands are busy.' } }); });
+  const ask = studioActions(page).getByRole('button', { name: /^Ask/ });
+  await ask.tap();
+  await command.fill('widen it');
+  await command.press('Enter');
+  await page.getByRole('button', { name: 'Close', exact: true }).tap();
+  await expect(ask).toHaveText('Ask');
+  answer();
+  await expect(ask).toHaveText('Ask · failed');
+  await expect(page.getByTestId('guided-announcer')).toContainText('Commands are busy.');
+  await ask.tap();
+  await expect(page.getByRole('alert')).toContainText('Commands are busy.');
+  await expect(command).toHaveValue('widen it');
+});
+
+test('a name typed in All fields goes on when a tablet is turned, both ways', async ({ page, context }) => {
+  const { sent } = await open(page, context, 'fields', [1133, 744]);
+  await pickObject(page, 'Opening');
+  await page.getByRole('button', { name: /^All fields/ }).click();
+  const name = page.getByRole('textbox', { name: 'Name', exact: true });
+  await name.fill('Wide');
+  await page.setViewportSize({ width: 744, height: 1133 });
+  await expect(page.getByRole('region', { name: 'Scene tools' })).toBeVisible();
+  await expect(name).toBeFocused();
+  await page.keyboard.type(' open');
+  await page.setViewportSize({ width: 1133, height: 744 });
+  await expect(page.getByRole('complementary', { name: 'Precision' })).toBeVisible();
+  await expect(name).toBeFocused();
+  await page.keyboard.type('ing');
+  await expect(name).toHaveValue('Wide opening');
+  expect(sent).toEqual([]);
+  await name.blur();
+  await expect.poll(() => sent).toEqual(['ops']);
+  await expect(page.getByRole('option', { name: 'Wide opening' }).or(page.getByRole('heading', { name: 'Wide opening' })).first()).toBeAttached();
+});

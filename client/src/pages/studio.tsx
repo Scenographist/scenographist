@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 import { hasNativeGeometry } from "@/components/studio/native-starters";
 import { useIsMobile, useWindowUnder } from "@/hooks/use-mobile";
+import { useLowWindow } from "@/hooks/use-screen-keyboard";
 import { useAuth } from "@/hooks/use-auth";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useRoute, useSearch } from "wouter";
@@ -131,7 +132,7 @@ export default function Studio() {
     // #156: a phone on its side has no height for stacked toolbars.
     short = useWindowUnder("height", 500) && mobile,
     // The simple Studio has its sheets on a phone, either way up. A tablet has the scene, the ask bar and Precision.
-    phone = useWindowUnder("width", 768) || short,
+    lowWindow = useLowWindow(500), phone = useWindowUnder("width", 768) || (lowWindow && mobile),
     [mobilePanel, setMobilePanel] = useState("Viewport");
   const [selected, setSelected] = useState<string[]>([]),
     [mode, setMode] = useState<StudioMode>("Blockout"),
@@ -357,6 +358,7 @@ export default function Studio() {
     railMemory = useRef<RailMemory | null>(null),
     [railOutcome, setRailOutcome] = useState<RailOutcome | null>(null),
     [railWaiting, setRailWaiting] = useState(false),
+    [railFailed, setRailFailed] = useState<string | null>(null),
     // Opens Ask where it is a phone's sheet.
     askSheet = useRef<(() => void) | null>(null),
     shownScene = useRef(id);
@@ -1052,8 +1054,9 @@ export default function Studio() {
         extras={ghosts}
         askRef={askSheet}
         askWaiting={railWaiting}
+        askFailed={railFailed}
         ask={<CommandRail
-          ref={rail} variant="bar" sheet={phone} onProposal={setRailWaiting} memory={railMemory} scene={scene}
+          ref={rail} variant="bar" sheet={phone} onProposal={setRailWaiting} onFailed={setRailFailed} memory={railMemory} scene={scene}
           waiting={query.pending || !!query.unsaved} outcome={railOutcome} onOutcome={setRailOutcome}
           onGhosts={(g) => setGhosts(() => g)} onApplied={onApplied}
         />}

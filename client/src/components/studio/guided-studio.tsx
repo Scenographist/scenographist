@@ -15,7 +15,7 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { StatusLabel } from "@/components/ui/status-label";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { useMedia } from "@/hooks/use-media";
-import { useScreenKeyboard } from "@/hooks/use-screen-keyboard";
+import { typingIn, useScreenKeyboard } from "@/hooks/use-screen-keyboard";
 import { formatLength, formatMillimetres, useDisplayUnits } from "@/lib/units";
 import { useShortcut } from "@/lib/shortcuts";
 import { focusFirstOf, nothingFocused, onceFocusReturned } from "@/lib/return-focus";
@@ -156,7 +156,7 @@ export function GuidedStudio({
   scene, selected, tool, mobile, onSelect, setSelected, onEdit, disabled, assetUrl, history,
   connection, refusedMessage, refusedBanner, restored, view, onViewChange, goTo, onCamera, onWorkspace, onNext,
   project, precision, onPrecision, panels, parts, onMenu, moved,
-  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, notice, first, measured = null, onMeasured, savedAt, take, ask, askRef, askWaiting = false, extras,
+  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, notice, first, measured = null, onMeasured, savedAt, take, ask, askRef, askWaiting = false, askFailed = null, extras,
 }: {
   scene: Scene;
   selected: string[];
@@ -216,6 +216,8 @@ export function GuidedStudio({
   askRef?: MutableRefObject<(() => void) | null>;
   /** A proposal is open. */
   askWaiting?: boolean;
+  /** Why the last request failed, until the next one. */
+  askFailed?: string | null;
   /** The open proposal's outlines. */
   extras?: ViewportExtras;
 }) {
@@ -359,12 +361,26 @@ export function GuidedStudio({
     if (!object) return false;
     return !!typed || (!!nameField.current && nameField.current.value !== object.name);
   };
-  const panelShown = mobile && panelOpen && !!object && !askOpen, precise = !mobile && !!precision && !walking;
+  // The layout changes under a field of Ask or of a row of Precision. Its sheet, or the same row, is open in the other
+  // place already in this render: what is typed in a row goes with the row.
+  const turned = useRef(mobile), moving = useRef<{ row: boolean; field: HTMLElement } | null>(null);
+  if (turned.current !== mobile) {
+    const field = typingIn(), row = !!field?.closest(`[id^="${ids}-row-"]`);
+    moving.current = field && (row || field.matches('[aria-label="Command"]')) && root.current?.contains(field) ? { row, field } : null;
+  }
+  const rowMoves = turned.current !== mobile && !!moving.current?.row;
+  const rowAt = mobile ? (rowMoves && precision?.at) || toolsAt : rowMoves ? toolsAt : precision?.at ?? "top";
+  const panelShown = mobile && panelOpen && !!object && !askOpen, precise = !mobile && (!!precision || rowMoves) && !walking;
   // The fields of the bar, Precision and a phone's sheet are not the same ones. A tablet turned over 1024 px, or 3D lost,
   // changes the place in the middle of a word: what is typed goes on there, with the focus. Closed, it is dropped.
-  const turned = useRef(mobile), inField = useRef<SizeAxis | null>(null), keptName = useRef<string | null>(null);
+  const inField = useRef<SizeAxis | null>(null), keptName = useRef<string | null>(null);
   useLayoutEffect(() => {
     const now = turned.current !== mobile && (!!typed || renaming);
+    if (turned.current !== mobile && moving.current) {
+      const { row } = moving.current;
+      if (mobile) { setToolsAt(rowAt); setToolsOpen(row); setAskOpen(!row); }
+      else if (row) { quietly.current = true; onPrecision({ at: toolsAt }); }
+    }
     turned.current = mobile;
     if (now && mobile) setPanelOpen(true);
     else if (now && renaming && !precision) { quietly.current = true; onPrecision({ at: "top" }); }
@@ -385,6 +401,14 @@ export function GuidedStudio({
   // A phone's sheets lie over the object list, under the scene or beside it, so the scene stays whole (#137, #543).
   const [dock, setDock] = useState<HTMLElement | null>(null), [said, setSaid] = useState<HTMLElement | null>(null);
   const [askSlot, setAskSlot] = useState<HTMLElement | null>(null), [toolsBody, setToolsBody] = useState<HTMLElement | null>(null), [precisionBody, setPrecisionBody] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (nothingFocused()) moving.current?.field.focus({ preventScroll: true });
+  }, [mobile, askOpen, toolsOpen, precise, askSlot, toolsBody, precisionBody]);
+  // By then every part is drawn in its new place, and what is opened next takes the focus as always.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => { moving.current = null; });
+    return () => cancelAnimationFrame(frame);
+  }, [mobile]);
   const revealList = useCallback(() => {
     setPanelOpen(false); setPlacing(false);
     if (mobile) { setToolsOpen(false); setAskOpen(false); setPathStep(null); }
@@ -403,7 +427,7 @@ export function GuidedStudio({
     }
   }, [panelOpen]);
   useEffect(() => {
-    if (toolsOpen) return onceFocusReturned(() => focusFirstOf([toolsPanel.current?.querySelector<HTMLElement>(`[data-precision-row="${toolsAt}"]`), toolsPanel.current?.querySelector<HTMLElement>("button")]));
+    if (toolsOpen && !moving.current) return onceFocusReturned(() => focusFirstOf([toolsPanel.current?.querySelector<HTMLElement>(`[data-precision-row="${toolsAt}"]`), toolsPanel.current?.querySelector<HTMLElement>("button")]));
   }, [toolsOpen]);
   const openTools = (at: PrecisionPlace) => {
     setAskOpen(false);
@@ -412,7 +436,7 @@ export function GuidedStudio({
     if (toolsOpen) toolsPanel.current?.querySelector<HTMLElement>(`[data-precision-row="${at}"]`)?.focus();
   };
   // Its field, or what waits for an answer: there the phone's keyboard would only be in the way.
-  const focusAsk = () => { onceFocusReturned(() => askSheet.current?.querySelector<HTMLElement>(askWaiting ? "h2" : "input")?.focus()); };
+  const focusAsk = () => { onceFocusReturned(() => askSheet.current?.querySelector<HTMLElement>(askWaiting || askFailed ? "h2" : "input")?.focus()); };
   const openAsk = () => {
     setPanelOpen(false); setToolsOpen(false); setPathStep(null); setPlacing(false);
     setAskOpen(true);
@@ -424,7 +448,7 @@ export function GuidedStudio({
     setAskOpen(false);
     requestAnimationFrame(() => left(askSheet) && focusFirstOf([askButton.current, toolsButton.current]));
   };
-  useEffect(() => { if (askOpen) focusAsk(); }, [askOpen]);
+  useEffect(() => { if (askOpen && !moving.current) focusAsk(); }, [askOpen]);
   useEffect(() => {
     if (!askRef) return;
     askRef.current = mobile && ask && !walking ? openAsk : null;
@@ -432,11 +456,13 @@ export function GuidedStudio({
   });
   // The answer can come while the sheet is closed.
   useEffect(() => { if (askWaiting && mobile && !askOpen) announce("A proposal waits under Ask. Nothing has changed yet."); }, [askWaiting]);
-  // What is typed in stays in view above the keyboard, with what else the page still shows.
+  useEffect(() => { if (askFailed && mobile && !askOpen) announce(`Ask failed. ${askFailed} Your text is kept under Ask.`); }, [askFailed]);
+  // What is typed in stays in view above the keyboard, with what else the page still shows, and above the buttons that
+  // come with the first digit.
   useEffect(() => {
     const at = document.activeElement;
-    if (keyboard.up && root.current?.contains(at)) at?.scrollIntoView?.({ block: "nearest" });
-  }, [keyboard]);
+    if ((keyboard.up || (mobile && typed)) && root.current?.contains(at)) for (const part of [at?.closest("label"), at]) part?.scrollIntoView?.({ block: "nearest" });
+  }, [keyboard, !!typed]);
   // On a wide screen the sizes are there already, in the bar or in Precision.
   const focusSizes = () => { focusWidth.current = false; onceFocusReturned(() => sizeFields.current?.querySelector("input")?.focus()); };
   const openPanel = useCallback(() => {
@@ -725,7 +751,7 @@ export function GuidedStudio({
   if (rowsSlot) rowsDrawn.current = true;
   const swipePanel = useSwipeDown(closePanel), swipeTools = useSwipeDown(closeTools), swipeAsk = useSwipeDown(closeAsk);
   // Placing the first object is the one thing to do in an empty scene; after that, asking is.
-  const askInNav = !!ask && (next.id !== "place" || askWaiting);
+  const askInNav = !!ask && (next.id !== "place" || askWaiting || !!askFailed);
   const [visitorSlot, setVisitorSlot] = useState<HTMLElement | null>(null);
   const cues = useMemo(() => cueCaptions(scene).length, [scene.settings, scene.objects]);
   const modelFailed = useFailedModels();
@@ -802,15 +828,15 @@ export function GuidedStudio({
           scene (#5: 55% of the screen clear at 390 × 844): the scene name, one
           line of saved state and selection, and Plan/3D. Its height is fixed,
           so no state or name takes height from the model. The details stay
-          for AT. */}
+          for AT. With the keyboard up on a phone held sideways, its height is what the field needs. */}
       {mobile ? (
-        <header className={cn("flex min-w-0 items-center gap-2 border-b px-3", enlarged && "shrink-0 gap-y-1 py-1.5", large && "flex-wrap", scrolls && walking && "hidden")}>
+        <header className={cn("flex min-w-0 items-center gap-2 border-b px-3", enlarged && "shrink-0 gap-y-1 py-1.5", large && "flex-wrap", ((scrolls && walking) || (sideways && keyboard.up)) && "hidden")}>
           <div className={cn("min-w-0 flex-1", large && "basis-full")}>
             <h1 className={cn("font-serif text-lg leading-6", enlarged ? "line-clamp-2 break-words" : "truncate")} title={scene.title}>{scene.title}</h1>
             <span className="sr-only">{details}</span>
             <div className={cn("flex min-w-0 items-center gap-x-1.5 text-[11px] leading-4", enlarged ? "flex-wrap" : "h-4")}>
               <GuidedSaveState inline savedAt={savedAt} take={take} pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} />
-              <p role="status" data-testid="guided-selection-bar" className={cn("relative min-w-0 truncate", panelOpen && object && "hidden")}>
+              <p role="status" data-testid="guided-selection-bar" className={cn("relative min-w-0 truncate", panelOpen && object && !keyboard.up && "hidden")}>
                 {!enlarged && <span aria-hidden className="text-muted-foreground">· </span>}
                 {object ? (<>
                   <span className="text-muted-foreground">Selected</span>{" "}
@@ -864,7 +890,7 @@ export function GuidedStudio({
             selected={walking ? NOTHING : selected}
             tool={walking ? "select" : tool}
             // On a phone, picking what is selected already, as after a reload, opens its sheet too.
-            onSelect={walking ? undefined : (id, extend) => { if (mobile && !extend && object?.id === id) setPanelOpen(true); onSelect(id, extend); }}
+            onSelect={walking ? undefined : (id, extend) => { if (mobile && !extend && !askOpen && object?.id === id) setPanelOpen(true); onSelect(id, extend); }}
             isolatedId={walking ? undefined : parts?.isolated}
             hoveredId={parts?.hovered}
             explode={parts?.explode}
@@ -942,7 +968,7 @@ export function GuidedStudio({
               <h2 className="font-serif text-lg">Scene tools</h2>
               <Button size="sm" variant="ghost" type="button" className="min-h-11" onClick={closeTools}>Close</Button>
             </div>
-            {toolsOpen && askInNav && next.id !== "place" && (
+            {toolsOpen && askInNav && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
                 <Button size="sm" type="button" variant="outline" className="min-h-11 shrink-0" ref={nextButton} aria-describedby={`${ids}-next`} onClick={runNext}>{next.label}</Button>
                 <p id={`${ids}-next`} className="min-w-0 flex-[1_1_10rem] text-muted-foreground">{next.reason}</p>
@@ -1012,7 +1038,7 @@ export function GuidedStudio({
       </div>
       {large && <div ref={setWalkSlot} className="shrink-0" />}
       {/* Always there: gone in the same turn, it would take what is typed in a sheet with it. */}
-      <div ref={setDock} data-testid="guided-sheet" className={cn(!docked && "hidden", "overflow-y-auto overscroll-contain bg-card", sideways ? "w-1/2 shrink-0 border-l" : scrolls ? "border-t" : folded ? "min-h-0 flex-1" : cn("min-h-0 border-t", pathShown && !panelShown && !toolsOpen ? "max-h-[max(36dvh,15rem)]" : keyboard.up ? "max-h-[65%]" : "max-h-[45dvh]"))} />
+      <div ref={setDock} data-testid="guided-sheet" className={cn(!docked && "hidden", "overflow-y-auto overscroll-contain bg-card", panelShown && typed && "scroll-pb-[3.6rem]", sideways ? "w-1/2 shrink-0 border-l" : scrolls ? "border-t" : folded ? "min-h-0 flex-1" : cn("min-h-0 border-t", pathShown && !panelShown && !toolsOpen ? "max-h-[max(36dvh,15rem)]" : keyboard.up ? "max-h-[70%]" : "max-h-[45dvh]"))} />
       {mobile && <GuidedObjectList ref={list} lead={firstSteps || undefined} leadLast={sideways || tiny} hidden={walking || docked} visitSlot={visitSlot ?? visitorSlot} visitCovered={walking || panelShown || askOpen || (toolsOpen && !visitorSlot) || (pathShown && pathStep !== "visit")} scene={scene} objects={objects} selected={selected} edited={edited} mobile
         roomy={lost && !sideways} large={large} fills={scrolls ? "page" : folded} noted={noted}
         onSelect={selectFromList} onOpen={openFromList} onReveal={revealList} announce={announce} />}
@@ -1023,7 +1049,7 @@ export function GuidedStudio({
       {!mobile && <PrecisionPanel ref={aside} id={`${ids}-precision`} open={precise} onClose={closePrecision} body={setPrecisionBody} last={fullWorkspace} moved={moved} />}
       </div>
       {/* One set of rows, drawn into Precision or into a phone's Scene tools, so that a draft in them survives a turn. */}
-      {rowsDrawn.current && (!mobile || toolsOpen || panels.keepFields) && <InSlot slot={rowsSlot}><PrecisionRows id={`${ids}-row`} open={mobile ? toolsOpen : precise} placed={!!rowsSlot} at={mobile ? toolsAt : precision?.at ?? "top"}
+      {rowsDrawn.current && (!mobile || toolsOpen || rowMoves || panels.keepFields) && <InSlot slot={rowsSlot}><PrecisionRows id={`${ids}-row`} open={mobile ? toolsOpen || rowMoves : precise} placed={!!rowsSlot} at={rowAt}
         onAt={(at) => { if (mobile) return setToolsAt(at); quietly.current = true; onPrecision({ at }); }}
         selection={precise && (object ? (
           <section ref={region} aria-label={`${object.name} size and position`} className="space-y-3">
@@ -1100,7 +1126,7 @@ export function GuidedStudio({
             (guidedRef as MutableRefObject<HTMLButtonElement | null>).current = element;
           }} size="sm" variant="outline" type="button" aria-expanded={toolsOpen} aria-controls={`${ids}-tools`} onClick={toggleTools}>Scene tools</Button>
           {askInNav
-            ? <Button key="ask" size="sm" type="button" variant={askOpen ? "secondary" : "default"} ref={askButton} aria-expanded={askOpen} aria-controls={`${ids}-ask`} aria-keyshortcuts="C" onClick={() => askOpen ? closeAsk() : openAsk()}>Ask{askWaiting && " · 1 waiting"}</Button>
+            ? <Button key="ask" size="sm" type="button" variant={askOpen ? "secondary" : "default"} ref={askButton} aria-expanded={askOpen} aria-controls={`${ids}-ask`} aria-keyshortcuts="C" onClick={() => askOpen ? closeAsk() : openAsk()}>Ask{askFailed ? " · failed" : askWaiting && " · 1 waiting"}</Button>
             : <Button key="next" size="sm" type="button" title={next.reason} ref={nextButton} onClick={runNext}>{next.label}</Button>}
         </nav>
       )}

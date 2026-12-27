@@ -94,7 +94,8 @@ Redo, Scene tools, Ask. No sheet is open on entry.
 
 - **Ask** opens the ask bar as a sheet; so does C. It stays as it was while it is closed:
   the text, a running request and a proposal. A proposal that waits is counted on the
-  button ("Ask · 1 waiting"). An empty scene has Place a platform there instead.
+  button ("Ask · 1 waiting"), and so is a request or an Apply that failed ("Ask · failed");
+  both are announced. An empty scene has Place a platform there instead.
 - **Scene tools** has the next action, then Precision's rows (O and I open theirs), Measure
   and Note, which open Field on that tool, Share, and every way into the full workspace. A
   CAD part's draft is kept while the sheet is closed. Part view is drawn here too, with its
@@ -104,9 +105,13 @@ Redo, Scene tools, Ask. No sheet is open on entry.
   or Escape, so while a size is typed the sheet has "Set width 2.22 m" and "Back to 2.00 m".
   Leaving the field still saves, as everywhere.
 - **While the keyboard is up** the bottom row is away, and the sheet ends above the keyboard,
-  also where the browser does not make the page shorter for it.
-- A typed size, a name and what is in Ask survive the keyboard, a turn and a lost
-  connection.
+  also where the browser does not make the page shorter for it. The field stays above "Set
+  width" on low screens too; a phone held sideways gives it the header's height. The row is
+  back half a second after the last field is left, also in a window that stays low.
+- **A tablet stays a tablet while somebody types**: a keyboard that makes its window lower
+  than 500 px does not change it to the phone's layout.
+- A typed size, a name, what is in Ask and what is typed in a row of Precision survive the
+  keyboard, a turn and a lost connection.
 - **Without a connection** Ask and Apply are off and say why. Edits by hand go on: they are
   kept on this page, counted in the status line, and sent on return. They are not kept
   through a reload, and the page says so before one.

@@ -162,6 +162,8 @@ interface Props {
   sheet?: boolean;
   /** Bar: a proposal is open, which a closed sheet does not show. */
   onProposal?: (open: boolean) => void;
+  /** Bar: why the last request or Apply failed, which a closed sheet does not show either. Null again with the next one. */
+  onFailed?: (reason: string | null) => void;
 }
 
 /** The Studio page stays open from one scene to the next. The rail does not: a
@@ -171,7 +173,7 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
 });
 
 const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
-  { scene, onGhosts, onApplied, variant = "overlay", memory, waiting = false, outcome = null, onOutcome, sheet = false, onProposal },
+  { scene, onGhosts, onApplied, variant = "overlay", memory, waiting = false, outcome = null, onOutcome, sheet = false, onProposal, onFailed },
   ref,
 ) {
   const bar = variant === "bar", ids = useId();
@@ -383,6 +385,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     draw.current(proposal && !stale && !original ? railExtras(scene, operations.filter((r) => checked.has(r.index))) : undefined);
   }, [proposal, checked, stale, original]);
   useEffect(() => onProposal?.(!!proposal), [onProposal, !!proposal]);
+  const failure = planning || applying ? null : error ?? (outdated && proposal ? "The scene changed since this preview. Nothing was applied." : null);
+  useEffect(() => { onFailed?.(failure); }, [onFailed, failure]);
   // Every new preview starts with its outlines drawn.
   useEffect(() => { setOriginal(false); }, [proposal]);
   // The page outlives the rail: outlines left behind would have nothing to explain them.

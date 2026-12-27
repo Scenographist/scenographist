@@ -19,7 +19,7 @@ import {
 } from "./guided-model";
 
 // WebGL is not available here; the stand-in records what Guided hands it.
-const viewports: { view?: string; onPlanPoint?: (point: { x: number; z: number }) => void; onCamera?: unknown; goTo?: unknown; extras?: unknown }[] = [];
+const viewports: { view?: string; onPlanPoint?: (point: { x: number; z: number }) => void; onCamera?: unknown; goTo?: unknown; extras?: unknown; onSelect?: (id: string, extend: boolean) => void }[] = [];
 vi.mock("./viewport", () => ({
   Viewport: (props: (typeof viewports)[number]) => {
     viewports.push(props);
@@ -216,6 +216,42 @@ it("has Ask in a sheet on a phone: it stays as it was while closed, and says tha
   expect([seen(), field.isConnected, field.value]).toEqual([true, true, "lower the bench"]);
 });
 
+it("says on a phone that a request failed while Ask was closed, and why", () => {
+  const { props, rerender } = renderGuided({ mobile: true, objects: [], ask: <input aria-label="Command" /> });
+  const show = (extra: object) => rerender(<Guided {...props} {...extra} />);
+  show({ askFailed: "The wall is locked.", askWaiting: true });
+  expect(announced()).toBe("Ask failed. The wall is locked. Your text is kept under Ask.");
+  // An empty scene's next action is in Scene tools while Ask has its place.
+  fireEvent.click(screen.getByRole("button", { name: "Scene tools" }));
+  expect(screen.getByRole("button", { name: "Place a platform" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Ask · failed" }));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Ask for a change" }));
+  show({ askWaiting: true });
+  expect(screen.getByRole("button", { name: "Ask · 1 waiting" })).toBeTruthy();
+});
+
+it("does not open the sizes behind a phone's open Ask when the selected object is tapped again", () => {
+  const { selections } = renderGuided({ mobile: true, selected: ["Bench 2"], ask: <input aria-label="Command" /> });
+  const tap = () => act(() => viewports.at(-1)!.onSelect!("Bench 2", false));
+  const sizes = () => screen.queryByRole("complementary", { name: "Bench 2 size and position" });
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+  tap();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(sizes()).toBeNull();
+  tap();
+  expect([!!sizes(), selections.length]).toEqual([true, 2]);
+});
+
+it("goes on in Ask when a tablet is turned: its sheet opens, and the field keeps the focus and the caret", () => {
+  const { props, rerender } = renderGuided({ ask: <input aria-label="Command" /> });
+  const field = screen.getByLabelText("Command") as HTMLInputElement;
+  field.focus();
+  for (const mobile of [true, false, true]) {
+    rerender(<Guided {...props} mobile={mobile} />);
+    expect([document.activeElement === field, !!field.closest("[hidden]")]).toEqual([true, false]);
+  }
+});
+
 it("keeps Place a platform on a phone with an empty scene, unless a proposal waits", () => {
   const { props, rerender } = renderGuided({ mobile: true, objects: [], ask: <input aria-label="Command" /> });
   expect(screen.getByRole("button", { name: "Place a platform" })).toBeTruthy();
@@ -243,7 +279,7 @@ it("sets or puts back a typed size on a phone, whose number keys have no Enter o
   expect((screen.getByRole("button", { name: "Not a length yet" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
-it("gives a phone's bottom row to the keyboard, and takes it back only with the page's height", () => {
+it("gives a phone's bottom row to the keyboard, and takes it back with the page's height or once no field is in use", () => {
   const tall = window.innerHeight, height = (value: number) => act(() => { Object.defineProperty(window, "innerHeight", { value, configurable: true, writable: true }); window.dispatchEvent(new Event("resize")); });
   try {
     height(844);
@@ -261,7 +297,17 @@ it("gives a phone's bottom row to the keyboard, and takes it back only with the 
     // Lower without a field in use, as a window is: it stays.
     height(499);
     expect(row()).toBe(true);
-  } finally { height(tall); }
+    // Beside another app the window stays low: the row is back a moment after the field is left, not under that press.
+    height(844);
+    vi.useFakeTimers();
+    act(() => screen.getByLabelText("Width").focus());
+    height(420);
+    expect(row()).toBe(false);
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(row()).toBe(false);
+    act(() => { vi.advanceTimersByTime(600); });
+    expect(row()).toBe(true);
+  } finally { vi.useRealTimers(); height(tall); }
 });
 
 it("walks inside Guided from Visitor: controls give way, Plan becomes 3D and stops the walk, nothing is edited", () => {

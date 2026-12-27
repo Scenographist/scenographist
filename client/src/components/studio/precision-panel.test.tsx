@@ -190,3 +190,19 @@ it("opens the row that O or I asks for in a phone's Scene tools, and no sheet by
   fireEvent.keyDown(screen.getByLabelText("rotation y"), { key: "Escape" });
   expect(screen.getByRole("region", { name: "Scene tools" })).toBeTruthy();
 });
+
+it("keeps what is typed in a row when a tablet is turned, with the row open and the focus in it, both ways", () => {
+  const { props, edits, rerender } = show({ selected: ["Opening"], precision: { at: "fields" } });
+  const name = screen.getByLabelText("Name") as HTMLInputElement;
+  name.focus();
+  name.value = "Doorway";
+  for (const mobile of [true, false, true]) {
+    rerender(<Guided {...props} mobile={mobile} />);
+    expect(screen.getByLabelText("Name")).toBe(name);
+    expect([name.value, document.activeElement === name, !!name.closest("[hidden]")]).toEqual(["Doorway", true, false]);
+    expect(!!screen.queryByRole("region", { name: "Scene tools" })).toBe(mobile);
+  }
+  expect(edits).toEqual([]);
+  act(() => name.blur());
+  expect(edits).toEqual([[{ type: "rename", id: "Opening", name: "Doorway" }]]);
+});
