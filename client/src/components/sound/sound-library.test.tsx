@@ -3,7 +3,7 @@ import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@shared/registrations";
 import type { Scene } from "@shared/scene";
-import { emptySoundLayout, soundLayoutOf } from "@shared/sound/layout";
+import { DEFAULT_DISTANCE, emptySoundLayout, soundLayoutOf, stemsOf } from "@shared/sound/layout";
 import type { ProjectStem, StemRights } from "@shared/sound/project-stems";
 import { encodeWav16 } from "@shared/sound/wav";
 import { accept, base } from "@/components/lens/lens-test-utils";
@@ -67,7 +67,7 @@ it("uploads a sound, asks for its rights, places it, and stops it when it is wit
 
   press("Place rain.wav");
   press("Play rain.wav everywhere");
-  expect(emitters().map((e) => [e.kind, e.name, e.stem])).toEqual([["point", "rain", { assetId: "stem_rain", version: 1, sha256: sha }], ["ambient", "rain", { assetId: "stem_rain", version: 1, sha256: sha }]]);
+  expect(emitters().map((e) => [e.kind, e.name, ...stemsOf(e)])).toEqual([["point", "rain", { assetId: "stem_rain", version: 1, sha256: sha }], ["ambient", "rain", { assetId: "stem_rain", version: 1, sha256: sha }]]);
   expect(new Set(emitters().map((e) => e.id)).size).toBe(2);
   await waitFor(() => expect(screen.queryByText(/Stem unavailable/)).toBeNull());
   fireEvent.click(screen.getAllByRole("button", { name: "Remove rain" })[1]);
@@ -85,6 +85,20 @@ it("uploads a sound, asks for its rights, places it, and stops it when it is wit
   expect(heard.closed).toBe(true);
   audio.make = null;
   expect(screen.queryByTestId("project-sound-stem_rain-1")).toBeNull();
+});
+
+it("loads every recording of a scattered source (#1208)", async () => {
+  await fetch("/api/projects/p/sounds", { method: "POST" });
+  stems[0].state = "released";
+  const stem = { assetId: "stem_rain", version: 1, sha256: sha };
+  const start = (stems_: object[]) => ({ ...base("stage"), settings: { sound: { ...emptySoundLayout(), emitters: [{ kind: "scatter", id: "drops", name: "Drops", stems: stems_, anchorObjectId: null, position: { x: 0, y: 2, z: 0 }, region: { x: 1, y: 1, z: 1 }, interval: { min: 1, max: 2 }, gainVaryDb: 0, pitchVary: 0, seed: 1, gainDb: 0, muted: false, distance: DEFAULT_DISTANCE }] } } }) as Scene;
+  render(<Studio start={start([stem])} />);
+  await waitFor(() => expect(screen.queryByText(/Stem unavailable/)).toBeNull());
+  cleanup();
+  // One recording the project does not have keeps the whole source silent.
+  render(<Studio start={start([stem, { ...stem, assetId: "stem_gone" }])} />);
+  await screen.findByRole("button", { name: "Place rain.wav" });
+  expect(screen.getByText(/Stem unavailable/)).toBeTruthy();
 });
 
 const take = (): Scene => ({ ...base("stage"), settings: { sound: { ...emptySoundLayout(), emitters: [newSource(stems[0], "point", "rain")] } } });

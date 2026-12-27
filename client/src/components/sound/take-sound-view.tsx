@@ -128,7 +128,7 @@ export function TakeSoundView({
         camera={camera}
         stemFor={(e) => {
           const s = sound.emitters[e.id];
-          return s?.state === "ready" ? s.stem : null;
+          return s?.state === "ready" ? s.stems ?? s.stem : null;
         }}
         createContext={createContext}
         isActivation={isActivation}

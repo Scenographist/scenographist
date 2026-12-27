@@ -10,9 +10,11 @@ import {
   placeEmitters,
   setEmitterMuted,
   setEmitterPosition,
+  setScatter,
   soundscapeStatus,
   validateTransform,
   type Emitter,
+  type ScatterEmitter,
   type SoundLayout,
 } from "@shared/sound/layout";
 import { ROOM_ACOUSTICS, listenerFromCamera } from "@shared/sound/listener";
@@ -33,7 +35,7 @@ function PositionEditor({
   emitter,
   onCommit,
 }: {
-  emitter: Extract<Emitter, { kind: "point" }>;
+  emitter: Extract<Emitter, { kind: "point" | "scatter" }>;
   onCommit: (position: unknown) => string | null;
 }) {
   const [draft, setDraft] = useState(() => ({
@@ -95,6 +97,31 @@ function PositionEditor({
   );
 }
 
+/** How often a scatter source calls. "New variation" gives the same calls another order, timing and place. */
+function ScatterEditor({ emitter: e, playing, onCommit }: { emitter: ScatterEmitter; playing: boolean; onCommit: (change: Partial<Pick<ScatterEmitter, "interval" | "seed">>) => void }) {
+  const [error, setError] = useState<string | null>(null), errorId = useId();
+  const commit = (form: HTMLFormElement) => {
+    const fields = new FormData(form), min = Number(fields.get("min")), max = Number(fields.get("max"));
+    if (!(min >= 0.1 && max <= 3600 && min <= max)) return setError("Give two times from 0.1 to 3600 seconds, the shorter one first.");
+    setError(null);
+    onCommit({ interval: { min, max } });
+  };
+  return (
+    <form key={`${e.interval.min}/${e.interval.max}`} onSubmit={(ev) => { ev.preventDefault(); commit(ev.currentTarget); }}>
+      <p>{e.stems.length} recording{e.stems.length === 1 ? "" : "s"} · about {Number((120 / (e.interval.min + e.interval.max)).toPrecision(2))} calls a minute · variation {e.seed}</p>
+      <fieldset aria-describedby={error ? errorId : undefined}>
+        <legend>Time between calls (seconds)</legend>
+        <label>Shortest<input name="min" type="number" step="any" min="0.1" max="3600" defaultValue={e.interval.min} /></label>
+        <label>Longest<input name="max" type="number" step="any" min="0.1" max="3600" defaultValue={e.interval.max} /></label>
+        <button type="submit">Set times for {e.name}</button>
+      </fieldset>
+      {error && <p id={errorId} role="alert">{error}</p>}
+      <button type="button" onClick={() => onCommit({ seed: (e.seed + 1) >>> 0 })}>New variation of {e.name}</button>
+      {playing && <p>Changes to calls are heard when you play the preview again.</p>}
+    </form>
+  );
+}
+
 export function SoundPanel({
   layout,
   onChange,
@@ -113,7 +140,8 @@ export function SoundPanel({
     position: [number, number, number];
     target: [number, number, number];
   };
-  stemFor: (emitter: Emitter) => ResolvedStem | null;
+  /** One recording, or every recording of a scatter source in its order. */
+  stemFor: (emitter: Emitter) => ResolvedStem | ResolvedStem[] | null;
   createContext?: (() => AudioContextLike) | null;
   /** Whether an event is a real user activation. Browsers mark clicks and key presses as trusted. */
   isActivation?: (event: Event) => boolean;
@@ -156,8 +184,7 @@ export function SoundPanel({
   }, [camera]);
   useEffect(() => {
     for (const p of placed)
-      if (p.state === "placed")
-        preview.current?.setPosition(p.emitterId, p.position);
+      preview.current?.setPlace(p);
   }, [placed]);
 
   const stop = async () => {
@@ -269,7 +296,7 @@ export function SoundPanel({
                   }
                 />
                 {e.name} (
-                {e.kind === "ambient" ? "ambient bed" : "point source"})
+                {e.kind === "ambient" ? "ambient bed" : e.kind === "scatter" ? "scattered calls" : "point source"})
               </label>
               {!ready && <p>Stem unavailable: this source will not play.</p>}
               {p?.state === "anchor_missing" && <p>{p.message}</p>}
@@ -298,7 +325,8 @@ export function SoundPanel({
                   Remove {e.name}
                 </button>
               )}
-              {e.kind === "point" && !listenOnly && (
+              {e.kind === "scatter" && !listenOnly && <ScatterEditor emitter={e} playing={playing} onCommit={(change) => onChange(setScatter(layout, e.id, change))} />}
+              {e.kind !== "ambient" && !listenOnly && (
                 <PositionEditor
                   emitter={e}
                   onCommit={(position) => {

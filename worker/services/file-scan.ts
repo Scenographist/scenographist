@@ -104,6 +104,15 @@ export async function projectFileRevoked(env: Pick<Env, "DB">, userId: string, p
   `).bind(projectId, userId, digest, PROJECT_FILE_SOURCE.length, PROJECT_FILE_SOURCE).first());
 }
 
+/** The same answer for a whole project at once: the digests whose check was withdrawn. */
+export async function revokedProjectFiles(env: Pick<Env, "DB">, userId: string, projectId: string): Promise<Set<string>> {
+  const { results } = await env.DB.prepare(`
+    SELECT DISTINCT revision FROM project_media_versions
+    WHERE project_id = ? AND tenant_id = ? AND state = 'revoked' AND substr(source_id, 1, ?) = ?
+  `).bind(projectId, userId, PROJECT_FILE_SOURCE.length, PROJECT_FILE_SOURCE).all<{ revision: string }>();
+  return new Set(results.map((r) => r.revision));
+}
+
 /** Withdraw every passed or pending check of one project file. Internal: no route calls it yet. */
 export async function revokeProjectFile(env: Pick<Env, "DB">, userId: string, projectId: string, digest: string): Promise<number> {
   const { meta } = await env.DB.prepare(`

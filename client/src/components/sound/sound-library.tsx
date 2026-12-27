@@ -4,7 +4,7 @@
  * undone, saved and frozen into takes like any other.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { DEFAULT_DISTANCE, type Emitter, type SoundLayout } from "@shared/sound/layout";
+import { DEFAULT_DISTANCE, stemsOf, type Emitter, type SoundLayout } from "@shared/sound/layout";
 import { RIGHTS_BASES, stemReference, stemRightsSchema, type ProjectStem, type StemRights } from "@shared/sound/project-stems";
 import { resolveStem, type ResolvedStem } from "@shared/sound/stems";
 import { addProjectStem, projectStemPorts, readProjectStems, releaseProjectStem, withdrawProjectStem } from "@/lib/sound/project-stems";
@@ -21,7 +21,7 @@ export function useProjectSounds(projectId: string, layout: SoundLayout) {
     try { setStems(await readProjectStems(projectId)); setError(null); } catch (e) { setError(words(e)); }
   }, [projectId]);
   useEffect(() => { decoded.current.clear(); setStems(null); void refresh(); }, [refresh]);
-  const wanted = Array.from(new Set(layout.emitters.map((e) => stemKey(e.stem)))).sort().join("\n");
+  const wanted = Array.from(new Set(layout.emitters.flatMap(stemsOf).map(stemKey))).sort().join("\n");
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
@@ -37,8 +37,12 @@ export function useProjectSounds(projectId: string, layout: SoundLayout) {
   }, [projectId, stems, wanted]);
   const playable = new Set((stems ?? []).filter((s) => s.state === "released" && s.available).map(stemKey));
   const stemFor = (e: Emitter) => {
-    const r = playable.has(stemKey(e.stem)) ? decoded.current.get(stemKey(e.stem)) : undefined;
-    return typeof r === "object" ? r : null;
+    const all = stemsOf(e).flatMap((s) => {
+      const r = playable.has(stemKey(s)) ? decoded.current.get(stemKey(s)) : undefined;
+      return typeof r === "object" ? [r] : [];
+    });
+    // A scattered source needs every one of its recordings, as in a take.
+    return all.length < stemsOf(e).length ? null : e.kind === "scatter" ? all : all[0];
   };
   const loading = stems === null ? !error : wanted.split("\n").some((k) => decoded.current.get(k) === "loading");
   return { stems, error, refresh, stemFor, loading };
@@ -66,8 +70,9 @@ function RightsForm({ stem, onRelease, busy }: { stem: ProjectStem; onRelease: (
   );
 }
 
+type SourceKind = "point" | "ambient";
 /** A source for this sound: at head height in the middle of the scene, or the same everywhere. */
-export function newSource(stem: ProjectStem, kind: Emitter["kind"], id: string): Emitter {
+export function newSource(stem: ProjectStem, kind: SourceKind, id: string): Emitter {
   const base = { id, name: stem.name.replace(/\.wav$/i, "").trim() || "Sound", stem: { assetId: stem.assetId, version: stem.version, sha256: stem.sha256 }, gainDb: 0, muted: false };
   return kind === "ambient" ? { kind, ...base } : { kind, ...base, anchorObjectId: null, position: { x: 0, y: 1.6, z: 0 }, distance: DEFAULT_DISTANCE };
 }
@@ -81,7 +86,7 @@ export function SoundLibrary({ projectId, layout, sounds, onAdd }: { projectId: 
     await sounds.refresh();
     setBusy(false);
   };
-  const full = layout.emitters.length >= MAX_SOURCES, place = (s: ProjectStem, kind: Emitter["kind"]) => onAdd(newSource(s, kind, `sound-${crypto.randomUUID().slice(0, 12)}`));
+  const full = layout.emitters.length >= MAX_SOURCES, place = (s: ProjectStem, kind: SourceKind) => onAdd(newSource(s, kind, `sound-${crypto.randomUUID().slice(0, 12)}`));
   const shown = (sounds.stems ?? []).filter((s) => s.state !== "withdrawn");
   return (
     <section aria-label="Project sounds" className="space-y-2">
