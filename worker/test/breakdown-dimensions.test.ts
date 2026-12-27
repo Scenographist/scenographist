@@ -97,6 +97,13 @@ it("marks each size a model filled in, and saving that draft unchanged writes no
   expect((await call(`/api/breakdowns/${draft.id}/confirm`, json("POST", { expectedUpdatedAt: draft.updatedAt }))).status).toBe(200);
 });
 
+it("does not mark a size that the model's phrase itself holds", async () => {
+  for (const sourcePhrase of ["oak bench 2.40 m wide", "oak bench 2.40 m"]) {
+    const made = await read([{ ...bench, sourcePhrase }]);
+    expect(((await made.json()) as Breakdown).rows[0].assumedSize).toEqual({ depth: 0.45, height: 0.5 });
+  }
+});
+
 it("fails the run of a model that says itself which sizes are assumed", async () => {
   expect((await read([{ ...bench, assumedSize: {} }])).status).toBe(502);
   expect(await env.DB.prepare("SELECT status, rows FROM breakdowns").first()).toEqual({ status: "failed", rows: "[]" });

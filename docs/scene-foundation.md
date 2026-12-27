@@ -123,8 +123,8 @@ an image has no source phrase, so it is tagged assumed like any other inference.
 That tag, `assumed`, is about the phrase. A row's optional `assumedSize` is about
 its sizes: the assumed value of each axis nobody gave. Missing means not recorded,
 `{}` means checked and nothing assumed, as for listed sizes. After a model run the
-server marks each axis that the brief does not state after the row's phrase
-(`unstatedSizes`). It drops an axis whose size no longer matches, and a model answer
+server marks each axis whose value the brief does not state in the row's phrase,
+after it, or in its listed line (`unstatedSizes`). It drops an axis whose size no longer matches, and a model answer
 that contains the field is refused as invalid. Confirm also takes an optional
 `title`, which names the scene.
 Source phrases are verified as verbatim substrings and offsets recomputed,
