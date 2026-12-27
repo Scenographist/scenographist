@@ -12,6 +12,7 @@
  */
 import type { Env } from "../env";
 import { ApiError, serviceUnavailable } from "../lib/errors";
+import { userRoot, estimateRoot } from "../lib/storage-keys";
 
 const full = (limitBytes: number) =>
   new ApiError(413, "This file does not fit in your account's storage. Delete files you no longer need, then try again.", {
@@ -29,7 +30,7 @@ export async function requireStorageRoom(
   const limit = /^\d+$/.test(setting) ? Number(setting) : 0;
   if (!Number.isSafeInteger(limit) || limit <= 0) throw serviceUnavailable("Uploads are not available right now. Nothing was stored.");
   let used = incoming;
-  for (const prefix of [`users/${userId}/`, `project-estimates/${userId}/`]) {
+  for (const prefix of [userRoot(userId), estimateRoot(userId)]) {
     let cursor: string | undefined;
     do {
       if (used > limit) throw full(limit);

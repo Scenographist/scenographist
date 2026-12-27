@@ -1,8 +1,9 @@
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import type { Env } from "../env";
 import { type clientEstimate } from "../../shared/project-estimates";
+import { estimateRoot } from "../lib/storage-keys";
 
-export const estimatePrefix = (user: string, project: string) => `project-estimates/${user}/${project}/`;
+export const estimatePrefix = (user: string, project: string) => `${estimateRoot(user)}${project}/`;
 
 export async function deleteProjectEstimates(env: Pick<Env, "BUCKET">, user: string, project: string) {
   let cursor: string | undefined;

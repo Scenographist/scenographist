@@ -2,7 +2,7 @@ import { Q1_FIXTURE } from '../../../shared/acceptance/q1-fixture';
 import { PLAYBACK_SETTINGS_KEY, type Score } from '../../../shared/playback/score';
 import { q1Score } from '../../../shared/playback/q1-trace';
 import { SOUND_KEY, emptySoundLayout, placeEmitters, soundLayoutOf, type SoundLayout } from '../../../shared/sound/layout';
-import type { Scene, SceneOp } from '../../../shared/scene';
+import type { Scene, SceneObjectInput, SceneOp } from '../../../shared/scene';
 import { seedExhibition } from './second-revision';
 
 const [speaker] = Q1_FIXTURE.emitters;
@@ -24,9 +24,17 @@ export function transitionScore(take: 'A' | 'B'): Score {
   return { ...score, tracks: score.tracks.map(track => track.target.kind === 'light' ? { ...track, target: { kind: 'light', id: 'gallery-bar' } } : track) };
 }
 
+/** Turned about all three axes and away from every mirror plane, so a wrong turn order, axis or sign moves its corners. */
+export const turnedSign: SceneObjectInput = {
+  id: 'turned-sign', parentId: null, name: 'Turned sign', group: 'set', role: '', kind: 'box', params: {},
+  position: { x: 7, y: 3, z: 4 }, size: { width: 1.2, depth: .1, height: .6 }, rotation: { x: 20, y: 30, z: 40 },
+  status: 'blockout', asset: null, material: null, notes: null, visible: true, locked: false,
+};
+
 /** The second-revision exhibition, with the #150 transition score and a placed emitter as take A authors them. */
 export const seedFullExhibition = (): SceneOp[] => [
   ...seedExhibition().filter(op => !(op.type === 'set scene setting' && op.key === PLAYBACK_SETTINGS_KEY)),
+  { type: 'add', object: turnedSign },
   { type: 'set scene setting', key: PLAYBACK_SETTINGS_KEY, value: transitionScore('A') },
   { type: 'set scene setting', key: SOUND_KEY, value: soundLayout },
 ];

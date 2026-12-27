@@ -15,6 +15,8 @@ import {
   type ProviderRun,
 } from "../services/capabilities";
 import { overrideProvider } from "../services/providers";
+import { assistanceModel, overrideAssistanceModel, overrideRuntimePolicy, workersAiAllowedPolicy } from "../services/assistanceModels";
+import { BREAKDOWN_MODEL } from "../services/breakdown";
 import { makeSuperAdmin, registerUser, request, requestAs, resetDatabase } from "./helpers";
 import { buildOverview } from "../services/admin/overview";
 import { createScene } from "./scene-fixtures";
@@ -89,6 +91,13 @@ describe("evaluation per environment", () => {
         "analysis.reference-images": "disabled:terms_unconfirmed",
         // The binding is present; the configured text model is retired (assistanceModels.ts).
         "analysis.breakdown": "disabled:runtime_not_permitted",
+        // Read by fixed rules, so no binding, model or policy decides it.
+        "analysis.commands": "available:ok",
+        // None of these has a machine to run on (#1143).
+        "inference.first-party": "disabled:no_machine",
+        "render.still": "disabled:no_machine",
+        "render.sequence": "disabled:no_machine",
+        "render.machine": "disabled:no_machine",
       });
   });
 
@@ -136,6 +145,42 @@ describe("evaluation per environment", () => {
     expect(failingProviders([run("failed", 1), run("succeeded", 2), run("failed", 3)], AT.getTime()).size).toBe(0);
     expect(failingProviders([run("failed", 1), run("failed", 2)], AT.getTime()).size).toBe(0);
     expect(failingProviders([run("failed", 31), run("failed", 40), run("failed", 50)], AT.getTime()).size).toBe(0);
+  });
+});
+
+describe("first-party rows (#1143)", () => {
+  const row = (id: string, over: Record<string, unknown> = {}) =>
+    byId(evaluateCapabilities({ ...envFor("staging"), ...over } as unknown as typeof env, [], AT).capabilities)[id];
+
+  it("gives a capability that asks a model each reason in turn: policy, binding, retired model, then available", () => {
+    const breakdown = (over?: Record<string, unknown>) => row("analysis.breakdown", over), manual = "You can still write it by hand.";
+    expect(breakdown({ EXECUTION_POLICY: "first-party-only", AI: undefined })).toMatchObject({ state: "disabled", reason: "runtime_not_permitted" });
+    expect(breakdown({ AI: undefined })).toMatchObject({ state: "unconfigured", reason: "binding_missing", missing: ["AI"] });
+    const restorePolicy = overrideRuntimePolicy(workersAiAllowedPolicy);
+    try {
+      expect(breakdown()).toMatchObject({ state: "disabled", reason: "model_retired", message: `Brief breakdown is not offered yet. ${manual}` });
+      const restoreModel = overrideAssistanceModel({ ...assistanceModel(BREAKDOWN_MODEL)!, status: "available", retiredOn: null });
+      try {
+        expect(breakdown()).toMatchObject({ state: "available", reason: "ok" });
+      } finally {
+        restoreModel();
+      }
+    } finally {
+      restorePolicy();
+    }
+    expect(breakdown()).toMatchObject({ reason: "runtime_not_permitted", message: `Brief breakdown does not run here. ${manual}` });
+  });
+
+  it("offers written changes with no binding and hosted work refused, and says only what the rules do", () => {
+    expect(row("analysis.commands", { EXECUTION_POLICY: "first-party-only", AI: undefined }))
+      .toMatchObject({ state: "available", reason: "ok", message: "Reading simple written changes is available." });
+  });
+
+  it("names the missing machine first; with one ready, stills are still not offered", () => {
+    const rows = (machine: boolean) => byId(evaluateCapabilities(envFor("staging"), [], AT, machine).capabilities);
+    expect(rows(false)["render.still"].message).toBe("Rendering a still needs a machine we run, and none is ready here. You can still frame the shot in the manual preview.");
+    expect(rows(true)["render.machine"]).toMatchObject({ state: "available", reason: "ok" });
+    for (const id of ["render.still", "render.sequence", "inference.first-party"]) expect(rows(true)[id], id).toMatchObject({ state: "disabled", reason: "not_offered" });
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { displayUnitsFor, feetInches, formatLengthIn, formatArea, formatVolume, lengthInput, parseLength, METRES_PER_INCH, METRES_PER_FOOT } from '../../shared/units';
+import { displayUnitsFor, feetInches, formatLengthIn, formatArea, formatVolume, lengthInput, parseLength, settleLength, METRES_PER_INCH, METRES_PER_FOOT } from '../../shared/units';
 
 describe('canonical metre input boundaries', () => {
   it.each([
@@ -51,4 +51,45 @@ it('distinguishes position/length, area and volume; preserves tiny nonzero value
   expect(formatVolume(1,'imperial')).toBe('35.31 ft³');
   expect(formatLengthIn(Infinity)).toBe('—');
   expect(displayUnitsFor({settings:{'lens-arch':{units:'imperial'}}})).toBe('imperial');
+});
+
+describe('readable editable values (#840)', () => {
+  it('hides arithmetic residue and nothing larger than half a picometre', () => {
+    expect(lengthInput(2.9999999999999996)).toBe('3');
+    expect(lengthInput(0.1 + 0.2)).toBe('0.3');
+    // Residue left by cancelling a large offset is bigger than one float step.
+    expect(lengthInput(1000.1 - 1000)).toBe('0.1');
+    expect(lengthInput(-(1.1 + 2.2))).toBe('-3.3');
+    // Real differences stay visible: 1 nm, 1 pm and a non-terminating value.
+    expect(lengthInput(3.000000001)).toBe('3.000000001');
+    expect(lengthInput(3 - 1e-12)).toBe('2.999999999999');
+    expect(lengthInput(1 / 3)).toBe('0.333333333333333');
+    for (const v of [1e-6, 1e-9, 1e-12, Number.MIN_VALUE]) expect(parseLength(lengthInput(v))).toBe(v);
+  });
+  it('never reads whole feet as twelve inches', () => {
+    for (let feet = 1; feet <= 400; feet++) for (const step of [-1, 0, 1]) {
+      const v = feet * METRES_PER_FOOT * (1 + step * Number.EPSILON);
+      expect(lengthInput(v, 'imperial')).toBe(`${feet}' 0"`);
+      expect(lengthInput(-v, 'imperial')).toBe(`-${feet}' 0"`);
+    }
+    expect(lengthInput(66.5 * METRES_PER_INCH, 'imperial')).toBe(`5' 6.5"`);
+  });
+  it('stays within the documented tolerance in every unit and size', () => {
+    let seed = 840; const random = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+    for (let i = 0; i < 4000; i++) {
+      const v = (random() - 0.5) * 10 ** (Math.floor(random() * 15) - 9);
+      for (const units of ['metric', 'imperial'] as const)
+        expect(Math.abs(parseLength(lengthInput(v, units), units)! - v)).toBeLessThanOrEqual(Math.max(5.1e-13, Math.abs(v) * 1e-14));
+    }
+  });
+  it('shows cm, mm, feet and inch entries as the same readable metres', () => {
+    for (const [text, shown] of [['290 cm', '2.9'], ['1100 mm', '1.1'], ["1' 0\"", '0.3048'], ['7 in', '0.1778'], ['-12.5 cm', '-0.125']])
+      expect(lengthInput(parseLength(text)!)).toBe(shown);
+  });
+  it('settles a coordinate at zero but keeps every size', () => {
+    expect(settleLength(0.15 + 0.15 - 0.3 + 2.8e-17)).toBe(0);
+    expect(settleLength(-1e-12)).toBe(-1e-12);
+    expect(formatLengthIn(1e-6)).toBe('0.001 mm');
+    expect(formatLengthIn(1e-13)).not.toMatch(/^0(\.0+)? /);
+  });
 });

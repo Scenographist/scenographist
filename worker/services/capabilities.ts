@@ -11,6 +11,10 @@
  * States, evaluated in this order:
  * - disabled (runtime_not_permitted): the first-party execution policy (#372)
  *   refuses the provider here. Checked first, since it overrides the rest.
+ * - disabled (no_machine): it runs only on a machine Scenographist operates,
+ *   and none is ready here (#1143). Expected until machines are approved, so
+ *   it is not "unconfigured". Checked before the reasons below, so stills name
+ *   the machine first and "not offered yet" once one is ready.
  * - disabled: switched off on purpose (terms not cleared or blocked, not
  *   offered yet, or no approved price). Each of these is a refusal a route
  *   already enforces, so "disabled" never describes something that would run.
@@ -36,11 +40,12 @@ import { executionRefused } from "./executionPolicy";
 import "./adapters";
 import { assistanceModelDecision, type AssistanceRole } from "./assistanceModels";
 import { BREAKDOWN_MODEL, BREAKDOWN_VISION_MODEL } from "./breakdown";
+import { machineReady } from "./fleet/registry";
 
 export const CAPABILITY_CONTRACT = "scenographist.capabilities/v1";
 
 export type CapabilityState = "available" | "disabled" | "unconfigured" | "unavailable";
-export type CapabilityArea = "billing" | "generation" | "analysis" | "sign-in";
+export type CapabilityArea = "billing" | "generation" | "analysis" | "first-party" | "sign-in";
 export type CapabilityReason =
   | "ok"
   | "terms_blocked"
@@ -52,6 +57,7 @@ export type CapabilityReason =
   | "model_retired"
   | "model_not_allowed"
   | "runtime_not_permitted"
+  | "no_machine"
   | "provider_failing";
 
 export interface Capability {
@@ -99,7 +105,9 @@ const KIND_LABEL: Record<string, string> = {
 /** Kinds the route refuses without an approved price row (imageLayout.ts, parts.ts). */
 const PRICE_REQUIRED = new Set(["image_layout", "segmentation"]);
 
-const MESSAGE: Record<CapabilityReason, (label: string) => string> = {
+const MACHINE = "A render machine";
+
+const MESSAGE: Record<CapabilityReason, (label: string, manual?: string) => string> = {
   ok: (l) => `${l} is available.`,
   terms_blocked: (l) => `${l} is switched off.`,
   terms_unconfirmed: (l) => `${l} is not offered yet.`,
@@ -108,9 +116,10 @@ const MESSAGE: Record<CapabilityReason, (label: string) => string> = {
   setting_missing: (l) => `${l} is not set up here yet.`,
   binding_missing: (l) => `${l} is not set up here yet.`,
   // Only analysis capabilities carry these three; each names the manual path.
-  model_retired: (l) => `${l} is not offered yet. You can still write it by hand.`,
-  model_not_allowed: (l) => `${l} is not offered yet. You can still write it by hand.`,
-  runtime_not_permitted: (l) => `${l} does not run here. You can still write it by hand.`,
+  model_retired: (l, manual = "write it by hand") => `${l} is not offered yet. You can still ${manual}.`,
+  model_not_allowed: (l, manual = "write it by hand") => `${l} is not offered yet. You can still ${manual}.`,
+  runtime_not_permitted: (l, manual = "write it by hand") => `${l} does not run here. You can still ${manual}.`,
+  no_machine: (l, manual) => l === MACHINE ? "No render machine is ready here." : `${l} needs a machine we run, and none is ready here.${manual ? ` You can still ${manual}.` : ""}`,
   provider_failing: (l) => `${l} is temporarily unavailable. Try again later.`,
 };
 
@@ -120,6 +129,10 @@ type Spec = Omit<CapabilityDetail, "state" | "reason" | "message" | "since" | "m
   bindings?: string[];
   /** Model the binding would be asked for (assistanceModels.ts); checked once the binding is present. */
   model?: { id: string; role: AssistanceRole };
+  /** Runs only on a machine Scenographist operates. */
+  machine?: true;
+  /** What the person can do instead, after "You can still". */
+  manual?: string;
 };
 
 function providerOff(id: ProviderId): Spec["off"] {
@@ -190,6 +203,13 @@ function specs(): Spec[] {
       model: { id: BREAKDOWN_VISION_MODEL, role: "vision" },
       off: providerOff("workersai-vision"),
     },
+    // Read by fixed rules (ruleProposal.ts), so it needs no binding, model or setting.
+    { id: "analysis.commands", area: "analysis", label: "Reading simple written changes", provider: null, requires: [] },
+    // Nothing takes a request for the next three yet (#391, #1112), with or without a machine.
+    { id: "inference.first-party", area: "first-party", label: "Running our own models", provider: null, requires: [], machine: true, off: { reason: "not_offered", since: null } },
+    { id: "render.still", area: "first-party", label: "Rendering a still", provider: null, requires: [], machine: true, off: { reason: "not_offered", since: null }, manual: "frame the shot in the manual preview" },
+    { id: "render.sequence", area: "first-party", label: "Rendering a sequence", provider: null, requires: [], machine: true, off: { reason: "not_offered", since: null } },
+    { id: "render.machine", area: "first-party", label: MACHINE, provider: null, requires: [], machine: true },
     { id: "sign-in.google", area: "sign-in", label: "Google sign-in", provider: "google", requires: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"] },
     { id: "sign-in.x", area: "sign-in", label: "X sign-in", provider: "x", requires: ["X_CLIENT_ID", "X_CLIENT_SECRET"] },
     {
@@ -230,6 +250,7 @@ export function evaluateCapabilities(
   env: Env,
   runs: ProviderRun[] = [],
   at: Date = new Date(),
+  machine = false,
 ): CapabilityInventory<CapabilityDetail> {
   const failing = failingProviders(runs, at.getTime());
   const capabilities = specs().map((s): CapabilityDetail => {
@@ -240,6 +261,7 @@ export function evaluateCapabilities(
     let decision: ReturnType<typeof assistanceModelDecision>;
     const refused = !!s.provider && isProviderId(s.provider) && executionRefused(env, s.provider);
     if (refused) [state, reason] = ["disabled", "runtime_not_permitted"];
+    else if (s.machine && !machine) [state, reason] = ["disabled", "no_machine"];
     else if (s.off) [state, reason, since] = ["disabled", s.off.reason, s.off.since];
     else if (missing.length)
       [state, reason] = ["unconfigured", missing.some((n) => s.bindings?.includes(n)) ? "binding_missing" : "setting_missing"];
@@ -248,8 +270,8 @@ export function evaluateCapabilities(
     else if (s.provider && failing.has(s.provider))
       [state, reason, since] = ["unavailable", "provider_failing", failing.get(s.provider)!];
     else [state, reason] = ["available", "ok"];
-    const { off: _off, bindings: _b, model: _m, ...rest } = s;
-    return { ...rest, state, reason, since, missing, message: refused && s.area === "generation" ? `${s.label} does not run here.` : MESSAGE[reason](s.label) };
+    const { off: _off, bindings: _b, model: _m, machine: _h, manual, ...rest } = s;
+    return { ...rest, state, reason, since, missing, message: refused && s.area === "generation" ? `${s.label} does not run here.` : MESSAGE[reason](s.label, manual) };
   });
   return {
     contract: CAPABILITY_CONTRACT,
@@ -289,7 +311,8 @@ export async function recentProviderRuns(env: Env, at: Date = new Date()): Promi
 }
 
 export async function capabilityInventory(env: Env, at: Date = new Date()) {
-  return evaluateCapabilities(env, await recentProviderRuns(env, at), at);
+  const [runs, machine] = await Promise.all([recentProviderRuns(env, at), machineReady(env, at.getTime())]);
+  return evaluateCapabilities(env, runs, at, machine);
 }
 
 /* ---------------------------------------------------------------------------

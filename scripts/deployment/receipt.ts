@@ -249,7 +249,7 @@ export async function healthReceipt(
     const order: [Exclude<keyof HealthReceipt["checks"], "hydration">, SmokeCode[]][] = [
       ["health", ["SMOKE_HEALTH", "SMOKE_ENVIRONMENT", "SMOKE_SCHEMA"]],
       ["unauthorized", ["SMOKE_ANONYMOUS_API"]],
-      ["spa", ["SMOKE_SHELL"]],
+      ["spa", ["SMOKE_SHELL", "SMOKE_PAGE_HEADERS"]],
       ["buildId", ["SMOKE_BUILD_ID", "SMOKE_RELEASE_PAIR"]],
       ["asset", ["SMOKE_STALE_BUNDLE", "SMOKE_BROKEN_SCRIPT"]],
       ["deepLink", ["SMOKE_DEEP_LINK"]],

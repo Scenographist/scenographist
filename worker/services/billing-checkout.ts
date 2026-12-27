@@ -4,6 +4,7 @@ import type { Env } from "../env";
 import { ApiError } from "../lib/errors";
 import type { PendingCheckout } from "../../shared/billing-status";
 import { createCheckoutSession, getCheckoutSession, getSubscription } from "./stripe";
+import { checkoutRoot } from "../lib/storage-keys";
 
 const CHECKOUT_LIFETIME_SECONDS = 60 * 60;
 const attemptSchema = z.object({
@@ -44,7 +45,7 @@ export async function startBillingCheckout(
   input: Start,
   validatePrice: () => Promise<void>,
 ) {
-  const key = `billing-checkouts/${input.userId}`;
+  const key = checkoutRoot(input.userId);
   const credentialDigest = await hashToken(secret);
   let attempt: Attempt | undefined;
   let validator: string | undefined;
@@ -106,7 +107,7 @@ export async function pendingCheckout(
   secret: string | undefined,
   account: { userId: string; recordedAt: number | null },
 ): Promise<PendingCheckout> {
-  const object = await bucket.get(`billing-checkouts/${account.userId}`);
+  const object = await bucket.get(checkoutRoot(account.userId));
   if (!object) return "none";
   const attempt = attemptSchema.safeParse(await object.json().catch(() => null));
   if (!attempt.success) return "unknown";
