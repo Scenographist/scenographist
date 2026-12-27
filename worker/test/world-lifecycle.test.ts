@@ -127,9 +127,18 @@ describe("a World the release before #943 left held after it succeeded", () => {
     await complete(job.id);
     expect(worldOf(await getScene(user, scene.id)).params).toMatchObject({
       state: "succeeded", error: null, splatKey: `${prefix}splat.spz`, splatFormat: "spz", colliderKey: `${prefix}collider.glb`, meshKey: `${prefix}mesh.glb`,
-      byteSize: providerSpz().length, metricScale: null, groundOffset: null,
+      byteSize: providerSpz().length, providerGroundOffset: null,
     });
     expect([await rowOf(job.id), await state(), worldApi.length]).toEqual([row, { job: undefined, alarm: null }, calls]);
+  });
+
+  it("keeps the placement a person set while it was held", async () => {
+    const { job, world } = await start(false);
+    const placement = { metricScale: 2, groundOffset: 0.5, flipY: false, yaw: 90 };
+    const node = worldOf(await getScene(user, scene.id));
+    expect((await edit(user, scene.id, [{ type: "set params", id: world.id, params: { ...node.params, ...placement } }])).status).toBe(200);
+    await complete(job.id);
+    expect(worldOf(await getScene(user, scene.id)).params).toMatchObject({ state: "succeeded", providerGroundOffset: null, ...placement });
   });
 
   it("is left as the person changed it when it had already arrived", async () => {
@@ -160,7 +169,10 @@ describe("a World the release before #943 left held after it succeeded", () => {
     await complete(job.id);
     expect(worldOf(await getScene(user, scene.id)).params).toMatchObject({ state: "failed", error: "This was made, but it could not be put in the scene." });
     expect(log).toHaveBeenCalledWith(expect.stringContaining("succeeded, but its result is not in the scene"));
-    expect([await rowOf(job.id), await state()]).toEqual([row, { job: expect.objectContaining({ jobId: job.id }), alarm: null }]);
+    expect([await rowOf(job.id), await state()]).toEqual([
+      { ...row, error: "This was made, but it could not be put in the scene.", updated_at: expect.any(String) },
+      { job: expect.objectContaining({ jobId: job.id }), alarm: null },
+    ]);
   });
 });
 

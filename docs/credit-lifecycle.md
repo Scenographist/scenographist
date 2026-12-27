@@ -20,7 +20,7 @@ it is **settled**, and it is settled once.
 | Provider refuses, or the job never leaves the queue | – | Settled at zero |
 | Usable result stored | Full price | Full price, after the result is in the scene |
 | Putting the result in the scene is interrupted | – | Still reserved. The job finishes it later and then charges, or fails and charges zero |
-| The same, left by a release before this one | – | Never failed. Put in the scene from the stored files, unless the scene or its history shows it had arrived. If that fails five times the job stays succeeded, its files are kept and it is logged |
+| The same, left by a release before this one | – | Never failed. Put in the scene from the stored files, unless the scene or its history shows it had arrived. If that fails five times the job stays succeeded and still reserved, its files are kept, the reason is stored on its row and shown, and it is logged. The hourly sweep tries once more each time |
 | Provider's final answer is a failure, or the files cannot be stored | Zero, counts towards the limit | The same |
 | Cancelled before it is sent, or the provider refused it | – | Settled at zero |
 | Cancelled after the provider accepted it | – | **Held** |

@@ -803,6 +803,7 @@ export class GenerationJob implements DurableObject {
     try {
       const delivery = job.finishing ?? (adapter?.finish ? await this.earlierDelivery(job) : null);
       if (delivery) await adapter?.finish?.(this.env, job, delivery.stored, delivery.result);
+      if (job.redeliveries === MAX_REDELIVERIES) await this.setNotPlaced(job, null);
     } catch {
       console.error(`Job ${job.jobId} delivery failed after an interruption`);
       if (!job.finishing) return this.redeliverLater(job);
@@ -843,15 +844,22 @@ export class GenerationJob implements DurableObject {
       // succeed() names files {role or format}.{format}, some behind the job's id.
       stored.byRole[key.split("/").pop()!.replace(`${job.jobId}.`, "").split(".")[0]] = key;
     }
-    // The provider's own scale and ground height were not stored.
+    // No meta: the provider's own scale and ground height were not stored.
     return { stored, result: { status: "succeeded" } };
   }
 
-  /** Try again, or keep the record (readable on /status) and say so. The row stays succeeded. */
+  /**
+   * Try again, or keep the record (readable on /status) and say why on the row,
+   * which stays succeeded. The credit sweep arms the alarm again each hour, so
+   * a later try can still deliver; the person is told once.
+   */
   private async redeliverLater(job: JobState): Promise<void> {
     const redeliveries = (job.redeliveries ?? 0) + 1;
-    await this.state.storage.put(STATE_KEY, { ...job, redeliveries });
-    if (redeliveries < MAX_REDELIVERIES) {
+    if (redeliveries > MAX_REDELIVERIES) return;
+    // Giving up without the reason on the row would read as delivered.
+    const told = redeliveries === MAX_REDELIVERIES && await this.setNotPlaced(job, NOT_PLACED).then(() => true, () => false);
+    if (!told) {
+      await this.state.storage.put(STATE_KEY, { ...job, redeliveries: Math.min(redeliveries, MAX_REDELIVERIES - 1) });
       await this.state.storage.setAlarm(Date.now() + ENQUEUE_DELAY);
       return;
     }
@@ -860,6 +868,17 @@ export class GenerationJob implements DurableObject {
     await findAdapter(job.kind, job.provider)
       ?.failed?.(this.env, job, NOT_PLACED)
       .catch(() => console.error(`Job ${job.jobId} scene update failed`));
+    await this.notify(job, "succeeded", 100, NOT_PLACED);
+    await this.state.storage.put(STATE_KEY, { ...job, redeliveries });
+  }
+
+  /** Why a succeeded job is not in the scene, or null once it is. */
+  private async setNotPlaced(job: JobState, error: string | null) {
+    await this.env.DB.prepare(
+      "UPDATE generation_jobs SET error = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'succeeded'",
+    )
+      .bind(error, new Date().toISOString(), job.jobId, job.userId)
+      .run();
   }
 
   private async fail(

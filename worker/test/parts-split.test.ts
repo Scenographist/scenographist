@@ -195,6 +195,48 @@ describe("a split the release before #943 left held after it succeeded", () => {
     expect(await getScene(user, scene.id)).toEqual(before);
     expect([await row(job.id), await state()]).toEqual([saved, { job: undefined, alarm: null }]);
   });
+
+  it("stays succeeded and tells the person why when its parts cannot be put in the scene", async () => {
+    const { job, state, saved } = await start(false);
+    const reason = "This was made, but it could not be put in the scene.";
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const told: unknown[] = [], real = env.SCENE_GRAPH.get.bind(env.SCENE_GRAPH);
+    vi.spyOn(env.SCENE_GRAPH, "get").mockImplementation((id) => {
+      const stub = real(id);
+      return { fetch: (url: string, init?: RequestInit) => {
+        if (String(url).endsWith("/notify")) told.push(JSON.parse(String(init!.body)));
+        return stub.fetch(url, init);
+      } } as unknown as ReturnType<typeof real>;
+    });
+    await env.BUCKET.delete(`users/${user.id}/models/${job.id}.glb`);
+    for (let i = 0; i < 4; i++) await poll(job.id);
+    expect([await row(job.id), told]).toEqual([saved, []]);
+    // The reason must reach the row, so a database fault here means another try.
+    const prepare = env.DB.prepare.bind(env.DB);
+    const fault = vi.spyOn(env.DB, "prepare").mockImplementation((sql) => {
+      if (sql.startsWith("UPDATE generation_jobs SET error")) throw new Error("D1 is away");
+      return prepare(sql);
+    });
+    await poll(job.id);
+    fault.mockRestore();
+    expect([await row(job.id), told, (await state()).alarm]).toEqual([saved, [], expect.any(Number)]);
+    await poll(job.id);
+    expect(partsOf(await getScene(user, scene.id))).toHaveLength(0);
+    const { jobs } = (await (await requestAs(user, `/api/scenes/${scene.id}/objects/chair/split/jobs`)).json()) as { jobs: unknown[] };
+    expect(jobs[0]).toMatchObject({ id: job.id, status: "succeeded", error: reason });
+    expect(told).toEqual([expect.objectContaining({ type: "job", jobId: job.id, status: "succeeded", error: reason })]);
+    expect(await state()).toEqual({ job: expect.objectContaining({ jobId: job.id }), alarm: null });
+    // The credit sweep arms it again: another failure is not told twice, and a delivery takes the reason away.
+    const arm = () => env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(job.id)).fetch("https://job/undelivered", { method: "POST" });
+    await arm();
+    await poll(job.id);
+    expect(told).toHaveLength(1);
+    await env.BUCKET.put(`users/${user.id}/models/${job.id}.glb`, makeGlb(CHAIR));
+    await arm();
+    await poll(job.id);
+    expect(partsOf(await getScene(user, scene.id))).toHaveLength(3);
+    expect([await row(job.id), await state()]).toEqual([{ ...saved, updated_at: expect.any(String) }, { job: undefined, alarm: null }]);
+  });
 });
 
 describe("split into parts", () => {
