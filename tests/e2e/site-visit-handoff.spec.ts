@@ -953,7 +953,12 @@ for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [834, 1112],
       await expect(review.getByLabel('Scene viewport')).toBeVisible();
       const snapshot = await reviewer.request.get(`/api${reviewUrl.pathname}`);
       expect(snapshot.status()).toBe(200);
-      expect(await snapshot.json()).toMatchObject({ link: { takeId }, scene: saved.snapshot });
+      // Which sizes were assumed is for the owner only: the link never carries it.
+      const { "assumed-sizes": assumed, ...settings } = saved.snapshot.settings;
+      expect(assumed).toBeTruthy();
+      const shown = await snapshot.json();
+      expect(shown).toMatchObject({ link: { takeId }, scene: { ...saved.snapshot, settings } });
+      expect(shown.scene.settings).not.toHaveProperty("assumed-sizes");
       await review.reload();
       await expect(review.getByLabel('Scene viewport')).toBeVisible();
       expect(await review.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
