@@ -9,7 +9,7 @@ import { scrollWithin } from "@/lib/scroll-within";
 import { cn } from "@/lib/utils";
 
 /** The row that is open, or "top" when none is. */
-export type PrecisionRow = "site" | "objects" | "fields" | "visitor";
+export type PrecisionRow = "site" | "objects" | "fields" | "finish" | "lights" | "visitor";
 export type PrecisionPlace = "top" | PrecisionRow;
 /** A new object for each request, so asking for the row that is open already goes to it. */
 export interface PrecisionAt { at: PrecisionPlace }

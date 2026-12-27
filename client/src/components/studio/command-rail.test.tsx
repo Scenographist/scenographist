@@ -529,7 +529,7 @@ function openBar(memory: { current: RailMemory | null } = { current: null }) {
   };
   const said = () => screen.getByTestId("ask-status").textContent;
   const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
-  return { ...view, calls, answer, ghosts, applied, outside, input, ask, button, set: (next: Parameters<typeof set>[0]) => set(next), said, say: (text: string) => act(() => tell({ text })) };
+  return { ...view, client, calls, answer, ghosts, applied, outside, input, ask, button, set: (next: Parameters<typeof set>[0]) => set(next), said, say: (text: string) => act(() => tell({ text })) };
 }
 const drawn = (ghosts: (ViewportExtras | undefined)[]) => {
   const world = new THREE.Scene();
@@ -588,6 +588,45 @@ it("bar: when the scene moves on the preview is stale, its outlines go, and only
   fireEvent.click(button("Ask again"));
   await waitFor(() => expect(calls).toHaveLength(2));
   expect(calls[1]).toEqual(calls[0]);
+});
+
+it("bar: a stale preview lists the edits since, newest first, and offers Ask again and Reject", async () => {
+  const time = "2026-12-27T10:00:00Z", id = "ring-truss", rail = openBar();
+  const entry = (revision: number, ops: object[]) => ({ revision, ops, time, userId: "u", source: "drawn", provenance: {} });
+  await rail.ask("lower the truss", one);
+  expect(screen.queryByTestId("what-changed")).toBeNull();
+  const known = scene.objects.find((o) => o.name === "Ring truss")!;
+  rail.client.setQueryData([`/api/scenes/${scene.id}/ops?since=3`], [
+    entry(3, [{ type: "remove", id }]),
+    entry(4, [{ type: "rotate", id: known.id, rotation: { x: 0, y: 90, z: 0 } }, { type: "set locked", id: known.id, locked: false }]),
+    // Gone from the scene, and still named.
+    entry(5, [{ type: "remove", id: known.id }]),
+  ]);
+  rail.set({ scene: { ...scene, revision: 5, objects: scene.objects.filter((o) => o !== known) } });
+  const list = within(screen.getByRole("region", { name: "What changed since revision 3 · 2 edits" }));
+  expect(list.getAllByRole("listitem").map((li) => li.textContent!.replace(/, .*? · /, " · "))).toEqual(["Revision 5 · Remove Ring truss", "Revision 4 · Rotate Ring truss to 90°; Unlock Ring truss"]);
+  expect(list.queryByText(/not in the list/)).toBeNull();
+  expect(rail.button("Ask again")).toBeTruthy();
+  expect(rail.button(/^Apply/).disabled).toBe(true);
+  fireEvent.click(rail.button("Reject"));
+  expect(rail.said()).toBe("Rejected. Nothing was applied.");
+  expect(screen.queryByTestId("what-changed")).toBeNull();
+  // Only the request itself was ever sent.
+  expect(rail.calls).toHaveLength(1);
+});
+
+it("bar: what changed names an object that came and went after the preview", async () => {
+  const time = "2026-12-27T10:00:00Z", rail = openBar(), lamp = { ...scene.objects[0], id: "9f1c-uuid", name: "Lamp" };
+  const entry = (revision: number, ops: object[]) => ({ revision, ops, time, userId: "u", source: "drawn", provenance: {} });
+  await rail.ask("lower the truss", one);
+  rail.client.setQueryData([`/api/scenes/${scene.id}/ops?since=3`], [
+    entry(4, [{ type: "add", object: lamp }]), entry(5, [{ type: "set visible", id: lamp.id, visible: false }]), entry(6, [{ type: "remove", id: lamp.id }]),
+  ]);
+  rail.set({ scene: { ...scene, revision: 6 } });
+  const list = screen.getByTestId("what-changed").textContent;
+  expect(list).toContain("Remove Lamp");
+  expect(list).toContain("Hide Lamp");
+  expect(list).not.toContain(lamp.id);
 });
 
 it("bar: a preview the server calls stale is stale here too", async () => {
@@ -799,4 +838,188 @@ it("bar: says outside itself why a request or an Apply failed, until the next on
   await waitFor(() => expect(reasons).toEqual([null, "Busy.", null, "The wall is locked."]));
   fireEvent.click(screen.getByRole("button", { name: /^Apply/ }));
   await waitFor(() => expect(reasons.slice(4)).toEqual([null, "The scene changed since this preview. Nothing was applied."]));
+});
+
+/** What the server's rules answer (worker/services/ruleProposal.ts). */
+const unread: Proposal = { revision: 3, discarded: 0, rows: [], message: "I can't read that yet.", examples: ["make Ring truss 20 cm wider", "move Stepped platform A 50 cm stage left"] };
+const which = (phrase: string, ...ids: string[]): Proposal => ({ revision: 3, discarded: 0, rows: [{ kind: "choice", phrase, candidates: ids.map((id) => ({ id, name: id[0] === "c" ? "Column" : "Wall" })) }] });
+const pairs: Scene = { ...scene, objects: [[-2, "c1", "Column"], [2, "c2", "Column"], [-3, "w1", "Wall"], [3, "w2", "Wall"]].map(([x, id, name]) => ({ ...object(id as string, name as string), position: { x: x as number, y: 0.5, z: 0 } })) };
+
+/** Either layout with a selection, answered in order. */
+function answered(variant: "bar" | "overlay", at: Scene, selected: string[], replies: (Proposal | number)[]) {
+  const sent: { instruction?: string; mentions?: string[]; selection?: string[] }[] = [], waiting = vi.fn();
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    const reply = replies.shift()!;
+    return typeof reply === "number" ? new Response(JSON.stringify({ error: "Busy." }), { status: reply }) : new Response(JSON.stringify(reply));
+  }));
+  render(<QueryClientProvider client={new QueryClient()}><CommandRail scene={at} variant={variant} selected={selected} onGhosts={() => {}} onApplied={() => {}} onProposal={waiting} /></QueryClientProvider>);
+  const input = screen.getByLabelText("Command") as HTMLInputElement;
+  const ask = (text: string) => { fireEvent.change(input, { target: { value: text } }); fireEvent.submit(input.closest("form")!); };
+  return { sent, input, ask, waiting };
+}
+
+it.each(["bar", "overlay"] as const)("%s: an unread request keeps its text and gives the reason and examples, and an example only fills the field", async (variant) => {
+  const { sent, input, ask, waiting } = answered(variant, scene, ["truss"], [unread]);
+  ask("make it feel warmer");
+  const examples = within(await screen.findByRole("group", { name: "Examples" })).getAllByRole("button");
+  expect(sent).toEqual([{ instruction: "make it feel warmer", mentions: [], selection: ["truss"] }]);
+  expect(screen.getByText("I can't read that yet. Nothing has changed.")).toBeTruthy();
+  expect(input.value).toBe("make it feel warmer");
+  expect(waiting).toHaveBeenLastCalledWith("answer");
+  // Nothing to apply, and no price.
+  expect(screen.queryByRole("button", { name: /^Apply/ })).toBeNull();
+  expect(document.body.textContent).not.toMatch(/credit|free|No operations proposed/);
+  expect(examples.map((b) => b.textContent)).toEqual(unread.examples);
+  fireEvent.click(examples[1]);
+  expect(input.value).toBe("move Stepped platform A 50 cm stage left");
+  expect(document.activeElement).toBe(input);
+  expect(screen.queryByRole("group", { name: "Examples" })).toBeNull();
+  expect(waiting).toHaveBeenLastCalledWith(false);
+  expect(sent).toHaveLength(1);
+});
+
+it.each(["bar", "overlay"] as const)("%s: two unclear names are settled one after the other, for the request that was asked", async (variant) => {
+  const settled: Proposal = { ...proposal, rows: [{ ...proposal.rows[0], objectId: "c2", objectName: "Column" } as Proposal["rows"][number]] };
+  const { sent, input, ask, waiting } = answered(variant, pairs, [], [which("column", "c1", "c2"), which("apart", "c2", "w1", "w2"), 503, settled]);
+  ask("put the column 2 m upstage of the wall");
+  // One name on two buttons: where they stand tells them apart.
+  fireEvent.click(await screen.findByRole("button", { name: "Column · x 2.0 m" }));
+  expect(waiting).toHaveBeenLastCalledWith("answer");
+  // Typed on meanwhile: the answers still belong to the first request.
+  fireEvent.change(input, { target: { value: "then turn it" } });
+  const wall = await screen.findByRole("button", { name: "Wall · x -3.0 m" });
+  // Chosen already, so it is not offered again.
+  expect(screen.queryByRole("button", { name: /^Column/ })).toBeNull();
+  fireEvent.click(wall);
+  const alert = await screen.findByRole("alert");
+  fireEvent.click(within(alert).getByRole("button", { name: variant === "bar" ? "Ask again" : "Retry" }));
+  await screen.findByRole("button", { name: /^Apply/ });
+  const instruction = "put the column 2 m upstage of the wall";
+  expect(sent).toEqual([{ instruction, mentions: [] }, { instruction, mentions: ["c2"] }, { instruction, mentions: ["c2", "w1"] }, { instruction, mentions: ["c2", "w1"] }]);
+  expect(input.value).toBe("then turn it");
+  expect(waiting).toHaveBeenLastCalledWith(true);
+  expect(document.body.textContent).not.toMatch(/credits/);
+});
+
+it("an answer about an earlier request goes when the next one fails, and the text stays", async () => {
+  const { input, ask } = answered("bar", scene, [], [unread, 503]);
+  ask("make it feel warmer");
+  await screen.findByRole("group", { name: "Examples" });
+  ask("widen the truss");
+  expect((await screen.findByRole("alert")).textContent).toContain("Busy. · Nothing changed. Your text is kept.");
+  expect(screen.queryByText(/I can't read that yet/)).toBeNull();
+  expect(input.value).toBe("widen the truss");
+});
+
+const question = (message: string): Proposal => ({ revision: 3, discarded: 0, rows: [], message });
+
+it.each(["bar", "overlay"] as const)("%s: the answers to \"which one?\" stay for the sentence corrected as the server asks", async (variant) => {
+  const { sent, ask } = answered(variant, pairs, [], [which("the column", "c1", "c2"), which("the wall", "w1", "w2"), question("Which unit?"), question("Between centres?"), 503, one]);
+  ask("put the column 2 upstage of the wall");
+  fireEvent.click(await screen.findByRole("button", { name: "Column · x 2.0 m" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Wall · x -3.0 m" }));
+  await screen.findByText("Which unit? Nothing has changed.");
+  ask("put the column 2 m upstage of the wall");
+  await screen.findByText("Between centres? Nothing has changed.");
+  ask("put the column 2 m upstage of the wall, centre to centre");
+  // A failure in between does not lose them either.
+  await screen.findByRole("alert");
+  ask("put the column 3 m upstage of the wall, centre to centre");
+  await screen.findByRole("button", { name: /^Apply/ });
+  expect(sent.map((s) => s.mentions)).toEqual([[], ["c2"], ["c2", "w1"], ["c2", "w1"], ["c2", "w1"], ["c2", "w1"]]);
+  // That request is settled: the next one starts afresh.
+  ask("widen the column by 20 cm");
+  await waitFor(() => expect(sent.at(-1)).toEqual({ instruction: "widen the column by 20 cm", mentions: [] }));
+});
+
+it("an answer goes with its name, a newer @ pick or another selection, and one for \"it\" stays", async () => {
+  const unit = question("Which unit?");
+  const { sent, input, ask } = answered("bar", pairs, ["c1", "w1"], [which("it", "c1", "w1"), unit, unit, unit, unit, unit]);
+  const asks = async (text: string, mentions: string[]) => {
+    const before = sent.length;
+    ask(text);
+    await waitFor(() => expect(sent).toHaveLength(before + 1));
+    expect(sent.at(-1)).toEqual({ instruction: text, mentions, selection: ["c1", "w1"] });
+  };
+  await asks("widen it by 20", []);
+  fireEvent.click(await screen.findByRole("button", { name: "Column" }));
+  await screen.findByText(/^Which unit/);
+  await asks("widen it by 20 cm", ["c1"]);
+  await screen.findByText(/^Which unit/);
+  await asks("widen the column by 20", ["c1"]);
+  await screen.findByText(/^Which unit/);
+  fireEvent.change(input, { target: { value: "widen @col" } });
+  fireEvent.click(screen.getByRole("option", { name: /Column · x 2\.0 m/ }));
+  await asks("widen @Column by 20", ["c2"]);
+  await screen.findByText(/^Which unit/);
+  await asks("widen the wall by 20", []);
+});
+
+it("an answer does not outlive another selection", async () => {
+  const sent: { mentions: string[] }[] = [], replies = [which("the column", "c1", "c2"), question("Which unit?"), question("Which unit?")];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => { sent.push(JSON.parse(String(init.body))); return new Response(JSON.stringify(replies.shift())); }));
+  const client = new QueryClient();
+  const at = (selected: string[]) => <QueryClientProvider client={client}><CommandRail scene={pairs} variant="bar" selected={selected} onGhosts={() => {}} onApplied={() => {}} /></QueryClientProvider>;
+  const view = render(at([])), input = screen.getByLabelText("Command");
+  const ask = (text: string) => { fireEvent.change(input, { target: { value: text } }); fireEvent.submit(input.closest("form")!); };
+  ask("widen the column by 20");
+  fireEvent.click(await screen.findByRole("button", { name: "Column · x 2.0 m" }));
+  await screen.findByText(/^Which unit/);
+  view.rerender(at(["c1"]));
+  ask("widen the column by 20 cm");
+  await waitFor(() => expect(sent).toHaveLength(3));
+  expect(sent.at(-1)).toMatchObject({ mentions: [], selection: ["c1"] });
+});
+
+it.each(["bar", "overlay"] as const)("%s: stopping a request does not bring back the answer to the one before", async (variant) => {
+  const { answer, ask, button, input, set, said } = openBar();
+  set({ variant });
+  await ask("make it feel warmer", unread);
+  await screen.findByRole("group", { name: "Examples" });
+  fireEvent.change(input(), { target: { value: "widen the truss by 20 cm" } });
+  fireEvent.submit(input().closest("form")!);
+  await screen.findByText(/^(Working on|Reading) /);
+  if (variant === "bar") fireEvent.click(button("Stop"));
+  else fireEvent.keyDown(input(), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByText(/^(Working on|Reading) /)).toBeNull());
+  expect(screen.queryByText(/I can't read that yet/)).toBeNull();
+  expect(screen.queryByRole("group", { name: "Examples" })).toBeNull();
+  if (variant === "bar") expect(said()).toBe("Stopped. Your text is kept.");
+  expect(input().value).toBe("widen the truss by 20 cm");
+  // Its late answer changes nothing.
+  await answer(one);
+  expect(screen.queryByRole("button", { name: /^Apply/ })).toBeNull();
+});
+
+it("a different object picked with @ replaces the one of the same name", async () => {
+  const { sent, input, ask } = answered("overlay", pairs, [], [which("column", "c1", "c2")]);
+  fireEvent.change(input, { target: { value: "widen @col" } });
+  fireEvent.click(screen.getByRole("option", { name: /Column · x -2\.0 m/ }));
+  fireEvent.change(input, { target: { value: "widen @col" } });
+  fireEvent.click(screen.getByRole("option", { name: /Column · x 2\.0 m/ }));
+  ask("widen @Column by 20 cm");
+  await waitFor(() => expect(sent).toEqual([{ instruction: "widen @Column by 20 cm", mentions: ["c2"] }]));
+});
+
+it("Apply keeps what was typed since the request it applies", async () => {
+  const { ask, button, answer, input } = openBar();
+  await ask("lower the truss", one);
+  fireEvent.change(input(), { target: { value: "then raise A" } });
+  fireEvent.click(button(/^Apply/));
+  await answer(applyReply);
+  expect(input().value).toBe("then raise A");
+});
+
+it.each(["bar", "overlay"] as const)("%s: says what it can read once the server says that it reads", (variant) => {
+  const client = new QueryClient();
+  client.setQueryData(["/api/capabilities"], { contract: "scenographist.capabilities/v1", capabilities: [{ id: "analysis.commands", state: "available", message: "ok" }] });
+  render(<QueryClientProvider client={client}><CommandRail scene={scene} variant={variant} onGhosts={() => {}} onApplied={() => {}} /></QueryClientProvider>);
+  const input = screen.getByLabelText("Command") as HTMLInputElement, note = screen.getByTestId("command-rail-reads");
+  expect(note.textContent).toBe("Simple changes can be read here: the width, depth, position, turn or material of one object you name or select. Type / for actions.");
+  expect(input.getAttribute("aria-describedby")).toContain(note.id);
+  expect(input.placeholder).not.toContain("unavailable");
+  expect(note.className).toBe("sr-only");
+  fireEvent.focus(input);
+  expect(note.className).not.toBe("sr-only");
 });

@@ -144,6 +144,8 @@ interface Props {
       bbox: { width: number; depth: number; height: number };
     },
   ) => void;
+  /** A model of this scene could not be loaded, and why. */
+  onModelFailed?: (message: string) => void;
   /** Field (#156): what two picks measured, on which objects; null while a new one is begun. The owner draws it. */
   onDistanceMeasured?: (measured: Measured | null) => void;
   /** Another value drops a first pick that has no second yet. */
@@ -201,6 +203,7 @@ export function Viewport({
   viewOverride,
   onReady,
   onMeasured,
+  onModelFailed,
   onDistanceMeasured,
   measureRound = 0,
   measureReadout,
@@ -275,6 +278,7 @@ export function Viewport({
   const measureKey = useMemo(() => (measured ? JSON.stringify([scene.id, view, geometryOf(scene)]) : ""), [measured, scene.id, view, scene.objects]);
   useEffect(() => { measureStart.current = undefined; if (measureMark.current) measureMark.current.visible = false; }, [measured, measureRound]);
   const showsFailures = useModelFailureNotice(assetErrors, isolatedPreview || !onShowObject);
+  useEffect(() => { if (assetErrors.length) onModelFailed?.(assetErrors[0].message); }, [assetErrors, onModelFailed]);
   const unavailable = !!error || contextLost;
   useEffect(() => onUnavailable?.(unavailable), [unavailable, onUnavailable]);
   // Keep the WebGL context and parsed models across selection, tool and

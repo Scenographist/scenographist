@@ -76,6 +76,9 @@ export interface PrecisionContent {
   fields: (active: boolean) => ReactNode;
   /** A CAD part's draft lives in its fields: they stay, out of sight, while their row is closed. */
   keepFields: boolean;
+  /** The Dress controls, and the light panels with Rehearsal. Asked for closed rows too: they keep what is not saved. */
+  finish?: (open: boolean) => ReactNode;
+  lights?: (open: boolean) => ReactNode;
   units: ReactNode;
   /** Measurements and notes from Field. */
   siteCount: number;
@@ -156,7 +159,7 @@ export function GuidedStudio({
   scene, selected, tool, mobile, onSelect, setSelected, onEdit, disabled, assetUrl, history,
   connection, refusedMessage, refusedBanner, restored, view, onViewChange, goTo, onCamera, onWorkspace, onNext,
   project, precision, onPrecision, panels, parts, onMenu, moved,
-  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, notice, first, measured = null, onMeasured, savedAt, take, ask, askRef, askWaiting = false, askFailed = null, extras,
+  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, finished, notice, first, measured = null, onMeasured, savedAt, take, ask, askRef, askWaiting = false, askFailed = null, extras,
 }: {
   scene: Scene;
   selected: string[];
@@ -200,6 +203,8 @@ export function GuidedStudio({
   noted?: ReadonlySet<string>;
   /** #156: what Field left in this browser, for one object or for the scene. */
   fieldDrafts?: (objectId?: string) => ReactNode;
+  /** A finished result for the selected object, with the way to compare it. */
+  finished?: ReactNode;
   /** #5: what was kept on return from Advanced. */
   notice?: ReactNode;
   /** When the scene was last saved, and the take it came from. */
@@ -214,8 +219,8 @@ export function GuidedStudio({
   ask?: ReactNode;
   /** While Ask is a sheet: opens it and goes to its field. */
   askRef?: MutableRefObject<(() => void) | null>;
-  /** A proposal is open. */
-  askWaiting?: boolean;
+  /** A proposal is open, or an answer with nothing to apply. */
+  askWaiting?: boolean | "answer";
   /** Why the last request failed, until the next one. */
   askFailed?: string | null;
   /** The open proposal's outlines. */
@@ -455,7 +460,7 @@ export function GuidedStudio({
     return () => { askRef.current = null; };
   });
   // The answer can come while the sheet is closed.
-  useEffect(() => { if (askWaiting && mobile && !askOpen) announce("A proposal waits under Ask. Nothing has changed yet."); }, [askWaiting]);
+  useEffect(() => { if (askWaiting && mobile && !askOpen) announce(`${askWaiting === "answer" ? "An answer" : "A proposal"} waits under Ask. Nothing has changed yet.`); }, [askWaiting]);
   useEffect(() => { if (askFailed && mobile && !askOpen) announce(`Ask failed. ${askFailed} Your text is kept under Ask.`); }, [askFailed]);
   // What is typed in stays in view above the keyboard, with what else the page still shows, and above the buttons that
   // come with the first digit.
@@ -747,8 +752,10 @@ export function GuidedStudio({
   }, [large, lost]);
   useEffect(() => { if (scrolls && walking) sceneBox.current?.scrollIntoView?.({ block: "start" }); }, [scrolls, walking]);
   // Not before there is a place for them: at the end of the page they would scroll it.
-  const rowsSlot = mobile ? toolsBody : precisionBody, rowsDrawn = useRef(false);
+  const rowsSlot = mobile ? toolsBody : precisionBody, rowsDrawn = useRef(false), rowsKept = useRef(false);
   if (rowsSlot) rowsDrawn.current = true;
+  // Finish and Lights hold what is typed and not saved, also after a phone's sheet is closed.
+  if ((mobile ? toolsOpen : precise) && (rowAt === "finish" || rowAt === "lights")) rowsKept.current = true;
   const swipePanel = useSwipeDown(closePanel), swipeTools = useSwipeDown(closeTools), swipeAsk = useSwipeDown(closeAsk);
   // Placing the first object is the one thing to do in an empty scene; after that, asking is.
   const askInNav = !!ask && (next.id !== "place" || askWaiting || !!askFailed);
@@ -937,7 +944,7 @@ export function GuidedStudio({
                 {object ? `Selected ${nameOf(object)} ${object.status}` : selected.length > 1 ? `${selected.length} selected` : objects.length ? "Nothing selected" : "Empty scene · place a platform to start"}
               </p>
               {!precise && object && (
-                <ObjectBar object={object} name={nameOf(object)} note={sizeNote} noteId={`${ids}-size`} applied={appliedLine} placing={placing} placeKey={placeKeyAvailable} fixed={fixed} held={held}
+                <ObjectBar object={object} name={nameOf(object)} note={sizeNote} noteId={`${ids}-size`} applied={appliedLine} finished={finished} placing={placing} placeKey={placeKeyAvailable} fixed={fixed} held={held}
                   fields={sizable && <SizeFields ref={sizeFields} inline noteId={`${ids}-size`} object={object} axes={standsUpright(object) ? ["width", "height", "floor"] : ["width", "height"]} fixed={fixed} saving={disabled}
                     onSet={setSize(object.id)} draft={typed} onDraft={setDraft} onIn={(axis) => { inField.current = axis; }} />}
                   placeButton={placeButton} moreButton={moreButton} onPlace={startPlacing} onLock={setLocked} onMore={() => openMore(sizable ? "top" : "fields")} />
@@ -1008,11 +1015,12 @@ export function GuidedStudio({
               <Button size="sm" variant="ghost" type="button" className="min-h-11" onClick={closePanel}>Close</Button>
             </div>
             <div className="flex [@media(max-height:619px)]:absolute [@media(max-height:619px)]:right-3 [@media(max-height:619px)]:top-14"><ProvenanceTag value={object.provenance} /></div>
+            {finished}
             <SizeFields key={backs} ref={sizeFields} object={object} axes={["width", "height", "depth"]} mobile fixed={fixed} saving={disabled} onSet={setSize(object.id)} draft={typed} onDraft={setDraft} onIn={(axis) => { inField.current = axis; }} />
             {appliedLine}
             {moveGroup}
             {fieldDrafts?.(object.id)}
-            <Button size="sm" variant="ghost" type="button" className={cn("min-h-11 px-0", enlarged && "text-left")} onClick={() => openTools("fields")}>
+            <Button size="sm" variant="ghost" type="button" className={cn("-ml-2 min-h-11 px-2", enlarged && "text-left")} onClick={() => openTools("fields")}>
               Rotation, material and history · All fields
             </Button>
             {/* A phone's number keys have no Enter and no Escape. Neither press leaves the field first, which would save. */}
@@ -1049,7 +1057,7 @@ export function GuidedStudio({
       {!mobile && <PrecisionPanel ref={aside} id={`${ids}-precision`} open={precise} onClose={closePrecision} body={setPrecisionBody} last={fullWorkspace} moved={moved} />}
       </div>
       {/* One set of rows, drawn into Precision or into a phone's Scene tools, so that a draft in them survives a turn. */}
-      {rowsDrawn.current && (!mobile || toolsOpen || rowMoves || panels.keepFields) && <InSlot slot={rowsSlot}><PrecisionRows id={`${ids}-row`} open={mobile ? toolsOpen || rowMoves : precise} placed={!!rowsSlot} at={rowAt}
+      {rowsDrawn.current && (!mobile || toolsOpen || rowMoves || panels.keepFields || rowsKept.current) && <InSlot slot={rowsSlot}><PrecisionRows id={`${ids}-row`} open={mobile ? toolsOpen || rowMoves : precise} placed={!!rowsSlot} at={rowAt}
         onAt={(at) => { if (mobile) return setToolsAt(at); quietly.current = true; onPrecision({ at }); }}
         selection={precise && (object ? (
           <section ref={region} aria-label={`${object.name} size and position`} className="space-y-3">
@@ -1062,6 +1070,7 @@ export function GuidedStudio({
               </p>
               {room && <p className="text-muted-foreground" data-testid="guided-room">{room}</p>}
             </div>
+            {finished}
             {sizable ? (<>
               <SizeFields ref={sizeFields} object={object} axes={standsUpright(object) ? ["width", "height", "depth", "floor"] : ["width", "height", "depth"]} noteId={`${ids}-size`} fixed={fixed} saving={disabled}
                 onSet={setSize(object.id)} draft={typed} onDraft={setDraft} onIn={(axis) => { inField.current = axis; }}>
@@ -1093,13 +1102,15 @@ export function GuidedStudio({
             {open && <section aria-label="Groups, hide and lock" className={cn("[&>nav]:h-auto [&>nav]:p-0 touch:[&_button]:min-h-11 touch:[&_button]:min-w-11 touch:[&_input]:min-h-11", !mobile && "mt-3 border-t pt-2")}>{!mobile && <h3 className="mb-2 text-muted-foreground">Groups, hide and lock</h3>}{panels.groups}</section>}
           </> },
           { id: "fields", name: "All fields", note: selected.length > 1 ? `${selected.length} selected` : object ? undefined : "the scene", content: (open) => (open || panels.keepFields) && <div className="[&_aside]:h-auto [&_aside]:p-0">{panels.fields(open)}</div> },
+          ...(panels.finish ? [{ id: "finish" as const, name: "Finish", content: panels.finish }] : []),
+          ...(panels.lights ? [{ id: "lights" as const, name: "Lights and cues", content: panels.lights }] : []),
           { id: "visitor", name: "What a visitor sees", note: cues ? `${cues} ${cues === 1 ? "cue" : "cues"}` : undefined, content: (open) => open && (
             <div className="space-y-2">
               <div className="flex flex-wrap gap-1">
                 <Button size="sm" type="button" variant="outline" className="min-h-11" disabled={!canWalk} onClick={walk}>Walk in at eye height</Button>
                 {pathReady && <Button size="sm" type="button" variant="outline" className="min-h-11" onClick={() => showStep("resume")}>Guided path</Button>}
               </div>
-              {cues ? <div ref={setVisitorSlot} /> : <p className="text-muted-foreground">No visit is written for this scene yet. Rehearsal, below, writes its cues.</p>}
+              {cues ? <div ref={setVisitorSlot} /> : <p className="text-muted-foreground">No visit is written for this scene yet. Rehearsal, in Lights and cues, writes its cues.</p>}
             </div>
           ) },
         ]}
@@ -1112,7 +1123,7 @@ export function GuidedStudio({
           { name: "Field mode", note: "⇧B", run: tools.onField }, { name: "New scene", note: "N", run: tools.onNewScene },
         ]}
         full={[
-          { name: "Finish", note: "Dress 2", run: () => tools.onMode("Dress") }, { name: "Lights", note: "Light 3", run: () => tools.onMode("Light") },
+          { name: "Dress mode", note: "2", run: () => tools.onMode("Dress") }, { name: "Light mode", note: "3", run: () => tools.onMode("Light") },
           { name: "Rehearsal", run: tools.onRehearse }, { name: "Camera shots", note: "Shoot 4", run: () => tools.onMode("Shoot") },
           { name: "Draw", note: "Blockout 1", run: tools.onDraw }, { name: "Console", run: () => tools.onDock("Console") }, { name: "Scene JSON", run: () => tools.onDock("Scene") },
           ...(mobile ? [fullWorkspace] : []),

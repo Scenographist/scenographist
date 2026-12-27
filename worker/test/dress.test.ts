@@ -247,6 +247,22 @@ describe("job lifecycle through the fake adapter", () => {
     expect((await getScene(user, scene.id)).objects.find((o) => o.id === "deck")!.asset).toBeNull();
   });
 
+  it("putting a result in starts no job and charges nothing, and an ordinary edit takes it out again", async () => {
+    const job = (await (await dressOne("deck")).json()) as GenerationJob;
+    await run(sent[0]);
+    await complete(job.id);
+    const before = await getScene(user, scene.id), deck = before.objects.find((o) => o.id === "deck")!;
+    const spent = async () => ((await (await requestAs(user, `/api/scenes/${scene.id}/dress/jobs`)).json()) as { creditsSpent: number }).creditsSpent;
+    const rows = await jobRows(), charged = await spent(), queued = sent.length;
+    expect((await requestAs(user, `/api/jobs/${job.id}/choose`, json("POST", { baseRevision: before.revision }))).status).toBe(200);
+    expect(await jobRows()).toEqual(rows);
+    expect(await spent()).toBe(charged);
+    expect(sent).toHaveLength(queued);
+    expect((await edit(user, scene.id, [{ type: "set asset", id: "deck", asset: deck.asset }, { type: "set status", id: "deck", status: deck.status }])).status).toBe(200);
+    // Only what is known about it stays: a generated model was in it.
+    expect((await getScene(user, scene.id)).objects.find((o) => o.id === "deck")).toEqual({ ...deck, provenance: "visual only" });
+  });
+
   describe("files that arrive after the job ended (#547)", () => {
     const files = async (jobId: string) =>
       (await env.BUCKET.list({ prefix: `users/${user.id}/models/${jobId}` })).objects.map((o) => o.key);
