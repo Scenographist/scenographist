@@ -614,11 +614,12 @@ export async function applyCommand(
   try {
     jobs = await insertJobs(env, inputs);
   } catch (error) {
-    // Another request took the room since the check above. No job was written,
-    // so this is not done: the same request sent again starts its jobs then.
-    if (!(error instanceof ApiError) || error.status !== 429) throw error;
+    // A refusal, such as room or credits another request took since the check above.
+    // No job was written, so this is not done: the same request sent again starts its jobs then.
+    // Any other failure may have come after the jobs were saved, so the record stays.
+    if (!(error instanceof ApiError)) throw error;
     await env.DB.prepare("DELETE FROM scene_commands WHERE id = ? AND user_id = ?").bind(commandId, userId).run();
-    throw ops.length ? new ApiError(429, `The scene was changed, but no object was generated. ${error.message}`, error.details) : error;
+    throw ops.length ? new ApiError(error.status, `The scene was changed, but no object was generated. ${error.message}`, error.details) : error;
   }
   if (jobs.length)
     await env.DB.prepare("UPDATE scene_commands SET credits_charged = ? WHERE id = ? AND user_id = ?")
