@@ -36,6 +36,7 @@ async function resetAdminTables(): Promise<void> {
     ["credit_postings", "credit_postings_no_delete"],
     ["credit_ledger", "credit_ledger_no_delete"],
     ["workspace_credit_reservations", "credit_reservations_no_delete"],
+    ["credit_disputes", "credit_disputes_no_delete"],
   ];
   await env.DB.batch(
     guards.flatMap(([table, trigger]) => [
@@ -54,7 +55,6 @@ export async function resetDatabase(): Promise<void> {
   await env.DB.prepare("UPDATE telemetry_control SET enabled=1 WHERE name='TELEMETRY'").run();
   const tables = [
     "credit_lots",
-    "credit_disputes",
     "workspace_credit_wallets",
     "request_rollups",
     "request_errors",

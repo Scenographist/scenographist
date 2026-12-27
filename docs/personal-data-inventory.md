@@ -219,4 +219,4 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `telemetry_control` | `migrations/0016_telemetry_control.sql` | 1 | `enabled` |
 | `users` | `migrations/0001_initial_schema.sql` | 8 | `id`, `auth_provider`, `subscription_tier`, `subscription_status`, `created_at`, `updated_at`, `subscription_event_at` |
 | `workspace_credit_reservations` | `migrations/0049_credit_ledger.sql` | 1 | `job_id`, `quote_id`, `quote_version`, `cap_microcredits`, `settlement_event_id`, `settled_microcredits`, `created_at`, `incurred_microcredits` |
-| `workspace_credit_wallets` | `migrations/0049_credit_ledger.sql` | 1 | `funded_microcredits`, `settled_microcredits`, `debt_microcredits` |
+| `workspace_credit_wallets` | `migrations/0049_credit_ledger.sql` | 1 | `funded_microcredits`, `spent_microcredits`, `debt_microcredits` |
