@@ -107,7 +107,8 @@ are one-word choices, and the scene's discipline marks one as recommended and
 preselects it (stage → Stage, film → Previs, game → Engine, architecture and
 interior → BIM). ← → (and Home/End) move the choice and re-plan. **Export from**
 names the source: the live scene, or any saved take. **Takes › Export…** opens
-the sheet on that take. The default view then shows four lines only:
+the sheet on that take. The list marks the Current, Approved and Latest takes.
+The default view then shows these lines:
 
 - **Recipient.** Packages are downloaded by their owner and sent to no one, so
   this reads "Not named". No recipient is stored.
@@ -119,8 +120,22 @@ the sheet on that take. The default view then shows four lines only:
   already written whole from it, with the engine; their options may differ.
 - **Count.** The plan's files, exact and visual-only, the scene's objects, and
   how many objects the options exclude.
+- **Blockout.** The plan's own note on objects that are still blockout, when
+  there are any.
+- **Not checked.** Whether the receiver's program opens it; for Stage and BIM
+  also loads, fixings, exits and local rules.
 - **Blocking.** Exactly one reason or "None". The order is: a plan the server
   refused, a pack with nothing to write, then an exclusion not yet confirmed.
+
+**Export** writes the live scene without saving a take. Beside it, **Save as
+Take N and export it** saves the scene first and exports that take, so the
+package can have a receipt. When the scene still matches its current take the
+button reads **Export as Take N** and saves nothing. Before saving, the sheet
+reads the current and the newest take again and uses one that already holds the
+scene, so trying again after a lost reply does not save a second take
+(`client/src/components/takes/working-take.ts`). It saves nothing while the last
+edits are not on the server. If the take is saved and the export fails, the
+sheet stays on that take.
 
 **Check files** holds the units paragraph, the pack description, the plan notes,
 the file table with each file's units (`shared/export/file-units.ts`, the same

@@ -16,7 +16,9 @@ import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { fileUnits } from "@shared/export/file-units";
 import { omittedObjects } from "@shared/export/omitted";
 import { SupportSummary } from "@/components/support-summary";
-import { apiRequest } from "@/lib/queryClient";
+import { saveWorkingTake, useWorkingTake } from "@/components/takes/working-take";
+import { ApiResponseError, apiRequest } from "@/lib/queryClient";
+import { serverReason } from "@/lib/request-reason";
 import { LiveLinkTab } from "./live-link-tab";
 import { SourcePicker, TakeSourceRows, frozenLabel, useExportSource } from "./export-source";
 import { EarlierPackageNote, ExportHistoryList, alreadyExported, historyKey, useExportHistory, type PastPackage } from "./export-history";
@@ -86,6 +88,13 @@ export function contentsLine(title: string, plan: Pick<PackagePlan, "targets" | 
   if (!short.length) return `Not a complete ${title}: some objects are left out by the package options`;
   return `Not a complete ${title}: ${short.map((t) => `${t.label} ${t.inPackage!.state === "omitted" ? "omitted" : "partly included"}`).join("; ")}. Reasons are under Check files`;
 }
+
+/** The plan's own line on objects without a finished model (blockoutWarning in worker/services/export/manifest.ts). */
+const unfinishedLine = (warnings: string[]) => warnings.find((w) => w.includes("still blockout"))?.replace(/\.?$/, ".");
+
+/** What no package says about itself. Stage and BIM files go to people who build. */
+const notChecked = (kind: PackKind) =>
+  `Whether the receiver’s program opens it${kind === "stage" || kind === "bim" ? ". Also loads, fixings, exits and local rules" : ""}`;
 
 /** Destination order in the sheet; ← → moves through it. */
 const DESTINATIONS: PackKind[] = ["stage", "engine", "previs", "bim"];
@@ -164,6 +173,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
   const [packOptions, setPackOptions] = useState<PackOptions>(kept?.packOptions ?? {});
   const [takeId, setTakeId] = useState<string | null>(open ? nextTake : null);
   const source = useExportSource(scene, takeId, open);
+  const working = useWorkingTake(scene, source.takes, open);
   const history = useExportHistory(scene.id, open);
   // The package on screen when it was opened from the scene's history.
   const [past, setPast] = useState<PastPackage | null>(null);
@@ -192,7 +202,8 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
     [source.scene, kind, packOptions],
   );
   // A confirmation covers exactly these objects of this source; a different set or source asks again.
-  const exclusionKey = omitted.length ? [takeId ?? "live", ...omitted.map((o) => o.id)].join("\n") : null;
+  const exclusionKeyFor = (from: string | null) => (omitted.length ? [from ?? "live", ...omitted.map((o) => o.id)].join("\n") : null);
+  const exclusionKey = exclusionKeyFor(takeId);
   const exclusionConfirmed = !!exclusionKey && confirmedExclusion === exclusionKey;
   const plan = useQuery<PackagePlan>({
     queryKey: ["export-plan", scene.id, takeId ? "frozen take" : scene.revision, body],
@@ -201,8 +212,22 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
       (await apiRequest("POST", `/api/scenes/${scene.id}/exports/plan`, body)).json(),
   });
   const create = useMutation({
-    mutationFn: async () =>
-      (await apiRequest("POST", `/api/scenes/${scene.id}/exports`, body)).json() as Promise<{ id: string }>,
+    // "as a take" saves the open scene first and exports that take, so the package can have a receipt.
+    mutationFn: async (from: "as a take" | void) => {
+      let request: unknown = body;
+      if (from) {
+        const take = await saveWorkingTake(queryClient, scene).catch((error: Error) => {
+          const reason = `Nothing was exported. ${serverReason(error.message)} If the take was saved, trying again exports that one.`;
+          throw error instanceof ApiResponseError ? new ApiResponseError(reason, error.status, error.correlationId) : new Error(reason);
+        });
+        request = { ...body, options: { ...body.options, takeId: take.id } };
+        // From here the sheet is on that take: if the export fails, trying again exports it, not a new one.
+        setTakeId(take.id);
+        // The same objects, so an exclusion already confirmed still covers them.
+        if (exclusionConfirmed) setConfirmedExclusion(exclusionKeyFor(take.id));
+      }
+      return (await apiRequest("POST", `/api/scenes/${scene.id}/exports`, request)).json() as Promise<{ id: string }>;
+    },
     onSuccess: (r) => {
       setPackageId(r.id);
       setPackageKind(body.kind);
@@ -342,6 +367,7 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
     excluded: omitted.length,
     exclusionConfirmed,
   });
+  const held = !planFiles?.length || !!planFailure || create.isPending || !!blocking;
   const exactFiles = planFiles?.filter((f) => f.fidelity === "exact").length ?? 0;
   const objectCount = (source.scene ?? scene).objects.length - omitted.length;
   const showLastValid = (v: LastValid) => {
@@ -468,6 +494,14 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                       <dd data-testid="export-contents">{contentsLine(pack.title, plan.data)}</dd>
                     </>
                   )}
+                  {planFiles && unfinishedLine(plan.data!.warnings) && (
+                    <>
+                      <dt className="text-muted-foreground">Blockout</dt>
+                      <dd data-testid="export-blockout">{unfinishedLine(plan.data!.warnings)}</dd>
+                    </>
+                  )}
+                  <dt className="text-muted-foreground">Not checked</dt>
+                  <dd data-testid="export-not-checked">{notChecked(kind)}</dd>
                   <dt className="text-muted-foreground">Blocking</dt>
                   <dd data-testid="export-blocking" className={blocking ? "text-destructive" : ""}>
                     {blocking ? (
@@ -692,13 +726,24 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
                 </details>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    className="min-h-11 sm:min-h-9"
-                    disabled={!planFiles?.length || !!planFailure || create.isPending || !!blocking}
-                    onClick={() => create.mutate()}
-                  >
+                  <Button className="min-h-11 sm:min-h-9" disabled={held} onClick={() => create.mutate()}>
                     {create.isPending ? "Starting…" : "Export"}
                   </Button>
+                  {!takeId && source.takes.length > 0 && (
+                    <Button
+                      variant="outline"
+                      className="h-auto min-h-11 whitespace-normal sm:min-h-9"
+                      disabled={held || working.state === "comparing"}
+                      onClick={() => create.mutate("as a take")}
+                      data-testid="export-as-take"
+                    >
+                      {working.state === "same" && working.current
+                        ? `Export as Take ${working.current.number}`
+                        : working.state === "changed"
+                          ? `Save as Take ${working.next} and export it`
+                          : "Save as a take and export it"}
+                    </Button>
+                  )}
                   {lastValid && (
                     <Button variant="outline" className="min-h-11 sm:min-h-9" onClick={() => showLastValid(lastValid)}>
                       Show package {lastValid.id}
