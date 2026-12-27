@@ -72,6 +72,11 @@ for (const viewport of [{ name: '1440', width: 1440, height: 900 }, { name: '390
     await expect(sheet.getByRole('alert')).toContainText(`Take ${next} is saved.`);
     await expect(create).toHaveText('Retry');
     await expect(create).toBeFocused();
+    // A try that is refused in between does not lose track of the link already made.
+    await page.route(`**/api/scenes/${id}/review-links`, route => route.fulfill({ status: 429, json: { error: 'Too many requests' } }), { times: 1 });
+    await page.keyboard.press('Enter');
+    await expect(sheet.getByRole('alert')).toHaveText('Too many requests.');
+    await expect(create).toBeFocused();
     await page.keyboard.press('Enter');
     const url = await sheet.getByLabel('Created review link').inputValue();
     expect((await read('takes')).takes).toHaveLength(next);

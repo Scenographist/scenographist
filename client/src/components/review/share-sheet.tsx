@@ -52,7 +52,8 @@ const NOW = "now";
 /**
  * One key per scene until the answer of a new link was shown. Trying again
  * sends it again, also from a reopened sheet, and the server then answers with
- * the link it already made instead of a second one.
+ * the link it already made instead of a second one. A refusal in between, such
+ * as 429 or 401, does not settle that request, so the key stays.
  */
 const unanswered = new Map<string, string>();
 const keyFor = (sceneId: string) => {
@@ -227,12 +228,18 @@ export function ShareSheet({
       return;
     }
     try {
-      const res = await apiRequest("POST", `/api/scenes/${target}/review-links`, {
+      const send = () => apiRequest("POST", `/api/scenes/${target}/review-links`, {
         access: commentObjectId ? "comment" : access,
         ...(takeId ? { takeId } : {}),
         ...(EXPIRY[expiry] ? { expiresInHours: EXPIRY[expiry] } : {}),
         ...(password ? { password } : {}),
       }, { "Idempotency-Key": keyFor(target) });
+      const res = await send().catch((failure) => {
+        if (!(failure instanceof ApiResponseError && failure.status === 409)) throw failure;
+        // The link whose answer was lost has ended since, so this makes a new one.
+        unanswered.delete(target);
+        return send();
+      });
       const body = (await res.json()) as { path: string };
       void client.invalidateQueries({ queryKey: [`/api/scenes/${target}/review-links`] });
       if (scope.current !== requestScope) return;
@@ -245,7 +252,6 @@ export function ShareSheet({
       // No answer, or a server failure: the link may exist all the same, and the list then shows it.
       const lost = !(e instanceof ApiResponseError && e.status < 500);
       if (lost) void client.invalidateQueries({ queryKey: [`/api/scenes/${target}/review-links`] });
-      else unanswered.delete(target);
       failCreate(`${savedNow}${sentence(e as Error)}${lost ? " If the link was made, trying again gives you that one." : ""}`, requestScope);
     } finally {
       if (scope.current === requestScope) {
@@ -260,6 +266,13 @@ export function ShareSheet({
     setState("failed");
     setCreateFailed(true);
     setError(reason);
+  }
+  /** Another choice is another link: "Retry" and what was said about the failed one no longer fit. */
+  function choiceChanged() {
+    if (!createFailed) return;
+    setState("idle");
+    setError("");
+    setCreateFailed(false);
   }
   async function copy(url: string, requestScope = scope.current) {
     setClip(null);
@@ -283,8 +296,6 @@ export function ShareSheet({
     setCreateFailed(false);
     try {
       await apiRequest("DELETE", `/api/review-links/${id}`);
-      // It may be the one whose answer was lost; trying again must not give an ended link.
-      if (target) unanswered.delete(target);
       await client.invalidateQueries({ queryKey: [`/api/scenes/${target}/review-links`] });
     } catch (e) {
       if (scope.current !== requestScope) return;
@@ -347,7 +358,7 @@ export function ShareSheet({
           {target && (
             <div className="space-y-1">
               <Label htmlFor="share-take">Take</Label>
-              <Select value={now ? NOW : pickedTake ?? ""} onValueChange={(v) => setPicked(v === NOW ? null : v)} disabled={state === "working"}>
+              <Select value={now ? NOW : pickedTake ?? ""} onValueChange={(v) => { setPicked(v === NOW ? null : v); choiceChanged(); }} disabled={state === "working"}>
                 <SelectTrigger id="share-take" data-testid="share-take" aria-describedby="share-take-notes">
                   <SelectValue placeholder={takes.isLoading ? "Loading takes…" : "Current take"} />
                 </SelectTrigger>
@@ -387,7 +398,7 @@ export function ShareSheet({
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label htmlFor="share-access">Access</Label>
-              <Select value={commentObjectId ? "comment" : access} onValueChange={(v) => setAccess(v as "view" | "comment")} disabled={state === "working" || !!commentObjectId}>
+              <Select value={commentObjectId ? "comment" : access} onValueChange={(v) => { setAccess(v as "view" | "comment"); choiceChanged(); }} disabled={state === "working" || !!commentObjectId}>
                 <SelectTrigger id="share-access" data-testid="share-access">
                   <SelectValue />
                 </SelectTrigger>
@@ -399,7 +410,7 @@ export function ShareSheet({
             </div>
             <div className="space-y-1">
               <Label htmlFor="share-expiry">Expires</Label>
-              <Select value={expiry} onValueChange={(v) => setExpiry(v as keyof typeof EXPIRY)} disabled={state === "working"}>
+              <Select value={expiry} onValueChange={(v) => { setExpiry(v as keyof typeof EXPIRY); choiceChanged(); }} disabled={state === "working"}>
                 <SelectTrigger id="share-expiry" data-testid="share-expiry">
                   <SelectValue />
                 </SelectTrigger>
@@ -420,7 +431,7 @@ export function ShareSheet({
               disabled={state === "working"}
               autoComplete="new-password"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => { setPassword(e.target.value); choiceChanged(); }}
               placeholder="At least 4 characters"
             />
           </div>

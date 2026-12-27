@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Scene } from "@shared/scene";
@@ -17,7 +17,7 @@ function setup({ width = 10, currentTakeId = "take-2", ...props }: { width?: num
   const row = (number: number) => ({ id: `take-${number}`, sceneId: live.id, number, name: `Take ${number}`, sceneRevision: number * 2, createdAt: "2026-12-04T10:00:00Z", current: `take-${number}` === currentTakeId });
   const takes = [row(1), row(2)];
   const snapshots: Record<string, Scene> = { "take-1": at(live.id, 5, 2), "take-2": at(live.id, 7, 4) };
-  const server = { saves: 0, links: new Map<string, string>(), posts: [] as { body: { takeId?: string }; key: string }[], take: "ok" as "ok" | "lost" | "refused", link: "ok" as "ok" | "lost" | "refused", stored: live };
+  const server = { saves: 0, links: new Map<string, string>(), ended: new Set<string>(), posts: [] as { body: { takeId?: string }; key: string }[], take: "ok" as "ok" | "lost" | "refused", link: "ok" as "ok" | "lost" | "refused", stored: live };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith("/takes") && init?.method === "POST") {
       server.saves++;
@@ -36,10 +36,16 @@ function setup({ width = 10, currentTakeId = "take-2", ...props }: { width?: num
       server.posts.push({ body, key });
       if (server.link === "refused") return Response.json({ error: "Too many links" }, { status: 429 });
       const request = key + init.body, path = server.links.get(request) ?? `/review/r${server.links.size + 1}`;
+      if (server.ended.has(path)) return Response.json({ error: "This link was already made and has ended. Create a new one." }, { status: 409 });
       server.links.set(request, path);
       if (server.link === "lost") throw new TypeError("Failed to fetch");
       return Response.json({ path }, { status: 201 });
     }
+    if (init?.method === "DELETE") { server.ended.add(`/review/${url.split("/").at(-1)}`); return Response.json({ ok: true }); }
+    if (url.endsWith("/review-links")) return Response.json(["r0", ...Array.from(server.links.values(), (path) => path.split("/").at(-1)!)].map((id) => ({
+      id, sceneId: live.id, takeId: "take-2", takeName: id, access: "view", expiresAt: null, passwordProtected: false, visitCount: 0, lastOpenedAt: null, revokedAt: null, createdAt: "2026-12-04T10:00:00Z", latestDecision: null, unresolvedComments: 0,
+      state: server.ended.has(`/review/${id}`) ? "revoked" : "active",
+    })));
     return Response.json([]);
   }));
   const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false, staleTime: Infinity } } });
@@ -141,6 +147,71 @@ it("makes neither a second take nor a second link after lost answers, also from 
   // Answered: asking once more is a new link.
   fireEvent.click(create());
   await waitFor(() => expect(server.links.size).toBe(2));
+});
+
+const LOST = "Scenographist could not be reached. Check your connection. If the link was made, trying again gives you that one.";
+async function loseLink(server: { link: string }) {
+  await says("Create link");
+  server.link = "lost";
+  fireEvent.click(create());
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(LOST));
+}
+
+it("gives the lost link although a try in between was refused", async () => {
+  const { server } = setup();
+  await loseLink(server);
+  server.link = "refused";
+  fireEvent.click(create());
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Too many links."));
+  server.link = "ok";
+  fireEvent.click(create());
+  expect(await screen.findByLabelText("Created review link")).toHaveProperty("value", `${location.origin}/review/r1`);
+  expect(server.links.size).toBe(1);
+});
+
+it("names the new action, without the old promise, when a choice changes after a failure", async () => {
+  const { server } = setup();
+  await loseLink(server);
+  expect(create().textContent).toBe("Retry");
+  await pick(/^The scene as it is now/);
+  expect(create().textContent).toBe("Save Take 3 and create its link");
+  expect(screen.queryByRole("alert")).toBeNull();
+  await pick(/^Take 2/);
+  const choose = async (field: string, name: string) => {
+    fireEvent.keyDown(screen.getByTestId(field), { key: "Enter" });
+    fireEvent.keyDown(await screen.findByRole("option", { name }), { key: "Enter" });
+  };
+  for (const change of [
+    () => choose("share-access", "View"),
+    () => choose("share-expiry", "Never"),
+    async () => { fireEvent.change(screen.getByLabelText("Password (optional)"), { target: { value: "stage-door" } }); },
+  ]) {
+    await loseLink(server);
+    await change();
+    await says("Create link");
+    expect(screen.queryByRole("alert")).toBeNull();
+  }
+  expect(server.saves).toBe(0);
+});
+
+it("gives the lost link after another one was withdrawn, and a new one once it was withdrawn itself", async () => {
+  const { server } = setup();
+  await loseLink(server);
+  const withdraw = async (id: string) => {
+    const row = (await screen.findAllByTestId("share-link-row")).find((r) => r.textContent!.startsWith(id))!;
+    fireEvent.click(within(row).getByRole("button", { name: "Revoke" }));
+    await waitFor(() => expect(row.textContent).toContain("revoked"));
+  };
+  await waitFor(() => expect(screen.getAllByTestId("share-link-row")).toHaveLength(2));
+  await withdraw("r0");
+  await loseLink(server);
+  expect(server.links.size).toBe(1);
+  await withdraw("r1");
+  server.link = "ok";
+  await says("Create link");
+  fireEvent.click(create());
+  expect(await screen.findByLabelText("Created review link")).toHaveProperty("value", `${location.origin}/review/r2`);
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("makes no link when the take is refused", async () => {

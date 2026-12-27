@@ -65,9 +65,12 @@ work, the sheet says "Your newer changes are not in this link."
 - If the take is saved and the link fails, the sheet stays on that take, and
   Retry links to it.
 - After a lost answer, trying again finds the take that was saved, and sends the
-  same `Idempotency-Key`, so there is no second take and no second link. Other
-  settings, a password included, make another link. The key is kept in the page's memory; after a reload a lost link stays in the
-  Links list, where it can be revoked.
+  same `Idempotency-Key`, so there is no second take and no second link, also
+  when a try in between was refused or another link was revoked. If the lost
+  link itself has ended, a new one is made. Other settings, a password included,
+  make another link, and changing them after a failure turns Retry back into the
+  button for that link. The key is kept in the page's memory; after a reload a
+  lost link stays in the Links list, where it can be revoked.
 - If the sheet is closed while the take is being saved, the take stays and no
   link is made.
 
