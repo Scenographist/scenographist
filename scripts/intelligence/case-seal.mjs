@@ -34,8 +34,8 @@ function within(less, more) {
   return Object.is(less, more);
 }
 const resultsOf = (c) => c.transcript.filter((entry) => Object.hasOwn(entry, 'result')).map((entry) => entry.result);
-/** The question without the sentences that many cases share. */
-const questionOf = (c) => normalise([OWN_WORK, NAME_ONLY].reduce((task, shared) => task.replaceAll(shared, ''), c.task));
+/** The words of the question, without the sentences that many cases share. Punctuation doesn't make a question new. */
+const questionOf = (c) => ` ${normalise([OWN_WORK, NAME_ONLY].reduce((task, shared) => task.replaceAll(shared, ''), c.task)).replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
 
 /** What stops this set from being sealed. An empty list means nothing does. */
 export function sealProblems(cases, { author, implementers, perDomain }) {
@@ -45,13 +45,13 @@ export function sealProblems(cases, { author, implementers, perDomain }) {
   if (!Array.isArray(implementers) || !implementers.length || !implementers.every((name) => NAME.test(name))) out.push('implementers: name everyone who worked on the agents, the grader or the retrieval');
   else if (implementers.some((name) => samePerson(name, author ?? ''))) out.push('author: whoever worked on what is measured cannot write the hidden cases');
   if (!Number.isSafeInteger(perDomain) || perDomain < NEEDED.length) out.push(`per domain: the owner sets a number of at least ${NEEDED.length}`);
-  // A public case stays public with its question reworded, its calls renamed or a field added; and with the same question and other facts.
+  // A public case stays public with its question reworded, its calls renamed or a field added; and with the same question, also inside a longer one, and other facts.
   const known = publicCases().map((c) => ({ id: c.id, question: questionOf(c), results: resultsOf(c) }));
   const own = new Set();
   for (const c of cases) {
     if (!domainOf(c.id)) out.push(`${c.id}: the ID must start with one of ${Object.values(DOMAINS).map((x) => `${x}-`).join(' ')}`);
     const [question, results] = [questionOf(c), resultsOf(c)];
-    const of = known.find((k) => k.question === question || (k.results.length > 0 && within(k.results, results)));
+    const of = known.find((k) => question.includes(k.question) || (k.results.length > 0 && within(k.results, results)));
     if (of) out.push(`${c.id}: the facts or the question of the public case ${of.id}`);
     const whole = canonicalJson([question, results]);
     if (own.has(whole)) out.push(`${c.id}: asked twice in this set`);
