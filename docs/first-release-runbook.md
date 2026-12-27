@@ -40,7 +40,7 @@ queues, the Pages project and the public address.
    that its live deployment has Functions, that these pass `/api` to this Worker, and that no Worker has
    the address as its own domain. It cannot see zone routes, so step 1 has a tick box for them. That fix is newer
    than the release, and the check on `main` cannot be used for `a182cc46`, because it requires the class
-   that `v3` adds. Commit `d692030ec95109803b54010aadbae8a0205df3d3`
+   that `v3` adds. Commit `9f0a9f4917d4cba68184ef6fd4019d92022a4e26`
    (branch `claude/s39-1348-a182-tools`) is `a182cc46` plus only this fix.
 2. **A deploy replaces variables and bindings with those in the config.** The production part of
    `wrangler.toml` has no AI binding. If the live Worker has one, or variables set in the dashboard,
@@ -87,7 +87,7 @@ With the read token. Two checkouts side by side:
 ```sh
 git worktree add --detach ../release a182cc46541ea7843041fdb375f8bb75e189850f
 git fetch origin claude/s39-1348-a182-tools
-git worktree add --detach ../release-tools d692030ec95109803b54010aadbae8a0205df3d3
+git worktree add --detach ../release-tools 9f0a9f4917d4cba68184ef6fd4019d92022a4e26
 cd ../release && npm ci
 ln -s "$PWD/node_modules" ../release-tools/node_modules
 echo wrangler.local.toml >> "$(git rev-parse --git-path info/exclude)"
@@ -126,6 +126,8 @@ is, stop and decide first: the deploy would change it.
 
 - [ ] The Worker's version id: `npx wrangler deployments list --env production --config wrangler.local.toml`
 - [ ] The Pages deployment that serves now: `npx wrangler pages deployment list --project-name scenographist --environment production --json`
+- [ ] What will be applied: `npx wrangler d1 migrations list DB --remote --env production --config wrangler.local.toml`.
+      It must name exactly 23 files, `0013` to `0037`, in production and on staging. Otherwise stop.
 - [ ] A D1 bookmark, with its time: `npx wrangler d1 time-travel info DB --env production --config wrangler.local.toml --json`
 - [ ] Jobs that are queued or running. Wait until there are none. This counts them and reads nothing else:
       `npx wrangler d1 execute DB --remote --env production --config wrangler.local.toml --command "SELECT status, COUNT(*) FROM generation_jobs GROUP BY status"`.
@@ -272,6 +274,10 @@ Workers Scripts, D1, Workers R2 Storage, Queues and Cloudflare Pages, because th
    | `--target production` | `--target preview` |
    | `deployment/production.local.json` | `deployment/preview.local.json` |
    | `--project-name scenographist` | `--project-name scenographist-staging` |
+   | `"target": "production"`, `"pagesProject": "scenographist"` in the intent file | `"target": "preview"`, `"pagesProject": "scenographist-staging"` |
+   | `/PRIVATE/before-release-1.sql` | `/PRIVATE/staging-before-release-1.sql` |
+
+   The commands under "Going back" change in the same way.
 
    `"newWorker"` is `false`. The smoke command keeps the word `production`: staging runs in that mode too.
    Instead of the three `cloudflare-pages` lines of step 4, set `pages_build_output_dir` in
@@ -285,6 +291,10 @@ Workers Scripts, D1, Workers R2 Storage, Queues and Cloudflare Pages, because th
 
 - [ ] `deployment/preview.secrets.json` is deleted.
 - [ ] The staging token is deleted.
+- [ ] `../staging-pages` is deleted, and `../staging-old` with `git worktree remove --force ../staging-old`
+      (its private files go with it).
+- [ ] Production next: keep the `exclude` line for it. Otherwise remove `wrangler.local.toml` from the
+      `exclude` file.
 
 ## Needed from the owner
 
