@@ -22,7 +22,7 @@ credits and is logged as "paid with another amount".
 
 - **Products:** Studio and Production, each with one active monthly price whose lookup key is the plan name.
 - **Key:** `STRIPE_SECRET_KEY` starts with `sk_` or `rk_`. A restricted key needs: write for Checkout Sessions,
-  Billing Portal and Subscriptions; read for Prices, Products and Events.
+  Billing Portal and Subscriptions; read for Prices, Products, Invoices and Events.
 - **Webhook:** `POST /api/stripe/webhook`, with its secret (`whsec_`) in `STRIPE_WEBHOOK_SECRET`. Send exactly:
 
 ```
