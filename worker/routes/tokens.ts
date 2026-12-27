@@ -19,6 +19,7 @@ import {
   rejectProposal,
 } from "../services/mcp/proposals";
 import { ownedScene } from "../services/scene";
+import { rateLimit } from "../middleware/rateLimit";
 import { liveProject, liveScene } from "../db/deleted";
 import { liveLinkState } from "../services/mcp/linkState";
 import { audit, revokeGrant } from "../services/oauth";
@@ -224,7 +225,7 @@ tokens.get("/api/live-links/proposals", async (c) => {
   return c.json({ proposals: await listProposals(c.env, userId, sceneId) });
 });
 
-tokens.post("/api/live-links/proposals/:id/approve", async (c) => {
+tokens.post("/api/live-links/proposals/:id/approve", rateLimit("RL_GENERATION"), async (c) => {
   const body = await parseBody((await c.req.json().catch(() => ({}))) ?? {}, approveSchema);
   return c.json(await applyProposal(c.env, c.get("userId"), c.req.param("id"), body.rows), 201);
 });
