@@ -68,7 +68,7 @@ export async function reserveWorkspaceCredits(
     ? [limit.since, quote.capMicrocredits, limit.accountMicrocredits, limit.since, quote.capMicrocredits, limit.totalMicrocredits]
     : [];
   // The wallet keeps running totals, so this reads only what is reserved now.
-  const available = `w.funded_microcredits - w.settled_microcredits - ${openCaps('w.user_id')}`;
+  const available = `w.funded_microcredits - w.spent_microcredits - ${openCaps('w.user_id')}`;
   const disputed = "EXISTS (SELECT 1 FROM credit_disputes d WHERE d.user_id = w.user_id AND d.status = 'open')";
   const [, inserted, saved, funded] = await db.batch<Reservation & { enough: number; debt: number; disputed: number }>([
     expireCredits(db, userId) as D1PreparedStatement,
