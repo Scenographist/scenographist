@@ -152,7 +152,7 @@ describe("navigation", () => {
   ])("hides the Operations link and command when isSuperAdmin %s", async (_name, flag) => {
     serve(() => overview(), me(flag));
     open("/dashboard");
-    // Jobs moved from the rail into More (#149); Operations is in the workspace chooser.
+    // The rail and the workspace chooser offer Operations only to its operators.
     fireEvent.click(await screen.findByTestId("button-more"));
     await screen.findByTestId("link-render-queue");
     expect(screen.queryByTestId("link-operations")).toBeNull();

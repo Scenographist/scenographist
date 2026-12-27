@@ -172,7 +172,7 @@ test('a remembered scene that was deleted is forgotten once Studio finds that ou
   await page.locator('body').press('g');
   await page.locator('body').press('c');
   await expect(page).toHaveURL(/\/apps$/);
-  await expect(page.getByTestId('link-active-workspace')).toHaveAttribute('href', '/studio');
+  await expect(page.getByTestId('link-active-workspace')).toHaveCount(0);
   await chooser(page).click();
   await expect(page.getByTestId('link-workspace-studio')).toHaveAttribute('href', '/studio');
 });
@@ -275,7 +275,8 @@ test('New scene offers the project last worked in, and More says what runs and t
   await page.goto('/tasks');
   await expect(chooser(page)).toHaveText('Tasks');
   expect(asked).not.toContain('/api/billing/credits');
-  expect(asked).not.toContain('/api/generate/jobs');
+  // The rail reads this one for its running count, and says nothing when none run.
+  await expect(page.getByTestId('rail-jobs')).toHaveText('Renders');
   await page.getByTestId('button-more').click();
   await expect(page.getByTestId('more-credits')).toHaveText('No credit balance in this workspace');
   await expect(page.getByTestId('more-note-jobs')).toHaveText('Render queue');

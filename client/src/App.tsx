@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect } from "react";
 import { useLocation } from "wouter";
 import { registerShortcut } from "@/lib/shortcuts";
 import { hideResetToken, readResetToken } from "@/lib/reset-token";
-import { workspaceHref } from "@/lib/workspaces";
+import { sceneIdOf, workspaceHref } from "@/lib/workspaces";
 import { WorkspaceStatus } from "@/components/app-chrome";
 import { AppBreadcrumb, BackToScenes, MoreMenu, ShellCommands, useShellLocation } from "@/components/app-shell-nav";
 import { CommandPalette } from "@/components/command-palette";
@@ -171,7 +171,7 @@ function AuthenticatedApp() {
   // S is the Studio row's key in the workspace chooser, so like that row it
   // keeps the open scene (#149): from Review on a scene, or from
   // Connect, it opens that scene.
-  const { sceneId } = useShellLocation();
+  const { sceneId, location } = useShellLocation();
   useEffect(
     () =>
       registerShortcut({
@@ -196,8 +196,8 @@ function AuthenticatedApp() {
     });
   }, [operator, navigate]);
   const sidebarStyle = {
-    // The rail holds only Scenes, the active workspace (#149) and recent sessions.
-    "--sidebar-width": "min(10rem, 30vw)",
+    // On a scene the rail stays narrow: that width belongs to the scene.
+    "--sidebar-width": sceneIdOf(location) ? "min(10rem, 30vw)" : "min(15.5rem, 24vw)",
     "--sidebar-width-icon": "3rem",
   };
   const { headerActions } = useAppContext();
@@ -232,10 +232,10 @@ function AuthenticatedApp() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {/* The rail no longer carries New scene (#149), so from md up it
-                  stays in the top bar beside a page's own actions. Phones have
-                  room for one: there a page's actions take its place, and
-                  New scene is the first row in More on every page. */}
+              {/* From md up New scene stays in the top bar beside a page's own
+                  actions, also while the rail is closed. Phones have room for
+                  one: there a page's actions take its place, and New scene is
+                  a row in More on every page. */}
               {headerActions.leadingElement}
               {headerActions.rightElement}
               <Button

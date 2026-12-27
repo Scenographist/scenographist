@@ -13,6 +13,10 @@ export const sessionsKey = (query: Record<string, string>) => [`${LIST}?${new UR
 export const refreshSessions = (client: QueryClient) =>
   client.invalidateQueries({ predicate: (q) => typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith(LIST) });
 
+/** The three newest, in the rail and on a phone in More. Another tab or device may have changed them meanwhile. */
+export const recentSessions = { queryKey: sessionsKey({ limit: "3" }), staleTime: 30_000, refetchOnWindowFocus: true };
+export const recentNote = (s: ListedSession) => s.sceneDeleted ? "Scene deleted" : s.waiting ? "1 proposal waiting" : s.sceneTitle ?? "No scene";
+
 export const newSessionHref = (sceneId?: string) => `/sessions/new${sceneId ? `?scene=${encodeURIComponent(sceneId)}` : ""}`;
 
 /** Where a session opens: its scene in the Studio, or the page that says what became of it. */

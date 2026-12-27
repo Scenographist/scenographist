@@ -32,7 +32,7 @@ describe("workspaces (#149)", () => {
   it("names the breadcrumb's last item after the workspace or the page", () => {
     expect(locationLabel("/studio/s-1")).toBe("Experience Studio");
     expect(locationLabel("/studio/s-1", "review=1")).toBe("Review and installation");
-    expect(locationLabel("/queue")).toBe("Jobs");
+    expect(locationLabel("/queue")).toBe("Renders");
     expect(locationLabel("/draw")).toBe("Draw");
     expect(locationLabel("/apps")).toBe("Connect");
     // Projects is a page under Scenes, with its own name and a way back (#353).

@@ -86,7 +86,7 @@ test('a phone reaches sessions from More, and a deleted scene or an old chat is 
   await context.request.delete(`/api/scenes/${hall}`);
   await page.goto('/dashboard');
   await page.getByTestId('button-more').click();
-  await page.getByRole('navigation', { name: 'More' }).getByRole('link', { name: /^Sessions/ }).click();
+  await page.getByRole('navigation', { name: 'More' }).getByRole('link', { name: /^All sessions/ }).click();
   await expect(page.getByTestId(`session-${kept}`)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Open · 4' })).toBeVisible();
   await clean(page);
