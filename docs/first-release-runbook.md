@@ -40,7 +40,7 @@ queues, the Pages project and the public address.
    that its live deployment has Functions, that these pass `/api` to this Worker, and that no Worker has
    the address as its own domain. It cannot see zone routes, so step 1 has a tick box for them. That fix is newer
    than the release, and the check on `main` cannot be used for `a182cc46`, because it requires the class
-   that `v3` adds. Commit `5b41a72c7cd84e08aee587866e83672bfd973121`
+   that `v3` adds. Commit `d692030ec95109803b54010aadbae8a0205df3d3`
    (branch `claude/s39-1348-a182-tools`) is `a182cc46` plus only this fix.
 2. **A deploy replaces variables and bindings with those in the config.** The production part of
    `wrangler.toml` has no AI binding. If the live Worker has one, or variables set in the dashboard,
@@ -87,7 +87,7 @@ With the read token. Two checkouts side by side:
 ```sh
 git worktree add --detach ../release a182cc46541ea7843041fdb375f8bb75e189850f
 git fetch origin claude/s39-1348-a182-tools
-git worktree add --detach ../release-tools 5b41a72c7cd84e08aee587866e83672bfd973121
+git worktree add --detach ../release-tools d692030ec95109803b54010aadbae8a0205df3d3
 cd ../release && npm ci
 ln -s "$PWD/node_modules" ../release-tools/node_modules
 echo wrangler.local.toml >> "$(git rev-parse --git-path info/exclude)"
@@ -106,6 +106,7 @@ config names no account.
       binding that is missing. For AI, see the second point above. Write down the names of its secrets.
 - [ ] In `deployment/production.local.json`: the same values, `"target": "production"`,
       `"newWorker": false` and `"pagesProject": "scenographist"`.
+- [ ] The D1 id belongs to the database that the config names. The check compares both.
 - [ ] In the dashboard, no Worker route of the site's zone matches this address, wildcards such as
       `*example.com/*` included.
 - [ ] Neither file is ever committed.
@@ -213,27 +214,77 @@ so it needs the owner's go-ahead. Use synthetic data only: a `pages.dev` address
 
 Rehearsed locally: the check passes offline for both versions, and both package with a dry run.
 
-1. Create a D1 database, a private R2 bucket, a queue and its dead-letter queue with the names under
-   `[env.preview]` in `wrangler.toml`, and an empty Pages project:
+First make `../release` and `../release-tools` with the commands of step 1. The staging token needs Edit on
+Workers Scripts, D1, Workers R2 Storage, Queues and Cloudflare Pages, because these steps create a bucket.
+
+1. Create a D1 database, a private R2 bucket, a queue and its dead-letter queue with exactly the names
+   under `[env.preview]` in `wrangler.toml`, and an empty Pages project:
    `npx wrangler pages project create scenographist-staging --production-branch main`.
    Use the `pages.dev` address it gives; it can differ from the name.
-2. In a second checkout, of `4489feba`, prepare the files as in step 1, but for `[env.preview]`,
-   `"target": "preview"`, the Pages address as `PUBLIC_ORIGIN`, `"pagesProject": "scenographist-staging"`
-   and `"newWorker": true`. Put a new random `SESSION_SECRET` in `deployment/preview.secrets.json`
-   (`chmod 600`), never the production one. That version has no list of its migrations, so make one:
-   `node --import tsx ../release-tools/scripts/deployment/history.ts wrangler.local.toml`.
-3. Run `migrate`, then `deploy`, with `--target preview --intent deployment/preview.local.json
-   --config wrangler.local.toml --secrets-file deployment/preview.secrets.json --online`. The check warns
-   `PAGES_INITIAL`, because Pages has nothing to pass on yet.
-4. Copy `cloudflare-pages` to a folder outside the checkout. In its `wrangler.toml`, set `name` to
-   `scenographist-staging`, `service` to `scenographist-preview` and `pages_build_output_dir` to the full
-   path of that checkout's `dist/public`. Deploy from there with
-   `wrangler pages deploy --project-name scenographist-staging --branch main --force`. **Never deploy the
-   repository's own `cloudflare-pages` folder to staging:** it names the production Worker.
-5. Take `newWorker` out and run the check again. It must pass without `PAGES_INITIAL`.
-6. Make a scene and a take. Then do steps 1 to 5 above for release 1, with the staging names and the
-   copied Pages folder, go back, look at the scene and the take, and release again. Record each result
-   on #1348.
+2. Make a third checkout, of the 8 December version:
+
+   ```sh
+   git worktree add --detach ../staging-old 4489febadc783990fa0b67038d40c048bb729c26
+   cd ../staging-old && npm ci
+   cp wrangler.toml wrangler.local.toml
+   cp deployment/intent.example.json deployment/preview.local.json
+   node --import tsx ../release-tools/scripts/deployment/history.ts wrangler.local.toml
+   ```
+
+   The last command makes the list of migrations that this version lacks. Fill in the two files as in
+   step 1, but under `[env.preview]`, with `"target": "preview"`, the Pages address as `PUBLIC_ORIGIN`,
+   `"pagesProject": "scenographist-staging"` and `"newWorker": true`. Put
+   `{"SESSION_SECRET": "a new random value"}` in `deployment/preview.secrets.json` (`chmod 600`), never
+   the production value.
+3. Migrate, then deploy:
+
+   ```sh
+   for operation in migrate deploy; do
+     node --import tsx ../release-tools/scripts/deployment/operate.ts $operation --target preview \
+       --intent deployment/preview.local.json --config wrangler.local.toml \
+       --secrets-file deployment/preview.secrets.json --online || break
+   done
+   ```
+
+   The first line says `first deploy`, and the check warns `PAGES_INITIAL`, because Pages has nothing to
+   pass on yet. This exception exists for `preview` only.
+4. Copy the Pages folder and deploy from the copy. **Never deploy a checkout's own `cloudflare-pages`
+   folder to staging:** it names the production Worker.
+
+   ```sh
+   cp -r cloudflare-pages ../staging-pages
+   ```
+
+   In `../staging-pages/wrangler.toml`, set `name = "scenographist-staging"`,
+   `service = "scenographist-preview"` and `pages_build_output_dir = "../staging-old/dist/public"`. Then:
+
+   ```sh
+   (cd ../staging-pages && ../staging-old/node_modules/.bin/wrangler pages deploy ../staging-old/dist/public \
+     --project-name scenographist-staging --branch main --force)
+   ```
+5. Take `newWorker` out and run the check again. It must pass without `PAGES_INITIAL`. Then make a scene
+   and a take.
+6. In `../release`, do steps 1 to 5 above with these changes everywhere:
+
+   | Instead of | Use |
+   | --- | --- |
+   | `--env production`, `[env.production]` | `--env preview`, `[env.preview]` |
+   | `--target production` | `--target preview` |
+   | `deployment/production.local.json` | `deployment/preview.local.json` |
+   | `--project-name scenographist` | `--project-name scenographist-staging` |
+
+   `"newWorker"` is `false`. The smoke command keeps the word `production`: staging runs in that mode too.
+   Instead of the three `cloudflare-pages` lines of step 4, set `pages_build_output_dir` in
+   `../staging-pages/wrangler.toml` to `"../release/dist/public"` and run:
+
+   ```sh
+   (cd ../staging-pages && ../release/node_modules/.bin/wrangler pages deploy ../release/dist/public \
+     --project-name scenographist-staging --branch main --force)
+   ```
+7. Go back, look at the scene and the take, and release again. Record each result on #1348.
+
+- [ ] `deployment/preview.secrets.json` is deleted.
+- [ ] The staging token is deleted.
 
 ## Needed from the owner
 
