@@ -82,7 +82,8 @@ function OpenPanel({ scene, onEdit }: { scene: Scene; onEdit: (ops: SceneOp[]) =
   return <>
     {!layout.emitters.length && <p>This scene has no sound source yet. Place one of the project's sounds below.</p>}
     {sounds.loading && layout.emitters.length > 0 && <p role="status">Loading the scene's sounds…</p>}
-    <SoundPanel layout={layout} objects={scene.objects} stemFor={sounds.stemFor} onChange={save} onRemove={(id) => save({ ...layout, emitters: layout.emitters.filter((e) => e.id !== id) })}
+    {sounds.failed && <p role="alert">Some of the scene's sounds could not be loaded. <button type="button" onClick={sounds.retry}>Try again</button></p>}
+    <SoundPanel layout={layout} objects={scene.objects} stemFor={sounds.stemFor} confirm={sounds.confirm} onChange={save} onRemove={(id) => save({ ...layout, emitters: layout.emitters.filter((e) => e.id !== id) })}
       camera={{ position: at(pose?.position), target: pose ? at(pose.target) : [0, 1.6, -1] }} />
     <SoundLibrary projectId={scene.projectId} layout={layout} sounds={sounds} onAdd={(source) => save({ ...layout, emitters: [...layout.emitters, source] })} />
   </>;

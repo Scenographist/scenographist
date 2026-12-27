@@ -45,7 +45,18 @@ export function useProjectSounds(projectId: string, layout: SoundLayout) {
     return all.length < stemsOf(e).length ? null : e.kind === "scatter" ? all : all[0];
   };
   const loading = stems === null ? !error : wanted.split("\n").some((k) => decoded.current.get(k) === "loading");
-  return { stems, error, refresh, stemFor, loading };
+  const failed = wanted.split("\n").some((k) => playable.has(k) && decoded.current.get(k) === "failed");
+  const retry = () => {
+    decoded.current.forEach((r, k) => { if (r === "failed") decoded.current.delete(k); });
+    void refresh();
+  };
+  /** Asks the project again, so a sound withdrawn in another window does not play here. */
+  const confirm = async () => {
+    const list = await readProjectStems(projectId), now = new Set(list.filter((s) => s.state === "released" && s.available).map(stemKey));
+    if (mounted.current) setStems(list);
+    return (e: Emitter) => stemsOf(e).every((s) => now.has(stemKey(s)));
+  };
+  return { stems, error, refresh, stemFor, loading, failed, retry, confirm };
 }
 
 const BASIS: Record<StemRights["basis"], string> = { own: "I made it", licensed: "Licensed to me", public_domain: "Public domain" };
@@ -78,19 +89,21 @@ export function newSource(stem: ProjectStem, kind: SourceKind, id: string): Emit
 }
 
 export function SoundLibrary({ projectId, layout, sounds, onAdd }: { projectId: string; layout: SoundLayout; sounds: ReturnType<typeof useProjectSounds>; onAdd: (source: Emitter) => void }) {
-  const [busy, setBusy] = useState(false), [note, setNote] = useState(""), [ending, setEnding] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false), [note, setNote] = useState(""), [ending, setEnding] = useState<string | null>(null), [kept, setKept] = useState<string | null>(null), heading = useRef<HTMLHeadingElement>(null);
   const run = async (work: () => Promise<string>) => {
     setBusy(true);
     setNote("");
     try { setNote(await work()); } catch (e) { setNote(words(e)); }
     await sounds.refresh();
     setBusy(false);
+    // The button that was pressed may be gone.
+    if (!document.activeElement || document.activeElement === document.body) heading.current?.focus();
   };
   const full = layout.emitters.length >= MAX_SOURCES, place = (s: ProjectStem, kind: SourceKind) => onAdd(newSource(s, kind, `sound-${crypto.randomUUID().slice(0, 12)}`));
   const shown = (sounds.stems ?? []).filter((s) => s.state !== "withdrawn");
   return (
     <section aria-label="Project sounds" className="space-y-2">
-      <h3>Project sounds</h3>
+      <h3 ref={heading} tabIndex={-1}>Project sounds</h3>
       <label className="block">Upload a WAV file (up to 25 MB, mono or stereo)
         <input type="file" accept=".wav,audio/wav" disabled={busy} className="block w-full" onChange={(e) => {
           const file = e.target.files?.[0];
@@ -113,8 +126,8 @@ export function SoundLibrary({ projectId, layout, sounds, onAdd }: { projectId: 
                   {ending === key ? <>
                     <span>No scene, take or review link will play it again.</span>{" "}
                     <button type="button" disabled={busy} onClick={() => { setEnding(null); void run(async () => { await withdrawProjectStem(s); return `${s.name} is withdrawn.`; }); }}>Withdraw {s.name} for good</button>{" "}
-                    <button type="button" onClick={() => setEnding(null)}>Keep it</button>
-                  </> : <button type="button" disabled={busy} onClick={() => setEnding(key)}>Withdraw {s.name}</button>}
+                    <button type="button" autoFocus onClick={() => { setEnding(null); setKept(key); }}>Keep it</button>
+                  </> : <button type="button" autoFocus={kept === key} disabled={busy} onClick={() => setEnding(key)}>Withdraw {s.name}</button>}
                 </>}
             </li>
           );

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@shared/registrations";
@@ -10,6 +10,7 @@ import { accept, base } from "@/components/lens/lens-test-utils";
 import { fakeAudio } from "@/test/sound/fake-audio";
 import { ReviewSound } from "./review-sound";
 import { newSource } from "./sound-library";
+import { CONFIRM_EVERY_MS } from "./sound-panel";
 import { StudioSound } from "./studio-sound";
 
 const bytes = encodeWav16([Float32Array.of(0, 0.5, 0, -0.5)], 48_000);
@@ -79,6 +80,7 @@ it("uploads a sound, asks for its rights, places it, and stops it when it is wit
   await screen.findByRole("button", { name: "Stop preview" });
   press("Withdraw rain.wav");
   expect(stems[0].state).toBe("released");
+  expect(document.activeElement?.textContent).toBe("Keep it");
   press("Withdraw rain.wav for good");
   await screen.findByText(/Stem unavailable/);
   await screen.findByRole("button", { name: "Play preview" });
@@ -108,6 +110,7 @@ it("plays a take's released sound to a reviewer, who cannot move it", async () =
   asked = [];
   const audio = fakeAudio();
   render(<ReviewSound token="t" grant="g" takeId="take-1" scene={take()} createContext={() => audio.ctx} isActivation={() => true} />);
+  await new Promise((r) => setTimeout(r, 50));
   expect(asked).toEqual([]);
   const box = screen.getByTestId("review-sound") as HTMLDetailsElement;
   box.open = true;
@@ -118,6 +121,63 @@ it("plays a take's released sound to a reviewer, who cannot move it", async () =
   press("Play preview");
   await screen.findByRole("button", { name: "Stop preview" });
   expect(asked.every((a) => a.startsWith("GET /api/review/t/sounds"))).toBe(true);
+});
+/** The review section, opened, with one released sound. */
+async function openReview() {
+  await fetch("/api/projects/p/sounds", { method: "POST" });
+  stems[0].state = "released";
+  const audios: ReturnType<typeof fakeAudio>[] = [];
+  const view = render(<ReviewSound token="t" grant="" takeId="take-1" scene={take()} createContext={() => { const a = fakeAudio(); audios.push(a); return a.ctx; }} isActivation={() => true} />);
+  const box = screen.getByTestId("review-sound") as HTMLDetailsElement;
+  box.open = true;
+  fireEvent(box, new Event("toggle"));
+  await screen.findByTestId("sound-panel");
+  return { ...view, audios };
+}
+const starts = (a: ReturnType<typeof fakeAudio>) => a.log.filter((l) => /^source\d+\.start/.test(l)).length;
+it("does not play a sound that was withdrawn while the review page stayed open", async () => {
+  const { audios } = await openReview();
+  stems[0].state = "withdrawn";
+  press("Play preview");
+  await screen.findByText("None of these sounds may be played any more.");
+  await screen.findByText("rain: not available in this review.");
+  expect([starts(audios[0]), audios[0].closed]).toEqual([0, true]);
+});
+it("plays nothing when the server cannot be asked, and plays once it can", async () => {
+  const { audios } = await openReview(), answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async () => new Response("{}", { status: 503 }));
+  press("Play preview");
+  await screen.findByText(/^Nothing plays: it could not be checked/);
+  expect([starts(audios[0]), audios[0].closed]).toEqual([0, true]);
+  vi.mocked(fetch).mockImplementation(answer);
+  press("Play preview");
+  await screen.findByRole("button", { name: "Stop preview" });
+  expect(starts(audios[1])).toBe(1);
+});
+it.each([["is withdrawn", () => { stems[0].state = "withdrawn"; }], ["can no longer be checked", () => { vi.mocked(fetch).mockImplementation(async () => new Response("{}", { status: 404 })); }]])("stops a running loop within half a minute when its sound %s", async (_name, change) => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    const { audios } = await openReview();
+    press("Play preview");
+    await screen.findByRole("button", { name: "Stop preview" });
+    await act(async () => { vi.advanceTimersByTime(CONFIRM_EVERY_MS); await new Promise((r) => setTimeout(r, 20)); });
+    expect(audios[0].closed).toBe(false);
+    change();
+    await act(async () => { vi.advanceTimersByTime(CONFIRM_EVERY_MS); await new Promise((r) => setTimeout(r, 20)); });
+    await screen.findByRole("button", { name: "Play preview" });
+    expect(audios[0].closed).toBe(true);
+  } finally { vi.useRealTimers(); }
+});
+it("offers another try when a sound of the scene could not be loaded, in Studio too", async () => {
+  await fetch("/api/projects/p/sounds", { method: "POST" });
+  stems[0].state = "released";
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, init) => (String(url).endsWith("/audio") || String(url) === "/x" ? new Response("{}", { status: 503 }) : answer(url, init)));
+  render(<Studio start={take()} />);
+  await screen.findByText(/could not be loaded/);
+  vi.mocked(fetch).mockImplementation(answer);
+  press("Try again");
+  await waitFor(() => expect(screen.queryByText(/could not be loaded|Stem unavailable/)).toBeNull());
 });
 it("tells a reviewer that a sound is not available, without the owner's instructions", async () => {
   await fetch("/api/projects/p/sounds", { method: "POST" });

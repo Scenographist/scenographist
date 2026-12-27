@@ -4,7 +4,7 @@
  * is read again for every question, so a sound withdrawn meanwhile is refused.
  */
 import { MAX_PROJECT_FILE_BYTES } from "@shared/files";
-import { STEM_MEDIA_TYPE, WAV_TYPES, projectStemSchema, reviewStemSchema, stemReference, type ProjectStem, type StemRights } from "@shared/sound/project-stems";
+import { STEM_MEDIA_TYPE, WAV_TYPES, projectStemSchema, reviewStemSchema, stemReference, type ProjectStem, type ReviewStem, type StemRights } from "@shared/sound/project-stems";
 import type { AssetAuthority, AssetBytes } from "@shared/sound/ports";
 import type { ReleaseAdapter } from "@shared/sound/take-sound";
 
@@ -63,20 +63,27 @@ export const withdrawProjectStem = (s: ProjectStem) => changed(versionUrl(s, "wi
 /** The project a reviewer's sounds are said to be in. The real one is not told to them. */
 export const REVIEW_PROJECT = "review";
 /**
- * What a review link may play, as the sound module's ports (#1114). The list is
- * read once, when the reviewer opens the sound; the server checks every file again.
+ * What a review link may play, as the sound module's ports (#1114). Loading reads
+ * the list once; `current` reads it again, for every Play. The server checks every file too.
  */
-export function reviewStemPorts(token: string, grant: string): ReturnType<typeof projectStemPorts> {
+export function reviewStemPorts(token: string, grant: string): ReturnType<typeof projectStemPorts> & { current: () => Promise<ReviewStem[]> } {
   const base = `/api/review/${encodeURIComponent(token)}/sounds`, init: RequestInit = { credentials: "omit", cache: "no-store", headers: grant ? { "X-Review-Grant": grant } : {} };
-  let list: Promise<ReturnType<typeof reviewStemSchema.parse>[]> | undefined;
-  const find = async (assetId: string, version: number) => {
-    list ??= fetch(base, init).then(async (res) => {
+  let list: Promise<ReviewStem[]> | undefined;
+  const current = () => {
+    const asked = fetch(base, init).then(async (res) => {
       if (!res.ok) throw new Error(`The take's sound could not be read (${res.status}).`);
       return reviewStemSchema.array().parse(await res.json());
     });
-    return (await list).find((s) => s.assetId === assetId && s.version === version);
+    list = asked;
+    // A failed answer is not kept: the next question asks the server again.
+    asked.catch(() => { if (list === asked) list = undefined; });
+    return asked;
+  };
+  const find = async (assetId: string, version: number) => {
+    return (await (list ?? current())).find((s) => s.assetId === assetId && s.version === version);
   };
   return {
+    current,
     releases: { lookup: async (_project, stem) => { const s = await find(stem.assetId, stem.version); return s ? { ...s, projectId: REVIEW_PROJECT } : null; } },
     authority: { decide: async ({ assetId, version }) => ((await find(assetId, version)) ? { allowed: true } : { allowed: false, reason: "asset_not_found" }) },
     bytes: {
