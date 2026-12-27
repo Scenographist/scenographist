@@ -273,7 +273,7 @@ export function walkStart(scene: Pick<Scene, "objects" | "bounds" | "settings">,
   const route = place ? undefined : (() => { try { return experienceOf(scene)?.routes.find((r) => r.points.length > 1)?.points; } catch { return undefined; } })();
   const first = within(bounds, place ?? route?.[0] ?? { x: 0, z: Math.max(0, bounds.depth / 2 - 1) });
   const ahead = place?.toward ?? route?.find((q) => Math.hypot(q.x - first.x, q.z - first.z) > 0.01) ?? { x: first.x, z: first.z - 1 };
-  const reach = Math.hypot(bounds.width, bounds.depth), ring = Math.max(0.5, reach / 60);
+  const reach = Math.hypot(bounds.width, bounds.depth), ring = place ? 0.5 : Math.max(0.5, reach / 60);
   // Where the feet were when a view was saved from here, standing or seated: on a stair or an upper floor too.
   const feet = place?.eye === undefined ? [] : [place.eye - who.eyeHeight, place.eye - SEATED_EYE_HEIGHT_M];
   const standing = (x: number, z: number): Vec3 | null => {

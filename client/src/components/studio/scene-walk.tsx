@@ -292,7 +292,7 @@ function SaveView({ sceneId, suggested, mobile, announce, onFailed }: { sceneId:
       ) : (
         <form ref={showNew} className="scroll-m-1 space-y-2" onSubmit={(event) => { event.preventDefault(); void save(); }}
           onKeyDown={(event) => { if (event.key !== "Escape") return; event.stopPropagation(); if (!saving) { asked.current = true; setName(null); } }}>
-          <p id={`${ids}-who`}>Every open review link of this scene will show this view, also links you have sent already and links to older takes.</p>
+          <p id={`${ids}-who`}>Every open review link of this scene will show this view, also links you have sent already and links to older takes. Do not edit saved views in another tab at the same time: the last one to save replaces the whole list.</p>
           <div className="flex flex-wrap items-center gap-2">
             <label htmlFor={`${ids}-name`}>Name</label>
             <Input id={`${ids}-name`} autoFocus value={name} maxLength={LONGEST_NAME} readOnly={saving} aria-describedby={`${ids}-who`} className={cn("min-w-0 flex-1", mobile ? "h-11" : "h-8 text-xs")} onChange={(event) => setName(event.target.value)} />
