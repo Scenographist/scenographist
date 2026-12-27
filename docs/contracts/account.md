@@ -27,7 +27,6 @@ microcredits has `unit: "microcredits"`. Model tokens are never credits.
 | Credits to buy | `GET /api/billing/credits/top-ups` | `offered`, `reason`, `packs[]`, `expiresAfterDays`. Hide the button unless `offered` |
 | Prices of work | `GET /api/pricing` (public) | `fixed.approved`, `fixed.prices`, `metered` (null until approved) |
 | What can be used here | `GET /api/capabilities` | [capabilities.md](../capabilities.md) |
-| Charge of one job | `GET /api/jobs/tree`, `GET /api/generate/jobs/:id/detail` | `charge.state`: `none`, `reserved`, `settled`, `released`; `charge.credits`; `charge.reason`. In the tree: `scenes[].jobs[].charge` |
 | Storage | `GET /api/account/storage` | `usedBytes`, `uploadingBytes`, `limitBytes`, `byCategory`, `asOf` |
 | Take data away | `GET /api/account/export` | `records.url`, `files[]`: `url`, `files`, `bytes` |
 | Delete the account | `GET /api/account/deletion` | `available`, `reason`, `graceDays`, `confirmWith`, `unusedCredits`, `pending` |
@@ -37,17 +36,15 @@ Signed-in devices (`GET /api/account/sessions`) are in #1503, which is not part 
 
 ## Paying for work
 
-Every paid button sends `confirm: { credits, operationId }`: the price on the button, and a new id for
-each press. **Studio buttons do not send it yet, so paid Studio work is refused until they do.** The
-answers are in [credit-lifecycle.md](../credit-lifecycle.md#one-press-one-charge).
+An image request sends `confirm: { credits, operationId }`: the price on the button, and a new id for
+each press ([capabilities.md](../capabilities.md)). Keep the id when no answer came, on any 5xx, and on
+`already_submitted`. Take a new one after every other answer, and after `already_finished`.
 
-The command rail is the exception. `POST /api/scenes/:id/commands` takes the price as `guard.credits`, next to
-`guard.operationId` and `guard.baseRevision`.
+**Studio work does not name its price yet**, and a scene breakdown is not charged. #1616 adds the first,
+what is left of #1474 the second. Paid work stays off until both are in. The charge of a single job in
+Queue comes with them.
 
-Keep the id when no answer came, on any 5xx, and on `already_submitted`. Take a new one after every other
-answer, and after `already_finished`.
-
-After a press, a job's credits are `reserved`. They become `settled` once the result is in the scene, or
+After a press, the credits are `reserved`. They become `settled` once there is a result, or
 `released`. Reserved credits that stay can only be settled by an operator. Say "still being checked".
 
 ## Refusals
