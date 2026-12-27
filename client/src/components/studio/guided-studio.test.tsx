@@ -11,6 +11,7 @@ import { viewportBridge } from "./viewport-bridge";
 import {
   STUDIO_WORKSPACE_KEY,
   guidedNextAction,
+  movedToSimple,
   nudge,
   readStudioWorkspace,
   requestedStudioWorkspace,
@@ -54,12 +55,18 @@ it("starts new users in Guided and never overwrites a stored choice", () => {
   expect(() => storeStudioWorkspace("guided", { setItem: () => { throw new Error("blocked"); } })).not.toThrow();
 });
 
-it("keeps an existing account's implicit Advanced on a browser with no stored choice", () => {
-  const empty = { getItem: () => null };
-  // Accounts created before Guided existed only ever had Advanced.
-  expect(readStudioWorkspace(empty, "2026-03-04 10:00:00")).toBe("advanced");
-  expect(readStudioWorkspace(empty, "2026-12-18T23:59:59Z")).toBe("advanced");
-  expect(readStudioWorkspace({ getItem: () => { throw new Error("blocked"); } }, "2025-01-01 00:00:00")).toBe("advanced");
+it("opens an existing account in Guided too, unless it chose Advanced, and knows who had only Advanced", () => {
+  const empty = { getItem: () => null }, blocked = { getItem: () => { throw new Error("blocked"); } };
+  // The owner's decision: accounts created before Guided existed get it as well.
+  for (const [created, storage] of [["2026-03-04 10:00:00", empty], ["2026-12-18T23:59:59Z", empty], ["2025-01-01 00:00:00", blocked]] as const) {
+    expect(readStudioWorkspace(storage, created)).toBe("guided");
+    expect(movedToSimple(created, storage)).toBe(true);
+  }
+  // Who chose, either way, has seen the switch; a new account never had only Advanced.
+  for (const value of ["advanced", "guided"]) expect(movedToSimple("2025-01-01 00:00:00", { getItem: () => value })).toBe(false);
+  for (const created of ["2026-12-19 00:00:00", null, "not a date"]) expect(movedToSimple(created, empty)).toBe(false);
+  // Their stored Advanced is kept.
+  expect(readStudioWorkspace({ getItem: () => "advanced" }, "2025-01-01 00:00:00")).toBe("advanced");
   // New accounts, and an unknown age, start in Guided.
   expect(readStudioWorkspace(empty, "2026-12-19 00:00:00")).toBe("guided");
   expect(readStudioWorkspace(empty, null)).toBe("guided");

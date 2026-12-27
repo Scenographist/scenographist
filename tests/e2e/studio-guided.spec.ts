@@ -439,3 +439,34 @@ for (const size of [{ width: 390, height: 844 }, { width: 320, height: 568 }])
     await full.click();
     await expect(guided).toHaveCount(0);
   });
+
+test('an account from before the simple Studio opens in it with the way to the full workspace in view, and its choice is kept', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const scene = await orbitalOpera(context, 'guided-older-account');
+  await page.route('**/api/auth/user', async (route) => { const response = await route.fetch(); await route.fulfill({ response, json: { ...await response.json(), createdAt: '2026-03-04 10:00:00' } }); });
+  const stored = () => page.evaluate(() => localStorage.getItem('scenographist.studio-workspace'));
+  await page.goto(`/studio/${scene.id}`);
+  const panel = page.getByRole('complementary', { name: 'Precision' }), full = panel.getByRole('button', { name: /^Full workspace/ });
+  await expect(panel).toContainText('Studio opens in this simpler view now.');
+  await expect(full).toBeInViewport({ ratio: 1 });
+  expect(await stored()).toBeNull();
+  // Closed, it is not opened again by the next visit to a scene.
+  await page.getByRole('button', { name: 'Close Precision' }).click();
+  await page.getByRole('link', { name: 'Scenes', exact: true }).first().click();
+  await expect(page).toHaveURL(/dashboard/);
+  await page.goBack();
+  await expect(simpleStudio(page)).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await page.getByRole('button', { name: 'Precision', exact: true }).click();
+  await full.click();
+  await expect(simpleStudio(page)).toHaveCount(0);
+  expect(await stored()).toBe('advanced');
+  await page.reload();
+  await expect(page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Full workspace' })).toHaveAttribute('aria-pressed', 'true');
+  // On a phone nothing opens over the scene.
+  await page.evaluate(() => localStorage.clear());
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await expect(studioActions(page)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Scene tools' })).toHaveCount(0);
+});

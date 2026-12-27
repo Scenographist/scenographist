@@ -103,7 +103,7 @@ import { useStudioGuidanceCommand } from "@/components/studio/studio-guide";
 import { GuidedStudio, WorkspaceSwitch, type GuidedView } from "@/components/studio/guided-studio";
 import type { PrecisionAt } from "@/components/studio/precision-panel";
 import { useRailFold } from "@/components/app-sidebar";
-import { readStudioWorkspace, requestedStudioWorkspace, storeStudioWorkspace, STUDIO_WORKSPACE_PARAM, type StudioWorkspace } from "@/components/studio/guided-model";
+import { movedToSimple, readStudioWorkspace, requestedStudioWorkspace, storeStudioWorkspace, STUDIO_WORKSPACE_PARAM, type StudioWorkspace } from "@/components/studio/guided-model";
 import "@/components/lens";
 import type { Project } from "@shared/schema";
 // #22: the From image entry point lives in Blockout mode.
@@ -112,6 +112,8 @@ const modes: StudioMode[] = ["Blockout", "Dress", "Light", "Shoot"];
 const tools: ViewportTool[] = ["select", "move", "rotate", "scale", "measure"];
 const resolveAsset = (key: string) =>
   `/api/assets/${key.split("/").map(encodeURIComponent).join("/")}`;
+/** Once for each load of the page: closed again, Precision stays closed from scene to scene. */
+let shownTheWay = false;
 export default function Studio() {
   const [, navigate] = useLocation();
   const [, params] = useRoute("/studio/:id"),
@@ -160,8 +162,11 @@ export default function Studio() {
   useEffect(()=>{ if(requestedWorkspace) setWorkspace(requestedWorkspace); },[requestedWorkspace, id]);
   const guided=workspace==='guided';
   const [guidedView,setGuidedView]=useState<GuidedView>("perspective");
+  // Somebody who had only the full workspace finds it at once: Precision, which has the way there, is open the first time.
+  const [moved,setMoved]=useState(()=>workspace==='guided'&&movedToSimple(account?.createdAt));
   // What is open in the simple Studio's Precision: kept through a visit to another layout, and not stored.
-  const [precision,setPrecision]=useState<PrecisionAt|null>(null);
+  const [precision,setPrecision]=useState<PrecisionAt|null>(()=>moved&&!shownTheWay?{at:"top"}:null);
+  useEffect(()=>{ if(moved) shownTheWay=true; },[]);
   // Kept here so a trip through Field mode returns to the same Blockout view.
   const [blockoutView,setBlockoutView]=useState<GuidedView>("plan");
   const guidedButton=useRef<HTMLButtonElement>(null);
@@ -177,6 +182,7 @@ export default function Studio() {
   const applyWorkspace=useCallback((next:StudioWorkspace,focus?:(()=>void)|null)=>{
     storeStudioWorkspace(next);
     setWorkspace(next);
+    setMoved(false);
     // The person chose: a reload follows that choice, not the link's.
     if(requestedWorkspace&&id){
       const params=new URLSearchParams(search);
@@ -1031,6 +1037,7 @@ export default function Studio() {
           siteCount: Object.keys(fieldNotes).length + (fieldMeasurement ? 1 : 0),
         }}
         parts={{ isolated, hovered, explode, onIsolate: setIsolated, onExplode: setExplode }}
+        moved={moved && "Studio opens in this simpler view now. Nothing is gone: open the full workspace, and this browser keeps opening it."}
         placeKeyAvailable={!buildSheetFor}
         guidedRef={guidedButton}
         restored={restored}

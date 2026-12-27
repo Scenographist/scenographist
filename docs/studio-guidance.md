@@ -32,6 +32,16 @@ score UI/joined acceptance; C1 owns admission/runtime capabilities. Saved scores
 admitted assets and last-valid takes are untouched. No complete joined score
 or render acceptance is claimed.
 
+## Who opens what
+
+Everybody opens in the simple Studio, also accounts from before 19 December 2026, which
+had only the full workspace. Somebody who chose the full workspace keeps it: Studio never
+writes over a stored choice, and `?workspace=` in a link decides for that visit only. The
+choice is kept in the browser it was made in, so another browser starts in the simple
+Studio. For an older account with no choice Precision is open the first time after the page
+is loaded, with a line that says where the full workspace is. A phone keeps the scene
+clear: there it is the last row of Scene tools.
+
 ## The simple Studio on a computer and a tablet
 
 From 768 px, unless the window is under 500 px high and under 1024 px wide, Guided shows the scene, one header and the ask bar. Nothing else lies on
