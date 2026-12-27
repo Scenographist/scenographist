@@ -499,7 +499,7 @@ function ScheduleSection({ data, now }: { data: ScheduleData; now: number }) {
   const rows = list(data.tasks);
   return (
     <DataTable
-      label="Hourly jobs"
+      label="Last runs of the hourly jobs"
       columns={["Job", "State", "Last worked", "Last failed"]}
       empty="No hourly jobs reported."
       rows={
