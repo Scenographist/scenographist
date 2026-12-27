@@ -168,8 +168,9 @@ every unresolved job alone.
 
 Built and tested here: reservation, settlement, limits, holding and recovery. Not built:
 
-- **The Studio buttons.** The server refuses a paid Studio request without `confirm`
-  ([above](#one-press-one-charge)). The screens do not send it yet.
+- **Confirming a price.** An image request names the price and an id for the
+  action. A Studio request does neither, so pressing twice starts two jobs and
+  reserves twice. Pull request 1616 adds this.
 - **Resuming a held job** once an admin has settled it.
 
 Owner decisions:
