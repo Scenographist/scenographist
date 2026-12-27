@@ -30,9 +30,9 @@ export type LimiterName =
 
 /**
  * Prefixes that never spend the global RL_DEFAULT budget; each applies its own
- * limiter instead (review links key by link id + IP, MCP by user).
+ * limiter instead (review links key by link id + IP, MCP and the live channel by user).
  */
-export const DEFAULT_LIMIT_EXEMPT = ["/api/review/", "/api/mcp"];
+export const DEFAULT_LIMIT_EXEMPT = ["/api/review/", "/api/mcp", "/api/feed"];
 
 export function exemptFromDefaultLimit(pathname: string) {
   return DEFAULT_LIMIT_EXEMPT.some(
@@ -42,7 +42,8 @@ export function exemptFromDefaultLimit(pathname: string) {
   );
 }
 
-export function rateLimit(binding: LimiterName) {
+/** `bucket` counts apart from the limiter's other routes, at the same rate. */
+export function rateLimit(binding: LimiterName, bucket: string = binding) {
   return createMiddleware<AppEnv>(async (c, next) => {
     const limiter = c.env[binding as keyof Env] as Env["RL_DEFAULT"] | undefined;
 
@@ -67,7 +68,7 @@ export function rateLimit(binding: LimiterName) {
         ? `user:${userId}`
         : `ip:${ip}`;
 
-    const { success } = await limiter.limit({ key: `${binding}:${key}` });
+    const { success } = await limiter.limit({ key: `${bucket}:${key}` });
     if (!success) {
       // Counted by limiter name only (#127); the key never leaves this function.
       recordAuthEvent(c, `rate_limited.${binding}`);

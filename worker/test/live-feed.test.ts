@@ -17,7 +17,7 @@ const feed = (user = owner) => env.USER_FEED!.get(env.USER_FEED!.idFromName(user
 const change = (id: string, status = "running") => publishChange(env, owner.id, { topic: "job", id, status });
 interface Page { ws: WebSocket; got: FeedMessage[]; closed: number[] }
 async function open(user = owner, query = ""): Promise<Page> {
-  const res = await requestAs(user, `/api/live${query}`, upgrade);
+  const res = await requestAs(user, `/api/feed${query}`, upgrade);
   expect(res.status).toBe(101);
   const page: Page = { ws: res.webSocket!, got: [], closed: [] };
   page.ws.addEventListener("message", (e) => { if (e.data !== "pong") page.got.push(JSON.parse(e.data as string)); });
@@ -38,10 +38,10 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("who may listen", () => {
   it("needs a session, an upgrade and this site's own page", async () => {
-    expect((await request("/api/live", upgrade)).status).toBe(401);
-    expect((await requestAs(owner, "/api/live")).status).toBe(426);
-    expect((await requestAs(owner, "/api/live", { headers: { Upgrade: "websocket", Origin: "https://evil.example" } })).status).toBe(403);
-    expect((await requestAs(owner, "/api/live", { headers: { Upgrade: "websocket", Origin: TEST_ORIGIN } })).status).toBe(101);
+    expect((await request("/api/feed", upgrade)).status).toBe(401);
+    expect((await requestAs(owner, "/api/feed")).status).toBe(426);
+    expect((await requestAs(owner, "/api/feed", { headers: { Upgrade: "websocket", Origin: "https://evil.example" } })).status).toBe(403);
+    expect((await requestAs(owner, "/api/feed", { headers: { Upgrade: "websocket", Origin: TEST_ORIGIN } })).status).toBe(101);
   });
   it("sends an account's changes to that account alone", async () => {
     const mine = await open(), mineToo = await open(), theirs = await open(other);
@@ -62,9 +62,18 @@ describe("who may listen", () => {
   });
   it("limits the pages of one account", async () => {
     for (let n = 0; n < MAX_SOCKETS; n++) await open();
-    expect((await requestAs(owner, "/api/live", upgrade)).status).toBe(503);
-    expect((await requestAs(other, "/api/live", upgrade)).status).toBe(101);
+    expect((await requestAs(owner, "/api/feed", upgrade)).status).toBe(503);
+    expect((await requestAs(other, "/api/feed", upgrade)).status).toBe(101);
   });
+});
+
+it("spends its own requests, not the ones the page needs", async () => {
+  const keys: string[] = [];
+  const limited = { ...env, RL_DEFAULT: { limit: async ({ key }: { key: string }) => { keys.push(key); return { success: !key.startsWith("feed:") }; } } } as typeof env;
+  const ask = (path: string) => app.fetch(new Request(`${TEST_ORIGIN}${path}`, { headers: { Upgrade: "websocket", Cookie: owner.cookie } }), limited);
+  expect((await ask("/api/feed")).status).toBe(429);
+  expect((await ask("/api/projects")).status).toBe(200);
+  expect(keys).toEqual([`feed:user:${owner.id}`, `RL_DEFAULT:user:${owner.id}`]);
 });
 
 describe("order and recovery", () => {
@@ -78,10 +87,11 @@ describe("order and recovery", () => {
     await change("a"); await change("b"); await change("c");
     const page = await open(owner, "?after=1");
     await vi.waitFor(() => expect(changes(page).map((c) => c.id)).toEqual(["b", "c"]));
-    expect(page.got[0]).toEqual({ type: "hello", seq: 3 });
+    expect(page.got[0]).toEqual({ type: "hello", seq: 3, ago: expect.any(Number) });
     expect(changes(await open(owner, "?after=3"))).toEqual([]);
     // A page opened anew reads everything itself.
-    expect((await open()).got).toEqual([{ type: "hello", seq: 3 }]);
+    expect((await open()).got).toEqual([{ type: "hello", seq: 3, ago: expect.any(Number) }]);
+    expect((await open(other)).got).toEqual([{ type: "hello", seq: 0, ago: null }]);
   });
   it("says so when what was missed is no longer kept, or the number is not one it gave", async () => {
     for (let n = 0; n < KEPT + 5; n++) await change(`j-${n}`);
@@ -127,7 +137,7 @@ describe("what is told", () => {
     vi.spyOn(env.USER_FEED!, "get").mockImplementation(() => { throw new Error("down"); });
     await insertJobRow({ id: "j-1", userId: owner.id, status: "queued", request: { prompt: "chair" } });
     expect((await requestAs(owner, "/api/jobs/j-1/cancel", { method: "POST" })).status).toBe(200);
-    const res = await app.fetch(new Request(`${TEST_ORIGIN}/api/live`, { headers: { Upgrade: "websocket", Cookie: owner.cookie } }), { ...env, USER_FEED: undefined } as typeof env);
+    const res = await app.fetch(new Request(`${TEST_ORIGIN}/api/feed`, { headers: { Upgrade: "websocket", Cookie: owner.cookie } }), { ...env, USER_FEED: undefined } as typeof env);
     expect(res.status).toBe(503);
   });
 });

@@ -9,7 +9,7 @@ export interface FeedChange {
   sceneId?: string | null;
 }
 /**
- * hello: connected, and where the numbering stands. change: one state change; numbers only go up.
+ * hello: connected, where the numbering stands, and how many ms ago the last change was (null: never one). change: one state change; numbers only go up.
  * reset: some changes were missed and are no longer kept, so read everything again.
  */
-export type FeedMessage = { type: "hello" | "reset"; seq: number } | ({ type: "change"; seq: number } & FeedChange);
+export type FeedMessage = { type: "hello"; seq: number; ago: number | null } | { type: "reset"; seq: number } | ({ type: "change"; seq: number } & FeedChange);

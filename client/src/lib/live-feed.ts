@@ -8,11 +8,13 @@ import type { FeedMessage, FeedTopic } from "@shared/live-feed";
 /** A page that is live still looks now and then, in case a message was lost. */
 export const LIVE_CHECK_MS = 60_000;
 const PING_MS = 25_000, PONG_MS = 10_000, GATHER_MS = 200;
+/** Longest a read is taken to have been on its way when the page got it. */
+const READ_MS = 5_000;
 const SIGNED_OUT = 4401;
 
 const shows: Record<FeedTopic, (path: string, key: readonly unknown[]) => boolean> = {
   job: (path, key) => path.startsWith("/api/jobs/") || path === "/api/generate/jobs" || (path === "/api/chats" && key[2] === "messages"),
-  breakdown: (path) => path.startsWith("/api/breakdowns"),
+  breakdown: (path) => path.startsWith("/api/breakdowns") && !path.startsWith("/api/breakdowns/price"),
   // The package's own state. Its receipts and readiness are read when asked for.
   export: (path, key) => path === "/api/exports" && key.length === 2,
 };
@@ -51,8 +53,17 @@ export function connectLiveFeed(client: QueryClient): () => void {
     gather ??= setTimeout(read, GATHER_MS);
   };
   const everything = () => mark("job", "breakdown", "export");
+  /** Only pages read before the last change: a page that just opened is not read twice. */
+  const olderThan = (ago: number) => {
+    const now = Date.now(), changedAt = now - ago + READ_MS;
+    void client.invalidateQueries({
+      predicate: ({ queryKey, state }) => typeof queryKey[0] === "string"
+        && Object.values(shows).some((shown) => shown(queryKey[0] as string, queryKey))
+        && (state.fetchStatus === "fetching" ? now : state.dataUpdatedAt) < changedAt,
+    });
+  };
   const connect = () => {
-    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/live${seen === null ? "" : `?after=${seen}`}`);
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/feed${seen === null ? "" : `?after=${seen}`}`);
     socket = ws;
     let over = false;
     const down = (code?: number) => {
@@ -78,8 +89,8 @@ export function connectLiveFeed(client: QueryClient): () => void {
         return;
       }
       retries = 0;
-      // The first connection: what changed since the pages were read is not known.
-      if (seen === null || message.type === "reset") { seen = message.seq; everything(); }
+      if (message.type === "reset") { seen = message.seq; everything(); }
+      else if (seen === null) { seen = message.seq; if (message.ago !== null) olderThan(message.ago); }
       setLive(true);
     };
     ws.onclose = (e) => down(e?.code);

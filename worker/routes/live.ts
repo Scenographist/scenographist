@@ -1,10 +1,12 @@
-/** GET /api/live: the signed-in account's own live channel (#1144). `after` is the last number the page saw. */
+/** GET /api/feed: the signed-in account's own live channel (#1144). `after` is the last number the page saw. */
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { currentSessionId } from "../auth/session";
+import { rateLimit } from "../middleware/rateLimit";
 
 const live = new Hono<AppEnv>();
-live.get("/api/live", async (c) => {
+// Every page load opens one, so it must not spend the requests the page itself needs.
+live.get("/api/feed", rateLimit("RL_DEFAULT", "feed"), async (c) => {
   if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") return c.json({ error: "WebSocket upgrade required" }, 426);
   // An explicit cross-site Origin may not use a signed-in browser's session.
   const origin = c.req.header("Origin");

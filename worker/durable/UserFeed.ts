@@ -22,16 +22,17 @@ export class UserFeed extends DurableObject<Env> {
   private get sql() {
     this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS changes (seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, body TEXT NOT NULL)");
     // A table, not key-value storage, so that a database export is readable.
-    this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS last (id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL)");
+    this.ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS last (id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL, at INTEGER NOT NULL)");
     return this.ctx.storage.sql;
   }
   /** Outlives the changes, so a number is never used twice. */
-  private get seq(): number { return this.sql.exec<{ seq: number }>("SELECT seq FROM last").toArray()[0]?.seq ?? 0; }
+  private get last() { return this.sql.exec<{ seq: number; at: number }>("SELECT seq, at FROM last").toArray()[0]; }
+  private get seq(): number { return this.last?.seq ?? 0; }
 
   async publish(change: FeedChange): Promise<void> {
     const seq = this.seq + 1, now = Date.now();
     this.sql.exec("INSERT INTO changes VALUES (?, ?, ?)", seq, now, JSON.stringify(change));
-    this.sql.exec("INSERT INTO last VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET seq = excluded.seq", seq);
+    this.sql.exec("INSERT INTO last VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET seq = excluded.seq, at = excluded.at", seq, now);
     this.sql.exec("DELETE FROM changes WHERE seq <= ?", seq - KEPT);
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(now + KEPT_MS);
     await this.closeEndedSessions();
@@ -48,11 +49,11 @@ export class UserFeed extends DurableObject<Env> {
     const after = new URL(request.url).searchParams.get("after");
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
-    const seq = this.seq;
+    const last = this.last, seq = last?.seq ?? 0;
     // A number this object never gave means that its record was lost.
     const known = after !== null && /^\d{1,15}$/.test(after) && Number(after) <= seq;
     pair[1].serializeAttachment({ userId, sessionId, sent: known ? Number(after) : seq } satisfies Attached);
-    this.send(pair[1], { type: after !== null && !known ? "reset" : "hello", seq });
+    this.send(pair[1], after !== null && !known ? { type: "reset", seq } : { type: "hello", seq, ago: last ? Math.max(0, Date.now() - last.at) : null });
     this.flush(pair[1]);
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
