@@ -82,8 +82,16 @@ Images already did. A command sends `credits` in its `guard`.
 Repeat the id only when no reply arrived. The first run's jobs then come back. All credits of
 a run are reserved before anything is written, and a job that was not started gives its back.
 
-A scene breakdown is one charged call without a job row. Its id is the breakdown and the
-time of that run. Queue shows each job's charge from its reservation (`charge`), and images
+A scene breakdown is one charged call without a job row. Creating one and trying a failed one
+again both take `confirm`; the same confirmation again returns the first breakdown, or 409
+`already_submitted` for a retry. Without an approved price it is refused before anything is stored.
+Editing by written command has no price and nothing charges for it, so its model call is refused
+wherever work is charged.
+
+Work a connected app proposes is confirmed by approving the proposal, at the price shown there.
+A proposal has one id, whichever of its rows are approved, so a repeat after a failure finds the
+work the first try started.
+ Queue shows each job's charge from its reservation (`charge`), and images
 appear there once they have ended.
 
 ## States
