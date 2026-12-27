@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { EvidenceItem, EvidenceSourceDetail } from "@shared/project-evidence";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -28,8 +29,8 @@ export function actionsOf(item: EvidenceItem, items: EvidenceItem[], source: Evi
   return [...(item.status !== "confirmed" && !whyNotConfirm(item, source) ? ["confirm" as const] : []), "correct", ...(item.status !== "dismissed" ? ["dismiss" as const] : [])];
 }
 
-export function StatementRow({ item, items, source, shown, onShow, onAct }: {
-  item: EvidenceItem; items: EvidenceItem[]; source: EvidenceSourceDetail; shown: boolean; onShow: () => void; onAct: (action: ItemAction) => void;
+export function StatementRow({ item, items, source, shown, note, onShow, onAct }: {
+  item: EvidenceItem; items: EvidenceItem[]; source: EvidenceSourceDetail; shown: boolean; /** What else is to be said about it. */ note?: ReactNode; onShow: () => void; onAct: (action: ItemAction) => void;
 }) {
   const replacement = replacementOf(item, items), state = stateOfItem(item, replacement), blocked = whyNotConfirm(item, source);
   const undecided = !replacement && item.status !== "confirmed" && item.status !== "dismissed";
@@ -44,6 +45,7 @@ export function StatementRow({ item, items, source, shown, onShow, onAct }: {
         {item.rationale && <span className="block text-xs text-muted-foreground">Reason: {item.rationale}</span>}
       </button>
       {undecided && blocked && <p className="px-4 pb-2 text-xs">{blocked}</p>}
+      {note}
       {!replacement && <div className="flex flex-wrap gap-x-1 px-2 pb-1">
         {actionsOf(item, items, source).map((action) => <Button key={action} type="button" variant="ghost" id={actionId(action, item.id)} className="min-h-11 px-2 underline underline-offset-4"
           aria-label={`${LABELS[action]}: ${item.text}`} onClick={() => onAct(action)}>{LABELS[action]}</Button>)}

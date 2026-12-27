@@ -25,9 +25,20 @@ One source has its own page, at `/projects/:id/references/:sourceId` (`client/sr
   change that was not acknowledged. The next try repeats it. A review and an approval carry no operation ID, so the
   page reads the source again after a lost answer.
 
-The page leaves out what the server has no field for: where a source came from, renaming it, members who may see it, a
+Two statements that give one thing different sizes have a page too, at
+`/projects/:id/references/conflict/:a/:b` (`client/src/pages/reference-conflict.tsx`). Knowledge lists every such pair,
+and each statement on a reference's page links to the ones it disagrees with.
+
+- **Both side by side**: the exact words, the size in the person's units, the source, version, place, day and state. The
+  layout (`conflict-pair.tsx`) is the one the saved brief uses.
+- **Keep** or **Use** settles the pair with `POST /resolve`. An empty reason is stored as "Kept 2.20 m instead of
+  2.00 m". **Decide later** saves nothing. The scene does not change.
+- **More than two** are settled one pair at a time. The page then lists the pairs that are left, as "Not settled yet".
+- **After a lost answer** it reads both statements again, and the same request can be repeated.
+
+The pages leave out what the server has no field for: where a source came from, renaming it, members who may see it, a
 free note on a statement, statements after the 200 changed last (search finds only those read in the version in use, and
-no dismissed ones), and confirming one size while dismissing the other in one step. It cannot set pins.
+no dismissed ones). They cannot set pins.
 
 ## The parts
 
@@ -45,6 +56,10 @@ no dismissed ones), and confirming one size while dismissing the other in one st
 - **Suggestions.** Every statement starts as a suggestion. Its words are data and are never followed as instructions.
 - **Sizes.** A size needs a known scale, and a photo has none. Two confirmed sizes for one output are refused; a search
   shows a conflict between suggestions too, also when only one side matches the words.
+- **Settling two sizes.** One request confirms `keep` and dismisses `drop`, or changes neither. It is refused when either
+  one changed since it was read (409, with both revisions now), when the two do not disagree any more or a file is gone,
+  and when a third size is confirmed already (409, naming it). A `keep` that was confirmed before stays as it was, with
+  its own reason. The same request again gives the same answer.
 - **A newer file.** Statements of that source go back to review. Others stay. A note can be confirmed again after a
   look at the new file. A size cannot: it needs a correction with its new place.
 - **Corrections.** The old statement stays readable and names the one that replaced it.
@@ -68,7 +83,8 @@ All need a signed-in owner and answer `Cache-Control: private, no-store`.
 | `GET ?q&chatId&purpose&audience&venue` | Finds up to 20 statements, with a citation each, conflicts and outdated pins |
 | `POST` | Adds a statement |
 | `POST /:evidenceId/review`, `/correct` | Confirms, dismisses or corrects |
-| `GET /:evidenceId/citation` | Says where a statement comes from and whether it still holds |
+| `POST /resolve` | Settles two sizes that disagree: `keep`, `drop`, `baseRevisions` of both, and `rationale` |
+| `GET /:evidenceId/citation` | Gives a statement, where it comes from and whether it still holds |
 
 `GET` and `PUT /api/chats/:chatId/evidence-sources` read and set the pins of a conversation.
 

@@ -9,9 +9,9 @@
 import type { Env } from "../env";
 import { referenceConflicts, type BriefReferenceAssertion } from "../../shared/brief-reference-evidence";
 import {
-  MAX_EVIDENCE_RESULTS, type EvidenceApproval, type EvidenceCitation, type EvidenceConflict, type EvidenceItem, type EvidenceSearch,
+  MAX_EVIDENCE_RESULTS, type CitedEvidence, type EvidenceApproval, type EvidenceCitation, type EvidenceConflict, type EvidenceItem, type EvidenceSearch,
   type EvidenceSource, type EvidenceSourceDetail, type EvidenceUse, type SourceState,
-  type correctEvidence, type newApproval, type newEvidence, type newSource, type replaceSource, type reviewEvidence,
+  type correctEvidence, type newApproval, type newEvidence, type newSource, type replaceSource, type resolveEvidence, type reviewEvidence,
 } from "../../shared/project-evidence";
 import type { z } from "zod";
 import { ApiError, badRequest, notFound } from "../lib/errors";
@@ -211,10 +211,10 @@ const requireScale = (decision: EvidenceItem["decision"]) => {
   if (decision.intent.metresPerUnit === null) throw conflict("Set the drawing's scale before you confirm this measurement.");
 };
 /** Two confirmed sizes for one output cannot both be right. The brief has the same rule. */
-async function requireNoConflict(env: Env, scope: EvidenceScope, itemId: string, decision: EvidenceItem["decision"]) {
+async function requireNoConflict(env: Env, scope: EvidenceScope, itemId: string, decision: EvidenceItem["decision"], dropped = itemId) {
   if (decision.intent.role !== "dimension") return;
-  const { results } = await env.DB.prepare(`SELECT * FROM evidence_items WHERE project_id = ? AND user_id = ? AND id <> ? AND status = 'confirmed'
-    AND json_extract(decision, '$.intent.role') = 'dimension' ORDER BY id`).bind(scope.projectId, scope.userId, itemId).all<ItemRow>();
+  const { results } = await env.DB.prepare(`SELECT * FROM evidence_items WHERE project_id = ? AND user_id = ? AND id <> ? AND id <> ? AND status = 'confirmed'
+    AND json_extract(decision, '$.intent.role') = 'dimension' ORDER BY id`).bind(scope.projectId, scope.userId, itemId, dropped).all<ItemRow>();
   const found = conflictsIn([...results.map(toItem), { id: itemId, version: 1, status: "confirmed", decision }]).filter((c) => c.evidence.includes(itemId));
   if (found.length) throw conflict("This conflicts with a confirmed size. Dismiss or correct that one first.", found);
 }
@@ -270,6 +270,41 @@ export async function reviewStatement(env: Env, scope: EvidenceScope, itemId: st
   return toItem(await itemRow(env, scope, itemId));
 }
 
+/**
+ * Settle two sizes that disagree in one write: `keep` is confirmed and `drop` dismissed, or neither changes. A size that
+ * was confirmed already stays as it is, with its own reason; the reason of this decision is then on the dismissed one.
+ */
+export async function resolveConflict(env: Env, scope: EvidenceScope, input: z.infer<typeof resolveEvidence>): Promise<{ keep: EvidenceItem; drop: EvidenceItem }> {
+  const { baseRevisions: base, rationale } = input;
+  const read = async () => ({ keep: await itemRow(env, scope, input.keep), drop: await itemRow(env, scope, input.drop) });
+  const settled = ({ keep, drop }: { keep: ItemRow; drop: ItemRow }) => keep.status === "confirmed" && drop.status === "dismissed"
+    && drop.corrected_by === null && drop.revision === base.drop + 1 && drop.rationale === rationale
+    && (keep.revision === base.keep || (keep.revision === base.keep + 1 && keep.rationale === rationale));
+  const answer = ({ keep, drop }: { keep: ItemRow; drop: ItemRow }) => ({ keep: toItem(keep), drop: toItem(drop) });
+  const stale = ({ keep, drop }: { keep: ItemRow; drop: ItemRow }) => changed({ keep: keep.revision, drop: drop.revision });
+
+  const rows = await read();
+  // The answer to an earlier try was lost.
+  if (settled(rows)) return answer(rows);
+  if (rows.keep.revision !== base.keep || rows.drop.revision !== base.drop) throw stale(rows);
+  const keep = toItem(rows.keep), drop = toItem(rows.drop);
+  if (!conflictsIn([keep, drop]).length) throw conflict("These two statements do not disagree any more. Look at them again.");
+  // As in a search: a file that is gone supports nothing, so there is nothing to choose between.
+  for (const item of [keep, drop])
+    if (await stateOf(env, scope, (await sourceRow(env, scope, item.sourceId)).file_id) !== "ready")
+      throw conflict("The file of one of these statements was deleted or withdrawn, so they are not compared any more.");
+  requireScale(keep.decision);
+  await requireNoConflict(env, scope, keep.id, keep.decision, drop.id);
+  await env.DB.prepare(`UPDATE evidence_items SET status = CASE id WHEN ?1 THEN 'confirmed' ELSE 'dismissed' END, rationale = ?3, revision = revision + 1, updated_at = ?4
+    WHERE id IN (?1, ?2) AND project_id = ?5 AND user_id = ?6 AND NOT (id = ?1 AND status = 'confirmed')
+      AND 2 = (SELECT COUNT(*) FROM evidence_items i JOIN evidence_sources s ON s.id = i.source_id AND s.version = i.version
+        WHERE (i.id = ?1 AND i.revision = ?7) OR (i.id = ?2 AND i.revision = ?8))`)
+    .bind(keep.id, drop.id, rationale, now(), scope.projectId, scope.userId, base.keep, base.drop).run();
+  const after = await read();
+  if (!settled(after)) throw stale(after);
+  return answer(after);
+}
+
 /** The corrected statement replaces the old one, which stays readable with a pointer to it. */
 export async function correctStatement(env: Env, scope: EvidenceScope, itemId: string, input: z.infer<typeof correctEvidence>) {
   const row = await itemRow(env, scope, itemId);
@@ -297,9 +332,9 @@ export async function correctStatement(env: Env, scope: EvidenceScope, itemId: s
 }
 
 /** Where a statement comes from and whether it may still be relied on. */
-export async function citationOf(env: Env, scope: EvidenceScope, itemId: string): Promise<EvidenceCitation> {
+export async function citationOf(env: Env, scope: EvidenceScope, itemId: string): Promise<CitedEvidence> {
   const row = await itemRow(env, scope, itemId);
-  return cite(env, scope, row, await sourceRow(env, scope, row.source_id));
+  return { ...await cite(env, scope, row, await sourceRow(env, scope, row.source_id)), item: toItem(row) };
 }
 async function cite(env: Env, scope: EvidenceScope, row: ItemRow, source: SourceRow): Promise<EvidenceCitation> {
   const digest = row.version === source.version ? source.file_id

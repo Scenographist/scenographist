@@ -4,8 +4,8 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { z } from "zod";
 import type { FileReference, ProjectFile } from "@shared/files";
 import type {
-  EvidenceCitation, EvidenceItem, EvidenceSearch, EvidenceSource, EvidenceSourceDetail,
-  correctEvidence, newApproval, newEvidence, reviewEvidence,
+  CitedEvidence, EvidenceConflict, EvidenceItem, EvidenceSearch, EvidenceSource, EvidenceSourceDetail,
+  correctEvidence, newApproval, newEvidence, resolveEvidence, reviewEvidence,
 } from "@shared/project-evidence";
 import type { Scene } from "@shared/scene";
 import { projectFilesKey } from "@/components/project/project-files-panel";
@@ -129,7 +129,27 @@ export const loadFileUses = async (projectId: string, fileId: string) =>
 export const deleteFile = (account: string | undefined, projectId: string, fileId: string) =>
   write<void>(account, "DELETE", `${fileUrl(projectId, fileId)}?confirm=used`);
 export const loadCitation = async (projectId: string, itemId: string) =>
-  await (await apiRequest("GET", `${base(projectId)}/${encodeURIComponent(itemId)}/citation`)).json() as EvidenceCitation;
+  await (await apiRequest("GET", `${base(projectId)}/${encodeURIComponent(itemId)}/citation`)).json() as CitedEvidence;
+
+/** Every pair of sizes in the project that disagree. The server names them whatever is searched for. */
+const loadConflicts = async (projectId: string) => (await (await apiRequest("GET", base(projectId))).json() as EvidenceSearch).conflicts;
+export const useConflicts = (projectId: string, enabled: boolean) =>
+  useQuery({ queryKey: [...evidenceKey(projectId), "conflicts"], queryFn: () => loadConflicts(projectId), enabled, staleTime: 0 });
+
+/** Two statements, null for one that is not found, and all that disagrees in the project. */
+export interface Pair { sides: (CitedEvidence | null)[]; conflicts: EvidenceConflict[] }
+export const loadPair = async (projectId: string, a: string, b: string): Promise<Pair> => {
+  const one = (itemId: string) => loadCitation(projectId, itemId).catch((error) => { if (errorStatus(error) === 404) return null; throw error; });
+  const [first, second, conflicts] = await Promise.all([one(a), one(b), loadConflicts(projectId)]);
+  return { sides: [first, second], conflicts };
+};
+export const pairKey = (projectId: string, a: string, b: string) => [...evidenceKey(projectId), "pair", a, b];
+export const usePair = (projectId: string, a: string, b: string) =>
+  useQuery({ queryKey: pairKey(projectId, a, b), queryFn: () => loadPair(projectId, a, b), staleTime: 0, refetchOnWindowFocus: true });
+export type Resolution = z.input<typeof resolveEvidence>;
+/** Safe to repeat with the same body: both changes are saved, or neither. */
+export const resolvePair = (account: string | undefined, projectId: string, body: Resolution) =>
+  write<{ keep: EvidenceItem; drop: EvidenceItem }>(account, "POST", `${base(projectId)}/resolve`, body);
 
 /** What the newest statements of the project are about, so that a name is written the same way twice. */
 export const useProjectNames = (projectId: string, enabled: boolean) =>

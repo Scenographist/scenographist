@@ -233,6 +233,94 @@ describe("statements", () => {
     expect(await cite(a, two)).toMatchObject({ state: "not-confirmed" });
   });
 
+  describe("settled in one step", () => {
+    const settle = (keep: EvidenceItem, drop: EvidenceItem, over: object = {}, project = a, user = owner) => call<{ keep: EvidenceItem; drop: EvidenceItem; error?: string }>(user, at(project, "/resolve"), "POST",
+      { keep: keep.id, drop: drop.id, baseRevisions: { keep: keep.revision, drop: drop.revision }, rationale: "Measured on site", ...over });
+    const stored = async () => (await env.DB.prepare("SELECT id, status, rationale, revision, updated_at, corrected_by FROM evidence_items ORDER BY id").all()).results;
+    let plan1: EvidenceSource, plan2: EvidenceSource;
+    const wall = async (source: EvidenceSource, metres: number, decision = about(source.fileId, width(metres))) => (await say(a, source, `Wall ${metres} m`, decision)).body;
+    beforeEach(async () => { plan1 = await addSource(a, await plan(a, "alpha")); plan2 = await addSource(a, await plan(a, "beta")); });
+
+    it("confirms one and dismisses the other, once, also when the request is repeated", async () => {
+      const one = await wall(plan1, 4), two = await wall(plan2, 5);
+      const res = await requestAs(owner, at(a, "/resolve"), json("POST", { keep: two.id, drop: one.id, baseRevisions: { keep: 1, drop: 1 }, rationale: "Measured on site" }));
+      expect([res.status, res.headers.get("Cache-Control")]).toEqual([200, "private, no-store"]);
+      const first = await res.json();
+      expect(first).toMatchObject({ keep: { id: two.id, status: "confirmed", revision: 2, rationale: "Measured on site" }, drop: { id: one.id, status: "dismissed", revision: 2, rationale: "Measured on site" } });
+      const after = await stored();
+      expect((await settle(two, one)).body).toEqual(first);
+      expect(await stored()).toEqual(after);
+      // Another decision about what was seen then is not a repeat.
+      expect((await settle(two, one, { rationale: "Another reason" })).status).toBe(409);
+      expect((await settle(one, two)).status).toBe(409);
+      expect(await stored()).toEqual(after);
+      expect((await find(a)).conflicts).toEqual([]);
+      expect(await cite(a, one)).toMatchObject({ state: "not-confirmed", item: { id: one.id, text: "Wall 4 m", status: "dismissed" } });
+    });
+
+    it("replaces a confirmed size, and leaves a kept one that was confirmed with its own reason", async () => {
+      const one = await confirmed(a, plan1, "Wall 4 m", about(plan1.fileId, width(4))), two = await wall(plan2, 5), three = await wall(plan2, 6);
+      const kept = await settle(one, two);
+      expect(kept.body).toMatchObject({ keep: one, drop: { status: "dismissed", rationale: "Measured on site" } });
+      expect((await settle(one, two)).body).toEqual(kept.body);
+      expect((await settle(three, one)).body).toMatchObject({ keep: { status: "confirmed" }, drop: { id: one.id, status: "dismissed" } });
+      expect(texts(await find(a))).toEqual(["Wall 6 m"]);
+    });
+
+    it("changes neither when one of them changed meanwhile, and says so", async () => {
+      const one = await wall(plan1, 4), two = await wall(plan2, 5);
+      await replace(a, plan2, await plan(a, "beta 2"));
+      const before = await stored();
+      for (const [keep, drop] of [[one, two], [two, one]]) {
+        const refused = await settle(keep, drop);
+        expect(refused.status).toBe(409);
+        expect(refused.body).toMatchObject({ error: "This changed since you opened it. Reload and try again.", details: { keep: keep === one ? 1 : 2, drop: drop === one ? 1 : 2 } });
+      }
+      expect(await stored()).toEqual(before);
+    });
+
+    it("applies one of two decisions made together", async () => {
+      const one = await wall(plan1, 4), two = await wall(plan2, 5);
+      const both = await Promise.all([settle(one, two), settle(two, one)]);
+      expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+      expect((await stored()).map((row) => row.status).sort()).toEqual(["confirmed", "dismissed"]);
+    });
+
+    it("refuses what does not disagree, cannot be confirmed, or has no file any more", async () => {
+      const one = await wall(plan1, 4), same = await wall(plan2, 4), door = await wall(plan2, 5, about(plan2.fileId, width(5), ["door"])), unscaled = await wall(plan2, 5, about(plan2.fileId, width(5, null)));
+      const photo = await wall(plan2, 6, { ...about(plan2.fileId, width(6)), locator: { kind: "image", fileId: plan2.fileId, region: box } } as ReturnType<typeof about>);
+      const before = await stored();
+      for (const other of [same, door, unscaled]) {
+        const refused = await settle(one, other);
+        expect([refused.status, refused.body.error]).toEqual([409, "These two statements do not disagree any more. Look at them again."]);
+      }
+      expect((await settle(photo, one)).body.error).toContain("A photo has no scale");
+      expect((await settle(one, one)).status).toBe(400);
+      expect((await settle(one, photo, { rationale: " " })).status).toBe(400);
+      await env.BUCKET.delete((await env.BUCKET.list()).objects.map((o) => o.key).filter((key) => key.endsWith(plan2.fileId)));
+      expect((await settle(one, photo)).body.error).toContain("deleted or withdrawn");
+      expect(await stored()).toEqual(before);
+    });
+
+    it("works on one pair at a time, and a third confirmed size is named", async () => {
+      const one = await confirmed(a, plan1, "Wall 4 m", about(plan1.fileId, width(4))), two = await wall(plan2, 5), three = await wall(plan2, 6);
+      expect((await find(a)).conflicts).toHaveLength(3);
+      const refused = await settle(two, three);
+      expect([refused.status, refused.text.includes(one.id)]).toEqual([409, true]);
+      await settle(one, two);
+      expect((await find(a)).conflicts.map((c) => c.evidence)).toEqual([[one.id, three.id].sort()]);
+    });
+
+    it("finds nothing of another project or account", async () => {
+      const inB = await addSource(b, await plan(b, "gamma")), one = await wall(plan1, 4), two = await wall(plan2, 5);
+      const foreign = (await say(b, inB, "Wall 5 m", about(inB.fileId, width(5)))).body, before = await stored();
+      const never = await settle(one, { ...two, id: "evd-never" });
+      for (const refused of [await settle(one, foreign), await settle(foreign, one), await settle(one, two, {}, b)]) expect([refused.status, refused.body.error]).toEqual([404, never.body.error]);
+      expect((await settle(one, two, {}, a, other)).status).toBe(404);
+      expect(await stored()).toEqual(before);
+    });
+  });
+
   it("answers at most 20 and says when there is more", async () => {
     const source = await addSource(a, await plan(a, "alpha"));
     for (let i = 0; i < 21; i++) await say(a, source, `Note ${i}`);

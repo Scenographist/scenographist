@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { ConflictPair } from "@/components/references/conflict-pair";
 import { formatLength } from "@/lib/units";
 import { resolveReferenceConflict } from "@/lib/brief-draft-client";
 import { SourceRegion } from "./source-region";
@@ -79,23 +79,14 @@ export function ReferenceConflicts({ projectId, draft, disabled, onDraft, onStal
           <fieldset key={key} className="space-y-1 border-l-2 pl-2">
             <legend>Conflicting {conflict.axis}: {length(current)} / {length(proposed)}</legend>
             <p>Current: {length(current)} from {sourceName(current)}{current.status === "confirmed" ? ", confirmed" : ""}. Other: {length(proposed)} from {sourceName(proposed)}.</p>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {[current, proposed].map(source => (
-                <div key={source.id} className="min-w-0 space-y-1">
-                  <p className="font-medium">{length(source)} · {sourceName(source)}</p>
-                  <SourceRegion projectId={projectId} brief={draft.brief} assertion={source} />
-                </div>
-              ))}
-            </div>
-            <label className="block">Reason (optional)
-              <Input maxLength={300} value={reasons[key] ?? ""} disabled={disabled || pending}
-                onChange={e => setReasons(all => ({ ...all, [key]: e.target.value }))} />
-            </label>
-            <div className="flex flex-wrap gap-2">
-              {button(current, proposed, "Keep current")}
-              {button(proposed, current, "Propose change")}
-            </div>
-            <p className="text-muted-foreground">{photo ? "A photo cannot set a dimension. " : ""}This records the decision. It does not change the scene.</p>
+            <ConflictPair
+              sides={[current, proposed].map(source => ({ id: source.id, title: `${length(source)} · ${sourceName(source)}`,
+                children: <SourceRegion projectId={projectId} brief={draft.brief} assertion={source} /> }))}
+              decision={{
+                reason: reasons[key] ?? "", disabled: disabled || pending, onReason: reason => setReasons(all => ({ ...all, [key]: reason })),
+                buttons: <>{button(current, proposed, "Keep current")}{button(proposed, current, "Propose change")}</>,
+                note: <p>{photo ? "A photo cannot set a dimension. " : ""}This records the decision. It does not change the scene.</p>,
+              }} />
           </fieldset>
         );
       })}
