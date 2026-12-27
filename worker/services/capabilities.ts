@@ -301,6 +301,9 @@ export function evaluateCapabilities(
       [state, reason] = ["disabled", "ceiling_missing"];
     else if (s.model && !(decision = assistanceModelDecision(s.model.id, s.model.role)).ok)
       [state, reason] = ["disabled", decision.reason];
+    // Nothing charges for a written command yet (sceneCommands.ts).
+    else if (s.model && (!studioJobs.approved || (s.id === "analysis.commands" && studioJobs.charge)))
+      [state, reason] = ["disabled", "price_missing"];
     else if (s.provider && failing.has(s.provider))
       [state, reason, since] = ["unavailable", "provider_failing", failing.get(s.provider)!];
     else [state, reason] = ["available", "ok"];
