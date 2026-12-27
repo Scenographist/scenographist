@@ -62,9 +62,9 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   mobile: boolean;
   /** quiet: chosen from the list by key, so the inspector stays closed until Enter. */
   onSelect: (id: string, extend: boolean, quiet?: boolean) => void;
-  /** Enter on a row: open the inspector on this object. */
+  /** Enter on a row: go to this object's sizes. */
   onOpen: (id: string, how: "key" | "pointer") => void;
-  /** Desktop: the inspector takes this place while it is open. */
+  /** Desktop: its row in Precision is closed. */
   hidden?: boolean;
   announce: (text: string) => void;
   /** Close what lies over the list. */
@@ -222,10 +222,10 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   return (
     <section aria-labelledby={`${ids}-heading`} data-testid="guided-object-list"
       style={fills ? { flex: fills === "page" ? "none" : "1 1 0%", maxHeight: "none" } : roomy ? { flex: "1.8 1 0%", maxHeight: "none" } : undefined}
-      // Desktop: a compact panel over the scene's left edge, so the scene keeps
-      // most of the screen (#5); phone: a short strip under the canvas.
+      // Desktop: a row of Precision, so the scene keeps most of the screen (#5);
+      // phone: a short strip under the canvas.
       className={cn("flex min-h-0 flex-col text-xs", hidden && "hidden",
-        mobile ? cn("max-h-[calc(20vh-0.75rem)] shrink-0 gap-1 overflow-y-auto border-t bg-background px-2 py-1", !large && "[@media(max-height:499px)]:max-h-none [@media(max-height:499px)]:w-52 [@media(max-height:499px)]:border-l [@media(max-height:499px)]:border-t-0") : "gap-1.5 overflow-y-auto p-2 absolute left-2 top-12 z-20 max-h-[calc(100%-7.5rem)] w-60 rounded-md border bg-background/90")}>
+        mobile ? cn("max-h-[calc(20vh-0.75rem)] shrink-0 gap-1 overflow-y-auto border-t bg-background px-2 py-1", !large && "[@media(max-height:499px)]:max-h-none [@media(max-height:499px)]:w-52 [@media(max-height:499px)]:border-l [@media(max-height:499px)]:border-t-0") : "gap-1.5")}>
       <div className={cn("flex items-center gap-2", mobile && !large && "[@media(max-height:499px)]:flex-wrap")}>
         <h2 id={`${ids}-heading`} className="font-serif text-lg leading-none">Objects</h2>
         <span className="text-muted-foreground">{objects.length}{mobile ? "" : ` · ${order}`}</span>
@@ -268,7 +268,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
                 <Button size="sm" variant="outline" type="button" className={touch} aria-keyshortcuts="[" disabled={!edges.previous} onClick={previousCue}>Previous cue</Button>
                 <Button size="sm" variant="outline" type="button" className={touch} aria-keyshortcuts="]" disabled={!edges.next} onClick={nextCue}>Next cue</Button>
               </div>
-            ) : <p className="text-muted-foreground">No cues in this scene's score yet. Rehearse, in Scene tools, authors them.</p>}
+            ) : <p className="text-muted-foreground">No cues in this scene's score yet. {mobile ? "Rehearse, in Scene tools," : "Rehearsal, in Precision,"} authors them.</p>}
           </div>
           <ul className="space-y-0.5 text-muted-foreground">
             <li>Reduced motion · {reducedMotion ? "on" : "off"} (system setting) · Studio camera changes cut, never fly</li>
@@ -280,9 +280,8 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
       {!mobile && find}
       {needle && !shown.length && <p role="status" className="text-muted-foreground">No objects{rooms ? " or rooms" : ""} match “{filter.trim()}”.</p>}
       {shown.length > 0 && (
-        <Box role="listbox" aria-label="Scene objects" aria-multiselectable="true" className={mobile ? undefined : "flex-1 overflow-y-auto"}
-          // Three rows stay in view beside long captions; the panel itself scrolls then.
-          style={mobile ? undefined : { minHeight: `${Math.min(shown.length, 3) * 1.75}rem` }}>
+        <Box role="listbox" aria-label="Scene objects" aria-multiselectable="true" // A long list scrolls by itself, so what comes after it in Precision stays near.
+          className={mobile ? undefined : "max-h-[40dvh] overflow-y-auto"}>
           {!rooms ? shown.map(row) : groups.map((group) => (
             <div key={group.id} role="group" aria-label={[group.label, group.stops].filter(Boolean).join(" · ")}>
               <p aria-hidden className={cn("flex flex-wrap items-baseline gap-x-2 px-2 text-muted-foreground", !mobile && "pb-0.5 pt-1.5")}>

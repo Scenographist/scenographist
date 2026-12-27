@@ -72,7 +72,7 @@ async function pixelChange(page: Page, a: Buffer, b: Buffer) {
   }, [a.toString('base64'), b.toString('base64')] as const);
 }
 
-test('desktop: open a bench by keyboard, edit it, dismiss the inspector, lose 3D, continue in the list and recover without losing work', async ({ page, context }) => {
+test('desktop: go to a bench by keyboard, edit it, come back to the list, lose 3D, continue in the list and recover without losing work', async ({ page, context }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const scene = await harbour(context, 'object-list-desktop');
   const errors: string[] = [];
@@ -92,31 +92,30 @@ test('desktop: open a bench by keyboard, edit it, dismiss the inspector, lose 3D
   await expect(row('Bench 1')).toHaveAttribute('tabindex', '-1');
   await expect(announcer).toHaveText('Bench 2, 1.8 m, 2 of 4.');
   await expect(page.getByTestId('guided-list-status')).toHaveText('Bench 2 selected · 2 of 4');
-  // In step with the plan's selection bar; the inspector waits for Enter.
+  // In step with the scene; the sizes wait for Enter.
   await expect(page.getByTestId('guided-selection-bar')).toContainText('Selected Bench 2');
-  await expect(panel).toHaveCount(0);
+  await expect(panel.getByLabel('Width', { exact: true })).not.toBeFocused();
   // Status is text plus a mark, never colour alone.
   await expect(row('Bench 2')).toContainText('selected');
 
-  // Enter opens the inspector on Length; Enter applies a typed dimension.
+  // Enter goes to Width; Enter applies a typed dimension.
   await page.keyboard.press('Enter');
-  const length = panel.getByLabel('Length', { exact: true });
+  const length = panel.getByLabel('Width', { exact: true });
   await expect(length).toBeFocused();
   await length.fill('2.4');
   await length.press('Enter');
   await expect.poll(async () => (await bench(context, scene.id)).size.width).toBe(2.4);
-  await expect(page.getByTestId('guided-applied')).toContainText('Length 2.40 m applied · was 1.80 m');
-  await expect(announcer).toHaveText('Length 2.40 m applied.');
+  await expect(page.getByTestId('guided-applied')).toContainText('Width 2.40 m applied · was 1.80 m');
+  await expect(announcer).toHaveText('Width 2.40 m applied.');
   await expect(page.getByTestId('guided-save-state')).toHaveText(/All changes saved/);
 
-  // Esc dismisses the inspector; focus lands on the same row, still selected and marked edited.
+  // Esc leaves the sizes; focus lands on the same row, still selected and marked edited.
   await page.keyboard.press('Escape');
-  await expect(panel).toHaveCount(0);
   await expect(row('Bench 2')).toBeFocused();
   await expect(row('Bench 2')).toHaveAttribute('aria-selected', 'true');
   await expect(row('Bench 2')).toContainText('edited');
   await expect(row('Bench 2')).toContainText('2.4 m');
-  await expect(announcer).toHaveText('Inspector closed. Bench 2, selected.');
+  await expect(announcer).toHaveText('Bench 2, selected.');
   await expect(page.getByTestId('guided-list-status')).toHaveText('Bench 2 selected · 2 of 4 · edited');
 
   // Options is the one disclosure: Measure to… (non-drag) and cue navigation by key.
@@ -174,9 +173,9 @@ test('desktop: open a bench by keyboard, edit it, dismiss the inspector, lose 3D
   await page.keyboard.press('ArrowUp');
   await expect(row('Bench 2')).toBeFocused();
   await expect(outline).toContainText('Bench 2 · 2.4 m · selected');
-  // The inspector still opens and closes from the list while 3D is paused.
+  // The sizes are still a key away from the list while 3D is paused.
   await page.keyboard.press('Enter');
-  await expect(panel.getByLabel('Length', { exact: true })).toHaveValue('2.4');
+  await expect(panel.getByLabel('Width', { exact: true })).toHaveValue('2.4');
   await page.keyboard.press('Escape');
   await expect(row('Bench 2')).toBeFocused();
 
@@ -229,7 +228,7 @@ test('phone 390 × 844 with touch and reduced motion: the list under the model, 
     const sheet = sizePanel(page, 'Bench 2');
     await expect(sheet).toBeVisible();
     await expect(page.getByTestId('guided-selection-bar')).toBeHidden();
-    const length = sheet.getByLabel('Length', { exact: true });
+    const length = sheet.getByLabel('Width', { exact: true });
     await length.fill('2.4');
     await length.press('Enter');
     await expect.poll(async () => (await bench(context, scene.id)).size.width).toBe(2.4);

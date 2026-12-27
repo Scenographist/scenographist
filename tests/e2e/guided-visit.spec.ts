@@ -111,10 +111,13 @@ test('a covered visit stops, and another scene starts at its own beginning', asy
   await openObjects(page);
   await captions.getByRole('button', { name: 'Play visit' }).click();
   await expect(time).toHaveText('00:01 / 00:08');
+  // Picking an object leaves it playing: its sizes are beside the list. Closing Precision stops it.
   await page.getByRole('option', { name: 'Reveal table' }).click();
+  await expect(captions.getByRole('button', { name: 'Pause visit' })).toBeVisible();
+  await closeSizes(page, 'Reveal table');
   await expect(captions).toBeHidden();
   await page.waitForTimeout(2500);
-  await closeSizes(page, 'Reveal table');
+  await openObjects(page);
   await expect(captions.getByRole('button', { name: 'Play visit' })).toBeVisible();
   expect(Number((await time.textContent())!.slice(3, 5))).toBeLessThan(3);
 

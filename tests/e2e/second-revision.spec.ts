@@ -53,7 +53,7 @@ test('Guided aperture revision survives undo, review and four frozen handoffs', 
   await openObjects(page);
   await row.focus();
   await page.keyboard.press('Enter');
-  const length = sizePanel(page, 'Display aperture').getByLabel('Length', { exact: true });
+  const length = sizePanel(page, 'Display aperture').getByLabel('Width', { exact: true });
   await expect(length).toBeFocused();
   await length.fill('2.2');
   await length.press('Enter');

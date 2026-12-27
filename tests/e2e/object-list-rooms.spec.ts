@@ -43,6 +43,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   await expect(page.getByTestId('guided-room')).toHaveText('Room 3 · Dwell · stop 3');
   await shot('rooms-panel');
   await closeSizes(page, 'Display stand');
+  await openObjects(page);
   await page.getByLabel('Find objects by name or room').fill('');await option('Display stand').focus();
 
   // Moved to another room, it is listed there.

@@ -83,7 +83,7 @@ test("Apply saves a take, and the header's Undo puts the bench back", async ({ p
   await info.attach("ask-applied-1440", { body: await page.screenshot(), contentType: "image/png" });
   expect(await x()).toBe(3);
   // A hand edit after it is undone first, then the request.
-  const width = sizePanel(page, "Bench").getByLabel("Length", { exact: true });
+  const width = sizePanel(page, "Bench").getByLabel("Width", { exact: true });
   await pickObject(page, "Bench");
   await width.fill("2.5");
   await width.press("Enter");

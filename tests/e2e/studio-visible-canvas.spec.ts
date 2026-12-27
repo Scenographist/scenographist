@@ -92,7 +92,7 @@ test('the dock starts collapsed, remembers the person, and not what the app open
 
   // The app opens it for a Rehearsal request; a reload is back at the default.
   await toSimple(page);
-  await (await openTools(page)).getByRole('button', { name: 'Rehearse', exact: true }).click();
+  await (await openTools(page)).getByRole('button', { name: 'Rehearsal', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Rehearsal dock contents' })).toBeFocused();
   await page.reload();
   await expect(expand).toBeVisible({ timeout: 30_000 });
@@ -317,6 +317,8 @@ test('Guided keeps a usable scene and a reachable object list at every size', as
   for (const [width, height] of SIZES) {
     await page.setViewportSize({ width, height });
     const at = `${width}×${height}`;
+    // A wide window has the list in Precision, beside the scene.
+    await openObjects(page);
     await expect(async () => {
       const views = await canvases(page);
       expect(views, at).toHaveLength(1);

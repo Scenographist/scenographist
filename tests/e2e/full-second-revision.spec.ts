@@ -58,7 +58,7 @@ test('Take B widens the aperture, reorders the route, moves the emitter and shif
     await page.keyboard.press('Enter');
     return sizePanel(page, name);
   };
-  const length = (await open('Display aperture')).getByLabel('Length', { exact: true });
+  const length = (await open('Display aperture')).getByLabel('Width', { exact: true });
   await length.fill('2.2');
   await length.press('Enter');
   await expect.poll(async () => objectOf(await read(), 'opening').size.width).toBe(2.2);

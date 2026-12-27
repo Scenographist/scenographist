@@ -6,16 +6,19 @@ import { lengthInput, parseLength, readableNumber, settleLength, type DisplayUni
 /** Convert only an intentional, valid edit. Never save a rounded readout on
  * blur, preference changes, remounts or rerenders. Bounds are canonical metres.
  * `positive` is for sizes: any length above zero is accepted, however small. */
-export function LengthInput({ value, onCommit, onDraft, onEmpty, units: explicit, min, max, positive, ...props }: Omit<ComponentProps<typeof Input>, 'value'|'defaultValue'|'onChange'|'onBlur'|'type'|'min'|'max'> & {
+export function LengthInput({ value, onCommit, onDraft, typed, onEmpty, units: explicit, min, max, positive, ...props }: Omit<ComponentProps<typeof Input>, 'value'|'defaultValue'|'onChange'|'onBlur'|'type'|'min'|'max'> & {
   value: number | undefined; onCommit: (metres: number) => void;
   /** What the text means as it is typed: metres, or null while it is not a length in bounds. */
   onDraft?: (metres: number | null) => void;
+  /** Text to go on with, typed in a field that stood elsewhere before the layout changed. */
+  typed?: string;
   onEmpty?: () => void; units?: DisplayUnits; min?: number; max?: number; positive?: boolean;
 }) {
   const current = useDisplayUnits(), units = explicit ?? current;
   const initial = value === undefined ? '' : lengthInput(positive ? value : settleLength(value), units), id = useId();
   const ref = useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = useState(initial), [error, setError] = useState('');
+  const goesOn = useRef(typed !== undefined);
+  const [draft, setDraft] = useState(typed ?? initial), [error, setError] = useState('');
   const outside = (v: number) => (positive && v <= 0) || (min !== undefined && v < min) || (max !== undefined && v > max);
   const read = (text: string) => {
     const v = parseLength(text, units);
@@ -23,7 +26,7 @@ export function LengthInput({ value, onCommit, onDraft, onEmpty, units: explicit
     if (value !== undefined && (text === initial || (v !== null && v === parseLength(initial, units)))) return value;
     return v === null || outside(v) ? null : v;
   };
-  useEffect(() => { setDraft(initial); setError(''); ref.current?.setCustomValidity(''); }, [initial, units]);
+  useEffect(() => { if (goesOn.current) { goesOn.current = false; return; } setDraft(initial); setError(''); ref.current?.setCustomValidity(''); }, [initial, units]);
   return <>
     <Input {...props} ref={ref} type="text" inputMode="text" value={draft} aria-invalid={!!error} aria-describedby={error ? id : props['aria-describedby']}
       title={units === 'imperial' ? 'Feet & inches; bare numbers are feet. Explicit m, cm, mm, ft and in are accepted.' : 'Metres; explicit m, cm, mm, ft and in are accepted.'}

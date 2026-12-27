@@ -33,7 +33,7 @@ for (const size of sizes) {
     await page.goto('/dashboard');
     const steps = page.getByRole('list', { name: 'First scene steps' }).getByRole('listitem');
     await expect(steps).toHaveText([
-      /Open the sample · Try a sample · ↵$/, /One edit: widen Opening B to 2\.20 m · Adjust · Length$/, /Undo it · Undo scene edit · ⌘Z$/,
+      /Open the sample · Try a sample · ↵$/, /One edit: widen Opening B to 2\.20 m · Pick it · Width$/, /Undo it · Undo scene edit · ⌘Z$/,
       /Saved as you go · Studio header$/, /Reopen from Scenes · Resume$/, /Hand off a revision · Studio · Export$/,
     ]);
     // 1 · Try a sample has focus, so Enter opens the sheet on it.
@@ -45,10 +45,10 @@ for (const size of sizes) {
     const id = sceneId(page);
     const widthOfB = async () => (await scene(context, id)).objects.find((o: { name: string }) => o.name === 'Opening B').size.width;
     expect(await widthOfB()).toBe(2);
-    // 2 · Opening B, Adjust, Length.
+    // 2 · Opening B, then its Width.
     const panel = await pickObject(page, 'Opening B');
     if (!await panel.isVisible()) await page.getByRole('button', { name: /^Adjust/ }).click();
-    const length = panel.getByRole('textbox', { name: 'Length', exact: true });
+    const length = panel.getByRole('textbox', { name: 'Width', exact: true });
     await length.fill('2.20 m'); await length.press('Enter');
     await expect.poll(widthOfB).toBe(2.2);
     await expect(page.getByText(/Edit rolled back/)).toHaveCount(0);
@@ -64,7 +64,7 @@ for (const size of sizes) {
     await page.getByTestId('resume').getByRole('link', { name: /^Resume/ }).click();
     await expect(page).toHaveURL(new RegExp(`/studio/${id}$`));
     // 6 · Export, from Studio, down to a file that names the route's stops.
-    // Export stands in the header, or in Scene tools where the layout keeps it there.
+    // Export stands in the header, or in Precision or Scene tools where the layout keeps it there.
     const exporting = page.getByRole('button', { name: /^Export/ }).first(), tools = toolsButton(page);
     await expect(exporting.or(tools).first()).toBeVisible();
     if (!await exporting.isVisible()) await tools.click();

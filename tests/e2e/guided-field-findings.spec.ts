@@ -54,7 +54,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   test.describe(at, () => {
     test.use({ viewport: size });
 
-    test('F13: Guided renames from the panel and from a command, with undo, and I in Advanced reaches the Inspector', async ({ page, context }) => {
+    test('F13: Guided renames from the panel and from a command, with undo, and I reaches every field', async ({ page, context }) => {
       const scene = await create(context, `findings-rename-${size.width}`);
       await page.goto(`/studio/${scene.id}`);
       await saved(page);
@@ -108,11 +108,18 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       await page.waitForTimeout(500);
       expect(await read(context, scene)).toMatchObject({ revision: peer });
 
-      // I ("Studio panel: Inspector") opens Advanced from Guided and takes focus
-      // to the Inspector, from Advanced too; Tab reaches Name from there and the
+      // I ("Studio panel: Inspector") opens every field in Precision on a wide screen, with the focus on its row, and
+      // Advanced on a phone. In Advanced it takes focus to the Inspector; Tab reaches Name from there and the
       // single-key shortcuts still work.
       await saved(page);
       await page.locator('body').press('i');
+      if (!phone) {
+        await expect(page.getByRole('button', { name: /^All fields/ })).toBeFocused();
+        await expect(name).toHaveValue('Peer name');
+        await expect(page.getByRole('region', { name: 'Guided Studio' })).toBeVisible();
+        await toAdvanced(page);
+        await page.locator('body').press('i');
+      }
       await expect(page.getByRole('region', { name: 'Guided Studio' })).toHaveCount(0);
       const inspector = page.getByRole('complementary').filter({ has: name });
       await expect(inspector).toBeFocused();
@@ -188,7 +195,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       await depth.press('Escape');
       await expect.poll(() => warns(page)).toBe(false);
       expect((await read(context, scene)).revision).toBe(scene.revision);
-      // Esc in a size field also closes the panel, as before.
+      // On a phone Esc in a size field also closes the sheet, as before.
       await pickObject(page, 'Bench 2');
       await expect(depth).toHaveValue('0.6');
 
@@ -259,9 +266,10 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
       if (phone) expect((await choose.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await choose.click();
       await expect(panel(page, 'Bench 2')).toBeVisible();
-      await expect(page.getByTestId('guided-selection-bar').getByText('Bench 2', { exact: true })).toHaveCount(1);
-      expect(await panel(page, 'Bench 2').evaluate(e => getComputedStyle(e).backgroundColor)).toMatch(/^rgb\(/);
+      await expect(page.getByTestId('guided-selection-bar')).toContainText('Selected Bench 2');
       if (phone) {
+        await expect(page.getByTestId('guided-selection-bar').getByText('Bench 2', { exact: true })).toHaveCount(1);
+        expect(await panel(page, 'Bench 2').evaluate(e => getComputedStyle(e).backgroundColor)).toMatch(/^rgb\(/);
         // The scene above the sheet is still drawn: not a blank band.
         const band = await page.screenshot({ clip: { x: 0, y: 262, width: size.width, height: 40 } });
         expect(await page.evaluate(async (data) => {
