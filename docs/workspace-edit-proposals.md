@@ -95,6 +95,9 @@ Each state has its own line style and number, so none relies on colour. Turned
 objects are drawn as the straight box around them. A change in height has no
 plan, because it would not show.
 
+A request in feet or inches is answered in feet and inches, to an eighth of an inch, or
+in decimal inches in Arabic. If no eighth passes, the answer is in metres.
+
 For a move in a direction, the value is the distance as it was asked for, between centres
 or as a gap, and it stays on the side that was asked for. Every distance puts the object on
 one straight line, and a centre distance falls short over one unbroken stretch of it, so
