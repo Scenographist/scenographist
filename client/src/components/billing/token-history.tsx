@@ -8,7 +8,8 @@ export const creditDate = (at: string | number) => new Date(at).toLocaleString(u
 
 /** What each kind of ledger row did (docs/credit-lifecycle.md). */
 const KINDS: Record<string, string> = {
-  opening: "Balance when this history began",
+  // The total received by then. What had been spent already has rows of its own.
+  opening: "Credits received before this history began",
   signup_grant: "Free credits",
   monthly_grant: "Monthly credits",
   top_up: "Bought credits",

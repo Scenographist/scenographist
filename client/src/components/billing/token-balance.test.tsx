@@ -57,7 +57,7 @@ it("says that an account was never funded, without a figure or a history", async
 
 it.each<[string, Partial<FundedCredits>, string, string | null, RegExp, string]>([
   ["zero", { spent: 5 * M }, "Available0Reserved0Spent5", "credit-none", /No credits are left/, "Credits 0"],
-  ["all reserved", { reserved: 3 * M }, "Available0Reserved3Spent0", "credit-none", /Every credit left is reserved/, "Credits 0 · 3 reserved"],
+  ["all reserved", { reserved: 3 * M, lots: [lot("top_up", 3 * M)] }, "Available0Reserved3Spent0", "credit-none", /Every credit left is reserved/, "Credits 0 · 3 reserved"],
   ["held", { available: M, reserved: 2 * M, held: { count: 2 } }, "Available1Reserved2Spent0", "text-held-credits", /2 requests did not finish/, "Credits 1 · 2 requests held for checking"],
   ["debt", { debt: 1_500_000 }, "Available0Reserved0Spent0Owed1.5", "credit-debt", /New credits cover what is owed first/, "Credits 0 · 1.5 owed"],
   ["disputed", { available: 8 * M, frozen: true }, "Available8Reserved0Spent0", "credit-disputed", /disputed. New paid work is paused/, "Credits 8 · payment disputed"],
@@ -144,6 +144,12 @@ it("explains credits that are past their expiry but still listed", async () => {
   expect((await screen.findByTestId("credit-lots")).textContent).toMatch(/Expired .*2026.*Kept for requests that started before then/);
 });
 
+it.each<[string, CreditLot[]]>([["nothing", []], ["less than is reserved", [lot("top_up", 3 * M)]]])("says so when a refund took reserved credits back and left %s", async (_name, lots) => {
+  show({ balance: () => funded({ reserved: 10 * M, lots }) });
+  expect((await screen.findByTestId("credit-none")).textContent).toBe("More credits are reserved than are left, because credits were taken back. Manual scene editing is available.");
+  expect(card().textContent).not.toMatch(/Every credit left|include reserved/);
+});
+
 it("says when the list of amounts is cut off, and then claims no order between origins", async () => {
   const lots = [lot("monthly_grant", M, ends), ...Array.from({ length: CREDIT_LOTS_LISTED - 1 }, () => lot("top_up", M))];
   show({ balance: () => funded({ available: 500 * M, lots }) });
@@ -156,11 +162,12 @@ it("reads the history when it is opened, a page at a time, and says what is miss
   const first = [
     change(60, { kind: "monthly_grant", microcredits: 500 * M, expiresAt: ends }), change(59, { microcredits: -20_000_001 }), change(58, { kind: "release", microcredits: 0 }),
     change(57, { kind: "adjustment", microcredits: M }), change(56, { kind: "adjustment", microcredits: -M }), change(55, { kind: "something_new", microcredits: M }),
+    change(54, { kind: "opening", microcredits: 7 * M }),
   ];
   show({
     balance: () => funded({ available: M }),
-    history: (before) => before === null ? { unit: "microcredits", items: first, nextBefore: 55 }
-      : olderFails ? 503 : { unit: "microcredits", items: [change(54, { kind: "top_up", microcredits: 100 * M })], nextBefore: null },
+    history: (before) => before === null ? { unit: "microcredits", items: first, nextBefore: 54 }
+      : olderFails ? 503 : { unit: "microcredits", items: [change(53, { kind: "top_up", microcredits: 100 * M })], nextBefore: null },
   });
   await figures();
   expect(asked.some((url) => url.includes("history"))).toBe(false);
@@ -169,19 +176,37 @@ it("reads the history when it is opened, a page at a time, and says what is miss
   const rows = () => within(table).getAllByRole("row").slice(1).map((r) => Array.from((r as HTMLTableRowElement).cells).slice(1).map((c) => c.textContent));
   expect(rows()[0]).toEqual([expect.stringMatching(/^Monthly creditsExpiry date .*2099/), "+500"]);
   expect(rows().slice(1)).toEqual([["Charged for a request", "−20.000001"], ["Request ended without a charge", "0"],
-    ["Added by an admin", "+1"], ["Taken back by an admin", "−1"], ["Other change", "+1"]]);
-  expect(screen.getByTestId("credit-history-extent").textContent).toBe("The newest 6 changes are shown. There are older ones.");
+    ["Added by an admin", "+1"], ["Taken back by an admin", "−1"], ["Other change", "+1"],
+    // Everything received by then: what was already spent has its own rows.
+    ["Credits received before this history began", "+7"]]);
+  expect(screen.getByTestId("credit-history-extent").textContent).toBe("The newest 7 changes are shown. There are older ones.");
   fireEvent.click(screen.getByRole("button", { name: "Show older changes" }));
   await screen.findByText("Older changes could not be loaded.");
-  expect(rows()).toHaveLength(6);
+  expect(rows()).toHaveLength(7);
   olderFails = false;
   fireEvent.click(screen.getByRole("button", { name: "Show older changes" }));
-  await waitFor(() => expect(rows()).toHaveLength(7));
-  expect(asked.at(-1)).toBe("/api/billing/credits/history?before=55");
+  await waitFor(() => expect(rows()).toHaveLength(8));
+  expect(asked.at(-1)).toBe("/api/billing/credits/history?before=54");
   // The button is gone, so the keyboard is on the first row it brought.
   expect(screen.queryByRole("button", { name: "Show older changes" })).toBeNull();
   expect(document.activeElement!.textContent).toContain("Bought credits+100");
   expect(screen.getByTestId("credit-history-extent").textContent).toBe("All changes are shown.");
+});
+
+it("keeps loading older changes when the balance is checked again meanwhile", async () => {
+  let answer!: (r: Response) => void;
+  show({
+    balance: () => funded({ available: M }),
+    history: (before) => before ? new Promise<Response>((done) => { answer = done; }) : { unit: "microcredits", items: [change(9), change(8)], nextBefore: 8 },
+  });
+  await openHistory();
+  fireEvent.click(await screen.findByRole("button", { name: "Show older changes" }));
+  await screen.findByRole("button", { name: "Loading older changes…" });
+  again();
+  await waitFor(() => expect(asked.filter((url) => !url.includes("history"))).toHaveLength(2));
+  await act(async () => answer(Response.json({ unit: "microcredits", items: [change(7)], nextBefore: null })));
+  await screen.findByText("All changes are shown.");
+  expect(screen.getAllByText("Charged for a request")).toHaveLength(3);
 });
 
 it("says when the history could not be read, and reads it again on request", async () => {

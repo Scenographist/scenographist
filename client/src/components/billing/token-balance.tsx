@@ -35,9 +35,11 @@ function Expiry({ at, readAt }: { at: string | null; readAt: number }) {
   return Date.parse(at) > readAt ? <>Expires {time}</> : <>Expired {time}. Kept for requests that started before then.</>;
 }
 
-function Lots({ lots, reserved, readAt }: { lots: CreditLot[]; reserved: number; readAt: number }) {
-  // The answer stops at this number and does not say whether more exist.
-  const cut = lots.length >= CREDIT_LOTS_LISTED;
+/** The answer stops at this number and does not say whether more exist. */
+const isCut = (lots: CreditLot[]) => lots.length >= CREDIT_LOTS_LISTED;
+
+function Lots({ lots, includesReserved, readAt }: { lots: CreditLot[]; includesReserved: boolean; readAt: number }) {
+  const cut = isCut(lots);
   const order = usedFirst(lots, cut);
   return (
     <div className="space-y-2">
@@ -55,7 +57,7 @@ function Lots({ lots, reserved, readAt }: { lots: CreditLot[]; reserved: number;
         ))}
       </ul>
       {cut && <Note testId="credit-lots-cut">Only the {CREDIT_LOTS_LISTED} amounts that are used first are listed and added up here. There may be more.</Note>}
-      {reserved > 0 && <Note>These amounts include reserved credits.</Note>}
+      {includesReserved && <Note>These amounts include reserved credits.</Note>}
       {order && <Note testId="credit-order">{order}</Note>}
     </div>
   );
@@ -66,7 +68,9 @@ function Note({ testId, children }: { testId?: string; children: ReactNode }) {
 }
 
 function Funded({ account, readAt }: { account: FundedCredits; readAt: number }) {
-  const { available, reserved, spent, debt = 0, frozen, lots = [], held } = account;
+  const { available, reserved, spent, debt = 0, frozen, lots, held } = account;
+  // A refund takes its credits back even while a request has them reserved.
+  const short = !!lots && !isCut(lots) && lots.reduce((sum, lot) => sum + lot.remaining, 0) < reserved;
   const figures: [string, number][] = [["Available", available], ["Reserved", reserved], ["Spent", spent]];
   if (debt > 0) figures.push(["Owed", debt]);
   return (
@@ -78,12 +82,12 @@ function Funded({ account, readAt }: { account: FundedCredits; readAt: number })
       {frozen && <p className="text-sm" data-testid="credit-disputed">A payment on this account is disputed. New paid work is paused until the dispute is decided.</p>}
       {debt > 0 && <p className="text-sm" data-testid="credit-debt">A payment was taken back after its credits were used. New credits cover what is owed first, and new paid work is paused until then.</p>}
       {!available && !debt && <p className="text-sm" data-testid="credit-none">
-        {reserved > 0 ? "Every credit left is reserved for requests that are not settled yet." : "No credits are left."} Manual scene editing is available.
+        {short ? "More credits are reserved than are left, because credits were taken back." : reserved > 0 ? "Every credit left is reserved for requests that are not settled yet." : "No credits are left."} Manual scene editing is available.
       </p>}
       {!!held?.count && <Note testId="text-held-credits">
         {held.count === 1 ? "1 request" : `${held.count} requests`} did not finish. We do not know the outcome, so the credits stay reserved until it is checked. Nothing runs again.
       </Note>}
-      {lots.length > 0 && <Lots lots={lots} reserved={reserved} readAt={readAt} />}
+      {!!lots?.length && <Lots lots={lots} includesReserved={reserved > 0 && !short} readAt={readAt} />}
     </>
   );
 }
@@ -105,7 +109,10 @@ export function TokenBalance() {
       {data?.status === "funded" && <Funded account={data} readAt={dataUpdatedAt} />}
       {/* aria-disabled, not disabled, so focus stays on the button while it checks. */}
       <Button type="button" size="sm" variant="outline" className="min-h-11 sm:min-h-8 aria-disabled:cursor-default aria-disabled:opacity-50"
-        aria-disabled={isFetching || undefined} onClick={() => { if (!isFetching) void client.invalidateQueries({ queryKey: [CREDITS_KEY] }); }}>
+        aria-disabled={isFetching || undefined} onClick={() => {
+          // Older history that is still loading goes on loading.
+          if (!isFetching) void client.invalidateQueries({ queryKey: [CREDITS_KEY] }, { cancelRefetch: false });
+        }}>
         {isFetching ? "Checking balance…" : "Check balance again"}
       </Button>
       {/* An account that never had credits has no history. */}
