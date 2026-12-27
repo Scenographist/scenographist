@@ -53,7 +53,8 @@ export function writeDxf(scene: Scene, cut = false): string {
     for (const face of wall ? wallFaces(o, wall) : BOX_FACES.map((f) => f.map((ci) => corners[ci]))) {
       g(0, "3DFACE");
       g(8, layer);
-      face.forEach((p, k) => {
+      // A 3DFACE with three corners repeats the last one.
+      (face.length === 3 ? [...face, face[2]] : face).forEach((p, k) => {
         g(10 + k, p[0]);
         g(20 + k, p[1]);
         g(30 + k, p[2]);
