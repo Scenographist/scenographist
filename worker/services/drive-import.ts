@@ -25,7 +25,7 @@ import { ownedProject } from "../routes/projects";
  */
 import { CONNECT_CONTRACT, canExchange, type Connection, type ExchangeErrorCode, type ExchangeReceipt, type SourceVersion } from "../../shared/connect-contract";
 import type { Env } from "../env";
-import { projectFilePrefix, putProjectFile } from "./projectFiles";
+import { putProjectFile, usableProjectFile } from "./projectFiles";
 
 /** The only Drive scope the import will ever request (per-file access to picked files). */
 export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
@@ -370,7 +370,7 @@ export function projectFileSink(env: Env, userId: string): ProjectFileSink {
     async has(input) {
       if (input.ownerId !== userId) throw new Error("Project file sink used for another user");
       await ownedProject(env.DB, input.projectId, userId);
-      return (await env.BUCKET.head(`${projectFilePrefix(userId, input.projectId)}${input.fileId}`)) !== null;
+      return (await usableProjectFile(env, userId, input.projectId, input.fileId)) !== null;
     },
   };
 }
