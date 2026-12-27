@@ -21,6 +21,7 @@ import { nothingFocused } from "@/lib/return-focus";
 import { registerShortcut, useShortcuts } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 import { cn } from "@/lib/utils";
+import { uuid } from "@/lib/uuid";
 import { useCapability } from "@/hooks/use-assistance-availability";
 import { useConnection } from "@/components/app-chrome";
 import { Button } from "@/components/ui/button";
@@ -455,7 +456,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     setProposal((now) => (now?.rows.length || now?.saved ? now : answeredOver(now)));
     setAsked(body);
     const key = JSON.stringify(body);
-    if (sentAs.current?.key !== key) sentAs.current = { key, operationId: crypto.randomUUID() };
+    if (sentAs.current?.key !== key) sentAs.current = { key, operationId: uuid() };
     const { operationId } = sentAs.current;
     latest.current = operationId;
     setAsking({ body, operationId });
@@ -557,7 +558,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     if (!proposal || !canApply) return;
     const body = { instruction: proposal.request.instruction, calls: selected.map((r) => r.call) };
     const key = JSON.stringify([proposal.revision, body]);
-    if (attempt.current?.key !== key) attempt.current = { key, operationId: proposal.saved ?? crypto.randomUUID() };
+    if (attempt.current?.key !== key) attempt.current = { key, operationId: proposal.saved ?? uuid() };
     setApplying(true);
     // How the change came to wait here says nothing about what comes of it.
     onOutcome?.(null);
