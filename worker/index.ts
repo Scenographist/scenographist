@@ -9,7 +9,7 @@ import { sweepDeleted } from "./services/deletions";
 import { capabilityInventory, publicInventory } from "./services/capabilities";
 import dashboardRoutes from "./routes/dashboard";
 import { createJobRoutes, type JobServices } from "./routes/jobs";
-import { retryJob } from "./services/jobs";
+import { planRetries, retryJob } from "./services/jobs";
 import { priceFor } from "./services/pricing";
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
@@ -238,6 +238,7 @@ export function createApp(
  */
 export const jobServices: JobServices = {
   retry: retryJob,
+  plan: planRetries,
   estimate: async (_env, row) => {
     if (!row.kind || !row.provider || (row.quality !== "draft" && row.quality !== "final")) return null;
     try {

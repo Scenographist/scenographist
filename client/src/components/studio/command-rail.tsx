@@ -8,7 +8,8 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import * as THREE from "three";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
-import { serverReason } from "@/lib/request-reason";
+import { outcomeUnknown, serverReason } from "@/lib/request-reason";
+import { changedPrices, runOutcome, type NotStarted, type ShownPrice } from "@/lib/run-outcome";
 import { registerShortcut, useShortcuts } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 import { useCapability } from "@/hooks/use-assistance-availability";
@@ -36,7 +37,7 @@ interface Base {
   objectName: string;
 }
 export type RailRow =
-  | (Base & { kind: "operation"; op: SceneOp | null; changes: RailChange[]; credits: number; free: boolean })
+  | (Base & { kind: "operation"; op: SceneOp | null; changes: RailChange[]; credits: number; free: boolean; provider?: string })
   | (Base & { kind: "blocked"; reason: string; violation: { code: string } | null })
   | { kind: "choice"; phrase: string; candidates: { id: string; name: string }[] };
 export interface Proposal {
@@ -55,12 +56,18 @@ export interface Applied {
   /** Null when the server is answering a retry whose take was never saved. */
   takeId: string | null;
   takeName: string | null;
+  /** Paid rows that did not start, by their place in the calls sent. */
+  notStarted?: (NotStarted & { index: number })[];
+  /** The revision to apply those from. */
+  restRevision?: number | null;
 }
 /** Sent with Apply: a retry of the same selection reuses the id, so it applies once (#552). */
 interface ApplyBody {
   instruction: string;
   calls: RailCall[];
   guard: { operationId: string; baseRevision: number };
+  /** The price shown for each paid call, in order. */
+  prices?: ShownPrice[];
 }
 
 const value = (c: RailChange, v: RailChange["before"]) =>
@@ -191,10 +198,24 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   });
   const planning = propose.isPending && propose.variables?.seq === latest.current;
   const apply = useMutation({
-    mutationFn: async ({ body }: { body: ApplyBody; typed: string }) =>
+    mutationFn: async ({ body }: { body: ApplyBody; typed: string; sent: Extract<RailRow, { kind: "operation" }>[] }) =>
       (await (await apiRequest("POST", `/api/scenes/${scene.id}/commands/apply`, body)).json()) as Applied,
-    onSuccess: (applied, { typed }) => {
-      if (!left.current) {
+    onSuccess: (applied, { typed, sent }) => {
+      if (!left.current && applied.notStarted?.length && proposal) {
+        attempt.current = undefined;
+        onApplied(applied);
+        // Only what surely did not start can be applied again, as a new command.
+        const rest = applied.notStarted.filter((n) => !n.unknown).map((n) => sent[n.index]);
+        const card = { ...proposal, rows: rest, discarded: 0, revision: applied.restRevision ?? proposal.revision };
+        const kept = new Set(rest.map((r) => r.index));
+        setProposal(rest.length ? card : null);
+        setChecked(kept);
+        ghosts(card, kept);
+        setError(runOutcome({
+          started: sent.filter((_, i) => !applied.notStarted!.some((n) => n.index === i)).map((r) => r.objectName),
+          notStarted: applied.notStarted,
+        }));
+      } else if (!left.current) {
         attempt.current = undefined;
         onApplied(applied);
         reset();
@@ -208,8 +229,16 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
         predicate: (q) => typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith(`/api/scenes`),
       });
     },
-    onError: (e: Error) => {
+    onError: (e: Error, { sent, body }) => {
       if (left.current) return;
+      const prices = changedPrices(e);
+      if (prices && proposal) {
+        // The new price stands in the card, and applying again confirms it.
+        const paid = sent.filter((r) => !r.free);
+        setProposal({ ...proposal, rows: proposal.rows.map((r) => (r.kind === "operation" && paid.includes(r) ? { ...r, ...prices[paid.indexOf(r)] } : r)) });
+      }
+      if (body.prices && outcomeUnknown(e))
+        return setError(`${serverReason(e.message)} Apply again to see what started. Nothing is started or paid twice.`);
       // Only a stale preview names the revision the scene is at now. Any other
       // 409 is a refusal with its own reason, such as resizing a CAD part.
       if (!/^409:.*"revision":\d/.test(e.message)) return setError(serverReason(e.message));
@@ -271,7 +300,16 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     const body = { instruction: proposal.request.instruction, calls: selected.map((r) => r.call) };
     const key = JSON.stringify([proposal.revision, body]);
     if (attempt.current?.key !== key) attempt.current = { key, operationId: crypto.randomUUID() };
-    apply.mutate({ typed: text, body: { ...body, guard: { operationId: attempt.current.operationId, baseRevision: proposal.revision } } });
+    const prices = selected.filter((r) => !r.free).map((r) => ({ credits: r.credits, provider: r.provider ?? "unknown" }));
+    apply.mutate({
+      typed: text,
+      sent: selected,
+      body: {
+        ...body,
+        guard: { operationId: attempt.current.operationId, baseRevision: proposal.revision },
+        ...(prices.length ? { prices } : {}),
+      },
+    });
   };
   const applyRef = useRef(applySelected);
   applyRef.current = applySelected;
@@ -346,7 +384,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
                   </span>
                   {row.kind === "operation" && (
                     <span className={row.free ? "text-muted-foreground" : ""}>
-                      {row.free ? "free" : `${row.credits} credits`}
+                      {row.free ? "free" : `${row.credits} credits${row.provider ? ` · ${row.provider}` : ""}`}
                     </span>
                   )}
                 </li>

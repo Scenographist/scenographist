@@ -103,8 +103,8 @@ import { useAuth } from "@/hooks/use-auth";
 import { useCheckoutConfirming } from "@/hooks/use-checkout-confirming";
 import { planAction, planActionMessage, runPlanAction, type BillingUser, type PlanAction } from "@/lib/plan-checkout";
 import { usePlanPrices } from "@/components/billing/plan-prices";
-import { ApiResponseError, apiRequest, queryClient } from "@/lib/queryClient";
-import { serverReason } from "@/lib/request-reason";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { outcomeUnknown, refusalDetails, serverReason } from "@/lib/request-reason";
 import { INSTRUCTIONS_READ } from "@shared/project-parameters";
 import { categoryInfo, chatTypeInfo, styleOptions, materialOptions, lightingOptions, cameraOptions, colorPaletteOptions, densityOptions } from "@shared/schema";
 import { Download, Eye, Link as LinkIcon, Copy, Upload } from "lucide-react";
@@ -146,9 +146,15 @@ import { OutputChoice, OutputConfirm, OutputStatus, outputLabel, isComposerOutpu
 
 /** The price the person agreed to, and one id for that action (docs/capabilities.md). */
 interface SendConfirmation { credits: number; operationId: string }
-interface OutgoingMessage { content: string; attachments?: FileAttachment[]; confirm: SendConfirmation }
+interface OutgoingMessage {
+  content: string;
+  attachments?: FileAttachment[];
+  confirm: SendConfirmation;
+  /** The newest message shown here, so that the server knows a repeat after a reload. */
+  seen?: string | null;
+}
 /** What the server compares when an operation is repeated. */
-const sameRequest = (a: Omit<OutgoingMessage, "confirm">, b: Omit<OutgoingMessage, "confirm">) =>
+const sameRequest = (a: Pick<OutgoingMessage, "content" | "attachments">, b: Pick<OutgoingMessage, "content" | "attachments">) =>
   a.content === b.content && JSON.stringify(a.attachments) === JSON.stringify(b.attachments);
 
 export default function ProjectDetail() {
@@ -272,11 +278,12 @@ export default function ProjectDetail() {
 
   const unanswered = useRef<OutgoingMessage | null>(null);
   const sendMessageMutation = useMutation({
-    mutationFn: async ({ content, attachments, confirm }: OutgoingMessage) => {
+    mutationFn: async ({ content, attachments, confirm, seen }: OutgoingMessage) => {
       const response = await apiRequest("POST", `/api/chats/${selectedChatId}/messages`, {
         content,
         attachments,
         confirm,
+        seen,
       });
       return response.json();
     },
@@ -289,14 +296,17 @@ export default function ProjectDetail() {
       setPendingAttachments([]);
     },
     onError: (error: Error, sent) => {
-      // No answer at all: the image may exist. Sending the same message again
-      // repeats the operation, so the server cannot charge for it twice.
-      const answered = error instanceof ApiResponseError && error.status < 504;
-      unanswered.current = answered ? null : sent;
+      // The image may exist. Sending the same message again repeats the
+      // operation: the server shows its result, and cannot charge for it twice.
+      const refusal = refusalDetails(error)?.reason;
+      const unknown = refusal === "already_submitted" || outcomeUnknown(error);
+      unanswered.current = unknown ? sent : null;
       queryClient.invalidateQueries({ queryKey: ["/api/chats", selectedChatId, "messages"] });
       toast({
-        title: "Generation failed",
-        description: serverReason(error.message),
+        title: unknown ? "Result not known yet" : "Not sent",
+        description: refusal || !unknown
+          ? serverReason(error.message)
+          : `${serverReason(error.message)} Your message may have arrived. Send it again to see its result. It is not paid twice.`,
         variant: "destructive",
       });
     },
@@ -631,7 +641,12 @@ export default function ProjectDetail() {
   const dispatch = (credits: number) => {
     const request = { content: message, attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined };
     const repeat = unanswered.current && sameRequest(unanswered.current, request) ? unanswered.current.confirm.operationId : null;
-    const outgoing = { ...request, confirm: { credits, operationId: repeat ?? crypto.randomUUID() } };
+    const outgoing: OutgoingMessage = {
+      ...request,
+      confirm: { credits, operationId: repeat ?? crypto.randomUUID() },
+      // Unknown while the conversation is still loading.
+      seen: messagesLoading ? undefined : messages.at(-1)?.id ?? null,
+    };
     if (!selectedChatId) {
       // Sent whole once the chat exists, attachments included.
       setPendingMessage(outgoing);

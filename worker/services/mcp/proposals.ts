@@ -2,7 +2,7 @@
  * Paid MCP calls are two-step (#21), like the rail's proposal.
  *
  * The first call plans the calls with the #11 planner, prices regenerate with
- * the #9 price table (candidateCredits through planContext) and stores the
+ * the #9 price table (candidatePrice through planContext) and stores the
  * calls here; nothing in the scene changes and no job starts. The second step
  * applies the rows it names through applyCommand with source "mcp", which
  * starts the #9 jobs, writes the batch, creates the take and records the
@@ -16,7 +16,8 @@ import type { Env } from "../../env";
 import { ApiError, badRequest, notFound } from "../../lib/errors";
 import { liveScene } from "../../db/deleted";
 import { id as prefixedId, now } from "../../lib/ids";
-import { applyCommand, type OperationRow } from "../sceneCommands";
+import type { ShownPrice } from "../job-credits";
+import { applyCommand, type AppliedCommand, type ApplyOptions, type OperationRow } from "../sceneCommands";
 import type { ToolCall } from "../../../shared/scene-tools";
 
 export type ProposalStatus = "pending" | "applied" | "rejected";
@@ -138,48 +139,80 @@ export async function listProposals(
   return results.map(toProposal);
 }
 
+/** The prices a proposal was made with, for a caller that was shown exactly those. One from before providers were stored matches none. */
+export const proposalPrices = (proposal: Proposal, indexes?: number[]): ShownPrice[] =>
+  proposal.rows
+    .filter((r) => !r.free && (!indexes || indexes.includes(r.index)))
+    .map(({ credits, provider }) => ({ credits, provider: provider ?? "" }));
+
+export interface AppliedProposal extends AppliedCommand {
+  /** A new proposal with only the paid calls that did not start; it needs an approval of its own. */
+  restProposalId: string | null;
+}
+
 /**
  * Apply the named rows (indexes into the proposal's calls; all when omitted)
  * through the #11 apply service with source "mcp". The proposal is claimed
- * first so it applies once; a refusal returns it to pending.
+ * first so it applies once. It returns to pending only when a refusal came
+ * before anything started. Once something did, this proposal is over, and what
+ * did not start waits as a new one.
  */
 export async function applyProposal(
   env: Env,
   userId: string,
   proposalId: string,
-  rows?: number[],
-) {
+  { rows, prices, admit }: { rows?: number[]; prices?: ShownPrice[]; admit?: ApplyOptions["admit"] } = {},
+): Promise<AppliedProposal> {
   const proposal = await getProposal(env, userId, proposalId);
   if (proposal.status !== "pending")
     throw new ApiError(409, `Proposal was already ${proposal.status}`);
   const indexes = rows ?? proposal.calls.map((_, i) => i);
   if (!indexes.length || indexes.some((i) => !Number.isInteger(i) || i < 0 || i >= proposal.calls.length))
     throw badRequest("rows must name calls of this proposal by index");
-  const calls = [...new Set(indexes)].sort((a, b) => a - b).map((i) => proposal.calls[i]);
+  const chosen = [...new Set(indexes)].sort((a, b) => a - b);
+  const calls = chosen.map((i) => proposal.calls[i]);
   const claim = await env.DB.prepare(
     "UPDATE mcp_proposals SET status = 'applied', decided_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
   )
     .bind(now(), proposalId, userId)
     .run();
   if (!claim.meta.changes) throw new ApiError(409, "Proposal was already decided");
+  const progress = { started: false };
+  let result: AppliedCommand;
   try {
-    const result = await applyCommand(
+    result = await applyCommand(
       env,
       userId,
       proposal.sceneId,
-      { instruction: mcpInstruction(proposal.clientKind, calls), calls },
-      "mcp",
+      { instruction: mcpInstruction(proposal.clientKind, calls), calls, prices },
+      { source: "mcp", admit, progress },
     );
-    await env.DB.prepare("UPDATE mcp_proposals SET command_id = ? WHERE id = ?")
-      .bind(result.command.id, proposalId)
-      .run();
-    return result;
   } catch (error) {
+    if (progress.started) {
+      console.error(`Proposal ${proposalId} was started, but its result was not recorded:`, error);
+      throw new ApiError(503, "This approval was started, but its result could not be saved. Look at the scene and its jobs. It is not started again.", { reason: "started" });
+    }
     await env.DB.prepare("UPDATE mcp_proposals SET status = 'pending', decided_at = NULL WHERE id = ?")
       .bind(proposalId)
       .run();
     throw error;
   }
+  await env.DB.prepare("UPDATE mcp_proposals SET command_id = ? WHERE id = ?")
+    .bind(result.command.id, proposalId)
+    .run();
+  // One whose outcome is unknown may have started, so it is never offered again.
+  const rest = result.notStarted.filter((n) => !n.unknown).map((n) => chosen[n.index]);
+  if (!rest.length) return { ...result, restProposalId: null };
+  const next = await createProposal(env, {
+    userId,
+    sceneId: proposal.sceneId,
+    tokenId: proposal.tokenId,
+    clientKind: proposal.clientKind,
+    calls: rest.map((i) => proposal.calls[i]),
+    rows: rest.flatMap((i, index) => proposal.rows.filter((r) => r.index === i).map((r) => ({ ...r, index }))),
+    revision: result.restRevision ?? proposal.revision,
+  });
+  return { ...result, restProposalId: next.id };
 }
 
 export async function rejectProposal(env: Env, userId: string, proposalId: string) {

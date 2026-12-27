@@ -34,6 +34,7 @@ import { formatLength } from "@/lib/units";
 import { postAsset } from "@/lib/post-asset";
 
 interface Estimate {
+  provider: string;
   unit: string;
   usdPerCredit: number;
   draft: { credits: number; usd: number; minutes: number };
@@ -119,11 +120,12 @@ export function WorldInspector({
   const priceReady = priceVerified && !!price && !estimate.isError && !estimate.isFetching;
 
   async function generate() {
-    if (!priceReady) return;
+    if (!priceReady || !estimate.data) return;
     setBusy(true);
     setMessage("");
     try {
       await apiRequest("POST", `/api/scenes/${scene.id}/worlds`, {
+        prices: [{ credits: price.credits, provider: estimate.data.provider }],
         source,
         quality,
         worldId: object.id,
@@ -133,19 +135,21 @@ export function WorldInspector({
       });
     } catch (e) {
       setMessage(errorText(e instanceof Error ? e.message : "Could not start the world"));
+      void estimate.refetch();
     } finally {
       setBusy(false);
     }
   }
   async function retry(jobId: string) {
-    if (!priceReady) return;
+    if (!priceReady || !estimate.data || !retryPrice) return;
     setBusy(true);
     setMessage("");
     try {
-      await apiRequest("POST", `/api/jobs/${jobId}/retry`, {});
+      await apiRequest("POST", `/api/jobs/${jobId}/retry`, { prices: [{ credits: retryPrice.credits, provider: estimate.data.provider }] });
       await client.invalidateQueries({ queryKey: [`/api/scenes/${scene.id}/worlds/${object.id}/jobs`] });
     } catch (e) {
       setMessage(errorText(e instanceof Error ? e.message : "Retry failed"));
+      void estimate.refetch();
     } finally {
       setBusy(false);
     }
@@ -282,7 +286,7 @@ export function WorldInspector({
       )}
       {params.state === "failed" && (
         <div className="text-xs border border-destructive p-2 space-y-2" data-testid="world-failed">
-          <p>Generation failed: {params.error ?? "no reason given"}</p>
+          <p>{!jobs.data ? "Not finished" : latestFailed?.reconciliationRequired ? "Result not known" : "Generation failed"}: {params.error ?? "no reason given"}</p>
           {latestFailed && !latestFailed.reconciliationRequired && (
             <Button size="sm" variant="outline" disabled={disabled || busy || !priceReady} onClick={() => void retry(latestFailed.id)}>
               Retry{!priceVerified ? " · price unavailable" : retryPrice && !estimate.isError ? ` · ${retryPrice.credits} ${estimate.data!.unit}` : " · estimate unavailable"}

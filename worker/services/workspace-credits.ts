@@ -23,6 +23,18 @@ export interface SpendLimit {
   since: number;
 }
 
+/** What counts towards the spend ceilings, bound with SpendLimit.since. */
+const COUNTED = `SELECT COALESCE(SUM(MAX(COALESCE(s.settled_microcredits, s.cap_microcredits), s.incurred_microcredits)), 0)
+  FROM workspace_credit_reservations s
+  WHERE (s.settlement_event_id IS NULL OR s.created_at IS NULL OR s.created_at > ?)`;
+
+/** Whether `microcredits` more would pass a ceiling. For checking a whole run first; the reservation checks again. */
+export async function passesSpendLimit(db: D1Database, userId: string, microcredits: number, limit: SpendLimit): Promise<boolean> {
+  const row = await db.prepare(`SELECT (${COUNTED} AND s.user_id = ?) AS account, (${COUNTED}) AS total`)
+    .bind(limit.since, userId, limit.since).first<{ account: number; total: number }>();
+  return row!.account + microcredits > limit.accountMicrocredits || row!.total + microcredits > limit.totalMicrocredits;
+}
+
 function reservation(db: D1Database, userId: string, jobId: string) {
   return db.prepare(`
     SELECT quote_id, quote_version, cap_microcredits, settlement_event_id, settled_microcredits
@@ -49,10 +61,7 @@ export async function reserveWorkspaceCredits(
 ): Promise<ReservationStatus> {
   if (!Number.isSafeInteger(quote.capMicrocredits) || quote.capMicrocredits <= 0) throw new RangeError('Invalid credit cap');
   if (limit && ![limit.accountMicrocredits, limit.totalMicrocredits, limit.since].every(Number.isSafeInteger)) throw new RangeError('Invalid spend limit');
-  const counted = `SELECT COALESCE(SUM(MAX(COALESCE(s.settled_microcredits, s.cap_microcredits), s.incurred_microcredits)), 0)
-    FROM workspace_credit_reservations s
-    WHERE (s.settlement_event_id IS NULL OR s.created_at IS NULL OR s.created_at > ?)`;
-  const withinLimit = limit ? `AND (${counted} AND s.user_id = w.user_id) + ? <= ? AND (${counted}) + ? <= ?` : '';
+  const withinLimit = limit ? `AND (${COUNTED} AND s.user_id = w.user_id) + ? <= ? AND (${COUNTED}) + ? <= ?` : '';
   const limitBinds = limit
     ? [limit.since, quote.capMicrocredits, limit.accountMicrocredits, limit.since, quote.capMicrocredits, limit.totalMicrocredits]
     : [];

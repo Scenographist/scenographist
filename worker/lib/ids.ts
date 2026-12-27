@@ -15,9 +15,6 @@ export function projectId() {
 export function chatId() {
   return id("chat");
 }
-export function messageId() {
-  return id("msg");
-}
 export function versionId() {
   return id("ver");
 }

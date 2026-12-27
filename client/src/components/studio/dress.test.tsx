@@ -137,9 +137,64 @@ it("Dress all working shows running, done and failed rows, and Retry posts the j
   expect(await screen.findByText("running 45%")).toBeTruthy();
   expect(screen.getByText("Provider timed out after 600 s")).toBeTruthy();
   const post = calls.find((c) => c.url.endsWith("/dress-all"))!;
-  expect(post.body).toEqual({ objects: [{ objectId: "Bar counter", quality: "draft" }, { objectId: "Stool", quality: "draft" }] });
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url === "/api/jobs/j2/retry")).toBe(true));
+  expect(post.body).toEqual({ objects: [{ objectId: "Bar counter", quality: "draft" }, { objectId: "Stool", quality: "draft" }], prices: [{ credits: 5, provider: "meshy" }, { credits: 6, provider: "meshy" }] });
+  // The price stands on the button before it can be pressed.
+  fireEvent.click(await screen.findByRole("button", { name: "Retry · 5 credits" }));
+  await waitFor(() => expect(calls.find((c) => c.method === "POST" && c.url === "/api/jobs/j2/retry")?.body).toEqual({ prices: [{ credits: 5, provider: "meshy" }] }));
+});
+
+it("Dress all names what started, what was asked for before and what did not start", async () => {
+  serve((url) =>
+    url.endsWith("/dress-all")
+      ? Response.json({
+          jobs: [job("j1", "Bar counter", { status: "queued" })],
+          already: [{ jobId: "j0", objectId: "Stool", objectName: "Stool", status: "running" }],
+          notStarted: [{ objectId: "Lamp", objectName: "Lamp", reason: "There are not enough credits for this." }],
+        })
+      : undefined,
+  );
+  wrap(<DressAllSheet scene={scene} open onOpenChange={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Start · 11 credits" }));
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Started: Bar counter. Already asked for, and not paid again: Stool. Not started: Lamp (There are not enough credits for this).",
+  );
+});
+
+it("Dress all leaves out what is being made or has a result, until it is checked again", async () => {
+  serve((url) => (url.endsWith("/dress/jobs") ? Response.json({ jobs: [job("j1", "Stool", { status: "running" })], creditsSpent: 5 }) : undefined));
+  wrap(<DressAllSheet scene={scene} open onOpenChange={vi.fn()} />);
+  expect(await screen.findByRole("button", { name: "Start · 5 credits" })).toBeTruthy();
+  expect(screen.getByLabelText("Dress Stool").getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(screen.getByLabelText("Dress Stool"));
+  expect(await screen.findByRole("button", { name: "Start · 11 credits" })).toBeTruthy();
+});
+
+it("sends the price shown, repeats the operation after a lost answer, and starts a new one after a reply", async () => {
+  const answers = [() => { throw new TypeError("Failed to fetch"); }, () => Response.json(job("j1", "Bar counter", { status: "queued" })), () => Response.json(job("j2", "Bar counter", { status: "queued" }))];
+  const calls = serve((url) => (url.endsWith("/dress") ? answers.shift()!() : undefined));
+  wrap(<DressControls scene={scene} object={scene.objects[0]} />);
+  const sent = () => calls.filter((c) => c.url.endsWith("/dress")).map((c) => c.body as { operationId: string; prices: unknown });
+  await screen.findByText(/^5 credits/);
+  for (const n of [1, 2, 3]) {
+    await waitFor(() => expect(screen.getByRole("button", { name: "draft" })).toHaveProperty("disabled", false));
+    fireEvent.click(screen.getByRole("button", { name: "draft" }));
+    await waitFor(() => expect(sent()).toHaveLength(n));
+  }
+  expect(sent()[0].prices).toEqual([{ credits: 5, provider: "meshy" }]);
+  expect(sent()[1].operationId).toBe(sent()[0].operationId);
+  expect(sent()[2].operationId).not.toBe(sent()[0].operationId);
+});
+
+it("prices a retry with the job's own provider, whichever is chosen above", async () => {
+  const calls = serve((url, init) => {
+    if (url.endsWith("/candidates")) return Response.json([job("f1", "Bar counter", { status: "failed", error: "Timed out", provider: "tripo" })]);
+    if (!url.endsWith("/estimate")) return undefined;
+    const { objects } = JSON.parse(String(init!.body)) as { objects: { provider?: string }[] };
+    return Response.json({ unit: "credits", totalCredits: 0, totalMinutes: 0, objects: objects.map((o) => ({ quality: "draft", ...o, provider: o.provider ?? "meshy", credits: o.provider === "tripo" ? 9 : 5, minutes: 1 })) });
+  });
+  wrap(<DressControls scene={scene} object={scene.objects[0]} />);
+  fireEvent.click(await within(await screen.findByRole("alert")).findByRole("button", { name: "Retry · 9 credits" }));
+  await waitFor(() => expect(calls.find((c) => c.url === "/api/jobs/f1/retry")?.body).toEqual({ prices: [{ credits: 9, provider: "tripo" }] }));
 });
 
 it("Dress all shows 'done' for a finished batch job", async () => {

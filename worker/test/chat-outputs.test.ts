@@ -168,14 +168,15 @@ const incurred = () => env.DB.prepare("SELECT incurred_microcredits AS n FROM wo
 it("keeps the image of a saved reply when the answer to saving it was lost, and charges once", async () => {
   const here = await chat(await project()), operation = crypto.randomUUID();
   const res = await say(user, here, answerLost({}), operation);
-  const image = await made(res);
+  const image = await made(res.clone() as Response);
   expect(await files(user)).toEqual([image]);
   expect(await (await requestAs(user, `/api/assets/${image}`)).text()).toBe("synthetic image");
   expect(await replies()).toEqual([{ outputs: expect.stringContaining(image) }]);
   const paid = { available: FUNDS - 3_000_000, reserved: 0, spent: 3_000_000 };
   expect(await workspaceCreditBalance(env.DB, user.id)).toEqual(paid);
-  // The same request again: refused, nothing made or charged.
-  expect((await say(user, here, model(), operation)).status).toBe(409);
+  // The same request again: shows that reply, nothing made or charged.
+  const again = await say(user, here, model(), operation);
+  expect([again.status, await again.json()]).toEqual([200, { ...(await res.json()) as object, applied: null, replayed: true }]);
   expect([await files(user), await messages(), await workspaceCreditBalance(env.DB, user.id)]).toEqual([[image], 2, paid]);
 });
 
@@ -193,7 +194,8 @@ it.each([true, false])("keeps the image and holds the credits when nobody can te
   expect((await say(user, here, answerLost({ saved, unreadable: true }), operation)).status).toBe(500);
   const held = { available: FUNDS - 3_000_000, reserved: 3_000_000, spent: 0 };
   expect([(await files(user)).length, (await replies()).length, await workspaceCreditBalance(env.DB, user.id)]).toEqual([1, saved ? 1 : 0, held]);
-  expect((await say(user, here, model(), operation)).status).toBe(409);
+  // Once the database answers, a saved reply is shown; without one the outcome stays unknown.
+  expect((await say(user, here, model(), operation)).status).toBe(saved ? 200 : 409);
   expect([(await files(user)).length, await workspaceCreditBalance(env.DB, user.id)]).toEqual([1, held]);
   errors.mockRestore();
 });

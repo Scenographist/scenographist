@@ -352,6 +352,72 @@ it("apply: a stale preview says nothing was applied and Retry asks for a fresh o
   expect(calls[2].body).toEqual(calls[0].body);
 });
 
+it("apply: names what did not start, keeps only that in the card, and applies it as a new command", async () => {
+  const { calls, answer, submit, applied } = controlled();
+  await submit("lower the truss");
+  await answer(proposal);
+  await screen.findByLabelText("Proposed operations");
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(2));
+  const first = calls[1].body as { guard: { operationId: string }; prices: unknown };
+  expect(first.prices).toEqual([{ credits: 30, provider: "unknown" }]);
+  await answer({
+    command: { id: "cmd_1" }, restRevision: 5, summary: "move Ring truss", takeId: "t", takeName: "Take 2",
+    notStarted: [{ index: 1, objectId: "a", objectName: "Stepped platform A", reason: "There are not enough credits for this." }],
+  }, 201);
+  expect(applied).toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toBe("Started: Ring truss. Not started: Stepped platform A (There are not enough credits for this).");
+  expect(screen.queryByLabelText("move Ring truss")).toBeNull();
+  expect(screen.getByLabelText("regenerate Stepped platform A")).toHaveProperty("checked", true);
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(3));
+  const second = calls[2].body as { calls: { tool: string }[]; guard: { operationId: string; baseRevision: number } };
+  expect(second.calls.map((c) => c.tool)).toEqual(["regenerate"]);
+  expect(second.guard.baseRevision).toBe(5);
+  expect(second.guard.operationId).not.toBe(first.guard.operationId);
+});
+
+it("apply: does not offer again what may have started", async () => {
+  const { calls, answer, submit } = controlled();
+  await submit("lower the truss");
+  await answer(proposal);
+  await screen.findByLabelText("Proposed operations");
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(2));
+  await answer({
+    command: { id: "cmd_1" }, restRevision: 5, summary: "", takeId: null, takeName: null,
+    notStarted: [{ index: 1, objectId: "a", objectName: "Stepped platform A", reason: "It could not be checked whether this started.", unknown: true }],
+  }, 201);
+  expect(screen.getByRole("alert").textContent).toContain("Not known: Stepped platform A");
+  expect(screen.queryByLabelText("Proposed operations")).toBeNull();
+});
+
+it("apply: shows a changed price in the card, and sends that one when applied again", async () => {
+  const { calls, answer, submit } = controlled();
+  await submit("lower the truss");
+  await answer(proposal);
+  await screen.findByLabelText("Proposed operations");
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(2));
+  await answer({ error: "The price or its provider changed.", details: { reason: "price_changed", credits: 40, prices: [{ credits: 40, provider: "tripo" }] } }, 409);
+  expect(screen.getByRole("alert").textContent).toContain("changed");
+  expect(screen.getByText("40 credits · tripo")).toBeTruthy();
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(3));
+  expect((calls[2].body as { prices: unknown }).prices).toEqual([{ credits: 40, provider: "tripo" }]);
+});
+
+it("apply: a paid command without an answer says how to see what started", async () => {
+  const { calls, answer, submit } = controlled();
+  await submit("lower the truss");
+  await answer(proposal);
+  await screen.findByLabelText("Proposed operations");
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(2));
+  await answer("", 502);
+  expect(screen.getByRole("alert").textContent).toContain("Apply again to see what started. Nothing is started or paid twice.");
+});
+
 it("apply: a refusal that is not a stale preview keeps its own reason", async () => {
   const { calls, answer, submit } = controlled();
   await submit("lower the truss");

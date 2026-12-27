@@ -53,7 +53,7 @@ const lockStructure = { type: "set scene setting", key: "blockout", value: { str
 async function deliver(message = sent.at(-1)!) {
   await handleGenerationBatch({ messages: [{ id: message.jobId, timestamp: new Date(), body: message, attempts: 1, ack() {}, retry() {} }] } as unknown as MessageBatch<GenerationMessage>, env);
 }
-const ask = (body: object = {}) => requestAs(user, `/api/scenes/${sceneId}/worlds`, json("POST", { source: "text", prompt: "a city at dusk", quality: "draft", ...body }));
+const ask = (body: object = {}) => requestAs(user, `/api/scenes/${sceneId}/worlds`, json("POST", { source: "text", prompt: "a city at dusk", quality: "draft", prices: [{ credits: 13, provider: "worldlabs" }], ...body }));
 /** A World the provider has accepted. */
 async function world(body: object = {}) {
   const res = await ask(body);

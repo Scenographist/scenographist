@@ -19,7 +19,8 @@ import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { objectBox } from "@shared/scene";
 import { uploadFailure } from "@/lib/upload-failure";
 import { apiRequest } from "@/lib/queryClient";
-import { serverReason } from "@/lib/request-reason";
+import { outcomeUnknown, serverReason } from "@/lib/request-reason";
+import { runOutcome, type NotStarted } from "@/lib/run-outcome";
 import { formatLength } from "@/lib/units";
 import { postAsset } from "@/lib/post-asset";
 import { Button } from "@/components/ui/button";
@@ -233,9 +234,19 @@ export function progressExtras(scene: Scene, jobs: GenerationJob[]): ViewportExt
 
 function useJobAction(sceneId: string) {
   const client = useQueryClient();
+  // Sending the same thing again without an answer repeats the operation, so it is paid once.
+  const attempt = useRef<{ key: string; operationId: string }>();
   return useMutation({
-    mutationFn: async ({ path, body }: { path: string; body?: unknown }) =>
-      (await apiRequest("POST", path, body ?? {})).json(),
+    mutationFn: async ({ path, body, once }: { path: string; body?: object; once?: boolean }) => {
+      if (once) {
+        const key = JSON.stringify([path, body]);
+        if (attempt.current?.key !== key) attempt.current = { key, operationId: crypto.randomUUID() };
+        body = { ...body, operationId: attempt.current.operationId };
+      }
+      return (await apiRequest("POST", path, body ?? {})).json();
+    },
+    onSuccess: () => { attempt.current = undefined; },
+    onError: (e) => { if (!outcomeUnknown(e)) attempt.current = undefined; },
     onSettled: () =>
       client.invalidateQueries({
         predicate: (q) =>
@@ -281,9 +292,10 @@ export function DressControls({
       q.state.data?.some((j) => j.status === "queued" || j.status === "running") ? 5000 : false,
   });
   const action = useJobAction(scene.id);
-  const run = (quality: Quality) =>
+  const run = (quality: Quality, price: { credits: number; provider: string }) =>
     action.mutate(
       {
+        once: true,
         path: `/api/scenes/${scene.id}/dress`,
         body: {
           objectId: object.id,
@@ -291,6 +303,7 @@ export function DressControls({
           prompt: prompt ?? defaultPrompt,
           ...(provider ? { provider } : {}),
           ...(reference ? { referenceKey: reference } : {}),
+          prices: [{ credits: price.credits, provider: price.provider }],
         },
       },
       { onError: (e) => setError(serverReason(e.message)), onSuccess: () => setError("") },
@@ -317,13 +330,29 @@ export function DressControls({
   const promptField = useRef<HTMLTextAreaElement>(null);
   // Retry and Regenerate repeat a stored request and spend at its quality's
   // price, so each shows that price first and stays disabled without one.
+  // The provider is the job's own, also when another one is chosen above.
+  const matches = (job: GenerationJob) => (o: Estimate["objects"][number]) =>
+    o.quality === (job.quality ?? "draft") && o.provider === (job.provider ?? o.provider);
+  const others = useEstimate(
+    scene.id,
+    jobs.filter((j) => priced.data && !priced.data.objects.some(matches(j)))
+      .map((j) => ({ objectId: object.id, quality: j.quality ?? "draft", provider: j.provider! })),
+  );
   const quoteFor = (job: GenerationJob) =>
-    priced.data?.objects.find((o) => o.quality === (job.quality ?? "draft"));
+    priced.data?.objects.find(matches(job)) ?? others.data?.objects.find(matches(job));
+  const repeat = (verb: "retry" | "regenerate", job: GenerationJob) => {
+    const quote = quoteFor(job);
+    if (!quote) return;
+    action.mutate(
+      { path: `/api/jobs/${job.id}/${verb}`, body: { prices: [{ credits: quote.credits, provider: quote.provider }] }, once: verb === "regenerate" },
+      { onError: (e) => setError(serverReason(e.message)), onSuccess: () => setError("") },
+    );
+  };
   const priceLabel = (verb: string, job: GenerationJob) => {
     const quote = quoteFor(job);
     return quote
       ? `${verb} · ${quote.credits} ${priced.data!.unit}`
-      : priced.error
+      : priced.error || others.error
         ? `${verb} · price unavailable`
         : `${verb} · pricing…`;
   };
@@ -344,12 +373,7 @@ export function DressControls({
               size="sm"
               variant="outline"
               disabled={action.isPending || !!failed.supersededBy || !quoteFor(failed)}
-              onClick={() =>
-                action.mutate(
-                  { path: `/api/jobs/${failed.id}/retry` },
-                  { onError: (e) => setError(serverReason(e.message)), onSuccess: () => setError("") },
-                )
-              }
+              onClick={() => repeat("retry", failed)}
             >
               {action.isPending ? "Retrying…" : priceLabel("Retry", failed)}
             </Button>}
@@ -429,7 +453,7 @@ export function DressControls({
                 size="sm"
                 className="w-full capitalize"
                 disabled={action.isPending || !row}
-                onClick={() => run(quality)}
+                onClick={() => row && run(quality, row)}
               >
                 {quality}
               </Button>
@@ -507,7 +531,7 @@ export function DressControls({
                   {!job.reconciliationRequired && <button
                     className="underline disabled:no-underline disabled:opacity-60"
                     disabled={action.isPending || !quoteFor(job)}
-                    onClick={() => action.mutate({ path: `/api/jobs/${job.id}/retry` })}
+                    onClick={() => repeat("retry", job)}
                   >
                     {priceLabel("Retry", job)}
                   </button>}
@@ -521,7 +545,7 @@ export function DressControls({
             size="sm"
             variant="outline"
             disabled={action.isPending || !quoteFor(jobs[0])}
-            onClick={() => action.mutate({ path: `/api/jobs/${jobs[0].id}/regenerate` })}
+            onClick={() => repeat("regenerate", jobs[0])}
           >
             {priceLabel("Regenerate", jobs[0])}
           </Button>
@@ -566,7 +590,12 @@ export function DressAllSheet({
   >({});
   const [batch, setBatch] = useState<string[]>([]),
     [error, setError] = useState("");
-  const row = (id: string) => rows[id] ?? { checked: true, quality: "draft" as Quality, provider: "" };
+  const jobs = useSceneJobs(scene.id);
+  // One that is being made, or has a result to choose from, is only made again when it is checked here.
+  const asked = new Set((jobs.data?.jobs ?? [])
+    .filter((j) => j.kind === "object" && !j.supersededBy && (j.status === "queued" || j.status === "running" || j.status === "succeeded"))
+    .map((j) => j.objectId));
+  const row = (id: string) => rows[id] ?? { checked: !asked.has(id), quality: "draft" as Quality, provider: "" };
   const checked = undressed.filter((o) => row(o.id).checked);
   const request = checked.map((o) => ({
     objectId: o.id,
@@ -575,7 +604,6 @@ export function DressAllSheet({
   }));
   const estimate = useEstimate(scene.id, request);
   const options = useDressOptions();
-  const jobs = useSceneJobs(scene.id);
   const action = useJobAction(scene.id);
   const priced = useMemo(
     () => new Map(estimate.data?.objects.map((o) => [o.objectId, o])),
@@ -586,6 +614,8 @@ export function DressAllSheet({
   const unavailable = !!estimate.error || missing;
   const total = !unavailable && estimate.data ? estimate.data : null;
   const running = (jobs.data?.jobs ?? []).filter((j) => batch.includes(j.id));
+  const retryable = running.filter((j) => j.status === "failed" && !j.supersededBy && !j.reconciliationRequired && j.objectId);
+  const retries = useEstimate(scene.id, retryable.map((j) => ({ objectId: j.objectId!, quality: j.quality ?? "draft", ...(j.provider ? { provider: j.provider } : {}) })));
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="w-[640px] sm:max-w-[640px] overflow-auto font-mono">
@@ -644,7 +674,7 @@ export function DressAllSheet({
                         value={r.provider}
                         onChange={(e) => set({ provider: e.target.value })}
                       >
-                        <option value="">Default</option>
+                        <option value="">Default{!r.provider && priced.get(o.id) ? ` (${priced.get(o.id)!.provider})` : ""}</option>
                         {options.data?.providers.map((p) => (
                           <option key={p.id} value={p.id} disabled={!p.available}>
                             {p.id}
@@ -686,20 +716,27 @@ export function DressAllSheet({
                       {job.status === "failed" ? (
                         <span>
                           <span className="text-destructive">{job.reconciliationRequired ? RECONCILIATION_REQUIRED : job.error}</span>{" "}
-                          {!job.supersededBy && !job.reconciliationRequired && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() =>
-                                action.mutate(
-                                  { path: `/api/jobs/${job.id}/retry` },
-                                  { onSuccess: (next: GenerationJob) => setBatch((b) => [...b, next.id]) },
-                                )
-                              }
-                            >
-                              Retry
-                            </Button>
-                          )}
+                          {retryable.includes(job) && (() => {
+                            const quote = retries.data?.objects[retryable.indexOf(job)];
+                            return (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={!quote || action.isPending}
+                                onClick={() =>
+                                  action.mutate(
+                                    { path: `/api/jobs/${job.id}/retry`, body: { prices: [{ credits: quote!.credits, provider: quote!.provider }] } },
+                                    {
+                                      onSuccess: (next: GenerationJob) => { setBatch((b) => [...b, next.id]); setError(""); },
+                                      onError: (e) => setError(serverReason(e.message)),
+                                    },
+                                  )
+                                }
+                              >
+                                {quote ? `Retry · ${quote.credits} ${retries.data!.unit}` : retries.error ? "Retry · price unavailable" : "Retry · pricing…"}
+                              </Button>
+                            );
+                          })()}
                         </span>
                       ) : job.status === "succeeded" ? (
                         "done"
@@ -748,11 +785,21 @@ export function DressAllSheet({
           disabled={!checked.length || !total || action.isPending}
           onClick={() =>
             action.mutate(
-              { path: `/api/scenes/${scene.id}/dress-all`, body: { objects: request } },
+              { path: `/api/scenes/${scene.id}/dress-all`, body: {
+                objects: request,
+                prices: checked.map((o) => ({ credits: priced.get(o.id)!.credits, provider: priced.get(o.id)!.provider })),
+              } },
               {
-                onSuccess: (result: { jobs: GenerationJob[] }) => {
-                  setBatch((b) => [...b, ...result.jobs.map((j) => j.id)]);
-                  setError("");
+                onSuccess: ({ jobs: made, already = [], notStarted = [] }: {
+                  jobs: GenerationJob[];
+                  already?: { jobId: string; objectName: string }[];
+                  notStarted?: NotStarted[];
+                }) => {
+                  setBatch((b) => Array.from(new Set([...b, ...made.map((j) => j.id), ...already.map((a) => a.jobId)])));
+                  const name = (j: GenerationJob) => scene.objects.find((o) => o.id === j.objectId)?.name ?? j.id;
+                  setError(already.length || notStarted.length
+                    ? runOutcome({ started: made.map(name), already: already.map((a) => a.objectName), notStarted })
+                    : "");
                 },
                 onError: (e) => setError(serverReason(e.message)),
               },

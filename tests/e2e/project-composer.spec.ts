@@ -192,7 +192,10 @@ test('sending again after a lost answer repeats the operation; a new message sta
   const send = async (n: number) => { await message.press('Enter'); await use.click(); await expect.poll(() => ids.length).toBe(n); await expect(use).toHaveCount(0); };
   await message.fill('A ring truss over an empty stage');
   await send(1);
-  await expect(page.getByText('Generation failed', { exact: true }).first()).toBeVisible();
+  // Nobody knows yet how it ended, so the page does not call it failed.
+  await expect(page.getByText('Result not known yet', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/Send it again to see its result\. It is not paid twice\./).first()).toBeVisible();
+  await expect(page.getByText('Generation failed')).toHaveCount(0);
   await expect(message).toHaveValue('A ring truss over an empty stage');
   answer = 'timeout';
   await send(2);

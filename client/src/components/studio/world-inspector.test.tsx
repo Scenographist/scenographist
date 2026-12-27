@@ -522,3 +522,9 @@ it("edits yaw by field and quarter-turn buttons without adding a shortcut key (#
   expect(lastParams(ops).yaw).toBe(-90);
   expect(commands.filter((c) => c.id.startsWith("world-")).map((c) => c.key).sort()).toEqual([",", ".", "k", "shift+l"]);
 });
+
+it("does not call a run failed whose outcome nobody knows", async () => {
+  mount(world({ state: "failed", error: "Submission outcome is unknown" }), [], false, true);
+  expect(await screen.findByText("Result not known: Submission outcome is unknown")).toBeTruthy();
+  expect(screen.queryByText(/Generation failed/)).toBeNull();
+});

@@ -14,6 +14,7 @@ import { objectId as newObjectId } from "../lib/ids";
 import { ownedScene, writeScene } from "../services/scene";
 import { readScene } from "../services/takes";
 import { insertJob, objectJobs, quoteJob } from "../services/jobs";
+import { shownPriceSchema } from "../services/job-credits";
 import { requireAdapter } from "../services/adapters";
 import { CREDIT, estimate } from "../services/pricing";
 import { blockoutLayout, layoutPrompt } from "../services/worldLayout";
@@ -40,6 +41,8 @@ const createSchema = z
     /** Regenerate an existing world node; omit to add a new one. */
     worldId: id.optional(),
     name: z.string().min(1).max(200).optional(),
+    /** The price the person saw. */
+    prices: z.array(shownPriceSchema).max(1).optional(),
   })
   .strict();
 const scanSchema = z
@@ -185,6 +188,7 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
     sceneId: scene.id,
     objectId,
     prompt: input.prompt ?? textPrompt,
+    confirm: { prices: input.prices },
     request: {
       ...request,
       objectId,

@@ -25,6 +25,7 @@ import { readScene as readSceneSnapshot } from "../takes";
 import { liveScene } from "../../db/deleted";
 import {
   applyCommand,
+  commandJobs,
   planCommands,
   planContext,
   type BlockedRow,
@@ -35,7 +36,9 @@ import {
   createProposal,
   getProposal,
   mcpInstruction,
+  proposalPrices,
   tokenMaySpend,
+  type AppliedProposal,
   type ProposalRow,
 } from "./proposals";
 import { ApiError } from "../../lib/errors";
@@ -48,6 +51,8 @@ interface Caller {
   env: Env;
   userId: string;
   token: NonNullable<Variables["apiToken"]>;
+  /** Counts a call that starts paid work against the limit for generation requests. */
+  admit?: () => Promise<void>;
 }
 
 interface RpcRequest {
@@ -157,7 +162,7 @@ const mcpTools = [
   {
     name: "apply_proposal",
     description:
-      "Second step of a paid call: apply the rows of a proposal (indexes; all when omitted) and spend its credits. Only a token created with 'allow spending' may apply; for any other token the user approves the proposal in Scenographist and this returns its status.",
+      "Second step of a paid call: apply the rows of a proposal (indexes; all when omitted) and spend its credits. Only a token created with 'allow spending' may apply; for any other token the user approves the proposal in Scenographist and this returns its status. If the price changed, nothing starts: make the call again for a new proposal. Rows that did not start are listed in notStarted and wait in the proposal restProposalId.",
     inputSchema: {
       type: "object",
       properties: {
@@ -374,13 +379,13 @@ async function runCalls(caller: Caller, sceneId: string, calls: ToolCall[]) {
       caller.userId,
       sceneId,
       { instruction: mcpInstruction(caller.token.clientKind, calls), calls },
-      "mcp",
+      { source: "mcp" },
     ),
   );
   return commandResult(caller, sceneId, result);
 }
 
-async function commandResult(caller: Caller, sceneId: string, result: Awaited<ReturnType<typeof applyCommand>>) {
+async function commandResult(caller: Caller, sceneId: string, result: Awaited<ReturnType<typeof applyCommand>> & Partial<AppliedProposal>) {
   const after = await readScene(caller, sceneId);
   await touchLink(caller, sceneId, after.revision);
   const touched = new Set(result.rows.map((r) => r.objectId));
@@ -392,6 +397,7 @@ async function commandResult(caller: Caller, sceneId: string, result: Awaited<Re
     takeId: result.takeId,
     jobs: result.jobs,
     rows: result.rows.map(rowView),
+    ...(result.notStarted.length ? { notStarted: result.notStarted, restProposalId: result.restProposalId ?? null } : {}),
     objects: after.objects.filter((o) => touched.has(o.id)),
   };
 }
@@ -502,7 +508,7 @@ async function callTool(
     if (proposal.tokenId !== caller.token.id) throw new ToolError("Proposal not found", { status: 404 });
     await checkSceneScope(caller, proposal.sceneId);
     if (proposal.status === "applied" && proposal.commandId)
-      return { applied: true, proposalId, status: "applied", commandId: proposal.commandId };
+      return { applied: true, proposalId, status: "applied", commandId: proposal.commandId, jobs: (await commandJobs(caller.env, caller.userId, proposal.commandId)).map((j) => j.id) };
     if (proposal.status === "rejected")
       throw new ToolError("The user rejected this proposal; nothing was applied", { status: 409, proposal: "rejected" });
     if (!(await tokenMaySpend(caller.env, caller.token.id)))
@@ -511,7 +517,11 @@ async function callTool(
         proposalId,
         approval: "pending",
       });
-    const result = await service(() => applyProposal(caller.env, caller.userId, proposalId, rows as number[] | undefined));
+    const result = await service(() => applyProposal(caller.env, caller.userId, proposalId, {
+      rows: rows as number[] | undefined,
+      prices: proposalPrices(proposal, rows as number[] | undefined),
+      admit: caller.admit,
+    }));
     return { proposalId, ...(await commandResult(caller, proposal.sceneId, result)) };
   }
   const { sceneId: rawSceneId, ...input } = args;

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
 import { CommandPalette } from "@/components/command-palette";
 import type { JobChild, JobDetail, JobSceneGroup, JobTree } from "@shared/schema";
@@ -29,14 +29,14 @@ afterEach(() => {
 });
 
 type Route = unknown | ((init?: RequestInit) => Response | unknown);
-let calls: { url: string; method: string }[] = [];
+let calls: { url: string; method: string; body?: unknown }[] = [];
 /** Longest matching prefix wins, so filtered tree URLs can differ from the unfiltered one. */
 function serve(routes: Record<string, Route>) {
   calls = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
-      calls.push({ url, method: init?.method ?? "GET" });
+      calls.push({ url, method: init?.method ?? "GET", ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
       const key = Object.keys(routes)
         .filter((k) => url === k || url.startsWith(k))
         .sort((a, b) => b.length - a.length)[0];
@@ -422,7 +422,7 @@ it("with a provider filter, retry all sends only the shown jobs, not every faile
     "/api/jobs/tree": tree([
       group("s1", "Lobby", [job({ id: "fail-0001", status: "failed", retryCost: 2 }), job({ id: "fail-0009", provider: "tripo", status: "failed", retryCost: 7 })]),
     ]),
-    "/api/jobs/fail-0001/retry": { id: "n1" },
+    "/api/scenes/s1/jobs/retry-failed": { retried: ["fail-0001"], jobs: ["n1"], skipped: [] },
   });
   withClient(<RenderQueue />);
   await screen.findByRole("button", { name: /Retry all eligible · 2/ });
@@ -432,7 +432,48 @@ it("with a provider filter, retry all sends only the shown jobs, not every faile
   const dialog = await screen.findByRole("alertdialog");
   expect(within(dialog).getByText("Estimate · 2 credits")).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button", { name: "Retry" }));
-  await waitFor(() => expect(calls.filter((c) => c.method === "POST").map((c) => c.url)).toEqual(["/api/jobs/fail-0001/retry"]));
+  // One request, so that the whole run is checked first, naming the shown job and its price only.
+  await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toEqual([{
+    url: "/api/scenes/s1/jobs/retry-failed", method: "POST",
+    body: { jobs: [{ id: "fail-0001", price: { credits: 2, provider: "meshy" } }], runCredits: 2 },
+  }]));
+});
+
+describe("a run of retries over two scenes", () => {
+  const scenes = tree([
+    group("s1", "Lobby", [job({ id: "fail-0001", objectName: "Sofa", status: "failed", retryCost: 2 }), job({ id: "fail-0002", objectName: "Lamp", status: "failed", retryCost: 2 })]),
+    group("s2", "Atrium", [job({ id: "fail-0003", objectName: "Desk", status: "failed", retryCost: 3 })]),
+  ]);
+  async function retry(routes: Record<string, Route>) {
+    serve({ "/api/jobs/tree": scenes, ...routes });
+    withClient(<><RenderQueue /><Toaster /></>);
+    fireEvent.click(await screen.findByRole("button", { name: /Retry all eligible · 3/ }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Retry" }));
+  }
+  const refusal = (status: number, error: string, reason: string) => () => new Response(JSON.stringify({ error, details: { reason } }), { status });
+  const posts = () => calls.filter((c) => c.method === "POST");
+
+  it("names what started, what did not and why, when it stops half way", async () => {
+    await retry({
+      "/api/scenes/s1/jobs/retry-failed": { retried: ["fail-0001"], jobs: ["n1"], skipped: [{ id: "fail-0002", reason: "Job is still running" }] },
+      "/api/scenes/s2/jobs/retry-failed": refusal(402, "There are not enough credits for this. Nothing was sent or charged.", "insufficient"),
+    });
+    expect(await screen.findByText("Started: Sofa. Not started: Lamp (Job is still running), Desk (There are not enough credits for this).")).toBeTruthy();
+    expect(screen.getByText("Some jobs were not retried")).toBeTruthy();
+    expect(posts().map((c) => (c.body as { runCredits: number }).runCredits)).toEqual([7, 3]);
+  });
+
+  it("stops at the first scene when the whole run is refused, and shows the reason in plain words", async () => {
+    await retry({ "/api/scenes/s1/jobs/retry-failed": refusal(402, "There are not enough credits for this. Nothing was sent or charged.", "insufficient") });
+    expect(await screen.findByText("There are not enough credits for this. Nothing was sent or charged.")).toBeTruthy();
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("never says that nothing started when there was no answer", async () => {
+    await retry({ "/api/scenes/s1/jobs/retry-failed": () => { throw new TypeError("Failed to fetch"); } });
+    expect((await screen.findAllByText(/Not known: Sofa \(No answer\. The list shows whether it started/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Nothing was sent or charged/)).toBeNull();
+  });
 });
 
 it("leaves Enter to the Retry button inside a row instead of opening the job", async () => {
