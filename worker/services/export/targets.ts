@@ -28,7 +28,7 @@ export const EXPORT_TARGETS: ExportTarget[] = [
   { id: "previs-usd", pack: "previs", label: "USD scene (layout and asset layers)", status: "Built in", writers: ["usd-previs"], reason: "Written with the shared USD writer (#15): centimetres, Y up." },
   { id: "previs-models", pack: "previs", label: "Generated meshes (GLB)", status: "Built in", writers: ["models"] },
   { id: "previs-cameras", pack: "previs", label: "Cameras and lights as USD layers", status: "Built in", writers: ["usd-cameras-lights"], reason: "Film lens cameras (#15) and Stage lens fixtures (#16); each layer is written only when the scene has them." },
-  { id: "previs-shotlist", pack: "previs", label: "Shot list (PDF)", status: "Built in", writers: ["film-shotlist"], reason: "From the Film lens (#15); written when the scene has shots." },
+  { id: "previs-shotlist", pack: "previs", label: "Shot list (PDF, CSV)", status: "Built in", writers: ["film-shotlist", "film-shots"], reason: "From the Film lens (#15); written when the scene has shots." },
   { id: "previs-plan", pack: "previs", label: "Camera plan (PDF)", status: "Built in", writers: ["film-plan"] },
   { id: "previs-splat", pack: "previs", label: "World plate (PLY or SPZ)", status: "Built in", writers: ["world-splat"], reason: "The world's stored PLY or SPZ (#12), copied as visual only. No glTF splat file is written." },
   { id: "stage-dxf", pack: "stage", label: "Layout (DXF, 3D faces)", status: "Built in", writers: ["dxf-stage"] },
