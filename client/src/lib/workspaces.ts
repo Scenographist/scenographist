@@ -70,6 +70,7 @@ const ROUTE_LABELS: Record<string, string> = {
   "recently-deleted": "Recently deleted",
   queue: "Jobs",
   files: "Files",
+  references: "Knowledge",
   tasks: "Tasks",
   draw: "Draw",
   settings: "Settings",
@@ -79,7 +80,8 @@ const ROUTE_LABELS: Record<string, string> = {
 export function locationLabel(location: string, search = ""): string {
   const id = currentWorkspace(location, search);
   if (id) return workspace(id).label;
-  return ROUTE_LABELS[location.split("/")[1]] ?? "Workspace";
+  const parts = location.split("/");
+  return ROUTE_LABELS[parts[3] === "references" ? parts[3] : parts[1]] ?? "Workspace";
 }
 
 export function onScenes(location: string): boolean {
