@@ -735,6 +735,21 @@ describe("reviewer sockets", () => {
     expect((await request(`/api/review/no-such-review-token/live`)).status).toBe(404);
   });
 
+  it("closes a socket that was opening while its link was revoked", async () => {
+    // The link was still good when the request was checked. The revocation found no socket to close.
+    const { link: created } = await link({ access: "view" });
+    await requestAs(owner, `/api/review-links/${created.id}`, { method: "DELETE" });
+    const res = await env.SCENE_GRAPH.get(env.SCENE_GRAPH.idFromName(scene.id)).fetch(new Request("https://scene/live", { headers: {
+      Upgrade: "websocket", "X-Scene-Id": scene.id, "X-User-Id": owner.id, "X-Scene-Role": "reviewer", "X-Review-Link": created.id, "X-Review-Expires-At": "", "X-Reviewer-Name": "Ada",
+    } }));
+    expect(res.status).toBe(101);
+    const messages: unknown[] = [], ws = res.webSocket!;
+    const closed = new Promise<number>((resolve) => ws.addEventListener("close", (e) => resolve(e.code), { once: true }));
+    ws.addEventListener("message", (e) => messages.push(e.data));
+    ws.accept();
+    expect([await closed, messages]).toEqual([4403, []]);
+  });
+
   it("refuses presence over an already-open expired review link", async () => {
     const { token, link: created } = await link({ access: "view", expiresInHours: 1 / 3600 });
     const ada = await connect(token, "Ada");

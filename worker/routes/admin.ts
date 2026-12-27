@@ -8,6 +8,7 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
+import { currentSessionId } from "../auth/session";
 import { badRequest, notFound } from "../lib/errors";
 import { decodeCursor, listAudit } from "../services/admin/audit";
 import { endUserAccess, grantAdmin, listGrants, revokeAdmin } from "../services/admin/grants";
@@ -19,12 +20,13 @@ const admin = new Hono<AppEnv>();
 
 /**
  * The acting admin: user id plus the Google subject this session was
- * authenticated as, so each mutation can recheck the actor's grant inside
- * its own statement (requireSuperAdmin has already required both).
+ * authenticated as and the session itself, so each mutation can recheck all of
+ * it inside its own statement (requireSuperAdmin has already required it).
  */
-const actorOf = (c: Context<AppEnv>) => ({
+const actorOf = async (c: Context<AppEnv>) => ({
   userId: c.get("userId"),
   googleSub: c.get("sessionAuth")?.subject ?? "",
+  sessionId: await currentSessionId(c),
   correlationId: c.get("correlationId"),
 });
 
@@ -88,7 +90,7 @@ admin.post("/api/admin/grants", async (c) => {
   if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
   const grant = await grantAdmin(
     c.env,
-    actorOf(c),
+    await actorOf(c),
     parsed.data.userId,
     parsed.data.reason,
   );
@@ -100,7 +102,7 @@ admin.post("/api/admin/grants/:userId/revoke", async (c) => {
   if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
   const grant = await revokeAdmin(
     c.env,
-    actorOf(c),
+    await actorOf(c),
     c.req.param("userId"),
     parsed.data.reason,
   );
@@ -111,7 +113,7 @@ admin.post("/api/admin/grants/:userId/revoke", async (c) => {
 admin.post("/api/admin/users/:userId/end-access", async (c) => {
   const parsed = revokeSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
-  return c.json({ ended: await endUserAccess(c.env, actorOf(c), c.req.param("userId"), parsed.data.reason) });
+  return c.json({ ended: await endUserAccess(c.env, await actorOf(c), c.req.param("userId"), parsed.data.reason) });
 });
 
 export default admin;

@@ -43,9 +43,9 @@ import { ownedScene } from "../services/scene";
 import { createTake } from "../services/takes";
 import { cameraOptics, cameraRay } from "../../shared/lens/film/optics";
 import type { CameraParams } from "../../shared/lens/film/schema";
-import { generateToken, hashToken } from "../auth/session";
+import { currentSessionId, generateToken, hashToken } from "../auth/session";
 import { hashPassword, verifyPassword } from "../lib/password";
-import { ApiError, badRequest, forbidden, notFound } from "../lib/errors";
+import { ApiError, badRequest, forbidden, notFound, unauthorized } from "../lib/errors";
 import { rateLimit } from "../middleware/rateLimit";
 import { id as newId } from "../lib/ids";
 import { linkState, type ReviewLinkRow } from "../review/auth";
@@ -437,10 +437,11 @@ review.post("/api/scenes/:id/review-links", async (c) => {
   const expiresAt = body.expiresInHours
     ? new Date(Date.now() + body.expiresInHours * 3600_000).toISOString()
     : null;
-  await c.env.DB.prepare(
+  // As for an API token: a person whose access ended while this ran makes no new link.
+  const inserted = await c.env.DB.prepare(
     `INSERT INTO review_links (id, user_id, scene_id, take_id, take_name, scene_revision,
        token_hash, access, expires_at, password_hash, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)`,
   )
     .bind(
       linkId,
@@ -454,8 +455,11 @@ review.post("/api/scenes/:id/review-links", async (c) => {
       expiresAt,
       body.password ? await hashPassword(body.password) : null,
       new Date().toISOString(),
+      await currentSessionId(c),
+      userId,
     )
     .run();
+  if (!inserted.meta.changes) throw unauthorized();
   const link = await c.env.DB.prepare("SELECT * FROM review_links WHERE id = ?")
     .bind(linkId)
     .first<ReviewLinkRow>();

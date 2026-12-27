@@ -201,6 +201,8 @@ Revoke it and grant again.
 everywhere and disconnects their apps, from their next request. It is one
 transaction with its `admin.end-access` audit row, so neither happens alone.
 
+- **It reaches a request already under way.** An admin change, a new connection
+  or a new review link that was let in just before is refused when it is written.
 - **It is not a ban.** The account and its projects stay, and the person can
   sign in again. Blocking sign-in is not built; see
   [Ended, suspended, deleted](#ended-suspended-deleted).
