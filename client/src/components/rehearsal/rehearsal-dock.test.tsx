@@ -51,6 +51,18 @@ describe("#386 rehearsal on a project's scene (isolated adapter)", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it("keeps an unsaved cue when the scene is edited beside it, and saves it onto the newer revision", async () => {
+    const scene = threeRoomScene(), moved = { ...scene, revision: scene.revision + 1 }, io = memoryIo(moved);
+    const { rerender } = render(<RehearsalDock scene={scene} clock={clock} storage={null} io={io} />);
+    fireEvent.click(button("Add light fade"));
+    rerender(<RehearsalDock scene={moved} clock={clock} storage={null} io={io} />);
+    fireEvent.click(button("Timing and cue details"));
+    expect(within(screen.getByRole("list", { name: "Cues" })).getAllByRole("listitem")).toHaveLength(1);
+    await act(async () => { fireEvent.click(button("Save score")); });
+    expect(screen.getByTestId("rehearsal-dock-message").textContent).toContain("Saved");
+    expect(io.saved.map((score) => score.cues.length)).toEqual([1]);
+  });
+
   it("handles a project with zero stop targets", () => {
     const scene = threeRoomScene();
     render(<RehearsalDock scene={{ ...scene, settings: { ...scene.settings, [EXPERIENCE_KEY]: null } }} clock={clock} storage={null} />);

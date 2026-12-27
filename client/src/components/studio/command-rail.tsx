@@ -9,7 +9,7 @@
  */
 import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent, type MutableRefObject } from "react";
 import * as THREE from "three";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { errorStatus, serverReason } from "@/lib/request-reason";
 import { nothingFocused } from "@/lib/return-focus";
@@ -20,7 +20,8 @@ import { useCapability } from "@/hooks/use-assistance-availability";
 import { useConnection } from "@/components/app-chrome";
 import { Button } from "@/components/ui/button";
 import { CostLine } from "@/components/ui/cost-line";
-import { objectBox, type Scene, type SceneOp } from "@shared/scene";
+import { objectBox, type Scene, type SceneLog, type SceneObject, type SceneOp } from "@shared/scene";
+import { describeOp } from "./studio-states";
 import type { ViewportExtras } from "./viewport";
 import { WorkspaceEditDialog } from "./workspace-edit-dialog";
 
@@ -76,7 +77,8 @@ interface ApplyBody {
   calls: RailCall[];
   guard: { operationId: string; baseRevision: number };
 }
-type Asked = Proposal & { request: ProposeBody };
+/** With the objects as they were then: an edit since can have removed one, and it still has a name. */
+type Asked = Proposal & { request: ProposeBody; objects: SceneObject[] };
 /** What the rail holds, kept by the page while another layout is shown. */
 export interface RailMemory {
   sceneId: string;
@@ -194,6 +196,30 @@ interface Props {
   onFailed?: (reason: string | null) => void;
 }
 
+/** The edits saved since a preview was made, newest first, from the scene's own list of edits. */
+function WhatChanged({ scene, since, known, log, failed, sheet }: { scene: Scene; since: number; known: SceneObject[]; log?: SceneLog[]; failed: boolean; sheet: boolean }) {
+  const id = useId(), then = { ...scene, objects: [...scene.objects, ...known] };
+  const newer = (log ?? []).filter((entry) => entry.revision > since), complete = newer[0]?.revision === since + 1;
+  return (
+    <section aria-labelledby={id} data-testid="what-changed" className={sheet ? "pt-1" : "flex gap-3"}>
+      <h3 id={id} className="shrink-0 text-amber-700 dark:text-amber-400">What changed since revision {since}{newer.length > 1 && ` · ${newer.length} edits`}</h3>
+      {/* Two lines, or it would take the scene's height: the older edits are a scroll away. */}
+      <div tabIndex={0} role="group" aria-labelledby={id} className={cn("min-w-0 flex-1 overflow-y-auto", sheet ? "max-h-24" : "max-h-8")}>
+        <ol>
+          {[...newer].reverse().map((entry) => (
+            <li key={entry.revision}>
+              Revision {entry.revision}, {new Date(entry.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+              {" · "}{entry.ops.map((op) => describeOp(then, op)).join("; ") || "No object was changed"}
+              {entry.snapshotRequired && " · the settings of the scene may have changed too"}
+            </li>
+          ))}
+        </ol>
+        {!complete && <p className="text-muted-foreground">{failed && !log ? "The list of edits could not be read." : !log ? "Reading the list of edits…" : newer.length ? "Older edits are not in the list any more." : "The list of edits does not say."}</p>}
+      </div>
+    </section>
+  );
+}
+
 /** The Studio page stays open from one scene to the next. The rail does not: a
  * request, a proposal and its Retry belong to the scene they were made for. */
 export const CommandRail = forwardRef<CommandRailHandle, Props>(function CommandRail(props, ref) {
@@ -293,7 +319,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
       (await (await apiRequest("POST", `/api/scenes/${scene.id}/commands/propose`, body)).json()) as Proposal,
     onSuccess: (p, { body, seq }) => {
       if (left.current || seq !== latest.current) return;
-      setProposal({ ...p, request: body });
+      setProposal({ ...p, request: body, objects: scene.objects });
       setError(null);
       setFailed(null);
       // Still open while the server asks: which object, or for other words.
@@ -433,6 +459,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   // The bar says that the scene moved on before anyone presses Apply. Not while an Apply is running
   // or unanswered: its own revision can arrive here first.
   const stale = bar && !!proposal && !applying && !unanswered && (outdated || scene.revision > proposal.revision);
+  // Nothing to apply has nothing to compare either.
+  const newer = useQuery<SceneLog[]>({ queryKey: [`/api/scenes/${scene.id}/ops?since=${proposal?.revision}`], enabled: stale && operations.length > 0, staleTime: 0 });
   const canApply = !!proposal && !!selected.length && !applying && !(!!choice && !operations.length) && !stale && !(bar && waiting) && !offline;
   // What was sent may be applied: another selection would be another request, and could not tell.
   const fixed = applying || unanswered;
@@ -644,7 +672,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   const reject = () => {
     reset();
     onOutcome?.({ text: unanswered ? "Closed. That request may already be applied: check the scene or Takes."
-      : stale || !operations.length ? "Closed. Nothing was applied." : "Rejected. Nothing changed." });
+      : !operations.length ? "Closed. Nothing was applied." : stale ? "Rejected. Nothing was applied." : "Rejected. Nothing changed." });
     sayResult();
   };
   const stop = () => {
@@ -671,7 +699,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
       {selected.length > 0 && !stale && <Button size="sm" variant="ghost" onClick={() => setOriginal(!original)}>{original ? "Show the change" : "Show original"}</Button>}
       {stale && <Button size="sm" variant="outline" disabled={planning || offline} onClick={() => askAgain(proposal.request)}>Ask again</Button>}
-      <Button size="sm" variant="outline" disabled={applying} onClick={reject}>{stale || unanswered || !operations.length ? "Close" : "Reject"}</Button>
+      <Button size="sm" variant="outline" disabled={applying} onClick={reject}>{unanswered || !operations.length ? "Close" : "Reject"}</Button>
       {operations.length > 0 && (
         <Button size="sm" disabled={!canApply} onClick={applySelected} aria-keyshortcuts="Control+Enter Meta+Enter">
           {single ? "Apply" : `Apply selected · ${selected.length}`} {!sheet && <kbd className="opacity-70">⌘⏎</kbd>}
@@ -685,7 +713,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
       aria-label="Ask for a change"
       data-testid="ask-bar"
       // Low on purpose: with the size panel open 60% of the window stays clear scene (studio-guided.spec.ts).
-      className={cn("bg-card px-3 py-1 font-mono text-xs [&_button]:min-h-9 touch:[&_button]:min-h-11", !sheet && "border-t")}
+      className={cn("bg-card px-3 py-1 font-mono text-xs [&_button]:min-h-9 touch:[&_button]:min-h-11", !sheet && "border-t", stale && "border-amber-700 dark:border-amber-400")}
       onKeyDown={(e) => {
         // The preview dialog is outside this element, and keeps its own keys.
         if (!e.currentTarget.contains(e.target as Node)) return;
@@ -725,7 +753,10 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
       )}
       <div className={said ? "mb-1 flex flex-wrap items-center gap-2" : undefined}>
         {/* Always there: a live region added with its text is often not read. */}
-        <p ref={status} role="status" tabIndex={-1} data-testid="ask-status" className={said ? "min-w-0 flex-[1_1_16rem] break-words" : "sr-only"}>{said}</p>
+        <div className={said ? "min-w-0 flex-[1_1_16rem]" : undefined}>
+          <p ref={status} role="status" tabIndex={-1} data-testid="ask-status" className={said ? "break-words" : "sr-only"}>{said}</p>
+          {stale && operations.length > 0 && <WhatChanged scene={scene} since={proposal.revision} known={proposal.objects} log={newer.data} failed={!!newer.error} sheet={sheet} />}
+        </div>
         {planning ? <Button size="sm" variant="outline" onClick={stop}>Stop</Button>
           : single || answer ? decide
           : !proposal && outcome && (<>

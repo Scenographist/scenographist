@@ -580,7 +580,8 @@ export function DressAllSheet({
     quality: row(o.id).quality,
     ...(row(o.id).provider ? { provider: row(o.id).provider } : {}),
   }));
-  const estimate = useEstimate(scene.id, request);
+  // The simple Studio has this sheet too: closed, it asks for no price.
+  const estimate = useEstimate(scene.id, open ? request : []);
   const options = useDressOptions();
   const jobs = useSceneJobs(scene.id);
   const action = useJobAction(scene.id);
@@ -595,7 +596,7 @@ export function DressAllSheet({
   const running = (jobs.data?.jobs ?? []).filter((j) => batch.includes(j.id));
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-[640px] sm:max-w-[640px] overflow-auto font-mono">
+      <SheetContent side="right" className="w-full sm:max-w-[640px] overflow-auto font-mono touch:[&_select]:min-h-11 touch:[&_button:not([role=checkbox])]:min-h-11">
         <SheetHeader>
           <SheetTitle>Dress all</SheetTitle>
         </SheetHeader>

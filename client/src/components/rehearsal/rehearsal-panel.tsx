@@ -24,12 +24,14 @@ export interface ReviewBoundary { pin(pin: PlaybackPin): Promise<void> }
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 type FiredCue = Extract<PlaybackEvent, { type: "cue" }>;
 
-export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreChange, review, openAt, visitCue, clock = browserClock, initialStopId, onStopChange }: {
+export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreChange, review, openAt, visitCue, clock = browserClock, initialStopId, onStopChange, active = true }: {
   scene: Scene; score: Score; takeId?: string | null; onScoreChange?: (score: Score, label: string) => void;
   review?: ReviewBoundary; openAt?: PlaybackPin; clock?: Clock;
   visitCue?: JourneyCue;
   /** A stop chosen earlier, kept by the host across reopening; ignored if the scene no longer has it. */
   initialStopId?: string | null; onStopChange?: (stopId: string) => void;
+  /** False while the host keeps it out of sight: nothing goes on playing there. */
+  active?: boolean;
 }) {
   const history = useRef(new EditHistory(initial));
   const [score, setScore] = useState(initial);
@@ -99,6 +101,12 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
     onAdvance: (previousEvents) => { captureCues(previousEvents); sync(); },
     onSuspend: () => { interruption.current = true; setInterrupted(true); setCaptions([]); sync(); },
   });
+
+  useEffect(() => {
+    if (active || !playback.current.playing) return;
+    playback.current.apply({ kind: "pause" });
+    sync();
+  }, [active]);
 
   useEffect(() => {
     if (!openAt) return;

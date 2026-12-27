@@ -80,7 +80,8 @@ The ask bar and one Undo (the simple Studio):
 - The page keeps the typed text, the proposal and the checked rows while the layout
   changes, in memory and for one scene. A reload loses them.
 - When the scene moves past the revision a preview was checked against, the bar says
-  so, clears the outlines and turns Apply off. Ask again sends the request again;
+  so, clears the outlines and turns Apply off. It lists the edits saved since, newest
+  first, from the scene's own list of edits. Ask again sends the request again;
   nothing asks by itself, because requests are rate limited. Apply
   is also off while a hand edit is not saved yet, and the bar says so.
 - If no answer came to an Apply, the bar says that it may already be applied. Apply
