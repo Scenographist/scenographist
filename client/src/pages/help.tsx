@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import type { Scene } from "@shared/scene";
@@ -6,7 +6,7 @@ import { useLastWorkspace } from "@/components/app-shell-nav";
 import { ArticleBody, ArticleItems } from "@/components/help/article";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { WORKSPACE_HELP_VERSION, WORKSPACE_TOOLS, WorkspaceHelpContent } from "@/components/workspace-help";
+import { FREE_SAMPLE_START, THREE_ROOM_START, WORKSPACE_HELP_VERSION, WORKSPACE_TOOLS, WorkspaceHelpContent } from "@/components/workspace-help";
 import { articlesIn, articleText, HELP_SHORTCUTS, helpArticles, searchHelp, type HelpArticle, type HelpEntry } from "@/lib/help-articles";
 import { formatKey, useShortcuts } from "@/lib/shortcuts";
 import { sceneIdOf } from "@/lib/workspaces";
@@ -15,8 +15,10 @@ const linkClass = "inline-flex min-h-11 items-center underline underline-offset-
 const headingClass = "font-mono text-xs uppercase tracking-wider text-muted-foreground";
 const articleHref = (article: HelpArticle) => `/help/${article.id}`;
 
-const ENTRIES: (HelpEntry & { href?: string; line: string })[] = [
+const ENTRIES: (HelpEntry & { href?: string; open?: () => void; line: string })[] = [
   ...helpArticles.map((article) => ({ title: article.title, text: articleText(article), href: articleHref(article), line: article.useCase })),
+  ...[FREE_SAMPLE_START, THREE_ROOM_START].map(({ name, about, open }) => ({ title: name, text: about, open, line: about })),
+  { title: "Read the exhibition revision guide", text: "Guides chapters", href: "/guides", line: "The three exhibition chapters, open without an account" },
   ...HELP_SHORTCUTS.map(({ label, key }) => ({ title: label, text: `${formatKey(key)} keyboard shortcut key press`, line: `Press ${formatKey(key)}` })),
   ...WORKSPACE_TOOLS.map(([name, inputs, outputs, availability]) => ({ title: name, text: `${inputs} ${outputs} ${availability}`, line: `${outputs}. ${availability}` })),
 ];
@@ -33,11 +35,14 @@ function BackToScene() {
 
 /** Signed-in Help (#550): articles, keys, limits, and every workspace tool. */
 export default function HelpPage({ article: wanted }: { article?: string }) {
+  // What was typed at each /help step of this visit, so Back finds it again.
+  // Only a number goes into the browser history; the words stay in the page.
+  const typed = useRef<Record<number, string>>({});
   return (
     <div className="flex-1 overflow-y-auto">
       {/* The key starts another article at its top. */}
       <div key={wanted} className="mx-auto max-w-6xl space-y-7 px-4 py-6 text-sm md:px-8 md:py-9">
-        {wanted ? <Article id={wanted} /> : <HelpHome />}
+        {wanted ? <Article id={wanted} /> : <HelpHome typed={typed.current} />}
       </div>
     </div>
   );
@@ -58,9 +63,11 @@ function Article({ id }: { id: string }) {
 /** A page of its own outside the app, so a plain link. */
 const support = <p><a href="/support.html" className={linkClass}>Contact support</a></p>;
 
-function HelpHome() {
+function HelpHome({ typed }: { typed: Record<number, string> }) {
   const id = useId();
-  const [query, setQuery] = useState("");
+  const [step] = useState<number>(() => window.history.state?.helpStep ?? Date.now());
+  const [query, setQuery] = useState(typed[step] ?? "");
+  useEffect(() => window.history.replaceState({ ...window.history.state, helpStep: step }, ""), [step]);
   const asked = query.trim();
   const found = asked ? searchHelp(asked, ENTRIES) : [];
   return <>
@@ -69,14 +76,15 @@ function HelpHome() {
       <BackToScene />
     </header>
     <div role="search">
-      <Input type="search" aria-label="Search help" placeholder="What are you trying to do?" className="h-12 px-4" value={query} onChange={(event) => setQuery(event.target.value)} />
+      <Input type="search" aria-label="Search help" placeholder="What are you trying to do?" className="h-12 px-4" value={query} onChange={(event) => { typed[step] = event.target.value; setQuery(event.target.value); }} />
       <p role="status" className={asked ? "mt-2 text-muted-foreground" : "sr-only"}>
         {asked && (found.length ? `${found.length} ${found.length === 1 ? "result" : "results"}` : "Nothing found. Try another word, or contact support.")}
       </p>
     </div>
     {asked ? <><ul aria-label="Search results" className="divide-y rounded-md border bg-card empty:hidden">
       {found.map((entry) => <li key={entry.title} className="px-4 py-3">
-        {entry.href ? <Link href={entry.href} className={linkClass}>{entry.title}</Link> : <p className="font-semibold">{entry.title}</p>}
+        {entry.href ? <Link href={entry.href} className={linkClass}>{entry.title}</Link>
+          : entry.open ? <button type="button" className={linkClass} onClick={entry.open}>{entry.title}</button> : <p className="font-semibold">{entry.title}</p>}
         <p className="text-muted-foreground">{entry.line}</p>
       </li>)}
     </ul>{support}</> : <>

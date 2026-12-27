@@ -15,7 +15,9 @@ To resize an object, type its new size. These steps are for the **Guided** works
 4. Read the line under the sizes. It gives the new size and the one before it.
 5. To go back, press **Undo**.
 
-Undo covers object edits since you opened the scene, up to 20 steps. Reloading the page clears it. Save a take before a larger change.
+Undo covers your latest object edits, up to 20 steps. Reloading the page clears it. So does saving, approving or restoring a take, or any change to the scene that is not an object edit made here.
+
+To keep a point you can return to, open **Takes** and press **Save take** before a larger change. To go back to it, press **Restore** on that take. It replaces what is in the scene now.
 
 ## See the change before it is saved
 

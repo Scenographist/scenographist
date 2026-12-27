@@ -49,6 +49,8 @@ const GalleryPage = import.meta.env.DEV ? lazy(() => import("@/pages/gallery")) 
 // Development-only #156 field-mode prototype; not shipped until #158 is signed off.
 const FieldModePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/field-mode-prototype")) : null;
 const HelpPage = lazyRoute(() => import("@/pages/help"));
+// Lazy, so the article files are not part of the first download.
+const GuideOrSignIn = lazyRoute(() => import("@/components/help/guide-or-sign-in"));
 const GuidesPage = lazy(() => import("@/pages/guides"));
 const QueuePausePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/queue-pause-prototype")) : null;
 const ReviewPage = lazyRoute(() => import("@/pages/review"));
@@ -381,7 +383,11 @@ function AppContent() {
     if (location === "/" && !resetToken) return <LandingPage />;
     // Help without an account is the public guides, not a sign-in form.
     if (/^\/help\/?$/.test(location) && !resetToken) return <Redirect to="/guides" replace />;
-    return <LoginPage resetToken={resetToken} onResetEnd={() => setResetToken(null)} />;
+    const signIn = <LoginPage resetToken={resetToken} onResetEnd={() => setResetToken(null)} />;
+    const article = /^\/help\/([a-z0-9-]+)\/?$/.exec(location);
+    if (article && !resetToken)
+      return <ErrorBoundary><Suspense fallback={<p role="status">Opening help…</p>}><GuideOrSignIn article={article[1]}>{signIn}</GuideOrSignIn></Suspense></ErrorBoundary>;
+    return signIn;
   }
 
   return (

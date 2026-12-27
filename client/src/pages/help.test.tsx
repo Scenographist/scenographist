@@ -66,6 +66,38 @@ it("searches in the page, says how many it found, and sends nothing", () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it.each([["recipe", "Open the three-room recipe"], ["three-room recipe", "Open the three-room recipe"], ["free sample", "Open the free sample"]])("finds and opens what %s names", (query, name) => {
+  const opened = vi.fn();
+  window.addEventListener("scenographist:new-scene", opened);
+  show();
+  search(query);
+  const first = within(screen.getByRole("list", { name: "Search results" })).getAllByRole("listitem")[0];
+  fireEvent.click(within(first).getByRole("button", { name }));
+  expect(opened).toHaveBeenCalledOnce();
+  window.removeEventListener("scenographist:new-scene", opened);
+});
+
+it("keeps the search for Back, and starts empty from a link", () => {
+  window.history.replaceState(null, "", "/help");
+  const page = (article?: string) => <QueryClientProvider client={queryClient}><HelpPage article={article} /></QueryClientProvider>;
+  const { rerender } = render(page());
+  const typed = () => (screen.getByRole("searchbox", { name: "Search help" }) as HTMLInputElement).value;
+  search("take");
+  const step = window.history.state;
+  expect(JSON.stringify(step)).not.toContain("take");
+  window.history.pushState(null, "", "/help/send-the-right-take");
+  rerender(page("send-the-right-take"));
+  window.history.pushState(null, "", "/help");
+  rerender(page());
+  expect(typed()).toBe("");
+  rerender(page("send-the-right-take"));
+  // jsdom goes back later; this is the history step Back returns to.
+  window.history.replaceState(step, "", "/help");
+  rerender(page());
+  expect(typed()).toBe("take");
+  window.history.replaceState(null, "", "/");
+});
+
 it("goes back to the scene open last, by its name once Studio has read it", () => {
   show();
   expect(screen.queryByRole("link", { name: /^Back to/ })).toBeNull();

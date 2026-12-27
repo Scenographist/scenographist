@@ -67,6 +67,16 @@ it("offers recovery from email sign-in, keeps the address, and never says whethe
   expect((screen.getByTestId("input-email") as HTMLInputElement).value).toBe("alice@example.com");
 });
 
+it("opens a shared Help address of a public guide without an account, and asks for sign-in on the others", async () => {
+  open("/help/visitor-reveal");
+  expect(await screen.findByRole("heading", { name: "Plan the first reveal" }, { timeout: 5000 })).toBeTruthy();
+  expect(window.location.pathname).toBe("/guides/visitor-reveal");
+  cleanup();
+  open("/help/change-one-size");
+  expect(await screen.findByTestId("button-login-email")).toBeTruthy();
+  expect(window.location.pathname).toBe("/help/change-one-size");
+});
+
 it.each([
   ["/login?next=oauth", { next: "oauth" }],
   ["/login?next=checkout&tier=studio", { next: "checkout", tier: "studio" }],
