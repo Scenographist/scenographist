@@ -10,9 +10,10 @@ import ReferencePage from "./reference";
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 /** The PDF viewer has its own tests. Here it says what it was given and gives back a mark. */
 vi.mock("@/components/references/pdf-page", () => ({
-  PdfPage: ({ url, page, region, onMark, onPages }: { url: string; page: number; region?: object; onMark?: (region: object, page: number) => void; onPages?: (count: number) => void }) => <div data-testid="pdf">
+  PdfPage: ({ url, page, region, onMark, onTake, onPages }: { url: string; page: number; region?: object; onMark?: (region: object, page: number) => void; onTake?: (taken: object) => void; onPages?: (count: number) => void }) => <div data-testid="pdf">
     <span>{`${url} page ${page} ${JSON.stringify(region ?? null)}`}</span><button onClick={() => onPages?.(3)}>open</button>
-    {onMark && <button onClick={() => onMark({ left: 0.1, top: 0.2, right: 0.5, bottom: 0.6 }, 2)}>drag</button>}</div>,
+    {onMark && <button onClick={() => onMark({ left: 0.1, top: 0.2, right: 0.5, bottom: 0.6 }, 2)}>drag</button>}
+    {onTake && [["2.00", "m"], ["", ""]].map(([size, unit]) => <button key={unit} onClick={() => onTake({ size, unit, written: "2.00 m", page: 2, text: `Opening ${size}`, region: { left: 0.4, top: 0.3, right: 0.6, bottom: 0.5 } })}>{`take ${size}`.trim()}</button>)}</div>,
 }));
 
 const digest = (n: number) => String(n).padStart(64, "0"), at = "2026-12-20T00:00:00.000Z";
@@ -162,6 +163,80 @@ it("says everything that is missing, and takes a dragged place with its page", a
   type("Size as written", "2,00");
   expect(screen.getByText(/with a point and no comma/)).toBeTruthy();
   expect(posts).toEqual([]);
+});
+
+it("fills the new statement from a picked size, and leaves the rest to the person", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "take 2.00" }));
+  const news = screen.getByText("The line from page 2 is in the form. Say which size it is and what it is about, then save it.");
+  expect(document.activeElement).toBe(news);
+  expect([box("Page"), box("Left, %"), box("Bottom, %"), box("What it says"), box("Size as written"), box("Unit written on the drawing"), box("Which size"), box(/What it is about/)])
+    .toEqual(["2", "40", "50", "Opening 2.00", "2.00", "m", "", ""]);
+  // Picking saves nothing, and what the line does not say is still asked for.
+  press("Save as a suggestion");
+  expect(screen.getByText("Choose which size it is.")).toBeTruthy();
+  expect(screen.getByText("Name what it is about.")).toBeTruthy();
+  expect(posts).toEqual([]);
+  type("Which size", "width");
+  type(/What it is about/, "opening");
+  press("Save as a suggestion");
+  await screen.findByText("Saved as a suggestion. It is not confirmed yet.");
+  expect(posts).toHaveLength(1);
+  expect(posts[0].body).toMatchObject({ text: "Opening 2.00", decision: { locator: { page: 2 }, intent: { axis: "width", metres: 2, metresPerUnit: 1 }, confidence: "unverified" } });
+});
+
+it("asks before a picked size takes the place of what is in the form, also when the form is closed", async () => {
+  source.items = [item("evd_1")];
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "+ New statement" }));
+  type("What it says", "My own words");
+  type(/What it is about/, "wall");
+  fireEvent.click(row("evd_1").getAllByRole("button")[0]);
+  press("take 2.00");
+  press("Keep what is there");
+  press("Continue the new statement");
+  expect([box("What it says"), box(/What it is about/)]).toEqual(["My own words", "wall"]);
+  press("take");
+  press("Replace it");
+  expect(screen.getByText(/Its number can be read in two ways, so type the size\. It writes no unit with this size, so choose one\./)).toBeTruthy();
+  expect([box("What it says"), box("Size as written"), box("Unit written on the drawing"), box(/What it is about/)]).toEqual(["Opening ", "", "", ""]);
+});
+
+it("keeps a name typed before a size is picked, and does not ask when nothing goes", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "+ New statement" }));
+  type(/What it is about/, "opening");
+  press("take 2.00");
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect([box("Size as written"), box(/What it is about/)]).toEqual(["2.00", "opening"]);
+});
+
+it("asks for another look when the file was replaced while it asked", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "+ New statement" }));
+  type("What it says", "My own words");
+  press("take 2.00");
+  replaceFile(2);
+  comeBack();
+  await screen.findByText(/marked in an earlier version/);
+  press("Replace it");
+  expect(screen.getByText("This place was marked in an earlier version. Look at version 2 first.", { exact: false })).toBeTruthy();
+  press("Save as a suggestion");
+  expect(posts).toEqual([]);
+});
+
+it("does not touch a statement whose answer has not arrived", async () => {
+  loseAnswers = 1;
+  show();
+  await writeOpening();
+  press("Save as a suggestion");
+  await screen.findByRole("button", { name: "Try again" });
+  press("take 2.00");
+  expect(screen.getByText("The picked line was not taken over. Finish this statement first.")).toBeTruthy();
+  expect(box("What it says")).toBe("The opening is 2000 wide");
+  press("Try again");
+  await screen.findByText("Saved as a suggestion. It is not confirmed yet.");
+  expect(posts[1].body).toEqual(posts[0].body);
 });
 
 it("keeps the words when the file is replaced meanwhile, and asks for another look at the place", async () => {

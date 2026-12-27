@@ -4,7 +4,7 @@ import type { EvidenceSourceDetail } from "@shared/project-evidence";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Picture } from "./document-view";
-import { PdfPage } from "./pdf-page";
+import { PdfPage, type TakenSize } from "./pdf-page";
 import type { Region } from "./sheet";
 import type { FileKind } from "./statement-form";
 
@@ -21,7 +21,7 @@ export function fileOfVersion(source: EvidenceSourceDetail, version: number, fil
 }
 
 /** One version of the original, in the same viewer the saved brief uses. */
-export function Original({ title, file, filesFailed, onRetry, page, region, note, onPage, onPages, onMark, actions }: {
+export function Original({ title, file, filesFailed, onRetry, page, region, note, onPage, onPages, onMark, onTake, actions }: {
   title: string;
   file: FileOfVersion;
   /** The project's files were read, or not, and what kind this one is stays unknown. */
@@ -36,6 +36,8 @@ export function Original({ title, file, filesFailed, onRetry, page, region, note
   onPages?: (count: number) => void;
   /** There only while a statement is being written. */
   onMark?: (region: Region, page?: number) => void;
+  /** Takes a size from a PDF's own text into a new statement. */
+  onTake?: (taken: TakenSize) => void;
   actions?: ReactNode;
 }) {
   const [dragging, setDragging] = useState(true);
@@ -58,7 +60,7 @@ export function Original({ title, file, filesFailed, onRetry, page, region, note
         : !file.kind || !file.url ? (filesFailed
           ? <div role="alert" className="space-y-2"><p>What kind of file this is could not be read, so it is not shown.</p><Button type="button" variant="outline" className="min-h-11" onClick={onRetry}>Try again</Button></div>
           : <p role="status">Reading the original…</p>)
-        : file.kind === "pdf" ? <PdfPage key={key} url={file.url} page={page} region={region} onPage={onPage} onPages={onPages} onMark={mark} onFail={fail} />
+        : file.kind === "pdf" ? <PdfPage key={key} url={file.url} page={page} region={region} onPage={onPage} onPages={onPages} onMark={mark} onTake={onTake} onFail={fail} />
         : file.kind === "image" ? <Picture key={key} url={file.url} region={region} onMark={mark} onFail={fail} />
         : <p>{file.kind === "glb" ? "A model" : "This kind of file"} cannot be shown on this page.</p>}
       {file.url && file.kind !== "pdf" && <a href={file.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline underline-offset-4 hover:text-primary">Open the file</a>}

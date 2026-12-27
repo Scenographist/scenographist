@@ -6,6 +6,7 @@ import type { Project } from "@shared/schema";
 import { AddReferenceSheet } from "@/components/references/add-reference-sheet";
 import { fileNote } from "@/components/references/file-note";
 import { CompareVersions, fileOfVersion, Original } from "@/components/references/original";
+import type { TakenSize } from "@/components/references/pdf-page";
 import { RemoveSource } from "@/components/references/remove-source";
 import type { Region } from "@/components/references/sheet";
 import { forgetSourceDrafts, isKept, placeText, readSourceDrafts, regionOf, typedTexts, useSourceDrafts, type ReasonDraft, type SourceDrafts, type StatementDraft } from "@/components/references/source-draft";
@@ -17,6 +18,7 @@ import {
   addStatement, correctStatement, failureOf, loadCitation, loadSource, recordUse, reviewStatement, sourceKey, useFreeFiles, useProjectFiles, useProjectNames,
   useRefreshReferences, useSource, useSources, type Failure, type UseDecision,
 } from "@/components/references/use-evidence";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/use-auth";
@@ -36,6 +38,9 @@ function AddVersion({ projectId, projectName, source, onClose, onMissed, onAdded
   return <AddReferenceSheet projectId={projectId} projectName={projectName} sources={[source]} initialSource={source.id} files={free.files} earlier={free.earlier}
     filesFailed={free.failed} onRetryFiles={free.retry} onClose={onClose} onMissed={({ message }) => onMissed(message)} onAddedFocus={onAddedFocus} />;
 }
+
+/** What a size picked from a PDF's text fills in. Which size it is and what it is about are for the person to say. */
+const TAKEN = ["text", "role", "size", "unit", "left", "top", "right", "bottom"] as const;
 
 /** One reason for one decision about one statement. */
 function ReasonForm({ action, item, source, draft, blocked, busy, notice, onChange, onSave, onCancel }: {
@@ -85,6 +90,8 @@ function Reference({ account, projectId, project, source }: { account: string; p
   const [failure, setFailure] = useState<ReactNode>(null);
   /** What was last done, in words. It takes the focus, because the pressed button is gone. */
   const [news, setNews] = useState<{ text: string }>();
+  /** A picked size that waits for a yes, because the new statement already holds something, and the file it was read in. */
+  const [taken, setTaken] = useState<TakenSize & { fileId: string }>();
   const [adding, setAdding] = useState(false), [missed, setMissed] = useState("");
   const heading = useRef<HTMLHeadingElement>(null), newsLine = useRef<HTMLParagraphElement>(null), work = useRef<HTMLDivElement>(null), original = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
@@ -143,6 +150,21 @@ function Reference({ account, projectId, project, source }: { account: string; p
     change((all) => without(all, form));
     show(null);
     then.current = () => (document.getElementById(form.itemId !== undefined ? actionId(form.form, form.itemId) : form.form === "add" ? "add-statement" : "record-use") ?? work.current)?.focus();
+  };
+  /** Puts one picked size in the new statement. Only the form saves it. */
+  const fill = (size: TakenSize, fileId: string, draft: StatementDraft) => {
+    change((all) => ({ ...all, add: { ...draft, ...placeText(size.region), page: String(size.page), fileId, text: size.text, role: "dimension", size: size.size, unit: size.unit, touched: true } }));
+    start({ form: "add" });
+    setNews({ text: `The line from page ${size.page} is in the form.${size.size ? "" : " Its number can be read in two ways, so type the size."}${size.unit ? "" : " It writes no unit with this size, so choose one."} Say which size it is and what it is about, then save it.` });
+  };
+  const take = (size: TakenSize) => {
+    if (busy) return;
+    const draft = drafts.add ?? emptyDraft(source.fileId);
+    if (draft.sent) {
+      start({ form: "add" });
+      setFailure(<p>The picked line was not taken over. Finish this statement first.</p>);
+    } else if (TAKEN.some((name) => draft[name].trim())) setTaken({ ...size, fileId: source.fileId });
+    else fill(size, source.fileId, draft);
   };
   // After the palette has closed and given the focus back.
   const openAdd = useCallback(() => void setTimeout(() => start({ form: "add" })), [source.fileId, busy]);
@@ -298,7 +320,8 @@ function Reference({ account, projectId, project, source }: { account: string; p
                   <button type="button" className={`${linkClass} lg:hidden`} onClick={() => document.getElementById(actionId("show", shownItem.id))?.focus()}>Back to the statement</button></> : undefined}
                 onPages={(count) => setPages({ fileId: source.versions.find((one) => one.version === shownVersion)!.fileId, count })}
                 onPage={writing && !region && !writing.sent ? (next) => patchWriting({ page: String(next) }) : undefined}
-                onMark={writing && !writing.sent && !busy ? (made, on) => patchWriting({ ...placeText(made), fileId: source.fileId, ...(on ? { page: String(on) } : {}) }) : undefined} />}
+                onMark={writing && !writing.sent && !busy ? (made, on) => patchWriting({ ...placeText(made), fileId: source.fileId, ...(on ? { page: String(on) } : {}) }) : undefined}
+                onTake={shownVersion === source.version ? take : undefined} />}
         </div>
 
         <div className="min-w-0 space-y-5">
@@ -329,7 +352,7 @@ function Reference({ account, projectId, project, source }: { account: string; p
               <Button type="button" variant="outline" className="min-h-11" onClick={() => start({ form, itemId })}>{form === "correct" ? "Continue your correction" : "Open your reason"}</Button>
             </div>)}
             {unmarkable ? <p className="text-sm">A statement needs a place in a PDF, a picture or a GLB model, and this file is none of these.</p>
-              : !items.length && !writing && <p className="text-sm text-muted-foreground">Nothing is written down yet. Nothing reads the file for you: mark a place and say what it says.</p>}
+              : !items.length && !writing && <p className="text-sm text-muted-foreground">Nothing is written down yet. {current.kind === "pdf" ? "Mark a place and say what it says. “Sizes in the text” lists lines of a page you can start from." : "Nothing reads the file for you: mark a place and say what it says."}</p>}
             {active.length > 0 && <ul aria-label="Statements" className="space-y-2.5">{rows(active)}</ul>}
             {past.length > 0 && <details><summary className="min-h-11 cursor-pointer py-3 text-sm">Dismissed and corrected · {past.length}</summary><ul aria-label="Dismissed and corrected" className="space-y-2.5">{rows(past)}</ul></details>}
             {items.length >= ITEMS_SHOWN && <p className="text-xs text-muted-foreground">Only the {ITEMS_SHOWN} statements changed last are shown. Search in Knowledge finds others that were read in the version in use. Others that need another check, and dismissed ones, cannot be shown yet.</p>}
@@ -358,6 +381,18 @@ function Reference({ account, projectId, project, source }: { account: string; p
             onFileDeleted={(fileId) => { store((now) => (now.fileId === fileId ? { ...now, state: "missing", url: null, thumbnailUrl: null } : now)); done(null, "The file is deleted. The reference and its statements are still here."); }} />
         </div>
       </div>
+      <AlertDialog open={!!taken} onOpenChange={(next) => { if (!next) setTaken(undefined); }}>
+        <AlertDialogContent className="max-h-[92dvh] overflow-y-auto">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Replace what is in the new statement?</AlertDialogTitle>
+            <AlertDialogDescription className="break-words">The new statement is not empty. All that is in it goes, and “{taken?.text}” takes its place.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="min-h-11">Keep what is there</AlertDialogCancel>
+            <AlertDialogAction className="min-h-11" onClick={() => fill(taken!, taken!.fileId, emptyDraft(taken!.fileId))}>Replace it</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {adding && <AddVersion projectId={projectId} projectName={title} source={source} onClose={() => setAdding(false)} onMissed={setMissed} onAddedFocus={() => heading.current?.focus()} />}
     </div>
   );
