@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "scope": "synthetic-local-unreleased",
+  "refs": [
+    "#543",
+    "#148",
+    "#377"
+  ],
+  "tools": {
+    "openusd": "26.11",
+    "ezdxf": "1.4.5",
+    "ifcopenshell": "0.9.0.post1",
+    "trimesh": "5.2.6",
+    "shapely": "2.2.0",
+    "blender": "5.3.1",
+    "godot": "4.7.2-stable, official Linux x86_64 build",
+    "gltf-validator": "2.0.0-dev.3.10"
+  },
+  "randomWalls": {
+    "checker": "scripts/receiving/geometry/random_walls_check.py",
+    "walls": 24,
+    "openingsPerWall": "3 to 499, overlapping and overrunning",
+    "formats": [
+      "GLB",
+      "DXF",
+      "OpenUSD"
+    ],
+    "wrong": 0,
+    "largestRelativeVolumeError": 4.2e-06,
+    "closed": true,
+    "pointsPerWall": 40
+  },
+  "revisionPair": {
+    "checker": "scripts/receiving/geometry/pair_check.py --self-test",
+    "faultsRefused": 26,
+    "A": {
+      "apertureM": 2.0,
+      "m3": 0.3,
+      "frame": 24,
+      "sample": 48000,
+      "soundX": 5
+    },
+    "B": {
+      "apertureM": 2.2,
+      "m3": 0.27,
+      "frame": 48,
+      "sample": 96000,
+      "soundX": 4
+    },
+    "collisionM3": 0.6,
+    "collisionNote": "The aperture is a window, so its collision stays a closed box.",
+    "packageSha256": {
+      "bim-A": "e490dffa1bb7025c05e60ceab42f2d9ecc57ed120bdcec7be9374a8de9711709",
+      "bim-B": "fd68cacede7125bc150f4eb92b89834984a01eb53ff16ff17dd84cea17723aef",
+      "engine-A": "3663d62bc65766c1d14341738808a6725441f7790bd28d19f19493de25780be5",
+      "engine-B": "4cb04f1cf389398f3cb644c21c357730efaec0f87d03a190d51048cb611ca47d",
+      "previs-A": "f4d674a6fc9479f48607d89737c23909c989fbd928750c46cf1b9c4953eff47c",
+      "previs-B": "9df4751506742f28505e6e55b4f17353e971278aa2ec7d1b6176099532b26c39",
+      "stage-A": "25f19d8fdadd088345ec4aeb75571d932a32e6de9f41639f0d27f706d22f008f",
+      "stage-B": "0a97dbe254b475e93ef29f88fa0dbcbb941377375c80b5c16a4fe959ec612b02"
+    }
+  },
+  "bytes": {
+    "files": 2880,
+    "scenes": 31,
+    "changedAgainst#1062": 0,
+    "changedForOlderProfiles": "only the date inside the stage MVR, fixed by #1062"
+  },
+  "notRun": [
+    "Unity",
+    "Unreal",
+    "desktop BIM, CAD, previs and lighting applications"
+  ]
+}

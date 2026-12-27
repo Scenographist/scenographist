@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { SceneObject } from "@shared/scene";
+import type { Scene, SceneObject } from "@shared/scene";
 /** Renderer registry by object kind. Kinds without a renderer draw nothing. */
 export const objectRenderers = new Map<
   string,
@@ -14,3 +14,5 @@ export const objectRenderers = new Map<
       ),
   ],
 ]);
+/** Things drawn from several objects at once, such as light from a projector. Not selectable. */
+export const sceneOverlays = new Map<string, (scene: Scene) => THREE.Object3D | null>();
