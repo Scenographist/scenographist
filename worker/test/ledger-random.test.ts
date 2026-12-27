@@ -35,7 +35,7 @@ afterEach(() => {
 });
 
 type Totals = { funded: number; spent: number; debt: number; lots: number; ledger: number; reserved: number };
-const totals = (userId: string) => env.DB.prepare(`SELECT w.funded_microcredits AS funded, w.settled_microcredits AS spent, w.debt_microcredits AS debt,
+const totals = (userId: string) => env.DB.prepare(`SELECT w.funded_microcredits AS funded, w.spent_microcredits AS spent, w.debt_microcredits AS debt,
     (SELECT COALESCE(SUM(remaining_microcredits), 0) FROM credit_lots WHERE user_id = w.user_id) AS lots,
     (SELECT COALESCE(SUM(microcredits), 0) FROM credit_ledger WHERE user_id = w.user_id) AS ledger,
     (SELECT COALESCE(SUM(cap_microcredits), 0) FROM workspace_credit_reservations WHERE user_id = w.user_id AND settlement_event_id IS NULL) AS reserved
