@@ -147,6 +147,8 @@ jobs:
       - run: node --import tsx --test scripts/intelligence/domain/oracles/render-sim/*.test.ts
       # #620 audio interoperability oracles: integer time, offline render and MVR axes; no audio device.
       - run: node --import tsx --test scripts/intelligence/domain/oracles/audio-interop/*.test.ts
+      # #592, #619, #620: every expected value recomputed in Python from the receipt's own inputs.
+      - run: node --import tsx --test scripts/intelligence/domain/oracles/*.test.ts
       # #592, #619, #620: build, replay, then write the audio, render and simulation payloads as shared domain-receipt records (#583).
       - run: |
           sha="$(git rev-parse HEAD)" d=scripts/intelligence/domain

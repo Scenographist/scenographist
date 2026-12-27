@@ -60,7 +60,8 @@ envelope points, distance model, listener, and the render and signal settings. T
 receipt can therefore be recomputed without this source. Two recalculations in
 Python share no code with either side. The first gave all 279 values the receipt then
 had. The second, at 285, gave the 284 numeric ones within their tolerances; the other
-is a refusal.
+is a refusal. `scripts/intelligence/domain/oracles/recompute.py` now does this in CI for
+all 285, reading nothing but the receipt.
 
 ## Adversarial fixtures
 
