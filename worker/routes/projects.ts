@@ -9,6 +9,7 @@ import type { AppEnv } from "../env";
 import type { ProjectListItem } from "../../shared/schema";
 import { PROJECT_MODES } from "../../shared/plans";
 import { noRoom, requireEntitlement, room } from "../services/entitlements";
+import { changedDesignIntent, changedSpatialConstraints, newDesignIntent, newSpatialConstraints } from "../../shared/project-parameters";
 import { toProject, toProjectChat, toProjectVersion, type ProjectRow, type ProjectChatRow, type ProjectVersionRow } from "../db/rows";
 import { liveProject, liveScene, seesDeleted } from "../db/deleted";
 import { badRequest, notFound, ApiError } from "../lib/errors";
@@ -22,24 +23,6 @@ const projects = new Hono<AppEnv>();
  * which was merged into the stored record and desynced a project's id from the
  * key it was indexed under.
  */
-const designIntentSchema = z
-  .object({
-    styles: z.array(z.string()).default([]),
-    mood: z.string().default(""),
-    colorPalette: z.string().default(""),
-    budgetLevel: z.enum(["low", "medium", "high", "unlimited"]).default("medium"),
-  })
-  .strict();
-
-const spatialConstraintsSchema = z
-  .object({
-    width: z.number().positive().max(10000).optional(),
-    depth: z.number().positive().max(10000).optional(),
-    height: z.number().positive().max(10000).optional(),
-    audienceCapacity: z.number().int().positive().max(1_000_000).optional(),
-  })
-  .strict();
-
 const createProjectSchema = z
   .object({
     title: z.string().min(1, "Title is required").max(200),
@@ -51,8 +34,8 @@ const createProjectSchema = z
       "architecture-concept",
     ]),
     chatType: z.enum(PROJECT_MODES),
-    designIntent: designIntentSchema.prefault({}),
-    spatialConstraints: spatialConstraintsSchema.prefault({}),
+    designIntent: newDesignIntent.prefault({}),
+    spatialConstraints: newSpatialConstraints.prefault({}),
     instructions: z.string().max(10_000).optional(),
   })
   .strict();
@@ -62,8 +45,8 @@ const updateProjectSchema = z
     title: z.string().min(1).max(200).optional(),
     status: z.enum(["draft", "active", "completed"]).optional(),
     instructions: z.string().max(10_000).optional(),
-    designIntent: designIntentSchema.optional(),
-    spatialConstraints: spatialConstraintsSchema.optional(),
+    designIntent: changedDesignIntent.optional(),
+    spatialConstraints: changedSpatialConstraints.optional(),
   })
   .strict();
 
@@ -195,13 +178,11 @@ projects.patch("/api/projects/:id", async (c) => {
     sets.push("instructions = ?");
     values.push(body.instructions);
   }
-  if (body.designIntent !== undefined) {
-    sets.push("design_intent = ?");
-    values.push(JSON.stringify(body.designIntent));
-  }
-  if (body.spatialConstraints !== undefined) {
-    sets.push("spatial_constraints = ?");
-    values.push(JSON.stringify(body.spatialConstraints));
+  // Merged in the statement itself, so two saves at once keep both (#1085).
+  for (const [column, change] of [["design_intent", body.designIntent], ["spatial_constraints", body.spatialConstraints]] as const) {
+    if (change === undefined) continue;
+    sets.push(`${column} = json_patch(CASE WHEN json_valid(${column}) THEN ${column} ELSE '{}' END, ?)`);
+    values.push(JSON.stringify(change));
   }
 
   if (sets.length === 0) throw badRequest("No updatable fields supplied");

@@ -54,8 +54,7 @@ These requirements are returned to their owners. S10 does not edit their manifes
 
 ## Integration still to do (owners of the shared files)
 
-- Mount `SoundPanel` in Studio and save its `onChange` through the normal scene batch.
-- Pass the listener from the live camera instead of the takes camera.
+- Give Studio's sound panel real stems. It is mounted (#1148), saves through the normal scene batch and listens from the live camera, but no stem can be uploaded or played there yet, so every source reads as unavailable.
 - Drive `CueTransport` from S09's playback engine once #380 lands.
 
 ## Evidence, and what it is not
