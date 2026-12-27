@@ -148,6 +148,9 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
           event.preventDefault();
           // On a phone the brief is further down: the form still opens at its top, with Close in view.
           first.focus({ preventScroll: first.hasAttribute("data-brief") });
+          // On a phone held sideways Voice goes to the middle: the form still grows while the
+          // projects load, and the row of buttons at the bottom would then cover it.
+          if (value?.speak && window.matchMedia?.("(max-height: 499px)").matches) first.scrollIntoView?.({ block: "center" });
         }}
       >
         <SheetHeader>
