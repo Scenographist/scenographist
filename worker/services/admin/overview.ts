@@ -453,11 +453,10 @@ async function providersSection(
   const failing = list.filter((p) => p.status === "degraded").length;
   return {
     data: { providers: list },
-    degraded: unconfigured
-      ? `${unconfigured} provider(s) not configured`
-      : failing
-        ? `${failing} provider(s) failed more jobs than they completed in the last 24 hours`
-        : null,
+    degraded: [
+      failing ? `${failing} provider(s) failed more jobs than they completed in the last 24 hours` : null,
+      unconfigured ? `${unconfigured} provider(s) not configured` : null,
+    ].filter(Boolean).join("; ") || null,
     sourceAsOf: fromEpoch(newest?.newest),
   };
 }
@@ -593,11 +592,10 @@ async function exportsSection(env: Env, nowMs: number): Promise<Loaded<ExportsDa
         at: toIso(r.updated_at),
       })),
     },
-    degraded: totals.failedLast24h
-      ? `${totals.failedLast24h} export(s) failed in the last 24 hours`
-      : stale(totals)
-        ? `oldest queued export has waited over ${STALE_QUEUE_SECONDS / 60} minutes`
-        : null,
+    degraded: [
+      totals.failedLast24h ? `${totals.failedLast24h} export(s) failed in the last 24 hours` : null,
+      stale(totals) ? `oldest queued export has waited over ${STALE_QUEUE_SECONDS / 60} minutes` : null,
+    ].filter(Boolean).join("; ") || null,
     sourceAsOf: newest,
   };
 }
@@ -648,11 +646,11 @@ async function authSection(env: Env, nowMs: number): Promise<Loaded<AuthData>> {
   };
   return {
     data,
-    degraded: data.rateLimitedLast24h
-      ? `${data.rateLimitedLast24h} sign-in attempt(s) were rate limited in the last 24 hours`
-      : data.failedSignInsLast24h >= 10 && data.failedSignInsLast24h > data.signInsLast24h
-        ? "failed sign-ins outnumber successful ones in the last 24 hours"
-        : null,
+    degraded: [
+      data.failedSignInsLast24h >= 10 && data.failedSignInsLast24h > data.signInsLast24h
+        ? "failed sign-ins outnumber successful ones in the last 24 hours" : null,
+      data.rateLimitedLast24h ? `${data.rateLimitedLast24h} sign-in attempt(s) were rate limited in the last 24 hours` : null,
+    ].filter(Boolean).join("; ") || null,
     sourceAsOf: fromMinute(newest.minute),
   };
 }

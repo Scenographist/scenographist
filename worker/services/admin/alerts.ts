@@ -8,7 +8,8 @@
  * means nothing is sent or remembered, and the console says so.
  */
 import type { Env } from "../../env";
-import { buildOverview, type SectionStatus } from "./overview";
+import type { TaskReport } from "../schedule";
+import { buildOverview, type Section } from "./overview";
 
 export type Alerting = "on" | "off" | "invalid";
 const TIMEOUT_MS = 10_000;
@@ -27,6 +28,20 @@ function destination(env: Pick<Env, "ALERT_WEBHOOK_URL">): URL | null | "invalid
 export function alerting(env: Pick<Env, "ALERT_WEBHOOK_URL">): Alerting {
   const to = destination(env);
   return to === null ? "off" : to === "invalid" ? "invalid" : "on";
+}
+
+/** Reasons that come and go in ordinary use: a quiet hour, and one person trying a password too often. */
+const ORDINARY = [/^no telemetry in the last /, / rate limited in the last /];
+
+/** What is wrong with a section, in the console's words; empty when there is nothing to tell. */
+function trouble(name: string, section: Section<unknown>): string[] {
+  if (section.status === "ok") return [];
+  if (name === "schedule" && section.status === "degraded") {
+    // This job's own failed run is not news: whoever would read it did not get it.
+    const { tasks } = section.data as { tasks: TaskReport[] };
+    if (!tasks.some((t) => t.task !== "sendAlerts" && (t.late || (t.lastFailedAt ?? "") > (t.lastOkAt ?? "")))) return [];
+  }
+  return (section.reason ?? section.status).split("; ").filter((reason) => !ORDINARY.some((ordinary) => ordinary.test(reason)));
 }
 
 /** The JSON body `{ "text": ... }` is what Slack and many other services take. */
@@ -50,10 +65,10 @@ export async function sendAlerts(env: Env, nowMs = Date.now()): Promise<void> {
   if (to === "invalid") throw new Error("ALERT_WEBHOOK_URL is not an https address");
   const place = `Scenographist ${env.ENVIRONMENT}`;
 
-  let told: Map<string, SectionStatus>;
+  let told: Map<string, string>;
   try {
-    const { results } = await env.DB.prepare("SELECT section, status FROM alert_state").all<{ section: string; status: SectionStatus }>();
-    told = new Map(results.map((row) => [row.section, row.status]));
+    const { results } = await env.DB.prepare("SELECT section, kind FROM alert_state").all<{ section: string; kind: string }>();
+    told = new Map(results.map((row) => [row.section, row.kind]));
   } catch {
     // What was said before cannot be known. An outage is worth saying every hour.
     await send(to, [`${place}: the database could not be read.`]);
@@ -61,14 +76,19 @@ export async function sendAlerts(env: Env, nowMs = Date.now()): Promise<void> {
   }
 
   const { sections } = await buildOverview(env, nowMs);
-  const changes = Object.entries(sections).filter(([name, now]) => now.status !== (told.get(name) ?? "ok"));
+  const changes = Object.entries(sections).map(([name, section]) => {
+    const reasons = trouble(name, section);
+    // Without the counts, so that one more failure of the same kind is not a new message.
+    const kind = reasons.length ? `${section.status}: ${reasons.join("; ").replace(/\d+/g, "#")}` : "";
+    return { name, kind, line: reasons.length ? `${section.status} (${reasons.join("; ")})` : "ok again" };
+  }).filter(({ name, kind }) => kind !== (told.get(name) ?? ""));
   if (!changes.length) return;
   await send(to, [
     `${place}: the operations console changed.`,
-    ...changes.map(([name, now]) => `- ${name}: ${now.status === "ok" ? "ok again" : now.status}${now.reason ? ` (${now.reason})` : ""}`),
+    ...changes.map(({ name, line }) => `- ${name}: ${line}`),
   ]);
   // Written after sending: if this fails, the same news comes twice and is not lost.
-  await env.DB.batch(changes.map(([name, now]) => env.DB.prepare(
-    "INSERT INTO alert_state (section, status, told_at) VALUES (?1, ?2, ?3) ON CONFLICT (section) DO UPDATE SET status = ?2, told_at = ?3",
-  ).bind(name, now.status, new Date(nowMs).toISOString())));
+  await env.DB.batch(changes.map(({ name, kind }) => env.DB.prepare(
+    "INSERT INTO alert_state (section, kind, told_at) VALUES (?1, ?2, ?3) ON CONFLICT (section) DO UPDATE SET kind = ?2, told_at = ?3",
+  ).bind(name, kind, new Date(nowMs).toISOString())));
 }

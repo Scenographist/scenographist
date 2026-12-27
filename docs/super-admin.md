@@ -730,12 +730,16 @@ Worker compares every section with what it last sent and posts the changes as on
 - **Off until a destination is set:** `npx wrangler secret put ALERT_WEBHOOK_URL`. It is an https
   address that takes `{"text": "..."}`, such as a Slack incoming webhook. Which one is an owner decision.
   The overview says whether alerting is on, off or set wrongly.
-- One change is sent once, and so is the recovery. Sections already degraded when alerting is turned on are
-  sent the first time. A section that changes and changes back within the hour is not sent.
+- One change is sent once, and so is the recovery. A new kind of problem in a section that is already
+  degraded is a change; a higher count of the same problem is not.
+- Two things that happen in ordinary use are never sent: an hour without any request, and a sign-in that
+  was rate limited. A single server error is sent.
+- Sections already degraded when alerting is turned on are sent
+  the first time. A section that changes and changes back within the hour is not sent.
 - A message has the environment, section names, states and the reasons shown in the console. No account,
   prompt, address or id.
 - If the message is not accepted, the job counts as failed under Hourly jobs, and the same changes are
-  sent an hour later.
+  sent an hour later. `/api/ready` ignores this job, because the app itself still works.
 - If the database cannot be read, that is sent every hour until it can.
 - **It cannot report its own silence.** If the hourly schedule or Cloudflare stops, nothing is sent. That
   needs a check from outside (#1323).
