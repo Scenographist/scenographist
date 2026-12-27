@@ -75,6 +75,8 @@ describe("people and rig in the way (#1153)", () => {
       // Independent: walk the line in 4 mm steps, and ignore lines that only just touch.
       const steps = Math.ceil(Math.hypot(to.x - a.x, to.y - a.y, to.z - a.z) / 0.004), within = (grow: number) => crowd.some((s, i) => {
         if (i === from) return false;
+        // Nobody outside the line's own box in plan can touch it; the walk below is slow.
+        if (s.eye.x < Math.min(a.x, to.x) - 0.3 || s.eye.x > Math.max(a.x, to.x) + 0.3 || s.eye.z < Math.min(a.z, to.z) - 0.3 || s.eye.z > Math.max(a.z, to.z) + 0.3) return false;
         for (let k = 0; k <= steps; k++) { const t = k / steps, y = a.y + (to.y - a.y) * t; if (Math.hypot(a.x + (to.x - a.x) * t - s.eye.x, a.z + (to.z - a.z) * t - s.eye.z) < 0.2 + grow && y < s.eye.y + 0.12 + grow && y > s.floor - grow) return true; }
         return false;
       });
