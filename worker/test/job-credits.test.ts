@@ -4,7 +4,7 @@
  */
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fundWallet, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { ageReservations, fundWallet, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, primitive } from "./scene-fixtures";
 import { providerGlb } from "./fixtures/provider-assets";
 import worker from "../index";
@@ -279,8 +279,7 @@ it("holds the credits when the last check has no answer, until an admin settles 
   const job = await running();
   const admin = await makeSuperAdmin(await registerUser("job-credits-admin@example.test"), "sub-admin");
   const settle = () => requestAs(admin, "/api/admin/credits/settle", json("POST", { userId: user.id, jobId: job.id, outcome: "made-not-delivered", evidence: "Checked the provider log" }));
-  const age = () => env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - 7200").run();
-  await age();
+  await ageReservations(7200);
   // Still running after two hours: not held, and not for an admin to settle.
   expect((await recoveryReport(env)).heldCredits.count).toBe(0);
   expect((await settle()).status).toBe(409);

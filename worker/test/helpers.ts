@@ -110,12 +110,13 @@ export async function fundWallet(userId: string, microcredits: number): Promise<
       VALUES (?, 'adjustment', ?, ?, 'test', 'test', unixepoch())`).bind(userId, change, `test:${crypto.randomUUID()}`).run();
 }
 
-/** Make reservations look older. A settled one cannot change, so its guard is lifted for this statement only. */
-export async function ageReservations(seconds: number): Promise<void> {
+/** Make reservations look older: all of them, or one. Neither their date nor a settled one can change, so the guards are lifted for this statement only. */
+export async function ageReservations(seconds: number, jobId: string | null = null): Promise<void> {
+  const guards = ["credit_reservation_final", "credit_reservation_agreed"];
   await env.DB.batch([
-    env.DB.prepare("DROP TRIGGER credit_reservation_final"),
-    env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - ?").bind(seconds),
-    env.DB.prepare(migrationTrigger("credit_reservation_final")),
+    ...guards.map((name) => env.DB.prepare(`DROP TRIGGER ${name}`)),
+    env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - ?1 WHERE ?2 IS NULL OR job_id = ?2").bind(seconds, jobId),
+    ...guards.map((name) => env.DB.prepare(migrationTrigger(name))),
   ]);
 }
 
