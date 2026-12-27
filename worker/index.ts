@@ -35,6 +35,7 @@ import fleetRoutes from "./routes/fleet";
 import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
+import { sweepQuarantine } from "./services/quarantine-sweep";
 import { sweepRevocations } from "./services/withdrawals";
 import projectRoutes from "./routes/projects";
 import projectEstimateRoutes from "./routes/project-estimates";
@@ -57,6 +58,9 @@ import type { Env } from "./env";
 import { apiRelease, servingApiBuild } from "./lib/release";
 import { READINESS_HEADER, checkReadiness, readinessSecret, secretMatches } from "./services/readiness";
 
+/** Pictures, video and PDFs still open in a tab; scripts, forms and frames do not work. */
+const API_POLICY = "script-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 /**
  * jobServices: retry and estimate for the render queue.
  * commandModel: the command-rail planner; tests inject a canned model.
@@ -69,10 +73,19 @@ export function createApp(
   const app = new Hono<AppEnv>();
 
   /**
-   * Security headers on every response. Hono's built-in covers what the old
-   * Express middleware set by hand (nosniff, frame-deny, referrer policy) and
-   * adds a CSP.
+   * Security headers on every response of the Worker. Hono's built-in covers
+   * what the old Express middleware set by hand (nosniff, frame-deny, referrer
+   * policy). The app's pages are static files that never get here: theirs are
+   * in client/public/_headers (#1266).
    */
+  app.use("*", async (c, next) => {
+    await next();
+    // Nothing the API returns, uploaded files included, may run as a page of this
+    // origin. The OAuth consent page sets its own policy and keeps it.
+    if (c.res.status !== 101 && !c.res.headers.has("Content-Security-Policy"))
+      c.header("Content-Security-Policy", API_POLICY);
+  });
+
   app.use("*", async (c, next) => {
     // A DO 101 has immutable headers; security headers apply to HTTP, not upgrades.
     if (
@@ -245,6 +258,8 @@ export default {
     ctx.waitUntil(pruneTelemetry(env,controller.scheduledTime).catch(()=>{console.warn("Telemetry retention failed");}));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
     ctx.waitUntil(recoverExports(env).catch(()=>{console.warn("Export recovery sweep failed");}));
+    // Private copies of uploads that nothing needs any more (#363).
+    ctx.waitUntil(sweepQuarantine(env,controller.scheduledTime).catch(()=>{console.warn("Quarantine sweep failed");}));
     ctx.waitUntil(sweepRevocations(env,controller.scheduledTime).catch(()=>{console.warn("Withdrawal sweep failed");}));
   },
   /** Queue consumer: 3D generation, and one file per message for exports (#20). */

@@ -25,6 +25,10 @@ it("says why the server withdrew it", () => {
   expect(outputGate("image", declared({ state: "unavailable", message: "Switched off here." }), false)).toEqual({ ok: false, reason: "Switched off here." });
 });
 
+it("does not call a missing row a missing price (#1143)", () => {
+  expect(outputGate("image", { contract: "scenographist.capabilities/v1", capabilities: [] }, false)).toEqual({ ok: false, reason: "Image generation from a message is not offered yet." });
+});
+
 it("is one exclusive choice that arrows move", () => {
   function Harness() { const [value, set] = useState<ComposerOutput>("image"); return <OutputChoice value={value} onChange={set} testPrefix="t" />; }
   render(<Harness />);
