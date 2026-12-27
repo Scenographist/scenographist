@@ -285,7 +285,7 @@ billing.post("/api/stripe/webhook", async (c) => {
     const seen = await db.prepare("SELECT 1 AS ok FROM stripe_events WHERE id = ?").bind(event.id).first();
     if (seen) return c.json({ received: true, duplicate: true });
 
-    const plan: EventPlan = (await planCreditEvent(db, event)) ?? (await planEvent(db, event, readPlan));
+    const plan: EventPlan = (await planCreditEvent(db, event, c.env.STRIPE_SECRET_KEY!)) ?? (await planEvent(db, event, readPlan));
     const claim = crypto.randomUUID();
     const cutoff = new Date(Date.now() - STRIPE_EVENT_RETENTION_DAYS * 86_400_000).toISOString();
     // Claim and apply in one transaction. A failure rolls everything back, and

@@ -18,6 +18,9 @@ import { overrideProvider } from "../services/providers";
 import { recoveryReport } from "../services/recovery/consistency";
 import { workspaceCreditBalance } from "../services/workspace-credits";
 import { handleGenerationBatch, startJob, type GenerationMessage, type GenerationRequest } from "../queue";
+import { createProposal } from "../services/mcp/proposals";
+import { COMMAND_MODEL, defaultCommandModel } from "../services/sceneCommands";
+import { assistanceModel, overrideAssistanceModel, overrideRuntimePolicy, workersAiAllowedPolicy } from "../services/assistanceModels";
 import { ApiError } from "../lib/errors";
 import { SubmissionUnknown } from "../lib/providerHttp";
 
@@ -417,14 +420,18 @@ describe("one confirmed press (#1196)", () => {
 describe("a breakdown (#1079)", () => {
   const good = { header: { period: "", mood: "", palette: [], performerCount: 0 }, missing: [],
     rows: [{ element: "Oak table", type: "set", quantity: 1, size: { width: 2, depth: 1, height: 0.8 }, material: "oak", sourcePhrase: "long oak table" }] };
-  const run = async (model: () => Promise<unknown>) => {
-    const app = createApp(async () => { calls++; return model(); });
-    const project = (await (await requestAs(user, "/api/projects", json("POST", { title: "Set", category: "stage-design", chatType: "concept" }))).json()) as { id: string };
+  const post = async (path: string, body: object, model: () => Promise<unknown>) => {
     const headers = { "Content-Type": "application/json", Origin: TEST_ORIGIN, Cookie: user.cookie };
-    return app.fetch(new Request(`${TEST_ORIGIN}/api/breakdowns`, { method: "POST", headers, body: JSON.stringify({ projectId: project.id, brief: "A small stage kitchen with one long oak table in the centre.", discipline: "stage" }) }), env);
+    return createApp(async () => { calls++; return model(); }).fetch(new Request(`${TEST_ORIGIN}${path}`, { method: "POST", headers, body: JSON.stringify(body) }), env);
   };
-  let calls = 0;
-  beforeEach(() => { calls = 0; });
+  const run = (model: () => Promise<unknown>, extra: object = { confirm: confirm(1) }) =>
+    post("/api/breakdowns", { projectId, brief: "A small stage kitchen with one long oak table in the centre.", discipline: "stage", ...extra }, model);
+  let calls = 0, projectId = "";
+  beforeEach(async () => {
+    calls = 0;
+    projectId = ((await (await requestAs(user, "/api/projects", json("POST", { title: "Set", category: "stage-design", chatType: "concept" }))).json()) as { id: string }).id;
+  });
+  const stored = () => env.DB.prepare("SELECT count(*) AS n FROM breakdowns").first<number>("n");
   const all = () => env.DB.prepare("SELECT settled_microcredits AS settled, incurred_microcredits AS incurred FROM workspace_credit_reservations").all().then((r) => r.results);
 
   it("is refused before the model without credits", async () => {
@@ -445,11 +452,96 @@ describe("a breakdown (#1079)", () => {
     expect((await run(async () => { throw new Error("synthetic outage"); })).status).toBe(503);
     expect(await all()).toEqual([{ settled: null, incurred: 0 }]);
   });
-  it("charges nothing while no price is approved", async () => {
+  it("does not run while no price is approved, charged or not", async () => {
     studioJobs.approved = false;
-    try { expect((await run(async () => good)).status).toBe(201); } finally { studioJobs.approved = true; }
-    expect(await all()).toEqual([]);
+    try {
+      for (studioJobs.charge of [true, false]) {
+        const r = await run(async () => good);
+        expect([r.status, ((await r.json()) as { details: { reason: string } }).details.reason]).toEqual([503, "price_missing"]);
+      }
+    } finally { studioJobs.approved = true; }
+    expect([calls, await stored(), await all()]).toEqual([0, 0, []]);
   });
+  it.each([["no confirmed price", {}, "confirmation_required"], ["another price", { confirm: confirm(2) }, "price_changed"]])(
+    "does not run with %s", async (_, extra, reason) => {
+      const r = await run(async () => good, extra);
+      expect([r.status, await r.json()]).toMatchObject([409, { details: { reason, credits: 1 } }]);
+      expect([calls, await stored(), await all()]).toEqual([0, 0, []]);
+    });
+  it("runs once for one press, however often it is sent", async () => {
+    const press = { confirm: confirm(1) };
+    const both = await Promise.all([run(async () => good, press), run(async () => good, press)]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 201]);
+    const ids = await Promise.all(both.map(async (r) => ((await r.json()) as { id: string }).id));
+    expect([ids[0] === ids[1], calls, await stored()]).toEqual([true, 1, 1]);
+    const other = await run(async () => good, { ...press, brief: "Another brief: one tall steel door on the left of the stage." });
+    expect([other.status, await other.json()]).toMatchObject([409, { details: { reason: "operation_reused" } }]);
+    expect([calls, await balance()]).toEqual([1, { available: FUNDED - 1_000_000, reserved: 0, spent: 1_000_000 }]);
+  });
+  it("needs a new confirmation for a retry, which counts once too", async () => {
+    await run(async () => ({ nonsense: true }));
+    const id = (await env.DB.prepare("SELECT id FROM breakdowns").first<string>("id"))!;
+    const retry = (body: object, answer: unknown = { nonsense: true }) => post(`/api/breakdowns/${id}/retry`, body, async () => answer);
+    expect((await retry({})).status).toBe(409);
+    const press = { confirm: confirm(1) };
+    expect((await retry(press)).status).toBe(502);
+    const again = await retry(press, good);
+    expect([again.status, await again.json(), calls]).toMatchObject([409, { details: { reason: "already_submitted" } }, 2]);
+    expect((await retry({ confirm: confirm(1) }, good)).status).toBe(200);
+    expect([calls, await balance()]).toEqual([3, { available: FUNDED - 1_000_000, reserved: 0, spent: 1_000_000 }]);
+  });
+});
+
+describe("work a connected app proposed", () => {
+  // A first draft is made at Meshy, for all the credits this account has.
+  const held = { available: 0, reserved: FUNDED, spent: 0 };
+  beforeEach(() => { settings.MESHY_API_KEY = "synthetic"; undo.push(() => { delete settings.MESHY_API_KEY; }); });
+  const propose = async () => {
+    await env.DB.prepare("INSERT INTO api_tokens (id, user_id, label, client_kind, token_hash) VALUES ('tok', ?, 'App', 'other', 'hash')").bind(user.id).run();
+    const { revision } = (await (await requestAs(user, `/api/scenes/${sceneId}`)).json()) as { revision: number };
+    return createProposal(env, {
+      userId: user.id, sceneId, tokenId: "tok", clientKind: "other", revision,
+      calls: [{ tool: "move", input: { id: "deck", position: { x: 1, y: 1, z: 1 } } }, { tool: "regenerate", input: { id: "deck", quality: "draft" } }] as never,
+      rows: [{ credits: 0 }, { credits: 20 }] as never,
+    });
+  };
+  const approve = (id: string) => requestAs(user, `/api/live-links/proposals/${id}/approve`, json("POST", {}));
+
+  it("is charged at the price it was approved at", async () => {
+    const { id } = await propose();
+    expect((await approve(id)).status).toBe(201);
+    expect([await jobs(), await balance()]).toEqual([1, held]);
+  });
+  it("is refused when the price has changed since", async () => {
+    const { id } = await propose();
+    await env.DB.prepare("UPDATE mcp_proposals SET rows = '[{\"credits\":0},{\"credits\":1}]' WHERE id = ?").bind(id).run();
+    const r = await approve(id);
+    expect([r.status, await r.json()]).toMatchObject([409, { details: { reason: "price_changed" } }]);
+    expect([await jobs(), await balance()]).toEqual([0, FREE]);
+  });
+  it.each([["after its job started", "takes", 1], ["between the edit and its job", "scene_commands", 0]])(
+    "starts one job when the first try broke %s", async (_, table, started) => {
+      const { id } = await propose();
+      await env.DB.exec(`CREATE TRIGGER break_it BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT, 'synthetic'); END`);
+      try { expect((await approve(id)).status).toBe(500); } finally { await env.DB.exec("DROP TRIGGER break_it"); }
+      expect(await jobs()).toBe(started);
+      // Someone else's edit in between does not make it new work.
+      await edit(user, sceneId, [{ type: "add", object: primitive("platform", "later") }]);
+      const again = await approve(id);
+      expect([again.status, await jobs()]).toEqual(started ? [201, 1] : [409, 0]);
+      expect(await env.DB.prepare("SELECT count(*) AS n FROM scene_commands").first<number>("n")).toBe(started);
+      expect(await balance()).toEqual(started ? held : FREE);
+    });
+});
+
+it("never sends a written command to a model while it has no price", async () => {
+  const restore = overrideRuntimePolicy(workersAiAllowedPolicy);
+  const allow = overrideAssistanceModel({ ...assistanceModel(COMMAND_MODEL)!, status: "available", retiredOn: null });
+  const run = vi.fn();
+  try {
+    await expect(defaultCommandModel({ ...env, AI: { run } } as unknown as typeof env, {} as never)).rejects.toMatchObject({ details: { reason: "price_missing" } });
+  } finally { allow(); restore(); }
+  expect(run).not.toHaveBeenCalled();
 });
 
 it("reads only what a row proves", () => {

@@ -223,6 +223,19 @@ export async function listPrices(secretKey: string): Promise<{ data: unknown[] }
   return { data };
 }
 
+/** The lookup key of one price. Null for a price without one. */
+export async function priceLookupKey(secretKey: string, priceId: string): Promise<string | null> {
+  return (await stripeRequest<{ lookup_key?: string | null }>(secretKey, `/prices/${encodeURIComponent(priceId)}`)).lookup_key ?? null;
+}
+
+/** The payment that paid an invoice. Null when it was paid outside Stripe. */
+export async function invoicePayment(secretKey: string, invoiceId: string): Promise<string | null> {
+  type Payment = { status?: string; payment?: { payment_intent?: string | { id: string } } };
+  const { payments } = await stripeRequest<{ payments?: { data: Payment[] } }>(secretKey, `/invoices/${encodeURIComponent(invoiceId)}?expand[]=payments`);
+  const intent = payments?.data.find((p) => p.status === "paid" && p.payment?.payment_intent)?.payment?.payment_intent;
+  return typeof intent === "string" ? intent : intent?.id ?? null;
+}
+
 /** A one-off purchase of credits. The operation id makes a repeated request the same session. */
 export function createTopUpSession(
   secretKey: string,
