@@ -4,9 +4,11 @@
 // column exists, using the names on those issues' branches, and reported as
 // null or empty until then.
 import { Hono } from "hono";
+import { z } from "zod";
 import type { AppEnv } from "../env";
 import type {
   DashboardScene,
+  DashboardScenePage,
   NeedsYou,
   NeedsYouItem,
   ReviewDecision,
@@ -14,11 +16,14 @@ import type {
   SceneStage,
   UsageResponse,
 } from "../../shared/schema";
-import type { Discipline, Scene, SceneObject } from "../../shared/scene";
+import { disciplineSchema, type Discipline, type Scene, type SceneObject } from "../../shared/scene";
 import { hasColumns } from "../lib/schema-probe";
 import { footprint } from "../../shared/lens/geometry";
 import { liveJob, liveScene } from "../db/deleted";
 import { objectChanged } from "./review";
+import { badRequest } from "../lib/errors";
+import { pageQuery, readCursor, takePage, titleHas } from "../../shared/paging";
+import { sceneStages } from "../../shared/schema";
 
 interface SummaryRow {
   id: string;
@@ -26,14 +31,14 @@ interface SummaryRow {
   title: string;
   discipline: Discipline;
   bounds: string;
-  graph: string;
+  objects: number;
   revision: number;
   stage: SceneStage;
   updated_at: string;
 }
 /** Outlines the Resume preview draws at most; the largest come first. */
 export const PLAN_OUTLINE_LIMIT = 200;
-/** The scene's visible boxes seen from above, from the graph already read for the list (#543). */
+/** The scene's visible boxes seen from above (#543). */
 export function planOutlines(objects: SceneObject[]): [number, number][][] {
   const cm = (v: number) => Math.round(v * 100) / 100;
   return objects
@@ -50,18 +55,18 @@ export function toDashboardScene(
     handoffFormats: string[];
     review?: SceneReviewStatus | null;
   },
-  withPlan = false,
+  /** The graph of the one scene that shows its plan. */
+  graph?: string,
 ): DashboardScene {
-  const graph = JSON.parse(row.graph) as Pick<Scene, "objects">;
   return {
     id: row.id,
     projectId: row.project_id,
     title: row.title,
     discipline: row.discipline,
     footprint: JSON.parse(row.bounds),
-    objectCount: graph.objects?.length ?? 0,
+    objectCount: row.objects,
     revision: row.revision,
-    ...(withPlan ? { plan: planOutlines(graph.objects ?? []) } : {}),
+    ...(graph === undefined ? {} : { plan: planOutlines((JSON.parse(graph) as Pick<Scene, "objects">).objects ?? []) }),
     stage: row.stage,
     updatedAt: row.updated_at,
     ...extra,
@@ -416,31 +421,65 @@ const noReview: SceneReviewStatus = {
   outOfDatePins: 0,
 };
 
+const sceneListQuery = z.object({
+  ...pageQuery, discipline: disciplineSchema.optional(), stage: z.enum(sceneStages).optional(), format: z.string().max(60).optional(),
+});
 const dashboard = new Hono<AppEnv>();
 dashboard.get("/api/dashboard/scenes", async (c) => {
   const userId = c.get("userId");
-  const { results } = await c.env.DB.prepare(
-    `SELECT id,project_id,title,discipline,bounds,graph,revision,stage,updated_at FROM scenes WHERE user_id=? AND ${liveScene("scenes.id")} ORDER BY updated_at DESC`,
+  const query = sceneListQuery.safeParse(c.req.query());
+  if (!query.success) throw badRequest(query.error.issues[0].message);
+  const { limit, q, discipline, stage, format, cursor } = query.data;
+  const after = cursor === undefined ? null : readCursor(cursor);
+  if (cursor !== undefined && !after) throw badRequest("Unknown cursor");
+  // Titles first and details for one page only, so a long list stays cheap.
+  // Matching happens here: SQLite ignores case for plain letters only.
+  const { results: all } = await c.env.DB.prepare(
+    `SELECT id,title,discipline,stage,updated_at AS at FROM scenes WHERE user_id=? AND ${liveScene("scenes.id")}`,
   )
     .bind(userId)
-    .all<SummaryRow>();
-  const [takes, reviews, formats, statuses] = await Promise.all([
+    .all<{ id: string; title: string; discipline: Discipline; stage: SceneStage; at: string }>();
+  const formats = await handoffFormats(c.env.DB, userId);
+  const page = takePage(
+    all.filter((s) => titleHas(s.title, q) && (!discipline || s.discipline === discipline) && (!stage || s.stage === stage)
+      && (!format || !!formats?.get(s.id)?.includes(format))),
+    limit ?? all.length, after,
+  );
+  // Only the newest scene of the list carries its plan, for Resume.
+  const first = after ? undefined : page.items[0]?.id;
+  const [rows, plan] = await c.env.DB.batch<SummaryRow & { graph: string }>([
+    c.env.DB.prepare(
+      `SELECT id,project_id,title,discipline,bounds,COALESCE(json_array_length(graph,'$.objects'),0) AS objects,revision,stage,updated_at
+       FROM scenes WHERE user_id=? AND id IN (SELECT value FROM json_each(?)) AND ${liveScene("scenes.id")}`,
+    ).bind(userId, JSON.stringify(page.items.map((s) => s.id))),
+    c.env.DB.prepare("SELECT graph FROM scenes WHERE user_id=? AND id=?").bind(userId, first ?? ""),
+  ]);
+  const found = new Map(rows.results.map((row) => [row.id, row]));
+  const [takes, reviews, statuses] = await Promise.all([
     latestTakes(c.env.DB, userId),
     latestReviews(c.env.DB, userId),
-    handoffFormats(c.env.DB, userId),
     reviewStatuses(c.env.DB, userId),
   ]);
-  return c.json(
-    results.map((row, index) =>
+  // A scene deleted since the first read has no row left.
+  const items = page.items.flatMap(({ id }) => found.get(id) ?? []).map((row) =>
       toDashboardScene(row, {
         latestTake: takes?.get(row.id) ?? null,
         latestReview: reviews ? (reviews.get(row.id) ?? "none") : null,
         handoffFormats: formats?.get(row.id) ?? [],
         review: statuses ? (statuses.get(row.id) ?? noReview) : null,
-        // Newest first, so only the scene Resume shows carries its plan.
-      }, index === 0),
-    ),
+      }, row.id === first ? plan.results[0]?.graph : undefined),
   );
+  if (limit === undefined) return c.json(items);
+  return c.json({ ...page, items, formats: Array.from(new Set(Array.from(formats?.values() ?? []).flat())).sort() } satisfies DashboardScenePage);
+});
+/** Every scene by name, newest first, for the command palette. */
+dashboard.get("/api/dashboard/scene-titles", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT id,title FROM scenes WHERE user_id=? AND ${liveScene("scenes.id")} ORDER BY updated_at DESC, id`,
+  )
+    .bind(c.get("userId"))
+    .all<{ id: string; title: string }>();
+  return c.json(results);
 });
 dashboard.get("/api/dashboard/needs-you", async (c) => {
   const userId = c.get("userId");
