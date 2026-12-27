@@ -93,6 +93,7 @@ const ACCESS: Record<string, Access> = {
   "POST /api/review/:token/decision": "link-token",
   "GET /api/review/:token/live": "link-token",
   "GET /api/review/:token/assets/*": "link-token",
+  "GET /api/review/:token/sounds": "link-token",
   "GET /api/review/:token/sounds/:assetId/:version/audio": "link-token",
   "GET /api/mcp": "bearer",
   "POST /api/mcp": "bearer",

@@ -1,0 +1,121 @@
+/**
+ * The project's sounds in Studio (#1114): upload a WAV, state the right to use
+ * it, and place it in the scene. Placing is an ordinary scene edit, so it is
+ * undone, saved and frozen into takes like any other.
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+import { DEFAULT_DISTANCE, type Emitter, type SoundLayout } from "@shared/sound/layout";
+import { RIGHTS_BASES, stemReference, stemRightsSchema, type ProjectStem, type StemRights } from "@shared/sound/project-stems";
+import { resolveStem, type ResolvedStem } from "@shared/sound/stems";
+import { addProjectStem, projectStemPorts, readProjectStems, releaseProjectStem, withdrawProjectStem } from "@/lib/sound/project-stems";
+
+const words = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong. Try again.");
+const stemKey = (s: { assetId: string; version: number; sha256: string }) => `${s.assetId} ${s.version} ${s.sha256}`;
+export const MAX_SOURCES = 200;
+
+/** The project's sounds, and the decoded ones this layout may play now. A withdrawn sound is silent at once. */
+export function useProjectSounds(projectId: string, layout: SoundLayout) {
+  const [stems, setStems] = useState<ProjectStem[] | null>(null), [error, setError] = useState<string | null>(null), [, redraw] = useState(0);
+  const decoded = useRef(new Map<string, ResolvedStem | "loading" | "failed">());
+  const refresh = useCallback(async () => {
+    try { setStems(await readProjectStems(projectId)); setError(null); } catch (e) { setError(words(e)); }
+  }, [projectId]);
+  useEffect(() => { decoded.current.clear(); setStems(null); void refresh(); }, [refresh]);
+  const wanted = Array.from(new Set(layout.emitters.map((e) => stemKey(e.stem)))).sort().join("\n");
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    const ports = projectStemPorts(projectId);
+    for (const s of stems ?? []) {
+      const key = stemKey(s);
+      if (s.state !== "released" || !s.available || !wanted.split("\n").includes(key) || decoded.current.has(key)) continue;
+      decoded.current.set(key, "loading");
+      void resolveStem({ actorId: "owner", projectId, reference: stemReference(s) }, ports.authority, ports.bytes)
+        .then((r) => (r.state === "ready" ? r.stem : ("failed" as const)), () => "failed" as const)
+        .then((r) => { decoded.current.set(key, r); if (mounted.current) redraw((n) => n + 1); });
+    }
+  }, [projectId, stems, wanted]);
+  const playable = new Set((stems ?? []).filter((s) => s.state === "released" && s.available).map(stemKey));
+  const stemFor = (e: Emitter) => {
+    const r = playable.has(stemKey(e.stem)) ? decoded.current.get(stemKey(e.stem)) : undefined;
+    return typeof r === "object" ? r : null;
+  };
+  const loading = stems === null ? !error : wanted.split("\n").some((k) => decoded.current.get(k) === "loading");
+  return { stems, error, refresh, stemFor, loading };
+}
+
+const BASIS: Record<StemRights["basis"], string> = { own: "I made it", licensed: "Licensed to me", public_domain: "Public domain" };
+function RightsForm({ stem, onRelease, busy }: { stem: ProjectStem; onRelease: (rights: StemRights) => void; busy: boolean }) {
+  const [basis, setBasis] = useState<StemRights["basis"]>("own"), [holder, setHolder] = useState(""), [licence, setLicence] = useState(""), [problem, setProblem] = useState("");
+  return (
+    <form aria-label={`Rights for ${stem.name}`} className="space-y-1" onSubmit={(e) => {
+      e.preventDefault();
+      const rights = stemRightsSchema.safeParse({ basis, holder, licence });
+      setProblem(rights.success ? "" : rights.error.issues[0].message);
+      if (rights.success) onRelease(rights.data);
+    }}>
+      <p>To place this sound, say what right you have to use it. Nobody checks this, and it cannot be changed later.</p>
+      <label className="block">Right to use it <select className="min-h-9 border bg-background" value={basis} onChange={(e) => setBasis(e.target.value as StemRights["basis"])}>
+        {RIGHTS_BASES.map((b) => <option key={b} value={b}>{BASIS[b]}</option>)}
+      </select></label>
+      <label className="block">Made by, or rights held by <input className="min-h-9 w-full border bg-background px-1" value={holder} maxLength={200} onChange={(e) => setHolder(e.target.value)} /></label>
+      {basis === "licensed" && <label className="block">Licence <input className="min-h-9 w-full border bg-background px-1" value={licence} maxLength={500} onChange={(e) => setLicence(e.target.value)} /></label>}
+      {problem && <p role="alert">{problem}</p>}
+      <button type="submit" disabled={busy}>Allow use of {stem.name}</button>
+    </form>
+  );
+}
+
+/** A source for this sound: at head height in the middle of the scene, or the same everywhere. */
+export function newSource(stem: ProjectStem, kind: Emitter["kind"], id: string): Emitter {
+  const base = { id, name: stem.name.replace(/\.wav$/i, "").trim() || "Sound", stem: { assetId: stem.assetId, version: stem.version, sha256: stem.sha256 }, gainDb: 0, muted: false };
+  return kind === "ambient" ? { kind, ...base } : { kind, ...base, anchorObjectId: null, position: { x: 0, y: 1.6, z: 0 }, distance: DEFAULT_DISTANCE };
+}
+
+export function SoundLibrary({ projectId, layout, sounds, onAdd }: { projectId: string; layout: SoundLayout; sounds: ReturnType<typeof useProjectSounds>; onAdd: (source: Emitter) => void }) {
+  const [busy, setBusy] = useState(false), [note, setNote] = useState(""), [ending, setEnding] = useState<string | null>(null);
+  const run = async (work: () => Promise<string>) => {
+    setBusy(true);
+    setNote("");
+    try { setNote(await work()); } catch (e) { setNote(words(e)); }
+    await sounds.refresh();
+    setBusy(false);
+  };
+  const full = layout.emitters.length >= MAX_SOURCES, place = (s: ProjectStem, kind: Emitter["kind"]) => onAdd(newSource(s, kind, `sound-${crypto.randomUUID().slice(0, 12)}`));
+  const shown = (sounds.stems ?? []).filter((s) => s.state !== "withdrawn");
+  return (
+    <section aria-label="Project sounds" className="space-y-2">
+      <h3>Project sounds</h3>
+      <label className="block">Upload a WAV file (up to 25 MB, mono or stereo)
+        <input type="file" accept=".wav,audio/wav" disabled={busy} className="block w-full" onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void run(async () => { const s = await addProjectStem(projectId, file); return s.state === "draft" ? `${s.name} is uploaded.` : `${s.name} was already here.`; });
+        }} /></label>
+      <p role="status" aria-live="polite">{busy ? "Working…" : note}</p>
+      {sounds.error && <p role="alert">{sounds.error} <button type="button" onClick={() => void sounds.refresh()}>Try again</button></p>}
+      <ul className="space-y-2">
+        {shown.map((s) => {
+          const key = `${s.assetId}-${s.version}`;
+          return (
+            <li key={key} data-testid={`project-sound-${key}`} className="space-y-1 border p-2">
+              <p>{s.name}{s.version > 1 && `, version ${s.version}`}, {(s.frames / s.sampleRate).toFixed(1)} s, {s.channels === 1 ? "mono" : "stereo"}</p>
+              {!s.available ? <p>Its file was deleted from the project. Upload it again to use it.</p>
+                : s.state === "draft" ? <RightsForm stem={s} busy={busy} onRelease={(rights) => void run(async () => { await releaseProjectStem(s, rights); return `${s.name} can now be placed.`; })} />
+                : <>
+                  <button type="button" disabled={busy || full} onClick={() => place(s, "point")}>Place {s.name}</button>{" "}
+                  <button type="button" disabled={busy || full} onClick={() => place(s, "ambient")}>Play {s.name} everywhere</button>{" "}
+                  {ending === key ? <>
+                    <span>No scene, take or review link will play it again.</span>{" "}
+                    <button type="button" disabled={busy} onClick={() => { setEnding(null); void run(async () => { await withdrawProjectStem(s); return `${s.name} is withdrawn.`; }); }}>Withdraw {s.name} for good</button>{" "}
+                    <button type="button" onClick={() => setEnding(null)}>Keep it</button>
+                  </> : <button type="button" disabled={busy} onClick={() => setEnding(key)}>Withdraw {s.name}</button>}
+                </>}
+            </li>
+          );
+        })}
+      </ul>
+      {full && <p>A scene holds {MAX_SOURCES} sound sources, and this one is full.</p>}
+    </section>
+  );
+}

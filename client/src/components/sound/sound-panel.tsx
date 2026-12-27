@@ -103,6 +103,8 @@ export function SoundPanel({
   stemFor,
   createContext = browserAudio(),
   isActivation = (event) => event.isTrusted,
+  listenOnly = false,
+  onRemove,
 }: {
   layout: SoundLayout;
   onChange: (next: SoundLayout) => void;
@@ -115,6 +117,10 @@ export function SoundPanel({
   createContext?: (() => AudioContextLike) | null;
   /** Whether an event is a real user activation. Browsers mark clicks and key presses as trusted. */
   isActivation?: (event: Event) => boolean;
+  /** For someone who may hear the layout but not change it: positions are not shown as fields. */
+  listenOnly?: boolean;
+  /** Offers to take a source out of the layout. */
+  onRemove?: (emitterId: string) => void;
 }) {
   const [mode, setMode] = useState<MonitorMode>("stereo");
   const [solo, setSolo] = useState<Set<string>>(new Set());
@@ -122,6 +128,8 @@ export function SoundPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const preview = useRef<Preview | null>(null);
   const [playing, setPlaying] = useState(false);
+  /** The sources the running preview started with. */
+  const started = useRef<string[]>([]);
   const placed = useMemo(
     () => placeEmitters(layout, objects),
     [layout, objects],
@@ -157,6 +165,19 @@ export function SoundPanel({
     preview.current = null;
     setPlaying(false);
   };
+  // A source that was withdrawn, or taken out by undo, must not go on sounding.
+  const playable = layout.emitters
+    .filter((e) => stemFor(e))
+    .map((e) => e.id)
+    .join(" ");
+  useEffect(() => {
+    if (!playing) return;
+    const now = new Set(playable.split(" "));
+    if (started.current.some((id) => !now.has(id))) {
+      void stop();
+      setNotice("The preview stopped because one of its sounds was removed.");
+    }
+  }, [playing, playable]);
 
   const play = async (event: Event) => {
     await stop();
@@ -172,6 +193,7 @@ export function SoundPanel({
     });
     if (r.state === "playing") {
       preview.current = r.preview;
+      started.current = playable.split(" ").filter(Boolean);
       r.preview.setSolo(solo);
       setPlaying(true);
       setNotice(null);
@@ -265,7 +287,18 @@ export function SoundPanel({
               >
                 Solo {e.name}
               </button>
-              {e.kind === "point" && (
+              {onRemove && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void stop();
+                    onRemove(e.id);
+                  }}
+                >
+                  Remove {e.name}
+                </button>
+              )}
+              {e.kind === "point" && !listenOnly && (
                 <PositionEditor
                   emitter={e}
                   onCommit={(position) => {

@@ -28,6 +28,8 @@ import { formatLength } from "@/lib/units";
 import { mergeDecisions, supersedes } from "@/lib/review-thread-order";
 import { clearPostedNote, COMMENT_LIMIT, FIELD_NOTES_KEY, readFieldNotes } from "@/components/studio/field-notes";
 import { useSubmissionKey } from "@/components/review/submission-key";
+import { ReviewSound } from "@/components/sound/review-sound";
+import { livePose } from "@/lib/live-pose";
 import {
   Viewport,
   type CameraPose,
@@ -397,6 +399,9 @@ function ReviewView({
   // #384: VR walks the take on screen, and starts at the stop or viewpoint chosen here.
   const xrStage = useRef<XrStage | null>(null);
   const xrStageNow = useCallback(() => xrStage.current, []);
+  // The listener is the camera, also while two takes are compared.
+  const readOnlyTake = !!comparison.value;
+  const trackCamera = useCallback((camera: CameraPose) => { livePose.set(camera); if (!readOnlyTake) onCamera(camera); }, [readOnlyTake, onCamera]);
   const xrWorld = useMemo(() => xrWorldFromSnapshot(displayed.link.takeId ?? "", displayed.scene, displayed.viewpoints),
     [displayed.link.takeId, displayed.scene, displayed.viewpoints]);
   const xrOrigin = { stopId: selectedJourney?.id ?? null, viewpointId: selectedJourney ? null : stops[stop]?.id ?? null };
@@ -695,6 +700,7 @@ function ReviewView({
       })}
       <ObjectList scene={displayed.scene} />
       </fieldset>
+      <ReviewSound token={comparison.value?.token ?? token} grant={comparison.value?.grant ?? grant} takeId={displayed.link.takeId ?? ""} scene={displayed.scene} />
     </div>
   );
 
@@ -724,7 +730,7 @@ function ReviewView({
       readOnly
       goTo={view}
       worldLayout={mobile ? "phone" : undefined}
-      onCamera={comparison.value ? undefined : onCamera}
+      onCamera={trackCamera}
       markers={markers}
       onPick={
         canComment && !comparison.value

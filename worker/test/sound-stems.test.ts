@@ -209,3 +209,31 @@ it("is unknown to everyone but the project's owner", async () => {
   expect((await post(`/api/projects/${project}/sounds`, tone(0.2), "audio/wav", "x.wav", other)).status).toBe(404);
   expect((await request(stem.url)).status).toBe(401);
 });
+
+it("keeps the layout a take was frozen with, through a reload and later edits, and tells a reviewer only its released sounds (#1114)", async () => {
+  const first = await add(tone(0.5)), second = await add(tone(0.6)), hidden = await add(tone(0.7));
+  await release(first);
+  await release(second);
+  const place = async (emitters: object[]) => {
+    const { revision } = await getScene(owner, scene);
+    expect((await requestAs(owner, `/api/scenes/${scene}/ops`, json("POST", { baseRevision: revision, ops: [{ type: "set scene setting", key: "sound", value: { ...LAYOUT(first), emitters } }] }))).status).toBe(200);
+  };
+  const at = (s: ProjectStem, x: number) => ({ kind: "point", id: s.assetId, name: s.name, stem: { assetId: s.assetId, version: 1, sha256: s.sha256 }, anchorObjectId: null, position: { x, y: 1.6, z: 0 }, gainDb: 0, muted: false, distance: { refDistanceM: 1, maxDistanceM: 50, rolloff: 1 } });
+  const frozen = [at(first, 1), at(hidden, 2)];
+  await place(frozen);
+  expect((await getScene(owner, scene)).settings.sound).toMatchObject({ emitters: frozen });
+  const take = (await (await requestAs(owner, `/api/scenes/${scene}/takes`, json("POST", { name: "Opening" }))).json()) as { id: string };
+  await place([at(second, 9)]);
+
+  const { token } = (await (await requestAs(owner, `/api/scenes/${scene}/review-links`, json("POST", { access: "view", takeId: take.id }))).json()) as { token: string };
+  const seen = (await (await request(`/api/review/${token}`)).json()) as { scene: { settings: Record<string, unknown> } };
+  expect(seen.scene.settings.sound).toMatchObject({ emitters: frozen });
+  const sounds = async () => (await request(`/api/review/${token}/sounds`)).json();
+  expect(await sounds()).toEqual([{ assetId: first.assetId, version: 1, sha256: first.sha256, mediaType: "audio/wav", byteLength: first.byteLength }]);
+  expect((await heard(token, second)).status).toBe(404);
+  await release(hidden);
+  expect(await sounds()).toHaveLength(2);
+  await act(first, "withdraw");
+  expect(await sounds()).toMatchObject([{ assetId: hidden.assetId }]);
+  expect((await request("/api/review/none/sounds")).status).toBe(404);
+});

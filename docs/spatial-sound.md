@@ -150,6 +150,7 @@ A sound is an uploaded WAV with numbered versions. The bytes are a project file,
 | `POST .../:assetId/:version/release` | Release it, with a statement of rights |
 | `POST .../:assetId/:version/withdraw` | Stop every use of it. This cannot be undone |
 | `GET .../:assetId/:version/audio` | The bytes, whole or one range. A withdrawn version is 404 |
+| `GET /api/review/:token/sounds` | The sounds the link's take uses that are released now, without the project's name or its other sounds |
 | `GET /api/review/:token/sounds/:assetId/:version/audio` | The same for a reviewer, only when the link's take uses this exact version and it is released now |
 
 - **Formats.** PCM WAV (16, 24 or 32 bit) or 32-bit float, mono or stereo, up to 25 MB, 500 versions in a project. Everything else is refused in plain words and not stored.
@@ -159,3 +160,13 @@ A sound is an uploaded WAV with numbered versions. The bytes are a project file,
 - **Playback.** `projectStemPorts(projectId)` gives `loadTakeSound` and `TakeSoundView` their `ReleaseAdapter`, `AssetAuthority` and `AssetBytes`.
 
 Not built: a screen to upload, release or withdraw a sound; sound in the review page; compressed formats. Export packages do not carry these records yet.
+
+### In a scene, a take and a review link (#1114)
+
+- **Studio.** Advanced, then Sound: upload a WAV, state the right to use it, and place it as a point source or everywhere. Placing, moving, muting and removing are ordinary scene edits, saved in the `sound` setting. A new source starts in the middle of the scene, 1.6 m up.
+- **Takes.** A take keeps the layout it was frozen with. Later edits do not reach it.
+- **Review links.** "Sound in this take" reads nothing until it is opened. It plays only released sounds and says which ones are not available. The reviewer can mute and solo, but not move a source. The camera is the listener.
+- **Withdrawing** ends the next play everywhere, in frozen takes too.
+- **Not done:** uploading a new version of a sound from Studio, cues and timing, and anything about how it sounds in a room. Decoded sounds stay in memory while the panel is open, so many long files are heavy.
+
+`tests/e2e/sound-in-scene.spec.ts` takes a synthetic tone from a file on disk to a reviewer's browser. It shows that playing starts, not that it was heard.

@@ -31,6 +31,7 @@ export function TakeSoundView({
   camera,
   createContext,
   isActivation,
+  listenOnly = false,
 }: {
   actorId: string;
   projectId: string;
@@ -44,6 +45,8 @@ export function TakeSoundView({
   };
   createContext?: (() => AudioContextLike) | null;
   isActivation?: (event: Event) => boolean;
+  /** For a reviewer: plain words in place of what an owner could do about a missing sound. */
+  listenOnly?: boolean;
 }) {
   const key = `${projectId}/${take.identity.takeId}/${take.identity.digest}`;
   const [loaded, setLoaded] = useState<{
@@ -51,11 +54,13 @@ export function TakeSoundView({
     sound: TakeSound;
   } | null>(null);
   const [layout, setLayout] = useState<SoundLayout | null>(null);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let live = true;
     setLoaded(null);
     setLayout(null);
+    setFailed(false);
     void loadTakeSound({
       actorId,
       projectId,
@@ -67,13 +72,19 @@ export function TakeSoundView({
       if (!live) return;
       setLoaded({ key, sound });
       setLayout(sound.state === "bound" ? sound.layout : null);
-    });
+    }).catch(() => { if (live) setFailed(true); });
     return () => {
       live = false;
     };
     // The key names the take; ports are stable for one project.
   }, [key]);
 
+  if (failed)
+    return (
+      <section aria-label="Sound">
+        <p role="alert">The take's sound could not be loaded. Close and open this section to try again.</p>
+      </section>
+    );
   if (!loaded || loaded.key !== key)
     return (
       <section aria-label="Sound" aria-busy="true">
@@ -94,17 +105,17 @@ export function TakeSoundView({
   return (
     <div data-testid="take-sound" data-take={sound.take.takeId}>
       <p>
-        Take {sound.take.takeId}, revision {sound.take.sceneRevision}. Changes
-        here are for listening only; the frozen take is not changed.
+        {!listenOnly &&
+          `Take ${sound.take.takeId}, revision ${sound.take.sceneRevision}. `}
+        Changes here are for listening only; the frozen take is not changed.
       </p>
       {notices.length > 0 && (
         <ul aria-label="Sources that will not play">
           {notices.map(({ id, s }) => (
             <li key={id} data-testid={`take-sound-${id}`} data-state={s.state}>
-              {s.state === "pending_release"
-                ? "Release pending. "
-                : "Unavailable. "}
-              {s.message} Next: {s.action}
+              {listenOnly
+                ? `${sound.layout.emitters.find((e) => e.id === id)?.name}: not available in this review.`
+                : `${s.state === "pending_release" ? "Release pending. " : "Unavailable. "}${s.message} Next: ${s.action}`}
             </li>
           ))}
         </ul>
@@ -121,6 +132,7 @@ export function TakeSoundView({
         }}
         createContext={createContext}
         isActivation={isActivation}
+        listenOnly={listenOnly}
       />
     </div>
   );
