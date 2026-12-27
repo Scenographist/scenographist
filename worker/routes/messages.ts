@@ -127,8 +127,8 @@ messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (
   await c.env.DB.batch([
     c.env.DB.prepare("UPDATE project_chats SET updated_at = ? WHERE id = ?").bind(now(), chat.id),
     c.env.DB.prepare(
-      "UPDATE projects SET status = 'active', last_message = ?, updated_at = ? WHERE id = ?",
-    ).bind(body.content.slice(0, 200), now(), project.id),
+      "UPDATE projects SET status = CASE WHEN status = 'completed' THEN status ELSE 'active' END, last_message = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+    ).bind(body.content.slice(0, 200), now(), project.id, userId),
   ]);
 
   return c.json(

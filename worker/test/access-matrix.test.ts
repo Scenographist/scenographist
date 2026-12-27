@@ -135,6 +135,7 @@ const ACCESS: Record<string, Access> = {
   "POST /api/breakdowns/manual": "session",
   "POST /api/breakdowns/deterministic": "session",
   "GET /api/dashboard/scenes": "session",
+  "GET /api/dashboard/scene-titles": "session",
   "GET /api/dashboard/needs-you": "session",
   "GET /api/usage/scenes": "session",
   "POST /api/generate": "session",
