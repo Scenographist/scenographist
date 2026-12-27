@@ -5,6 +5,7 @@ import { StatusLabel } from "@/components/ui/status-label";
 import { apiRequest } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import { frozenLabel } from "./export-source";
+import { packageDate } from "./package-date";
 import { expiryText } from "./package-lifetime";
 import { ENGINES, PACKS, type PackKind, type PackageExpiry, type PackageSource, type PackageStatus } from "./types";
 
@@ -49,7 +50,6 @@ export function useExportHistory(sceneId: string, open: boolean) {
 export type ExportHistory = ReturnType<typeof useExportHistory>;
 
 const packName = (kind: PackKind) => PACKS.find((p) => p.kind === kind)!.short;
-export const packageDate = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const engineOf = (p: PastPackage) => ENGINES.find((e) => e.value === p.options.target)?.label;
 const whole = (p: PastPackage) => p.status === "succeeded" && p.files.total > 0 && p.files.missing === 0 && !p.expiry?.expired;
 

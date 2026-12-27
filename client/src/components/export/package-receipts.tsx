@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusLabel } from "@/components/ui/status-label";
 import { serverReason } from "@/lib/request-reason";
-import { packageDate } from "./export-history";
+import { packageDate } from "./package-date";
 import { takeLabel } from "./export-source";
 import { IssueReceiptForm, RecordCheckForm, RevokeForm } from "./receipt-forms";
 import { receiverName, type JudgedClaim, type ReceiptDetail, type Receipts } from "./receipt-data";

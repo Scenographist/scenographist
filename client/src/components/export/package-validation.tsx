@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/lib/queryClient";
 import { errorStatus, serverReason } from "@/lib/request-reason";
-import { packageDate } from "./export-history";
+import { packageDate } from "./package-date";
 import type { RecordedState } from "./receipt-data";
 import type { ValidationSummary } from "./types";
 

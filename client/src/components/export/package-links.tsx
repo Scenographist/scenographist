@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiRequest } from "@/lib/queryClient";
 import { errorStatus, serverReason } from "@/lib/request-reason";
-import { packageDate } from "./export-history";
+import { packageDate } from "./package-date";
 
 export interface PackageLink {
   id: string; receipt: number; recipient: string; passwordProtected: boolean; expiresAt: string; revokedAt: string | null;

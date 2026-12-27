@@ -3,7 +3,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link, useRoute } from "wouter";
 import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/lib/queryClient";
-import { packageDate } from "@/components/export/export-history";
+import { packageDate } from "@/components/export/package-date";
 import { PACKS } from "@/components/export/types";
 
 interface Delivery {
