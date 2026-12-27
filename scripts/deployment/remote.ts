@@ -432,6 +432,7 @@ export async function verifyRemote(
     "SAM3D_API_KEY",
     "SUPER_ADMIN_BOOTSTRAP_SHA256",
     "READINESS_SECRET",
+    "ALERT_WEBHOOK_URL",
     "GOOGLE_CLIENT_ID",
     "X_CLIENT_ID",
   ]);

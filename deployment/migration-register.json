@@ -74,6 +74,14 @@
       "summary": "Adds dead_letters: queue messages that failed every delivery, by id.",
       "workerFirst": "Dead letters stay in their queue and are tried again. The queue section of the operations console fails.",
       "workerRollback": "Safe for the schema. Remove the dead-letter consumer first: the older Worker takes those messages as new work."
+    },
+    {
+      "number": 69,
+      "name": "0069_alert_state.sql",
+      "pr": 0,
+      "summary": "Adds alert_state: what operators were last told about each section of the operations console.",
+      "workerFirst": "Each hour an alert says that the database could not be read, if a destination is set.",
+      "workerRollback": "Safe. The older Worker does not read the table."
     }
   ]
 }

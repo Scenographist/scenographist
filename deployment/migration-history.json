@@ -172,6 +172,10 @@
     {
       "name": "0068_dead_letters.sql",
       "sha256": "57d6c2f61dfbf67cfb8890850b590eed77f0ae80bb7e76923691ba2ac90bfaad"
+    },
+    {
+      "name": "0069_alert_state.sql",
+      "sha256": "e6b4674e6b3f526a0047f7139594b8577dcfbcc2c0856f631897e91686332076"
     }
   ],
   "durableObjects": [
