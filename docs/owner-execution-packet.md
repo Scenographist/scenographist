@@ -68,7 +68,7 @@ They belong to pull requests that are not merged. The column "Now" is what the c
 
 | Question | Now | Recommendation |
 | --- | --- | --- |
-| Paid credits left when a person deletes their account | Lost, and the page says so before they confirm | Ask a lawyer whether bought credits must be refunded |
+| Paid credits left when a person deletes their account | Lost. The server gives the amount, so the page can warn first; that page is not built | Ask a lawyer whether bought credits must be refunded |
 | Paid work that fails, and that we pay for | Counts towards the person's spending limit; no credits are charged | Keep it, so that repeated failures cannot run up a bill |
 | Someone else typing wrong passwords for an address | Makes that person wait before they can sign in too. A password reset ends the wait | Let a browser the person has used before skip the wait. Not built |
 | Downloading all of an account's data | Any signed-in session can, and it is not recorded | Ask for the password, record it, and limit it to one a day. Not built |
