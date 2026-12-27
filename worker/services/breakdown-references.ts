@@ -1,15 +1,18 @@
 import { MAX_REFERENCE_IMAGE_BYTES, MAX_REFERENCE_TOTAL_BYTES, REFERENCE_IMAGE_TYPES } from "../../shared/breakdown";
 import type { Env } from "../env";
 import { ApiError } from "../lib/errors";
+import { projectFileRevoked } from "./file-scan";
+import { ownsKey } from "../lib/storage-keys";
 
 /** Reject bad references before inserting a run or making a model call. */
 export async function validateBreakdownReferences(env: Env, userId: string, keys: string[]) {
   let total = 0;
   if (new Set(keys).size !== keys.length) throw new ApiError(400, "Choose each reference image only once");
   for (const key of keys) {
-    if (!key.startsWith(`users/${userId}/`) || key.includes(".."))
+    if (!ownsKey(userId, key))
       throw new ApiError(400, "Reference image must belong to you");
-    const asset = await env.BUCKET.head(key);
+    const file = /^users\/[^/]+\/projects\/([^/]+)\/files\/([0-9a-f]{64})$/.exec(key);
+    const asset = file && await projectFileRevoked(env, userId, file[1], file[2]) ? null : await env.BUCKET.head(key);
     const type = asset?.httpMetadata?.contentType ?? "";
     if (!asset || !(REFERENCE_IMAGE_TYPES as readonly string[]).includes(type))
       throw new ApiError(400, "Reference images must be uploaded PNG, JPEG or WebP files");

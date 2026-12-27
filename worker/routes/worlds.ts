@@ -27,6 +27,7 @@ import {
 } from "../../shared/world";
 import type { Scene, SceneObjectInput } from "../../shared/scene";
 import { storedPointCount } from "../services/splatHeader";
+import { userRoot, ownsKey } from "../lib/storage-keys";
 
 const PROVIDER = "worldlabs" as const;
 const id = z.string().min(1).max(100);
@@ -87,7 +88,6 @@ async function putWorld(
   return next.objects.find((o) => o.id === objectId)!;
 }
 
-const ownKey = (userId: string, key: string) => key.startsWith(`users/${userId}/`) && !key.includes("..");
 
 const worlds = new Hono<AppEnv>();
 worlds.use("/api/scenes/:id/worlds", rateLimit("RL_GENERATION"));
@@ -120,7 +120,7 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
     !input.referenceKey
   )
     throw badRequest(`A ${input.source} world needs an uploaded image`);
-  if (input.referenceKey && !ownKey(userId, input.referenceKey))
+  if (input.referenceKey && !ownsKey(userId, input.referenceKey))
     throw badRequest("The image must be one of your uploads");
   // The key first, so a missing key reads "not configured" whatever else is set.
   requireAdapter(c.env, "world", PROVIDER);
@@ -197,7 +197,7 @@ worlds.post("/api/scenes/:id/worlds/scans", async (c) => {
   const userId = c.get("userId");
   await ownedScene(c.env.DB, c.req.param("id"), userId);
   if (
-    !input.key.startsWith(`users/${userId}/worlds/scans/`) ||
+    !input.key.startsWith(`${userRoot(userId)}worlds/scans/`) ||
     input.key.includes("..")
   )
     throw badRequest("The scan must be one of your uploads");

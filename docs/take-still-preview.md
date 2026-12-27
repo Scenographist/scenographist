@@ -4,6 +4,6 @@ In Studio, open **Takes**, select the saved take and expand **Render still**. Th
 
 Use the **Takes: plan a still** command to open the disclosure and focus its summary. Tab from the summary to **Frozen camera**, then to **Show manual preview**. Use the same controls by touch. **Hide manual preview** closes the viewport. The controls and preview stay inside Takes.
 
-The Render action shows why it is unavailable while a compatible machine and a valid quote are required. Keep the take selected and use **Retry loading take** if its snapshot fails to load. Select a different take to review a different frozen snapshot and its cameras.
+The Render action shows why it is unavailable. The reason comes from the server (`render.still` in [capabilities.md](capabilities.md)): today, no machine we run is ready. Keep the take selected and use **Retry loading take** if its snapshot fails to load. Select a different take to review a different frozen snapshot and its cameras.
 
 The synthetic Gallery framing take keeps Wide camera while the working scene shows the later Draft camera label. The account label is masked in both captures. [Desktop 1440 × 900](evidence/take-still-preview/desktop.png) · [Phone 390 × 844](evidence/take-still-preview/phone.png)

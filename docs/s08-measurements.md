@@ -37,6 +37,46 @@ blur, rerender, remount or a preference change. A deliberate edit is parsed
 once to metres. Machine floating-point arithmetic still has its normal
 finite precision; no arbitrary-precision geometry claim is made.
 
+### What an editable field shows (#840)
+
+A field shows a readable decimal. When the stored value is within half a
+picometre (5e-13 m) of a whole nanometre, the field shows that nanometre
+value: 2.9999999999999996 reads `3`. Otherwise it shows 15 significant
+digits. A position or elevation within half a picometre of zero reads `0`; a
+size never does. Rotation fields follow the same rule in degrees.
+
+This is display only. Focus, Tab, blur, a unit switch, or typing the same
+length another way (`3.00`, `300 cm`) writes nothing, so the stored value
+keeps its residue until someone enters a different length. What they enter is
+stored at full precision.
+
+Sizes accept any length above zero, so very small geometry is allowed. Zero
+and negative sizes are refused with "Length must be more than 0" and an
+example in the display units. Other limits are stated with their unit.
+
+## Whose setting display units are (#839)
+
+Display units belong to the **scene**, not to a person or a single export.
+Drawings and build sheets are labelled with them, so everyone who opens a
+scene sees the same dimensions that its drawings carry.
+
+- **Revision.** A change adds one scene revision and one history entry. It
+  holds only the setting: sizes, positions and bounds stay the same.
+- **History.** The entry names the previous and new units. If older history
+  was trimmed, or a take was restored just before, the previous units are not
+  known and only the new ones are named.
+- **Undo.** Undo covers object edits only. Changing units, like any scene
+  setting, clears the undo steps held in the browser. Switch the units back
+  to reverse it.
+- **Takes and files.** A saved take keeps the units it was saved with, and
+  restoring it brings them back. Files already exported do not change, and
+  exchange units never follow this setting (see below).
+- **Two people at once.** A units change and another edit made from the same
+  revision cannot both be saved by the server; the later one is refused.
+
+Making this a personal preference would be a product decision: two people
+could then read different dimensions from the same drawing discussion.
+
 ## Input grammar and validation
 
 Dimensional fields accept decimal/scientific numbers, fractions, mixed numbers
