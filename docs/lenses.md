@@ -32,6 +32,9 @@ Generated objects carry the `visual only` provenance tag. Any lens result that
 measures a generated object (sightlines, clearances, colliders, schedules)
 measures its box, and says so.
 
+Loudspeakers, projectors, projection surfaces and flat LED screens belong to no
+lens. See [equipment.md](equipment.md).
+
 ## Film lens (#15): Shoot mode
 
 Kinds: `camera` (sensor format and gate in mm, focal length, focus distance,
