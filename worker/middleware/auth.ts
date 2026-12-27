@@ -124,7 +124,7 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
     throw unauthorized();
   }
   if (session.deleteAfter && !LEAVING_PATHS.has(pathname))
-    throw new ApiError(403, "This account is being deleted. Cancel the deletion to use it again.", { reason: "account_deleting", deleteAfter: session.deleteAfter });
+    throw new ApiError(403, `This account is being deleted.${session.deleting ? "" : " Cancel the deletion to use it again."}`, { reason: "account_deleting", deleteAfter: session.deleteAfter });
 
   c.set("user", session.user);
   c.set("userId", session.user.id);

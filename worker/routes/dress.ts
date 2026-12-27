@@ -23,7 +23,7 @@ import {
 } from "../services/dress";
 import {
   getJob,
-  insertJob,
+  insertJobs,
   jobsById,
   pricedJob,
   latestRequest,
@@ -164,17 +164,11 @@ dress.post("/api/scenes/:id/dress-all", async (c) => {
   const jobs = await confirmedRun(c.env, userId, body.confirm, { dressAll: scene.id, objects: body.objects }, planned.map((p) => pricedJob(c.env, p.request)),
     async (run) => {
       const batchId = id("batch");
-      const started = [];
+      // One statement for the whole run: every job, or none (#1273).
+      const inputs = [];
       for (const p of planned)
-        started.push(
-          await insertJob(c.env, {
-            ...p,
-            batchId,
-            run,
-            candidateIndex: await nextCandidate(c.env, userId, scene.id, p.objectId),
-          }),
-        );
-      return started;
+        inputs.push({ ...p, batchId, run, candidateIndex: await nextCandidate(c.env, userId, scene.id, p.objectId) });
+      return insertJobs(c.env, inputs);
     },
     (ids) => jobsById(c.env, userId, ids));
   return c.json(

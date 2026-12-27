@@ -2,7 +2,7 @@
  * Credits for a plan of several steps (#1215). Each step holds its own amount
  * under its own id, so one step can fail and free only its own credits.
  *
- * All three calls may be repeated with the same values. A step whose provider
+ * All calls may be repeated with the same values. A step whose provider
  * outcome is unknown must be neither settled nor released: it stays reserved
  * until an admin resolves it.
  */
@@ -48,6 +48,10 @@ export async function reservePlanSteps(env: Env, userId: string, steps: PlanStep
     totalMicrocredits: ceiling.totalCredits * MICRO,
     since: Math.floor(Date.now() / 1000) - ceiling.days * 86_400,
   };
+  const known = new Set((await env.DB.prepare("SELECT job_id AS id FROM workspace_credit_reservations WHERE user_id = ? AND job_id IN (SELECT value FROM json_each(?))")
+    .bind(userId, JSON.stringify(ids)).all<{ id: string }>()).results.map((row) => row.id));
+  // The first new step is refused when all new steps do not fit, so a refusal uses up no step id.
+  let left = steps.reduce((sum, s, i) => sum + (known.has(ids[i]) ? 0 : s.credits), 0);
   const fresh: string[] = [];
   let done = false;
   try {
@@ -58,7 +62,8 @@ export async function reservePlanSteps(env: Env, userId: string, steps: PlanStep
         capMicrocredits: step.credits * MICRO,
         rateVersion: PRICE_LIST_VERSION,
         projectId: step.projectId,
-      }, limit);
+      }, limit, Math.max(left, step.credits) * MICRO);
+      if (!known.has(ids[i])) left -= step.credits;
       if (status === "reserved") fresh.push(ids[i]);
       else if (status === "ceiling") throw new ApiError(429, "The spending limit for this period is reached. Nothing was sent or charged.", { reason: "spend_ceiling", credits });
       else if (isCannotPay(status)) throw new ApiError(402, `${cannotPay(status)} Nothing was sent or charged.`, { reason: status, credits });
@@ -74,17 +79,19 @@ export async function reservePlanSteps(env: Env, userId: string, steps: PlanStep
   }
 }
 
-async function end(env: Env, userId: string, step: PlanStep, credits: number) {
+async function end(env: Env, userId: string, step: PlanStep, credits: number, ran = false) {
   const id = planStepJob(step);
   const cap = await env.DB.prepare("SELECT cap_microcredits AS cap FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ?").bind(userId, id).first<number>("cap");
   if (cap === null) throw new ApiError(404, "This plan step holds no credits", { reason: "not_reserved" });
   if (!Number.isSafeInteger(credits) || credits < 0 || credits * MICRO > cap) throw new RangeError("A step cannot cost more than it reserved");
-  if (await settleWorkspaceCredits(env.DB, userId, id, `${id}:end`, credits * MICRO) === "conflict")
+  if (await settleWorkspaceCredits(env.DB, userId, id, `${id}:end`, credits * MICRO, ran ? cap : undefined) === "conflict")
     throw new ApiError(409, "This plan step already ended with another amount.", { reason: "already_finished" });
   return workspaceCreditBalance(env.DB, userId);
 }
 
 /** The step finished: charge `credits`, from 0 up to the reserved amount, and free the rest. */
 export const settlePlanStep = (env: Env, userId: string, step: PlanStep, credits: number) => end(env, userId, step, credits);
-/** The step provably never ran, or its provider gave a final answer without a result. */
+/** The step ran and gave no result. Nothing is charged; what it cost counts towards the spending limit. */
+export const failPlanStep = (env: Env, userId: string, step: PlanStep) => end(env, userId, step, 0, true);
+/** The step provably never ran. */
 export const releasePlanStep = (env: Env, userId: string, step: PlanStep) => end(env, userId, step, 0);

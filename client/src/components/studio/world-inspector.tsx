@@ -27,7 +27,7 @@ import { Switch } from "@/components/ui/switch";
 import { CostLine } from "@/components/ui/cost-line";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { uploadFailure } from "@/lib/upload-failure";
-import { apiRequest } from "@/lib/queryClient";
+import { ApiResponseError, apiRequest, mayHaveStarted } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
@@ -110,18 +110,20 @@ export function WorldInspector({
   const priceVerified = !estimate.data || estimate.data.approved === true;
   const priceReady = priceVerified && !!price && !estimate.isError && !estimate.isFetching;
 
-  /** The price shown and one id per press. Only a press that got no reply keeps its id, so sending it again cannot pay twice. */
+  /** The price shown and one id per press. A press keeps its id until its end is known, so sending it again cannot pay twice. */
   const unanswered = useRef<{ key: string; operationId: string } | null>(null);
   async function paid(path: string, body: Record<string, unknown>, credits: number) {
-    const key = JSON.stringify([path, body, credits]);
+    // Without the price: a press whose answer was lost keeps its id when the price changes, so it is not paid twice.
+    const key = JSON.stringify([path, body]);
     const operationId = unanswered.current?.key === key ? unanswered.current.operationId : crypto.randomUUID();
     unanswered.current = { key, operationId };
     try {
       await apiRequest("POST", path, { ...body, confirm: { credits, operationId } });
       unanswered.current = null;
     } catch (e) {
-      // A failed fetch is a TypeError: nobody knows whether the server had it.
-      if (!(e instanceof TypeError)) unanswered.current = null;
+      if (!mayHaveStarted(e)) unanswered.current = null;
+      // The button must show the price that the next press confirms.
+      if (e instanceof ApiResponseError && /"(price_changed|confirmation_required)"/.test(e.message)) void estimate.refetch();
       throw e;
     }
   }
@@ -266,16 +268,16 @@ export function WorldInspector({
             <CostLine state={estimate.isError ? "unavailable" : "estimating"} unavailableReason="price could not be read" />
           )}
           <Button
-            className="w-full"
+            className="h-auto min-h-9 w-full whitespace-normal aria-disabled:opacity-50"
+            // Not `disabled` while it works: that would drop the keyboard focus.
+            aria-disabled={busy || working || undefined}
             disabled={
               disabled ||
-              !priceReady ||
-              busy ||
-              working ||
+              (!priceReady && !busy && !working) ||
               (source === "text" && !prompt.trim()) ||
               ((source === "image" || source === "panorama") && !referenceKey)
             }
-            onClick={() => void generate()}
+            onClick={() => { if (!busy && !working) void generate(); }}
           >
             {working ? "Generating…" : params.state === "succeeded" ? "Generate again" : "Generate"}
             {!priceVerified ? " · price unavailable" : price ? ` · ${price.credits} ${estimate.data!.unit}` : ""}

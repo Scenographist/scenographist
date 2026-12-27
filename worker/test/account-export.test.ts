@@ -5,7 +5,9 @@ import { beforeEach, expect, it } from "vitest";
 import { hashToken } from "../auth/session";
 import { exportFiles, EXPORTED, exportParts, NOT_EXPORTED } from "../services/account-export";
 import { quarantinePrefix } from "../services/project-quarantine";
-import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { reserveWorkspaceCredits } from "../services/workspace-credits";
+import { recordCredit } from "../services/credit-ledger";
+import { fundWallet, json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene } from "./scene-fixtures";
 
 let user: TestUser, other: TestUser, sceneId: string, projectId: string;
@@ -45,6 +47,13 @@ it("gives every record of the account, no secret, and nothing of anyone else", a
   const at = new Date().toISOString();
   await env.DB.batch(Array.from({ length: 450 }, (_, i) => env.DB.prepare(
     "INSERT INTO tasks (id, user_id, title, status, priority, created_at, updated_at) VALUES (?, ?, ?, 'todo', 'medium', ?, ?)").bind(`t${i}`, user.id, `Task ${i} “é”\n`, at, at)));
+  // This table has no row ids, so its pages follow the job id.
+  await fundWallet(user.id, 1000); await fundWallet(other.id, 1000);
+  const jobs = Array.from({ length: 5 }, (_, i) => `job-${i}`);
+  for (const job of [...jobs].reverse()) await reserveWorkspaceCredits(env.DB, user.id, job, { id: "q", version: "v", capMicrocredits: 1 });
+  await reserveWorkspaceCredits(env.DB, other.id, "job-other", { id: "q", version: "v", capMicrocredits: 1 });
+  await recordCredit(env.DB, { userId: user.id, kind: "adjustment", microcredits: 1, sourceId: "adjustment:x", actorUserId: "operator-id", reason: "Typed by an operator" });
+  EXPORTED.workspace_credit_reservations.page = 2;
   const res = await requestAs(user, (await links()).records.url);
   expect(res.headers.get("Cache-Control")).toBe("private, no-store");
   const archive = await unzip(res), all = Object.values(archive).map((b) => strFromU8(b)).join("\n");
@@ -54,8 +63,10 @@ it("gives every record of the account, no secret, and nothing of anyone else", a
   expect(read("scenes")).toMatchObject([{ id: sceneId, title: "Mine" }]);
   expect(read("tasks").map((t) => t.title)).toEqual(Array.from({ length: 450 }, (_, i) => `Task ${i} “é”\n`));
   expect(read("review_links")).toHaveLength(1);
+  expect(read("workspace_credit_reservations").map((r) => r.job_id)).toEqual(jobs);
+  expect(read("credit_ledger")).toHaveLength(2);
   expect(read("sprints")).toEqual([]);
-  for (const hidden of [other.id, other.email, "Not mine", "_row", await hashToken(user.cookie.split("=")[1])]) expect([hidden, all.includes(hidden)]).toEqual([hidden, false]);
+  for (const hidden of ["Typed by an operator", "operator-id", "job-other", other.id, other.email, "Not mine", "_row", await hashToken(user.cookie.split("=")[1])]) expect([hidden, all.includes(hidden)]).toEqual([hidden, false]);
   for (const { password_hash, token_hash } of [await env.DB.prepare("SELECT password_hash FROM users WHERE id = ?").bind(user.id).first<Record<string, string>>(), await env.DB.prepare("SELECT token_hash FROM review_links").first<Record<string, string>>()].map((r) => ({ password_hash: "", token_hash: "", ...r })))
     expect(all).not.toContain(password_hash || token_hash);
 });
