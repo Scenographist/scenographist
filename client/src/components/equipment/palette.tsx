@@ -35,7 +35,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
   { title: "Rigging", items: typed("Rigging") },
   { title: "Power and control", items: typed("Power and control") },
   { title: "Cables", items: typed("Cables") },
-  { title: "Camera and audience", items: [{ label: "Camera", ops: ({ scene }) => [cameraOp(scene)] }, { label: "Seating block", ops: ({ scene }) => [seatingOp(scene)] }] },
+  { title: "Camera and audience", items: [{ label: "Camera", ops: ({ scene }) => [cameraOp(scene)] }, { label: "Seating block", ops: ({ scene }) => [seatingOp(scene)] }, ...typed("Audience")] },
 ];
 export function EquipmentPalette({ scene, selected, onSelect, onEdit, disabled }: Omit<PanelProps, "onSelect"> & { onSelect: (id: string, extend: boolean) => void }) {
   const add = (item: Item) => {

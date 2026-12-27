@@ -10,7 +10,7 @@ import { isTypedEquipment, type TypedEquipmentKind } from "./kinds";
 import { PLANNING_ONLY } from "./rigging";
 import { GENERIC, paramsOf, type LoudspeakerParams, type TypedEquipmentParams } from "./schema";
 
-export type EquipmentCategory = "Sound" | "Projection" | "Screens" | "Rigging" | "Power and control" | "Cables";
+export type EquipmentCategory = "Sound" | "Projection" | "Screens" | "Rigging" | "Power and control" | "Cables" | "Audience";
 interface Entry<K extends TypedEquipmentKind = TypedEquipmentKind> {
   key: string;
   kind: K;
@@ -47,6 +47,7 @@ export const EQUIPMENT: readonly Entry[] = [
       size: type.endsWith("console") ? { width: 1, height: 0.25, depth: 0.6 } : type === "network node" ? { width: 0.48, height: 0.1, depth: 0.25 } : { width: 0.6, height: 0.8, depth: 0.6 }, params: { version: 1, type, outlets: null, figures: GENERIC } })),
   ...([["cable-power", "Power cable", "power"], ["cable-data", "Data cable", "data"], ["cable-audio", "Audio cable", "audio"], ["cable-video", "Video cable", "video"]] as const).map(([key, label, type]) =>
     entry<"cable">({ key, kind: "cable", label, category: "Cables", size: { width: 0.15, height: 0.15, depth: 0.15 }, lift: 0, params: { version: 1, type, fromId: null, toId: null, level: 0, bend: false, allowance: 1 } })),
+  entry<"standing_area">({ key: "standing-area", kind: "standing_area", label: "Standing area", category: "Audience", size: { width: 8, height: 1.75, depth: 4 }, lift: 0, params: { version: 1, section: "Standing", density: 1, eyeHeight: 1.6 } }),
 ];
 export const equipmentEntry = (key: string) => EQUIPMENT.find((e) => e.key === key);
 const group = (kind: TypedEquipmentKind): SceneObject["group"] => (kind === "projection_surface" || kind === "led_screen" ? "set" : "props");
@@ -70,7 +71,7 @@ export function placeEquipment(scene: Pick<Scene, "objects" | "bounds">, key: st
   const lift = held ? Math.min(e.lift, b.height - size.height) : e.lift, back = Math.max(0, b.depth / 2 - size.depth / 2);
   return {
     id, parentId: null, name: `${e.label} ${scene.objects.filter((o) => o.name.startsWith(`${e.label} `)).length + 1}`, group: group(e.kind), role: e.label.toLowerCase(), kind: e.kind, params: structuredClone(e.params) as unknown as SceneObjectInput["params"],
-    position: { x, y: lift + size.height / 2, z: e.kind === "projector" ? b.depth / 2 : held ? -back * 0.5 : back },
+    position: { x, y: lift + size.height / 2, z: e.kind === "standing_area" ? b.depth / 2 + 1 + size.depth / 2 : e.kind === "projector" ? b.depth / 2 : held ? -back * 0.5 : back },
     size, rotation: { x: 0, y: e.kind === "projector" ? 180 : 0, z: 0 },
     status: "blockout", asset: null, material: null, notes: null, visible: true, locked: false,
   };
@@ -140,6 +141,7 @@ export const EQUIPMENT_NOTICE: Record<TypedEquipmentKind, string> = {
   hoist: PLANNING_ONLY,
   distribution: PLANNING_ONLY,
   cable: `Length is measured centre to centre. ${PLANNING_ONLY}`,
+  standing_area: "People as drawn, not a capacity. Crowd safety, exits and access are not checked.",
   led_screen: "Flat cabinets at the object's size. Power, processing, weight and rigging are not checked.",
 };
 
@@ -148,7 +150,7 @@ export function equipmentWarning(scene: Pick<Scene, "objects">): string | null {
   const found = scene.objects.filter((o) => o.visible && !o.asset && isTypedEquipment(o.kind) && o.kind !== "cable");
   if (!found.length) return null;
   const names = found.slice(0, 4).map((o) => o.name).join(", "), more = found.length > 4 ? ` and ${found.length - 4} more` : "";
-  return `${names}${more}: written as plain boxes at their real size and place. Their equipment type and settings (such as throw, dispersion, cabinets or truss section) are not in the files.`;
+  return `${names}${more}: written as plain boxes at their real size and place. Their equipment type and settings (such as throw, dispersion, cabinets, truss section or number of people) are not in the files.`;
 }
 /** Cables have no body in any geometry file. */
 export function cableWarning(scene: Pick<Scene, "objects">): string | null {

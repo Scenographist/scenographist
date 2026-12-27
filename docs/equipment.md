@@ -14,6 +14,7 @@ Equipment is what a production hires or buys: loudspeakers, projectors, screens,
 | `rigging_point` | None | |
 | `hoist` | Type, one to four rigging points, what it lifts | Line lengths, lean, angle between legs |
 | `distribution` | Power distro, dimmer, network node or console; power outlets (may be unknown) | Cables in and out |
+| `standing_area` | Section, people a square metre, eye height | People drawn |
 | `cable` | Type, start, end, route height, allowance | Length, faults, total for its type |
 
 The palette also places the older kinds: camera, curved LED wall, lighting bar, truss, hung light and seating. Their settings did not change. A straight truss is still a lighting position, because lights hang on that and move with it.
@@ -96,6 +97,18 @@ A light can now carry its output in lumens, a saved level, a field angle, a zoom
 A pack names the lights whose new settings its lighting files leave out. Profile files from makers wait for [#1190](https://github.com/Scenographist/scenographist/issues/1190).
 
 The code is `shared/lens/stage/light.ts` and `client/src/components/lens/fixture-light.ts`.
+
+## Standing audience and views of screens (#1153)
+
+A **standing area** is a box on the floor filled with plain figures at a set number a square metre. The first row is at its local -Z edge, towards the stage. The number is what is drawn, never a capacity: crowd safety, exits and access are not checked. Above 3,000 people the area is drawn thinner, and the Inspector says so.
+
+**Sightlines**, in Light mode, now checks standing people as well as seats.
+
+- **Look at** chooses the acting area or a visible screen: projection surface, LED screen or curved LED wall. A screen counts from its picture side only, unless it is projected from either side. The share seen is of 40 even points on the picture.
+- **People block the view** treats everyone else as an upright cylinder 0.4 m wide, from the floor to 0.12 m above the eyes.
+- **Rig blocks the view** counts bars, trusses, hoists and lights as whole boxes, so a lattice blocks more than it would in life.
+
+Both switches start off, and none of these choices are saved.
 
 ## Tags
 
