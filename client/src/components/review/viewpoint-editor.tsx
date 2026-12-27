@@ -92,12 +92,14 @@ export function ViewpointEditor({
     waiting.current = dirty && !same(draft, latest.stops);
     if (!waiting.current) adopt(latest);
   }, [stops.data]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Once the edit is taken back, the list that came in is shown after all.
-  useEffect(() => {
-    if (dirty || !waiting.current) return;
+  // Once the edit is taken back, the list that came in is shown after all, but not under somebody's hands:
+  // a field that goes away would send the next keys to Studio's shortcuts.
+  const showWaiting = (focus: Element | null) => {
+    if (dirty || !waiting.current || section.current?.contains(focus)) return;
     waiting.current = false;
     adopt(latest);
-  }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+  };
+  useEffect(() => showWaiting(document.activeElement), [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
   const outdated = dirty && !!stops.data && latest.revision !== base.revision && !same(draft, latest.stops);
   const move = (i: number, d: number) =>
     setDraft((list) => {
@@ -148,7 +150,7 @@ export function ViewpointEditor({
     onGoTo?.({ position: s.position, target: s.target, key: `${s.id || "new"}:${i}:${Date.now()}` });
 
   return (
-    <section ref={section} tabIndex={-1} className="space-y-3 focus:outline-none" aria-label="Review stops" data-testid="viewpoint-editor">
+    <section ref={section} onBlur={(e) => showWaiting(e.relatedTarget)} tabIndex={-1} className="space-y-3 focus:outline-none" aria-label="Review stops" data-testid="viewpoint-editor">
       <p className="text-xs text-muted-foreground">
         Reviewers step through these in order{takeId ? " on links to this take" : " on every link"}.
       </p>

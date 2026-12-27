@@ -105,6 +105,29 @@ it("shows the list that came in once the typing is taken back", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it("does not take the field away from somebody who is still typing in it", async () => {
+  await open();
+  const field = screen.getByRole("textbox");
+  field.focus();
+  rename("Door left");
+  stored = [stop("vp-2", "Second tab")];
+  press("Save stops");
+  await screen.findByText(/Saved now: Second tab\./);
+  // " left" is deleted: for a moment the field reads as it was saved.
+  rename("Door");
+  expect([names(), document.activeElement]).toEqual([["Door"], field]);
+  rename("Door right");
+  expect([names(), document.activeElement]).toEqual([["Door right"], field]);
+  expect(screen.getByRole("alert").textContent).toContain("Saved now: Second tab.");
+  // Going to a button of the editor is not leaving it.
+  rename("Door");
+  const view = screen.getByRole("button", { name: "Look from Door" });
+  act(() => view.focus());
+  expect(names()).toEqual(["Door"]);
+  act(() => view.blur());
+  expect(names()).toEqual(["Second tab"]);
+});
+
 it("shows a list that comes in, unless something is being edited", async () => {
   await open();
   stored = [...stored, stop("vp-2", "Added elsewhere")];
