@@ -207,7 +207,12 @@ for (const width of [1440, 390]) {
     } });
     const read = async () => (await (await api.get(endpoint)).json()) as BriefDraft;
     expect((await put(0)).status()).toBe(201);
-    expect((await api.delete(`/api/projects/${id}/files/${fileId}`)).status()).toBe(204);
+    // The draft uses this file, so deleting it is refused until that is confirmed (#1103).
+    const refused = await api.delete(`/api/projects/${id}/files/${fileId}`);
+    expect(refused.status()).toBe(409);
+    expect(await refused.json()).toMatchObject({ details: { reason: "file_in_use", usedBy: [{}] } });
+    expect((await read()).references.map(reference => reference.status)).toEqual(["ready", "ready"]);
+    expect((await api.delete(`/api/projects/${id}/files/${fileId}?confirm=used`)).status()).toBe(204);
     const breakdowns: string[] = [];
     await page.route("**/api/breakdowns", route => {
       if (route.request().method() !== "POST") return route.fallback();
