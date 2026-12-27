@@ -152,7 +152,11 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) t
   const revision = 'a'.repeat(40);
   let server = revision;
   await page.route('**/release.json', (r) => r.fulfill({ json: { ...own, release: { ...own.release, revision } } }));
-  await page.route('**/api/release', (r) => r.fulfill({ json: { release: { ...own.release, component: 'api', revision: server } } }));
+  await page.route('**/api/release', async (r) => {
+    // Long enough for the browser to move focus off a button that was disabled meanwhile.
+    if (server !== revision) await new Promise((done) => setTimeout(done, 300));
+    await r.fulfill({ json: { release: { ...own.release, component: 'api', revision: server } } });
+  });
   await page.goto('/settings');
   const both = page.getByTestId('app-version-both');
   await expect(both).toHaveText('Same release');
@@ -164,6 +168,8 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) t
   await page.setViewportSize({ width, height: full + 200 });
   await page.screenshot({ path: info.outputPath(`settings-${width}-all.png`) });
   server = 'b'.repeat(40);
-  await page.getByRole('button', { name: 'Check again' }).click();
+  await page.getByRole('button', { name: 'Check again' }).press('Enter');
   await expect(both).toHaveText('Different releases');
+  // The keyboard keeps its place, so the check can be pressed again.
+  await expect(page.getByRole('button', { name: 'Check again' })).toBeFocused();
 });

@@ -73,4 +73,31 @@ describe("App version", () => {
     expect(await screen.findByText("Support summary copied.")).toBeTruthy();
     expect(JSON.parse(writeText.mock.calls[0][0])).toMatchObject({ step: "app-version", code: "no-failure", buildRevision: B, appRevision: A });
   });
+
+  it("offers the support summary only once the page's own release has been checked", async () => {
+    let answer = (_: Response) => {};
+    mount("web-1", () => new Promise<Response>((resolve) => { answer = resolve; }), () => Response.json(release(A, A)));
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith("/release.json", expect.anything()));
+    expect(screen.queryByRole("button", { name: "Preview support summary" })).toBeNull();
+    answer(Response.json(release("web-1", A)));
+    await both("Same release");
+    fireEvent.click(screen.getByRole("button", { name: "Preview support summary" }));
+    await waitFor(() => expect(screen.getByLabelText("Support summary").textContent).toContain(`"appRevision": "${A}"`));
+  });
+
+  it("keeps the check button focusable while it checks, and ignores a second press", async () => {
+    mount("web-1", () => Response.json(release("web-1", A)), () => Response.json(release(A, A)));
+    await both("Same release");
+    let answer = (_: Response) => {};
+    answers["/release.json"] = () => new Promise<Response>((resolve) => { answer = resolve; });
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    const checking = await screen.findByRole<HTMLButtonElement>("button", { name: "Checking…" });
+    expect(checking.disabled).toBe(false);
+    expect(checking.getAttribute("aria-disabled")).toBe("true");
+    const calls = vi.mocked(fetch).mock.calls.length;
+    fireEvent.click(checking);
+    expect(fetch).toHaveBeenCalledTimes(calls);
+    answer(Response.json(release("web-1", A)));
+    expect((await screen.findByRole("button", { name: "Check again" })).getAttribute("aria-disabled")).toBeNull();
+  });
 });

@@ -64,10 +64,13 @@ export function AppVersion() {
       </dl>
       {outdated && <p className="text-sm">This page is from a different release than the app on the server now. Reload the page to get that one.</p>}
       <div className="flex flex-wrap items-start gap-2">
-        <Button type="button" size="sm" variant="outline" className="min-h-11 sm:min-h-8" disabled={isFetching} onClick={() => void refetch()}>
+        {/* aria-disabled, not disabled, so focus stays on the button while it checks. */}
+        <Button type="button" size="sm" variant="outline" className="min-h-11 sm:min-h-8 aria-disabled:cursor-default aria-disabled:opacity-50"
+          aria-disabled={isFetching || undefined} onClick={() => { if (!isFetching) void refetch(); }}>
           {isFetching ? "Checking…" : "Check again"}
         </Button>
-        <SupportSummary step="app-version" appRevision={app.revision} />
+        {/* The summary keeps the revision it is given, so it waits for the first check. */}
+        {data && <SupportSummary step="app-version" appRevision={app.revision} />}
       </div>
     </div>
   );
