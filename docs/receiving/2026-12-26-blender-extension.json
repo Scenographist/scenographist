@@ -1,0 +1,142 @@
+{
+ "date": "2026-12-26",
+ "tool": "Blender",
+ "command": "python integrations/blender/tests/run_blender.py FIXTURES OUT",
+ "window": "not opened: run through the bpy package",
+ "version": "5.3.1",
+ "build": "6dba84d904e6",
+ "extension": "scenographist",
+ "extensionVersion": "0.1.0",
+ "data": "synthetic",
+ "files": {
+  "take-A.zip": "b5f56116a234b50db735a08a2658ca2e0027c335d81fbb6b85478ed68ef9b901",
+  "take-B.zip": "d42ea992af320facd9c811ca79eab70ba46266f78a97f3b6bfe8a4e6f6cb22ea",
+  "take-C.zip": "48c75e1d482fddf2d940502dc05430a95ce5255fad2628f2015b2003f10fea57"
+ },
+ "checks": [
+  {
+   "check": "offline Blender does not list scenes",
+   "passed": true
+  },
+  {
+   "check": "a cut-off ZIP is refused and brings nothing",
+   "passed": true
+  },
+  {
+   "check": "opening a take changes nothing",
+   "passed": true
+  },
+  {
+   "check": "every object id is there once",
+   "passed": true
+  },
+  {
+   "check": "every object carries the take's digest",
+   "passed": true
+  },
+  {
+   "check": "positions, rotations and sizes match the scene",
+   "passed": true
+  },
+  {
+   "check": "Blender's own corners put the wall where the scene has it",
+   "passed": true
+  },
+  {
+   "check": "the door is an opening, not a box",
+   "passed": true
+  },
+  {
+   "check": "the take again changes nothing",
+   "passed": true
+  },
+  {
+   "check": "the second take lists only what changed",
+   "passed": true
+  },
+  {
+   "check": "and names the changed parts",
+   "passed": true
+  },
+  {
+   "check": "the re-import makes no duplicates",
+   "passed": true
+  },
+  {
+   "check": "objects are updated, not replaced",
+   "passed": true
+  },
+  {
+   "check": "an object that left the take is kept",
+   "passed": true
+  },
+  {
+   "check": "a changed material arrives, and no spare copies stay",
+   "passed": true
+  },
+  {
+   "check": "it is deleted only when a person says so",
+   "passed": true
+  },
+  {
+   "check": "edits Studio accepted come back as no change",
+   "passed": true
+  },
+  {
+   "check": "the #561 comparison accepts the return file",
+   "passed": true
+  },
+  {
+   "check": "it offers exactly the four edits",
+   "passed": true
+  },
+  {
+   "check": "and holds nothing",
+   "passed": true
+  },
+  {
+   "check": "half a metre in Blender is half a metre in Studio",
+   "passed": true
+  },
+  {
+   "check": "an older take is refused at first",
+   "passed": true
+  },
+  {
+   "check": "the chair is a conflict",
+   "passed": true
+  },
+  {
+   "check": "a conflict with no answer leaves the object alone",
+   "passed": true
+  },
+  {
+   "check": "a kept edit is still there",
+   "passed": true
+  },
+  {
+   "check": "no return file while a choice is open",
+   "passed": true
+  },
+  {
+   "check": "Use the take's puts it back",
+   "passed": true
+  },
+  {
+   "check": "a copy with the same id is held",
+   "passed": true
+  },
+  {
+   "check": "an object deleted here does not come back by itself",
+   "passed": true
+  },
+  {
+   "check": "the record survives saving and opening the file",
+   "passed": true
+  },
+  {
+   "check": "the extension turns off cleanly",
+   "passed": true
+  }
+ ]
+}
