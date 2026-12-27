@@ -54,9 +54,9 @@ saving a scene or starting paid work. Admin changes, new review links and new ap
 
 The 90 days are one constant in the code, so another number is a small change before the release.
 
-**Know before [#943](https://github.com/Scenographist/scenographist/pull/943) goes live:** from then on nobody can start an object
-or a world in Studio until you have approved a price for it and both spending limits. That is on purpose: today those
-starts are not checked against any credits. If they must keep working on that day, decide the prices first.
+**Decided (27 December):** when [#943](https://github.com/Scenographist/scenographist/pull/943) goes live, nobody can start an
+object or a world in Studio until you have approved a price for it and both spending limits. The owner accepts that stop.
+Today those starts are not checked against any credits. No price or limit is approved by this.
 
 **Before the credit ledger is applied** (migration 0049, [#1465](https://github.com/Scenographist/scenographist/pull/1465)): the
 migration register gives one query that must return no rows. A row means that an account was charged more than it holds,
