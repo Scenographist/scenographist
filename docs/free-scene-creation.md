@@ -61,8 +61,10 @@ until its project is deleted.
 
 `assumedBounds` is optional: the axes (`width`, `depth`, `height`, each once) of
 `bounds` that nobody gave. It is kept in the receipt like the rest of the request,
-so a retry must send the same list. The page does not send it yet, and the scene
-gets no mark from it yet (`docs/scene-foundation.md`, Assumed sizes).
+so a retry must send the same list. The page sends it with Start blank only: each
+empty field that the project's venue does not fill, and an empty list when there is
+none. The server marks those sizes in the scene (`docs/scene-foundation.md`, Assumed
+sizes).
 
 A scene is named by the name typed for it, else by the start of its brief, else
 by a proposed name the destination does not already hold (#353). Only a proposed
@@ -78,8 +80,9 @@ project can stay empty.
   create. A project that turns out to be deleted is asked for again.
 - **Size.** Each of the three sizes may stay empty. Start blank then uses the
   project's venue size for that axis, else 24, 18 or 12 m, and says so before the
-  press. The request holds three sizes and does not say which were assumed. A
-  refused request gives a size back as empty when an empty field gives the same.
+  press. The request holds three sizes and names those nobody gave. A refused
+  request gives these back as empty, and the venue's size too. A size typed equal to
+  the usual one stays typed.
   A size that is not a length in bounds holds every button up.
 - **Templates** (`client/src/components/new-scene/templates.ts`) fill the size and
   the kind only. Typing a size ends the template. A new project's category follows

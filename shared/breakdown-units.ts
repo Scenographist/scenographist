@@ -15,6 +15,7 @@
  * whose source phrase is not verified (assumed). Those rows keep today's
  * behaviour, and only the designer's review or authored labels can catch them.
  */
+import { AXES as SIZES, type AssumedSize } from "./assumed-sizes";
 import { parseLength, METRES_PER_FOOT, METRES_PER_INCH } from "./units";
 
 export type Axis = "width" | "depth" | "height";
@@ -65,6 +66,13 @@ export function explicitDimensions(brief: string, source: { start: number; end: 
     found.push({ axis, metres, text: m[0].trim(), start, end: start + m[0].length });
   }
   return found.filter(d => seen.get(d.axis) === 1);
+}
+
+/** The sizes a model filled in: each axis its brief does not state after the row's phrase,
+ * and all three without a phrase. */
+export function unstatedSizes(size: Record<Axis, number>, source: { start: number; end: number } | null, brief: string): AssumedSize {
+  const stated = source ? explicitDimensions(brief, source).map((d) => d.axis) : [];
+  return Object.fromEntries(SIZES.filter((axis) => !stated.includes(axis)).map((axis) => [axis, size[axis]]));
 }
 
 const SIGNATURES: [number, string][] = [

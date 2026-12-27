@@ -6,7 +6,7 @@ import { axes, type Axis } from "./new-scene-sheet";
 /**
  * A row as a server that records assumed sizes gives it: the assumed value of each
  * size nobody gave. Missing means not recorded, `{}` means that every size was given.
- * It is sent back only on a row that came with it: an older server refuses the field.
+ * It is sent back only on a row that came with it, so a draft from before it stays "not recorded".
  */
 export type PartRow = BreakdownRow & { assumedSize?: Partial<Record<Axis, number>> };
 export type SizeSource = "From your words" | "Set by you" | "Assumed" | "Not recorded";

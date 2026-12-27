@@ -42,8 +42,8 @@ The parts list is one step (`parts-step.tsx`, its table in `parts-table.tsx`): t
 parts, their sizes, the brief with its numbered phrases, the totals and **Open the
 scene · free**. Period, mood, palette and performers are under Details. Below
 1280 px each part is a card. It shows the name the scene gets. A name typed there,
-or on the form, is given to the scene with a rename once it is made: the confirm
-request does not take one yet, and the draft does not keep it over a reload.
+or on the form, is given to the scene with a rename once it is made: the page
+does not send it with the confirm yet, and the draft does not keep it over a reload.
 
 **Where the size comes from** (`size-source.ts`) reads a row's optional
 `assumedSize`, the assumed value of each size nobody gave:
@@ -55,9 +55,10 @@ request does not take one yet, and the draft does not keep it over a reload.
 | no such mark, and the row's phrase states that size | From your words |
 | no such mark otherwise | Set by you |
 
-Nothing else is a reason to claim a source, so on a server that does not store the
-field every size reads "Not recorded". The page sends the field only for a draft
-that came with it, because an older server refuses it. The line beside the button
+Nothing else is a reason to claim a source, so a draft from before the field reads
+"Not recorded". The page marks the starting box of a list made by hand, and later
+boxes in a draft that has marks; listed sizes come with none. **Open the scene**
+carries the marks into the scene (`docs/scene-foundation.md`, Assumed sizes). The line beside the button
 counts parts, never sizes or objects. Assumed sizes do not hold the button up.
 
 Ctrl/Cmd+Enter works in every field. A size being typed is taken first, as if its
