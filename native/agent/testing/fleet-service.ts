@@ -24,12 +24,11 @@ export type Intercept = (path: string, send: (init?: RequestInit) => Promise<Res
 export interface AttemptRow { id: string; number: number; outcome: string | null; failure: string | null; nodeId: string; slotId: string; ms: number | null; status: string; requestId: string }
 export type FleetService = Awaited<ReturnType<typeof startFleetService>>;
 
-/** Statements of the migrations the fleet needs. A trigger body holds its own semicolons. */
+/** Statements of every migration, as in a real database: a finished job also settles its usage. A trigger body holds its own semicolons. */
 async function migrations() {
-  const folder = path.join(root, 'migrations'), read = async (f: string) => (await readFile(path.join(folder, f), 'utf8')).replace(/^\s*--.*$/gm, '');
-  const audit = await read('0013_admin.sql'), files = (await readdir(folder)).filter(f => /fleet/.test(f)).sort();
-  const texts = [audit.slice(audit.indexOf('CREATE TABLE admin_audit'), audit.indexOf('CREATE TABLE request_rollups')), ...await Promise.all(files.map(read))];
-  return texts.flatMap(sql => (sql.match(/\s*CREATE TRIGGER[\s\S]*?\nEND;|[^;]+;/g) ?? []).map(s => s.trim()).filter(Boolean));
+  const folder = path.join(root, 'migrations'), files = (await readdir(folder)).filter(f => f.endsWith('.sql')).sort();
+  const texts = await Promise.all(files.map(async f => (await readFile(path.join(folder, f), 'utf8')).replace(/^\s*--.*$/gm, '')));
+  return texts.flatMap(sql => (sql.match(/\s*CREATE TRIGGER[\s\S]*?\bEND;|[^;]+;/g) ?? []).map(s => s.trim()).filter(Boolean));
 }
 
 /** `approved` is the bundle digest the service accepts; without it, this checkout's own. */
