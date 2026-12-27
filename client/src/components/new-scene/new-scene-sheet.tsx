@@ -383,7 +383,7 @@ function BreakdownFlow({
     {speech.speechNote.note}
     <SketchDialog board={board} error={error} />
   </>;
-  const refused = error && <><ErrorMessage message={error} />{closeRefused && <Button variant="outline" onClick={() => { discardEdits(); onClose(); }}>Discard unsaved edits and close</Button>}</>;
+  const refused = error && <><ErrorMessage message={error} />{closeRefused > 0 && <Button variant="outline" onClick={() => { discardEdits(); onClose(); }}>Discard unsaved edits and close</Button>}</>;
   if (view === "write") return (
     <>
       <SceneFormFields form={form} creation={creation} parts={parts} images={images} speech={speech} helpId={briefHelpId} blankNote={blankNote}

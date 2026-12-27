@@ -259,3 +259,40 @@ it("opens the scene and says so when its typed name could not be saved", async (
   await opened();
   expect(await screen.findByText("The scene kept its first name")).toBeTruthy();
 });
+
+it("deleting a part leaves an unreadable size with its own part, and the focus on the next one", async () => {
+  const api = server([row("Bench"), row("Lamp"), row("Plinth")]);
+  await openList();
+  type("height 2", "tall"); fireEvent.blur(field("height 2"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete element 1" }));
+  expect([field("Element 1").value, field("height 1").value, field("height 2").value]).toEqual(["Lamp", "tall", "1"]);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete element 1" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete element 2" }));
+  fireEvent.click(openButton());
+  expect(document.activeElement).toBe(field("height 1"));
+  await waitFor(() => expect(api.stored().rows.map((r) => r.element)).toEqual(["Lamp"]));
+  expect(api.count(CONFIRM)).toBe(0);
+  expect(JSON.stringify(api.calls)).not.toContain('"key"');
+});
+
+it("after a refused save it does not say edits are saved, and every refused Close brings its reason", async () => {
+  const api = server([row("Bench")]);
+  await openList();
+  const stamp = api.stored().updatedAt;
+  api.stored().updatedAt = "another tab";
+  fireEvent.change(field("Element 1"), { target: { value: "Long bench" } });
+  await screen.findByText("The last edits are not saved. They are only on this page.");
+  expect(screen.queryByText(/Edits are saved as you go/)).toBeNull();
+  for (let i = 0; i < 2; i++) {
+    const close = screen.getByRole("button", { name: "Close" });
+    act(() => close.focus());
+    fireEvent.click(close);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("alert")));
+    expect(within(screen.getByRole("alert")).getByRole("button", { name: "Discard unsaved edits and close" })).toBeTruthy();
+  }
+  // Saved after all, the line and the way out go.
+  api.stored().updatedAt = stamp;
+  fireEvent.change(field("Element 1"), { target: { value: "Longer bench" } });
+  await screen.findByText(/Edits are saved as you go/);
+  expect(screen.queryByRole("alert")).toBeNull();
+});

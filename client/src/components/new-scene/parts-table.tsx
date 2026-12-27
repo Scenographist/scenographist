@@ -24,7 +24,7 @@ export function PartsTable({ parts, breakdown, brief, units, disabled }: {
   units: DisplayUnits;
   disabled: boolean;
 }) {
-  const { hover, setHover, table, addRow, deleteRow, editRow } = parts;
+  const { hover, setHover, table, rowKey, addRow, deleteRow, editRow } = parts;
   const sizeHeading = units === "imperial" ? "Size (ft & in)" : "Size (metres)";
   const active = hover === null ? null : breakdown.rows[hover]?.source;
   // Every attributed phrase, numbered like its row; the active row wins overlaps.
@@ -77,7 +77,7 @@ export function PartsTable({ parts, breakdown, brief, units, disabled }: {
             <tbody className="max-xl:block max-xl:space-y-3">
               {breakdown.rows.map((row, i) => (
                 <tr
-                  key={i}
+                  key={rowKey(i)}
                   data-testid="part"
                   className="border-b max-xl:grid max-xl:grid-cols-2 max-xl:gap-3 max-xl:rounded-md max-xl:border max-xl:p-3 sm:max-xl:grid-cols-4"
                   onMouseEnter={() => setHover(i)}
@@ -175,10 +175,16 @@ export function PartsTable({ parts, breakdown, brief, units, disabled }: {
                       variant="outline"
                       size="sm"
                       className="touch:min-h-11 xl:border-0"
+                      data-delete
                       aria-label={`Delete element ${i + 1}`}
                       title={breakdown.rows.length <= 1 ? "A breakdown needs at least one element" : undefined}
                       disabled={breakdown.rows.length <= 1}
-                      onClick={() => deleteRow(i)}
+                      onClick={(e) => {
+                        // The row goes with its button: the part that takes its place, or the one before, has the focus next.
+                        const part = e.currentTarget.closest("tr");
+                        (part?.nextElementSibling ?? part?.previousElementSibling)?.querySelector<HTMLElement>("[data-delete]")?.focus({ preventScroll: true });
+                        deleteRow(i);
+                      }}
                     >
                       <span aria-hidden className="max-xl:hidden">×</span><span className="xl:hidden">Delete</span>
                     </Button>

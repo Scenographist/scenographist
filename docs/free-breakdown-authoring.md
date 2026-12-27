@@ -66,6 +66,11 @@ Back to the brief, and gets the focus. The list is saved, then confirmed, and it
 cannot be edited meanwhile. One press counts at a time. The tag beside a phrase that
 is not in the brief reads "Not in your words"; it says nothing about the size.
 
+A refused save is shown above the buttons, which stay in view except on a screen
+under 500 px high. Until a save passes, the line at the top says the last edits are
+not saved. A refused Close moves the focus to the refusal, which offers **Discard
+unsaved edits and close**.
+
 The explicit recipe has one row per line:
 
 ```

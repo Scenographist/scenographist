@@ -86,7 +86,10 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
     // A model is being asked. The other ways of being busy leave the list on screen.
     [reading, setReading] = useState(false),
     [hover, setHover] = useState<number | null>(null),
-    [closeRefused, setCloseRefused] = useState(false);
+    // The last save was turned away: its edits are only here.
+    [unsaved, setUnsaved] = useState(false),
+    // Counted, so that a second Close refused with the same words is still an event.
+    [closeRefused, setCloseRefused] = useState(0);
   const latest = useRef(breakdown);
   latest.current = breakdown;
   const {query:assistance,available:assistanceAvailable,reason:assistanceReason}=useAssistanceAvailability();
@@ -159,9 +162,12 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
           setBreakdown(next);
         }
         setError("");
+        setUnsaved(false);
+        setCloseRefused(0);
         return true;
       } catch (e) {
         dirty.current = true;
+        setUnsaved(true);
         setError(e instanceof Error ? errorText(e.message) : "Could not save edits");
         return false;
       } finally {
@@ -186,7 +192,7 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
     const close = async () => {
       takeSizes();
       const saved = await saveNow();
-      setCloseRefused(!saved);
+      if (!saved) setCloseRefused((times) => times + 1);
       return saved;
     };
     beforeClose.current = close;
@@ -429,6 +435,9 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
   } catch {
     summary = null;
   }
+  // A row keeps its key when another is deleted, so text still in its fields stays with its part. Never sent.
+  const keys = useRef<number[]>([]), nextKey = useRef(0);
+  const rowKey = (index: number) => keys.current[index] ??= nextKey.current++;
   const addRow = () => {
     if (!breakdown) return;
     const size = { width: 1, depth: 1, height: 1 };
@@ -439,6 +448,7 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
   };
   const deleteRow = (index: number) => {
     if (!breakdown || breakdown.rows.length <= 1) return;
+    keys.current.splice(index, 1);
     setHover(null);
     change({ ...breakdown, rows: breakdown.rows.filter((_, i) => i !== index) });
   };
@@ -461,7 +471,7 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
     });
   };
   return {
-    breakdown, saving, reading, hover, setHover, closeRefused, discardEdits: () => { dirty.current = false; }, summary, typeCounts, change, addRow, deleteRow, editRow,
+    breakdown, saving, unsaved, reading, hover, setHover, closeRefused, discardEdits: () => { dirty.current = false; }, summary, typeCounts, change, rowKey, addRow, deleteRow, editRow,
     price, priceQuery, priceReady, assistanceAvailable, assistanceReason, assistanceRead: !assistance.isPending || assistance.fetchStatus === "paused", start, retry, startFree, table, leave, confirm,
     unfinished: !!unfinishedId, startedList, openUnfinished,
   };
