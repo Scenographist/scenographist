@@ -3,6 +3,8 @@
 (function () {
   var missing = !("noModule" in document.createElement("script")) || typeof window.structuredClone !== "function" ||
     !Array.prototype.at || !Object.hasOwn || !window.AbortSignal || !window.AbortSignal.timeout;
+  // The app's own code uses this pattern when it loads; Safari has it from 16.4.
+  try { new RegExp("(?<!a)b"); } catch (e) { missing = true; }
   if (!missing) return;
   var note = document.createElement("div");
   note.setAttribute("role", "alert");

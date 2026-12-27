@@ -21,6 +21,19 @@ for (const missing of ['structuredClone', 'Object.hasOwn', 'AbortSignal.timeout'
     await expect(page.getByRole('alert').filter({ hasText: note })).toBeVisible();
   });
 
+test('a browser that cannot read the text patterns of the app is told', async ({ page }) => {
+  // Safari 16.0 to 16.3: the app stops while loading, so only this note can explain it.
+  await page.addInitScript(() => {
+    const Real = RegExp;
+    window.RegExp = new Proxy(Real, { construct(target, args) {
+      if (/\(\?<[!=]/.test(String(args[0]))) throw new SyntaxError('Invalid regular expression: invalid group specifier name');
+      return Reflect.construct(target, args);
+    } });
+  });
+  await page.goto('/');
+  await expect(page.getByRole('alert').filter({ hasText: note })).toBeVisible();
+});
+
 test('a browser that never starts the app still shows the note', async ({ page }) => {
   await page.route((url) => url.pathname.startsWith('/assets/') && url.pathname.endsWith('.js'), (route) => route.abort());
   await page.addInitScript(() => { Object.defineProperty(window, 'structuredClone', { value: undefined }); });
