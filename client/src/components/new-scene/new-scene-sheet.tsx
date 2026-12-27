@@ -57,6 +57,7 @@ import { beginFirstSteps } from "@/components/studio/first-steps-model";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import { useDictation } from "@/hooks/use-dictation";
+import { useSpeechNote } from "@/components/speech-note";
 import { useAssistanceAvailability } from "@/hooks/use-assistance-availability";
 import { deterministicBreakdown, THREE_ROOM_BRIEF } from "@shared/deterministic-breakdown";
 import { shownAccount } from "@/lib/shown-account";
@@ -128,8 +129,6 @@ const SketchBoard = lazy(() => import("@/pages/draw"));
 /** What is said goes after what is written: on the same line, unless the text ends one. */
 export const spokenAfter = (written: string, said: string) =>
   !said ? written : !written || /\s$/.test(written) ? written + said : `${written} ${said}`;
-/** The account that agreed to the speech note since this page loaded. Another account on the same page is told too. */
-let speechNoteReadBy: string | null | undefined;
 
 export interface NewSceneInput {
   projectId?: string;
@@ -909,14 +908,16 @@ function BreakdownFlow({
     (said) => { setBrief(spokenAfter(spokenOnto.current, said)); setPrecheck(null); },
     () => briefField.current?.focus(),
   );
-  const [speechNote, setSpeechNote] = useState(false);
-  const startListening = useRef<HTMLButtonElement>(null);
-  const speechReader = user?.id ?? null;
-  const speak = () => {
-    // The first press in a visit says where speech goes; only Start listening goes on from there.
-    if (speechNoteReadBy !== speechReader) return setSpeechNote(true);
-    if (!dictation.recording) spokenOnto.current = brief;
+  const speechNote = useSpeechNote(() => {
+    // The brief can leave the screen while the note closes.
+    if (!speakShown) return;
+    spokenOnto.current = brief;
     dictation.toggle();
+  });
+  const speak = () => {
+    // Without speech in this browser the note would be untrue: the refusal shows at once.
+    if (dictation.recording || !("SpeechRecognition" in window || "webkitSpeechRecognition" in window)) return dictation.toggle();
+    speechNote.ask();
   };
   const speechStatus = dictation.problem ?? (dictation.recording ? "Listening… your words are added to the brief. Typing or Stop ends it."
     : dictation.stopped ? "Stopped. Your words are in the brief to edit." : "");
@@ -939,7 +940,7 @@ function BreakdownFlow({
   // A recording ends whenever its Stop button is not on screen: another step or
   // view, a creation that lost its reply, or the sketch board over the brief.
   const speakShown = mode === "brief" && step === 0 && !sketching && !(pendingCreation && !firstReplyDue);
-  useEffect(() => { if (!speakShown) { dictation.stop(); setSpeechNote(false); } }, [speakShown]);
+  useEffect(() => { if (!speakShown) { dictation.stop(); speechNote.close(); } }, [speakShown]);
   const upload = async (files: File[], wanted = () => true) => {
     if (files.length + references.length > 6) {
       setError("Choose up to six reference images");
@@ -1329,23 +1330,7 @@ function BreakdownFlow({
           </Button>
         </>
       )}
-      <AlertDialog open={speechNote} onOpenChange={setSpeechNote}>
-        {/* Listening starts once the note has closed: until then the sheet is hidden from
-            screen readers, and a status or refusal written there would not be read out. */}
-        <AlertDialogContent
-          onOpenAutoFocus={(event) => { event.preventDefault(); startListening.current?.focus(); }}
-          onCloseAutoFocus={() => { if (speechNoteReadBy === speechReader && mounted.current && speakShown) speak(); }}
-        >
-          <AlertDialogHeader>
-            <AlertDialogTitle>Where your speech goes</AlertDialogTitle>
-            <AlertDialogDescription>Your browser turns speech into text and may send what you say to the company that makes the browser. Scenographist keeps only the words.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel className="min-h-11">Cancel</AlertDialogCancel>
-            <AlertDialogAction ref={startListening} className="min-h-11" onClick={() => { speechNoteReadBy = speechReader; }}>Start listening</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {speechNote.note}
       {/* The board fills the window, as its own page did; the brief waits underneath. */}
       <Dialog open={sketching} onOpenChange={(next) => !next && leaveBoard()}>
         <DialogContent className="flex h-dvh max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 p-0 left-0 top-0 sm:rounded-none [&>button]:hidden" data-testid="brief-sketch">

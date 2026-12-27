@@ -77,8 +77,13 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   await page.keyboard.press('Escape');
   await expect(note).toHaveCount(0);await expect(speak).toBeFocused();
   await expect(status).toHaveText('');expect(await starts()).toBe(0);
-  await speak.click();
+  // Enter held on Voice repeats on Start listening; only a new press agrees.
+  await page.keyboard.down('Enter');
   await expect(start).toBeFocused();
+  for (let repeat = 0; repeat < 4; repeat++) await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  // An agreed note keeps focus while it fades out, so ask whether it is still open.
+  await expect(note).toHaveAttribute('data-state', 'open');expect(await starts()).toBe(0);
   await page.keyboard.press('Enter');
   await expect(note).toHaveCount(0);await expect(speak).toBeFocused();
   expect(await starts()).toBe(1);
@@ -144,7 +149,9 @@ for (const mode of ['refuse', 'none'] as const) test(`a microphone that is ${mod
   await page.goto('/voice');
   const brief = page.getByRole('textbox', { name: 'Design brief or script page' }), speak = page.getByTestId('button-brief-speak');
   await speak.click();
-  await startListening(page);
+  // Without speech in the browser the note would be untrue, so the answer comes on the first press.
+  if (mode === 'none') await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  else await startListening(page);
   await expect(page.getByTestId('brief-speech')).toContainText(mode === 'refuse' ? 'Microphone access was refused. Type the brief instead' : "Speech input isn't available in this browser. Type the brief instead.");
   await expect(speak).toHaveAccessibleName('Voice');
   await expect(brief).toBeFocused();
