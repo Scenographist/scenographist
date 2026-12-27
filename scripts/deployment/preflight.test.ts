@@ -486,7 +486,7 @@ function fakeApi(
     else if (url.pathname.endsWith("/secrets"))
       result = [{ name: "SESSION_SECRET", type: "secret_text" }];
     else if (url.pathname.includes("/d1/database/"))
-      result = { uuid: f.intent.databaseId };
+      result = { uuid: f.intent.databaseId, name: f.env.d1_databases[0].database_name };
     else if (url.pathname.includes("/r2/buckets/"))
       result = { name: f.intent.bucketName };
     else if (url.pathname.endsWith("/queues"))
@@ -1046,6 +1046,45 @@ test("a first deploy behind Pages passes with a warning, and only until the Work
   const other = { production: { services: { SCENOGRAPHIST_API: { service: "another-worker" } } } };
   assert.deepEqual(await run({ ...empty, deployment_configs: other }, false), ["PAGES_INITIAL", "LIVE_BINDING"]);
   assert.deepEqual(await run({ ...empty, production_branch: "master" }, false), ["PAGES_BRANCH", "PAGES_INITIAL"]);
+  // A project that has a deployment is not at its first deploy, nor is one that does not say.
+  const canonical_deployment = { environment: "production", uses_functions: true };
+  assert.deepEqual(await run({ ...empty, canonical_deployment }, false), ["LIVE_BINDING"]);
+  assert.deepEqual(await run({ ...empty, canonical_deployment: { ...canonical_deployment, uses_functions: false } }, false), notReady);
+  assert.deepEqual(await run({ ...empty, canonical_deployment: undefined }, false), notReady);
+});
+test("a mistyped production Worker is never a first deploy behind Pages", async () => {
+  const f = behindPages();
+  f.config.env.production = { ...structuredClone(f.env), name: "scenographist-prodution" };
+  delete f.config.env.preview; // Its resources would count as shared.
+  f.intent.target = f.options.target = "production";
+  f.intent.workerName = "scenographist-prodution";
+  f.intent.pagesProject = "scenographist";
+  f.intent.newWorker = true;
+  f.save();
+  const inspection = inspect(f.options);
+  assert.deepEqual(codes(f.options), []);
+  const api = fakeApi(f, (url) =>
+    url.pathname.endsWith("/settings") ? new Response(null, { status: 404 })
+    : url.pathname.endsWith("/workers/domains") ? Response.json({ success: true, result: [] })
+    : url.pathname.endsWith("/pages/projects/scenographist") ? Response.json({ success: true, result: {
+        name: "scenographist", subdomain: "scenographist.pages.dev", domains: ["scenographist.pages.dev", "app.owner.com"],
+        production_branch: "main", uses_functions: null, canonical_deployment: null, deployment_configs: { production: {} },
+      } })
+    : url.pathname.endsWith("/domains/app.owner.com") ? Response.json({ success: true, result: { name: "app.owner.com", status: "active" } })
+    : undefined);
+  const report = await verifyRemote(inspection, "token", api.request);
+  assert.deepEqual(report.findings.filter((x) => x.level === "error").map((x) => x.code), ["PAGES_DEPLOYMENT", "LIVE_BINDING"]);
+  assert.equal(report.ok, false);
+  assert.match(render(report), /^Deployment preflight: production; first deploy; blocked;/);
+});
+test("a database with the reviewed id but another name is refused", async () => {
+  const f = fixture();
+  for (const name of ["scenographist-production", undefined]) {
+    const api = fakeApi(f, (url) =>
+      url.pathname.includes("/d1/database/") ? Response.json({ success: true, result: { uuid: f.intent.databaseId, name } }) : undefined);
+    const report = await verifyRemote(inspect(f.options), "token", api.request);
+    assert.deepEqual(report.findings.filter((x) => x.level === "error").map((x) => x.code), ["D1_NAME"]);
+  }
 });
 test("an inherited singular route cannot silently override the explicitly selected routing policy", () => {
   const f = fixture();

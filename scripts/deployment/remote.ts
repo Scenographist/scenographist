@@ -258,6 +258,14 @@ export async function verifyRemote(
       "DB",
       "D1 identity metadata does not match the reviewed target.",
     );
+  // A production id copied into a preview config has the right id and the wrong name.
+  const databaseName = c.d1_databases?.find((x: any) => x.binding === "DB")?.database_name;
+  if (database && database.result?.name !== databaseName)
+    add(
+      "D1_NAME",
+      "DB",
+      "The database with the reviewed id has another name than the config gives it.",
+    );
   const jurisdiction = c.r2_buckets?.find(
     (x: any) => x.binding === "BUCKET",
   )?.jurisdiction;
@@ -380,7 +388,8 @@ export async function verifyRemote(
     const answer = await get(pages, "pagesProject");
     const project = answer?.result;
     // For a first deploy the Worker comes before Pages has anything to pass on.
-    const first = intent.newWorker && !settings;
+    // Never in production: there it would let a mistyped Worker name through to its database.
+    const first = intent.target === "preview" && intent.newWorker && !settings;
     if (answer && (project?.name !== intent.pagesProject || !Array.isArray(project.domains)))
       add("CF_SHAPE", "pagesProject", "Unexpected Pages project metadata shape.");
     else if (project) {
@@ -411,7 +420,7 @@ export async function verifyRemote(
           "The production branch of the Pages project is not main, so a deploy would not reach the live site.",
         );
       const live = project.canonical_deployment;
-      if (first && !live)
+      if (first && live === null)
         add(
           "PAGES_INITIAL",
           "pagesProject",
@@ -427,7 +436,7 @@ export async function verifyRemote(
       // The binding that cloudflare-pages/functions/api passes requests to.
       const api = project.deployment_configs?.production?.services?.SCENOGRAPHIST_API;
       if (
-        !(first && !live && !api) &&
+        !(first && live === null && !api) &&
         (api?.service !== intent.workerName ||
         (api.environment ?? "production") !== "production" ||
         api.entrypoint)

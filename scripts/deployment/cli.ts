@@ -113,7 +113,7 @@ export async function runPreflight(
 export function render(report: Report, json = false) {
   if (json) return JSON.stringify(report, null, 2);
   return [
-    `Deployment preflight: ${report.target}; ${report.ok ? "configuration checks passed" : "blocked"}; remote ${report.remote}`,
+    `Deployment preflight: ${report.target}; ${report.findings.some((f) => f.code === "WORKER_INITIAL") ? "first deploy; " : ""}${report.ok ? "configuration checks passed" : "blocked"}; remote ${report.remote}`,
     ...report.findings.map(
       (f) => `${f.level.toUpperCase()} ${f.code} [${f.field}] ${f.message}`,
     ),
