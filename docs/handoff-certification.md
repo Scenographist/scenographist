@@ -35,7 +35,7 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | Issue | Requirement | Result | Evidence |
 | --- | --- | --- | --- |
 | #32 | Parts keep their identity when a shape is regenerated | Checked | `native-frozen-take`: a renamed, locked part survives regeneration, and lost overrides are named. |
-| #32 | Lost mapping after an imported asset is replaced | Open | Not rerun in this pass. |
+| #32 | Lost mapping after an imported asset is replaced | Checked | `segmented-materials`, `client/src/components/studio/parts-materials.test.tsx`: duplicate names are not matched by guess, and an unmapped part keeps its material and is labelled. |
 | #41 | Create, save, edit and reopen a native part | Checked | `cad-planar-sketch.spec.ts`, `cad-recipe-history.spec.ts`, `cad-bore-editor.spec.ts` |
 | #41 | Hosted CAD provider items in the checklist | Open | The owner's 22 December direction replaces them. The issue text needs the owner's edit. |
 | #373 | Starter parts made, edited and frozen without a hosted provider | Checked | `native-starter-edit.spec.ts`, `native-starter`, `client/src/lib/native-geometry.test.ts` |
@@ -53,7 +53,7 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #380 | 60 second replay at 30 and 90 updates, pause, seek, loop | Checked | `playback-score48`, `playback-replay`, `playback-engine`, `playback-continuity`, `playback-score` |
 | #381 | Compatible scheduling and expired leases | Part | `fleet-leases`, `fleet-fairness`, `fleet-recovery` against a local fixture. No machine was used. |
 | #382 | Volume, diameter, tangent and size refusals, mesh budget | Checked | Kit: 512 valid round parts match the circle formulas, 12 invalid refused. `native-cad-kernel`, `cad-bore-editor.spec.ts` |
-| #382 | A material-only edit reuses the shape | Open | I found no test that shows it for a round part. |
+| #382 | A material-only edit reuses the shape, a finer mesh keeps the exact hole | Checked | `cad-persistence` |
 | #383 | Large scene cells, loss and recovery | Part | `frozen-cell-preview.spec.ts`, `native-world-cells`. Needs measurements on a physical device. |
 | #389 | Assemblies and STEP | Part | OpenCascade reads three occurrences of two parts and refuses six changed files. No CAD application opened them in this pass. |
 | #445 | Compiled take: fields, IDs, repeat build, corners | Checked | `native-q1-opening`, `native-frozen-take` |
@@ -96,10 +96,11 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #566 | IDS counts, DXF faces, BCF issue | Checked | `check_ifc_site.py`, including the missing-face control |
 | #566 | Reopen A and B in a named BIM program | Open | A desktop BIM program. |
 | #567 | Second occurrence, captions, missing stem, A kept | Checked | `offline-av`, `offline-av-captions.spec.ts` |
-| #567 | Ten markers with a +4,000 sample control | Open | I found no test on main that can be rerun. |
+| #567 | Ten markers with a +4,000 sample control | Checked | `scripts/sound/verify-av-sync.py` with FFmpeg 6.1.1: offsets of exactly 0 and 4,000 samples. Not part of CI. |
 | #567 | Venue drift record | Open | A venue. |
 | #568 | 128 as data and as colour, materials kept | Checked | `check_usd_look.py`, `usd-look` |
-| #568 | 200 cd at 1, 2 and 4 m | Part | #619 checks the inverse-square law at two distances. No test on main uses these three values. |
+| #568 | 200 cd at 1, 2 and 4 m | Checked | `engine-portability`: 200, 50 and 12.5 lx |
+| #568 | A changed transform makes only the display proof out of date | Open | I found no test for it. |
 | #569 | Interruption, restarts, competing sources, seam | Checked | `playback-offline-rehearsal`: 20 restarts |
 | #569 | Second operator, venue record | Open | A person and a venue. |
 | #570 | Section kept, reissue against reprint | Checked | `print-proof` |
@@ -147,11 +148,11 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 
 No issue was closed by this pass.
 
-- **After an independent review:** #374, #378, #380, #559, #560, #563 and #572.
+- **After an independent review:** #374, #378, #380, #382, #559, #560, #563 and #572.
 - **After a review and a look at the served build:** #552, #840, #842, #847 and #849.
 - **After [#1570](https://github.com/Scenographist/scenographist/pull/1570) merges and an independent review:** #592, #619 and #620.
 
-The rest stay open for the reason in their row. #373, #379 and #382 each have one software requirement left.
+The rest stay open for the reason in their row. #373, #379 and #568 each have one software requirement left.
 
 ## Run the open receivers
 
