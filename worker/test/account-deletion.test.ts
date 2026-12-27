@@ -163,14 +163,15 @@ describe("deleting for good", () => {
   /** Accounting and the admin record. They hold an opaque id, and no name or address. */
   const KEPT = ["account_deletions", "credit_disputes", "credit_ledger", "credit_lots", "credit_postings", "usage_events", "workspace_credit_reservations", "workspace_credit_wallets"];
 
-  /** Every table with a user_id, and whether its rows go when the account's row does. */
+  /** Every table that names an account, in user_id or in a link that goes with it, and whether its rows go when the account's row does. */
   async function accountTables() {
     const { results } = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'd1_%'").all<{ name: string }>();
-    const found: { name: string; goes: boolean }[] = [];
+    const found: { name: string; column: string; goes: boolean }[] = [];
     for (const { name } of results) {
       const [columns, keys] = await env.DB.batch<Record<string, string>>([env.DB.prepare(`PRAGMA table_info(${name})`), env.DB.prepare(`PRAGMA foreign_key_list(${name})`)]);
-      if (columns.results.some((c) => c.name === "user_id"))
-        found.push({ name, goes: keys.results.some((k) => k.table === "users" && k.from === "user_id" && k.on_delete === "CASCADE") });
+      const link = keys.results.find((k) => k.table === "users" && k.on_delete === "CASCADE")?.from;
+      const column = columns.results.some((c) => c.name === "user_id") ? "user_id" : link;
+      if (column) found.push({ name, column, goes: column === link });
     }
     return found;
   }
@@ -188,6 +189,7 @@ describe("deleting for good", () => {
     const mine = [`${userRoot(user.id)}exports/a.zip`, `${userRoot(user.id)}models/b.glb`, `${userRoot(user.id)}projects/${projectId}/files/c`, `${estimateRoot(user.id)}p/d.json`, checkoutRoot(user.id), `${await quarantinePrefix(user.id, "gone-project")}copy`];
     const kept = [`${userRoot(other.id)}exports/a.zip`, checkoutRoot(other.id)];
     for (const key of [...mine, ...kept]) await env.BUCKET.put(key, "x");
+    await env.DB.prepare("INSERT INTO project_media_versions (project_id, tenant_id, source_id, revision, digest, byte_length, policy_version, verifier, state, created_at, updated_at) VALUES (?, ?, 's', 'r', 'd', 1, 'v', 'v', 'pending', 0, 0)").bind(projectId, user.id).run();
     await ask();
     expect(await sweep(13)).toEqual({ deleted: 0, unfinished: 0, failed: 0 });
     expect(await env.BUCKET.head(mine[0])).not.toBeNull();
@@ -195,8 +197,8 @@ describe("deleting for good", () => {
     expect(await sweep(15)).toEqual({ deleted: 1, unfinished: 0, failed: 0 });
     for (const key of mine) expect([key, await env.BUCKET.head(key)]).toEqual([key, null]);
     for (const key of kept) expect(await env.BUCKET.head(key)).not.toBeNull();
-    for (const { name } of await accountTables()) {
-      const left = await env.DB.prepare(`SELECT count(*) AS n FROM ${name} WHERE user_id = ?`).bind(user.id).first<number>("n");
+    for (const { name, column } of await accountTables()) {
+      const left = await env.DB.prepare(`SELECT count(*) AS n FROM ${name} WHERE ${column} = ?`).bind(user.id).first<number>("n");
       if (!KEPT.includes(name)) expect([name, left]).toEqual([name, 0]);
     }
     expect(await env.DB.prepare("SELECT microcredits FROM credit_ledger WHERE user_id = ?").bind(user.id).first("microcredits")).toBe(5);
