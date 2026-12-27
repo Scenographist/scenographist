@@ -168,7 +168,7 @@ function caseList(p: Product) {
     const text = () => p.mvrMatrix({ position: pos, rotation: { x: 0, y: 30, z: 0 } });
     const back = () => { const m = p.parseMatrix(text()); if (!m) throw new Error('unparsed'); return refFromMvr(m[3]); };
     const mm = refToMvr(pos), at = { x: pos.x, y: pos.y, z: pos.z, rotationYDeg: 30 };
-    const hear = { ...model, panLaw: 'sine', listener: '0,1.6,0', forward: '0,0,-1', up: '0,1,0', source: `${pos.x},${pos.y},${pos.z}`, rotationYDeg: 30 };
+    const hear = { ...model, panLaw: 'angle', listener: '0,1.6,0', forward: '0,0,-1', up: '0,1,0', source: `${pos.x},${pos.y},${pos.z}`, rotationYDeg: 30 };
     for (const [i, axis] of ['x', 'y', 'z'].entries()) {
       add(`coord.mvr-mm.${name}.${axis}`, 'coord.position', { ...at, axis, to: 'mvr' }, mm[i] / 1000, () => p.mvrTransform({ position: pos, rotation: { x: 0, y: 30, z: 0 } })[3][i] / 1000);
       add(`coord.round-trip.${name}.${axis}`, 'coord.position', { ...at, axis, to: 'scene' }, pos[axis as 'x'], () => back()[axis as 'x']);
