@@ -35,7 +35,9 @@ connected app of that account. It is in the code. Three things stay different:
 | Suspend or delete an account | Nobody can sign in to it | **No.** Decide P8 and P9 first |
 
 Still open: should ending access also stop the person's **review links** and their **paid work already
-waiting**? Today neither stops.
+waiting**? Today neither stops. And a request already running at that moment can still finish once, such as
+saving a scene or starting paid work. Admin changes, new review links and new app connections cannot
+([#1574](https://github.com/Scenographist/scenographist/pull/1574)). Should the others be closed too, paid work first?
 
 **Proof to keep:** the names, the date, and one exercise in which the backup does the work.
 
@@ -51,6 +53,14 @@ waiting**? Today neither stops.
 | How old a backup may be, which is how much work a restore may lose | none | Nobody can say whether a restore was good enough |
 
 The 90 days are one constant in the code, so another number is a small change before the release.
+
+**Know before [#943](https://github.com/Scenographist/scenographist/pull/943) goes live:** from then on nobody can start an object
+or a world in Studio until you have approved a price for it and both spending limits. That is on purpose: today those
+starts are not checked against any credits. If they must keep working on that day, decide the prices first.
+
+**Before the credit ledger is applied** (migration 0049, [#1465](https://github.com/Scenographist/scenographist/pull/1465)): the
+migration register gives one query that must return no rows. A row means that an account was charged more than it holds,
+and the migration would stop without changing anything.
 
 ### Three ways to price generation
 
