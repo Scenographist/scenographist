@@ -1,6 +1,6 @@
 /** The rules of shared/sessions.ts as tests. Each session storage runs them (#1368, #1369, #1388, #1389). */
 import { beforeEach, describe, expect, it } from "vitest";
-import { REPLY_LIMIT_MS, sendable, sessionMessage, sessionProposal, sessionSchema, type NewMessage, type RunningOperation, type SessionProposal, type SessionStore } from "../../shared/sessions";
+import { REPLY_LIMIT_MS, sendable, sessionMessage, sessionProposal, sessionSchema, type NewMessage, type RunningOperation, type SessionPage, type SessionProposal, type SessionStore } from "../../shared/sessions";
 
 /** Two people with a project each, and a second one for the first. Deleting a project or losing it is `forget`. */
 export interface Setup {
@@ -45,7 +45,7 @@ export function sessionContract(name: string, setup: () => Promise<Setup>) {
       await s.store.keepProposal(s.a, one, waiting, say("a proposal"));
       const before = [await s.store.get(s.a, one), await texts(one)];
       const calls: ((id: string) => Promise<unknown>)[] = [
-        (id) => s.store.get(s.b, id), (id) => s.store.messages(s.b, id, { limit: 5 }), (id) => s.store.select(s.b, id, []), (id) => s.store.note(s.b, id, say("x")),
+        (id) => s.store.get(s.b, id), (id) => s.store.messages(s.b, id, { limit: 5 }), (id) => s.store.rename(s.b, id, "x"), (id) => s.store.select(s.b, id, []), (id) => s.store.note(s.b, id, say("x")),
         (id) => s.store.begin(s.b, id, work(), say("x")), (id) => s.store.draft(s.b, id), (id) => s.store.saveDraft(s.b, id, { version: 0, text: "x", refs: [] }),
         (id) => s.store.archive(s.b, id), (id) => s.store.reopen(s.b, id), (id) => s.store.clear(s.b, id), (id) => s.store.fork(s.b, id, { id: `s-${++n}`, through: 1 }), (id) => s.store.remove(s.b, id),
         (id) => s.store.proposal(s.b, id), (id) => s.store.keepProposal(s.b, id, propose("x"), say("x")), (id) => s.store.settleProposal(s.b, id, waiting.id, "applied"),
@@ -107,6 +107,33 @@ export function sessionContract(name: string, setup: () => Promise<Setup>) {
       expect((await s.store.list(s.a, null, "archived")).map((x) => x.id)).toEqual([three]);
       await s.forget(s.a, s.projectA);
       expect(await s.store.list(s.a, null, "active")).toEqual([]);
+    });
+
+    it("lists the sessions of one scene, or with part of a name, page by page", async () => {
+      const make = async (title: string, sceneId: string | null) => (await s.store.create(s.a, { id: `s-${++n}`, projectId: s.projectA, sceneId, title })).id;
+      const three = await make("The Reveal 100%", null), four = await make("the reveal again", s.sceneA);
+      const found = async (page: SessionPage) => (await s.store.list(s.a, null, "active", page)).map((x) => x.id);
+      expect(await found({ sceneId: s.sceneA })).toEqual([four, two, one]);
+      expect(await found({ sceneId: "scene-other" })).toEqual([]);
+      expect(await found({ name: "REVEAL" })).toEqual([four, three]);
+      expect(await found({ name: "0%" })).toEqual([three]); // letters, not a pattern
+      expect(await found({ name: "_" })).toEqual([]);
+      const [first] = await s.store.list(s.a, null, "active", { name: "reveal", limit: 1 });
+      expect(await found({ name: "reveal", limit: 1, after: first })).toEqual([three]);
+    });
+
+    it("renames a session, and a repeated creation or fork still finds it", async () => {
+      const input = { id: `s-${++n}`, projectId: s.projectA, sceneId: s.sceneA, title: "Asked" }, copy = { id: `s-${++n}`, through: 0 };
+      await s.store.create(s.a, input);
+      await s.store.fork(s.a, input.id, copy);
+      expect(await s.store.rename(s.a, input.id, "Renamed")).toMatchObject({ id: input.id, title: "Renamed" });
+      expect((await s.store.list(s.a, s.projectA, "active")).map((x) => x.title)).toEqual(["Renamed", "Asked", "Two", "One"]);
+      expect(await s.store.create(s.a, input)).toMatchObject({ title: "Renamed" });
+      expect(await s.store.fork(s.a, input.id, copy)).toMatchObject({ title: "Asked" });
+      await refused(s.store.create(s.a, { ...input, title: "Renamed" }), "conflict"); // the name it has now is not what was asked
+      await s.store.archive(s.a, input.id);
+      await refused(s.store.rename(s.a, input.id, "Again"), "archived");
+      expect(await s.store.get(s.a, input.id)).toMatchObject({ title: "Renamed" });
     });
 
     it("saves a note without starting anything or using anything", async () => {
@@ -276,6 +303,11 @@ export function sessionContract(name: string, setup: () => Promise<Setup>) {
       const page = await s.store.messages(s.a, one, { limit: 2 });
       expect(page.map((m) => m.text)).toEqual(["5", "4"]);
       expect((await s.store.messages(s.a, one, { before: page[1].seq, limit: 9 })).map((m) => m.text)).toEqual(["3", "2", "1"]);
+      const op = work();
+      await s.store.begin(s.a, one, op, say("question"));
+      await s.store.note(s.a, one, say("between"));
+      await s.store.finish(s.a, one, op.operationId, answer("reply"));
+      expect((await s.store.messages(s.a, one, { limit: 9, operationId: op.operationId })).map((m) => m.text)).toEqual(["reply", "question"]);
     });
 
     it("shows a draft on another device and refuses a stale one", async () => {

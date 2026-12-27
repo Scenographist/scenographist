@@ -21,6 +21,7 @@ import {
   undoCommand,
   type CommandModel,
 } from "../services/sceneCommands";
+import { noteUndone } from "../services/sessionRequests";
 import { recheckProposal } from "../services/proposalRecheck";
 import { toolCallSchema } from "../../shared/scene-tools";
 
@@ -101,7 +102,9 @@ export function createCommandRoutes(model: CommandModel = defaultCommandModel) {
 
   commands.post("/api/commands/:id/undo", async (c) => {
     await parseBody(await body(c), empty);
-    return c.json(await undoCommand(c.env, c.get("userId"), c.req.param("id")));
+    const undone = await undoCommand(c.env, c.get("userId"), c.req.param("id")), { id, sessionId } = undone.command;
+    if (sessionId) await noteUndone(c.env, c.get("userId"), sessionId, id);
+    return c.json(undone);
   });
   return commands;
 }

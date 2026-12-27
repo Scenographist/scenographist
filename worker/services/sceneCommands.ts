@@ -99,6 +99,17 @@ export function rowSummary(row: Pick<OperationRow, "tool" | "objectName" | "chan
   return [`${row.tool} ${row.objectName}`, ...changes, row.credits ? `${row.credits} credits` : "free"].join(", ");
 }
 
+const exact = (c: Change, v: Change["before"]) => `${Number(Number(v).toFixed(2))}${c.unit === "°" ? "°" : ` ${c.unit}`}`;
+/**
+ * Names a change by the objects and sizes it is about. A take can be shared, so
+ * the words that asked for it stay out, and a material, which is typed, is only
+ * said to be new.
+ */
+export const changeName = (rows: Pick<OperationRow, "objectName" | "changes">[]) =>
+  rows.map((row) => [row.objectName, ...row.changes.map((c) =>
+    c.unit ? `${c.field} ${exact(c, c.before)} to ${exact(c, c.after)}` : c.field === "material" ? "new material" : c.field)].join(", "))
+    .join("; ").slice(0, 200) || "Change";
+
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-9;
 function changesOf(op: SceneOp, before: SceneObject | undefined, after: SceneObject | undefined): Change[] {
   switch (op.type) {
@@ -444,6 +455,8 @@ export async function proposeCommand(
 export interface CommandRecord {
   id: string;
   sceneId: string;
+  /** The work session it was applied from, or null. */
+  sessionId: string | null;
   instruction: string;
   batchRevision: number | null;
   undoRevision: number | null;
@@ -455,6 +468,7 @@ export interface CommandRecord {
 interface CommandRow {
   id: string;
   scene_id: string;
+  session_id: string | null;
   instruction: string;
   batch_revision: number | null;
   undo_revision: number | null;
@@ -466,6 +480,7 @@ interface CommandRow {
 const toCommand = (r: CommandRow): CommandRecord => ({
   id: r.id,
   sceneId: r.scene_id,
+  sessionId: r.session_id,
   instruction: r.instruction,
   batchRevision: r.batch_revision,
   undoRevision: r.undo_revision,
@@ -491,15 +506,17 @@ export interface CommandGuard {
   operationId: string;
   baseRevision: number;
 }
-export interface CommandInput {
-  instruction: string;
-  calls: ToolCall[];
-  guard?: CommandGuard;
-}
+export type CommandInput =
+  | { instruction: string; calls: ToolCall[]; guard?: CommandGuard; sessionId?: undefined }
+  /** Applied from a work session: its words stay there, so the change names itself. The operation is the proposal. */
+  | { instruction?: undefined; calls: ToolCall[]; guard: CommandGuard; sessionId: string };
 
 /** The same request always gets the same command id, so the primary key admits it once. */
-const guardedId = async (userId: string, sceneId: string, input: CommandInput) =>
+const guardedId = async (userId: string, sceneId: string, input: object) =>
   `cmd-${(await sha256Hex(canonicalJson({ userId, sceneId, ...input }))).slice(0, 32)}`;
+/** A session's proposal changes the scene once, whatever revision it was last checked against. */
+export const sessionCommandId = (userId: string, sceneId: string, sessionId: string, proposalId: string) =>
+  guardedId(userId, sceneId, { sessionId, proposalId });
 
 export async function sceneLog(env: Env, userId: string, sceneId: string, since: number) {
   const response = await sceneRequest(env, userId, sceneId, `/log?since=${since}`);
@@ -519,7 +536,7 @@ export interface AppliedCommand {
 }
 
 /** What an earlier delivery of this request recorded, or null. Nothing is written or charged. */
-async function appliedCommand(env: Env, userId: string, commandId: string): Promise<AppliedCommand | null> {
+export async function appliedCommand(env: Env, userId: string, commandId: string): Promise<AppliedCommand | null> {
   const row = await env.DB.prepare(
     `SELECT c.*, t.name AS take_name, t.summary AS take_summary FROM scene_commands c
      LEFT JOIN takes t ON t.id = c.take_id WHERE c.id = ? AND c.user_id = ?`,
@@ -545,8 +562,9 @@ export async function applyCommand(
   input: CommandInput,
   source: CommandSource = "rail",
 ): Promise<AppliedCommand> {
-  const { guard } = input;
-  const commandId = guard ? await guardedId(userId, sceneId, input) : id("cmd");
+  const { guard, sessionId } = input;
+  const commandId = sessionId !== undefined ? await sessionCommandId(userId, sceneId, sessionId, input.guard.operationId)
+    : guard ? await guardedId(userId, sceneId, input) : id("cmd");
   if (guard) {
     const earlier = await appliedCommand(env, userId, commandId);
     if (earlier) return earlier;
@@ -578,6 +596,9 @@ export async function applyCommand(
   const operations = rows.filter((r): r is OperationRow => r.kind === "operation");
   const ops = carryMounted(scene, operations.flatMap((r) => (r.op ? [r.op] : [])));
   const regenerate = operations.filter((r) => !r.op);
+  if (sessionId !== undefined && regenerate.length)
+    throw new ApiError(409, "This change costs credits. A session applies free changes only.");
+  const instruction = input.instruction ?? changeName(operations);
   // Refuse before any write when a provider is not configured.
   for (const r of regenerate) {
     const object = dressableObject(scene, r.objectId);
@@ -605,10 +626,10 @@ export async function applyCommand(
   // Recorded before any job starts: only the delivery that inserts this row
   // may start paid work, so a duplicate or a retry never charges again.
   const recorded = await env.DB.prepare(
-    `INSERT INTO scene_commands (id, scene_id, user_id, instruction, batch_revision, credits_charged, take_id, created_at)
-     VALUES (?, ?, ?, ?, ?, 0, NULL, ?) ON CONFLICT(id) DO NOTHING`,
+    `INSERT INTO scene_commands (id, scene_id, user_id, instruction, batch_revision, credits_charged, take_id, created_at, session_id)
+     VALUES (?, ?, ?, ?, ?, 0, NULL, ?, ?) ON CONFLICT(id) DO NOTHING`,
   )
-    .bind(commandId, sceneId, userId, input.instruction, batchRevision, now())
+    .bind(commandId, sceneId, userId, instruction, batchRevision, now(), sessionId ?? null)
     .run();
   if (!recorded.meta.changes) return (await appliedCommand(env, userId, commandId))!;
 
@@ -628,7 +649,7 @@ export async function applyCommand(
   }
   const summary = operations.map((r) => r.summary).join("; ");
   const take = await createTake(env, userId, sceneId, {
-    name: input.instruction.slice(0, 200),
+    name: instruction.slice(0, 200),
     summary: summary.slice(0, 300),
   });
   await env.DB.prepare("UPDATE scene_commands SET take_id = ? WHERE id = ?").bind(take.id, commandId).run();

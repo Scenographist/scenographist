@@ -1,8 +1,8 @@
 # Sessions: the rules any storage must keep
 
-**Nothing in the product uses this yet.** `shared/sessions.ts` says what a session is and what can be done with it.
-`worker/test/session-contract.ts` tests those rules against any storage: the real one below, and one in memory. No route
-or screen reaches either yet.
+**No screen uses this yet.** `shared/sessions.ts` says what a session is and what can be done with it.
+`worker/test/session-contract.ts` tests those rules against any storage: the real one below, and one in memory. The
+[routes](#routes) reach the real one.
 
 **Decided by the owner on 26 December 2026:** one private session per conversation, with several allowed on one scene
 (#1403), stored on Cloudflare without a new product (#1405).
@@ -50,7 +50,13 @@ deleted for good they stay and name no scene. The old chat routes answer "not fo
 ## Lists
 
 A list shows a session's names, dates, state and whether a proposal waits. It opens no private storage. It covers one
-project, or a person's newest sessions in all their projects.
+project, or a person's newest sessions in all their projects. It can be cut down to one scene, or to names that hold some
+letters. Upper and lower case are the same for plain letters only.
+
+## Names
+
+A session can be renamed while it is active. A creation that is asked for again after that still gives the same session,
+under its new name.
 
 ## A waiting proposal
 
@@ -71,6 +77,37 @@ project, or a person's newest sessions in all their projects.
 - Repeating `finish` after a lost answer gives `true` when that message and its files are saved, and writes nothing.
 - Work that ends while its project is in Recently deleted ends there too. `finish` answers `false`; a result is dropped, and
   the question counts as failed.
+
+## Routes
+
+`worker/routes/sessions.ts`, with the inputs in `shared/session-api.ts`. Every answer is `private, no-store`. Someone
+else's session is always 404. A refusal by the rules above is 409 with `details.problem`.
+
+| Route | Does |
+| --- | --- |
+| `GET /api/sessions?state&projectId&sceneId&q&limit&cursor` | Lists. `q` looks in session names only, never in what was said |
+| `POST /api/sessions` | Creates. The same `operationId` gives the same session |
+| `GET /api/sessions/:id` | The session and the proposal that waits |
+| `PATCH /api/sessions/:id` | Either `title`, or `state` (`archived`, or `active` to bring it back) |
+| `GET /api/sessions/:id/messages?limit&cursor` | The newest page first, each in reading order: `items`, `next`, `total` |
+| `GET`, `PUT /api/sessions/:id/draft` | Unsent text. A stale version is 409 |
+| `POST /api/sessions/:id/ask` | Saves the question, reads it by the fixed rules, saves the answer |
+| `POST /api/sessions/:id/proposal/recheck` | Checks the waiting proposal on the scene as it is now ([how](takes-and-command-rail.md)) |
+| `POST /api/sessions/:id/proposal/apply` | Applies it, for the `revision` the person saw it for |
+| `POST /api/sessions/:id/proposal/reject` | Turns it down |
+
+- **Ask runs no model and costs nothing.** What the rules cannot read is answered with what can be asked. When several
+  objects fit, the answer names them in its `refs`, and the pick comes back in `mentions` of a new question.
+- The same question sent again gives the saved answer. It is 202 with no answer while another request still works on it.
+- **Apply takes free changes only, and refuses a scene that moved on.** The person then sees a new check, and applies
+  for its revision. If the words mean something new there, that new change is applied.
+- A proposal changes the scene once. An apply that stopped half way is completed by the next apply, check or refusal.
+- **The take and the command are named after the change**, such as "Opening, width 2 m to 2.2 m", because a take can be
+  shared. A material was typed by the person, so the name only says "new material". The take's summary still names it,
+  as the scene itself does.
+- `POST /api/commands/:id/undo` adds "Undone" to the session the change came from, unless that is archived or deleted.
+- While its scene is in Recently deleted, or when it has none, a session can be read, and Ask, Check and Apply say why not.
+- Not here yet: the chats from before sessions, and routes for clear, fork and delete.
 
 ## Four different things
 

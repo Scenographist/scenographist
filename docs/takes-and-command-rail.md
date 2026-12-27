@@ -50,7 +50,7 @@ How a request is read (`POST /api/scenes/:id/commands/propose`):
 
 How a waiting proposal is checked again (`POST /api/scenes/:id/commands/recheck`,
 `worker/services/proposalRecheck.ts`). It saves nothing and calls no model. No
-screen uses it yet.
+screen uses it yet; a [session](sessions.md) checks its waiting proposal with it.
 
 - `same`: it still fits. `rows` holds fresh before and after values. `changes`
   is empty when the scene already has that value.
