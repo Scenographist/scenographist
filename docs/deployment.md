@@ -73,6 +73,8 @@ The deploy entrypoint builds then invokes only the explicit config/environment/W
 
 ## Production deployment
 
+Production's front end is a Pages project that passes `/api` to the Worker, so the Worker has no route and `workers_dev` stays off. Name that project in the intent as `"pagesProject": "scenographist"`. The online check then confirms that Pages serves the reviewed origin and that its `SCENOGRAPHIST_API` binding names this Worker, and refuses a config that gives the Worker a route, which would take traffic away from Pages. The first release has its own steps in [first-release-runbook.md](first-release-runbook.md).
+
 Start with a reviewed, clean commit whose CI passes. Review pending security integration evidence (#87–#89) before enabling paid provider jobs; this preflight does not merge those PRs. Use production-specific resources/secrets and an independently reviewed production intent. Reconcile desired config with existing dashboard state before deployment; Wrangler can replace vars/routes. Do not modify production DNS or create paid resources under this runbook without explicit owner authorization.
 
 Record the existing Worker version, D1 bookmark/export, asset manifest and in-flight provider-job inventory. Reconcile/hold jobs before changing credentials or code that might resume queued work. Run the same preview smoke first, then the production preflight and explicit operator deployment:
