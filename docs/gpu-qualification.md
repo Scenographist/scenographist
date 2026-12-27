@@ -43,7 +43,7 @@ Only [#443](https://github.com/Scenographist/scenographist/issues/443) appears t
 
 | Capability | Implemented | Local | Hardware | Staging | Blocked by |
 |---|---|---|---|---|---|
-| Recipe file and network isolation, no privileges | Yes | Yes. An ordinary user on Ubuntu needs an AppArmor profile, not written yet. | No | No | That profile or an agent run as root, and a real node |
+| Recipe file and network isolation, no privileges | Yes | Yes, also as an ordinary user and as root on emulated Ubuntu 24.04 and 26.04 machines, with the [AppArmor profile](fleet-boot-posture.md). Without it the agent refuses to start. | No | No | A real node |
 | Memory, process, disk, output and processor limits | Yes | Control groups version 1 in full. Version 2: as root in CI, and the start-up overruns as an ordinary user in an emulated machine. | No | No | A real node |
 | Run time limit without the agent, and no process left | Yes | Yes | No | No | A real node |
 | GPU memory limit for one recipe | No | No | No | No | A GPU. One job at a time is the only protection. |
@@ -51,6 +51,7 @@ Only [#443](https://github.com/Scenographist/scenographist/issues/443) appears t
 | Enrolment, renewal, revocation, quarantine of a node | Yes | Yes | No | No | D17a |
 | Signed releases and key revocation | Yes | Yes, with keys made for the test | No | No | D12. No release key exists. |
 | Same bundle from two builds | Yes | Yes, CPU bundle | No | No | D10b recorded, D24 |
+| Clean-up of files from failed attempts | Yes, off | Yes | No | No | D20 |
 | Leases, retries, dead letters, cancellation | Yes | Yes | No | No | D17a, D19 |
 | One customer for each node | Yes | Yes | No | No | D15 |
 | Sharing nodes between customers | Yes, off | Yes, made-up time | No | No | D15, D27 |

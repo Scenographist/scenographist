@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { stringify } from 'smol-toml';
 import { unstable_dev } from 'wrangler';
-import type { FleetAction, FleetAssignment, FleetAttemptLog, FleetReceipt } from '../../../shared/fleet';
+import type { FleetDeviceClass, FleetAction, FleetAssignment, FleetAttemptLog, FleetReceipt } from '../../../shared/fleet';
 import { Agent, type AgentOptions } from '../agent';
 import { installedDigest } from '../capabilities';
 import type { AgentConfig } from '../config';
@@ -65,14 +65,15 @@ export async function startFleetService(approved?: string) {
       return service.intercept ? service.intercept(target.pathname, send, init) : send();
     },
     sql: async (...statements: string[]) => assert.equal((await step('setup', { statements })).status, 200),
-    grant: async () => { const code = randomBytes(32).toString('base64url'); await step('grant', { code }); return code; },
+    /** A code for a node with the harness's synthetic GPU, or the kind of device given. */
+    grant: async (deviceClass: FleetDeviceClass = 'gpu-simulated') => { const code = randomBytes(32).toString('base64url'); await step('grant', { code, deviceClass }); return code; },
     /** An enrolled agent, or the same node again when given its earlier config. */
-    agent: async (options: Partial<AgentOptions> = {}, existing?: AgentConfig) => {
+    agent: async (options: Partial<AgentOptions> = {}, existing?: AgentConfig, deviceClass?: FleetDeviceClass) => {
       const config = existing ?? await tempConfig({ environment: 'test', pool: 'local', slots: 1, serviceUrl: SERVICE }), lines: string[] = [];
       let agent!: Agent;
       agent = new Agent({ config, control: new HttpControlPlane(SERVICE, service.wire), probes: { ...fakeProbes, digest: async () => runtime }, sleep: async () => {}, retryMs: 5,
         log: createLogger(l => lines.push(l), () => agent.secrets()), ...options });
-      await agent.start(existing ? undefined : await service.grant());
+      await agent.start(existing ? undefined : await service.grant(deviceClass));
       return { agent, config, lines };
     },
     admit: async (jobId: string, assignment: FleetAssignment, files: Record<string, Uint8Array> = {}, { tenant = 'tenant-a', maxAttempts = 2 } = {}) =>

@@ -25,15 +25,18 @@ const DIGEST = /^[0-9a-f]{64}$/;
 const PATH = /^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[A-Za-z0-9@._-]+(?:\/[A-Za-z0-9@._-]+)*$/;
 const MANIFEST_PATH = 'bundle.json';
 
+/** A list holding one good text looks like that text once it is turned into one. */
+const matches = (pattern: RegExp, value: unknown) => typeof value === 'string' && pattern.test(value);
+
 export function bundleProblems(raw: unknown): string[] {
   const m = (raw ?? {}) as Partial<BundleManifest>, errors: string[] = [];
   if (m.schema !== BUNDLE_SCHEMA) errors.push(`schema must be ${BUNDLE_SCHEMA}`);
-  if (!/^[a-z0-9][a-z0-9.-]{0,62}$/.test(String(m.revision))) errors.push('revision must be a lowercase identifier');
+  if (!matches(/^[a-z0-9][a-z0-9.-]{0,62}$/, m.revision)) errors.push('revision must be a lowercase identifier');
   if (!m.uncontrolled?.bootImage || !m.uncontrolled.driver) errors.push('uncontrolled must record the boot image and driver');
   if (!Array.isArray(m.files) || !m.files.length) return [...errors, 'files must list at least one input'];
   for (const f of m.files) {
-    if (!PATH.test(String(f?.path)) || f.path.length > 99 || f.path === MANIFEST_PATH) errors.push(`invalid path ${f?.path}`);
-    if (!DIGEST.test(String(f?.sha256)) || !Number.isSafeInteger(f?.bytes) || f.bytes < 0 || typeof f?.executable !== 'boolean') errors.push(`${f?.path} needs bytes, sha256 and executable`);
+    if (!matches(PATH, f?.path) || f.path.length > 99 || f.path === MANIFEST_PATH) errors.push(`invalid path ${f?.path}`);
+    if (!matches(DIGEST, f?.sha256) || !Number.isSafeInteger(f?.bytes) || f.bytes < 0 || typeof f?.executable !== 'boolean') errors.push(`${f?.path} needs bytes, sha256 and executable`);
   }
   const paths = m.files.map(f => f?.path);
   if (paths.join('\n') !== [...new Set(paths)].sort().join('\n')) errors.push('files must be unique and sorted by path');

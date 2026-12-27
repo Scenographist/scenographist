@@ -42,7 +42,9 @@ Expected: `# fail 0`. It includes these injected failures, each against the real
 | Full disk | The attempt fails with the reason. The agent keeps working. |
 | Lost renewal reply | The node carries on with the credential it chose. |
 | Changed bundle | The node does not start. |
-| Invalid capabilities | An unapproved install cannot enrol. A simulated GPU gets no GPU job. |
+| Invalid capabilities | An unapproved install cannot enrol. A simulated GPU gets no GPU job, also when it renames itself. |
+
+`adversarial.test.ts` runs a hostile recipe, a half-broken sandbox, forged bundles and forged results. `worker/test/fleet-adversarial.test.ts` runs lying nodes, races at one storage call, and 12 nodes for three customers in random order.
 
 The overrun tests in `limits.test.ts` need root, or `sudo` without a password. Elsewhere they are reported as skipped, which is not a pass.
 
@@ -84,7 +86,7 @@ Needs D10b, D12 and D24 for the bundle, and D2b for a rented machine.
    ```
 
    Expected: `"isolation":{"isolated":true,"failures":[]}`, the approved `runtimeDigest`, `"limits":{"enforced":true,"failures":[]}`, and the GPU model and driver by name. Exit code 1 means recipes cannot be isolated or a limit did not hold. Stop.
-4. Issue one enrolment code for this pool. It works once.
+4. Issue one enrolment code for this pool and this kind of device (`device_class`). It works once. Without a kind, the node may do CPU work only.
 5. Start the agent with the code in its environment, never as an argument:
 
    ```bash

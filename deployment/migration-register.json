@@ -42,6 +42,14 @@
       "summary": "Adds created_at and incurred_microcredits to workspace_credit_reservations.",
       "workerFirst": "Every credit reservation fails, so no paid request starts.",
       "workerRollback": "Safe for the schema. The older Worker does not record when a credit was reserved; the ceiling counts those reservations always."
+    },
+    {
+      "number": 71,
+      "name": "0071_fleet_node_bounds.sql",
+      "pr": 0,
+      "summary": "Fleet fixture: the device kind a node was approved for, jobs that need checked outputs, and one upload per output. Needs the tables of 0044.",
+      "workerFirst": "Fleet fixture routes fail. Nothing else reads it.",
+      "workerRollback": "Safe for the schema. The older Worker does not enforce these limits."
     }
   ]
 }
