@@ -70,7 +70,7 @@
     {
       "number": 68,
       "name": "0068_dead_letters.sql",
-      "pr": 0,
+      "pr": 1505,
       "summary": "Adds dead_letters: queue messages that failed every delivery, by id.",
       "workerFirst": "Dead letters stay in their queue and are tried again. The queue section of the operations console fails.",
       "workerRollback": "Safe for the schema. Remove the dead-letter consumer first: the older Worker would run those messages again."
