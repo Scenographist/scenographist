@@ -50,7 +50,7 @@ describe("headset and AR run checks", () => {
     expect(check.findings).toEqual([expect.stringContaining(message)]);
   });
   it.each<[string, Edit<ReturnType<typeof ar>>, string]>([
-    ["a fixture receipt", r => { r.receipt.kind = "fixture"; }, "receipt.kind"], ["no walk", r => { (r.receipt as { afterWalkCheckpointM: number | null }).afterWalkCheckpointM = null; }, "receipt.afterWalkCheckpointM"], ["another take", r => { r.receipt.takeId = "take-8"; }, "another take"],
+    ["an older format", r => { (r.receipt as { format: string }).format = "scenographist.ar-receipt/1"; }, "receipt.format"], ["a fixture receipt", r => { r.receipt.kind = "fixture"; }, "receipt.kind"], ["no walk", r => { (r.receipt as { afterWalkCheckpointM: number | null }).afterWalkCheckpointM = null; }, "receipt.afterWalkCheckpointM"], ["another take", r => { r.receipt.takeId = "take-8"; }, "another take"],
     ["one reference used twice", r => { r.receipt.references[1].id = "A"; }, "Two different"], ["a tolerance set afterwards", r => { r.receipt.declaredAt = "2027-01-11T11:00:00Z"; }, "tolerance must be declared"],
   ])("treats %s as incomplete", (_, edit, why) =>
     expect(after(ar, edit)).toMatchObject({ complete: false, withinLimits: false, missing: [expect.stringContaining(why)] }));
@@ -63,7 +63,9 @@ describe("headset and AR run checks", () => {
     ["contradicts the two checks", r => { Object.assign(r.receipt, { initialCheckpointM: 0, afterWalkCheckpointM: 0, initialHeightErrorM: 0, afterWalkHeightErrorM: 0 }); }],
     ["pointed marks", r => { r.receipt.marks.distanceErrorM = 5; }], ["pointed marks", r => { r.receipt.marks.heightErrorM = 5; }],
     ["agree with the take", r => { r.receipt.surveyFit.distanceErrorM = 0.4; }], ["agree with the take", r => { r.receipt.surveyFit.heightErrorM = 0.4; }],
-    ["larger than the uncertainty", r => { r.receipt.marks.pointingM = 3; }], ["tolerance for setting-out", r => { (r.receipt as { use: string }).use = "setting-out"; }],
+    ["larger than the uncertainty", r => { r.receipt.marks.pointingM = 3; }],
+    ["larger than the uncertainty", r => { r.receipt.references[1].accuracyM = 5; r.receipt.surveyFit.distanceErrorM = 4; }], ["floor tilted 45", r => { r.receipt.floorTiltDeg = 45; }],
+    ["contradicts the two checks", r => { Object.assign(r.receipt, { initialCheckpointM: 0, afterWalkCheckpointM: 0, initialHeightErrorM: 0, afterWalkHeightErrorM: 0, initialSurveyErrorM: 0, afterWalkSurveyErrorM: 0.04, driftM: 0 }); }], ["tolerance for setting-out", r => { (r.receipt as { use: string }).use = "setting-out"; }],
   ])("reports a complete AR run outside its limits, whatever verdict it carries: %s", (message, edit) => {
     const check = after(ar, edit);
     expect(check).toMatchObject({ complete: true, withinLimits: false });

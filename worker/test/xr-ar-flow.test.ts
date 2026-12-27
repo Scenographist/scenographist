@@ -198,6 +198,33 @@ describe('#385 re-alignment (tasks 71–80; fixtures, mocked tracking)', () => {
     expect(f.measure(C(0), 'initial', '2026-12-11T09:07:00Z')).toEqual({ error: f.surveyProblem() });
   });
 
+  it('allows the survey its own accuracy, and no more', () => {
+    // The limit is 0.1 m for visual review plus twice the 0.002 m survey accuracy.
+    const fits = (by: number) => {
+      const f = flow([A, { ...B, site: vec(B.site!.x + by, B.site!.y, B.site!.z) }]);
+      f.select(['A', 'B']);
+      f.declare('visual-review', '2026-12-11T09:01:00Z');
+      return f.solve({ floorNormal: UP, observedAt: '2026-12-11T09:05:00Z', id: 'cal-1' }).ok;
+    };
+    expect([fits(0.103), fits(0.105)]).toEqual([true, false]);
+  });
+
+  it('will not check with a mark surveyed at the wrong place or height', () => {
+    const N = cand('N', 'Centre pin', [1, 0, 0]);
+    const f = (site: Vec3) => {
+      const it = flow([A, B, { ...N, site }]);
+      it.select(['A', 'B']);
+      it.declare('visual-review', '2026-12-11T09:01:00Z');
+      it.solve({ floorNormal: UP, observedAt: '2026-12-11T09:05:00Z', id: 'cal-1' });
+      it.commit();
+      return it.checkProblem('N');
+    };
+    const at = N.site!;
+    expect(f(at)).toBeNull();
+    expect(f(vec(at.x + 1, at.y, at.z))).toContain('1.000 m from its place');
+    expect(f(vec(at.x, at.y + 0.5, at.z))).toContain('0.500 m from its place');
+  });
+
   it('judges a check mark from its own surveyed position too', () => {
     const f = aligned(), p = C(0);
     const v = f.measure({ ...p, survey: { site: vec(p.site.x, p.site.y, p.site.z + 0.05), unit: 'm' } }, 'initial', '2026-12-11T09:06:00Z');

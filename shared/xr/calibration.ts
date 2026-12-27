@@ -50,7 +50,7 @@ export interface Calibration {
 export type Solve = { ok: true; calibration: Calibration } | { ok: false; error: string };
 
 const MIN_BASELINE_M = 0.5;
-const MAX_FLOOR_TILT_DEG = 10;
+export const MAX_FLOOR_TILT_DEG = 10;
 const MAX_BASELINE_SLOPE_DEG = 30;
 const deg = (r: number) => (r * 180) / Math.PI;
 
