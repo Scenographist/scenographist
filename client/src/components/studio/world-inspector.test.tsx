@@ -307,6 +307,34 @@ it("sends the price shown, and keeps the id of a press until its end is known", 
   expect(sent.slice(1).map((c, i) => c.operationId === sent[i].operationId)).toEqual(answers.slice(0, -1).map(([, same]) => same));
 });
 
+it("shows the new price after a refusal, and keeps the press whose answer was lost", async () => {
+  let credits = 13;
+  const sent: { credits: number; operationId: string }[] = [], answers = ["lost", "price_changed", "ok"];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (init?.method !== "POST")
+      return Response.json(url.endsWith("/estimate") ? { ...estimate, approved: true, draft: { ...estimate.draft, credits } } : []);
+    sent.push((JSON.parse(String(init.body)) as { confirm: { credits: number; operationId: string } }).confirm);
+    const answer = answers.shift();
+    if (answer === "lost") { credits = 20; throw new TypeError("network"); }
+    return answer === "ok" ? Response.json({}, { status: 202 })
+      : Response.json({ error: "The price changed.", details: { reason: "price_changed", credits: 20 } }, { status: 409 });
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false } } });
+  render(<QueryClientProvider client={client}><WorldInspector scene={sceneWith([world({})])} object={world({})} onEdit={() => {}} disabled={false} /></QueryClientProvider>);
+  fireEvent.change(screen.getByLabelText("World prompt"), { target: { value: "A field" } });
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: /Generate · 13/ }).disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: /Generate · 13/ }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  await waitFor(() => expect(screen.getByRole("button", { name: /Generate · 13/ }).getAttribute("aria-disabled")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: /Generate · 13/ }));
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: /Generate · 20/ }).disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: /Generate · 20/ }));
+  await waitFor(() => expect(sent).toHaveLength(3));
+  expect(sent.map((c) => c.credits)).toEqual([13, 13, 20]);
+  expect(sent[1].operationId).toBe(sent[0].operationId);
+});
+
 it("refuses generation from a cached estimate when its refresh fails", async () => {
   const posts: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {

@@ -27,7 +27,7 @@ import { Switch } from "@/components/ui/switch";
 import { CostLine } from "@/components/ui/cost-line";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { uploadFailure } from "@/lib/upload-failure";
-import { apiRequest, mayHaveStarted } from "@/lib/queryClient";
+import { ApiResponseError, apiRequest, mayHaveStarted } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
@@ -113,7 +113,8 @@ export function WorldInspector({
   /** The price shown and one id per press. A press keeps its id until its end is known, so sending it again cannot pay twice. */
   const unanswered = useRef<{ key: string; operationId: string } | null>(null);
   async function paid(path: string, body: Record<string, unknown>, credits: number) {
-    const key = JSON.stringify([path, body, credits]);
+    // Without the price: a press whose answer was lost keeps its id when the price changes, so it is not paid twice.
+    const key = JSON.stringify([path, body]);
     const operationId = unanswered.current?.key === key ? unanswered.current.operationId : crypto.randomUUID();
     unanswered.current = { key, operationId };
     try {
@@ -121,6 +122,8 @@ export function WorldInspector({
       unanswered.current = null;
     } catch (e) {
       if (!mayHaveStarted(e)) unanswered.current = null;
+      // The button must show the price that the next press confirms.
+      if (e instanceof ApiResponseError && /"(price_changed|confirmation_required)"/.test(e.message)) void estimate.refetch();
       throw e;
     }
   }
