@@ -41,6 +41,7 @@ import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
 import { indexPending } from "./services/export/receipt-index";
 import { sweepExpiredPackages } from "./services/export/lifetime";
+import { sweepQuarantine } from "./services/quarantine-sweep";
 import { sweepRevocations } from "./services/withdrawals";
 import projectRoutes from "./routes/projects";
 import projectEstimateRoutes from "./routes/project-estimates";
@@ -270,6 +271,8 @@ export default {
     ctx.waitUntil(sweepExpiredPackages(env,controller.scheduledTime).catch(()=>{console.warn("Package expiry sweep failed");}));
     // Receipts from before they were indexed, and any whose rows failed (#1097).
     ctx.waitUntil(indexPending(env).catch(()=>{console.warn("Receipt index sweep failed");}));
+    // Private copies of uploads that nothing needs any more (#363).
+    ctx.waitUntil(sweepQuarantine(env,controller.scheduledTime).catch(()=>{console.warn("Quarantine sweep failed");}));
     ctx.waitUntil(sweepRevocations(env,controller.scheduledTime).catch(()=>{console.warn("Withdrawal sweep failed");}));
   },
   /** Queue consumer: 3D generation, and one file per message for exports (#20). */
