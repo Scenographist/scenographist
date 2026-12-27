@@ -23,8 +23,26 @@ it("says only what the two documents prove", () => {
   const nudged = { ...wall, position: { ...wall.position, x: 5.03 } };
   expect(said(a, of(...b.objects.slice(0, 2), nudged))).toMatch(/^Bench 1 and Bench 2 differ\. No other change of 5 cm or more, but something smaller/);
   expect(said(a, of(...a.objects.slice(0, 2), nudged))).toMatch(/^No change of 5 cm or more, but something smaller/);
-  expect(said(a, { ...a, bounds: { ...a.bounds, width: 13 } })).toMatch(/^No change of 5 cm/);
   expect(said(of(), of(...["1", "2", "3", "4"].map((n) => piece(n, n))))).toBe("Only 4 pieces differ.");
+});
+it("says how much the scene's own size changed, and what else did", () => {
+  const a = of(piece("b1", "Bench 1"), wall), wider = (s: Scene, width = 16) => ({ ...s, bounds: { ...s.bounds, width } });
+  const size = "The scene's size changed from 12.00 m × 8.00 m × 4.00 m to 16.00 m × 8.00 m × 4.00 m (width × depth × height).";
+  const nudged = { ...wall, position: { ...wall.position, x: 5.03 } };
+  expect(said(a, wider(a))).toBe(`${size} Nothing else differs.`);
+  expect(said(a, wider(of(piece("b1", "Bench 1", 2), wall)))).toBe(`${size} Apart from that, only Bench 1 differs.`);
+  expect(said(a, wider(of(piece("b1", "Bench 1"), nudged)))).toBe(`${size} No other change of 5 cm or more, but something smaller or of another kind differs: a finish, a detail or a setting.`);
+  expect(said(a, wider(a, 12.03))).toMatch(/^No change of 5 cm or more, but .* or the scene's size\.$/);
+});
+it("puts a long label on more lines, so that a phone does not cut it off", () => {
+  const long = "A plinth with a very long name";
+  const a = of(piece("p", long), wall);
+  const b = of(piece("p", long, 2.33, { position: { x: 2.33, y: 1.5, z: 0 }, rotation: { x: 0, y: 90, z: 0 }, size: { width: 2, height: 1, depth: 1 } }), wall);
+  const { container } = render(<PlanCompare a={a} b={b} from="Take 1" to="Take 2" differences={diffScenes(a, b)} />);
+  const rows = Array.from(container.querySelectorAll("text tspan"), (row) => row.textContent!);
+  expect(rows.join(" · ")).toBe("A plinth with a very lo… · 2.33 m · raised 1.00 m · turned 90.0° · resized");
+  // 24 px letters, 0.6 as wide, in a drawing 680 wide.
+  for (const row of rows) expect(row.length * 14.4).toBeLessThan(680);
 });
 it("draws the old place dashed, the new one solid, and an arrow with the distance only for a move across the floor", () => {
   const a = of(piece("moved", "Bench"), piece("up", "Lamp", 2), piece("gone", "Stool", 4), wall);

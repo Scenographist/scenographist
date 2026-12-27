@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Scene } from "@shared/scene";
 import type { Take } from "@shared/takes";
@@ -19,9 +20,14 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear(); });
 
 const onOpenScene = vi.fn(), onClose = vi.fn();
+/** The panel keeps the typed name. */
+function Panel() {
+  const [name, setName] = useState<string>();
+  return <SeparateDesign take={take} scene={scene} name={name} onName={setName} onClose={onClose} onOpenScene={onOpenScene} />;
+}
 /** A new client is a reloaded page: only what the tab stored is left. */
 const show = (client = new QueryClient()) => {
-  const page = render(<QueryClientProvider client={client}><SeparateDesign take={take} scene={scene} onClose={onClose} onOpenScene={onOpenScene} /></QueryClientProvider>);
+  const page = render(<QueryClientProvider client={client}><Panel /></QueryClientProvider>);
   return { client, ...page };
 };
 const start = () => fireEvent.click(screen.getByRole("button", { name: "Start separate design" }));
@@ -67,6 +73,23 @@ it("a refusal starts nothing, says why, and lets the name be changed for a new r
   start();
   await screen.findByRole("link");
   expect(sent[1].requestId).not.toBe(sent[0].requestId);
+});
+it("after a lost reply, says that the scene was made and deleted, and keeps the name for a new request", async () => {
+  const deleted = "This creation completed, but its scene was deleted; start a new scene";
+  answers = [lost, refuse(409, deleted), made];
+  const first = show();
+  fireEvent.change(screen.getByLabelText("Name of the new scene"), { target: { value: "Wider" } });
+  start();
+  await screen.findByRole("alert");
+  first.unmount();
+  show();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(deleted));
+  expect((screen.getByLabelText("Name of the new scene") as HTMLInputElement).value).toBe("Wider");
+  start();
+  await screen.findByRole("link");
+  expect(sent[2]).toEqual({ requestId: expect.any(String), title: "Wider" });
+  expect(sent[2].requestId).not.toBe(sent[0].requestId);
 });
 it("a second press sends nothing, and an answer that comes after closing is there on return", async () => {
   let answer!: (r: Response) => void;

@@ -779,3 +779,29 @@ it("Separate design… opens under its own take, and a failed reload of the list
   expect(await screen.findByText(/could not be read again, so this list may be out of date: Busy/)).toBeTruthy();
   expect((within(row(2)).getByLabelText("Name of the new scene") as HTMLInputElement).value).toBe("Wider");
 });
+
+it("Separate design…: the typed name is still there after History and after another take's form", async () => {
+  replies["GET /api/scenes/scene/ops?since=0"] = { body: [] };
+  await setup();
+  const field = (n: number) => within(row(n)).getByLabelText("Name of the new scene") as HTMLInputElement;
+  const open = (n: number) => fireEvent.click(within(row(n)).getByRole("button", { name: "Separate design…" }));
+  open(2);
+  fireEvent.change(field(2), { target: { value: "Wider" } });
+  fireEvent.click(screen.getByRole("button", { name: "History" }));
+  fireEvent.click(screen.getByRole("button", { name: "Tree" }));
+  expect(field(2).value).toBe("Wider");
+  open(1);
+  expect(field(1).value).toBe("Test scene, option B");
+  open(2);
+  expect(field(2).value).toBe("Wider");
+});
+
+it("compare: a changed scene size is said, listed and counted", async () => {
+  replies["GET /api/takes/t4"] = { body: { ...takes[3], snapshot: { ...scene, bounds: { ...scene.bounds, width: scene.bounds.width + 4 } } } };
+  await setup();
+  fireEvent.click(within(row(4)).getByRole("button", { name: "Compare…" }));
+  expect(await screen.findByText(/^The scene's size changed from .* Nothing else differs\.$/)).toBeTruthy();
+  expect(within(screen.getByRole("table", { name: "Differences" })).getByRole("row", { name: /Resized The scene .* → / })).toBeTruthy();
+  expect(screen.queryByText("Nothing to list.")).toBeNull();
+  expect(screen.getByText("1 difference from Take 4 to the scene as it is now")).toBeTruthy();
+});

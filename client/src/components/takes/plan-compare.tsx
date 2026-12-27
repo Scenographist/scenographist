@@ -56,16 +56,21 @@ export function PlanCompare({ a, b, from, to, differences }: {
   const at = (p: { x: number; z: number }) => ({ x: left + (p.x - minX) * scale, y: PAD + (p.z - minZ) * scale });
   const outline = (points: { x: number; z: number }[]) => points.map(at).map(({ x, y }) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
 
-  const placed: { x: number; y: number; width: number }[] = [];
+  const placed: { x: number; y: number; width: number; rows: number }[] = [];
   const labels = changed.map(({ id, words, piece }) => {
-    const text = [...(changed.length <= NAMED ? [piece.name.length > 24 ? `${piece.name.slice(0, 23)}…` : piece.name] : []), ...words].join(" · ");
-    const corners = footprint(piece).map(at), width = Math.min(text.length * CHAR, WIDTH - 8);
+    const parts = [...(changed.length <= NAMED ? [piece.name.length > 24 ? `${piece.name.slice(0, 23)}…` : piece.name] : []), ...words];
+    // Goes on to another line where the drawing would cut it off.
+    const text = parts.slice(1).reduce((rows, part) => {
+      const longer = `${rows[rows.length - 1]} · ${part}`;
+      return longer.length * CHAR > WIDTH - 8 ? [...rows, part] : [...rows.slice(0, -1), longer];
+    }, [parts[0]]);
+    const corners = footprint(piece).map(at), width = Math.max(...text.map((row) => row.length)) * CHAR, below = (text.length - 1) * LINE;
     const centre = (Math.min(...corners.map((p) => p.x)) + Math.max(...corners.map((p) => p.x))) / 2;
-    const x = Math.max(width / 2 + 4, Math.min(WIDTH - width / 2 - 4, centre)), top = Math.min(...corners.map((p) => p.y)) - 6;
+    const x = Math.max(width / 2 + 4, Math.min(WIDTH - width / 2 - 4, centre)), top = Math.min(...corners.map((p) => p.y)) - 6 - below;
     // The nearest line above or below that no other label is on.
-    const lines = Array.from({ length: 2 * Math.ceil(height / LINE) }, (_, i) => top + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * LINE).filter((y) => y >= LINE && y <= height - 4);
-    const y = lines.find((line) => placed.every((p) => Math.abs(p.y - line) >= LINE || Math.abs(p.x - x) >= (p.width + width) / 2)) ?? Math.max(LINE, top);
-    placed.push({ x, y, width });
+    const lines = Array.from({ length: 2 * Math.ceil(height / LINE) }, (_, i) => top + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * LINE).filter((y) => y >= LINE && y + below <= height - 4);
+    const y = lines.find((line) => placed.every((p) => line >= p.y + p.rows * LINE || p.y >= line + below + LINE || Math.abs(p.x - x) >= (p.width + width) / 2)) ?? Math.max(LINE, top);
+    placed.push({ x, y, width, rows: text.length });
     return { id, text, x, y };
   });
 
@@ -94,7 +99,9 @@ export function PlanCompare({ a, b, from, to, differences }: {
         })}
         {/* The drawing is half as large on a phone, so its letters are twice the size. */}
         {labels.map(({ id, text, x, y }) => (
-          <text key={id} x={x} y={y} textAnchor="middle" strokeWidth={4} paintOrder="stroke" className="fill-foreground stroke-background font-mono text-[13px] max-sm:text-[24px]">{text}</text>
+          <text key={id} x={x} y={y} textAnchor="middle" strokeWidth={4} paintOrder="stroke" className="fill-foreground stroke-background font-mono text-[13px] max-sm:text-[24px]">
+            {text.map((row, i) => <tspan key={i} x={x} dy={i ? "1.08em" : 0}>{row}</tspan>)}
+          </text>
         ))}
       </svg>
       <figcaption className="text-xs text-muted-foreground">

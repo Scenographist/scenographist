@@ -301,20 +301,27 @@ type Side = Take | typeof NOW;
 const sideId = (side: Side) => (side === NOW ? NOW : side.id);
 const sideName = (side: Side) => (side === NOW ? "the scene as it is now" : `Take ${side.number}`);
 
+const across = ({ width, depth, height }: Scene["bounds"]) => `${fine(width)} × ${fine(depth)} × ${fine(height)}`;
+/** The scene's own size before and after, when it changed by as much as is listed. No object's difference holds it. */
+const sizeChange = (a: Scene, b: Scene): [string, string] | null =>
+  (["width", "depth", "height"] as const).some((k) => Math.abs(a.bounds[k] - b.bounds[k]) >= LENGTH_TOLERANCE) ? [across(a.bounds), across(b.bounds)] : null;
+
 /**
  * What differs, in a sentence. "Only" and "nothing" are said when the two
  * documents prove it: the list leaves out small changes, finishes and settings.
  */
 export function verdict(a: Scene, b: Scene, differences: TakeDifference[]): string {
   const names = new Map(differences.map((d) => [d.objectId, d.name]));
-  const rest = (s: Scene) => ({ ...s, objects: s.objects.filter((o) => !names.has(o.id)) });
+  const size = sizeChange(a, b);
+  const rest = (s: Scene) => ({ ...s, ...(size ? { bounds: a.bounds } : {}), objects: s.objects.filter((o) => !names.has(o.id)) });
   const others = workingSceneDiffers(rest(a), rest(b));
-  const small = "but something smaller or of another kind differs: a finish, a detail, a setting or the scene's size.";
-  if (!names.size) return others ? `No change of 5 cm or more, ${small}` : "Nothing differs.";
+  const small = `but something smaller or of another kind differs: a finish, a detail${size ? " or a setting" : ", a setting or the scene's size"}.`;
+  const sized = size ? `The scene's size changed from ${size[0]} to ${size[1]} (width × depth × height). ` : "";
+  if (!names.size) return size ? `${sized}${others ? `No other change of 5 cm or more, ${small}` : "Nothing else differs."}` : others ? `No change of 5 cm or more, ${small}` : "Nothing differs.";
   const all = Array.from(names.values());
   const who = all.length > 3 ? `${all.length} pieces` : all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}` : all[0];
   const verb = all.length === 1 ? "differs" : "differ";
-  return others ? `${who} ${verb}. No other change of 5 cm or more, ${small}` : `Only ${who} ${verb}.`;
+  return sized + (others ? `${who} ${verb}. No other change of 5 cm or more, ${small}` : `${size ? "Apart from that, only" : "Only"} ${who} ${verb}.`);
 }
 
 /** A compact picker for one side of Compare; the other side's choice is disabled. */
@@ -394,6 +401,7 @@ export function Compare({
     () => (local ? before && after && diffScenes(before, after) : diff.data?.differences),
     [local, before, after, diff.data],
   );
+  const size = before && after && sizeChange(before, after), count = (differences?.length ?? 0) + (size ? 1 : 0);
   const said = useMemo(() => (before && after && differences ? verdict(before, after, differences) : ""), [before, after, differences]);
   // Components and sightlines read two frozen takes.
   const components = useComponentDelta(live ? undefined : before, live ? undefined : after, idA, idB);
@@ -497,12 +505,19 @@ export function Compare({
       )}
       {differences && (
         <p className="text-xs text-muted-foreground">
-          {differences.length} {differences.length === 1 ? "difference" : "differences"} from {sideName(a)} to {sideName(b)}
+          {count} {count === 1 ? "difference" : "differences"} from {sideName(a)} to {sideName(b)}
         </p>
       )}
       <table className="w-full text-xs font-mono" aria-label="Differences">
         <tbody>
-          {differences?.length === 0 && (
+          {size && (
+            <tr>
+              <td className="py-1 pr-2">Resized</td>
+              <td className="pr-2">The scene</td>
+              <td className="pr-2" colSpan={2}>{size.join(" → ")}</td>
+            </tr>
+          )}
+          {differences && count === 0 && (
             <tr>
               <td className="text-muted-foreground">
                 {components && components.counts.preserved < components.lines.length
@@ -603,6 +618,8 @@ export function TakesPanel({
     [publishing, setPublishing] = useState<string | null>(null),
     [reviewing, setReviewing] = useState<string | null>(null),
     [separating, setSeparating] = useState<string | null>(null),
+    // By take, so a typed name is still there after a look at another view.
+    [separateNames, setSeparateNames] = useState<Record<string, string | undefined>>({}),
     [confirming, setConfirming] = useState<{ kind: Switch; take: Take; revision: number; from?: string; changes: string; since?: number } | null>(null),
     [moved, setMoved] = useState<{ now: string; back: string; branchedFrom?: number } | null>(null);
   useEffect(() => {
@@ -1157,6 +1174,8 @@ export function TakesPanel({
                         <SeparateDesign
                           take={take}
                           scene={scene}
+                          name={separateNames[take.id]}
+                          onName={(name) => setSeparateNames((names) => ({ ...names, [take.id]: name }))}
                           onClose={() => {
                             setSeparating(null);
                             focusFirstOf([panel.current?.querySelector<HTMLElement>(`[data-take-row="${take.id}"]`), panel.current]);

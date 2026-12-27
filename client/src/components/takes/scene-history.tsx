@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { MAX_SCENE_LOG, type Scene, type SceneLog, type SceneOp } from "@shared/scene";
-import type { Take } from "@shared/takes";
+import type { Take, TakesSettings } from "@shared/takes";
 import { describeHistoryOps } from "@/components/studio/scene-history";
 import { Button } from "@/components/ui/button";
 import { serverReason } from "@/lib/request-reason";
@@ -28,6 +28,24 @@ const verbs: Record<SceneOp["type"], string> = {
 /** The Current and Approved marks and the contact sheet's camera: kept in the scene, but no change to it. */
 const isMark = (op: SceneOp) => op.type === "set scene setting" && op.key === "takes";
 
+const marksOnly = (entry: SceneLog) => !entry.snapshotRequired && entry.ops.every(isMark);
+/** The marks an entry wrote. */
+const marksOf = (entry?: SceneLog) => {
+  const op = entry?.ops.find(isMark);
+  return op?.type === "set scene setting" ? (op.value as Partial<TakesSettings> | null) : undefined;
+};
+
+/** The take a restore put back, or none when the record does not say. */
+function restoredTake(log: SceneLog[], entry: SceneLog, takes: Take[]) {
+  // A restore is followed by a mark that moves Current and nothing else. That
+  // write can fail, and then the next mark is an approval or a newly saved take.
+  const own = marksOf(log.find((e) => e.revision === entry.revision + 1));
+  const before = marksOf(log.filter((e) => e.revision < entry.revision && e.ops.some(isMark)).sort((x, y) => y.revision - x.revision)[0]);
+  const others = (marks: Partial<TakesSettings>) => JSON.stringify([marks.approvedTakeId, marks.camera]);
+  if (!own || !before || others(own) !== others(before)) return undefined;
+  return takes.find((t) => t.id === own.currentTakeId && t.sceneRevision < entry.revision);
+}
+
 /** The changes to show, newest first, in words. */
 export function historyRows(log: SceneLog[], scene: Pick<Scene, "objects">, takes: Take[]) {
   const names = new Map<string, string>();
@@ -38,16 +56,13 @@ export function historyRows(log: SceneLog[], scene: Pick<Scene, "objects">, take
   for (const o of scene.objects) names.set(o.id, o.name);
   const name = (id: string) => names.get(id) ?? "an object that is no longer in the scene";
   return log.flatMap((entry) => {
+    if (marksOnly(entry)) return [];
     const ops = entry.ops.filter((op) => !isMark(op));
-    if (!ops.length && !entry.snapshotRequired) return [];
     // Some carry a job's id after a colon.
     const source = entry.source.split(":")[0];
     let what: string;
     if (entry.snapshotRequired && entry.source === "takes") {
-      // A restore is followed by the row that marks its take Current.
-      const mark = log.find((e) => e.revision === entry.revision + 1)?.ops.find(isMark);
-      const id = mark?.type === "set scene setting" ? (mark.value as { currentTakeId?: string } | null)?.currentTakeId : undefined;
-      const take = takes.find((t) => t.id === id);
+      const take = restoredTake(log, entry, takes);
       what = take ? `restored Take ${take.number}` : "restored a take";
     } else {
       const more = ops.length - NAMED_OPS;
@@ -55,9 +70,13 @@ export function historyRows(log: SceneLog[], scene: Pick<Scene, "objects">, take
         ? describeHistoryOps(log, { ...entry, ops: ops.slice(0, NAMED_OPS) }, name, (type) => verbs[type]) + (more > 0 ? ` and ${more} more` : "")
         : "replaced the scene's size or settings";
     }
+    // A take saved at one of the marks left out after this row holds the same scene.
+    let last = entry.revision;
+    while (log.some((e) => e.revision === last + 1 && marksOnly(e))) last++;
     return [{
       revision: entry.revision, time: entry.time, what: what.charAt(0).toUpperCase() + what.slice(1),
       tool: tools[source] ?? source, take: takes.find((t) => t.sceneRevision === entry.revision)?.number,
+      later: takes.filter((t) => t.sceneRevision > entry.revision && t.sceneRevision <= last).map((t) => ({ number: t.number, revision: t.sceneRevision })),
     }];
   }).sort((x, y) => y.revision - x.revision);
 }
@@ -75,7 +94,8 @@ export function SceneHistoryList({ scene, takes }: { scene: Scene; takes: Take[]
       <h3 id="takes-history" className="font-serif text-lg">History of changes</h3>
       <p className="text-muted-foreground">
         The last {MAX_SCENE_LOG} saved changes at most, and fewer when they are large. Older changes are not kept
-        {oldest > 1 ? `: this list starts at revision ${oldest}` : ""}. Revisions that only mark a take as Current or Approved are left out.
+        {oldest > 1 ? `: this list starts at revision ${oldest}` : ""}. Revisions that only mark a take as Current or Approved are left out; a take saved
+        at one of them stands beside the change before it.
       </p>
       {history.isLoading && <p role="status">Loading history…</p>}
       {history.error && (
@@ -96,7 +116,10 @@ export function SceneHistoryList({ scene, takes }: { scene: Scene; takes: Take[]
                 <th scope="row" className="p-2 font-normal max-sm:px-1">{row.revision}</th>
                 <td className="p-2 max-sm:px-1"><time dateTime={row.time}>{new Date(row.time).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</time></td>
                 <td className="p-2 [overflow-wrap:anywhere] max-sm:px-1">{row.what}<span className="block text-muted-foreground">{row.tool}</span></td>
-                <td className="p-2 max-sm:px-1">{row.take !== undefined && `Saved as Take ${row.take}`}</td>
+                <td className="p-2 max-sm:px-1">
+                  {row.take !== undefined && `Saved as Take ${row.take}`}
+                  {row.later.map((t) => <span key={t.number} className="block">Take {t.number}, saved at revision {t.revision}</span>)}
+                </td>
               </tr>
             ))}
           </tbody>

@@ -4,7 +4,7 @@
  * also when this closes or the page reloads, so sending it again after a lost
  * reply returns the same scene and never makes a second one.
  */
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import type { Scene } from "@shared/scene";
@@ -33,11 +33,14 @@ function keep(takeId: string, sent: Sent | null) {
     else sessionStorage.removeItem(sentKey(takeId));
   } catch { /* It is still kept while the page is open. */ }
 }
-/** The server made nothing and will not: a new request may follow. Any other failure leaves that open. */
+/** The server will make nothing more for this request: a new one may follow. Any other failure leaves that open. */
 const refused = (error: Error) => [400, 409, 422].includes(errorStatus(error) ?? 0);
 
-export function SeparateDesign({ take, scene, onClose, onOpenScene }: {
+export function SeparateDesign({ take, scene, name, onName, onClose, onOpenScene }: {
   take: Take; scene: Scene;
+  /** The name typed so far; none until something is typed. */
+  name: string | undefined;
+  onName: (name: string | undefined) => void;
   onClose: () => void;
   /** The new scene is being opened. */
   onOpenScene: () => void;
@@ -50,7 +53,7 @@ export function SeparateDesign({ take, scene, onClose, onOpenScene }: {
     keep(take.id, next);
     client.setQueryData<Sent | null>(key, next);
   };
-  const [typed, setTyped] = useState(() => `${scene.title.slice(0, 180)}, option B`);
+  const typed = name ?? `${scene.title.slice(0, 180)}, option B`;
   const start = useMutation({
     mutationKey: key,
     // Without a connection, say so instead of sending it later unasked.
@@ -58,10 +61,15 @@ export function SeparateDesign({ take, scene, onClose, onOpenScene }: {
     mutationFn: async ({ requestId, title }: Sent) => (await (await apiRequest("POST", `/api/takes/${take.id}/scene`, { requestId, title })).json()) as Scene,
     onSuccess: (made, { requestId }) => {
       store({ requestId, title: made.title, sceneId: made.id });
+      onName(undefined);
       for (const queryKey of [["/api/projects"], ["/api/dashboard/scenes"], [`/api/projects/${made.projectId}/scenes`]])
         void client.invalidateQueries({ queryKey });
     },
-    onError: (error: Error) => { if (refused(error)) store(null); },
+    onError: (error: Error, { title }) => {
+      if (!refused(error)) return;
+      store(null);
+      onName(title);
+    },
   });
   const sending = useIsMutating({ mutationKey: key }) > 0;
   const send = () => {
@@ -98,14 +106,15 @@ export function SeparateDesign({ take, scene, onClose, onOpenScene }: {
           </div>
           <label className="block space-y-1">
             <span>Name of the new scene</span>
-            <Input value={sent?.title ?? typed} maxLength={200} disabled={!!sent} onChange={(e) => setTyped(e.target.value)} className="min-h-11 text-xs sm:min-h-9" />
+            <Input value={sent?.title ?? typed} maxLength={200} disabled={!!sent} onChange={(e) => onName(e.target.value)} className="min-h-11 text-xs sm:min-h-9" />
           </label>
           {unanswered && (
             <p role="alert">
               {reason && `${reason.replace(/\.$/, "")}. `}It is not known whether “{sent.title}” was started. Trying again is safe: it finds that scene or starts it, and never makes two.
             </p>
           )}
-          {!sent && reason && <p role="alert">Nothing was started: {reason}</p>}
+          {/* A 409 can mean that an earlier try did make the scene, so only the server's sentence is said. */}
+          {!sent && reason && <p role="alert">{errorStatus(start.error) !== 409 && "Nothing was started: "}{reason}</p>}
           {sending && <p role="status">Starting “{sent?.title}”…</p>}
           <div className="flex flex-wrap gap-1">
             <Button type="submit" size="sm" className="min-h-11 sm:min-h-9" disabled={sending || (!sent && !typed.trim())}>{unanswered ? "Try again" : "Start separate design"}</Button>

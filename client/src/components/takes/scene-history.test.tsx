@@ -40,6 +40,27 @@ it("names a restore without its mark, an object that is gone, a long batch and a
     ["Restored a take", "Takes"],
   ]);
 });
+it("puts a take saved at a left-out mark beside the change before it, with its own revision", () => {
+  const branched = [entry(4, [mark("t2")], { source: "takes" }), entry(5, [move()], { source: "takes", snapshotRequired: true }), entry(6, [mark("t1")], { source: "takes" }), entry(7, [mark("t5")], { source: "takes" }), entry(8, [move()])];
+  expect(historyRows(branched, scene, [...takes, take(5, 6)]).map((r) => [r.revision, r.what, r.take, r.later])).toEqual([
+    [8, "Moved Bench 1", undefined, []],
+    [5, "Restored Take 1", undefined, [{ number: 5, revision: 6 }]],
+  ]);
+  // Not beside a change that has gone from the record since.
+  expect(historyRows([entry(3, [move()]), entry(6, [mark("t1")], { source: "takes" })], scene, [take(5, 6)])[0].later).toEqual([]);
+});
+it("does not name a restored take when the mark after it is another action's", () => {
+  const restore = entry(5, [], { source: "takes", snapshotRequired: true }), before = entry(4, [mark("t2")], { source: "takes" });
+  const approve: SceneOp = { type: "set scene setting", key: "takes", value: { currentTakeId: "t2", approvedTakeId: "t1" } };
+  const what = (...log: SceneLog[]) => historyRows(log, scene, [...takes, take(3, 5)])[0].what;
+  expect(what(before, restore, entry(6, [approve], { source: "takes" }))).toBe("Restored a take");
+  // Take 3 was saved from the restored scene.
+  expect(what(before, restore, entry(6, [mark("t3")], { source: "takes" }))).toBe("Restored a take");
+  // Without the marks before it, the record cannot say.
+  expect(what(restore, entry(6, [mark("t1")], { source: "takes" }))).toBe("Restored a take");
+  // Its own current take, to drop later edits.
+  expect(what(before, restore, entry(6, [mark("t2")], { source: "takes" }))).toBe("Restored Take 2");
+});
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const show = (reply: () => Response) => {

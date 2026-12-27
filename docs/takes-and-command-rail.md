@@ -39,8 +39,9 @@ Separate design… on a take's row asks for it. It says that this scene does not
 change and what is not carried over, then offers to open the new scene; it never
 opens it by itself. One request id is kept in the tab (`separate-design:<take id>`)
 until the server answers, so trying again after a lost reply, a closed panel or a
-reload gives the same scene. A refusal (400, 409, 422) made nothing, so the name
-can be changed and a new request sent.
+reload gives the same scene. After a refusal (400, 409, 422) the name can be changed
+and a new request sent. A 409 can also mean that the scene was made and has been
+deleted since, so only the server's sentence is shown for it.
 
 Compare… on a take's row opens it against the current take, and the current take
 against the scene as it is now. Either side can be changed, and the contact sheet
@@ -49,12 +50,15 @@ edits that are not saved yet, and is compared in the browser; components and
 sightlines need two takes. The plan draws outlines in place: the first side dashed,
 the second filled, and an arrow with the distance for a piece that moved across the
 floor. Moves and sizes under 5 cm are not listed, so "Only … differ" and "Nothing
-differs" are said only when the two documents are otherwise equal.
+differs" are said only when the two documents are otherwise equal. A change to the
+scene's own size is said in the sentence and listed first.
 
 History lists what `GET /api/scenes/:id/ops` still holds: at most the last 100
 changes, fewer when they are large. It says where the list starts. Rows that only
 set the Current and Approved marks are left out, and "Saved as Take N" stands beside
-a change only when that take was saved at that revision. It does not say which
+a change only when that take was saved at that revision. A take saved at a left-out
+row stands beside the change before it, with its own revision. A restore names its
+take only when the mark after it moved nothing but Current. It does not say which
 session or person made a change.
 
 The command rail pickers move with ↑ ↓ and pick with Enter; Escape closes a

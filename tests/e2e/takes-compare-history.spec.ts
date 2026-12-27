@@ -61,6 +61,13 @@ for (const size of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, 
   await write([{ type: 'move', id: 'plinth', position: { x: 2, y: 0.5, z: -3.2 } }]);
   await expect(compare.getByText('Only Plinth differs.')).toBeVisible();
   await expect(plan.getByText('Plinth · 2.00 m')).toBeVisible();
+  // A label with every kind of change stays inside the drawing.
+  await write([{ type: 'move', id: 'plinth', position: { x: 2, y: 1.5, z: -3.2 } }, { type: 'rotate', id: 'plinth', rotation: { x: 0, y: 90, z: 0 } }, { type: 'resize', id: 'plinth', size: { width: 1, height: 1, depth: 0.6 } }]);
+  await expect(plan.locator('svg text')).toContainText('resized');
+  expect(await plan.locator('svg').evaluate((svg) => {
+    const box = svg.getBoundingClientRect(), text = svg.querySelector('text')!.getBoundingClientRect();
+    return text.left >= box.left && text.right <= box.right && text.top >= box.top && text.bottom <= box.bottom;
+  })).toBe(true);
 
   await page.getByRole('button', { name: 'History', exact: true }).press('Enter');
   const table = page.getByRole('table', { name: 'History of changes' });
