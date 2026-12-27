@@ -38,7 +38,7 @@ The fixture's ownership map is a proposal over today's paths, for owner review. 
    - were scored by neither the role nor the runner;
    - have at least `minTrials` trials.
 
-   They must all be of **one model and one runtime**, or the result is `mixed-models`: what one model did says nothing about another. Give `route` the evaluations of the model that will run. The session then refuses any other model or runtime.
+   They must all be of **one model and one runtime**, across classes and candidates too, or the result is `mixed-models`: what one model did says nothing about another. Give `route` the evaluations of the model that will run. The session then refuses any other model or runtime.
 
    **Every** usable evaluation must clear every bar, and the worst one is cited, so repeating a run until one passes does not help. The bars are the class pass rate below, a Wilson 95% lower bound of at least `minLowerBound`, and `maxInterventionRate` once it is set.
 

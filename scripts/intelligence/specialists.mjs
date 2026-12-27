@@ -333,6 +333,9 @@ export function route(task, rolesDoc, evaluations, policy = DEFAULT_POLICY) {
   });
   const qualified = measured.filter((x) => x.ok).sort((a, b) => b.lower - a.lower || (a.role.id < b.role.id ? -1 : 1));
   if (!qualified.length) return abstain(measured.flatMap((x) => x.each.filter((m) => !m.ok).map((m) => ({ code: m.code, detail: m.detail }))));
+  // One session runs one model, so every class and every rival must have been measured with the same one.
+  const seen = measured.flatMap((x) => x.each.filter((m) => m.worst).map((m) => canonical([m.worst.e.model, m.worst.e.runtime])));
+  if (new Set(seen).size > 1) return abstain([{ code: 'mixed-models', detail: `the results of ${measured.map((x) => x.role.id).join(', ')} for ${classes.join(' and ')} measured different models or runtimes; give those of the one that will run` }]);
   // Roles are only comparable when they were measured with the same budget, including the ones that fell short.
   for (const [i, c] of classes.entries()) {
     const rivals = measured.filter((x) => x.each[i].worst);

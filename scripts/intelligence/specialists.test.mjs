@@ -182,6 +182,23 @@ test('models: results of two models, two builds or two runtimes are never pooled
   }
 });
 
+test('models: two classes or two rival roles measured with different models do not route', () => {
+  const other = (match) => { const e = evals(); for (const x of e.results.filter(match)) x.model = { ...x.model, id: 'other' }; return e; };
+  const sound = task({ paths: ['client/src/components/sound/sound-panel.tsx'] }); // audio and frontend both own it
+  assert.equal(route(sound, roles(), evals()).decision, 'route');
+  assert.deepEqual(codes(route(sound, roles(), other((x) => x.roleId === 'frontend'))), ['mixed-models']);
+  // A path that security must review needs a security result as well.
+  const e = evals();
+  const [routine] = e.results.filter((x) => x.roleId === 'audio' && x.taskClass === 'routine');
+  e.results.push({ ...structuredClone(routine), taskClass: 'security', runDigest: digest('security'), passes: routine.trials });
+  const guarded = roles();
+  guarded.roles.find((r) => r.domain === 'security').mustReview.push('shared/sound/**');
+  const both = route(task(), guarded, e);
+  assert.equal(both.decision, 'route', JSON.stringify(both.reasons));
+  e.results.at(-1).model.id = 'other';
+  assert.deepEqual(codes(route(task(), guarded, e)), ['mixed-models']);
+});
+
 test('interventions: always recorded, and enforced once the owner sets a limit', () => {
   assert.equal(DEFAULT_POLICY.maxInterventionRate, null);
   assert.equal(route(task(), roles(), evals()).evidence[0].interventions, 5);

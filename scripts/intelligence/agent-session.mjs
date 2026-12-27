@@ -232,7 +232,7 @@ function approvedRecords(knowledge) {
 
 // ---- the session ---------------------------------------------------------------
 
-function checkInput({ task, decision, roles, registry, model, adapter, limits, seed, agentId, commands }) {
+function checkInput({ task, decision, roles, registry, model, info, limits, seed, agentId, commands }) {
   const out = [...validateTask(task), ...validateRoles(roles)].map((p) => `${p.code}: ${p.detail}`);
   if (out.length) return out;
   if (task.paths.some((path) => path.includes('*'))) out.push('a task path must name one file, not a pattern');
@@ -249,12 +249,11 @@ function checkInput({ task, decision, roles, registry, model, adapter, limits, s
   const entry = registry.models.find((m) => m.id === model?.id && m.weights.sha256 === model?.digest);
   if (!entry) out.push('the model id and digest are not a registry entry');
   else if (entry.format !== 'fixture') out.push(`model ${entry.id} has no approved generation (SCENO-INT-24); only fixture models can run`);
-  const info = adapter?.info?.() ?? {};
   const endpoint = endpointProblem(info.endpoint);
   if (endpoint) out.push(`runtime endpoint: ${endpoint}`);
   // The route rests on what one model did in one runtime. Another one was never measured, whatever its name.
   if (!Array.isArray(decision.evidence) || !decision.evidence.length || !decision.evidence.every((e) => e?.model?.id === model?.id && e.model.digest === model?.digest)) out.push('the role was measured with another model');
-  else if (!decision.evidence.every((e) => e.runtime?.name === info.name && e.runtime?.version === info.version)) out.push('the role was measured in another runtime');
+  else if (![info.name, info.version].every((value) => typeof value === 'string' && value) || !decision.evidence.every((e) => e.runtime?.name === info.name && e.runtime?.version === info.version)) out.push('the role was measured in another runtime');
   return out;
 }
 
@@ -275,7 +274,10 @@ export async function runSession({
   knowledge = null, graph = null, apiMap = null, killSwitch, limits: asked = {}, clock = { now: () => performance.now() },
 }) {
   const limits = { ...DEFAULTS, ...asked };
-  const problems = checkInput({ task, decision, roles, registry, model, adapter, limits, seed, agentId, commands });
+  // Read once: what is checked is what is recorded.
+  const { name, version, endpoint } = adapter?.info?.() ?? {};
+  const info = { name, version, endpoint };
+  const problems = checkInput({ task, decision, roles, registry, model, info, limits, seed, agentId, commands });
   if (problems.length) throw new SessionError(problems);
 
   const usage = { turns: 0, toolCalls: 0, outputTokens: 0, refusals: 0 };
@@ -299,7 +301,6 @@ export async function runSession({
   const role = roles.roles.find((r) => r.id === decision.roleId);
   const started = clock.now();
   const elapsed = () => Math.max(0, Math.round(clock.now() - started));
-  const { name, version } = adapter.info();
   runtime = { name, version };
   const tools = toolbox({ root: workspace, repo, task, role, commands, publicFiles, trustedFixtureCommands, knowledge, graph, apiMap, identity: agentId, at: () => `+${elapsed()}ms` });
   audit = tools.audit;

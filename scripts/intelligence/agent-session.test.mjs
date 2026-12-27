@@ -410,8 +410,13 @@ test('a role runs only the model and the runtime it was measured with', async (t
     [{ decision: { ...f.decision, evidence: [...f.decision.evidence, { ...f.decision.evidence[0], model: { id: 'fixture-other', digest: 'f'.repeat(64), generation: null } }] } }, /another model/],
     [{ adapter: { ...adapter, info: () => ({ name: 'fixture-runtime', version: '2', endpoint: 'inproc:script' }) } }, /another runtime/],
     [{ adapter: { ...adapter, info: () => ({ name: 'other', version: '1', endpoint: 'inproc:script' }) } }, /another runtime/],
+    [{ ...measured((e) => { delete e.runtime; }), adapter: { ...adapter, info: () => ({ endpoint: 'inproc:script' }) } }, /another runtime/], // two gaps are no match
   ];
   for (const [over, message] of cases) await assert.rejects(f.run(adapter, over), (error) => error instanceof SessionError && message.test(error.message));
   assert.equal(adapter.prompts.length, 0);
   assert.equal(adapter.loads(), 0);
+  // The runtime that was checked is the one that is recorded, whatever it says later.
+  let asked = 0;
+  const { record } = await f.run({ ...scripted([finish('Nothing to state.', [])]), info: () => ({ name: 'fixture-runtime', version: String(++asked), endpoint: 'inproc:script' }) });
+  assert.deepEqual([record.runtime.version, asked], ['1', 1]);
 });
