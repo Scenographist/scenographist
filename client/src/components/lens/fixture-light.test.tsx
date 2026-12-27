@@ -48,19 +48,33 @@ it("draws different gobos, and turns them", () => {
 });
 it("casts from the nearest lights and a few gobos beyond, never from a light that is out", () => {
   const lights = Array.from({ length: 9 }, (_, i) => ({ light: i, distance: 9 - i, gobo: i < 4 }));
-  expect(Array.from(castingLights(lights)).sort()).toEqual([2, 3, 5, 6, 7, 8]);
-  expect(castingLights(lights).size).toBe(SHADOWS + EXTRA_GOBOS);
+  expect(Array.from(castingLights(lights, 16)).sort()).toEqual([2, 3, 5, 6, 7, 8]);
+  expect(castingLights(lights, 32).size).toBe(SHADOWS + EXTRA_GOBOS);
+  const gobosOnly = lights.map((l) => ({ ...l, gobo: true }));
+  expect([castingLights(gobosOnly, 16).size, castingLights(gobosOnly, 32).size]).toEqual([4, 6]);
   const world = new THREE.Scene();
   for (let i = 0; i < 6; i++) world.add(fixture(light(`l${i}`, { positionId: i ? "bar" : "dark" }, i)));
   world.children.forEach((c, i) => c.position.set(i, 5, 0));
   world.updateMatrixWorld(true);
-  const stage = stageLights(world), casts = () => stage.spots.map((s) => s.castShadow);
+  const stage = stageLights(world, 16), casts = () => stage.spots.map((s) => s.castShadow);
   stage.update(new THREE.Vector3(0, 5, 0), new Map([["dark", 0], ["bar", 0.5]]), 0);
   expect(casts()).toEqual([false, true, true, true, true, false]);
   expect(stage.spots.map((s) => s.intensity)).toEqual([0, 20, 20, 20, 20, 20]);
   stage.update(new THREE.Vector3(0, 5, 0), null, 1000);
   expect(casts()).toEqual([true, true, true, true, false, false]);
   expect(stage.spots[0].intensity).toBe(40);
+});
+it("puts a pattern only on the lights that cast, whatever their number", () => {
+  const world = new THREE.Scene();
+  for (let i = 0; i < 30; i++) { const f = fixture(light(`g${i}`, { gobo: "dots" }, i)); f.position.set(i, 5, 0); world.add(f); }
+  world.updateMatrixWorld(true);
+  const stage = stageLights(world, 32), mapped = () => stage.spots.flatMap((s, i) => (s.map ? [i] : []));
+  expect(mapped()).toEqual([]);
+  stage.update(new THREE.Vector3(0, 5, 0), null, 0);
+  expect(mapped()).toEqual([0, 1, 2, 3, 4, 5]);
+  stage.update(new THREE.Vector3(29, 5, 0), null, 1000);
+  expect(mapped()).toEqual([24, 25, 26, 27, 28, 29]);
+  expect(stage.spots.every((s) => s.castShadow === (s.map !== null))).toBe(true);
 });
 it("finds both places it changes in the floor's shader", () => {
   const source = THREE.ShaderLib.lambert.fragmentShader, out = catcherShader(source);

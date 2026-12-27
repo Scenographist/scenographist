@@ -18,7 +18,7 @@ import type { Scene, SceneObject } from "../../../shared/scene";
 import { registerFileContributor, type PlannedFile, type ExportContext, type PackKind, type Fidelity } from "./registry";
 import { drawnObjects, fidelityOf } from "./geometry";
 import { writeLayoutGlb } from "./glb";
-import { doorCuts, openingCuts } from "../../../shared/lens/games/doorways";
+import { closedWindows, doorCuts, openingCuts } from "../../../shared/lens/games/doorways";
 import { ENGINE_TARGETS, engineProfile, visualNames, type EngineTarget } from "./engine-profile";
 import { fileStem } from "./paths";
 import {
@@ -375,8 +375,8 @@ pure(
         nodeNames(list, target, profile !== undefined).forEach((name, i) => nodes.set(list[i].objectId, [...(nodes.get(list[i].objectId) ?? []), name]));
         const doors = cutsWindows(profile) ? openingCuts(scene.objects).doors : cutsDoors(profile) ? doorCuts(scene.objects).doors : null;
         // Windows are holes to look through; the collision file keeps the wall closed there.
-        const walkable = cutsWindows(profile) ? doorCuts(scene.objects).doors : null, closed = new Map<string, string[]>();
-        if (walkable) doors!.forEach((wall, id) => { if (!walkable.has(id)) closed.set(wall, [...(closed.get(wall) ?? []), id]); });
+        const closed = new Map<string, string[]>();
+        if (cutsWindows(profile)) closedWindows(scene.objects).forEach((wall, id) => closed.set(wall, [...(closed.get(wall) ?? []), id]));
         const renderNames = profile !== undefined ? visualNames(scene) : null;
         return JSON.stringify(
           {
