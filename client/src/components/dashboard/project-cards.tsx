@@ -38,7 +38,9 @@ function ProjectCard({ project }: { project: ProjectListItem }) {
 }
 
 /** Projects on the Studio home. `list` is undefined until an answer can be believed. */
-export function ProjectCards({ query, list }: { query: UseQueryResult<ProjectListItem[]>; list?: ProjectListItem[] }) {
+export function ProjectCards({ query, list: read }: { query: UseQueryResult<ProjectListItem[]>; list?: ProjectListItem[] }) {
+  // An empty list whose next read failed shows nothing, so it counts as not read.
+  const list = query.isError && !read?.length ? undefined : read;
   return (
     <section aria-labelledby="home-projects" className="space-y-3" data-testid="home-projects">
       <div className="flex flex-wrap items-center justify-between gap-x-4">
@@ -46,7 +48,7 @@ export function ProjectCards({ query, list }: { query: UseQueryResult<ProjectLis
         {(!list || list.length > 0) && <Link href="/projects" className="inline-flex min-h-11 items-center text-sm underline underline-offset-4">All projects</Link>}
       </div>
       <PartState query={query} what="projects" again={!list} />
-      {list?.length === 0 && !query.isError && (
+      {list?.length === 0 && (
         <p className="rounded-md border border-dashed p-5 text-sm">No projects yet. Your first scene makes one, and you can name it then.</p>
       )}
       {!!list?.length && (

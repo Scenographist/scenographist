@@ -12,7 +12,7 @@ const pill = "min-h-11 rounded-full px-3.5";
  * question of a first visit. It holds no text of its own: the brief box behind
  * "More brief options" does, so both show the one draft kept on this device.
  */
-export function StartRow({ first, brief, onBrief, references, onRemove, attach, uploading, full, status, canReview, onReview, onGoOn }: {
+export function StartRow({ first, brief, onBrief, references, onRemove, attach, uploading, full, status, canReview, blocked, onReview, onGoOn }: {
   /** No project and no scene: asked as a question, and answered by the review. */
   first: boolean;
   brief: string;
@@ -26,11 +26,14 @@ export function StartRow({ first, brief, onBrief, references, onRemove, attach, 
   /** Where the words are kept, or null while there are none. */
   status: string | null;
   canReview: boolean;
+  /** Why the review cannot open with these words; its cure is in the full box. */
+  blocked: string | null;
   onReview: () => void;
   /** Opens New scene with the words, on its form, on Voice or on the sketch board. */
   onGoOn: (at?: { speak: true } | { sketch: true }) => void;
 }) {
   const id = useId();
+  const why = first && blocked ? `${id}-why` : undefined;
   const next = first ? onReview : () => onGoOn();
   return (
     <section
@@ -56,6 +59,7 @@ export function StartRow({ first, brief, onBrief, references, onRemove, attach, 
         className={first
           ? "min-h-20 [@media(max-height:499px)]:min-h-14"
           : "min-h-11 w-auto min-w-0 flex-[999_1_min(17.5rem,100%)] resize-none border-0 bg-transparent py-3 max-h-32 [field-sizing:content]"}
+        aria-describedby={why}
         data-testid="input-start"
       />
       <div className="flex flex-wrap items-center gap-2">
@@ -71,6 +75,7 @@ export function StartRow({ first, brief, onBrief, references, onRemove, attach, 
           className="min-h-11 border-primary text-primary"
           aria-haspopup="dialog"
           aria-keyshortcuts={first ? "Control+Enter Meta+Enter" : "N"}
+          aria-describedby={why}
           disabled={first ? !canReview : uploading}
           onClick={next}
           data-testid="button-continue"
@@ -78,6 +83,7 @@ export function StartRow({ first, brief, onBrief, references, onRemove, attach, 
           {first ? "Review brief · free" : "Continue"} <kbd aria-hidden className="ml-2 text-xs max-sm:hidden">{first ? "⌘⏎" : "N"}</kbd>
         </Button>
       </div>
+      {why && <p id={why} className="text-sm" data-testid="start-blocked">{blocked} The name field is under From brief, below.</p>}
       {(references.length > 0 || status) && (
         <div className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 px-1 font-mono text-xs text-muted-foreground">
           {references.length > 0 && (

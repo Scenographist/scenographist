@@ -74,6 +74,13 @@ test('a returning person resumes, describes a new scene or opens a project, at e
       await page.keyboard.press('Escape');
       await expect(sheet(page)).toHaveCount(0);
       await expect(page.getByTestId('input-start')).toBeFocused();
+      // Words changed in the form are kept, and its message names the place they are really in.
+      await page.keyboard.press('Enter');
+      await briefField(page).fill(`${WORDS} Lit from above.`);
+      await page.keyboard.press('Escape');
+      await expect(page.getByText('Find it in Studio, where you describe a new scene.', { exact: true })).toBeVisible();
+      await expect(page.getByTestId('input-start')).toHaveValue(`${WORDS} Lit from above.`);
+      await page.getByTestId('input-start').fill(WORDS);
     } else if (width === 390) {
       // Voice opens the form there, with the words already in it.
       await page.getByTestId('start-row').getByRole('button', { name: 'Voice' }).click();
@@ -128,4 +135,25 @@ test('projects that cannot be read hide nothing else, and are read again alone',
   await projects.getByRole('button', { name: 'Retry reading projects' }).click();
   await expect(projects.getByRole('link', { name: 'Gallery study', exact: true })).toBeVisible();
   await expect(projects.getByRole('heading', { name: 'Projects · 1' })).toBeFocused();
+});
+
+test('what waits is read again by keyboard with the focus kept, at a phone size too', async ({ page, context }) => {
+  await fixtureOwner(context, 'studio-home-needs-down');
+  await made(context, 'Gallery study', [['Gallery A', 12, 8]]);
+  let fail = true;
+  await page.route('**/api/dashboard/needs-you', (route) => fail ? route.fulfill({ status: 503, json: { error: 'Synthetic outage' } }) : route.continue());
+  for (const size of [{ width: 1440, height: 900 }, { width: 320, height: 568 }]) {
+    fail = true;
+    await page.setViewportSize(size);
+    await page.goto('/dashboard');
+    const needs = page.getByRole('region', { name: 'Needs you' });
+    await expect(needs.getByRole('alert')).toContainText('Your waiting items could not be read.');
+    await sound(page, `needs failed ${size.width}`);
+    fail = false;
+    await needs.getByRole('button', { name: 'Retry reading waiting items' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(needs.getByTestId('needs-jobs')).toBeVisible();
+    await expect(needs.getByRole('heading', { name: 'Needs you' })).toBeFocused();
+    await sound(page, `needs read ${size.width}`);
+  }
 });

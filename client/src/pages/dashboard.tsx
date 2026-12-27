@@ -20,7 +20,7 @@ import type { BriefDraft, BriefFields } from "@shared/brief-draft";
 import { ProjectCards } from "@/components/dashboard/project-cards";
 import { SceneCard, takeLabel } from "@/components/dashboard/scene-card";
 import { StartRow } from "@/components/dashboard/start-row";
-import { PartState } from "@/components/project/project-scenes";
+import { PartState, partTitle } from "@/components/project/project-scenes";
 import { ItemMenu } from "@/components/lists/item-menu";
 import { openNewScene, type BreakdownPrice } from "@/components/new-scene/new-scene-sheet";
 import { categoryFor } from "@/lib/project-category";
@@ -270,7 +270,7 @@ function BriefBox({ projects, briefRef, open, first, toggle }: {
       {!open && (
         <StartRow first={first} brief={brief} onBrief={setBrief} references={scopedReferences} onRemove={(one) => setReferences((all) => all.filter((r) => r !== one))}
           attach={() => file.current?.click()} uploading={uploading} full={scopedReferences.length >= MAX_REFERENCES}
-          status={written ? draft.status : null} canReview={canStart} onReview={start} onGoOn={goOn} />
+          status={written ? draft.status : null} canReview={canStart} blocked={brief.trim() ? reason : null} onReview={start} onGoOn={goOn} />
       )}
       {toggle}
       <section id="scenes-brief" className="scroll-my-4 border rounded-md p-4 space-y-3" aria-label="Brief" hidden={!open}>
@@ -508,7 +508,12 @@ function BriefProjectLine({
   );
 }
 
-export function NeedsYouStrip({ data, error }: { data?: NeedsYou; error: Error | null }) {
+export function NeedsYouStrip({ data, error, query }: {
+  data?: NeedsYou;
+  error: Error | null;
+  /** On the page itself: a failed or running read is said here, above what was read before. */
+  query?: UseQueryResult<NeedsYou>;
+}) {
   type Scenes = { sceneId: string | null; title: string | null; count: number }[];
   // Each entry is a link: one scene opens it; several list each scene.
   const entry = (label: string, count: number | null | undefined, scenes: Scenes | undefined, allHref: string | null) => {
@@ -539,14 +544,15 @@ export function NeedsYouStrip({ data, error }: { data?: NeedsYou; error: Error |
   if (error) return <p role="alert" className="text-sm text-destructive">Needs you: {serverReason(error.message)}</p>;
   return (
     <section aria-label="Needs you" className="space-y-2">
-      <h2 className="text-xs uppercase tracking-wider text-muted-foreground">Needs you</h2>
-      <div className="flex flex-wrap gap-3">
+      <h2 tabIndex={-1} className={partTitle}>Needs you</h2>
+      {query && <PartState query={query} what="waiting items" />}
+      {(data || !query) && <div className="flex flex-wrap gap-3">
         {entry("Review links awaiting a decision", data ? data.reviews?.count ?? null : undefined, data?.reviews?.scenes, null)}
         {entry("Comments unresolved", data ? data.comments?.count ?? null : undefined, data?.comments?.scenes, null)}
         {entry("Jobs failed", data?.failedJobs.count, data?.failedJobs.scenes, data && data.failedJobs.scenes.length > 1 ? "/queue?status=failed" : null)}
         {data && data.decisions !== undefined &&
           entry("Decisions to act on", data.decisions?.count ?? null, data.decisions?.scenes, null)}
-      </div>
+      </div>}
       {data?.items && <NeedsYouList items={data.items} truncated={truncatedKinds(data)} />}
     </section>
   );
@@ -929,7 +935,7 @@ function BesideThisStep() {
           ["One edit: widen Opening B to 2.20 m", "Pick it · Width"],
           ["Undo it", "Undo scene edit · ⌘Z"],
           ["Saved as you go", "Studio header"],
-          ["Reopen from Scenes", "Resume"],
+          ["Reopen from Studio", "Resume"],
           ["Hand off a revision", "Studio · Export"],
         ].map(([step, tool], i) => (
           <li key={step} className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-2">
@@ -1008,14 +1014,20 @@ export default function Dashboard() {
     if (latest) rememberLastScene(accountId, latest);
   }, [latest, accountId]);
   const lastScene = useMemo(() => (scenes.error ? readLastScene(accountId) : null), [scenes.error, accountId]);
-  // An earlier empty list may miss something just made, so it is read again before it is believed.
-  const believed = <T,>(query: UseQueryResult<T[]>) => query.data?.length === 0 && !query.isFetchedAfterMount ? undefined : query.data;
-  const sceneList = believed(scenes), projectList = believed(projects);
+  // An earlier empty list may miss something just made, so it is read again before it is believed. By the time
+  // of its answer: React Query's own count starts again when the lists are dropped for another account.
+  const [readBefore] = useState({ scenes: scenes.dataUpdatedAt, projects: projects.dataUpdatedAt });
+  const believed = <T,>(query: UseQueryResult<T[]>, before: number) => query.data?.length === 0 && query.dataUpdatedAt === before ? undefined : query.data;
+  const sceneList = believed(scenes, readBefore.scenes), projectList = believed(projects, readBefore.projects);
   const loading = scenes.isLoading || (!sceneList && scenes.isFetching);
   const firstRun = !scenes.error && sceneList?.length === 0;
   // Only what both lists say: a list that failed or is still read never makes this a first visit.
   const firstVisit = firstRun && !projects.error && projectList?.length === 0;
   const activity = !!needs.data?.items?.length || !!needs.data?.failedJobs?.count;
+  // Once it failed, Needs you stays in its place: Retry leaves the focus on its heading, and the answer comes below it.
+  const [needsFailedFor, setNeedsFailedFor] = useState<string | null>(null);
+  if (needs.isError && needsFailedFor !== accountId) setNeedsFailedFor(accountId);
+  const needsInView = activity || needs.isError || (!!accountId && needsFailedFor === accountId);
   const filtersOn = !!needle || discipline !== "all" || stage !== "all" || format !== "all";
   const filter = <T,>(set: (v: T) => void) => (v: T) => {
     set(v);
@@ -1214,12 +1226,7 @@ export default function Dashboard() {
               )} />
             {firstRun && <FirstScene briefToggle={briefToggle} primaryRef={primaryButton} onStart={startScene} />}
             {/* Zero activity folds into Scene options; anything waiting stays in view, and so does a failed read. */}
-            {needs.isError ? (
-              <section aria-labelledby="needs-failed" className="space-y-2">
-                <h2 id="needs-failed" tabIndex={-1} className="text-xs uppercase tracking-wider text-muted-foreground focus:outline-none">Needs you</h2>
-                <PartState query={needs} what="waiting items" />
-              </section>
-            ) : activity && <NeedsYouStrip data={needs.data} error={null} />}
+            {needsInView && <NeedsYouStrip data={needs.data} error={null} query={needs} />}
             <ProjectCards query={projects} list={projectList} />
             {latest && !scenes.error && (
               <>
@@ -1300,7 +1307,7 @@ export default function Dashboard() {
               <p className="text-sm text-muted-foreground">Nothing to count yet. Needs you and cost per scene appear here once a scene exists.</p>
             ) : (
               <>
-                {!activity && !needs.isError && <NeedsYouStrip data={needs.data} error={null} />}
+                {!needsInView && <NeedsYouStrip data={needs.data} error={null} />}
                 <UsagePanel data={usage.data} error={usage.error} />
               </>
             )}

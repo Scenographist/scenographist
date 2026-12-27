@@ -251,3 +251,80 @@ it("a failed scene list leaves the start row, what waits and the projects", asyn
   expect((await row()).getByRole("button", { name: /^Continue/ })).toBeTruthy();
   expect(screen.queryByTestId("first-run")).toBeNull();
 });
+
+it("another account with nothing gets its first visit, also when the page was opened before", async () => {
+  const queries = client();
+  const first = show(null, queries);
+  await settled();
+  await screen.findByTestId("home-project-p1");
+  first.unmount();
+  show(null, queries);
+  await settled();
+  answers["/api/dashboard/scenes"] = answers["/api/projects"] = () => Response.json([]);
+  act(() => {
+    queries.setQueryData(["/api/auth/user"], { id: "account-other", email: "other@example.test" });
+    // As the rail does beside this page.
+    void queries.resetQueries({ queryKey: ["/api/dashboard/scenes"] });
+  });
+  expect(await screen.findByRole("textbox", { name: "What do you want to make?" })).toBeTruthy();
+  expect(screen.getByTestId("start-sample")).toBeTruthy();
+  expect(screen.queryByText(/^Reading (scenes|projects)…$/)).toBeNull();
+});
+
+it.each([["nothing waits", 0], ["something waits", 1]])("Retry of Needs you keeps the focus on its heading when %s", async (_when, count) => {
+  let answer!: (response: Response) => void;
+  answers["/api/dashboard/needs-you"] = down;
+  show();
+  await settled();
+  const retry = await screen.findByRole("button", { name: "Retry reading waiting items" });
+  answers["/api/dashboard/needs-you"] = () => new Promise<Response>((resolve) => { answer = resolve; });
+  retry.focus();
+  fireEvent.click(retry);
+  const heading = screen.getByRole("heading", { name: "Needs you" });
+  expect(await screen.findByText("Reading waiting items…")).toBeTruthy();
+  expect(document.activeElement).toBe(heading);
+  await act(async () => answer(Response.json({ ...nothing, failedJobs: { count, scenes: [] } })));
+  expect(await screen.findByTestId("needs-jobs")).toHaveProperty("textContent", `Jobs failed${count}`);
+  expect(heading.isConnected).toBe(true);
+  expect(document.activeElement).toBe(heading);
+});
+
+it("a later read that fails keeps what was read, and says so only where something is shown", async () => {
+  const queries = client();
+  queries.setQueryData(["/api/dashboard/needs-you"], { ...nothing, failedJobs: { count: 1, scenes: [{ sceneId: "s1", title: "Gallery A", count: 1 }] } });
+  queries.setQueryData(["/api/projects"], []);
+  answers["/api/dashboard/needs-you"] = answers["/api/projects"] = down;
+  show(null, queries);
+  await settled();
+  const needs = within(screen.getByRole("region", { name: "Needs you" }));
+  expect((await needs.findByRole("alert")).textContent).toContain("What is shown may be out of date.");
+  expect(needs.getByRole("link", { name: "Gallery A · 1" })).toBeTruthy();
+  const projects = within(screen.getByTestId("home-projects"));
+  expect((await projects.findByRole("alert")).textContent).not.toContain("What is shown");
+  expect(projects.getByRole("link", { name: "All projects" })).toBeTruthy();
+  // Also when the empty list was read on this page.
+  answers["/api/projects"] = () => Response.json([]);
+  fireEvent.click(projects.getByRole("button", { name: "Retry reading projects" }));
+  expect(await projects.findByText(/^No projects yet\./)).toBeTruthy();
+  answers["/api/projects"] = down;
+  await act(() => queries.refetchQueries({ queryKey: ["/api/projects"] }));
+  expect((await projects.findByRole("alert")).textContent).not.toContain("What is shown");
+  expect(projects.getByRole("link", { name: "All projects" })).toBeTruthy();
+});
+
+it("a first visit says why its brief cannot be reviewed yet", async () => {
+  answers["/api/dashboard/scenes"] = answers["/api/projects"] = () => Response.json([]);
+  show();
+  const question = await screen.findByRole("textbox", { name: "What do you want to make?" });
+  expect(screen.queryByTestId("start-blocked")).toBeNull();
+  fireEvent.change(question, { target: { value: "A hall" } });
+  expect(screen.queryByTestId("start-blocked")).toBeNull();
+  fireEvent.click(screen.getByTestId("button-from-brief"));
+  fireEvent.change(screen.getByTestId("input-new-project-name"), { target: { value: "" } });
+  fireEvent.click(screen.getByTestId("button-from-brief"));
+  const why = (await row()).getByText("Name the new project first. The name field is under From brief, below.");
+  const review = (await row()).getByRole("button", { name: /^Review brief · free/ });
+  expect(review).toHaveProperty("disabled", true);
+  expect(review.getAttribute("aria-describedby")).toBe(why.id);
+  expect((await row()).getByRole("textbox").getAttribute("aria-describedby")).toBe(why.id);
+});

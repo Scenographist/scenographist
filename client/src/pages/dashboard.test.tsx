@@ -203,7 +203,7 @@ it("offers a newcomer Try a sample first, then Start blank and From brief, with 
     "2One edit: widen Opening B to 2.20 m · Pick it · Width",
     "3Undo it · Undo scene edit · ⌘Z",
     "4Saved as you go · Studio header",
-    "5Reopen from Scenes · Resume",
+    "5Reopen from Studio · Resume",
     "6Hand off a revision · Studio · Export",
   ]);
   expect(screen.getByRole("link", { name: "Studio tool guide" }).getAttribute("href")).toBe("/help");

@@ -35,7 +35,7 @@ for (const size of sizes) {
     const steps = page.getByRole('list', { name: 'First scene steps' }).getByRole('listitem');
     await expect(steps).toHaveText([
       /Open the sample · Try a sample · ↵$/, /One edit: widen Opening B to 2\.20 m · Pick it · Width$/, /Undo it · Undo scene edit · ⌘Z$/,
-      /Saved as you go · Studio header$/, /Reopen from Scenes · Resume$/, /Hand off a revision · Studio · Export$/,
+      /Saved as you go · Studio header$/, /Reopen from Studio · Resume$/, /Hand off a revision · Studio · Export$/,
     ]);
     // 1 · Try a sample has focus, so Enter opens the sheet on it.
     await expect(page.getByTestId('button-try-sample')).toBeFocused();

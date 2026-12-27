@@ -271,7 +271,7 @@ it("a refused request's empty sizes come back empty, and its brief never replace
   const second = setup(projects, created);
   await opened({ refusedRequestId: refused.requestId, brief: "Typed words." }, "New project…");
   expect(brief().value).toBe("Typed words.");
-  expect(screen.getByRole("alert").textContent).toContain("The refused scene's own brief stays with its notice on Scenes.");
+  expect(screen.getByRole("alert").textContent).toContain("The refused scene's own brief stays with its notice in Studio.");
   fireEvent.click(blank());
   await waitFor(() => expect(second.bodies).toHaveLength(1));
   expect(second.bodies[0].brief).toBe("Typed words.");
