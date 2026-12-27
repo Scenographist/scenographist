@@ -286,6 +286,8 @@ function JobPanel({
       setCopy("denied");
     }
   };
+  // The tree may not hold this job; its detail carries the same record.
+  const charge = job?.charge ?? d?.charge;
   const facts: [string, string][] = [
     ["Provider", job ? (job.provider ?? "—") : "unavailable"],
     ["Quality", job ? (job.quality ?? "—") : "unavailable"],
@@ -294,7 +296,7 @@ function JobPanel({
     ["Credits est.", job && job.cost !== null ? `${job.cost}` : "unavailable"],
     ["Retry est.", job && retryable(job) ? (job.retryCost !== null ? `${job.retryCost} credits` : "price unavailable") : "—"],
     ["Provider USD", "unavailable"],
-    ["Settled", job ? [charged(job.charge), job.charge?.reason].filter(Boolean).join(" · ") : "unavailable"],
+    ["Settled", [charged(charge), charge?.reason].filter(Boolean).join(" · ")],
   ];
   return (
     <Sheet open={!!id} onOpenChange={(open) => !open && onClose()}>
@@ -444,15 +446,25 @@ export default function RenderQueue() {
     enabled: view === "tree",
   });
   // The unfiltered first page: what is not finished, and the "of <total>" count while filters are set.
-  const all = useQuery<JobTree>({ queryKey: ["/api/jobs/tree"], staleTime: 0 });
+  const all = useQuery<JobTree>({
+    queryKey: ["/api/jobs/tree"],
+    staleTime: 0,
+    // Not finished is always on the page, so it follows live work whatever the filters or the view below.
+    refetchInterval: (q) => (q.state.data?.active ? 3000 : false),
+  });
   const flat = useQuery<ListedJob[]>({ queryKey: ["/api/generate/jobs"], staleTime: 0 });
-  // A job that starts or ends changes the finished list, which nothing else reads again.
-  const live = all.data?.scenes.flatMap((s) => s.jobs.filter((j) => cancellable(j.status)).map((j) => j.id)).join();
+  /** Every view of the jobs, whatever its filters. */
+  const refresh = useCallback(
+    () => client.invalidateQueries({ predicate: ({ queryKey: [key] }) => typeof key === "string" && (key.startsWith("/api/jobs/tree") || key === "/api/generate/jobs") }),
+    [client],
+  );
+  // A job that starts or ends changes the finished list and any filtered tree, which may not poll.
+  const live = all.data?.scenes.flatMap((s) => s.jobs.filter((j) => cancellable(j.status)).map((j) => `${j.id}:${j.status}`)).join();
   const wasLive = useRef(live);
   useEffect(() => {
-    if (wasLive.current !== undefined && wasLive.current !== live) void client.invalidateQueries({ queryKey: ["/api/generate/jobs"] });
+    if (wasLive.current !== undefined && wasLive.current !== live) void refresh();
     wasLive.current = live;
-  }, [client, live]);
+  }, [refresh, live]);
   const options = useMemo(() => {
     const jobs = tree.data?.scenes.flatMap((s) => s.jobs) ?? [];
     const scenes = new Map<string, string>();
@@ -487,11 +499,6 @@ export default function RenderQueue() {
     countLine = `${shown} of ${total ?? "unavailable"} jobs${more}`;
   } else if (view === "flat" && flat.data) countLine = `${flatRows.length} of ${flat.data.length} jobs`;
 
-  /** Every view of the jobs, whatever its filters. */
-  const refresh = useCallback(
-    () => client.invalidateQueries({ predicate: ({ queryKey: [key] }) => typeof key === "string" && (key.startsWith("/api/jobs/tree") || key === "/api/generate/jobs") }),
-    [client],
-  );
   /** Ids of presses that got no reply. The same press keeps its id, so sending it again cannot pay twice (#1196). */
   const unanswered = useRef(new Map<string, string>());
   /** Sends the price shown for each job, with one id per job and press. A job without a price has none to agree to. */

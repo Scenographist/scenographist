@@ -55,8 +55,7 @@ export function reasonWords(job: JobChild): string | null {
   return null;
 }
 
-/** Reported percent, or null: stored as 0 to 1 or as a percentage. */
-export const percent = (progress: number | null) =>
-  progress === null ? null : Math.round(Math.min(100, Math.max(0, progress > 1 ? progress : progress * 100)));
+/** Reported percent, or null: 0 is also what is stored before any report. A value below 1 is a fraction; 1 is 1%. */
+export const percent = (progress: number | null) => (progress ? Math.round(Math.min(100, progress < 1 ? progress * 100 : progress)) : null);
 
 export const askedAt = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });

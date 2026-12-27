@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Box } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { askedAt, chargeWords, kindWords, renderName, type ListedJob } from "./job-words";
 import { RenderLinks } from "./render-links";
+import { ShowMore } from "./show-more";
 
 const SHOWN = 6;
 const FILTERS = [
@@ -27,6 +28,7 @@ function Preview({ kind, url, at }: { kind: string; url: string | null | undefin
 export function Finished({ jobs, nameOf, onOpen }: { jobs: ListedJob[]; nameOf: (id: string) => string | null | undefined; onOpen: (id: string) => void }) {
   const [kind, setKind] = useState<string | null>(null);
   const [all, setAll] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
   const rows = jobs.filter((job) => job.status === "succeeded" && (!kind || kindWords(job) === kind));
   const shown = all ? rows : rows.slice(0, SHOWN);
   return (
@@ -47,7 +49,7 @@ export function Finished({ jobs, nameOf, onOpen }: { jobs: ListedJob[]; nameOf: 
       {!rows.length && (
         <p className="text-sm text-muted-foreground">{kind ? `No finished ${kind === "Picture" ? "pictures" : "3D objects"} among your newest 50 jobs.` : "Nothing has finished among your newest 50 jobs."}</p>
       )}
-      <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+      <ul ref={list} className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {shown.map((job) => {
           const what = kindWords(job), name = renderName(what, nameOf(job.id)), at = askedAt(job.createdAt);
           return (
@@ -64,7 +66,7 @@ export function Finished({ jobs, nameOf, onOpen }: { jobs: ListedJob[]; nameOf: 
           );
         })}
       </ul>
-      {rows.length > shown.length && <Button variant="outline" className="min-h-11" onClick={() => setAll(true)}>Show {rows.length - shown.length} more</Button>}
+      <ShowMore count={rows.length - shown.length} list={list} onShow={() => setAll(true)} />
     </section>
   );
 }

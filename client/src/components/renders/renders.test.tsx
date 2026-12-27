@@ -31,15 +31,15 @@ const tree = (jobs: JobChild[], over: Partial<JobTree> = {}): JobTree => ({
   ...over,
 });
 let posts: { url: string; body: { confirm?: { credits: number; operationId: string } & Record<string, { credits: number; operationId: string }> } }[];
-function open(data: { tree: JobTree | (() => JobTree | Response); list?: ListedJob[] | (() => ListedJob[] | Response); post?: () => Response }) {
+function open(data: { tree: JobTree | ((url: string) => JobTree | Response); list?: ListedJob[] | (() => ListedJob[] | Response); post?: () => Response; detail?: unknown }) {
   posts = [];
-  const value = (v: unknown) => (typeof v === "function" ? v() : v);
+  const value = (v: unknown, url?: string) => (typeof v === "function" ? v(url) : v);
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") {
       posts.push({ url, body: JSON.parse(String(init.body)) });
       return data.post!();
     }
-    const body = url.startsWith("/api/jobs/tree") ? value(data.tree) : url === "/api/generate/jobs" ? value(data.list ?? []) : null;
+    const body = url.startsWith("/api/jobs/tree") ? value(data.tree, url) : url === "/api/generate/jobs" ? value(data.list ?? []) : url.endsWith("/detail") ? data.detail : null;
     return body instanceof Response ? body : new Response(JSON.stringify(body), { status: body ? 200 : 404 });
   }));
   const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false, staleTime: Infinity } } });
@@ -59,6 +59,8 @@ it("says only what the charge record proves", () => {
 it("uses plain names, also for jobs from before kinds were stored, and reads both ways progress is stored", () => {
   expect([{ kind: "object" }, { kind: "image" }, { kind: "prompt", mode: "3D" }, { kind: "unheard-of" }].map(kindWords)).toEqual(["3D object", "Picture", "3D object", "Job"]);
   expect([percent(null), percent(0.4), percent(60)]).toEqual([null, 40, 60]);
+  // The server stores whole percent and 0 until something is reported.
+  expect([percent(0), percent(1), percent(2)]).toEqual([null, 1, 2]);
   expect(reasonWords(job({ status: "failed" }))).toBe("Why it failed: no reason was recorded.");
   expect(reasonWords(job({ status: "failed", reconciliationRequired: true }))).toMatch(/cannot be tried again/);
 });
@@ -196,4 +198,71 @@ it("reads the finished list again when a running job ends", async () => {
   ended = true;
   expect(await screen.findByTestId("finished-card", {}, { timeout: 5000 })).toBeTruthy();
   expect(screen.getByText("Nothing is waiting, running or failed.")).toBeTruthy();
+});
+
+it.each([
+  ["a status in the address", "/queue?status=failed", () => {}],
+  ["the flat table", "/queue", () => {
+    fireEvent.click(screen.getByRole("button", { name: "All job details" }));
+    fireEvent.click(screen.getByRole("button", { name: "Flat table" }));
+  }],
+  ["a later page", "/queue", async () => {
+    fireEvent.click(screen.getByRole("button", { name: "All job details" }));
+    fireEvent.click(await screen.findByRole("button", { name: "More scenes" }));
+  }],
+])("keeps both lists current with %s", async (_, address, choose) => {
+  window.history.replaceState({}, "", address);
+  let ended = false;
+  const old = job({ id: "old", objectName: "Bench", status: "failed", error: "Timed out" });
+  open({
+    // As the server does, "active" speaks only for the rows in that answer.
+    tree: (url) => (url.includes("?") ? tree([old]) : tree([old, job({ status: ended ? "succeeded" : "running" })], { active: !ended, nextCursor: "20" })),
+    list: () => [listed({ id: "job-1", status: ended ? "succeeded" : "running" })],
+  });
+  await screen.findByRole("button", { name: "Cancel: Plinth · 3D object" });
+  await choose();
+  ended = true;
+  expect(await screen.findByTestId("finished-card", {}, { timeout: 5000 })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Cancel: Plinth · 3D object" })).toBeNull();
+}, 10_000);
+
+it("reads a filtered tree again when a running job fails", async () => {
+  window.history.replaceState({}, "", "/queue?status=failed");
+  let ended = false;
+  const row = () => job({ status: ended ? "failed" : "running", error: ended ? "Timed out" : null });
+  open({ list: [listed({})], tree: (url) => (url.includes("?") ? tree(ended ? [row()] : []) : tree([row()], { active: !ended })) });
+  expect(await screen.findByTestId("filtered-empty")).toBeTruthy();
+  ended = true;
+  await waitFor(() => expect(screen.queryByTestId("filtered-empty")).toBeNull(), { timeout: 5000 });
+  expect(screen.getAllByText("Timed out").length).toBeGreaterThan(0);
+}, 10_000);
+
+it("Show more moves focus to the first new row, not to the page", async () => {
+  const ids = Array.from({ length: 12 }, (_, i) => String(i));
+  open({
+    tree: tree(ids.map((id) => job({ id, objectName: `Seat ${id}`, status: "failed" }))),
+    list: ids.slice(0, 9).map((id) => listed({ id, sceneId: null })),
+  });
+  for (const [row, had, count] of [["not-finished-row", 10, 2], ["finished-card", 6, 3]] as const) {
+    await screen.findAllByTestId(row);
+    const more = screen.getByRole("button", { name: `Show ${count} more` });
+    more.focus();
+    fireEvent.click(more);
+    const rows = screen.getAllByTestId(row);
+    expect(rows).toHaveLength(had + count);
+    expect(rows[had].contains(document.activeElement)).toBe(true);
+  }
+});
+
+it("Details gives the recorded charge of a job the tree does not hold", async () => {
+  const charge = { state: "settled", credits: 20, reason: null } as const;
+  open({ tree: tree([job({ id: "other" })]), list: [listed({ charge })], detail: { id: "done-1", charge, request: {}, timeline: [], outputs: [], triangles: null, boundingBox: null } });
+  fireEvent.click(within(await screen.findByTestId("finished-card")).getByRole("button", { name: /^Details/ }));
+  await waitFor(() => expect(screen.getByLabelText("Job facts").textContent).toMatch(/Settled20$/));
+});
+
+it("does not say nothing is running when the tree is not available", async () => {
+  open({ tree: tree([], { available: false }), list: [listed({ status: "running" })] });
+  expect(await screen.findByText(/^This list is not available/)).toBeTruthy();
+  expect(screen.queryByText("Nothing is waiting, running or failed.")).toBeNull();
 });

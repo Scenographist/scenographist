@@ -154,7 +154,9 @@ tree grouped by scene, with a flat table toggle.
   selected job (or reload after a load error), Shift+R retry all eligible,
   1/2/3 detail tabs, arrow keys move between rows and expand or collapse
   scenes and superseded groups, Enter opens the selected row.
-- The tree polls only while a job is queued or running.
+- The unfiltered first page of the tree polls while it has a queued or running
+  job, whatever the filters or view, so Not finished stays current. A filtered
+  tree or a later page also polls while it shows one.
 
 Endpoints:
 

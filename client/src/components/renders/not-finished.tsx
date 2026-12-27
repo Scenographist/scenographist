@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 import type { JobChild, JobTree } from "@shared/schema";
 import { askedAt, chargeWords, kindWords, percent, reasonWords, renderName, STATUS_WORDS } from "./job-words";
 import { RenderLinks } from "./render-links";
+import { ShowMore } from "./show-more";
 
 const SHOWN = 10;
 
@@ -28,6 +29,7 @@ export function NotFinished({
   onOpen: (id: string) => void;
 }) {
   const [all, setAll] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
   const rows = tree.scenes
     .flatMap((scene) => scene.jobs.map((job) => ({ job, scene })))
     .filter(({ job }) => STATUS_WORDS[job.status] && !job.superseded && !left(job))
@@ -40,8 +42,12 @@ export function NotFinished({
         Not finished{!tree.nextCursor && rows.length > 0 && ` · ${rows.length}`}
       </h2>
       {tree.nextCursor && <p className="text-xs text-muted-foreground">From your most recent scenes. Older ones are under All job details.</p>}
-      {!rows.length && <p className="text-sm text-muted-foreground">Nothing is waiting, running or failed.</p>}
-      <ul className="space-y-2.5">
+      {!rows.length && (
+        <p className="text-sm text-muted-foreground">
+          {tree.available ? "Nothing is waiting, running or failed." : "This list is not available. The flat table under All job details has your newest 50 jobs."}
+        </p>
+      )}
+      <ul ref={list} className="space-y-2.5">
         {shown.map(({ job, scene }) => {
           const name = renderName(kindWords(job), job.objectName);
           const why = reasonWords(job);
@@ -83,7 +89,7 @@ export function NotFinished({
           );
         })}
       </ul>
-      {rows.length > shown.length && <Button variant="outline" className="min-h-11" onClick={() => setAll(true)}>Show {rows.length - shown.length} more</Button>}
+      <ShowMore count={rows.length - shown.length} list={list} onShow={() => setAll(true)} />
     </section>
   );
 }
