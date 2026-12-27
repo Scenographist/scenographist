@@ -34,6 +34,9 @@ export interface ExportContext {
    * read instead, as it was then.
    */
   take?: TakeSource;
+  /** The pack, and the snapshot before its options. Set when a file is written. */
+  kind?: PackKind;
+  original?: Scene;
 }
 
 /** A take's identity as a package froze it: every file states this, not the live row. */

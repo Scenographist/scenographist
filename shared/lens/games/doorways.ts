@@ -2,7 +2,9 @@
  * Doors cut the walls they belong to (#377, #562). A door is an opening whose
  * type is "door" and whose parent is a visible wall box. It cuts the wall's
  * whole thickness, so a player can walk through and the exported wall shows
- * the hole. A window stays solid: a player should not pass through glass.
+ * the hole. A window stays solid to a player, who should not pass through
+ * glass, but `openingCuts` cuts it too, for everything that is only looked at
+ * or measured (#543).
  */
 import { objectBox, type SceneObject } from "../../scene";
 import { openingType, rotate, type Vec3 } from "../geometry";
@@ -20,7 +22,8 @@ export interface WallCut {
 const EPS = 1e-6;
 const axes: Vec3[] = [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }];
 const dot = (a: Vec3, b: Vec3) => a.x * b.x + a.y * b.y + a.z * b.z;
-const isDoor = (o: SceneObject) => o.visible && o.kind === "opening" && openingType(o) === "door";
+const isOpening = (o: SceneObject) => o.visible && o.kind === "opening";
+const isDoor = (o: SceneObject) => isOpening(o) && openingType(o) === "door";
 
 /** The door on the wall's face, or null when it is turned out of the wall or misses it. */
 function hole(wall: SceneObject, door: SceneObject, along: "x" | "z"): FaceRect | null {
@@ -34,6 +37,8 @@ function hole(wall: SceneObject, door: SceneObject, along: "x" | "z"): FaceRect 
   const [s, t] = along === "x" ? [0, 2] : [2, 0];
   const length = along === "x" ? wall.size.width : wall.size.depth, thickness = along === "x" ? wall.size.depth : wall.size.width;
   if (Math.abs(at[t]) >= half[t] + thickness / 2 - EPS) return null;
+  // A window that stops inside the wall is a niche, not a hole.
+  if (!isDoor(door) && Math.abs(at[t]) > half[t] - thickness / 2 + EPS) return null;
   const rect = {
     s0: Math.max(-length / 2, at[s] - half[s]), s1: Math.min(length / 2, at[s] + half[s]),
     y0: Math.max(-wall.size.height / 2, at[1] - half[1]), y1: Math.min(wall.size.height / 2, at[1] + half[1]),
@@ -44,10 +49,15 @@ const edges = (limit: number, values: number[]) =>
   [-limit, ...values, limit].sort((a, b) => a - b).filter((v, i, all) => i === 0 || v - all[i - 1] > EPS);
 
 /** Every cut wall by ID, and which wall each cutting door belongs to. */
-export function doorCuts(objects: SceneObject[]) {
+export const doorCuts = (objects: SceneObject[]) => cutsOf(objects, isDoor);
+/** The same, with windows cut as well as doors: the wall as it looks and measures. */
+export const openingCuts = (objects: SceneObject[]) => cutsOf(objects, isOpening);
+export type OpeningCuts = ReturnType<typeof cutsOf>;
+
+function cutsOf(objects: SceneObject[], cuts: (o: SceneObject) => boolean) {
   const byId = new Map(objects.map((o) => [o.id, o]));
   const holes = new Map<string, { door: string; rect: FaceRect }[]>();
-  for (const door of objects.filter(isDoor)) {
+  for (const door of objects.filter(cuts)) {
     const wall = door.parentId ? byId.get(door.parentId) : undefined;
     if (!wall?.visible || wall.kind !== "wall" || wall.asset) continue;
     const rect = hole(wall, door, wall.size.width >= wall.size.depth ? "x" : "z");
@@ -88,11 +98,15 @@ export function wallPieces({ s, y, solid }: WallCut): FaceRect[] {
 }
 
 /** Doors that stand in a visible wall and do not cut it, so a player is stopped. */
-export function blockedDoors(objects: SceneObject[]): SceneObject[] {
-  const { doors } = doorCuts(objects);
+export const blockedDoors = (objects: SceneObject[]) => uncut(objects, isDoor);
+/** Openings of either type that stand in a visible wall and do not cut it, so the wall is written whole there. */
+export const uncutOpenings = (objects: SceneObject[]) => uncut(objects, isOpening);
+
+function uncut(objects: SceneObject[], among: (o: SceneObject) => boolean): SceneObject[] {
+  const { doors } = cutsOf(objects, among);
   const walls = objects.filter((o) => o.visible && o.kind === "wall").map((o) => objectBox(o));
   return objects.filter((o) => {
-    if (!isDoor(o) || doors.has(o.id)) return false;
+    if (!among(o) || doors.has(o.id)) return false;
     const b = objectBox(o);
     return walls.some((w) => (["x", "y", "z"] as const).every((k) => Math.min(b.max[k], w.max[k]) - Math.max(b.min[k], w.min[k]) > EPS));
   });

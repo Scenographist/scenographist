@@ -46,6 +46,7 @@ test("previews a frozen still camera at desktop and phone widths", async ({ page
   await expect(picker.getByText("Draft camera")).toHaveCount(0);
   await expect(dialog.getByText(new RegExp(`Gallery framing · Revision ${take.sceneRevision}`))).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Render", exact: true })).toBeDisabled();
+  await expect(dialog.getByTestId("still-availability")).toContainText("none is ready here");
   await dialog.getByRole("button", { name: "Show manual preview" }).press("Enter");
   const caption = dialog.getByText(/Manual framing preview/);
   const preview = caption.locator("..");
