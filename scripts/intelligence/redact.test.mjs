@@ -205,7 +205,7 @@ test('no part of a credential survives a spelling that is hard to read', () => {
 
 test('what redaction does not recognise is written down, not claimed', () => {
   const a = `${filler('k', 10)}1`;
-  for (const text of [`the password is ${a}`, `mysql -p${a}`, Buffer.from(`password=${a}`).toString('base64'), `https://h.test/cb?code=${a}`, 'password=abc', `Authorization%3A%20Basic%20${a}`, `Cookie%3A%20sid%3D${a}`, `Cookie: ${a}`, `\u001b[32mCookie\u001b[0m: sid=${a}`, `cookies = {"sid":"${a}"}`, `Coo\u200bkie: sid=${a}`, `Cookie\uff1a sid=${a}`, `cookie = plain; sid=${a}`, `other -b sid=${a}`, `x[2J${['gh', 'p_', filler('gh', 36)].join('')}`])
+  for (const text of [`the password is ${a}`, `mysql -p${a}`, Buffer.from(`password=${a}`).toString('base64'), `https://h.test/cb?code=${a}`, 'password=abc', `Authorization%3A%20Basic%20${a}`, `Cookie%3A%20sid%3D${a}`, `Cookie: ${a}`, `\u001b[32mCookie\u001b[0m: sid=${a}`, `cookies = {"sid":"${a}"}`, `Coo\u200bkie: sid=${a}`, `Cookie\uff1a sid=${a}`, `cookie = plain; sid=${a}`, `other -b sid=${a}`, `curl -b=sid=${a}`, `cookies['sid'] = '${a}'`, `res.cookie('sid', '${a}')`, `h.test\tFALSE\t/\tTRUE\t0\tsid\t${a}`, `cookie: |\n  sid=${a}`, `x[2J${['gh', 'p_', filler('gh', 36)].join('')}`])
     assert.equal(redactString(text).text, text);
   for (const value of [{ name: 'PASSWORD', value: a }, ['--password', a], { name: 'Cookie', value: `sid=${a}` }]) assert.deepEqual(redactValue(value).value, value);
 });
@@ -236,19 +236,30 @@ test('cookie headers and signed URLs lose the credential and nothing outside it'
     ['xsig=1234567890', 'xsig=1234567890'],
     [`Cookie: plain; sid=${a}`, 'Cookie: [REDACTED:cookie-header]'],
     // Spaces around the signs, "=" for ":", the old header name, and curl's own flags.
-    [`Cookie :  sid = ${a} ; t = ${b}`, 'Cookie :  [REDACTED:cookie-header]'],
-    [`Cookie2: sid=${a}`, 'Cookie2: [REDACTED:cookie-header]'],
-    [`document.cookie = "sid=${a}; t=${b}"; go()`, 'document.cookie = "[REDACTED:cookie-header]"; go()'],
-    [`Cookie => sid=${a}`, 'Cookie => [REDACTED:cookie-header]'],
-    [`curl -b 'sid=${a}; t=${b}' https://h.test`, "curl -b '[REDACTED:cookie-header]' https://h.test"],
-    [`curl --cookie "sid=${a}" https://h.test`, 'curl --cookie "[REDACTED:cookie-header]" https://h.test'],
-    [`curl --cookie=sid=${a}`, 'curl --cookie=[REDACTED:cookie-header]'],
-    [`curl -sb 'sid=${a}' https://h.test`, "curl -sb '[REDACTED:cookie-header]' https://h.test"],
-    [`curl https://h.test -bsid=${a}`, 'curl https://h.test -b[REDACTED:cookie-header]'],
-    [`curl 'https://h.test' \\\n  -b sid=${a}`, "curl 'https://h.test' \\\n  -b [REDACTED:cookie-header]"],
-    [`Cookies: sid=${a}`, 'Cookies: [REDACTED:cookie-header]'],
-    [`const cookieHeader = "sid=${a}";`, 'const cookieHeader = "[REDACTED:cookie-header]";'],
-    [`Cookie -> sid=${a}`, 'Cookie -> [REDACTED:cookie-header]'],
+    [`Cookie :  sid = ${a} ; t = ${b}`, 'Cookie :  [REDACTED:cookie-value]'],
+    [`Cookie2: sid=${a}`, 'Cookie2: [REDACTED:cookie-value]'],
+    [`document.cookie = "sid=${a}; t=${b}"; go()`, 'document.cookie = "[REDACTED:cookie-value]"; go()'],
+    [`Cookie => sid=${a}`, 'Cookie => [REDACTED:cookie-value]'],
+    [`curl -b 'sid=${a}; t=${b}' https://h.test`, "curl -b '[REDACTED:cookie-value]' https://h.test"],
+    [`curl --cookie "sid=${a}" https://h.test`, 'curl --cookie "[REDACTED:cookie-value]" https://h.test'],
+    [`curl --cookie=sid=${a}`, 'curl --cookie=[REDACTED:cookie-value]'],
+    [`curl -sb 'sid=${a}' https://h.test`, "curl -sb '[REDACTED:cookie-value]' https://h.test"],
+    [`curl https://h.test -bsid=${a}`, 'curl https://h.test -b[REDACTED:cookie-value]'],
+    [`curl 'https://h.test' \\\n  -b sid=${a}`, "curl 'https://h.test' \\\n  -b [REDACTED:cookie-value]"],
+    [`Cookies: sid=${a}`, 'Cookies: [REDACTED:cookie-value]'],
+    [`const cookieHeader = "sid=${a}";`, 'const cookieHeader = "[REDACTED:cookie-value]";'],
+    [`Cookie -> sid=${a}`, 'Cookie -> [REDACTED:cookie-value]'],
+    // The value on the next line, a digit in the flags, a space inside the quote, longer names.
+    [`curl -b \\\n 'sid=${a}'`, "curl -b \\\n '[REDACTED:cookie-value]'"],
+    [`curl -4b sid=${a}`, 'curl -4b [REDACTED:cookie-value]'],
+    [`-b ' sid=${a}'`, "-b ' [REDACTED:cookie-value]'"],
+    [`curl -b $'sid=${a}' u`, "curl -b $'[REDACTED:cookie-value]' u"],
+    [`sessionCookie = 'sid=${a}'; session_cookie = "sid=${b}"`, 'sessionCookie = \'[REDACTED:cookie-value]\'; session_cookie = "[REDACTED:cookie-value]"'],
+    [`setopt(c, CURLOPT_COOKIE, "sid=${a}")`, 'setopt(c, CURLOPT_COOKIE, "[REDACTED:cookie-value]")'],
+    // These run last, so a bare value to the end of the line does not hide the start of another secret.
+    [`curl u -b sid=1 -d password="first\n${a}"`, 'curl u -b [REDACTED:cookie-value]'],
+    [`login(cookies=dict(a=1), password=\n "${a}")`, 'login(cookies=[REDACTED:cookie-value]\n "[REDACTED:assignment]")'],
+    [`curl -b sid=1 -H "Authorization:\n ${a}"`, 'curl -b [REDACTED:cookie-value]\n [REDACTED:authorization-value]'],
     // Longer than any cap: nothing of it stays, and nothing is left to find.
     [`Cookie: ${'k=v; '.repeat(3000)}\nok`, 'Cookie: [REDACTED:cookie-header]\nok'],
     [`Cookie: sid=${'q'.repeat(9000)}`, 'Cookie: [REDACTED:cookie-header]'],
@@ -268,6 +279,8 @@ test('cookie headers and signed URLs lose the credential and nothing outside it'
     ['git checkout -b feature=one', 'git checkout -b feature=one'],
     ['mount -b a=b; rm c=d', 'mount -b a=b; rm c=d'],
     ['const cookie = parse(h); const a = 1;', 'const cookie = parse(h); const a = 1;'],
+    ['cookie => cookie.name === id', 'cookie => cookie.name === id'],
+    ['const cookies = list.map(c => c.id); a = 1', 'const cookies = list.map(c => c.id); a = 1'],
     ['cookies = 3 of 4 loaded, retries=2', 'cookies = 3 of 4 loaded, retries=2'],
     ['cfat_configuration_settings_default_value', 'cfat_configuration_settings_default_value'],
     ['a signature = b, design=1', 'a signature = b, design=1'],
@@ -290,6 +303,7 @@ test('every pattern has a positive case in the fixture or here, and each kind is
     'gitlab-token': ['gl', 'pat-', filler('gl', 20)].join(''),
     'cloudflare-token': ['cf', 'ut_', filler('cf', 40)].join(''),
     'cookie-header': `Cookie: session=${filler('ck', 24)}; theme=dark`,
+    'cookie-value': `curl -b "session=${filler('cv', 24)}"`,
     'url-signature': `https://x.blob.core.windows.net/a.zip?se=2026&sig=${filler('sig', 40)}&sp=r`,
     'npm-token': ['np', 'm_', filler('n', 36)].join(''),
     'bearer-token': `Bearer ${SECRETS.BEARER}`,
@@ -423,6 +437,7 @@ test('worst-case strings at the 256 KiB string limit are scanned in linear time'
     '-b '.repeat(Math.floor(n / 3)),
     `curl${' -b a'.repeat((n - 4) / 5)}`,
     'curl '.repeat(Math.floor(n / 5)),
+    ...['-bbbbbbbb ', '-b "a=b" ', 'curl -b a=1\n', '-b \\\n'].map((s) => s.repeat(Math.floor(n / s.length))),
     `token=${'a,'.repeat((n - 6) / 2)}`,
     'token=a&'.repeat(Math.floor(n / 8)),
     'token="'.repeat(Math.floor(n / 7)),
@@ -430,10 +445,12 @@ test('worst-case strings at the 256 KiB string limit are scanned in linear time'
     '&signature=aaaaaaa'.repeat(Math.floor(n / 18)),
     ...['a://b:c', 'a://', 'eyJ.', 'a.', '%25', 'password="\n', 'password: |\n a\n', 'password%22', 'password=\`', '--password ', '-u a:', 'authorization: a', 'pass=', 'a_', '\\\\', 'Cookie: a=b;\n ', '\\n', '\\u001b[', '[1;', '[31m', '%2525', '%255C', '%1B%5B', '\\nauthorization:' + '\\'.repeat(16), '\\n--password '].map((s) => s.repeat(Math.floor(n / s.length))),
   ];
+  // Processor time: other programs on a busy machine do not count.
   const time = (s) => {
-    const started = performance.now();
+    const started = process.cpuUsage();
     redactString(s);
-    return performance.now() - started;
+    const { user, system } = process.cpuUsage(started);
+    return (user + system) / 1000;
   };
   for (const s of inputs) {
     const ms = time(s);

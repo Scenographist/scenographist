@@ -49,25 +49,37 @@ const shape = (source) => new RegExp(START + source, 'g');
 // to the end of the line when it is not (a cookie value may hold quotes). The
 // value must start with a "name=" or a "name;", so prose after "cookie:" stays;
 // one that starts with a mark, or an e-mail address that becomes one, is read
-// on, so a mark cannot hide a pair. "cookie =" and curl's -b and --cookie take
-// the same pairs, but a bare value there must start with a "name=", because
-// "cookie = parse(h);" is code. Other commands have a -b too: a bare one counts
-// only after "curl" on its line, or at the start of a line, where a copied curl
-// command goes on.
+// on, so a mark cannot hide a pair.
 const COOKIES = (() => {
-  const pairs = (char, code) => `(?=(?:\\[REDACTED:|${code ? '' : `${char('\\s=;')}{0,512};|`}${char('\\s=;@')}{1,64}@)${char('=')}{0,512}=|${char('\\s=;')}{1,512}[ \\t]{0,8}=)`;
-  const body = (stop, code) => pairs((not) => `(?:(?!${stop})[^\\r\\n${not}])`, code) + `(?:(?!${stop})[^\\r\\n])+`;
+  const pairs = (char) => `(?=(?:\\[REDACTED:|${char('\\s=;')}{0,512};|${char('\\s=;@')}{1,64}@)${char('=')}{0,512}=|${char('\\s=;')}{1,512}=)`;
+  const body = (stop) => pairs((not) => `(?:(?!${stop})[^\\r\\n${not}])`) + `(?:(?!${stop})[^\\r\\n])+`;
   const quoted = [['\\\\"', '\\\\"'], ["\\\\'", "\\\\'"], ['(?<!\\\\)"', '(?<!\\\\)"'], ["(?<!\\\\)'", "(?<!\\\\)'"]].map(([open, close]) => `(?<=${open})${body(close)}`);
-  const bare = (code) => `(?![\\s\\\\"'])(?<!["'])${body('[\\r\\n]', code)}`;
-  const name = `${WORD}cookies?2?(?:[-_]?(?:header|string))?(?:\\\\?["'])?[ \\t]{0,8}`;
-  const rule = (before, ...values) => new RegExp(`(${before}[ \\t]{0,64}(?:\\\\?["'])?)(?:${values.join('|')})`, 'gi');
-  return [
-    rule(`(?:${name}:|HTTP_COOKIE[ \\t]{0,8}[:=])`, ...quoted, `${bare(false)}(?:\\r?\\n[ \\t]+[^\\r\\n]+)*`),
-    rule(`(?:${name}(?:=>?|->)|(?<![\\w-])--cookie[ \\t=])`, ...quoted, bare(true)),
-    rule('(?<![\\w-])-[A-Za-z]{0,8}b', ...quoted),
-    // Looks back only once a flag is found, so that a long line stays quick.
-    rule('(?<![\\w-])-[A-Za-z]{0,8}b(?<=(?:\\bcurl\\b[^\\r\\n]{0,1000}|(?:^|[\\r\\n])[ \\t]{0,64})-[A-Za-z]{0,8}b)', bare(true)),
-  ];
+  const bare = `(?![\\s\\\\"'])(?<!["'])${body('[\\r\\n]')}(?:\\r?\\n[ \\t]+[^\\r\\n]+)*`;
+  return new RegExp(`((?:${WORD}cookie(?:\\\\?["'])?[ \\t]{0,8}:|HTTP_COOKIE[ \\t]{0,8}[:=])[ \\t]{0,64}(?:\\\\?["'])?)(?:${[...quoted, bare].join('|')})`, 'gi');
+})();
+
+// Cookies in other spellings: "cookie =", "=>" and "->", longer names, and the
+// flags -b and --cookie. A bare value must start with a "name=", because
+// "cookie = parse(h);" is code. Other commands have a -b too: there a bare one
+// counts only after "curl" on its line, or at the start of a line, where a
+// copied curl command goes on. Its value goes to the end of the line, so this
+// runs last: what an earlier pattern needs to find a secret is still there.
+const COOKIE_VALUES = (() => {
+  const starts = (stop, first) => {
+    const char = (not) => `(?:(?!${stop})[^\\r\\n${not}])`;
+    return `(?=(?:\\[REDACTED:|${char('\\s=;@')}{1,64}@)${char('=')}{0,512}=|${first(char)})`;
+  };
+  const body = (stop, first) => `${starts(stop, first)}(?:(?!${stop})[^\\r\\n])+`;
+  const name = (char) => `${char('\\s=;')}{1,512}[ \\t]{0,8}=`;
+  const quoted = [['\\\\"', '\\\\"'], ["\\\\'", "\\\\'"], ['(?<!\\\\)"', '(?<!\\\\)"'], ["(?<!\\\\)'", "(?<!\\\\)'"]]
+    .map(([open, close]) => `(?<=${open}[ \\t]{0,8})(?![ \\t])${body(close, (char) => `${char('\\s=;')}{0,512};${char('=')}{0,512}=|${name(char)}`)}`);
+  const code = (char) => `${name(char)}(?![=>])`;
+  const bare = `(?![\\s\\\\"'])(?<!["'][ \\t]{0,8})${body('[\\r\\n]', code)}`;
+  const names = `${WORD}(?:[A-Za-z0-9]{1,32}[-_]|[A-Za-z0-9]{1,32}(?=C))?cookies?2?(?:[-_]?(?:header|string|str))?(?:\\\\?["'])?[ \\t]{0,8}(?::|=>?|->)`;
+  const flag = '(?<![\\w-])-[A-Za-z0-9#]{0,8}b';
+  const next = '(?:[ \\t]{0,64}\\\\\\r?\\n)?';
+  const flags = `(?:(?<![\\w-])--cookie(?=[ \\t=\\\\])=?|${flag}(?=${next}[ \\t]{0,64}(?:\\$?["']|\\\\["'])|(?=${next}[ \\t]{0,64}${starts('[\\r\\n]', code)})(?<=(?:\\bcurl\\b[^\\r\\n]{0,1000}|(?:^|[\\r\\n])[ \\t]{0,64})${flag})))${next}`;
+  return new RegExp(`((?:${names}|CURLOPT_COOKIE[ \\t]{0,8},|${flags})[ \\t]{0,64}(?:\\$?\\\\?["'][ \\t]{0,8})?)(?:${[...quoted, bare].join('|')})`, 'gi');
 })();
 
 // A credential's value in text. A quoted one goes to its closing quote. A bare
@@ -127,7 +139,8 @@ function hideUserinfo(run) {
 
 /**
  * Ordered: specific shapes first, then header and URL credentials, then
- * generic "name = value" assignments, then e-mail addresses. Every quantifier
+ * generic "name = value" assignments, then e-mail addresses, then cookies in
+ * other spellings. Every quantifier
  * is bounded or anchored to a fixed prefix (a value is taken to its end: a cap
  * would leave the rest of a long one in clear), so a 256 KiB string is scanned in
  * linear time (redact.test.mjs measures it).
@@ -147,7 +160,11 @@ export const PATTERNS = Object.freeze([
   // This app's own: an API token, and a connected app's access and refresh tokens (worker/routes/tokens.ts, worker/services/oauth.ts).
   { kind: 'app-token', re: shape('sg[tor]_[A-Za-z0-9_-]{20,}') },
   { kind: 'jwt', re: shape('eyJ[A-Za-z0-9_-]{16,}(?:\\.[A-Za-z0-9_-]+){0,4}') },
-  { kind: 'cookie-header', re: COOKIES, keep: 1 },
+  {
+    kind: 'cookie-header',
+    re: COOKIES,
+    keep: 1,
+  },
   // The signature of a signed storage URL is the credential.
   { kind: 'url-signature', re: new RegExp(`((?:[?&;]|\\\\u0026|%3F|%26)(?:sig|signature|x-(?:amz|goog)-signature)(?:=|%3D))${NOT_MARK}[^\\s"'&]{4,}`, 'gi'), keep: 1 },
   {
@@ -174,6 +191,7 @@ export const PATTERNS = Object.freeze([
     keep: 1,
   },
   { kind: 'email', re: /\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}\b/g },
+  { kind: 'cookie-value', re: COOKIE_VALUES, keep: 1 },
 ]);
 
 // Keys whose value is replaced whole, whatever its type: the last snake_case
@@ -195,8 +213,8 @@ export function redactString(text) {
   let out = text;
   for (let pass = 0; pass < 5; pass++) {
     const before = out;
-    for (const { kind, re, keep, replace } of PATTERNS) for (const one of [re].flat()) {
-      out = out.replace(one, (...m) => {
+    for (const { kind, re, keep, replace } of PATTERNS) {
+      out = out.replace(re, (...m) => {
         const own = replace?.(m[0]);
         if (own === null) return m[0];
         redactions[kind] = (redactions[kind] ?? 0) + 1;
