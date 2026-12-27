@@ -38,6 +38,7 @@ import {
   sceneTools,
   type ToolCall,
 } from "../../shared/scene-tools";
+import { resized } from "../../shared/resize";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { UNDRESSED_KINDS, type Quality } from "../../shared/dress";
 
@@ -60,6 +61,8 @@ interface RowBase {
 export interface OperationRow extends RowBase {
   kind: "operation";
   op: SceneOp | null;
+  /** Every operation of this row, when it takes more than `op`. They are saved and undone together. */
+  ops?: SceneOp[];
   changes: Change[];
   credits: number;
   free: boolean;
@@ -98,6 +101,9 @@ export function rowSummary(row: Pick<OperationRow, "tool" | "objectName" | "chan
   const changes = row.changes.map(describeChange).filter((s) => s !== "removed");
   return [`${row.tool} ${row.objectName}`, ...changes, row.credits ? `${row.credits} credits` : "free"].join(", ");
 }
+
+/** What a row saves. Empty for a row that starts a job instead. */
+export const rowOps = (row: Pick<OperationRow, "op" | "ops">): SceneOp[] => row.ops ?? (row.op ? [row.op] : []);
 
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-9;
 function changesOf(op: SceneOp, before: SceneObject | undefined, after: SceneObject | undefined): Change[] {
@@ -241,10 +247,15 @@ export function planCommands(
         message: `Object not found: ${opId}`,
         objectIds: [opId],
       });
+    let ops = [op];
+    if (op.type === "resize" && input.keepBase) {
+      const { position } = resized(object!, op.size);
+      if (position.y !== object!.position.y) ops = [op, { type: "move", id: opId, position }];
+    }
     let next: Scene;
     let along = 0;
     try {
-      const full = carryMounted(scene, [op]);
+      const full = carryMounted(scene, ops);
       along = new Set(full.slice(1).flatMap((o) => ("id" in o && o.id !== opId ? [o.id] : []))).size;
       next = applyOps(scene, full);
     } catch (e) {
@@ -271,6 +282,7 @@ export function planCommands(
       objectId: opId,
       objectName,
       op,
+      ...(ops.length > 1 ? { ops } : {}),
       changes,
       credits: 0,
       free: true,
@@ -567,7 +579,7 @@ export async function applyCommand(
       blocked.map((b) => b.violation ?? { code: "invalid-operation", message: b.reason, objectIds: [b.objectId] }),
     );
   const operations = rows.filter((r): r is OperationRow => r.kind === "operation");
-  const ops = carryMounted(scene, operations.flatMap((r) => (r.op ? [r.op] : [])));
+  const ops = carryMounted(scene, operations.flatMap(rowOps));
   const regenerate = operations.filter((r) => !r.op);
   // Refuse before any write when a provider is not configured.
   for (const r of regenerate) {

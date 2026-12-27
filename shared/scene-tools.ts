@@ -110,11 +110,12 @@ export const sceneTools = [
   tool({
     name: "resize",
     description: "Set an object's box size in metres. The centre stays where it is, so to keep the base in place, also move it by half the change in height.",
-    input: opInput("resize"),
+    // keepBase is for the server's own rules, so it is not in the schema a model reads.
+    input: opInput("resize").extend({ keepBase: z.literal(true).optional() }).strict(),
     jsonSchema: object({ id: idJson, size: sizeJson }, ["id", "size"]),
     spendsCredits: false,
     operation: "resize",
-    toOp: (i) => ({ type: "resize", ...i }) as SceneOp,
+    toOp: ({ keepBase: _, ...i }) => ({ type: "resize", ...i }) as SceneOp,
   }),
   tool({
     name: "rotate",
