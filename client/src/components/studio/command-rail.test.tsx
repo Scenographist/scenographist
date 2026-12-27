@@ -336,6 +336,28 @@ it("apply: a retry after a lost response reuses its operation id; a different se
   expect(operation(3)).not.toBe(operation(1));
 });
 
+it("apply: sends the credits on the card, offers a fresh preview when they changed, and leaves an ended id behind (#1196)", async () => {
+  const { calls, answer, submit } = controlled();
+  await submit("lower the truss");
+  await answer(proposal);
+  await screen.findByLabelText("Proposed operations");
+  const guard = (n: number) => (calls[n].body as { guard: { operationId: string; credits?: number } }).guard;
+  const refused = async (n: number, reason: string) => {
+    fireEvent.click(screen.getByText("Apply selected"));
+    await waitFor(() => expect(calls).toHaveLength(n + 1));
+    await answer({ error: `Refused: ${reason}`, details: { reason, credits: 40 } }, 409);
+    await screen.findByText(new RegExp(`Refused: ${reason}`));
+  };
+  await refused(1, "already_finished");
+  expect(guard(1).credits).toBe(30);
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  await refused(2, "price_changed");
+  expect(guard(2).operationId).not.toBe(guard(1).operationId);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(calls).toHaveLength(4));
+  expect(calls[3].body).toEqual({ instruction: "lower the truss", mentions: [] });
+});
+
 it("apply: a stale preview says nothing was applied and Retry asks for a fresh one", async () => {
   const { calls, answer, submit } = controlled();
   await submit("lower the truss");

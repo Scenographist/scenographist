@@ -4,7 +4,8 @@ import { ApiResponseError, apiRequest } from "./queryClient";
 /** Presses nobody knows the outcome of. Kept outside the panels, which close when another object is selected. */
 const unanswered = new Map<string, string>();
 
-function refusal(error: unknown): string | null {
+/** Why the server refused paid work (docs/credit-lifecycle.md), if it said so. */
+export function refusal(error: unknown): string | null {
   if (!(error instanceof ApiResponseError)) return null;
   try {
     return (JSON.parse(error.message.replace(/^\d{3}:\s*/, "")) as { details?: { reason?: string } }).details?.reason ?? null;

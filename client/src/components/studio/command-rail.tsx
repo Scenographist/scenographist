@@ -12,6 +12,7 @@ import { serverReason } from "@/lib/request-reason";
 import { registerShortcut, useShortcuts } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 import { useCapability } from "@/hooks/use-assistance-availability";
+import { priceChanged, refusal } from "@/lib/paid-request";
 import { Button } from "@/components/ui/button";
 import { CostLine } from "@/components/ui/cost-line";
 import { objectBox, type Scene, type SceneOp } from "@shared/scene";
@@ -60,7 +61,7 @@ export interface Applied {
 interface ApplyBody {
   instruction: string;
   calls: RailCall[];
-  guard: { operationId: string; baseRevision: number };
+  guard: { operationId: string; baseRevision: number; credits?: number };
 }
 
 const value = (c: RailChange, v: RailChange["before"]) =>
@@ -271,7 +272,15 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     const body = { instruction: proposal.request.instruction, calls: selected.map((r) => r.call) };
     const key = JSON.stringify([proposal.revision, body]);
     if (attempt.current?.key !== key) attempt.current = { key, operationId: crypto.randomUUID() };
-    apply.mutate({ typed: text, body: { ...body, guard: { operationId: attempt.current.operationId, baseRevision: proposal.revision } } });
+    const guard = { operationId: attempt.current.operationId, baseRevision: proposal.revision, ...(total ? { credits: total } : {}) };
+    apply.mutate({ typed: text, body: { ...body, guard } }, {
+      onError: (e) => {
+        // The price on the card is old: Retry asks for a fresh preview.
+        if (priceChanged(e)) setFailed(proposal.request);
+        // That id ended without starting anything, so the next press needs its own.
+        if (refusal(e) === "already_finished") attempt.current = undefined;
+      },
+    });
   };
   const applyRef = useRef(applySelected);
   applyRef.current = applySelected;
