@@ -1,6 +1,5 @@
 // Collision meshes for the games lens (#17) and the Engine pack (#20).
 // No DOM and no three.js: compiles under tsconfig.worker.json.
-import { MARK_EQUIPMENT } from "../../equipment/kinds";
 import type { SceneObject } from "../../scene";
 import { add, boxOf, rotate, type Vec3 } from "../geometry";
 import { doorCuts, wallPieces } from "./doorways";
@@ -16,9 +15,10 @@ export interface Collider {
 }
 // Openings are holes (a door also cuts its wall, see doorways.ts), figures are scale references, lens objects
 // (cameras, fixtures, seats, bars) are not level geometry, and a world (#12)
-// is a visual-only splat whose box is the scene footprint, not a solid.
-const nonSolid = new Set<string>([
-  ...MARK_EQUIPMENT,
+// is a visual-only splat whose box is the scene footprint, not a solid. Equipment
+// that only marks a place (MARK_EQUIPMENT) has no body. Written out: the Blender
+// check (scripts/receiving/check_blender.py) has the same list and reads this one.
+const nonSolid = new Set([
   "world",
   "opening",
   "figure",
@@ -26,6 +26,8 @@ const nonSolid = new Set<string>([
   "fixture",
   "lighting_position",
   "seating_block",
+  "rigging_point",
+  "cable",
 ]);
 /**
  * One collider per solid primitive, from kind and size. A ramp is a wedge
