@@ -68,6 +68,9 @@ it("uses one provider intent for concurrent checkout and retry after the provide
   }
   expect(new Set(keys).size).toBe(1);
   expect(new Set(bodies).size).toBe(1);
+  // Back from Stripe the person sees the top of the Studio home, as after signing in.
+  const sent = new URLSearchParams(bodies[0]);
+  expect([sent.get("success_url"), sent.get("cancel_url")]).toEqual(["success", "cancelled"].map((result) => `${TEST_ORIGIN}/dashboard?checkout=${result}`));
   expect(sessions.size).toBe(1);
   await start("price_studio_fixture");
   expect(sessions.size).toBe(1);

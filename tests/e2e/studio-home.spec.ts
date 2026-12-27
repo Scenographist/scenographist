@@ -108,6 +108,25 @@ const atTop = (page: Page, name: string) => expect.poll(() => page.getByRole('he
   return from >= 0 && (from < 40 || scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1);
 }), name).toBe(true);
 
+test('a scene list that arrives while the person types takes neither the focus nor their words', async ({ page, context }) => {
+  await fixtureOwner(context, 'studio-home-late-scenes');
+  await made(context, 'Gallery study', [['Gallery A', 12, 8]]);
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => { answer = resolve; });
+  await page.route('**/api/dashboard/scenes', async (route) => { await held; await route.continue(); });
+  await page.goto('/dashboard?show=scenes');
+  await expect(page.getByRole('status', { name: 'Loading scenes' })).toBeVisible();
+  const box = page.getByRole('textbox', { name: 'Describe a new scene' });
+  await box.click();
+  await page.keyboard.type('A narrow bar ');
+  answer();
+  await expect(page.getByTestId('all-scenes')).toBeVisible();
+  await page.keyboard.type('with brass lamps');
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue('A narrow bar with brass lamps');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
 test('all projects have search, filters and both layouts at every size, by keyboard, and hand over to all scenes', async ({ page, context }) => {
   test.setTimeout(240_000);
   await fixtureOwner(context, 'studio-home-gallery');

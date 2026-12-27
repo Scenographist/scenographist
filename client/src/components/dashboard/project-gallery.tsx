@@ -100,7 +100,8 @@ export function ProjectGallery({ query, list: read, all, scenes, clearFilters }:
         {all ? (
           <div className="flex flex-wrap items-center gap-x-4">
             {scenes && <Link href={SCENES_HREF} className={link}>All scenes</Link>}
-            <Link href="/dashboard" className={link} onClick={focusHeading}>Show fewer projects</Link>
+            {/* With no more than the short form shows, only the tools below go away. */}
+            {!!list?.length && <Link href="/dashboard" className={link} onClick={focusHeading}>{list.length > SHOWN ? "Show fewer projects" : "Hide search and filters"}</Link>}
           </div>
         ) : (!list || list.length > 0) && <Link href={PROJECTS_HREF} className={link}>All projects</Link>}
       </div>

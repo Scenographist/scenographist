@@ -74,15 +74,15 @@ export function ItemDialogs() {
     return () => window.removeEventListener(EVENT, show);
   }, []);
   const close = () => setRequest(null);
-  // The control that opened it may have gone with its item; the page's heading then takes
-  // focus, again if the page is still being drawn, and never from something a person chose.
+  // The control that opened it may have gone with its item; the heading of the project list,
+  // or else the page's, then takes focus, again if the page is still being drawn, and never from something a person chose.
   const returnFocus = (event: Event) => {
     event.preventDefault();
     if (opener.current?.isConnected && opener.current !== document.body) return opener.current.focus();
     let tries = 15;
     const settle = () => {
       if (!document.activeElement || document.activeElement === document.body) {
-        const heading = document.querySelector<HTMLElement>("main h1");
+        const heading = (request?.item.kind === "project" && document.getElementById("home-projects")) || document.querySelector<HTMLElement>("main h1");
         if (heading) heading.tabIndex = -1;
         heading?.focus({ preventScroll: true });
       }

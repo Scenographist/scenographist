@@ -1069,32 +1069,40 @@ export default function Dashboard() {
   useEffect(() => { if (show === "projects" || show === "scenes") setAllOpen(show === "scenes"); }, [show]);
   const shown = show === "projects" ? "home-projects" : show === "scenes" && latest && !scenes.error ? "home-scenes" : null;
   const parts = useRef<HTMLDivElement>(null), brought = useRef<string | null>(null);
+  // Watched from the moment the address asks for a list: a scene list can take long to arrive, and by then the
+  // person may be typing. What they did stands: the heading comes up, and stays up, only until then.
+  const acted = useRef(false);
+  useEffect(() => {
+    acted.current = false;
+    if (!show) return;
+    const act = () => { acted.current = true; };
+    const acts = ["wheel", "touchmove", "pointerdown", "keydown"];
+    for (const name of acts) window.addEventListener(name, act, { capture: true, passive: true });
+    return () => { for (const name of acts) window.removeEventListener(name, act, { capture: true }); };
+  }, [show]);
   useEffect(() => {
     if (!show) brought.current = null;
     const heading = shown && document.getElementById(shown);
     // Once for each visit: a scene list that fails and comes back does not take the focus again.
     if (!heading || brought.current === shown) return;
-    // Until the person does something, the heading stays up while the parts above it and the list below it are read.
-    let still = true;
-    const act = () => { still = false; };
-    const bring = () => { if (still) heading.scrollIntoView?.({ block: "start" }); };
-    const acts = ["wheel", "touchmove", "pointerdown", "keydown"];
-    for (const name of acts) window.addEventListener(name, act, { capture: true, passive: true });
+    // Again while the parts above it and the list below it are read.
+    const bring = () => { if (!acted.current) heading.scrollIntoView?.({ block: "start" }); };
     const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(bring);
     const cancel = onceFocusReturned(() => {
       brought.current = shown;
-      if (still) heading.focus({ preventScroll: true });
+      if (!acted.current) heading.focus({ preventScroll: true });
       bring();
       if (parts.current) sizes?.observe(parts.current);
     });
     return () => {
       cancel();
       sizes?.disconnect();
-      for (const name of acts) window.removeEventListener(name, act, { capture: true });
     };
   }, [show, shown]);
-  const refetchScenes = scenes.refetch,
+  const refetch = scenes.refetch,
     refetchProjects = projects.refetch;
+  /** Asks for the scenes anew, so where the address asks for them their heading comes up with the answer. */
+  const refetchScenes = useCallback(() => { acted.current = false; void refetch(); }, [refetch]);
   // Every start opens the one sheet with the most recent project (as Scenes
   // always has), so a pending brief run of that project is restored, never
   // charged twice; with no project the sheet proposes one with the scene.
@@ -1172,7 +1180,7 @@ export default function Dashboard() {
     label: "Dashboard: retry loading scenes or projects",
     key: "r",
     run: useCallback(() => {
-      if (failedRef.current.scenes) void refetchScenes();
+      if (failedRef.current.scenes) refetchScenes();
       if (failedRef.current.projects) void refetchProjects();
     }, [refetchScenes, refetchProjects]),
     enabled: useCallback(() => (failedRef.current.scenes || failedRef.current.projects) && noDialogOpen(), []),
@@ -1221,7 +1229,7 @@ export default function Dashboard() {
                 </p>
                 <p className="text-xs font-mono text-muted-foreground">{serverReason(scenes.error.message)}</p>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button variant="outline" className={touch} onClick={() => void scenes.refetch()} aria-keyshortcuts="R">
+                  <Button variant="outline" className={touch} onClick={refetchScenes} aria-keyshortcuts="R">
                     Retry <kbd aria-hidden className="ml-2 text-xs">R</kbd>
                   </Button>
                   {lastScene && (

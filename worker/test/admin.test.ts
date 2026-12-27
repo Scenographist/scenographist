@@ -88,7 +88,7 @@ async function googleSignIn(testEnv: TestEnv, profile: GoogleProfile) {
     .getSetCookie()
     .map((c) => c.split(";")[0])
     .find((c) => c.startsWith(`${SESSION_COOKIE}=`));
-  expect(res.headers.get("location")).toBe("/projects");
+  expect(res.headers.get("location")).toBe("/dashboard");
   expect(session).toBeTruthy();
   const user = await env.DB.prepare("SELECT id FROM users WHERE google_id = ?")
     .bind(profile.sub)

@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ItemDialogs, openDelete } from "@/components/lists/item-dialogs";
 import { NewSceneSheet, type NewSceneInput } from "@/components/new-scene/new-scene-sheet";
 import { readKeptBrief } from "@/lib/kept-brief";
 import { getQueryFn } from "@/lib/queryClient";
@@ -269,6 +270,71 @@ it("a scene list that fails and comes back does not take the focus from where th
   expect(document.activeElement).toBe(box);
 });
 
+it.each(["types", "scrolls"])("a scene list that arrives late leaves the page to the person who already %s", async (what) => {
+  let answer!: (response: Response) => void;
+  answers["/api/dashboard/scenes"] = () => new Promise<Response>((resolve) => { answer = resolve; });
+  window.history.replaceState(null, "", "/dashboard?show=scenes");
+  const up = vi.spyOn(Element.prototype, "scrollIntoView");
+  const queries = client();
+  // Signed in before the page opens, as in the app.
+  queries.setQueryData(["/api/auth/user"], { id: "account-home", email: "home@example.test" });
+  show(null, queries);
+  const box = (await row()).getByRole("textbox");
+  expect(screen.getByRole("status", { name: "Loading scenes" })).toBeTruthy();
+  if (what === "types") {
+    box.focus();
+    fireEvent.keyDown(box, { key: "A" });
+    fireEvent.change(box, { target: { value: "A" } });
+  } else fireEvent.wheel(box);
+  await act(async () => answer(Response.json([scene])));
+  await settled();
+  const heading = screen.getByTestId("all-scenes").querySelector("summary");
+  expect(document.activeElement).not.toBe(heading);
+  if (what === "types") expect(document.activeElement).toBe(box);
+  expect(up.mock.contexts).not.toContain(heading);
+  up.mockRestore();
+});
+
+it.each(["Retry", "R"])("%s on ?show=scenes asks for the scenes again, so their heading takes the focus", async (how) => {
+  answers["/api/dashboard/scenes"] = down;
+  window.history.replaceState(null, "", "/dashboard?show=scenes");
+  show();
+  const retry = within(await screen.findByTestId("scenes-failed")).getByRole("button", { name: /^Retry/ });
+  answers["/api/dashboard/scenes"] = () => Response.json([scene]);
+  fireEvent.keyDown(retry, { key: how === "R" ? "r" : "Enter" });
+  if (how === "R") act(() => handleShortcut(new KeyboardEvent("keydown", { key: "r" })));
+  else fireEvent.click(retry);
+  await settled();
+  expect(document.activeElement).toBe(screen.getByTestId("all-scenes").querySelector("summary"));
+});
+
+it("offers Show fewer projects only where fewer would show", async () => {
+  answers["/api/projects"] = () => Response.json([project("p1", "Gallery study")]);
+  window.history.replaceState(null, "", "/dashboard?show=projects");
+  show();
+  const projects = await gallery("Projects · 1");
+  expect(projects.queryByRole("link", { name: "Show fewer projects" })).toBeNull();
+  fireEvent.click(projects.getByRole("link", { name: "Hide search and filters" }));
+  expect(window.location.search).toBe("");
+  expect(projects.queryByRole("searchbox")).toBeNull();
+  expect(document.activeElement).toBe(projects.getByRole("heading", { name: "Projects · 1" }));
+});
+
+it("a deleted project leaves the focus on the project list, not at the top of the page", async () => {
+  answers["/api/projects"] = () => Response.json(many());
+  answers["/api/projects/p2"] = () => new Response(null, { status: 204 });
+  window.history.replaceState(null, "", "/dashboard?show=projects");
+  show(<ItemDialogs />);
+  await settled();
+  const projects = await gallery();
+  answers["/api/projects"] = () => Response.json(many().filter((p) => p.id !== "p2"));
+  projects.getByRole("button", { name: "Actions for Depot retrospective" }).focus();
+  openDelete({ kind: "project", id: "p2", title: "Depot retrospective", scenes: 0 });
+  fireEvent.click(await screen.findByRole("button", { name: "Delete project" }));
+  const heading = await screen.findByRole("heading", { name: "Projects · 7" });
+  await waitFor(() => expect(document.activeElement).toBe(heading));
+});
+
 it("?show=projects says so when there is no project, or when they could not be read", async () => {
   window.history.replaceState(null, "", "/dashboard?show=projects");
   answers["/api/projects"] = down;
@@ -279,6 +345,7 @@ it("?show=projects says so when there is no project, or when they could not be r
   answers["/api/projects"] = () => Response.json([]);
   fireEvent.click(projects.getByRole("button", { name: "Retry reading projects" }));
   expect(await projects.findByText(/^No projects yet\./)).toBeTruthy();
+  expect(projects.queryByRole("link", { name: /^(Show fewer|Hide|All projects)/ })).toBeNull();
   fireEvent.click(projects.getByRole("button", { name: "New scene · free" }));
   expect(opened).toEqual([{}]);
 });
