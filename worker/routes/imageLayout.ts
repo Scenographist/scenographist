@@ -13,7 +13,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { calibratedFootprints, calibratedLayoutSchema } from "../../shared/calibrated-layout";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
-import { projectFilePrefix } from "../services/projectFiles";
+import { usableProjectFile } from "../services/projectFiles";
 import type { AppEnv, Env } from "../env";
 import { parseBody } from "./projects";
 import { ownedScene, sceneRequest, writeScene } from "../services/scene";
@@ -119,7 +119,7 @@ const calibratedApplySchema = applyImageLayoutSchema.extend({
 }).strict();
 
 async function calibratedPreview(env: Env, userId: string, scene: Scene, input: z.infer<typeof calibratedLayoutSchema>) {
-  const source = await env.BUCKET.head(projectFilePrefix(userId, scene.projectId) + input.source.fileId);
+  const source = await usableProjectFile(env, userId, scene.projectId, input.source.fileId);
   if (!source) throw new ApiError(404, "Project photo not found");
   if (!/^image\/(png|jpeg|webp)$/.test(source.httpMetadata?.contentType ?? "") || source.size > MAX_LAYOUT_IMAGE_BYTES)
     throw new ApiError(400, "Project photo must be a supported image within the layout size limit");
