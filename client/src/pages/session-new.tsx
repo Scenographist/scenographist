@@ -30,30 +30,38 @@ export default function NewSession() {
   const [all, setAll] = useState(false), [find, setFind] = useState("");
   const [busy, setBusy] = useState(false), [failed, setFailed] = useState("");
   const finder = useRef<HTMLInputElement>(null);
-  /** The same for the same scene and name, so that trying again after a lost answer starts one session. */
-  const operation = useRef({ asked: "", id: "" });
+  /** What was last sent. Trying again for the same scene and typed name sends it unchanged, so a lost answer starts one session. */
+  const operation = useRef<{ asked: string; input: { operationId: string; projectId: string; sceneId: string; title: string } }>();
 
   const items = scenes.data ?? [];
   const byId = (id: string | null) => items.find((s) => s.id === id);
-  const chosen = byId(picked) ?? byId(linked) ?? items[0];
+  const linkedMissing = !!linked && !byId(linked);
+  // An earlier list may lack a scene made since. Only a list read for this page can say that it is gone, or that there is none.
+  const unsure = !picked && (linkedMissing || !items.length) && (!scenes.isFetchedAfterMount || scenes.isError);
+  // Kept once shown, so that a newer list cannot move the session to another scene.
+  const preset = unsure ? undefined : byId(linked) ?? items[0];
+  if (!picked && preset) setPicked(preset.id);
+  const chosen = byId(picked);
   const already = useQuery<SessionList>({ queryKey: sessionsKey({ sceneId: chosen?.id ?? "", limit: "1" }), enabled: !!chosen });
   const open = already.data?.counts?.active ?? 0, earlier = open + (already.data?.counts?.archived ?? 0);
   // Branching is done in Takes. A scene without a take has nothing to branch from.
   const takes = useQuery<{ takes: Take[] }>({ queryKey: [`/api/scenes/${chosen?.id}/takes`], enabled: !!chosen?.latestTake, staleTime: 0 });
   const newest = takes.data?.takes.reduce<Take | undefined>((a, b) => (a && a.number > b.number ? a : b), undefined);
-  const usual = chosen ? `Session on ${chosen.title.slice(0, TITLE - 30)}${earlier ? `, ${earlier + 1}` : ""}` : "";
+  const asked = JSON.stringify([picked, name.trim()]), again = operation.current?.asked === asked ? operation.current.input : undefined;
+  const usual = again ? again.title : chosen ? `Session on ${chosen.title.slice(0, TITLE - 30)}${earlier ? `, ${earlier + 1}` : ""}` : "";
   const shown = all ? items.filter((s) => s === chosen || s.title.toLowerCase().includes(find.trim().toLowerCase()))
     : items.filter((s, n) => n < FIRST || s === chosen);
 
   const start = async (event: FormEvent) => {
     event.preventDefault();
-    if (!chosen || busy) return;
-    const input = { projectId: chosen.projectId, sceneId: chosen.id, title: name.trim() || usual }, asked = JSON.stringify(input);
-    if (operation.current.asked !== asked) operation.current = { asked, id: crypto.randomUUID() };
+    if (busy) return;
+    if (!chosen) { setFailed("Choose a scene first."); return; }
+    const input = again ?? { operationId: crypto.randomUUID(), projectId: chosen.projectId, sceneId: chosen.id, title: name.trim() || usual };
+    operation.current = { asked, input };
     setBusy(true);
     setFailed("");
     try {
-      const { session } = (await (await apiRequest("POST", "/api/sessions", { operationId: operation.current.id, ...input })).json()) as { session: Session };
+      const { session } = (await (await apiRequest("POST", "/api/sessions", input)).json()) as { session: Session };
       void refreshSessions(client);
       navigate(`/studio/${encodeURIComponent(chosen.id)}?session=${encodeURIComponent(session.id)}`);
     } catch (error) {
@@ -72,20 +80,22 @@ export default function NewSession() {
           <h1 className="font-serif text-3xl sm:text-4xl">New session</h1>
           <p className="text-sm text-muted-foreground">Your own piece of work on one scene. A scene can have several.</p>
         </div>
-        {scenes.isPending ? <p role="status" className="text-sm">Reading your scenes…</p> : scenes.isError && !scenes.data ? (
+        {scenes.isPending || (unsure && !scenes.isError) ? <p role="status" className="text-sm">Reading your scenes…</p> : scenes.isError && (!scenes.data || unsure) ? (
           <section role="alert" className="flex flex-wrap items-center gap-3 text-sm">
             <p>Your scenes could not be read. {sessionReason(scenes.error)}</p>
             <Button type="button" variant="outline" className={touch} disabled={scenes.isFetching} onClick={() => void scenes.refetch()}>Try again</Button>
           </section>
-        ) : !chosen ? (
+        ) : !items.length ? (
           <div className="space-y-3 rounded-md border border-dashed p-5 text-sm">
             <p>A session is about a scene, and you have none yet. Make one first, then come back here.</p>
             <Button type="button" className={touch} onClick={() => openNewScene()}>New scene · free</Button>
           </div>
         ) : (
           <>
-            {linked && !byId(linked) && (
+            {linkedMissing ? (
               <p role="status" className="text-sm">The scene you came from is not in your scenes. It was deleted, or it is not yours. Choose another one.</p>
+            ) : !chosen && !failed && (
+              <p role="status" className="text-sm">The scene you chose is not in your scenes any more. It was deleted, or its project was. Choose another one.</p>
             )}
             <fieldset className="space-y-2">
               <legend className="mb-2 text-xs text-muted-foreground">Which scene</legend>
@@ -117,16 +127,16 @@ export default function NewSession() {
             </fieldset>
             <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
               Name, if you want one
-              <Input autoComplete="off" maxLength={TITLE} className="h-11 text-sm text-foreground" value={name} placeholder={`Otherwise “${usual}”`} onChange={(e) => setName(e.target.value)} />
+              <Input autoComplete="off" maxLength={TITLE} className="h-11 text-sm text-foreground" value={name} placeholder={chosen && `Otherwise “${usual}”`} onChange={(e) => { setName(e.target.value); setFailed(""); }} />
             </label>
             <div className="grid gap-3 text-xs leading-relaxed sm:grid-cols-2">
               <p className="rounded-md border bg-card p-3"><span className="block text-primary">Stays private</span>The session and its name. Only you see your sessions.</p>
-              <p className="rounded-md border bg-card p-3"><span className="block text-amber-700 dark:text-amber-400">Changes the scene itself</span>Every edit you make in the Studio. All your sessions on {chosen.title} show it.</p>
+              <p className="rounded-md border bg-card p-3"><span className="block text-amber-700 dark:text-amber-400">Changes the scene itself</span>Every edit you make in the Studio. All your sessions on {chosen?.title ?? "that scene"} show it.</p>
             </div>
             <SessionToday />
             {failed && <p role="alert" className="text-sm text-destructive [overflow-wrap:anywhere]">{failed}</p>}
             <div className="flex flex-wrap items-center justify-end gap-3 border-t pt-4">
-              {newest && (
+              {chosen && newest && (
                 <Button asChild variant="ghost" className={cn(touch, "mr-auto px-2 text-primary")}>
                   <Link href={`/studio/${encodeURIComponent(chosen.id)}?take=${encodeURIComponent(newest.id)}`}>Branch from Take {newest.number} instead</Link>
                 </Button>

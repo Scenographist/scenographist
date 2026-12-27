@@ -29,7 +29,7 @@ const MINE = `FROM project_chats c JOIN projects p ON p.id = c.project_id AND p.
 const OPEN = `SELECT ${COLUMNS} ${MINE} AND c.origin <> 'chat'`;
 /** What a list covers, in either state. `WorkSessions.filter` gives ?1 to ?6. */
 const LISTED = `${MINE} AND (?2 IS NULL OR c.project_id = ?2) AND c.id NOT IN (SELECT value FROM json_each(?3))
-  AND (?4 IS NULL OR c.scene_id = ?4) AND instr(lower(c.title), lower(?5)) > 0 AND (?6 OR c.origin <> 'chat')`;
+  AND (?4 IS NULL OR c.scene_id = ?4) AND (?5 IS NULL OR c.id IN (SELECT value FROM json_each(?5))) AND (?6 OR c.origin <> 'chat')`;
 const summary = (r: Row): SessionSummary => ({ id: r.id, projectId: r.project_id, sceneId: r.scene_id, origin: r.origin, title: r.title, state: r.state,
   createdAt: r.created_at, lastActiveAt: r.updated_at, waiting: r.waiting === 1 });
 
@@ -105,11 +105,16 @@ export class WorkSessions implements SessionStore {
       selected: [], running: [], waiting: false, model: null, usage: { turns: 0, inputTokens: 0, outputTokens: 0, credits: 0, bytes: 0 } });
   }
   get(owner: string, id: string) { return this.session(owner, id, (o) => o.get(owner)); }
+  /** The ids whose name holds `part`. Read here, because the database takes É and é for two letters. */
+  private async named(owner: string, part: string) {
+    const { results } = await this.env.DB.prepare(`SELECT c.id, c.title ${MINE}`).bind(owner).all<{ id: string; title: string }>();
+    return JSON.stringify(results.filter((r) => r.title.toLowerCase().includes(part.toLowerCase())).map((r) => r.id));
+  }
   private async filter(owner: string, projectId: string | null, page?: SessionPage & { chats?: boolean }) {
     if (projectId !== null) await this.has(owner, projectId, null);
     // A restored database may hold rows of sessions that were deleted since.
     const deleted = JSON.stringify(await this.account(owner).forgotten());
-    return [owner, projectId, deleted, page?.sceneId ?? null, page?.name ?? "", Number(page?.chats ?? false)];
+    return [owner, projectId, deleted, page?.sceneId ?? null, page?.name ? await this.named(owner, page.name) : null, Number(page?.chats ?? false)];
   }
   private async rows(filter: (string | number | null)[], state: Session["state"], page?: SessionPage) {
     const { results } = await this.env.DB.prepare(

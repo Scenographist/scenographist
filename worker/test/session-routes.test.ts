@@ -86,6 +86,8 @@ describe("the list, names and state", () => {
     expect([first.items.map((s) => s.id), rest]).toEqual([[none, elsewhere], { items: [expect.objectContaining({ id })], counts: { active: 3, archived: 0 }, next: null }]);
     await made("PATCH", `/${id}`, { state: "archived" });
     expect([await ids("?q=reveal"), await ids("?state=archived")]).toEqual([[], [id]]);
+    const school = await start("École des arts");
+    expect(await made<SessionList>("GET", `?q=${encodeURIComponent("éCOLE")}`)).toMatchObject({ items: [{ id: school }], counts: { active: 1, archived: 0 } });
     // Only names are searched, not what was said.
     await ask(MARK, {}, elsewhere);
     expect(await ids(`?q=${MARK}`)).toEqual([]);

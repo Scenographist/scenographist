@@ -118,6 +118,8 @@ export function sessionContract(name: string, setup: () => Promise<Setup>) {
       expect(await found({ name: "REVEAL" })).toEqual([four, three]);
       expect(await found({ name: "0%" })).toEqual([three]); // letters, not a pattern
       expect(await found({ name: "_" })).toEqual([]);
+      const arts = await make("École des arts", null), deux = await make("ÉCOLE DEUX", null);
+      expect([await found({ name: "école" }), await found({ name: "ÉCOLE" })]).toEqual([[deux, arts], [deux, arts]]);
       const [first] = await s.store.list(s.a, null, "active", { name: "reveal", limit: 1 });
       expect(await found({ name: "reveal", limit: 1, after: first })).toEqual([three]);
     });

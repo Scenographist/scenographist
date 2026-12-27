@@ -51,7 +51,7 @@ deleted for good they stay and name no scene. The old chat routes answer "not fo
 
 A list shows a session's names, dates, state and whether a proposal waits. It opens no private storage. It covers one
 project, or a person's newest sessions in all their projects. It can be cut down to one scene, or to names that hold some
-letters. Upper and lower case are the same for plain letters only.
+letters. Upper and lower case are the same, also for letters with an accent.
 
 ## Names
 
@@ -114,7 +114,7 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
 ## Screens
 
 - **All sessions** (`/sessions`): open and archived ones with their counts, Archive and Bring back, and project chats,
-  which open on their project's page (`/projects/:id?chat=:chatId`). The search covers the names of projects, scenes and
+  which open on their project's page (`/projects/:id?chat=:chatId`). If that chat is gone, the page says so and opens no other. The search covers the names of projects, scenes and
   sessions, and says so.
 - **New session** (`/sessions/new?scene=:id`): one scene and a name. A session without one is called "Session on" and its scene.
   When the scene has a take, the page also links to its newest one in Takes, where Branch is.
@@ -122,7 +122,8 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
 - **The rail** has the three newest, New session and All sessions. On a phone, Sessions is in More.
 - A session opens its scene at `/studio/:sceneId?session=:id`. The Studio ignores the id until it shows sessions, and both
   pages say that what is asked there is not saved in the session.
-- A session whose scene is in Recently deleted opens that page; one without a scene opens its project.
+- A session whose scene is in Recently deleted opens that page; one without a scene opens its project. On that project's page
+  it is not a link.
 
 ## Four different things
 

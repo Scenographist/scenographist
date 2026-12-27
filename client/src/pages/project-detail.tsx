@@ -231,10 +231,15 @@ export default function ProjectDetail() {
     enabled: !!projectId,
   });
 
-  const { data: projectChats = [], isLoading: chatsLoading } = useQuery<ProjectChat[]>({
+  const { data: projectChats = [], isLoading: chatsLoading, isError: chatsFailed, isFetching: chatsFetching, isFetchedAfterMount: chatsRead, refetch: readChats } = useQuery<ProjectChat[]>({
     queryKey: ["/api/projects", projectId, "chats"],
     enabled: !!projectId,
+    // The linked chat can be newer than an earlier list.
+    refetchOnMount: linkedChat ? "always" : true,
   });
+  /** The chat in the address is not in the list. No other one opens for it, or a message would go to the wrong chat. */
+  const chatMissing = !!linkedChat && !selectedChatId && !projectChats.some((chat) => chat.id === linkedChat);
+  const findingChat = chatMissing && (!chatsRead || chatsFetching);
 
   const { data: messages = [], isLoading: messagesLoading } = useQuery<ChatMessageType[]>({
     queryKey: ["/api/chats", selectedChatId, "messages"],
@@ -340,10 +345,10 @@ export default function ProjectDetail() {
 
 
   useEffect(() => {
-    if (projectChats.length > 0 && !selectedChatId) {
+    if (projectChats.length > 0 && !selectedChatId && !chatMissing) {
       setSelectedChatId((projectChats.find((chat) => chat.id === linkedChat) ?? projectChats[0]).id);
     }
-  }, [projectChats, selectedChatId, linkedChat]);
+  }, [projectChats, selectedChatId, linkedChat, chatMissing]);
 
   useEffect(() => {
     if (pendingMessage && selectedChatId && !createChatMutation.isPending) {
@@ -629,7 +634,7 @@ export default function ProjectDetail() {
   };
 
   const sending = sendMessageMutation.isPending || createChatMutation.isPending || pendingMessage !== null;
-  const canSend = gate.ok && !!message.trim() && !sending;
+  const canSend = gate.ok && !!message.trim() && !sending && !findingChat;
   // The button and Enter share this guard; nothing is sent before the confirmation.
   const handleSubmit = () => {
     if (canSend) setConfirmPrice(gate.credits);
@@ -1043,6 +1048,20 @@ export default function ProjectDetail() {
       
       <div className="flex-1 flex flex-col overflow-hidden">
         <div className="flex-1 flex flex-col overflow-hidden">
+          {chatMissing && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-2 text-sm" data-testid="linked-chat">
+              <p role="status" className="min-w-0 flex-1 basis-64">
+                {findingChat ? "Opening your project chat…"
+                  : `${chatsFailed ? "This project’s chats could not be read, so the one you asked for is not open." : "The chat you asked for is not in this project any more. It was deleted."} What you send now starts a new chat.`}
+              </p>
+              {!findingChat && chatsFailed && (
+                <Button variant="outline" size="sm" className="touch:min-h-11" onClick={() => { void readChats(); textareaRef.current?.focus(); }}>Try again</Button>
+              )}
+              {!findingChat && projectChats.length > 0 && (
+                <Button variant="outline" size="sm" className="touch:min-h-11" onClick={() => { setSelectedChatId(projectChats[0].id); textareaRef.current?.focus(); }}>Open the newest chat</Button>
+              )}
+            </div>
+          )}
           {messages.length > 0 && selectedChatId ? (
             <ScrollArea className="flex-1 p-4">
               <div className="space-y-6 max-w-3xl mx-auto">

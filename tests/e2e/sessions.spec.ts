@@ -102,6 +102,18 @@ test('a phone reaches sessions from More, and a deleted scene or an old chat is 
   await page.getByTestId(`session-${chats[0]}`).getByRole('link').click();
   await expect(page).toHaveURL(new RegExp(`/projects/${id}\\?chat=${chats[0]}$`));
   await read;
+  // A chat made since the project's page read its list opens too, and a deleted one opens no other chat.
+  const { id: late } = await (await context.request.post(`/api/projects/${id}/chats`, { data: { title: 'Late chat' } })).json() as { id: string };
+  await page.goBack();
+  const readLate = page.waitForRequest((request) => request.url().endsWith(`/api/chats/${late}/messages`));
+  await page.getByTestId(`session-${late}`).getByRole('link').click();
+  await readLate;
+  await context.request.delete(`/api/chats/${late}`);
+  await page.reload();
+  await expect(page.getByTestId('linked-chat')).toContainText('is not in this project any more');
+  await clean(page);
+  await page.getByRole('button', { name: 'Open the newest chat' }).click();
+  await expect(page.getByTestId('linked-chat')).toHaveCount(0);
 
   await page.goto('/sessions/new');
   await expect(page.getByRole('radio', { name: /Main stage/ })).toBeChecked();

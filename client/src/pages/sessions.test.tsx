@@ -50,9 +50,11 @@ beforeEach(() => {
   }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
-const show = (page: JSX.Element, path = "/sessions") => {
+/** `earlier`: the scenes that another page read before this one. */
+const show = (page: JSX.Element, path = "/sessions", earlier?: typeof scenes) => {
   window.history.replaceState(null, "", path);
   const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false } } });
+  if (earlier) client.setQueryData(["/api/dashboard/scenes"], earlier);
   return render(<QueryClientProvider client={client}>{page}</QueryClientProvider>);
 };
 const row = (id: string) => screen.findByTestId(`session-${id}`);
@@ -145,6 +147,67 @@ it("starts one session on the scene it came from, also when the first answer was
   expect(second).toEqual(first);
 });
 
+/** Holds the next answers of a route until the returned function is called. */
+const hold = (route: string, answer: () => Response) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  refuse[route] = (() => held.then(answer)) as unknown as () => Response;
+  return release;
+};
+
+it("does not call the open scene deleted, or take another one, while an earlier list is read again", async () => {
+  const release = hold("GET /api/dashboard/scenes", () => Response.json(scenes));
+  show(<NewSession />, "/sessions/new?scene=b", scenes.slice(0, 1));
+  expect(screen.getByText("Reading your scenes…")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Start session" })).toBeNull();
+  release();
+  expect(((await screen.findByRole("radio", { name: /Second room/ })) as HTMLInputElement).checked).toBe(true);
+  expect(screen.queryByText(/The scene you came from/)).toBeNull();
+  cleanup();
+  refuse["GET /api/dashboard/scenes"] = () => Response.json({ error: "Not now" }, { status: 503 });
+  show(<NewSession />, "/sessions/new?scene=b", scenes.slice(0, 1));
+  expect((await screen.findByRole("alert")).textContent).toContain("Your scenes could not be read. Not now");
+  expect(screen.queryByText(/The scene you came from/)).toBeNull();
+  delete refuse["GET /api/dashboard/scenes"];
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(((await screen.findByRole("radio", { name: /Second room/ })) as HTMLInputElement).checked).toBe(true);
+});
+
+it("keeps the scene it showed when a newer list has another order, and asks again when that scene is gone", async () => {
+  let newer = [scenes[1], scenes[0]];
+  const release = hold("GET /api/dashboard/scenes", () => Response.json(newer));
+  show(<NewSession />, "/sessions/new", scenes.slice(0, 2));
+  fireEvent.change(screen.getByRole("textbox", { name: "Name, if you want one" }), { target: { value: "Gallery A lights" } });
+  release();
+  await waitFor(() => expect(screen.getAllByRole("radio")[0].closest("label")!.textContent).toContain("Second room"));
+  expect((screen.getByRole("radio", { name: /Gallery A/ }) as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Start session" }));
+  await waitFor(() => expect(sent("POST")[0]?.[1]).toMatchObject({ sceneId: "a", title: "Gallery A lights" }));
+  cleanup();
+  newer = [scenes[1]];
+  show(<NewSession />, "/sessions/new", scenes.slice(0, 2));
+  expect(await screen.findByText(/The scene you chose is not in your scenes any more/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Start session" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("Choose a scene first.");
+  expect(sent("POST")).toHaveLength(1);
+});
+
+it("sends the same request again when the count of earlier sessions arrives between the two tries", async () => {
+  const release = hold("GET /api/sessions", () => Response.json({ items: [], counts: { active: 1, archived: 0 }, next: null }));
+  refuse["POST /api/sessions"] = () => { throw new TypeError("Failed to fetch"); };
+  show(<NewSession />, "/sessions/new");
+  fireEvent.click(await screen.findByRole("button", { name: "Start session" }));
+  await screen.findByRole("alert");
+  release();
+  await screen.findByText("1 open session already");
+  expect(screen.getByRole("textbox", { name: "Name, if you want one" }).getAttribute("placeholder")).toBe("Otherwise “Session on Gallery A”");
+  delete refuse["POST /api/sessions"];
+  fireEvent.click(screen.getByRole("button", { name: "Start session" }));
+  await waitFor(() => expect(window.location.pathname).toBe("/studio/a"));
+  const [first, second] = sent("POST").map(([, body]) => body);
+  expect(second).toEqual(first);
+});
+
 it("offers other scenes, names a further session apart, and takes the person's own name", async () => {
   show(<NewSession />, "/sessions/new");
   expect(await screen.findByText("2 open sessions already")).toBeTruthy();
@@ -186,6 +249,8 @@ it("lists a project's own sessions on its page, and says when there are none or 
   expect((await screen.findByRole("link", { name: /The reveal/ })).getAttribute("href")).toBe("/studio/a?session=s1");
   expect(screen.getByRole("heading", { name: "Sessions · 4" })).toBeTruthy();
   expect(screen.queryByText("Elsewhere")).toBeNull();
+  // Without a scene it would lead to this same page.
+  expect(screen.getByText("It has no scene any more").closest("a")).toBeNull();
   cleanup();
   show(<ProjectSessions projectId="p3" />);
   expect(await screen.findByText("No open sessions on this project’s scenes.")).toBeTruthy();
