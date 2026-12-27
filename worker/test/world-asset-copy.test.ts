@@ -162,9 +162,13 @@ describe("the copy", () => {
     answers["/w1/collider.glb"] = () => new Response("busy", { status: 503 });
     const first = await go(await planWorldCopies(env));
     await env.BUCKET.put(first.results[0].receipts[0].key, providerSpz(7));
-    const again = await go(await planWorldCopies(env));
-    expect(again.results[0]).toMatchObject({ outcome: "incomplete", receipts: [{ outcome: "failed" }] });
-    expect((await paramsOf("w1")).splatKey).toBe(`${CDN}/full.spz`);
+    delete answers["/w1/collider.glb"];
+    // The good receipt stays, so a later run refuses the altered file too.
+    for (let run = 0; run < 3; run++) {
+      const again = await go(await planWorldCopies(env));
+      expect(again.results[0]).toMatchObject({ outcome: "incomplete", receipts: [{ outcome: "failed" }] });
+      expect((await paramsOf("w1")).splatKey).toBe(`${CDN}/full.spz`);
+    }
   });
 
   it("keeps the owner's version when the world changes during the copy", async () => {

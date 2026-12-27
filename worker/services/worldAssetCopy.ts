@@ -318,8 +318,8 @@ async function copyOne(env: Env, world: PlannedWorld, role: Role, source: Source
     if (!fetched) {
       const earlier = await receiptOf(env, source.key);
       if (earlier?.outcome === "copied") {
-        if (earlier.sha256 !== digest) throw new Error("The stored file differs from its receipt");
-        return earlier;
+        // Not written down: the good receipt is the only record of what the file should be.
+        return earlier.sha256 === digest ? earlier : { ...base, outcome: "failed" };
       }
     }
     if (role === "splat") await validateStoredSplat(env, source.key);
