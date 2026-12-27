@@ -103,6 +103,8 @@ for (const [width, height] of VIEWS) test(`recorded marks fill the column, hold 
 
 /** One press of the mouse at the middle of the button, however the page moves between down and up. */
 async function mousePress(page: Page) {
+  // At rest: a place read while the sheet slides in is not where the button ends up.
+  await sheet(page).evaluate(async (el) => { await Promise.all(el.getAnimations().map((animation) => animation.finished)); });
   const box = (await openSceneButton(page).boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
