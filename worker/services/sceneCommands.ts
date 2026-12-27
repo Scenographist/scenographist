@@ -1,6 +1,7 @@
 /**
- * Command rail (#11). A natural-language request becomes tool calls from
- * shared/scene-tools.ts; planCommands checks and prices them without saving.
+ * Command rail (#11). A written request becomes tool calls from
+ * shared/scene-tools.ts, by fixed rules first (ruleProposal.ts) and by a model
+ * only where one may run; planCommands checks and prices them without saving.
  * Apply re-plans on the server against the scene as it is now, ignoring any
  * cost, before value or provenance the client sent, and sends the operations
  * to the scene's Durable Object as one batch with source "rail". Undo reads
@@ -11,6 +12,7 @@ import type { Env } from "../env";
 import { ApiError, badRequest, notFound, serviceUnavailable } from "../lib/errors";
 import { id, now, objectId as newObjectId } from "../lib/ids";
 import { assistanceModelDecision } from "./assistanceModels";
+import { readByRules } from "./ruleProposal";
 import { gatewayOptions } from "./generation";
 import { readScene, createTake } from "./takes";
 import { carryMounted } from "../../shared/lens/stage/mounting";
@@ -342,8 +344,10 @@ its position.y. Objects in "mentions" are the ones the designer picked with @.
 If a phrase could mean more than one object, return no call for it and set
 "ambiguity" to {"phrase":the words,"candidates":[the matching ids]}.`;
 
+const hostedModelAllowed = (env: Env) => !!env.AI && assistanceModelDecision(COMMAND_MODEL, "structured-text").ok;
+
 export const defaultCommandModel: CommandModel = async (env, request) => {
-  if (!assistanceModelDecision(COMMAND_MODEL, "structured-text").ok || !env.AI)
+  if (!hostedModelAllowed(env))
     throw serviceUnavailable("Command inference is unavailable. Use the Studio inspector to edit directly.");
 
   const result = await env.AI.run(
@@ -392,11 +396,17 @@ export async function proposeCommand(
   env: Env,
   userId: string,
   sceneId: string,
-  input: { instruction: string; mentions?: string[] },
+  input: { instruction: string; mentions?: string[]; selection?: string[] },
   model: CommandModel = defaultCommandModel,
 ) {
   const scene = await readScene(env, userId, sceneId);
-  const mentions = (input.mentions ?? []).filter((id) => scene.objects.some((o) => o.id === id));
+  const inScene = (ids: string[] = []) => ids.filter((id) => scene.objects.some((o) => o.id === id));
+  const mentions = inScene(input.mentions);
+  // Rules first: they call no model and propose only free edits.
+  const rules = readByRules(scene, input.instruction, mentions, inScene(input.selection), (calls, ambiguity) =>
+    planCommands(scene, calls, ambiguity, { regenerateCredits: () => { throw new Error("Paid generation is not available here"); } }));
+  if (rules.reason !== "not-read" || (model === defaultCommandModel && !hostedModelAllowed(env)))
+    return { revision: scene.revision, ...rules };
   let raw: unknown;
   try {
     raw = await model(env, {
@@ -419,7 +429,7 @@ export async function proposeCommand(
   if (!output.success) throw serviceUnavailable("The command model returned no usable plan; try again");
   const context = await planContext(env, userId, scene, output.data.calls);
   const plan = planCommands(scene, output.data.calls, output.data.ambiguity ?? null, context);
-  return { revision: scene.revision, ...plan };
+  return { revision: scene.revision, reader: "model" as const, reason: null, message: null, examples: [], ...plan };
 }
 
 export interface CommandRecord {

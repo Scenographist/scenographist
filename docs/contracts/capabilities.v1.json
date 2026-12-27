@@ -108,10 +108,10 @@
         {
           "id": "analysis.commands",
           "area": "analysis",
-          "label": "Editing by written command",
-          "state": "disabled",
-          "reason": "runtime_not_permitted",
-          "message": "Editing by written command does not run here. You can still change objects directly.",
+          "label": "Reading simple written changes",
+          "state": "available",
+          "reason": "ok",
+          "message": "Reading simple written changes is available.",
           "since": null
         },
         {
@@ -286,10 +286,10 @@
         {
           "id": "analysis.commands",
           "area": "analysis",
-          "label": "Editing by written command",
-          "state": "disabled",
-          "reason": "runtime_not_permitted",
-          "message": "Editing by written command does not run here. You can still change objects directly.",
+          "label": "Reading simple written changes",
+          "state": "available",
+          "reason": "ok",
+          "message": "Reading simple written changes is available.",
           "since": null
         },
         {
@@ -464,10 +464,10 @@
         {
           "id": "analysis.commands",
           "area": "analysis",
-          "label": "Editing by written command",
-          "state": "disabled",
-          "reason": "runtime_not_permitted",
-          "message": "Editing by written command does not run here. You can still change objects directly.",
+          "label": "Reading simple written changes",
+          "state": "available",
+          "reason": "ok",
+          "message": "Reading simple written changes is available.",
           "since": null
         },
         {

@@ -1,7 +1,8 @@
 /**
- * Command rail routes (#11). Propose calls Workers AI and is rate-limited like
- * /api/generate; apply re-plans and prices on the server; undo reverses the
- * command's batch from the #3 log. Another user's ids return 404.
+ * Command rail routes (#11). Propose reads the request by fixed rules, asks a
+ * model only where one may run, and is rate-limited like /api/generate; apply
+ * re-plans and prices on the server; undo reverses the command's batch from the
+ * #3 log. Another user's ids return 404.
  */
 import { Hono } from "hono";
 import { z } from "zod";
@@ -22,8 +23,15 @@ import {
 import { toolCallSchema } from "../../shared/scene-tools";
 
 const instruction = z.string().trim().min(1).max(2000);
+const objectIds = z.array(z.string().min(1).max(100)).max(50).optional();
 const proposeSchema = z
-  .object({ instruction, mentions: z.array(z.string().min(1).max(100)).max(50).optional() })
+  .object({
+    instruction,
+    /** Objects picked in the text with @, or as the answer to "which one?". */
+    mentions: objectIds,
+    /** Objects selected in the Studio: what "it" means. */
+    selection: objectIds,
+  })
   .strict();
 const applySchema = z
   .object({

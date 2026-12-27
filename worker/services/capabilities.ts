@@ -40,7 +40,6 @@ import { executionRefused } from "./executionPolicy";
 import "./adapters";
 import { assistanceModelDecision, type AssistanceRole } from "./assistanceModels";
 import { BREAKDOWN_MODEL, BREAKDOWN_VISION_MODEL } from "./breakdown";
-import { COMMAND_MODEL } from "./sceneCommands";
 import { machineReady } from "./fleet/registry";
 
 export const CAPABILITY_CONTRACT = "scenographist.capabilities/v1";
@@ -204,17 +203,8 @@ function specs(): Spec[] {
       model: { id: BREAKDOWN_VISION_MODEL, role: "vision" },
       off: providerOff("workersai-vision"),
     },
-    {
-      id: "analysis.commands",
-      area: "analysis",
-      label: "Editing by written command",
-      provider: "workersai",
-      requires: ["AI"],
-      bindings: ["AI"],
-      model: { id: COMMAND_MODEL, role: "structured-text" },
-      off: providerOff("workersai"),
-      manual: "change objects directly",
-    },
+    // Read by fixed rules (ruleProposal.ts), so it needs no binding, model or setting.
+    { id: "analysis.commands", area: "analysis", label: "Reading simple written changes", provider: null, requires: [] },
     // Nothing takes a request for the next three yet (#391, #1112), with or without a machine.
     { id: "inference.first-party", area: "first-party", label: "Running our own models", provider: null, requires: [], machine: true, off: { reason: "not_offered", since: null } },
     { id: "render.still", area: "first-party", label: "Rendering a still", provider: null, requires: [], machine: true, off: { reason: "not_offered", since: null }, manual: "frame the shot in the manual preview" },
