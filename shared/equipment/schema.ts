@@ -78,19 +78,71 @@ export const ledScreenParamsSchema = z
   .refine((p) => (p.pixelsWide === null) === (p.pixelsHigh === null), "Give both pixel counts or neither");
 export type LedScreenParams = z.infer<typeof ledScreenParamsSchema>;
 
+/** A straight length is the older `lighting_position` of type truss, because lights hang on that. */
+export const trussTypes = ["tower", "corner"] as const, trussSections = ["square", "triangle", "flat"] as const;
+export const trussParamsSchema = z.object({ version, type: z.enum(trussTypes), section: z.enum(trussSections) }).strict();
+export type TrussParams = z.infer<typeof trussParamsSchema>;
+/** Object IDs are kept when the object goes, so the missing end can be named. */
+const objectId = z.string().min(1).max(100);
+export const riggingPointParamsSchema = z.object({ version }).strict();
+export type RiggingPointParams = z.infer<typeof riggingPointParamsSchema>;
+export const hoistTypes = ["electric hoist", "hand hoist", "dead hang"] as const;
+export const hoistParamsSchema = z
+  .object({
+    version,
+    type: z.enum(hoistTypes),
+    /** One point, or two to four for a bridle. */
+    pointIds: z.array(objectId).max(4).refine((ids) => new Set(ids).size === ids.length, "A point can be used once"),
+    loadId: objectId.nullable(),
+  })
+  .strict();
+export type HoistParams = z.infer<typeof hoistParamsSchema>;
+export const distributionTypes = ["power distro", "dimmer", "network node", "lighting console", "sound console", "video console"] as const;
+export const distributionParamsSchema = z
+  .object({ version, type: z.enum(distributionTypes), /** Null when unknown. */ outlets: z.number().int().min(1).max(1000).nullable(), figures: figuresSchema })
+  .strict();
+export type DistributionParams = z.infer<typeof distributionParamsSchema>;
+export const cableTypes = ["power", "data", "audio", "video"] as const;
+/** The object's position is the cable's handle; the run itself follows the two ends. */
+export const cableParamsSchema = z
+  .object({
+    version,
+    type: z.enum(cableTypes),
+    fromId: objectId.nullable(),
+    toId: objectId.nullable(),
+    /** Height the run is laid at (0 is the floor), or null for straight from end to end. */
+    level: z.number().finite().min(-50).max(200).nullable(),
+    /** Whether the run passes the handle's position. */
+    bend: z.boolean(),
+    /** Added to the drawn length, metres. */
+    allowance: z.number().finite().min(0).max(1000),
+  })
+  .strict();
+export type CableParams = z.infer<typeof cableParamsSchema>;
+
 export interface TypedEquipmentParams {
+  truss: TrussParams;
+  rigging_point: RiggingPointParams;
+  hoist: HoistParams;
+  distribution: DistributionParams;
+  cable: CableParams;
   loudspeaker: LoudspeakerParams;
   projector: ProjectorParams;
   projection_surface: ProjectionSurfaceParams;
   led_screen: LedScreenParams;
 }
-// Speakers hang over the house and projectors stand in it, so neither is held
-// to the playing area. None is refused for overlap: a screen touches its frame.
+// Speakers, projectors, rigging and control stand or hang outside the playing
+// area as well as in it, so only screens are held to it. None is refused for overlap: a screen touches its frame.
 const kinds: { [K in TypedEquipmentKind]: { params: z.ZodType<TypedEquipmentParams[K]>; bounds: boolean } } = {
   loudspeaker: { params: loudspeakerParamsSchema, bounds: false },
   projector: { params: projectorParamsSchema, bounds: false },
   projection_surface: { params: projectionSurfaceParamsSchema, bounds: true },
   led_screen: { params: ledScreenParamsSchema, bounds: true },
+  truss: { params: trussParamsSchema, bounds: false },
+  rigging_point: { params: riggingPointParamsSchema, bounds: false },
+  hoist: { params: hoistParamsSchema, bounds: false },
+  distribution: { params: distributionParamsSchema, bounds: false },
+  cable: { params: cableParamsSchema, bounds: false },
 };
 for (const [kind, { params, bounds }] of Object.entries(kinds)) registerKind(kind, { params, overlap: false, bounds });
 

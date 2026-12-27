@@ -7,9 +7,10 @@ import { formatLengthIn, type DisplayUnits } from "../units";
 import type { Scene, SceneObject, SceneObjectInput, SceneOp } from "../scene";
 import { cabinetLayout, dispersionAt, projectedImage } from "./geometry";
 import { isTypedEquipment, type TypedEquipmentKind } from "./kinds";
+import { PLANNING_ONLY } from "./rigging";
 import { GENERIC, paramsOf, type LoudspeakerParams, type TypedEquipmentParams } from "./schema";
 
-export type EquipmentCategory = "Sound" | "Projection" | "Screens";
+export type EquipmentCategory = "Sound" | "Projection" | "Screens" | "Rigging" | "Power and control" | "Cables";
 interface Entry<K extends TypedEquipmentKind = TypedEquipmentKind> {
   key: string;
   kind: K;
@@ -37,15 +38,26 @@ export const EQUIPMENT: readonly Entry[] = [
     params: { version: 1, type: "gauze", projection: "both" } }),
   entry<"led_screen">({ key: "led-screen", kind: "led_screen", label: "LED screen", category: "Screens", size: { width: 4, height: 2.5, depth: 0.1 }, lift: 0.5,
     params: { version: 1, cabinetWidth: 0.5, cabinetHeight: 0.5, pixelsWide: 128, pixelsHigh: 128, figures: GENERIC } }),
+  entry<"truss">({ key: "truss-tower", kind: "truss", label: "Truss tower", category: "Rigging", size: { width: 0.3, height: 4, depth: 0.3 }, lift: 0, params: { version: 1, type: "tower", section: "square" } }),
+  entry<"truss">({ key: "truss-corner", kind: "truss", label: "Truss corner", category: "Rigging", size: { width: 0.3, height: 0.3, depth: 0.3 }, lift: 4, params: { version: 1, type: "corner", section: "square" } }),
+  entry<"rigging_point">({ key: "rigging-point", kind: "rigging_point", label: "Rigging point", category: "Rigging", size: { width: 0.12, height: 0.12, depth: 0.12 }, lift: 7, params: { version: 1 } }),
+  entry<"hoist">({ key: "hoist", kind: "hoist", label: "Hoist", category: "Rigging", size: { width: 0.3, height: 0.45, depth: 0.25 }, lift: 5, params: { version: 1, type: "electric hoist", pointIds: [], loadId: null } }),
+  ...([["distro", "Power distro", "power distro"], ["dimmer", "Dimmer rack", "dimmer"], ["node", "Network node", "network node"], ["lighting-console", "Lighting console", "lighting console"], ["sound-console", "Sound console", "sound console"], ["video-console", "Video console", "video console"]] as const).map(([key, label, type]) =>
+    entry<"distribution">({ key, kind: "distribution", label, category: "Power and control", lift: type.endsWith("console") ? 0.8 : 0,
+      size: type.endsWith("console") ? { width: 1, height: 0.25, depth: 0.6 } : type === "network node" ? { width: 0.48, height: 0.1, depth: 0.25 } : { width: 0.6, height: 0.8, depth: 0.6 }, params: { version: 1, type, outlets: null, figures: GENERIC } })),
+  ...([["cable-power", "Power cable", "power"], ["cable-data", "Data cable", "data"], ["cable-audio", "Audio cable", "audio"], ["cable-video", "Video cable", "video"]] as const).map(([key, label, type]) =>
+    entry<"cable">({ key, kind: "cable", label, category: "Cables", size: { width: 0.15, height: 0.15, depth: 0.15 }, lift: 0, params: { version: 1, type, fromId: null, toId: null, level: 0, bend: false, allowance: 1 } })),
 ];
 export const equipmentEntry = (key: string) => EQUIPMENT.find((e) => e.key === key);
 const group = (kind: TypedEquipmentKind): SceneObject["group"] => (kind === "projection_surface" || kind === "led_screen" ? "set" : "props");
 
+/** These all start in one row at the front, so they count each other. */
+const SHARED_ROW = new Set<string>(["truss", "rigging_point", "hoist", "distribution", "cable"]);
 /** A new piece, facing the audience (+Z), or a projector facing the stage. Repeats step along X, within the scene's width. */
 export function placeEquipment(scene: Pick<Scene, "objects" | "bounds">, key: string, id: string): SceneObjectInput {
   const e = equipmentEntry(key);
   if (!e) throw new Error(`Unknown equipment: ${key}`);
-  const { bounds: b } = scene, n = scene.objects.filter((o) => o.kind === e.kind).length;
+  const { bounds: b } = scene, n = scene.objects.filter((o) => o.kind === e.kind || (SHARED_ROW.has(e.kind) && SHARED_ROW.has(o.kind))).length;
   // A scene smaller than the piece gets one that fits; the size stays the object's own.
   const held = e.kind === "projection_surface" || e.kind === "led_screen";
   const fit = held ? Math.min(1, b.width / e.size.width, b.height / e.size.height) : 1, cabinet = e.kind === "led_screen" ? (e.params as TypedEquipmentParams["led_screen"]) : null;
@@ -62,6 +74,21 @@ export function placeEquipment(scene: Pick<Scene, "objects" | "bounds">, key: st
     size, rotation: { x: 0, y: e.kind === "projector" ? 180 : 0, z: 0 },
     status: "blockout", asset: null, material: null, notes: null, visible: true, locked: false,
   };
+}
+
+/** A hoist over the chosen object with a point above it, or a loose hoist. The last object is the hoist. */
+export function placeHoist(scene: Pick<Scene, "objects" | "bounds">, loadId: string | null, id: string, pointId: string): SceneObjectInput[] {
+  const load = scene.objects.find((o) => o.id === loadId && o.kind !== "cable" && o.kind !== "hoist" && o.kind !== "rigging_point"), hoist = placeEquipment(scene, "hoist", id);
+  if (!load) return [hoist];
+  const top = load.position.y + load.size.height / 2, y = Math.max(top + 1.5, scene.bounds.height), { x, z } = load.position;
+  const point = { ...placeEquipment(scene, "rigging-point", pointId), position: { x, y, z } };
+  return [point, { ...hoist, position: { x, y: top + 0.5, z }, params: { version: 1, type: "electric hoist", pointIds: [pointId], loadId: load.id } }];
+}
+/** A cable joining the first two chosen objects; ends not chosen stay open. Its handle starts midway. */
+export function placeCable(scene: Pick<Scene, "objects" | "bounds">, key: string, id: string, chosen: string[]): SceneObjectInput {
+  const cable = placeEquipment(scene, key, id), ends = chosen.flatMap((c) => scene.objects.filter((o) => o.id === c && o.kind !== "cable" && o.kind !== "part")).slice(0, 2);
+  const [a, b] = ends, position = a && b ? { x: (a.position.x + b.position.x) / 2, y: 0.075, z: (a.position.z + b.position.z) / 2 } : cable.position;
+  return { ...cable, position, params: { ...(cable.params as unknown as TypedEquipmentParams["cable"]), fromId: a?.id ?? null, toId: b?.id ?? null } };
 }
 
 /** Kinds a planning tag may stand for. A tag with none stays only a tag. */
@@ -108,13 +135,23 @@ export const EQUIPMENT_NOTICE: Record<TypedEquipmentKind, string> = {
   loudspeaker: "Geometry only. This does not predict sound level, coverage in the room or hearing safety, and is no rigging check.",
   projector: "Estimates from straight rays. Lens loss, focus, correction, ambient light and real lens models are not included, and an object may stop light as its whole box.",
   projection_surface: "A flat surface at the object's size. Shares are estimates from straight rays. Gain, light loss and fixing are not checked.",
+  truss: PLANNING_ONLY,
+  rigging_point: `A place to hang from, not an approved point. ${PLANNING_ONLY}`,
+  hoist: PLANNING_ONLY,
+  distribution: PLANNING_ONLY,
+  cable: `Length is measured centre to centre. ${PLANNING_ONLY}`,
   led_screen: "Flat cabinets at the object's size. Power, processing, weight and rigging are not checked.",
 };
 
 /** The pack note: every format writes these as boxes, so what is lost must be said. */
 export function equipmentWarning(scene: Pick<Scene, "objects">): string | null {
-  const found = scene.objects.filter((o) => o.visible && !o.asset && isTypedEquipment(o.kind));
+  const found = scene.objects.filter((o) => o.visible && !o.asset && isTypedEquipment(o.kind) && o.kind !== "cable");
   if (!found.length) return null;
   const names = found.slice(0, 4).map((o) => o.name).join(", "), more = found.length > 4 ? ` and ${found.length - 4} more` : "";
-  return `${names}${more}: written as plain boxes at their real size and place. Their equipment type and settings (throw, dispersion, cabinets) are not in the files.`;
+  return `${names}${more}: written as plain boxes at their real size and place. Their equipment type and settings (such as throw, dispersion, cabinets or truss section) are not in the files.`;
+}
+/** Cables have no body in any geometry file. */
+export function cableWarning(scene: Pick<Scene, "objects">): string | null {
+  const n = scene.objects.filter((o) => o.visible && o.kind === "cable").length;
+  return n ? `${n} cable${n === 1 ? " is" : "s are"} not drawn in the geometry files or drawings. Lengths are in rigging/cable-schedule.csv, for planning only.` : null;
 }

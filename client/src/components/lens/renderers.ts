@@ -1,5 +1,7 @@
 // Viewport shapes for the lens object kinds. Each returns geometry in the
 // object's local frame (the viewport places and rotates the root).
+import { trussTubes, tubeRadius } from "@shared/equipment/rigging";
+import { lattice } from "@/components/equipment/lattice";
 import * as THREE from "three";
 import type { SceneObject } from "@shared/scene";
 import type { CameraParams, LedWallParams } from "@shared/lens/film/schema";
@@ -71,12 +73,8 @@ function seatingBlock(o: SceneObject) {
 }
 function lightingPosition(o: SceneObject) {
   const p = o.params as LightingPositionParams;
-  const r = p.type === "truss" ? 0.15 : 0.024;
-  const m = new THREE.Mesh(
-    p.type === "truss" ? new THREE.BoxGeometry(p.length, 0.3, 0.3) : new THREE.CylinderGeometry(r, r, p.length, 8).rotateZ(Math.PI / 2),
-    solid(0x9ca3af, { wireframe: p.type === "truss" }),
-  );
-  return m;
+  if (p.type === "truss") return lattice(trussTubes(o.size, { type: "straight", section: "square" }), tubeRadius(o.size));
+  return new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, p.length, 8).rotateZ(Math.PI / 2), solid(0x9ca3af));
 }
 /** Fixture body with a spot light aimed at its focus point. */
 function fixture(o: SceneObject) {

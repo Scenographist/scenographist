@@ -7,11 +7,12 @@
 import { dot, length, rotate, sub, unrotate, type Vec3 } from "../lens/geometry";
 import { openingCuts, wallPieces } from "../lens/games/doorways";
 import type { Scene, SceneObject } from "../scene";
+import { OPEN_EQUIPMENT } from "./kinds";
 import { frontPoint } from "./geometry";
 import { paramsOf, type ProjectorParams } from "./schema";
 
 /** Kinds whose box is not a solid thing: voids, lattices, open seating and the curved wall. */
-const NOT_SOLID = new Set(["world", "opening", "part", "volume", "camera", "fixture", "lighting_position", "seating_block", "led_wall"]);
+const NOT_SOLID = new Set<string>([...OPEN_EQUIPMENT, "world", "opening", "part", "volume", "camera", "fixture", "lighting_position", "seating_block", "led_wall"]);
 export const FLOOR = "floor";
 export interface Solid { id: string; centre: Vec3; rotation: Vec3; half: Vec3; gauze: boolean }
 /** Everything that can catch light, walls with their openings cut out. The floor is the scene's own, at height 0. */

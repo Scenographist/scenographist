@@ -6,11 +6,11 @@ import { formatLengthIn, type DisplayUnits } from "../../units";
  *
  * The scene size is the playing area: the box that scenery, props, people and
  * masking must fit in. It is not the venue. Audience seating, lighting
- * positions, fixtures, loudspeakers and projectors may sit outside it, and are named wherever that
+ * positions, fixtures, sound, projection, rigging and control may sit outside it, and are named wherever that
  * matters. This compares boxes in the scene only. It says nothing about
  * whether a real venue has the room, the structure or the approval.
  */
-const MAY_SIT_OUTSIDE = ["seating_block", "lighting_position", "fixture", "loudspeaker", "projector"];
+const MAY_SIT_OUTSIDE = ["seating_block", "lighting_position", "fixture", "loudspeaker", "projector", "truss", "rigging_point", "hoist", "distribution", "cable"];
 export type OutsideSide = "above" | "below" | "in front" | "behind" | "to the left" | "to the right";
 export interface EnvelopeException {
   id: string;
@@ -51,7 +51,7 @@ export function exceptionList(list: EnvelopeException[], units: DisplayUnits, li
 /** What to do about one exception; seating outside is normal, rigging may not be meant. */
 const guidance = (kind: string) => kind === "seating_block"
   ? "Audience seating normally sits outside it."
-  : "That is allowed for lighting, sound and projection outside the stage. If it should be inside, move it or make the scene larger.";
+  : "That is allowed for lighting, sound, projection, rigging and control outside the stage. If it should be inside, move it or make the scene larger.";
 /** One object's status, for its inspector; null for kinds that cannot be outside. */
 export function envelopeStatus(scene: Sized, o: SceneObject, units: DisplayUnits): string | null {
   if (!MAY_SIT_OUTSIDE.includes(o.kind)) return null;

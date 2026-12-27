@@ -1,4 +1,5 @@
 // Seats, sightlines and beam pools for the stage lens (#16). Pure maths.
+import { OPEN_EQUIPMENT } from "../../equipment/kinds";
 import type { SceneObject } from "../../scene";
 import {
   add,
@@ -95,7 +96,7 @@ export function sampleActingArea(area: Vec2[], spacing = 1, height = 1): Vec3[] 
     }
   return out;
 }
-const transparent = new Set(["seating_block", "lighting_position", "fixture", "camera"]);
+const transparent = new Set<string>([...OPEN_EQUIPMENT, "seating_block", "lighting_position", "fixture", "camera"]);
 export function occluders(objects: SceneObject[]) {
   return objects.filter((o) => o.visible && !transparent.has(o.kind));
 }

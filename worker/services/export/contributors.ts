@@ -1,3 +1,4 @@
+import { cableScheduleCsv } from '../../../shared/equipment/cable-schedule';
 import { isOwnerSceneMedia } from "../../lib/scene-media-access";
 /**
  * Built-in file contributors (#20) plus contributors registered by other
@@ -637,6 +638,20 @@ registerFileContributor({
 const savedAvSetups = (scene: Scene) => ([AV_KEY, AV_COMPARISON_KEY] as const).flatMap(key => {
   const saved = avOf(scene, key);
   return saved ? [{ ...saved, input: resolveAvInput(saved, scene) }] : [];
+});
+/** Cable schedule (#1151): one row per cable, then totals by type. */
+const CABLE_PATH = 'rigging/cable-schedule.csv';
+registerFileContributor({
+  id: 'cable-schedule',
+  packs: ['previs', 'stage', 'engine', 'bim'],
+  plan: (scene) => {
+    const cables = scene.objects.filter((o) => o.visible && o.kind === 'cable');
+    return cables.length ? [{ path: CABLE_PATH, writer: 'cable-schedule', estimatedBytes: 512 + cables.length * 512, fidelity: fidelityOf(cables) }] : [];
+  },
+  async write(path, scene, _extra, ctx) {
+    if (path !== CABLE_PATH) throw new Error(`cable-schedule does not write ${path}`);
+    return cableScheduleCsv(scene, sourceText(await packSource({ ...ctx, scene })));
+  },
 });
 const POWER_AV_PATH = 'experience/power-av-schedule.csv';
 registerFileContributor({

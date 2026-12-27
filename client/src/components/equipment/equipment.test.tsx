@@ -6,7 +6,7 @@ import { disciplineSchema, type Scene, type SceneOp } from "@shared/scene";
 import { EQUIPMENT, placeEquipment } from "@shared/equipment/catalogue";
 import { EXPERIENCE_KEY, experienceOf, newExperience } from "@shared/lens/experience/saved";
 import { inspectorSection } from "@/components/studio/mode-panels";
-import { objectRenderers } from "@/components/studio/renderers";
+import { objectRenderers, sceneOverlays } from "@/components/studio/renderers";
 import { accept, base, obj } from "@/components/lens/lens-test-utils";
 import { EquipmentOffer } from "./inspector";
 import { EquipmentPalette } from "./palette";
@@ -27,7 +27,7 @@ it.each(disciplineSchema.options)("offers every kind of equipment in a %s scene,
     const added = accept(scene, edits.at(-1)!).objects;
     expect(picked.at(-1)).toBe(added.at(-1)!.id);
   }
-  expect(new Set(edits.map((ops) => ops.at(-1)!).map((op) => op.type === "add" && op.object.kind))).toEqual(new Set(["loudspeaker", "projector", "projection_surface", "led_screen", "led_wall", "lighting_position", "fixture", "camera", "seating_block"]));
+  expect(new Set(edits.map((ops) => ops.at(-1)!).map((op) => op.type === "add" && op.object.kind))).toEqual(new Set(["loudspeaker", "projector", "projection_surface", "led_screen", "led_wall", "lighting_position", "fixture", "camera", "seating_block", "truss", "rigging_point", "hoist", "distribution", "cable"]));
 });
 it("hangs a film scene's light on the bar it already has, or brings one", () => {
   const first = palette(base("film"));
@@ -87,4 +87,27 @@ it("tags a box, then offers the typed kind and keeps the tag", () => {
   const typed = accept(tagged, edits.at(-1)!);
   expect(typed.objects.map((o) => [o.id, o.kind, o.name])).toEqual([["b", "loudspeaker", "Speaker"]]);
   expect(experienceOf(typed)!.equipment.map((e) => [e.objectId, e.kind])).toEqual([["b", "audio"]]);
+});
+it("joins two selected objects with a cable, reads its length, and follows a change of end", () => {
+  const scene = base("stage", [obj({ id: "a", kind: "box", name: "Distro", position: { x: 0, y: 1, z: 0 } }), obj({ id: "b", kind: "box", name: "Amp", position: { x: 3, y: 2, z: 4 } })]);
+  const view = palette(scene, ["a", "b"]);
+  press("Power cable");
+  view.unmount();
+  const next = accept(scene, edits.at(-1)!), cable = next.objects.at(-1)!, Section = inspectorSection("cable")!;
+  expect(cable.params).toMatchObject({ fromId: "a", toId: "b" });
+  render(<Section scene={next} object={cable} onEdit={(ops) => edits.push(ops)} disabled={false} />);
+  expect(screen.getByText("9.00 m (8.00 m drawn)")).toBeTruthy();
+  expect(screen.getByText(/For planning only/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("To"), { target: { value: "" } });
+  expect(accept(next, edits.at(-1)!).objects.at(-1)!.params.toId).toBeNull();
+});
+it("draws hoist lines and cable runs in place, and nothing without them", () => {
+  const draw = sceneOverlays.get("rigging-lines")!, scene = base("stage", [obj({ id: "a", kind: "box", name: "a", position: { x: 0, y: 1, z: 0 } }), obj({ id: "b", kind: "box", name: "b", position: { x: 3, y: 2, z: 4 } })]);
+  expect(draw(scene)).toBeNull();
+  const view = palette(scene, ["a", "b"]);
+  press("Data cable"); press("Hoist");
+  view.unmount();
+  const box = new THREE.Box3().setFromObject(draw(accept(accept(scene, edits.at(-2)!), edits.at(-1)!))!);
+  expect(box.min.y).toBeCloseTo(0, 6);
+  expect(box.max.x).toBeCloseTo(3, 6);
 });

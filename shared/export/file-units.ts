@@ -19,6 +19,7 @@ const WRITER_UNITS: Record<string, string> = {
   "package-info": "no lengths; states each file's own",
   "experience-plan": "metres, X/Z plan (Y up)",
   "experience-power-av": "metres and watts",
+  "cable-schedule": "metres",
   models: "as generated (not rescaled)",
   "models-fbx": "as generated (not rescaled)",
   "models-usdz": "as generated (not rescaled)",

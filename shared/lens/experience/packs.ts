@@ -61,7 +61,7 @@ const toPlan = (p: { x: number; z: number }) => ({ x: p.x, y: -p.z });
 
 /** The stand: objects the plan references (zones, equipment, points); else every drawn object. */
 export function standObjects(scene: Scene, plan: SavedExperiencePlan): SceneObject[] {
-  const drawn = scene.objects.filter((o) => o.visible && o.kind !== "camera" && o.kind !== "world" && o.kind !== "part");
+  const drawn = scene.objects.filter((o) => o.visible && o.kind !== "camera" && o.kind !== "world" && o.kind !== "part" && o.kind !== "cable");
   const referenced = new Set([
     ...plan.zones.flatMap((z) => z.objectIds),
     ...plan.equipment.map((e) => e.objectId),

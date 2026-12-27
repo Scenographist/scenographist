@@ -1,5 +1,6 @@
 // Collision meshes for the games lens (#17) and the Engine pack (#20).
 // No DOM and no three.js: compiles under tsconfig.worker.json.
+import { MARK_EQUIPMENT } from "../../equipment/kinds";
 import type { SceneObject } from "../../scene";
 import { add, boxOf, rotate, type Vec3 } from "../geometry";
 import { doorCuts, wallPieces } from "./doorways";
@@ -16,7 +17,8 @@ export interface Collider {
 // Openings are holes (a door also cuts its wall, see doorways.ts), figures are scale references, lens objects
 // (cameras, fixtures, seats, bars) are not level geometry, and a world (#12)
 // is a visual-only splat whose box is the scene footprint, not a solid.
-const nonSolid = new Set([
+const nonSolid = new Set<string>([
+  ...MARK_EQUIPMENT,
   "world",
   "opening",
   "figure",

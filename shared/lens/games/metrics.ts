@@ -173,7 +173,7 @@ export interface KitPiece {
 export function kitPieces(objects: SceneObject[], units: DisplayUnits = "metric"): KitPiece[] {
   const groups = new Map<string, KitPiece>();
   for (const o of objects) {
-    if (["camera", "fixture", "seating_block", "lighting_position"].includes(o.kind)) continue;
+    if (["camera", "fixture", "seating_block", "lighting_position", "rigging_point", "cable"].includes(o.kind)) continue;
     const cm = (v: number) => Math.round(v * 100);
     const key = o.asset
       ? `asset:${o.asset}`
