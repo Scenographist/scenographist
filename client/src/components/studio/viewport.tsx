@@ -25,6 +25,8 @@ import { formatLength, useDisplayUnits } from "@/lib/units";
 import { blockoutSettings } from "@shared/scene";
 import { planEdges, snapCoordinate } from "@shared/blockout-geometry";
 import { objectRenderers, sceneOverlays } from "./renderers";
+import { lightCatcher, stageLights } from "@/components/lens/fixture-light";
+import { lightLevels } from "@/lib/light-levels";
 import { nativeCompositionMeshes } from "./native-starters";
 import { layoutFor, mountWorld } from "./world-renderer";
 import type { WorldLayout } from "@shared/world";
@@ -667,6 +669,8 @@ export function Viewport({
       if (!isolatedPreview) viewportBridge.setStats(stats);
     };
     publishStats();
+    const stage = stageLights(world);
+    if (stage.spots.length) world.add(lightCatcher(gridSize, gridSize));
     const chosen = scene.objects.filter((o) => selected.includes(o.id) && roots.get(o.id)?.visible);
     let selectionHelper: THREE.Box3Helper | undefined;
     const box = combinedBox(chosen);
@@ -1161,6 +1165,10 @@ export function Viewport({
           selectionHelper.box.union(new THREE.Box3(half.clone().negate(), half).applyMatrix4(roots.get(object.id)!.matrixWorld));
         }
       }
+      // A picture of a take shows its saved levels, never the cue being rehearsed.
+      stage.update(camera.position, isolatedPreview || cameraPose ? null : lightLevels.get(), performance.now());
+      const casting = String(stage.spots.filter((s) => s.castShadow).length), box = container.parentElement;
+      if (box && box.dataset.shadowLights !== casting) box.dataset.shadowLights = casting;
       renderer.render(world, camera);
       placeMarkers();
       placeDimensions();
@@ -1365,6 +1373,7 @@ export function Viewport({
       setDrawing(null);
       renderer.domElement.removeEventListener("pointermove", onMove);
       renderer.domElement.removeEventListener("dblclick", onDouble);
+      stage.dispose();
       disposeObject(world, true);
     };
   }, [

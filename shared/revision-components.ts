@@ -64,13 +64,13 @@ export interface RevisionDelta {
  * volume: an opening inside it leaves the outer size alone, and its other saved
  * fields name one save, so they change when nothing was altered.
  */
-export const COMPONENT_SPEC: Record<string, Partial<Record<string, { label: string; unit?: "m" | "°" | "mm" | "m³" | "digest" }>>> = {
+export const COMPONENT_SPEC: Record<string, Partial<Record<string, { label: string; unit?: "m" | "°" | "mm" | "m³" | "digest" | "lm" | "K" }>>> = {
   "native-cad": { recipeSha256: { label: "Recipe", unit: "digest" }, volumeM3: { label: "Volume", unit: "m³" } },
   platform: { deckThickness: { label: "Deck", unit: "m" } },
   stair: { riser: { label: "Riser", unit: "m" }, going: { label: "Going", unit: "m" } },
   stepped_platform: { steps: { label: "Steps" }, treadDepth: { label: "Tread", unit: "m" }, riserHeight: { label: "Riser", unit: "m" }, thickness: { label: "Board", unit: "m" } },
   opening: { type: { label: "Type" }, hinge: { label: "Hinge" }, swing: { label: "Swing" } },
-  fixture: { type: { label: "Type" }, mode: { label: "Mode" }, beamAngle: { label: "Beam", unit: "°" }, colour: { label: "Colour" } },
+  fixture: { type: { label: "Type" }, mode: { label: "Mode" }, beamAngle: { label: "Beam", unit: "°" }, colour: { label: "Colour" }, lumens: { label: "Output", unit: "lm" }, fieldAngle: { label: "Field", unit: "°" }, colourTemperature: { label: "Colour temperature", unit: "K" }, gobo: { label: "Gobo" } },
   lighting_position: { type: { label: "Type" }, length: { label: "Length", unit: "m" } },
   masking: { type: { label: "Type" } },
   led_wall: { radius: { label: "Radius", unit: "m" }, arc: { label: "Arc", unit: "°" } },
