@@ -19,7 +19,7 @@ import { ApiError, capabilityRefused } from "../lib/errors";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import type { Confirmation } from "../../shared/confirmation";
 import { requiresReconciliation } from "../lib/job-reconciliation";
-import { approvedCeiling, priceFor, studioJobs } from "./pricing";
+import { approvedCeiling, priceFor, priceTable, studioJobs } from "./pricing";
 import {
   HELD_AFTER_SECONDS,
   cannotPay,
@@ -42,7 +42,12 @@ const charged = (job: Priced) => studioJobs.charge && job.quality !== null;
 
 /** Refuse a priced job while the owner has approved no prices or no spend ceiling. */
 export function requireStudioPrice(job: Priced) {
-  if (job.quality === null) return;
+  if (job.quality === null) {
+    // Kinds without a price row are refused by their own routes. One with a price must say which.
+    if (priceTable.some((r) => r.kind === job.kind && r.provider === job.provider))
+      throw capabilityRefused("This work names no quality, so it has no price. Nothing was sent or charged.", capability(job), "price_missing");
+    return;
+  }
   const missing = !studioJobs.approved ? "price_missing" : studioJobs.charge && !approvedCeiling() ? "ceiling_missing" : null;
   if (missing)
     throw capabilityRefused(
@@ -82,7 +87,7 @@ async function reserveJobCredits(env: Env, userId: string, jobId: string, job: P
   if (status !== "reserved") throw submitted(credits);
 }
 
-const submitted = (credits: number) =>
+export const submitted = (credits: number) =>
   new ApiError(409, "This request was already submitted. It was not run again.", { reason: "already_submitted", credits });
 
 /** The reservations of one confirmed press. Each job takes its own. */
@@ -95,7 +100,7 @@ export function takeReservation(job: Priced, run: PaidRun | null | undefined) {
   if (!charged(job)) return null;
   if (!run) {
     requireStudioPrice(job);
-    throw new ApiError(409, "Confirm the price first. Nothing was sent or charged.", { reason: "confirmation_required", credits: priceOf(job), capability: capability(job) });
+    throw unconfirmed(job);
   }
   return run.take(job);
 }
@@ -175,6 +180,26 @@ export async function confirmedRun<T>(
   }
 }
 
+const unconfirmed = (job: Priced) =>
+  new ApiError(409, "Confirm the price first. Nothing was sent or charged.", { reason: "confirmation_required", credits: priceOf(job), capability: capability(job) });
+
+/**
+ * The id one confirmed call is charged under, or null when it is not charged.
+ * The account is part of it, because the browser chose the operation id.
+ */
+export async function confirmCall(userId: string, job: Priced, confirm: Confirmation | undefined): Promise<string | null> {
+  requireStudioPrice(job);
+  if (!charged(job)) return null;
+  if (!confirm) throw unconfirmed(job);
+  if (confirm.credits !== priceOf(job))
+    throw new ApiError(409, "The price changed. Check it and confirm again. Nothing was sent or charged.", { reason: "price_changed", credits: priceOf(job) });
+  return `call-${(await sha256Hex(canonicalJson([userId, confirm.operationId]))).slice(0, 32)}`;
+}
+
+/** Whether this confirmed call was already reserved, whatever became of it. */
+export const callReserved = async (env: Env, userId: string, callId: string) =>
+  !!(await env.DB.prepare("SELECT 1 FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ?").bind(userId, callId).first());
+
 /**
  * Charge one model call that has no job row, such as a scene breakdown (#1079).
  * `work` says when the call is sent, refused before it left, or answered. No usable
@@ -182,11 +207,12 @@ export async function confirmedRun<T>(
  * admin has looked it up (admin/credits.ts).
  */
 export async function chargeCall<T>(
-  env: Env, userId: string, callId: string, job: Priced,
+  env: Env, userId: string, callId: string | null, job: Priced,
   work: (call: { sent(): void; refused(): void; answered(): void }) => Promise<T>,
 ): Promise<T> {
-  // No approved price: nothing is charged, and whether the work may run is decided elsewhere.
-  if (!studioJobs.approved || !charged(job)) return work({ sent() {}, refused() {}, answered() {} });
+  requireStudioPrice(job);
+  if (!charged(job)) return work({ sent() {}, refused() {}, answered() {} });
+  if (!callId) throw unconfirmed(job);
   await reserveJobCredits(env, userId, callId, job, callId);
   const full = priceOf(job) * MICRO;
   let state: "not-sent" | "sent" | "answered" = "not-sent";
