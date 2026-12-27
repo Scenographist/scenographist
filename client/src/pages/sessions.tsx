@@ -122,7 +122,7 @@ export default function Sessions() {
             <SessionToday />
             <p className="text-xs leading-relaxed text-muted-foreground">
               Archiving a session only takes it off your list. The scene and every edit you made stay. Only you see your
-              sessions. Project chats are listed here too; you rename and delete them on their project’s page.
+              sessions. Project chats are listed here too; you delete them on their project’s page.
             </p>
           </>
         )}

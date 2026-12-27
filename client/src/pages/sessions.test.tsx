@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SidebarProvider } from "@/components/ui/sidebar";
+import { ProjectSessions } from "@/components/sessions/project-sessions";
 import { RailSessions } from "@/components/sessions/rail-sessions";
 import { getQueryFn } from "@/lib/queryClient";
 import type { ListedSession } from "@shared/session-api";
@@ -13,7 +14,7 @@ const session = (id: string, title: string, more: Partial<ListedSession> = {}): 
   id, title, projectId: "p1", projectTitle: "Gallery study", sceneId: "a", sceneTitle: "Gallery A", sceneDeleted: false, origin: "new",
   state: "active", waiting: false, createdAt: "2026-12-20T10:00:00.000Z", lastActiveAt: "2026-12-20T10:00:00.000Z", ...more,
 });
-const scene = (id: string, title: string) => ({ id, title, projectId: "p1", updatedAt: "2026-12-20T10:00:00.000Z" });
+const scene = (id: string, title: string, latestTake: string | null = null) => ({ id, title, projectId: "p1", updatedAt: "2026-12-20T10:00:00.000Z", latestTake });
 let stored: ListedSession[], scenes: ReturnType<typeof scene>[];
 let refuse: Record<string, () => Response>;
 const sent = (method: string) => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === method).map(([url, init]) => [String(url), JSON.parse(String(init!.body))]);
@@ -33,10 +34,11 @@ beforeEach(() => {
     if (refused) return refused();
     if (url.pathname === "/api/projects") return Response.json([{ id: "p1", title: "Gallery study", sceneCount: 5 }]);
     if (url.pathname === "/api/dashboard/scenes") return Response.json(scenes);
+    if (url.pathname === "/api/scenes/a/takes") return Response.json({ takes: [{ id: "t1", number: 1 }, { id: "t2", number: 2 }] });
     if (url.pathname === "/api/sessions" && method === "POST") return Response.json({ session: session("made", "x") }, { status: 201 });
     if (url.pathname === "/api/sessions") {
       const p = url.searchParams, size = Number(p.get("limit")), from = Number(p.get("cursor") ?? 0);
-      const listed = stored.filter((s) => (p.get("chats") || s.origin !== "chat") && s.title.toLowerCase().includes((p.get("q") ?? "").toLowerCase()) && (!p.get("sceneId") || s.sceneId === p.get("sceneId")));
+      const listed = stored.filter((s) => (p.get("chats") || s.origin !== "chat") && s.title.toLowerCase().includes((p.get("q") ?? "").toLowerCase()) && (!p.get("projectId") || s.projectId === p.get("projectId")) && (!p.get("sceneId") || s.sceneId === p.get("sceneId")));
       const rows = listed.filter((s) => s.state === (p.get("state") ?? "active"));
       const count = (state: string) => listed.filter((s) => s.state === state).length;
       return Response.json({ items: rows.slice(from, from + size), counts: { active: count("active"), archived: count("archived") }, next: rows.length > from + size ? String(from + size) : null });
@@ -168,6 +170,30 @@ it("says when the scene is gone or not yours, and when there is none", async () 
   scenes = [];
   show(<NewSession />, "/sessions/new");
   expect(await screen.findByRole("button", { name: "New scene · free" })).toBeTruthy();
+});
+
+it("offers to branch from the newest take, only where the scene has one", async () => {
+  scenes[0] = scene("a", "Gallery A", "Evening look");
+  show(<NewSession />, "/sessions/new");
+  expect((await screen.findByRole("link", { name: "Branch from Take 2 instead" })).getAttribute("href")).toBe("/studio/a?take=t2");
+  fireEvent.click(screen.getByRole("radio", { name: /Second room/ }));
+  await waitFor(() => expect(screen.queryByRole("link", { name: /Branch from/ })).toBeNull());
+});
+
+it("lists a project's own sessions on its page, and says when there are none or they could not be read", async () => {
+  stored.push(session("s9", "Elsewhere", { projectId: "p2" }));
+  show(<ProjectSessions projectId="p1" />);
+  expect((await screen.findByRole("link", { name: /The reveal/ })).getAttribute("href")).toBe("/studio/a?session=s1");
+  expect(screen.getByRole("heading", { name: "Sessions · 4" })).toBeTruthy();
+  expect(screen.queryByText("Elsewhere")).toBeNull();
+  cleanup();
+  show(<ProjectSessions projectId="p3" />);
+  expect(await screen.findByText("No open sessions on this project’s scenes.")).toBeTruthy();
+  cleanup();
+  refuse["GET /api/sessions"] = () => Response.json({ error: "x" }, { status: 500 });
+  show(<ProjectSessions projectId="p1" />);
+  expect((await screen.findByRole("alert")).textContent).toContain("The sessions could not be read.");
+  expect(screen.getByRole("link", { name: "All sessions" }).getAttribute("href")).toBe("/sessions");
 });
 
 it("keeps the three newest sessions in the rail, marks the open one, and starts on the open scene", async () => {

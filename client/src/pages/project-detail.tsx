@@ -2,6 +2,7 @@ import { openDelete, openRename } from "@/components/lists/item-dialogs";
 import { ParameterChoices } from "@/components/studio/generate-controls";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
 import { ConnectDirectory } from "@/components/connect/directory";
+import { ProjectSessions } from "@/components/sessions/project-sessions";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useRoute, useSearch, Link } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -854,6 +855,7 @@ export default function ProjectDetail() {
           
           <ScrollArea className="flex-1">
             {resourcesTab === "conversations" ? (
+              <>
               <div className="p-2 space-y-1">
                 {chatsLoading ? (
                   <div className="space-y-2 p-2">
@@ -882,6 +884,8 @@ export default function ProjectDetail() {
                   ))
                 )}
               </div>
+              {projectId && <ProjectSessions projectId={projectId} />}
+              </>
             ) : (
               <div className="p-4 space-y-4">
                 <div className="space-y-2">

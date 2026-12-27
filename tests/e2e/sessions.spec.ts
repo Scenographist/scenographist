@@ -20,7 +20,7 @@ test('a session is started, archived and brought back by keyboard at 1440x900', 
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await fixtureOwner(context, 'sessions-desktop');
-  const { scenes: [room, gallery] } = await project(context, 'Gallery study', ['Second room', 'Gallery A']);
+  const { id, scenes: [room, gallery] } = await project(context, 'Gallery study', ['Second room', 'Gallery A']);
   await page.goto(`/studio/${room}`);
   const rail = page.getByRole('navigation', { name: 'Primary' });
   await expect(rail.getByTestId('link-active-workspace')).toHaveAttribute('aria-current', 'page');
@@ -38,6 +38,17 @@ test('a session is started, archived and brought back by keyboard at 1440x900', 
   await expect(rail.getByRole('link', { name: /^The reveal/ })).toHaveAttribute('aria-current', 'true');
   // The Studio opens as it always does.
   await expect(page.getByRole('heading', { name: 'Gallery A', exact: true })).toBeVisible();
+
+  // Take 1 is made with the first take asked for. The newest one opens in Takes, where Branch is.
+  expect((await context.request.post(`/api/scenes/${gallery}/takes`, { data: {} })).status()).toBe(201);
+  await page.goto(`/sessions/new?scene=${gallery}`);
+  await clean(page);
+  await page.getByRole('link', { name: 'Branch from Take 2 instead' }).press('Enter');
+  await expect(page.getByRole('button', { name: /Branch from here/ }).first()).toBeVisible();
+  await page.goto(`/projects/${id}`);
+  await page.getByRole('button', { name: 'Gallery study' }).press('Enter');
+  await expect(page.getByRole('region', { name: 'Sessions · 1' }).getByRole('link', { name: /^The reveal/ })).toHaveAttribute('href', new RegExp(`^/studio/${gallery}\\?session=`));
+  await clean(page);
 
   await rail.getByRole('link', { name: 'All sessions' }).press('Enter');
   await expect(page.getByRole('heading', { name: 'All sessions', level: 1 })).toBeVisible();

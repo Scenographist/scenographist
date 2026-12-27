@@ -1,6 +1,6 @@
 # Sessions: the rules any storage must keep
 
-**Three screens use this** ([below](#screens)); the Studio does not show a session yet. `shared/sessions.ts` says what a session is and what can be done with it.
+**These screens use it** ([below](#screens)); the Studio does not show a session yet. `shared/sessions.ts` says what a session is and what can be done with it.
 `worker/test/session-contract.ts` tests those rules against any storage: the real one below, and one in memory. The
 [routes](#routes) reach the real one.
 
@@ -117,6 +117,8 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
   which open on their project's page (`/projects/:id?chat=:chatId`). The search covers the names of projects, scenes and
   sessions, and says so.
 - **New session** (`/sessions/new?scene=:id`): one scene and a name. A session without one is called "Session on" and its scene.
+  When the scene has a take, the page also links to its newest one in Takes, where Branch is.
+- **A project's page** lists its five newest open sessions under its chats.
 - **The rail** has the three newest, New session and All sessions. On a phone, Sessions is in More.
 - A session opens its scene at `/studio/:sceneId?session=:id`. The Studio ignores the id until it shows sessions, and both
   pages say that what is asked there is not saved in the session.

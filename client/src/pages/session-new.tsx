@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import type { DashboardScene, ProjectListItem } from "@shared/schema";
 import type { SessionList } from "@shared/session-api";
 import type { Session } from "@shared/sessions";
+import type { Take } from "@shared/takes";
 
 const touch = "h-11 sm:h-9";
 /** Scenes offered before "Another scene": the ones changed last. */
@@ -37,6 +38,9 @@ export default function NewSession() {
   const chosen = byId(picked) ?? byId(linked) ?? items[0];
   const already = useQuery<SessionList>({ queryKey: sessionsKey({ sceneId: chosen?.id ?? "", limit: "1" }), enabled: !!chosen });
   const open = already.data?.counts?.active ?? 0, earlier = open + (already.data?.counts?.archived ?? 0);
+  // Branching is done in Takes. A scene without a take has nothing to branch from.
+  const takes = useQuery<{ takes: Take[] }>({ queryKey: [`/api/scenes/${chosen?.id}/takes`], enabled: !!chosen?.latestTake, staleTime: 0 });
+  const newest = takes.data?.takes.reduce<Take | undefined>((a, b) => (a && a.number > b.number ? a : b), undefined);
   const usual = chosen ? `Session on ${chosen.title.slice(0, TITLE - 30)}${earlier ? `, ${earlier + 1}` : ""}` : "";
   const shown = all ? items.filter((s) => s === chosen || s.title.toLowerCase().includes(find.trim().toLowerCase()))
     : items.filter((s, n) => n < FIRST || s === chosen);
@@ -122,6 +126,11 @@ export default function NewSession() {
             <SessionToday />
             {failed && <p role="alert" className="text-sm text-destructive [overflow-wrap:anywhere]">{failed}</p>}
             <div className="flex flex-wrap items-center justify-end gap-3 border-t pt-4">
+              {newest && (
+                <Button asChild variant="ghost" className={cn(touch, "mr-auto px-2 text-primary")}>
+                  <Link href={`/studio/${encodeURIComponent(chosen.id)}?take=${encodeURIComponent(newest.id)}`}>Branch from Take {newest.number} instead</Link>
+                </Button>
+              )}
               <Button asChild variant="outline" className={touch}><Link href="/sessions">Cancel</Link></Button>
               <Button type="submit" className={touch} aria-disabled={busy || undefined}>{busy ? "Starting…" : "Start session"}</Button>
             </div>
