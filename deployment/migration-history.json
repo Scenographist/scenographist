@@ -171,7 +171,7 @@
     },
     {
       "name": "0049_credit_ledger.sql",
-      "sha256": "5556aa5fc1365b9a5a233895c6910a622f1f6c2985540a5f26a8daaa342671b0"
+      "sha256": "b448db0f2844a537d1f155cba42e7f19056a250ee14dec9fde14130ae03a9c81"
     },
     {
       "name": "0052_plan_periods.sql",
@@ -179,7 +179,7 @@
     },
     {
       "name": "0053_usage_events.sql",
-      "sha256": "a8a906c02433c1a18ae42fd3cd396e1f74daad1f465b34b1aaf4e24e385c5514"
+      "sha256": "337eeed807132f967c93a712d29921a5033feb0da7b73cbe98e2ea6648a93223"
     }
   ],
   "durableObjects": [

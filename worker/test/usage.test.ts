@@ -4,25 +4,28 @@
  */
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { currentTariff, priceUsage, scopeOf, tariffs, type Tariff } from "../../shared/pricing/tariff";
+import { currentTariff, limitsOf, priceUsage, tariffs, type Tariff, type UsageLimits } from "../../shared/pricing/tariff";
 import { usageReportSchema, type UsageReport } from "../../shared/usage";
-import { reservePlanSteps, releasePlanStep, settlePlanStep, type PlanStepQuote } from "../services/plan-credits";
-import { PRICE_LIST_VERSION, spendCeiling, studioJobs } from "../services/pricing";
+import { failPlanStep, reservePlanSteps, releasePlanStep, settlePlanStep, type PlanStepQuote } from "../services/plan-credits";
+import { PRICE_LIST_VERSION, priceTable, spendCeiling, studioJobs } from "../services/pricing";
 import { recordUsage, settleUsage, type UsageSource } from "../services/usage";
 import { reserveWorkspaceCredits, workspaceCreditBalance } from "../services/workspace-credits";
+import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { fundWallet, registerUser, request, resetDatabase, type TestUser } from "./helpers";
 
-const M = 1_000_000, MODEL = "still-fixture";
+const M = 1_000_000, MODEL = "still-fixture", GPU = `${MODEL} gpu-millisecond`;
 const tariff = (version: string, credits = "0.5", patch: Partial<Tariff> = {}): Tariff => ({
   version, effectiveFrom: "2026-01-01T00:00:00.000Z", approval: { by: "test", on: "2026-01-01", record: "fixture" }, failedAttempts: "operator",
   rows: [{ model: MODEL, unit: "gpu-millisecond", per: 1000, credits }, { model: MODEL, unit: "output-token", per: 1000, credits: "1" }], ...patch,
 });
 const report = (ms: number, unit: "gpu-millisecond" | "output-token" = "gpu-millisecond", model = MODEL): UsageReport =>
   ({ model, modelVersion: "1", startedMs: 0, endedMs: ms, meters: [{ unit, quantity: ms }] });
+/** The list as it ships, before the tests below add to it. */
+const product = [...tariffs];
 let user: TestUser;
 const balance = () => workspaceCreditBalance(env.DB, user.id);
-const reserve = (jobId: string, credits: number, rateVersion = "t1", usageScope = scopeOf([{ model: MODEL, unit: "gpu-millisecond" }])) =>
-  reserveWorkspaceCredits(env.DB, user.id, jobId, { id: "quote", version: "v", capMicrocredits: credits * M, rateVersion, usageScope });
+const reserve = (jobId: string, credits: number, rateVersion = "t1", usageLimits: UsageLimits = { [GPU]: credits * 2000 }) =>
+  reserveWorkspaceCredits(env.DB, user.id, jobId, { id: "quote", version: "v", capMicrocredits: credits * M, rateVersion, usageLimits });
 const used = (jobId: string, attemptId: string, usage: UsageReport, outcome: UsageSource["outcome"] = "completed") =>
   recordUsage(env.DB, { userId: user.id, jobId, attemptId, outcome, reportedBy: "node:n1" }, usage);
 const settle = (jobId: string, ended: UsageSource["outcome"] = "completed") => settleUsage(env.DB, user.id, jobId, ended);
@@ -49,6 +52,7 @@ describe("tariff", () => {
     const t = tariff("x", "0.1");
     expect(priceUsage(t, [1, 1, 1].map(() => ({ model: MODEL, unit: "gpu-millisecond", quantity: 1000 })))).toBe(300_000);
     expect(priceUsage(tariff("x", "0.0001"), [1, 1].map(() => ({ model: MODEL, unit: "gpu-millisecond", quantity: 5 })))).toBe(1);
+    expect(priceUsage(tariff("x", "0"), [{ model: MODEL, unit: "gpu-millisecond", quantity: 1000 }])).toBe(0);
     expect(priceUsage(t, [{ model: MODEL, unit: "output-millisecond", quantity: 1 }])).toBeNull();
     expect(priceUsage(t, [{ model: "other", unit: "gpu-millisecond", quantity: 1 }])).toBeNull();
   });
@@ -59,6 +63,20 @@ describe("tariff", () => {
     expect(body).toMatchObject({ unit: "credits", fixed: { version: PRICE_LIST_VERSION, approved: false }, metered: null });
     expect(body.fixed.prices.length).toBeGreaterThan(0);
   });
+});
+
+/**
+ * What every published price version says. A line is never changed or removed:
+ * reservations made at that version are settled by it. A new price is a new
+ * version, and a new line here.
+ */
+const PUBLISHED: Record<string, string> = {
+  "2026-12-provisional-1": "5a26ffbdcbe22a8eaac4e8993571d6aa62d5d88833a88f4d0f750789930fa120",
+};
+it("keeps every published price as it was", async () => {
+  const digest = (value: unknown) => sha256Hex(canonicalJson(value));
+  const now = [[PRICE_LIST_VERSION, await digest(priceTable)], ...await Promise.all(product.map(async (t) => [t.version, await digest(t)]))];
+  expect(PUBLISHED, "Prices changed: give them a new version and add its line").toMatchObject(Object.fromEntries(now));
 });
 
 describe("usage", () => {
@@ -89,13 +107,44 @@ describe("settling measured use", () => {
   });
 
   it("never charges more than was reserved", async () => {
-    await reserve("job", 10);
-    await used("job", "a1", report(60_000));
+    tariffs.push(tariff("customer", "0.5", { failedAttempts: "customer" }));
+    await reserve("job", 10, "customer");
+    await used("job", "a1", report(20_000), "failed");
+    await used("job", "a2", report(20_000));
     expect(await settle("job")).toEqual({ status: "settled", charged: 10 * M });
   });
 
+  it("holds a reading above the quoted limit for a person to look at", async () => {
+    await reserve("job", 10);
+    await used("job", "a1", report(20_001));
+    expect(await settle("job")).toEqual({ status: "held", reason: "usage_over_limit" });
+    expect(await balance()).toEqual({ available: 90 * M, reserved: 10 * M, spent: 0 });
+  });
+
+  it("reserves only what can be settled later", async () => {
+    const bad: [string, UsageLimits][] = [
+      ["unknown", { [GPU]: 1 }], ["t1", {}], ["t1", { [GPU]: 0 }], ["t1", { [GPU]: 20_001 }], ["t1", { [`${MODEL} pixel-step`]: 1 }],
+      ["both", { [GPU]: 1, "other gpu-millisecond": 1 }],
+    ];
+    tariffs.push(tariff("both", "0.5", { rows: [MODEL, "other"].map((model) => ({ model, unit: "gpu-millisecond" as const, per: 1000, credits: "0.5" })) }));
+    for (const [version, limits] of bad) await expect(reserve("job", 10, version, limits), JSON.stringify([version, limits])).rejects.toThrow(RangeError);
+    await expect(reserveWorkspaceCredits(env.DB, user.id, "job", { id: "q", version: "v", capMicrocredits: M, usageLimits: { [GPU]: 1 } })).rejects.toThrow("Unknown price version");
+    expect(await balance()).toEqual({ available: 100 * M, reserved: 0, spent: 0 });
+  });
+
+  it("counts failed work in full for everyone together, and for the person up to what was reserved", async () => {
+    const limit = (account: number, total: number) => ({ accountMicrocredits: account * M, totalMicrocredits: total * M, since: 0 });
+    const next = (id: string, account: number, total: number) => reserveWorkspaceCredits(env.DB, user.id, id, { id: "q", version: "v", capMicrocredits: M }, limit(account, total));
+    await reserve("job", 10);
+    for (const attempt of ["a1", "a2"]) await used("job", attempt, report(20_000), "failed");
+    expect(await settle("job", "failed")).toEqual({ status: "settled", charged: 0 });
+    expect(await next("n1", 10, 100)).toBe("ceiling");
+    expect(await next("n2", 100, 20)).toBe("ceiling");
+    expect(await next("n3", 11, 21)).toBe("reserved");
+  });
+
   it("keeps the credits reserved while a reading is missing", async () => {
-    await reserve("job", 10, "t1", scopeOf([{ model: MODEL, unit: "gpu-millisecond" }, { model: MODEL, unit: "output-token" }]));
+    await reserve("job", 10, "t1", limitsOf([{ model: MODEL, unit: "gpu-millisecond", quantity: 2000 }, { model: MODEL, unit: "output-token", quantity: 2000 }]));
     expect(await settle("job")).toEqual({ status: "held", reason: "usage_missing" });
     await used("job", "a1", report(1000));
     expect(await settle("job")).toEqual({ status: "held", reason: "usage_missing" });
@@ -174,6 +223,19 @@ describe("plan steps", () => {
     await expect(reservePlanSteps(env, user.id, [step("a", 41)])).rejects.toMatchObject({ details: { reason: "operation_reused" } });
     await expect(reservePlanSteps(env, user.id, [step("a", 40, { planDigest: "changed" })])).rejects.toMatchObject({ details: { reason: "operation_reused" } });
     await expect(releasePlanStep(env, user.id, step("never"))).rejects.toMatchObject({ status: 404 });
+    // The refusal used up nothing: with one step less, the same attempt is accepted, next to one that is already reserved.
+    await reservePlanSteps(env, user.id, [step("a", 40), step("b", 15)]);
+    expect(await balance()).toEqual({ available: 45 * M, reserved: 55 * M, spent: 0 });
+  });
+
+  it("counts a step that ran without a result towards the limit, and one that never ran not", async () => {
+    approve();
+    await reservePlanSteps(env, user.id, [step("a", 30), step("b", 30)]);
+    await failPlanStep(env, user.id, step("a", 30));
+    await releasePlanStep(env, user.id, step("b", 30));
+    expect(await balance()).toEqual({ available: 100 * M, reserved: 0, spent: 0 });
+    await expect(reservePlanSteps(env, user.id, [step("c", 31)])).rejects.toMatchObject({ status: 429 });
+    await reservePlanSteps(env, user.id, [step("c", 30)]);
   });
 
   it("cannot reach another account's step", async () => {

@@ -1,10 +1,10 @@
 /**
- * Generation jobs (#9). insertJob is the only code that inserts a
- * generation_jobs row and sends its queue message; retryJob and
+ * Generation jobs (#9). insertJobs is the only code that inserts
+ * generation_jobs rows and sends their queue messages; retryJob and
  * regenerateObject build on it. The render queue (#14) and the command rail
  * (#11) call these functions.
  */
-import { accountPlan, countGeneration, GENERATION_LIMITS, noRoom, room } from "./entitlements";
+import { accountPlan, countGenerations, GENERATION_LIMITS, noRoom, room } from "./entitlements";
 import type { Env } from "../env";
 import { RECONCILIATION_REQUIRED, type Quality } from "../../shared/dress";
 import type { GenerationMessage, GenerationRequest } from "../queue";
@@ -68,47 +68,55 @@ export async function jobsById(env: Env, userId: string, ids: string[]) {
   return results.sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id)).map(toJob);
 }
 
-export async function insertJob(env: Env, input: JobInput) {
-  const { kind, provider, cost } = quoteJob(env, input.request);
-  // Another request may already have made this retry or split. That job is then
-  // returned, and the run releases what it reserved for this one.
-  const jobId = takeReservation({ kind, provider, quality: quality(input.request) }, input.run) ?? id("job");
-  return writeJob(env, input, { jobId, time: now(), kind, provider, cost });
-}
+export const insertJob = async (env: Env, input: JobInput) => (await insertJobs(env, [input]))[0];
 
-async function writeJob(
-  env: Env,
-  input: JobInput,
-  { jobId, time, kind, provider, cost }: { jobId: string; time: string; kind: string; provider: string; cost: number | null },
-) {
+/**
+ * Insert the jobs of one run and send their queue messages. The rows are one
+ * transaction: when the plan has no room for all of them, none is written and
+ * nothing is sent. All inputs are of one account.
+ */
+export async function insertJobs(env: Env, inputs: JobInput[]) {
+  if (!inputs.length) return [];
+  const time = now(), { userId } = inputs[0], [first] = inputs;
+  const jobs = inputs.map((input, i) => {
+    if (input.userId !== userId) throw new Error("One run belongs to one account");
+    const quote = quoteJob(env, input.request);
+    // Another request may already have made this retry or split. That job is then
+    // returned, and the run releases what it reserved for this one.
+    const jobId = takeReservation({ kind: quote.kind, provider: quote.provider, quality: quality(input.request) }, input.run) ?? id("job");
+    // The same object twice in one run gets two candidates.
+    const earlier = inputs.slice(0, i).filter((o) => input.objectId && o.objectId === input.objectId && o.sceneId === input.sceneId).length;
+    const candidateIndex = input.candidateIndex == null ? null : input.candidateIndex + earlier;
+    const dedupeKey =
+      quote.kind === "segmentation" && input.sceneId && input.objectId
+        ? JSON.stringify([userId, input.sceneId, input.objectId])
+        : null;
+    return { input, jobId, candidateIndex, dedupeKey, ...quote };
+  });
   // Register durable recovery before INSERT, closing the insert-to-send
   // interruption window. Only a small identity is stored in the coordinator.
-  const recovery = await env.GENERATION_JOB.get(
-    env.GENERATION_JOB.idFromName(jobId),
-  ).fetch("https://do/enqueue", {
-    method: "POST",
-    body: JSON.stringify({ jobId, userId: input.userId }),
-  });
-  if (!recovery.ok)
-    throw new ApiError(503, "Could not register queued job recovery");
-  const dedupeKey =
-    kind === "segmentation" && input.sceneId && input.objectId
-      ? JSON.stringify([input.userId, input.sceneId, input.objectId])
-      : null;
-  const account = await accountPlan(env.DB, input.userId), free = room(account, ...GENERATION_LIMITS);
+  for (const { jobId } of jobs) {
+    const recovery = await env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(jobId)).fetch("https://do/enqueue", {
+      method: "POST",
+      body: JSON.stringify({ jobId, userId }),
+    });
+    if (!recovery.ok) throw new ApiError(503, "Could not register queued job recovery");
+  }
+  const account = await accountPlan(env.DB, userId), free = room(account, GENERATION_LIMITS, jobs.length);
   try {
-    const [added] = await env.DB.batch([env.DB.prepare(
+    const [added] = await env.DB.batch([...jobs.map(({ input, jobId, kind, provider, cost, candidateIndex, dedupeKey }, i) => env.DB.prepare(
       `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, refined_prompt,
        provider, scene_id, object_id, quality, cost_credits, candidate_index, batch_id,
        request_json, created_at, updated_at, dedupe_key, retry_of)
-     SELECT ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${free.sql}`,
+       SELECT ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+       WHERE ${i ? "EXISTS (SELECT 1 FROM generation_jobs WHERE id = ?)" : free.sql}`,
     )
       .bind(
         jobId,
-        input.userId,
+        userId,
         input.projectId ?? null,
         kind,
-        input.mode ?? null,
+        input.mode ?? "3D",
         input.prompt ?? input.request.prompt,
         input.request.prompt,
         provider,
@@ -116,46 +124,49 @@ async function writeJob(
         input.objectId ?? null,
         quality(input.request),
         cost,
-        input.candidateIndex ?? null,
+        candidateIndex,
         input.batchId ?? null,
         JSON.stringify(input.request),
         time,
         time,
         dedupeKey,
         input.retryOf ?? null,
-        ...free.args,
-      ), ...countGeneration(env.DB, account, jobId)]);
-    if (!added.meta.changes) throw await noRoom(env, account, ...GENERATION_LIMITS) ?? new ApiError(500, "The job was not saved");
+        ...(i ? [jobs[0].jobId] : free.args),
+      )), ...countGenerations(env.DB, account, jobs[0].jobId, jobs.length)]);
+    if (!added.meta.changes) throw await noRoom(env, account, GENERATION_LIMITS, jobs.length) ?? new ApiError(409, "Another request took the last one. Try again.");
   } catch (error) {
-    if (input.retryOf) {
+    if (jobs.length > 1) throw error;
+    if (first.retryOf) {
       const next = await env.DB.prepare(
         "SELECT * FROM generation_jobs WHERE retry_of = ? AND user_id = ?",
       )
-        .bind(input.retryOf, input.userId)
+        .bind(first.retryOf, userId)
         .first<JobRow>();
-      if (next) return toJob(next);
+      if (next) return [toJob(next)];
     }
-    if (dedupeKey) {
+    if (jobs[0].dedupeKey) {
       const existing = await env.DB.prepare(
         "SELECT * FROM generation_jobs WHERE dedupe_key = ? AND kind = 'segmentation' AND status IN ('queued','running') LIMIT 1",
       )
-        .bind(dedupeKey)
+        .bind(jobs[0].dedupeKey)
         .first<JobRow>();
-      if (existing) return toJob(existing);
+      if (existing) return [toJob(existing)];
     }
     throw error;
   }
-  try {
-    await env.GENERATION_QUEUE.send({
-      ...input.request,
-      jobId,
-    } as GenerationMessage);
-  } catch (error) {
-    // The durable alarm owns recovery; callers retain this job identity rather
-    // than creating another job after an ambiguous queue acknowledgement.
-    console.error(`Queue send deferred for ${jobId}`);
+  for (const { input, jobId } of jobs) {
+    try {
+      await env.GENERATION_QUEUE.send({
+        ...input.request,
+        jobId,
+      } as GenerationMessage);
+    } catch (error) {
+      // The durable alarm owns recovery; callers retain this job identity rather
+      // than creating another job after an ambiguous queue acknowledgement.
+      console.error(`Queue send deferred for ${jobId}`);
+    }
   }
-  return getJob(env, input.userId, jobId);
+  return jobsById(env, userId, jobs.map((job) => job.jobId));
 }
 
 export async function getJob(env: Env, userId: string, jobId: string) {
@@ -330,7 +341,8 @@ export async function latestRequest(env: Env, userId: string, sceneId: string, o
   return { row, request: JSON.parse(row.request_json) as GenerationRequest & { seed?: number } };
 }
 
-export async function regenerateObject(
+/** The next candidate of an object, not yet started. */
+export async function regeneration(
   env: Env,
   userId: string,
   sceneId: string,
@@ -351,7 +363,7 @@ export async function regenerateObject(
   )
     .bind(userId, sceneId, objectId)
     .all<{ n: number | null }>();
-  return insertJob(env, {
+  return {
     userId,
     request: next,
     run,
@@ -360,5 +372,7 @@ export async function regenerateObject(
     objectId,
     prompt: overrides.prompt ?? row.prompt,
     candidateIndex: (results[0]?.n ?? -1) + 1,
-  });
+  } satisfies JobInput;
 }
+
+export const regenerateObject = async (...args: Parameters<typeof regeneration>) => insertJob(args[0], await regeneration(...args));
