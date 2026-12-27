@@ -11,11 +11,11 @@
  */
 import type { Env } from "../env";
 import { ApiError, serviceUnavailable } from "../lib/errors";
-import { recordRevoked, type WithdrawalEnv } from "./withdrawals";
 import { MAX_PROJECT_FILE_BYTES } from "../../shared/files";
 import { projectMediaDigest, verifyProjectMedia, type FileVerifier } from "./project-media-policy";
 import { deleteStagedProjectMedia, stagedMediaKey } from "./project-quarantine";
 import { MAX_ATTEMPTS, stageProjectMediaVersion, verifyProjectMediaVersion, type ProjectMediaPolicy } from "./project-media-versions";
+import { recordRevoked, type WithdrawalEnv } from "./withdrawals";
 
 type ScanEnv = Pick<Env, "DB" | "BUCKET" | "FILE_SCANNING" | "FILE_SCANNER" | "FILE_SCANNER_ID">;
 const TIMEOUT_MS = 20_000;
