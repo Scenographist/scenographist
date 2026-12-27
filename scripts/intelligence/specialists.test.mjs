@@ -72,7 +72,7 @@ test('routing: a measured specialist is chosen, with its evidence, digests and r
   assert.equal(d.roleId, 'audio');
   assert.equal(d.roleVersion, 1);
 const e = evals().results[6];
-  assert.deepEqual(d.evidence, [{ taskClass: 'routine', suiteId: 'fixture-audio-v1', suiteDigest: e.suiteDigest, planDigest: e.planDigest, runDigest: e.runDigest, startingSha: BASE, scorerId: 'scorer-independent', budget: e.budget, trials: 50, passes: 46, interventions: 5, lowerBound: 0.811615 }]);
+  assert.deepEqual(d.evidence, [{ taskClass: 'routine', suiteId: 'fixture-audio-v1', suiteDigest: e.suiteDigest, planDigest: e.planDigest, runDigest: e.runDigest, startingSha: BASE, scorerId: 'scorer-independent', model: e.model, runtime: e.runtime, budget: e.budget, trials: 50, passes: 46, interventions: 5, lowerBound: 0.811615 }]);
   assert.deepEqual(d.requiredReviewers, ['interop']);
   assert.equal(d.taskDigest, digest(task()));
   assert.equal(d.rolesDigest, digest(roles()));
@@ -164,6 +164,21 @@ test('budgets: results under different budgets are never ranked or combined', ()
     const x = evals();
     x.results[6].budget = budget;
     assert.deepEqual(validateEvaluations(x).map((p) => p.code), ['budget']);
+  }
+});
+
+test('models: results of two models, two builds or two runtimes are never pooled', () => {
+  for (const edit of [(x) => { x.model.id = 'other'; }, (x) => { x.model.digest = digest('another file'); }, (x) => { x.runtime.version = '2'; }, (x) => { x.runtime.name = 'other'; }]) {
+    const e = evals();
+    const again = structuredClone(e.results[6]);
+    edit(again);
+    e.results.push({ ...again, runDigest: digest('a second run') });
+    assert.deepEqual(validateEvaluations(e), []);
+    assert.deepEqual(codes(route(task(), roles(), e)), ['mixed-models']);
+    // The results of the model that will run are enough on their own.
+    e.results.splice(6, 1);
+    const { model, runtime } = route(task(), roles(), e).evidence[0];
+    assert.deepEqual({ model, runtime }, { model: again.model, runtime: again.runtime });
   }
 });
 

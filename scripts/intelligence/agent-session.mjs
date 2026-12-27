@@ -249,8 +249,12 @@ function checkInput({ task, decision, roles, registry, model, adapter, limits, s
   const entry = registry.models.find((m) => m.id === model?.id && m.weights.sha256 === model?.digest);
   if (!entry) out.push('the model id and digest are not a registry entry');
   else if (entry.format !== 'fixture') out.push(`model ${entry.id} has no approved generation (SCENO-INT-24); only fixture models can run`);
-  const endpoint = endpointProblem(adapter?.info?.().endpoint);
+  const info = adapter?.info?.() ?? {};
+  const endpoint = endpointProblem(info.endpoint);
   if (endpoint) out.push(`runtime endpoint: ${endpoint}`);
+  // The route rests on what one model did in one runtime. Another one was never measured, whatever its name.
+  if (!Array.isArray(decision.evidence) || !decision.evidence.length || !decision.evidence.every((e) => e?.model?.id === model?.id && e.model.digest === model?.digest)) out.push('the role was measured with another model');
+  else if (!decision.evidence.every((e) => e.runtime?.name === info.name && e.runtime?.version === info.version)) out.push('the role was measured in another runtime');
   return out;
 }
 

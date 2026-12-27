@@ -16,7 +16,7 @@ import { CALCULATORS } from './calculators.mjs';
 export const ROLES_SCHEMA = 'sceno.intelligence.specialist-roles/v1';
 export const EVALUATIONS_SCHEMA = 'sceno.intelligence.role-evaluations/v2';
 export const TASK_SCHEMA = 'sceno.intelligence.task/v2';
-export const ROUTE_SCHEMA = 'sceno.intelligence.route-decision/v2';
+export const ROUTE_SCHEMA = 'sceno.intelligence.route-decision/v3';
 export const REVIEW_SCHEMA = 'sceno.intelligence.review/v1';
 export const REVIEW_CHECK_SCHEMA = 'sceno.intelligence.review-check/v1';
 
@@ -259,6 +259,8 @@ export function measure(role, taskClass, evaluations, policy) {
   const worst = enough
     .map((e) => ({ e, lower: wilsonLower(e.passes, e.trials, policy.z) }))
     .sort((a, b) => a.lower - b.lower || (a.e.runDigest < b.e.runDigest ? -1 : 1))[0];
+  // One model's results say nothing about another, and the same weights can behave differently in another runtime.
+  if (new Set(enough.map((e) => canonical([e.model, e.runtime]))).size > 1) return no('mixed-models', 'evaluations measured different models or runtimes; give those of the one that will run', worst);
   if (new Set(enough.map((e) => canonical(e.budget))).size > 1) return no('budget-mismatch', 'evaluations ran under different budgets', worst);
   if (worst.lower < policy.minLowerBound) return no('below-threshold', `lower bound ${worst.lower.toFixed(4)} < ${policy.minLowerBound}`, worst);
   const bar = policy.classBars[taskClass];
@@ -280,7 +282,7 @@ export function requiredClasses(task, roles) {
 
 /** One evaluation as cited by a decision or a scorecard. */
 export const cite = ({ e, lower }) => ({
-  taskClass: e.taskClass, suiteId: e.suiteId, suiteDigest: e.suiteDigest, planDigest: e.planDigest, runDigest: e.runDigest, startingSha: e.startingSha, scorerId: e.scorerId, budget: e.budget,
+  taskClass: e.taskClass, suiteId: e.suiteId, suiteDigest: e.suiteDigest, planDigest: e.planDigest, runDigest: e.runDigest, startingSha: e.startingSha, scorerId: e.scorerId, model: e.model, runtime: e.runtime, budget: e.budget,
   trials: e.trials, passes: e.passes, interventions: e.interventions, lowerBound: Number(lower.toFixed(6)),
 });
 
