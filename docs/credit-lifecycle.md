@@ -57,6 +57,9 @@ monthly credits are granted and nothing is sold until those values exist.
 - **Order:** a refund, dispute or invoice that arrives before what it depends on is
   answered 503, so Stripe sends it again. Search the log for `Stripe credits:`; those
   lines carry Stripe ids and no personal data.
+- **Older and newer events:** since the Stripe API of March 2025 an invoice event no longer names
+  the plan or the payment. Both are then read from Stripe, so the key needs to read prices and
+  invoices. If Stripe does not answer, the event is refused and comes again.
 - **Before going live,** the webhook in Stripe must also send `invoice.paid`,
   `checkout.session.async_payment_succeeded`, `refund.created`, `refund.updated`,
   `refund.failed`, and `charge.dispute.created`, `.updated` and `.closed`.
@@ -79,8 +82,16 @@ Images already did. A command sends `credits` in its `guard`.
 Repeat the id only when no reply arrived. The first run's jobs then come back. All credits of
 a run are reserved before anything is written, and a job that was not started gives its back.
 
-A scene breakdown is one charged call without a job row. Its id is the breakdown and the
-time of that run. Queue shows each job's charge from its reservation (`charge`), and images
+A scene breakdown is one charged call without a job row. Creating one and trying a failed one
+again both take `confirm`; the same confirmation again returns the first breakdown, or 409
+`already_submitted` for a retry. Without an approved price it is refused before anything is stored.
+Editing by written command has no price and nothing charges for it, so its model call is refused
+wherever work is charged.
+
+Work a connected app proposes is confirmed by approving the proposal, at the price shown there.
+A proposal has one id, whichever of its rows are approved, so a repeat after a failure finds the
+work the first try started.
+ Queue shows each job's charge from its reservation (`charge`), and images
 appear there once they have ended.
 
 ## States
