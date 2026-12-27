@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Scene, SceneObject } from "@shared/scene";
 import { EXPERIENCE_KEY, newExperience } from "@shared/lens/experience/saved";
+import { useToast } from "@/hooks/use-toast";
 import { queryClient } from "@/lib/queryClient";
 import { SceneWalk } from "./scene-walk";
 import { viewportBridge } from "./viewport-bridge";
@@ -190,4 +191,86 @@ it("on a phone keeps the scene clear until the places are asked for, and says wh
   expect(await screen.findByText(/saved views could not be loaded/)).toBeTruthy();
   fireEvent.keyDown(screen.getByRole("combobox", { name: /Stand at/ }), { key: "Enter" });
   expect(within(await screen.findByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual(["The usual start", "Hall", "Full room", "Bent room"]);
+});
+
+it("keeps the name being typed while the phone's section is folded, and opens it again when a save fails", async () => {
+  walk({ mobile: true });
+  const more = screen.getByRole("button", { name: "Place and view" });
+  fireEvent.click(more);
+  fireEvent.click(screen.getByRole("button", { name: "Save this view for reviewers" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "From the aisle" } });
+  fireEvent.click(more);
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(more);
+  expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("From the aisle");
+  let answer = (_: Response) => {};
+  intercept = (method) => (method === "PUT" ? new Promise((resolve) => { answer = resolve; }) : undefined);
+  fireEvent.click(screen.getByRole("button", { name: "Save view" }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  fireEvent.click(more);
+  answer(json({ error: "Not now" }, 503));
+  expect((await screen.findByRole("alert")).textContent).toBe("The view was not saved. Not now");
+  expect(more.getAttribute("aria-expanded")).toBe("true");
+  expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("From the aisle");
+});
+
+it("says that a save failed when the walk was stopped before the answer", async () => {
+  const { result } = renderHook(() => useToast());
+  const { unmount } = render(<SceneWalk scene={scene} mobile={false} announce={vi.fn()} onStop={vi.fn()} />);
+  let answer = (_: Response) => {};
+  intercept = (method) => (method === "PUT" ? new Promise((resolve) => { answer = resolve; }) : undefined);
+  fireEvent.click(screen.getByRole("button", { name: "Save this view for reviewers" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save view" }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  unmount();
+  answer(json({ error: "Not now" }, 503));
+  await waitFor(() => expect(result.current.toasts[0]).toMatchObject({ title: "“Visitor view” for reviewers", description: "The view was not saved. Not now" }));
+});
+
+it("closes only the save form with Escape on its buttons, and keeps the focus there after a failed save", async () => {
+  const { onStop } = walk();
+  const opener = () => screen.getByRole("button", { name: "Save this view for reviewers" });
+  for (const name of ["Cancel", "Save view"]) {
+    fireEvent.click(opener());
+    fireEvent.keyDown(screen.getByRole("button", { name }), { key: "Escape" });
+    expect(document.activeElement).toBe(opener());
+  }
+  fireEvent.click(opener());
+  let answer = (_: Response) => {};
+  intercept = (method) => (method === "PUT" ? new Promise((resolve) => { answer = resolve; }) : undefined);
+  const save = screen.getByRole("button", { name: "Save view" });
+  save.focus();
+  fireEvent.click(save);
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  // A disabled button would let the focus go; pressing again does not save twice.
+  expect(save).toHaveProperty("disabled", false);
+  fireEvent.click(save);
+  fireEvent.keyDown(save, { key: "Escape" });
+  answer(json({ error: "Not now" }, 503));
+  await screen.findByRole("alert");
+  expect(document.activeElement).toBe(save);
+  expect([puts().length, onStop.mock.calls.length]).toEqual([1, 0]);
+  fireEvent.keyDown(save, { key: "Escape" });
+  fireEvent.keyDown(opener(), { key: "Escape" });
+  expect(onStop).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the chosen place and its note when only Shift is pressed", async () => {
+  walk();
+  await standAt("Full room");
+  const list = screen.getByRole("combobox", { name: /Stand at/ }), frames = () => new Promise((resolve) => setTimeout(resolve, 400));
+  fireEvent.keyDown(list, { key: "Shift" });
+  await frames();
+  fireEvent.keyUp(list, { key: "Shift" });
+  await frames();
+  expect(list.textContent).toBe("Full room");
+  expect(screen.getByText(/You are at the nearest one/)).toBeTruthy();
+});
+
+it("suggests a name no longer than the server takes", async () => {
+  walk({ scene: { ...scene, settings: { [EXPERIENCE_KEY]: { ...plan, zones: [room("long", "R".repeat(130), square(-6, 0, 2))] } } } });
+  await standAt("R".repeat(130));
+  fireEvent.click(screen.getByRole("button", { name: "Seated, 1.20 m" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save this view for reviewers" }));
+  expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe(`${"R".repeat(107)} view, seated`);
 });

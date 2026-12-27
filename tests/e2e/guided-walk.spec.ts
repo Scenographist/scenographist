@@ -181,3 +181,42 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
     } finally { await reviewer.close(); }
   } finally { await context.close(); }
 });
+
+for (const size of [{ width: 667, height: 375 }, { width: 844, height: 390 }, { width: 320, height: 568 }]) test(`the opened place and view part stays inside the scene at ${size.width} by ${size.height}`, async ({ browser, baseURL }, info) => {
+  test.setTimeout(90_000);
+  const context = await browser.newContext({ baseURL, viewport: size, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();
+    await fixtureOwner(context, 'guided-walk-sideways');
+    const scene = await stage(context);
+    await page.goto(`/studio/${scene.id}?workspace=guided`);
+    await page.getByRole('button', { name: 'Walk the stage' }).tap();
+    const walk = page.getByRole('group', { name: 'Walking the scene' }), more = walk.getByRole('button', { name: 'Place and view' });
+    await more.tap();
+    await walk.getByRole('button', { name: 'Seated, 1.20 m' }).tap();
+    await walk.getByRole('button', { name: 'Save this view for reviewers' }).tap();
+    await info.attach(`form-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
+    await expect(walk.getByText(/links you have sent already/)).toBeInViewport({ ratio: 1 });
+    const inside = async () => {
+      const area = (await page.getByTestId('guided-scene').boundingBox())!, panel = (await walk.boundingBox())!;
+      expect(panel.y).toBeGreaterThanOrEqual(area.y);
+      expect(panel.y + panel.height).toBeLessThanOrEqual(area.y + area.height);
+      // On its side a phone is too low to leave some of the scene over the panel.
+      if (size.height >= 500) expect(panel.height).toBeLessThanOrEqual(area.height * .81);
+      for (const name of ['Place and view', 'Walk forward', 'Stop walking']) await walk.getByRole('button', { name }).tap({ trial: true });
+    };
+    await inside();
+    // What is scrolled away is still in reach, and a refusal is brought into sight.
+    await walk.getByRole('combobox', { name: /Stand at/ }).tap({ trial: true });
+    await page.route('**/viewpoints', (route) => route.request().method() === 'PUT' ? route.fulfill({ status: 503, json: { error: 'Not now' } }) : route.continue());
+    await walk.getByRole('button', { name: 'Save view' }).tap();
+    await expect(walk.getByRole('alert')).toBeInViewport({ ratio: 1 });
+    await info.attach(`failed-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
+    await inside();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width);
+    await more.tap();
+    await expect(walk.getByRole('combobox')).toBeHidden();
+    await walk.getByRole('button', { name: 'Stop walking' }).tap();
+    await expect(walk).toHaveCount(0);
+  } finally { await context.close(); }
+});

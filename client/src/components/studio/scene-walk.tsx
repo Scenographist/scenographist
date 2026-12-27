@@ -14,6 +14,7 @@ import type { ReviewViewpoint } from "@/components/review/viewpoint-editor";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { toast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { errorStatus, serverReason } from "@/lib/request-reason";
 import { formatLength, useDisplayUnits } from "@/lib/units";
@@ -35,6 +36,10 @@ const TAP = 0.25;
 const viewsUrl = (sceneId: string) => `/api/scenes/${sceneId}/viewpoints`;
 /** The server takes this many stops in one list. */
 const MOST_VIEWS = 50;
+/** And a name of this many characters. */
+const LONGEST_NAME = 120;
+/** Scrolls something new into sight: on a phone the section it is in can be lower than what it holds. */
+const showNew = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: "nearest" });
 /** A point in the room: its middle, or for a bent room the middle of a corner's diagonal, one of which is always inside. */
 const middleOf = (room: { id: string; outline: { x: number; z: number }[] }) => {
   const { outline } = room, n = outline.length, middle = { x: outline.reduce((sum, p) => sum + p.x, 0) / n, z: outline.reduce((sum, p) => sum + p.z, 0) / n };
@@ -90,6 +95,8 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
       // A Mac sends no release for a letter let go while Command is down.
       if (event.metaKey) clear();
       if (typing(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
+      // In the save form Escape closes the form, from its buttons too.
+      if (key === "escape" && event.target instanceof Element && event.target.closest('[data-testid="scene-walk"] form')) return;
       if (key === "escape") { event.preventDefault(); event.stopPropagation(); live.current.onStop(); return; }
       const way = start ? KEYS[key] : undefined;
       // Studio has letters as shortcuts, some for controls that are away; while walking they walk or do nothing.
@@ -147,7 +154,8 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
       if (!(dt > 0)) return; // The first frame only starts the clock.
       keys.forEach((key, way) => { if (!key.down && key.left <= 0) keys.delete(way); });
       if (!keys.size) return;
-      setChosen((was) => (was.at || was.note ? { at: "", note: "" } : was));
+      // Shift alone, as in Shift+Tab, moves nobody.
+      if (keys.size > (keys.has("fast") ? 1 : 0)) setChosen((was) => (was.at || was.note ? { at: "", note: "" } : was));
       const on = (way: Way) => { const key = keys.get(way); return !key ? 0 : key.down ? 1 : Math.min(1, key.left / dt); }, { who, solids, scene: { bounds } } = live.current;
       at.yaw += (on("turn-left") - on("turn-right")) * TURN * dt;
       const ahead = on("forward") - on("back"), side = on("right") - on("left");
@@ -196,9 +204,15 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
     announce(note || `Standing at ${name}.`);
   };
 
+  const ending = ` view${seated ? ", seated" : ""}`;
   return (
     <div role="group" aria-label="Walking the scene" data-testid="scene-walk"
-      className={cn("space-y-2 bg-background/95 p-2 text-xs", below ? "border-t" : "absolute inset-x-2 bottom-2 z-30 mx-auto max-w-xl rounded-md border", !mobile && "w-fit")}>
+      className={cn("flex flex-col gap-2 bg-background/95 p-2 text-xs", !mobile && "w-fit",
+        // Never higher than the scene it lies on: the place and view part scrolls, and the walk and its way out stay in reach.
+        below ? "border-t" : "absolute inset-x-2 bottom-2 z-30 mx-auto max-h-[calc(100%-1rem)] max-w-xl rounded-md border",
+        // Upright, some of the scene stays in sight; on its side a phone has the width for two columns instead.
+        mobile && !below && "[@media(min-height:500px)]:max-h-[80%]",
+        mobile && !below && open && !blocked && "[@media(max-height:499px)]:grid [@media(max-height:499px)]:max-w-none [@media(max-height:499px)]:grid-cols-2 [@media(max-height:499px)]:grid-rows-[auto_auto_1fr]")}>
       {blocked ? (
         <p role="alert">There is no free place to stand in this scene. Move or hide what fills it, then walk again.</p>
       ) : (
@@ -211,8 +225,9 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
           {mobile && <Button type="button" size="sm" variant="outline" className="min-h-11" aria-expanded={open} aria-controls={`${ids}-place`} onClick={() => setOpen(!open)}>Place and view</Button>}
         </div>
       )}
-      {!blocked && open && (
-        <div id={`${ids}-place`} className="space-y-2">
+      {!blocked && (
+        // Folded it is only hidden: a name being typed, or a save under way, goes on. The padding keeps focus rings whole.
+        <div id={`${ids}-place`} hidden={!open} className={cn("-m-1 min-h-0 space-y-2 overflow-y-auto p-1", mobile && !below && "[@media(max-height:499px)]:row-span-3")}>
           <div className="flex flex-wrap items-center gap-2">
             <span id={`${ids}-at`}>Stand at</span>
             <Select value={chosen.at} onValueChange={choose}>
@@ -231,7 +246,7 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
           {chosen.note && <p>{chosen.note}</p>}
           {seated && <p className="text-muted-foreground">Seated changes the view only: you still move as if standing.</p>}
           {saved.isError && <p>The saved views could not be loaded, so they are not in this list.</p>}
-          <SaveView key={scene.id} sceneId={scene.id} suggested={`${place.room || "Visitor"} view${seated ? ", seated" : ""}`} mobile={mobile} announce={announce} />
+          <SaveView key={scene.id} sceneId={scene.id} suggested={(place.room || "Visitor").slice(0, LONGEST_NAME - ending.length) + ending} mobile={mobile} announce={announce} onFailed={() => setOpen(true)} />
         </div>
       )}
       <div className="flex flex-wrap items-center gap-1">
@@ -259,12 +274,13 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
 }
 
 /** Keeps what the walk shows now as a scene-wide review stop, after saying who will see it. */
-function SaveView({ sceneId, suggested, mobile, announce }: { sceneId: string; suggested: string; mobile: boolean; announce: (text: string) => void }) {
+function SaveView({ sceneId, suggested, mobile, announce, onFailed }: { sceneId: string; suggested: string; mobile: boolean; announce: (text: string) => void; onFailed: () => void }) {
   const ids = useId();
   const [name, setName] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [said, setSaid] = useState<{ text: string; failed: boolean } | null>(null);
-  const opener = useRef<HTMLButtonElement>(null), asked = useRef(false);
+  const opener = useRef<HTMLButtonElement>(null), asked = useRef(false), here = useRef(false);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   // Back to the button that asked, once it is there again.
   useEffect(() => { if (name === null && asked.current) { asked.current = false; opener.current?.focus({ preventScroll: true }); } }, [name]);
 
@@ -273,7 +289,12 @@ function SaveView({ sceneId, suggested, mobile, announce }: { sceneId: string; s
     if (!view || !wanted || saving) return;
     const url = viewsUrl(sceneId), turn = (view.rotation.y * Math.PI) / 180, { x, y, z } = view.position;
     const read = async () => ((await (await apiRequest("GET", url)).json()) as { viewpoints: ReviewViewpoint[] }).viewpoints;
-    const fail = (text: string) => setSaid({ text, failed: true });
+    const fail = (text: string) => {
+      // The walk can be over before the answer comes.
+      if (!here.current) return void toast({ variant: "destructive", title: `“${wanted}” for reviewers`, description: text });
+      setSaid({ text, failed: true });
+      onFailed();
+    };
     let sent = false;
     setSaving(true);
     setSaid(null);
@@ -310,18 +331,19 @@ function SaveView({ sceneId, suggested, mobile, announce }: { sceneId: string; s
       {name === null ? (
         <Button ref={opener} type="button" size="sm" variant="outline" className={cn(mobile && "min-h-11 w-full")} onClick={() => { setSaid(null); setName(suggested); }}>Save this view for reviewers</Button>
       ) : (
-        <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); void save(); }}
-          onKeyDown={(event) => { if (event.key === "Escape" && !saving) { event.stopPropagation(); asked.current = true; setName(null); } }}>
+        <form ref={showNew} className="scroll-m-1 space-y-2" onSubmit={(event) => { event.preventDefault(); void save(); }}
+          onKeyDown={(event) => { if (event.key !== "Escape") return; event.stopPropagation(); if (!saving) { asked.current = true; setName(null); } }}>
           <p id={`${ids}-who`}>Every open review link of this scene will show this view, also links you have sent already and links to older takes.</p>
           <div className="flex flex-wrap items-center gap-2">
             <label htmlFor={`${ids}-name`}>Name</label>
-            <Input id={`${ids}-name`} autoFocus value={name} maxLength={120} readOnly={saving} aria-describedby={`${ids}-who`} className={cn("min-w-0 flex-1", mobile ? "h-11" : "h-8 text-xs")} onChange={(event) => setName(event.target.value)} />
-            <Button type="submit" size="sm" className={cn(mobile && "min-h-11")} disabled={saving || !name.trim()}>{saving ? "Saving…" : "Save view"}</Button>
+            <Input id={`${ids}-name`} autoFocus value={name} maxLength={LONGEST_NAME} readOnly={saving} aria-describedby={`${ids}-who`} className={cn("min-w-0 flex-1", mobile ? "h-11" : "h-8 text-xs")} onChange={(event) => setName(event.target.value)} />
+            {/* Saving keeps the focus here (aria-disabled), for a next try. */}
+            <Button type="submit" size="sm" className={cn(mobile && "min-h-11")} disabled={!name.trim()} aria-disabled={saving || undefined}>{saving ? "Saving…" : "Save view"}</Button>
             <Button type="button" size="sm" variant="ghost" className={cn(mobile && "min-h-11")} disabled={saving} onClick={() => { asked.current = true; setName(null); setSaid(null); }}>Cancel</Button>
           </div>
         </form>
       )}
-      {said && <p role={said.failed ? "alert" : undefined}>{said.text}</p>}
+      {said && <p ref={showNew} role={said.failed ? "alert" : undefined}>{said.text}</p>}
     </div>
   );
 }
