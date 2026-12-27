@@ -245,7 +245,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, 
   // A phone keeps Ask in a sheet, so the size comes after the wide page of setup.
   await page.setViewportSize(size);
   await page.reload();
-  const phone = size.width < 768, asked = "put the column 2 m downstage of the wall, centre to centre";
+  const phone = size.width < 768, asked = "put the column 2 m downstage of the wall";
   const column = async () => (await (await context.request.get(page.url().replace("/studio/", "/api/scenes/"))).json() as Scene).objects.find((o) => o.id === "c2")!.position;
   const picture = async (name: string) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -280,8 +280,14 @@ for (const size of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, 
   }
   await bar.getByRole("button", { name: "Column · x 2.0 m" }).click();
   await bar.getByRole("button", { name: "Wall · x 3.0 m" }).click();
-  await expect(said).toHaveText("Preview. Nothing has changed yet. Column: z 2.0 m → 0.0 m");
+  // The server asks for other words: they go to the same two objects, which are not asked for again.
+  await expect(said).toHaveText(/^Between centres, or the clear space between them\?.*Nothing has changed\.$/);
   await expect(command).toHaveValue(asked);
+  const completed = `${asked}, centre to centre`;
+  await command.fill(completed);
+  await command.press("Enter");
+  await expect(said).toHaveText("Preview. Nothing has changed yet. Column: z 2.0 m → 0.0 m");
+  await expect(command).toHaveValue(completed);
   await expect(bar).not.toContainText(/credit|token|price/i);
   await picture("ask-real-preview");
   expect((await column()).z).toBe(2);
@@ -291,7 +297,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, 
   if (phone) await page.getByRole("button", { name: "Close", exact: true }).first().click();
   await undo.click();
   await expect.poll(async () => (await column()).z).toBe(2);
-  expect(sent).toEqual(["propose", "propose", "propose", "propose", "apply", "undo"]);
+  expect(sent).toEqual(["propose", "propose", "propose", "propose", "propose", "apply", "undo"]);
 });
 
 test("\"it\" is what is selected, and the server's question keeps the text", async ({ page, context }) => {
@@ -305,6 +311,30 @@ test("\"it\" is what is selected, and the server's question keeps the text", asy
   await command.fill("widen it by 20 cm");
   await command.press("Enter");
   await expect(said).toHaveText("Preview. Nothing has changed yet. Bench: width 2.0 m → 2.2 m");
+});
+
+for (const variant of ["bar", "overlay"]) test(`what tells objects with a long name apart can be read on a phone: ${variant}`, async ({ page, context }, info) => {
+  const { write } = await setup(page, context, `long-${variant}`), command = page.getByRole("combobox", { name: "Command" });
+  await page.unroute("**/commands/propose");
+  const name = "Door of reclaimed theatre flats, north gallery entrance, repainted for the second act and hung on the old frame";
+  await write([-2, 2].map((x, i) => ({ type: "add", object: { ...bench, id: `d${i}`, name, position: { x, y: 1.5, z: 2 * x }, size: { width: 1, height: 3, depth: 0.4 } } })));
+  if (variant === "overlay") await page.locator("body").press("Shift+G");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  if (variant === "bar") {
+    await expect(page.getByTestId("guided-save-state")).toHaveText(/All changes saved/);
+    await page.locator("body").press("c");
+  }
+  await command.fill(`widen the ${name} by 20 cm`);
+  await command.press("Enter");
+  const choices = page.getByRole("button", { name: /^Door of .* · x -?2\.0 m, z -?4\.0 m$/ });
+  await expect(choices).toHaveCount(2);
+  await info.attach(`ask-long-names-${variant}`, { body: await page.screenshot(), contentType: "image/png" });
+  for (const choice of await choices.all()) expect(await choice.evaluate((el) => {
+    const words = document.createRange(), box = el.getBoundingClientRect();
+    words.selectNodeContents(el);
+    return [...words.getClientRects()].every((r) => r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom) && box.right <= innerWidth;
+  })).toBe(true);
 });
 
 /** Every point of it that a pointer could press is its own. */

@@ -873,6 +873,86 @@ it("an answer about an earlier request goes when the next one fails, and the tex
   expect(input.value).toBe("widen the truss");
 });
 
+const question = (message: string): Proposal => ({ revision: 3, discarded: 0, rows: [], message });
+
+it.each(["bar", "overlay"] as const)("%s: the answers to \"which one?\" stay for the sentence corrected as the server asks", async (variant) => {
+  const { sent, ask } = answered(variant, pairs, [], [which("the column", "c1", "c2"), which("the wall", "w1", "w2"), question("Which unit?"), question("Between centres?"), 503, one]);
+  ask("put the column 2 upstage of the wall");
+  fireEvent.click(await screen.findByRole("button", { name: "Column · x 2.0 m" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Wall · x -3.0 m" }));
+  await screen.findByText("Which unit? Nothing has changed.");
+  ask("put the column 2 m upstage of the wall");
+  await screen.findByText("Between centres? Nothing has changed.");
+  ask("put the column 2 m upstage of the wall, centre to centre");
+  // A failure in between does not lose them either.
+  await screen.findByRole("alert");
+  ask("put the column 3 m upstage of the wall, centre to centre");
+  await screen.findByRole("button", { name: /^Apply/ });
+  expect(sent.map((s) => s.mentions)).toEqual([[], ["c2"], ["c2", "w1"], ["c2", "w1"], ["c2", "w1"], ["c2", "w1"]]);
+  // That request is settled: the next one starts afresh.
+  ask("widen the column by 20 cm");
+  await waitFor(() => expect(sent.at(-1)).toEqual({ instruction: "widen the column by 20 cm", mentions: [] }));
+});
+
+it("an answer goes with its name, a newer @ pick or another selection, and one for \"it\" stays", async () => {
+  const unit = question("Which unit?");
+  const { sent, input, ask } = answered("bar", pairs, ["c1", "w1"], [which("it", "c1", "w1"), unit, unit, unit, unit, unit]);
+  const asks = async (text: string, mentions: string[]) => {
+    const before = sent.length;
+    ask(text);
+    await waitFor(() => expect(sent).toHaveLength(before + 1));
+    expect(sent.at(-1)).toEqual({ instruction: text, mentions, selection: ["c1", "w1"] });
+  };
+  await asks("widen it by 20", []);
+  fireEvent.click(await screen.findByRole("button", { name: "Column" }));
+  await screen.findByText(/^Which unit/);
+  await asks("widen it by 20 cm", ["c1"]);
+  await screen.findByText(/^Which unit/);
+  await asks("widen the column by 20", ["c1"]);
+  await screen.findByText(/^Which unit/);
+  fireEvent.change(input, { target: { value: "widen @col" } });
+  fireEvent.click(screen.getByRole("option", { name: /Column · x 2\.0 m/ }));
+  await asks("widen @Column by 20", ["c2"]);
+  await screen.findByText(/^Which unit/);
+  await asks("widen the wall by 20", []);
+});
+
+it("an answer does not outlive another selection", async () => {
+  const sent: { mentions: string[] }[] = [], replies = [which("the column", "c1", "c2"), question("Which unit?"), question("Which unit?")];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => { sent.push(JSON.parse(String(init.body))); return new Response(JSON.stringify(replies.shift())); }));
+  const client = new QueryClient();
+  const at = (selected: string[]) => <QueryClientProvider client={client}><CommandRail scene={pairs} variant="bar" selected={selected} onGhosts={() => {}} onApplied={() => {}} /></QueryClientProvider>;
+  const view = render(at([])), input = screen.getByLabelText("Command");
+  const ask = (text: string) => { fireEvent.change(input, { target: { value: text } }); fireEvent.submit(input.closest("form")!); };
+  ask("widen the column by 20");
+  fireEvent.click(await screen.findByRole("button", { name: "Column · x 2.0 m" }));
+  await screen.findByText(/^Which unit/);
+  view.rerender(at(["c1"]));
+  ask("widen the column by 20 cm");
+  await waitFor(() => expect(sent).toHaveLength(3));
+  expect(sent.at(-1)).toMatchObject({ mentions: [], selection: ["c1"] });
+});
+
+it.each(["bar", "overlay"] as const)("%s: stopping a request does not bring back the answer to the one before", async (variant) => {
+  const { answer, ask, button, input, set, said } = openBar();
+  set({ variant });
+  await ask("make it feel warmer", unread);
+  await screen.findByRole("group", { name: "Examples" });
+  fireEvent.change(input(), { target: { value: "widen the truss by 20 cm" } });
+  fireEvent.submit(input().closest("form")!);
+  await screen.findByText(/^(Working on|Reading) /);
+  if (variant === "bar") fireEvent.click(button("Stop"));
+  else fireEvent.keyDown(input(), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByText(/^(Working on|Reading) /)).toBeNull());
+  expect(screen.queryByText(/I can't read that yet/)).toBeNull();
+  expect(screen.queryByRole("group", { name: "Examples" })).toBeNull();
+  if (variant === "bar") expect(said()).toBe("Stopped. Your text is kept.");
+  expect(input().value).toBe("widen the truss by 20 cm");
+  // Its late answer changes nothing.
+  await answer(one);
+  expect(screen.queryByRole("button", { name: /^Apply/ })).toBeNull();
+});
+
 it("a different object picked with @ replaces the one of the same name", async () => {
   const { sent, input, ask } = answered("overlay", pairs, [], [which("column", "c1", "c2")]);
   fireEvent.change(input, { target: { value: "widen @col" } });

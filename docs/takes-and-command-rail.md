@@ -50,7 +50,10 @@ How a request is read (`POST /api/scenes/:id/commands/propose`):
   field says what can be read while it is empty and in use.
 - An answer to "which one?" sends the same request again with every answer so far
   in `mentions`, whatever is in the field by then, so a sentence with two unclear
-  names ends. An object that was chosen is not offered again. Objects that share a
+  names ends. While that request is still open, a corrected sentence keeps the
+  answers too, for the names that are still in it, unless the selection has changed
+  or another object of the same name was picked with @. Reject and Close forget them.
+  An object that was chosen is not offered again. Objects that share a
   name are told apart by where they stand ("Column · x 2.0 m").
 - The text stays in the field until its own request is applied. A cost is shown
   only beside work that has one.

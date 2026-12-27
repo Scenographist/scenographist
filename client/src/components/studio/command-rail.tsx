@@ -93,6 +93,8 @@ export interface RailMemory {
   outdated: boolean;
   error: string | null;
   failed: ProposeBody | null;
+  /** The last request sent, until it is settled: its answers also count for a corrected sentence. */
+  asked: ProposeBody | null;
   /** Shows what is kept here in the rail on screen, after an answer to the rail before it. */
   show: (kept: RailMemory) => void;
 }
@@ -155,6 +157,13 @@ function toldApart(scene: Scene, one: { id: string; name: string }, among: { id:
   return [one.name, differ.map((axis) => `${axis === "y" ? "height" : axis} ${formatLength(at![axis])}`).join(", ")].filter(Boolean).join(" · ");
 }
 
+const notWords = new RegExp("[^\\p{L}\\p{N}]+", "gu");
+/** Whether a sentence has this name in it, compared as the server's rules do: by whole words. */
+const names = (sentence: string, name: string) => {
+  const [all, one] = [sentence, name].map((t) => ` ${t.toLowerCase().replace(notWords, " ").trim()} `);
+  return all.includes(one);
+};
+
 /** Text after the last "@" when the caret is still inside that mention. */
 const mentionQuery = (text: string) => /(?:^|\s)@([^\s@]*)$/.exec(text)?.[1] ?? null;
 
@@ -211,6 +220,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     [outdated, setOutdated] = useState(kept?.outdated ?? false),
     [error, setError] = useState(kept?.error ?? null),
     [failed, setFailed] = useState(kept?.failed ?? null),
+    [asked, setAsked] = useState(kept?.asked ?? null),
     // Hides the outlines, and nothing else.
     [original, setOriginal] = useState(false),
     [active, setActive] = useState(0),
@@ -249,6 +259,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     setOutdated(now.outdated);
     setError(now.error);
     setFailed(now.failed);
+    setAsked(now.asked);
   };
   /** The answer to an Apply sent from a layout that is gone. False when the page shows another scene. */
   const answerKept = (operationId: string, change: (now: RailMemory) => Partial<RailMemory>) => {
@@ -268,6 +279,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     setChecked(new Set());
     setError(null);
     setFailed(null);
+    setAsked(null);
     setUnanswered(false);
     setOutdated(false);
   };
@@ -284,6 +296,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
       setProposal({ ...p, request: body });
       setError(null);
       setFailed(null);
+      // Still open while the server asks: which object, or for other words.
+      if (p.rows.some((r) => r.kind !== "choice")) setAsked(null);
       setUnanswered(false);
       setOutdated(false);
       setChecked(new Set(p.rows.flatMap((r) => (r.kind === "operation" ? [r.index] : []))));
@@ -292,12 +306,10 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
       if (left.current || seq !== latest.current) return;
       setError(serverReason(e.message));
       setFailed(body);
-      // An answer to an earlier request with nothing to choose or apply says nothing about this one.
-      setProposal((now) => (now?.rows.length ? now : null));
     },
   });
   const planning = propose.isPending && propose.variables?.seq === latest.current;
-  const cleared = { proposal: null, checked: new Set<number>(), attempt: undefined, unanswered: false, outdated: false, error: null, failed: null };
+  const cleared = { proposal: null, checked: new Set<number>(), attempt: undefined, unanswered: false, outdated: false, error: null, failed: null, asked: null };
   const apply = useMutation({
     mutationFn: async ({ body }: { body: ApplyBody }) =>
       (await (await apiRequest("POST", `/api/scenes/${scene.id}/commands/apply`, body)).json()) as Applied,
@@ -344,16 +356,32 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     if (planning || applying || offline) return;
     setError(null);
     onOutcome?.(null);
+    // An answer to an earlier request with nothing to choose or apply says nothing about this one, however it ends.
+    setProposal((now) => (now?.rows.length ? now : null));
+    setAsked(body);
     propose.mutate({ body, seq: ++latest.current });
   };
   const run = () => {
     const instructionText = text.trim();
     if (!instructionText) return;
+    const inText = mentions.filter((m) => instructionText.includes(`@${m.name}`));
+    // The server takes at most 50, and "it" is never that many.
+    const selection = picked.slice(0, 50);
     send({
       instruction: instructionText,
-      mentions: Array.from(new Set([...mentions.filter((m) => instructionText.includes(`@${m.name}`)).map((m) => m.id), ])),
-      // The server takes at most 50, and "it" is never that many.
-      ...(picked.length && { selection: picked.slice(0, 50) }),
+      mentions: Array.from(new Set([...stillMeant(instructionText, inText, selection), ...inText.map((m) => m.id)])),
+      ...(selection.length && { selection }),
+    });
+  };
+  /** The answers to "which one?" that a corrected sentence keeps, so that adding a unit does not ask them all again. */
+  const stillMeant = (instruction: string, inText: { id: string; name: string }[], selection: string[]) => {
+    // Another selection since then may be another answer.
+    if (!asked || String(asked.selection ?? []) !== String(selection)) return [];
+    const newer = inText.filter((m) => !asked.mentions.includes(m.id));
+    return asked.mentions.filter((id) => {
+      const name = scene.objects.find((o) => o.id === id)?.name;
+      // A name that was in the sentence has to be there still. One that never was answered "it".
+      return name !== undefined && !newer.some((m) => m.name === name) && (names(instruction, name) || !names(asked.instruction, name));
     });
   };
   /** The same request with one more answer. The earlier ones go along, or a sentence with two unclear names would never end. */
@@ -397,8 +425,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   const operations = rows.filter((r): r is Extract<RailRow, { kind: "operation" }> => r.kind === "operation");
   const selected = operations.filter((r) => checked.has(r.index));
   const choice = rows.find((r): r is Extract<RailRow, { kind: "choice" }> => r.kind === "choice");
-  // The server's words when there is nothing to choose or apply. Not while the next request is on its way.
-  const answer = (!planning && !rows.length && proposal?.message) || null;
+  // The server's words when there is nothing to choose or apply.
+  const answer = (!rows.length && proposal?.message) || null;
   // A cost is only said beside work that has one.
   const priced = operations.some((r) => !r.free);
   const total = selected.reduce((s, r) => s + r.credits, 0);
@@ -433,8 +461,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   useEffect(() => () => draw.current(undefined), []);
   // Kept as it changes, not on the way out: the next layout's rail is drawn before this one is cleaned up.
   useEffect(() => {
-    if (memory) memory.current = { sceneId: scene.id, text, mentions, proposal, checked, attempt: attempt.current, applying, unanswered, outdated, error, failed, show };
-  }, [memory, scene.id, text, mentions, proposal, checked, applying, unanswered, outdated, error, failed]);
+    if (memory) memory.current = { sceneId: scene.id, text, mentions, proposal, checked, attempt: attempt.current, applying, unanswered, outdated, error, failed, asked, show };
+  }, [memory, scene.id, text, mentions, proposal, checked, applying, unanswered, outdated, error, failed, asked]);
   // A palette entry while a card is open. ⌘/Ctrl+Enter is taken globally by
   // the New scene sheet, so the rail handles it on its own keydown (below).
   useEffect(() => {
@@ -457,7 +485,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
             <div className="flex gap-2 flex-wrap">
               {/* One already chosen does not settle what is still unclear. */}
               {row.candidates.filter((c) => !proposal?.request.mentions.includes(c.id)).map((c) => (
-                <Button key={c.id} size="sm" variant="outline" disabled={planning || applying || offline} onClick={() => { choose(c.id); sayResult(); }}>
+                <Button key={c.id} size="sm" variant="outline" className="min-w-0 whitespace-normal break-words py-1 text-left" disabled={planning || applying || offline} onClick={() => { choose(c.id); sayResult(); }}>
                   {toldApart(scene, c, row.candidates)}
                 </Button>
               ))}
@@ -507,7 +535,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     <div role="group" aria-label="Examples" className="flex flex-wrap items-center gap-2">
       <span className="text-muted-foreground">For example:</span>
       {proposal.examples.map((example) => (
-        <Button key={example} size="sm" variant="outline" className="min-w-0 whitespace-normal break-words text-left" onClick={() => fill(example)}>{example}</Button>
+        <Button key={example} size="sm" variant="outline" className="min-w-0 whitespace-normal break-words py-1 text-left" onClick={() => fill(example)}>{example}</Button>
       ))}
     </div>
   );
