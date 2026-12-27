@@ -190,7 +190,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `request_rollups` | `migrations/0013_admin.sql` | 0 | `minute`, `route`, `status_class`, `count`, `total_ms`, `max_ms` |
 | `review_comments` | `migrations/0007_review.sql` | 3 | `id`, `link_id`, `scene_id`, `take_id`, `object_id`, `anchor_x`, `anchor_y`, `anchor_z`, `pin_number`, `parent_id`, `resolved_at`, `created_at`, `stop_id`, `operation_id`, `cue_id`, `cue_tick`, `cue_scene_revision`, `cue_rate_num`, `cue_rate_den` |
 | `review_decisions` | `migrations/0007_review.sql` | 3 | `id`, `link_id`, `scene_id`, `take_id`, `decision`, `created_at` |
-| `review_links` | `migrations/0007_review.sql` | 4 | `id`, `scene_id`, `take_id`, `scene_revision`, `access`, `expires_at`, `visit_count`, `last_opened_at`, `revoked_at`, `created_at` |
+| `review_links` | `migrations/0007_review.sql` | 4 | `id`, `scene_id`, `take_id`, `scene_revision`, `access`, `expires_at`, `visit_count`, `last_opened_at`, `revoked_at`, `created_at`, `full_captions` |
 | `review_viewpoints` | `migrations/0007_review.sql` | 2 | `id`, `scene_id`, `take_id`, `position_x`, `position_y`, `position_z`, `target_x`, `target_y`, `target_z`, `fov`, `sort_order`, `created_at` |
 | `scene_commands` | `migrations/0006_scene_commands.sql` | 2 | `id`, `scene_id`, `batch_revision`, `undo_revision`, `credits_charged`, `take_id`, `created_at`, `undone_at` |
 | `scene_creations` | `migrations/0027_scene_creations.sql` | 2 | `request_id`, `project_id`, `scene_id`, `take_id`, `completed`, `created_at` |

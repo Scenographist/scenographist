@@ -659,6 +659,18 @@ it("plays the frozen take's visit as captions on a view-only link, and says ligh
   expect(document.body.textContent).not.toContain("Private");
 });
 
+it("plays a visit whose link leaves out the stop notes and cue names", async () => {
+  const older = visitScene();
+  for (const route of (older.settings[EXPERIENCE_KEY] as { routes: { beats?: unknown }[] }).routes) delete route.beats;
+  for (const cue of (older.settings[PLAYBACK_SETTINGS_KEY] as Score).cues) delete cue.label;
+  serveVisit(older);
+  render(<ReviewPage token="t" />);
+  await screen.findByTestId("review-visit");
+  expect(caption()).toBe("Cue 1 of 3 · Cue 1Stop 1 · Arrival");
+  fireEvent.click(visitButton("Next cue caption"));
+  expect([caption(), atStop()]).toEqual(["Cue 2 of 3 · Cue 2Stop 2 · Archive", "s-archive"]);
+});
+
 it("pauses the visit when a stop is chosen by click or key, and Play returns to its place", async () => {
   serveVisit(visitScene());
   render(<ReviewPage token="t" />);

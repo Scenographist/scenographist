@@ -6,11 +6,13 @@ import { PLAYBACK_SETTINGS_KEY, type Score } from '../../shared/playback/score';
 import { seconds } from '../../shared/playback/ticks';
 import { avObjects } from '../fixtures/experience/av';
 import { savedPreset } from '../fixtures/experience/saved-preset';
+import { localD1 } from './admin-fixture';
 import { fixtureOwner } from './fixture-auth';
 
 // A client plays the visit as captions on a review link. Synthetic data only; real local Worker and D1.
 const stops = ['stop-arrival', 'stop-immersive', 'stop-return'];
 const labels = ['Doors open', 'Light rises on the long table', 'Back to the hall'];
+const notes = ['Eyes settle in low light', 'The table comes out of the dark', 'The way out is clear'];
 
 /** A frozen take whose visit can play, and how to change its scene afterwards. */
 async function frozenVisit(api: APIRequestContext) {
@@ -20,12 +22,14 @@ async function frozenVisit(api: APIRequestContext) {
   const score = (names: string[]): Score => ({ version: 1, frameRate: { num: 25, den: 1 }, durationTicks: seconds(8), loop: null,
     tracks: [{ id: 't', target: { kind: 'object', id: objects[0].id }, param: 'level', base: 0 }],
     cues: stops.map((stopId, i) => ({ id: `cue-${i}`, label: names[i], order: i, stopId, trigger: { type: 'time', at: seconds(i * 3) }, changes: [{ trackId: 't', curve: 'step', points: [{ at: 0, value: 1 }] }] })) });
+  const plan = savedPreset(scene);
+  plan.routes[0].beats = stops.map((stopId, i) => ({ stopId, intent: notes[i], viewpoint: 'Facing the hall', reveal: 'hold', durationTicks: null, cueId: `cue-${i}`, skipToStopId: null, stepFreeAlternative: null }));
   const save = async (ops: unknown[]) => {
     const { revision } = await (await api.get(`/api/scenes/${scene.id}`)).json() as Scene;
     const saved = await api.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: revision, ops } });
     expect(saved.status(), await saved.text()).toBe(200);
   };
-  await save([...objects.map((object) => ({ type: 'add', object })), experienceOp(savedPreset(scene)), { type: 'set scene setting', key: PLAYBACK_SETTINGS_KEY, value: score(labels) }]);
+  await save([...objects.map((object) => ({ type: 'add', object })), experienceOp(plan), { type: 'set scene setting', key: PLAYBACK_SETTINGS_KEY, value: score(labels) }]);
   const take = await (await api.post(`/api/scenes/${scene.id}/takes`, { data: { name: 'Take for the client' } })).json();
   return { scene, score, save, take };
 }
@@ -155,3 +159,52 @@ for (const [width, height] of [[390, 664], [360, 640]])
       await reviewer.close();
     }
   });
+
+test('links sent before the release play the visit without stop notes; new links show them', async ({ browser, context, baseURL }, info) => {
+  test.setTimeout(180_000);
+  await fixtureOwner(context, 'review-visit-old');
+  const api = context.request;
+  const { scene, take } = await frozenVisit(api);
+  for (const access of ['view', 'comment']) for (const old of [false, true]) {
+    const made = await (await api.post(`/api/scenes/${scene.id}/review-links`, { data: { access, takeId: take.id } })).json();
+    // What the migration stores for a link that exists when it runs.
+    if (old) await localD1(`UPDATE review_links SET full_captions = 0 WHERE id = '${made.link.id}'`);
+    const reviewer = await browser.newContext({ baseURL, viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+    try {
+      const page = await reviewer.newPage();
+      const sent = page.waitForResponse((r) => r.url().endsWith(`/api/review/${made.token}`) && r.ok());
+      await page.goto(made.path);
+      const body = await (await sent).text();
+      const visit = page.getByTestId('review-visit'), text = page.getByTestId('guided-caption-text');
+      await expect(text).toContainText('Stop 1');
+      for (const note of notes) expect(body.includes(note)).toBe(!old);
+      await visit.getByRole('button', { name: 'Play visit' }).click();
+      await expect(text).toContainText('Cue 2 of 3', { timeout: 8000 });
+      await expect(page.locator('[data-review-stop="stop-immersive"]')).toHaveAttribute('aria-current', 'step');
+      if (old) await expect(page.locator('body')).not.toContainText(notes[1]);
+      else await expect(text).toContainText(notes[1]);
+      // A comment link named its cues before, in the form for a cue comment.
+      const named = !old || access === 'comment';
+      await expect(text).toContainText(named ? labels[1] : 'Cue 2 of 3 · Cue 2');
+      expect(body.includes(labels[1])).toBe(named);
+      if (access === 'comment') await expect(page.getByLabel('Cue to comment on').locator('option')).toContainText(['Choose a cue', ...labels]);
+      const name = `review-visit-${old ? 'old' : 'new'}-${access}`;
+      await info.attach(name, { body: await page.screenshot({ path: info.outputPath(`${name}.png`) }), contentType: 'image/png' });
+    } finally {
+      await reviewer.close();
+    }
+  }
+});
+
+test('the share sheet says when clients will see stop notes', async ({ page, context }, info) => {
+  await fixtureOwner(context, 'review-visit-old');
+  const { scene } = await frozenVisit(context.request);
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto(`/projects/${scene.projectId}`);
+    await expect(page.getByRole('heading', { name: 'Synthetic visit review' }).first()).toBeVisible();
+    await page.keyboard.press('Control+Shift+S');
+    await expect(page.getByTestId('share-stop-notes')).toHaveText('Clients will see the notes written for the stops in this take.');
+    await info.attach(`share-stop-notes-${width}`, { body: await page.screenshot({ path: info.outputPath(`share-stop-notes-${width}.png`) }), contentType: 'image/png' });
+  }
+});

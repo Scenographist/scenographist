@@ -43,8 +43,9 @@ function readVisit(scene: Pick<Scene, "settings" | "objects">): { score: Score; 
   return { score: { ...split.playable, cues }, cues, skipped };
 }
 
-/** Whether a scene has a visit to play: a score that can be read, with a cue that plays here. */
-export const hasPlayableVisit = (scene: Pick<Scene, "settings" | "objects">) => !!readVisit(scene)?.cues.length;
+/** The cues of a scene that play here: none without a score that can be read. */
+export const playableCueIds = (scene: Pick<Scene, "settings" | "objects">) => readVisit(scene)?.cues.map((cue) => cue.id) ?? [];
+export const hasPlayableVisit = (scene: Pick<Scene, "settings" | "objects">) => playableCueIds(scene).length > 0;
 
 /** Cues at one time are one step: their captions show together. */
 function stepsOf(cues: Cue[]) {

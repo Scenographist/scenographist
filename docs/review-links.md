@@ -72,6 +72,15 @@ says that the light and sound do not change on it.
 - **What is shown:** each cue's label, its stop, what was written for that stop
   (`intent` and `viewpoint`), and the names of the objects it changes. A view-only link
   shows the same. Cues that do not play are listed with the reason.
+- **Older links show less.** Pages before this one showed clients no stop notes, and cue
+  names only in the cue comment form. `review_links.full_captions` (migration 0049) is 1 on
+  links made since, and 0 on every link from before or from an earlier Worker. For a 0 the
+  server leaves out the route's `beats`, which hold the notes, and the cue names that page
+  did not show: all of them on a view link, those after the end of the score on a comment
+  link. The visit still plays and follows its stops. Only a new link shows the notes; an
+  old one is never changed.
+- **The Share sheet** says "Clients will see the notes written for the stops in this take"
+  when the chosen take's visit shows some.
 - **The view follows.** Reaching a cue that belongs to a stop selects that stop.
   Choosing a stop or viewpoint, by click or key, pauses the visit; Play goes on from the
   same place and returns to its stop.

@@ -7,9 +7,14 @@ import { forwardRef, useMemo, useState } from "react";
 import type { Scene } from "@shared/scene";
 import { useWindowUnder } from "@/hooks/use-mobile";
 import { cueCaptions } from "@/components/studio/object-list-model";
-import { hasPlayableVisit, VisitPlayer, type VisitHandle } from "@/components/studio/visit-player";
+import { hasPlayableVisit, playableCueIds, VisitPlayer, type VisitHandle } from "@/components/studio/visit-player";
 
 export const CHOSE_VIEW = "Paused, because you chose another view.";
+/** Whether playing this take's visit shows anything the designer wrote for a stop. */
+export function showsStopNotes(scene: Scene) {
+  const played = playableCueIds(scene);
+  return cueCaptions(scene).some((cue) => played.includes(cue.id) && (cue.line || cue.viewpoint));
+}
 const COMMANDS = { id: "review", name: "Review" };
 
 export const ReviewVisit = forwardRef<VisitHandle, {

@@ -2,6 +2,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { queryClient } from "@/lib/queryClient";
+import { harbourLight } from "@shared/harbour-light";
+import { EXPERIENCE_KEY } from "@shared/lens/experience/saved";
+import { PLAYBACK_SETTINGS_KEY } from "@shared/playback/score";
 import { ShareSheet } from "./share-sheet";
 
 const respond = (status: number, body: unknown) =>
@@ -163,7 +166,7 @@ it("does not let an old request unlock a newer request after closing and reopeni
   expect(screen.getByTestId("share-create").getAttribute("aria-disabled")).toBeNull();
 });
 
-const frozen = (id = "screen", visible = true) => ({ ...take(2), snapshot: { objects: [{ id, name: "Frozen screen", visible, provenance: "visual only" }] } });
+const frozen = (id = "screen", visible = true) => ({ ...take(2), snapshot: { objects: [{ id, name: "Frozen screen", visible, provenance: "visual only" }], settings: {} } });
 const fieldShare = (id = "screen") => <QueryClientProvider client={queryClient}><ShareSheet open onOpenChange={() => {}} sceneId="s1" commentObjectId={id} /></QueryClientProvider>;
 
 it("checks the frozen take before explicitly creating a comment link to that object", async () => {
@@ -271,4 +274,24 @@ it("shares the newest take when another screen kept an older list", async () => 
   fireEvent.click(create);
   await waitFor(() => expect(posts).toHaveLength(1));
   expect(posts[0].takeId).toBe("take-2");
+});
+
+it("says that clients will see stop notes only when the chosen take's visit shows some", async () => {
+  const visit = harbourLight({ width: 40, depth: 20, height: 4 });
+  const bare = structuredClone(visit);
+  for (const route of (bare.settings[EXPERIENCE_KEY] as { routes: { beats?: unknown }[] }).routes) delete route.beats;
+  const unplayed = structuredClone(visit);
+  delete unplayed.settings[PLAYBACK_SETTINGS_KEY];
+  for (const [snapshot, shown] of [[visit, "Clients will see the notes written for the stops in this take."], [bare, null], [unplayed, null], [null, "Could not check this take for stop notes. Clients will see any it has."]] as const) {
+    const fetch = vi.fn((url: string) => url.endsWith("/takes") ? respond(200, { takes: [take(2)] })
+      : url.endsWith("/api/takes/take-2") ? snapshot ? respond(200, { ...take(2), snapshot }) : respond(503, { error: "Unavailable" }) : respond(200, []));
+    vi.stubGlobal("fetch", fetch);
+    render(<QueryClientProvider client={queryClient}><ShareSheet open onOpenChange={() => {}} sceneId="s1" /></QueryClientProvider>);
+    await waitFor(() => expect(queryClient.getQueryState(["/api/takes/take-2"])?.status).toBe(snapshot ? "success" : "error"));
+    if (shown) expect((await screen.findByTestId("share-stop-notes")).textContent).toBe(shown);
+    else { await act(async () => {}); expect(screen.queryByTestId("share-stop-notes")).toBeNull(); }
+    expect(screen.getByTestId("share-create")).toHaveProperty("disabled", false);
+    cleanup();
+    queryClient.clear();
+  }
 });

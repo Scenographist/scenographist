@@ -42,6 +42,14 @@
       "summary": "Adds project_media_versions: one row per scanned upload version.",
       "workerFirst": "Uploads fail once scanning is on, and the hourly quarantine sweep fails.",
       "workerRollback": "Safe. The older Worker does not read the table."
+    },
+    {
+      "number": 49,
+      "name": "0049_review_link_full_captions.sql",
+      "pr": 1549,
+      "summary": "Adds review_links.full_captions: whether a link was made to show stop notes and cue names. Provisional number.",
+      "workerFirst": "No review link can be made. Existing links open, without stop notes.",
+      "workerRollback": "Safe. Links the older Worker makes keep hiding stop notes."
     }
   ]
 }
