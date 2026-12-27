@@ -27,6 +27,7 @@ interface SummaryRow {
   discipline: Discipline;
   bounds: string;
   graph: string;
+  revision: number;
   stage: SceneStage;
   updated_at: string;
 }
@@ -59,6 +60,7 @@ export function toDashboardScene(
     discipline: row.discipline,
     footprint: JSON.parse(row.bounds),
     objectCount: graph.objects?.length ?? 0,
+    revision: row.revision,
     ...(withPlan ? { plan: planOutlines(graph.objects ?? []) } : {}),
     stage: row.stage,
     updatedAt: row.updated_at,
@@ -418,7 +420,7 @@ const dashboard = new Hono<AppEnv>();
 dashboard.get("/api/dashboard/scenes", async (c) => {
   const userId = c.get("userId");
   const { results } = await c.env.DB.prepare(
-    `SELECT id,project_id,title,discipline,bounds,graph,stage,updated_at FROM scenes WHERE user_id=? AND ${liveScene("scenes.id")} ORDER BY updated_at DESC`,
+    `SELECT id,project_id,title,discipline,bounds,graph,revision,stage,updated_at FROM scenes WHERE user_id=? AND ${liveScene("scenes.id")} ORDER BY updated_at DESC`,
   )
     .bind(userId)
     .all<SummaryRow>();

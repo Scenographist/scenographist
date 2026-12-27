@@ -345,7 +345,7 @@ export function AppBreadcrumb({ scene }: { scene?: ReactNode }) {
       <BreadcrumbList className="flex-nowrap min-w-0 gap-1.5 sm:gap-2">
         <BreadcrumbItem className="hidden md:inline-flex">
           {home ? (
-            <BreadcrumbPage>Scenes</BreadcrumbPage>
+            <BreadcrumbPage>Studio</BreadcrumbPage>
           ) : (
             <BreadcrumbLink asChild>
               <Link href="/dashboard">Scenes</Link>
@@ -600,7 +600,7 @@ export function MoreMenu() {
             </li>}
             {phone && <li>
               <MoreLink href="/dashboard" testId="menu-studio" onPick={close} current={onScenes(location)}>
-                <NamedRow name="Studio" note="Scenes" icon={Clapperboard} />
+                <NamedRow name="Studio" icon={Clapperboard} />
               </MoreLink>
             </li>}
             {/* Phones only: from md up New scene is always in the top bar. */}

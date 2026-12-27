@@ -241,7 +241,7 @@ it.each([
   expect(failed.textContent).not.toMatch(/Failed to fetch|\{"|<html|50[23]:/);
 });
 
-it("shows a returning artist Resume on the last saved scene, then New scene, four recent rows and All scenes", async () => {
+it("shows a returning artist Resume on the last saved scene, then the start row, four recent rows and All scenes", async () => {
   const many = Array.from({ length: 12 }, (_, i) =>
     scene({ id: `m${i}`, title: `Scene ${i}`, updatedAt: new Date(Date.UTC(2026, 11, 1 + i)).toISOString(), stage: i === 10 ? "handed_off" : "blockout" }),
   );
@@ -262,7 +262,8 @@ it("shows a returning artist Resume on the last saved scene, then New scene, fou
   expect(rows[1].textContent).toContain("Blockout · not handed off");
   expect(within(screen.getByTestId("all-scenes")).getByText("All scenes (12)")).toBeTruthy();
   expect(screen.getByTestId("scenes-status").textContent).toMatch(/^12 scenes · last saved/);
-  fireEvent.click(within(resume).getByRole("button", { name: /^New scene/ }));
+  expect(within(resume).getByRole("link", { name: "Open the project" }).getAttribute("href")).toBe("/projects/p1");
+  fireEvent.click(within(screen.getByTestId("start-row")).getByRole("button", { name: /^Continue/ }));
   key("n");
   key("b");
   expect(opened).toEqual([{ projectId: "p1" }, { projectId: "p1" }, { projectId: "p1", start: "blank" }]);
@@ -553,7 +554,7 @@ it("keeps the last listed scene and New scene open when the list fails, and Retr
   fireEvent.click(within(failed).getByRole("button", { name: /^New scene/ }));
   expect(opened).toEqual([{ projectId: "p1" }]);
   // The brief opens from the failed state too, and survives the retry.
-  fireEvent.click(within(failed).getByRole("button", { name: /From brief/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^More brief options/ }));
   const brief = screen.getByTestId("input-brief") as HTMLTextAreaElement;
   fireEvent.change(brief, { target: { value: longBrief } });
   serve(fourScenes, calls);

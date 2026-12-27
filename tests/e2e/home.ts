@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 
 /** The page a person starts from (/dashboard). Specs go through this file, so a new layout changes here and not in every spec. */
-export const homeHeading = (page: Page) => page.getByRole('heading', { level: 1, name: 'Scenes', exact: true });
+export const homeHeading = (page: Page) => page.getByRole('heading', { level: 1, name: 'Studio', exact: true });
 
 /** #362: scene cards sit under All scenes (N), below Resume and Recent. */
 export async function openAllScenes(page: Page) {

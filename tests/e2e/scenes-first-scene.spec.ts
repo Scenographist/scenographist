@@ -6,8 +6,9 @@ import type { DashboardScene } from '../../shared/schema';
 
 // #362: Scenes has two versions. A newcomer sees Try a sample as the primary
 // start, with Start blank and From brief beside it; a returning artist sees
-// Resume on the last saved scene, then New scene. Zero counters, usage and
-// filters fold into Scene options, and a failed list keeps work reachable.
+// Resume on the last saved scene, then one row to describe a new scene. Zero
+// counters and usage fold into Scene options, the filters stand with All
+// scenes, and a failed list keeps work reachable.
 
 function watchPaid(page: Page) {
   const paid: string[] = [];
@@ -77,7 +78,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(page).toHaveURL(/\/studio\//);
     const sceneId = new URL(page.url()).pathname.split('/').pop()!;
 
-    // Returning: Resume on that scene, with its plan and saved time, then New scene.
+    // Returning: Resume on that scene, with its plan and saved time, its project, then the row for a new one.
     await page.goto('/dashboard');
     const resume = page.getByTestId('resume');
     await expect(resume.getByRole('heading', { name: 'Harbour light exhibition' })).toBeVisible();
@@ -86,7 +87,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const resumeLink = resume.getByRole('link', { name: /^Resume/ });
     await expect(resumeLink).toBeFocused();
     await expect(resumeLink).toHaveAttribute('href', `/studio/${sceneId}`);
-    await expect(resume.getByRole('button', { name: /^New scene/ })).toBeVisible();
+    await expect(resume.getByRole('link', { name: 'Open the project' })).toBeVisible();
+    await expect(page.getByTestId('start-row').getByRole('button', { name: /^Continue/ })).toBeVisible();
     await expect(page.getByTestId('first-run')).toHaveCount(0);
     await expect(page.getByTestId('scenes-status')).toContainText(/^1 scene · last saved/);
     await expect(page.getByLabel('Filter by discipline')).toBeHidden();
@@ -100,7 +102,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   });
 }
 
-test('many scenes: Resume the last saved, four recent rows, All scenes and filters in Scene options', async ({ page, context }) => {
+test('many scenes: Resume the last saved, four recent rows, All scenes with its filters, and Scene options', async ({ page, context }) => {
   test.setTimeout(90_000);
   await fixtureOwner(context, 's362-many');
   const project = await (await context.request.post('/api/projects', { data: { title: 'Synthetic repertory', category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
@@ -122,7 +124,7 @@ test('many scenes: Resume the last saved, four recent rows, All scenes and filte
   await openAllScenes(page);
   await expect(all.locator('[data-testid^="scene-card-"]')).toHaveCount(6);
 
-  // Filters live in Scene options; a filter narrows All scenes, X clears it.
+  // A filter narrows All scenes, X clears it.
   await openSceneOptions(page);
   await expect(page.getByTestId('scene-count')).toHaveText('6 of 6 scenes');
   await expect(page.getByTestId('needs-empty')).toHaveText('Nothing waiting on you.');
@@ -157,7 +159,7 @@ test('a failed list keeps the last scene and New scene reachable, keeps the brie
   await expect(failed.getByRole('button', { name: /^New scene/ })).toBeVisible();
 
   // Work started while the list is down survives the retry.
-  await failed.getByRole('button', { name: /From brief/ }).click();
+  await page.getByRole('button', { name: /^More brief options/ }).click();
   const brief = page.getByRole('region', { name: 'Brief', exact: true }).getByRole('textbox', { name: 'Brief', exact: true });
   await brief.fill('Three-room harbour exhibition, arrival stays dim');
   fail = false;

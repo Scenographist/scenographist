@@ -21,16 +21,40 @@ SceneGraph. #20's packager calls it (through `markHandedOff`) when a package
 succeeds, since that write does not pass through the SceneGraph, so the scene
 moves to Handed off without waiting for its next edit.
 
-## Dashboard
+## Studio home (dashboard)
 
-`/` redirects to `/dashboard`. The page has:
+`/` redirects to `/dashboard`, headed "Studio" (`client/src/pages/dashboard.tsx`).
+Each part is read alone: one that fails gives its reason and a Retry and hides no
+other. The page has, in this order:
 
-- A brief box with example briefs, discipline and project selects, up to six
+- "Pick up where you left off": the scene saved last with its plan, project,
+  revision and what waits in it. The counts are those of Needs you. A proposal is
+  named when one of the three newest sessions, the list the side menu reads, has
+  one waiting for this scene.
+- "Describe a new scene" (`components/dashboard/start-row.tsx`): one row with
+  Attach, Voice, Draw and Continue. Continue opens the New scene form with the
+  words, Voice and Draw open it there. It is the short form of the brief box
+  below and holds no text of its own, so there is still one kept draft.
+- Needs you, only while something waits. With nothing waiting it is under Scene
+  options.
+- Projects (`components/dashboard/project-cards.tsx`): the six used last, with the
+  last scene's floor to scale, Rename and Delete, and a link to all of them.
+- Recent scenes, then All scenes with its search and three filters, Scene options
+  (cost per scene) and Recently deleted.
+- With no scene, Try a sample, Start blank and From brief take the place of
+  Resume. With no project either, the row asks "What do you want to make?" above
+  them and its button opens the free review. An earlier empty answer is read again
+  first, and a failed list never counts as empty.
+
+In detail:
+
+- "More brief options" (`F`) puts the full brief box in the row's place, with
+  example briefs, discipline and project selects, up to six
   reference images (uploaded through `POST /api/assets`), the cost line, and
   "Review brief · free". That opens the New scene sheet on its review with the
   brief filled in (`docs/free-breakdown-authoring.md`), and sends nothing. A new
   project is created only when the sheet first sends something.
-  `N` focuses the brief; `⌘/Ctrl+Enter` in the brief opens the review. That key is
+  `F` focuses the brief; `⌘/Ctrl+Enter` in the brief opens the review. That key is
   handled in the field rather than the shortcut registry, because the New
   scene sheet registers `mod+enter` (Open the scene) while it is open. The
   review lists the brief checks that did not pass (length, place, something
@@ -100,7 +124,7 @@ Endpoints:
 
 | Route | Returns |
 | --- | --- |
-| `GET /api/dashboard/scenes` | One `DashboardScene` per owned scene; `review` (#163) is `{ state: in_review\|decided\|no_link, decision, decidedBy, decidedAt, note, openPins, outOfDatePins }`. |
+| `GET /api/dashboard/scenes` | One `DashboardScene` per owned scene, with its `revision`; `review` (#163) is `{ state: in_review\|decided\|no_link, decision, decidedBy, decidedAt, note, openPins, outOfDatePins }`. |
 | `GET /api/dashboard/needs-you` | `{ failedJobs, reviews, comments, decisions, items, itemLimit }`; `null` where the feature is not deployed. Each kind is `{ count, scenes, truncated }`: `count` exact, `truncated` true when the kind has more than `itemLimit` (50) items. `items` (#163): the newest `itemLimit` per kind, `{ id, kind: failed_job\|review\|comment\|decision, text, sceneId, sceneTitle, at, target: queue\|review\|studio, href }`, the caller's only. |
 | `GET /api/usage/scenes` | Credits per scene, or `available: false`. |
 

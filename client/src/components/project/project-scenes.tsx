@@ -40,7 +40,7 @@ export function PartState({ query, what, again = false }: { query: UseQueryResul
 }
 
 /** The floor to scale. The list gives objects for one scene only, so no card draws them. */
-function Floor({ scene }: { scene: DashboardScene }) {
+export function Floor({ scene }: { scene: Pick<DashboardScene, "title" | "footprint"> }) {
   const { width, depth } = scene.footprint;
   const scale = Math.min(230 / Math.max(width, 0.001), 76 / Math.max(depth, 0.001));
   const w = Math.max(width * scale, 4), d = Math.max(depth * scale, 4);

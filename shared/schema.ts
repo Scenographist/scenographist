@@ -333,6 +333,8 @@ export interface DashboardScene {
   plan?: [number, number][][];
   /** Null until takes (#10) exist for the scene. */
   latestTake: string | null;
+  /** Every saved change adds one. Absent from older servers. */
+  revision?: number;
   stage: SceneStage;
   /** Null until review links (#19) exist. */
   latestReview: ReviewDecision | null;
