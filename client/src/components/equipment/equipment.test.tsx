@@ -70,7 +70,7 @@ it("edits a projector within its lens range and asks for a source before figures
   fireEvent.change(source, { target: { value: "Data sheet" } });
   fireEvent.blur(source);
   expect(accept(scene, edits.at(-1)!).objects[0].params.figures).toEqual({ basis: "generic", reference: "Data sheet" });
-  expect(screen.getByText(/Geometry only/)).toBeTruthy();
+  expect(screen.getByText(/Estimates from straight rays/)).toBeTruthy();
 });
 it("tags a box, then offers the typed kind and keeps the tag", () => {
   const plain = base("interior", [obj({ id: "b", kind: "box", name: "Speaker" })]);
