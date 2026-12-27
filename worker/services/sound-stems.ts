@@ -3,13 +3,15 @@ import type { Env } from "../env";
 import { id, now } from "../lib/ids";
 import { ApiError, badRequest, notFound } from "../lib/errors";
 import { cleanFileName, projectFilePrefix, putProjectFile, usableProjectFile } from "./projectFiles";
-import { projectFileRevoked } from "./file-scan";
+import { sha256Hex } from "../../shared/export/take-publication";
+import { revokedProjectFiles } from "./file-scan";
 import { MAX_PROJECT_STEMS, STEM_MEDIA_TYPE, stemRightsSchema, type ProjectStem, type StemRights } from "../../shared/sound/project-stems";
 import { readWavInfo, type WavProblem } from "../../shared/sound/wav";
-import { soundLayoutOf } from "../../shared/sound/layout";
+import { soundLayoutOf, stemsOf } from "../../shared/sound/layout";
 import type { Scene } from "../../shared/scene";
 
 const conflict = (message: string) => new ApiError(409, message);
+const full = () => conflict(`A project can hold ${MAX_PROJECT_STEMS} sound versions, withdrawn ones included, and this one is full.`);
 
 interface StemRow {
   project_id: string; user_id: string; asset_id: string; version: number; name: string; sha256: string;
@@ -64,8 +66,8 @@ export async function listStems(env: Env, userId: string, projectId: string): Pr
     for (const o of page.objects) files.add(o.key.slice(prefix.length));
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
-  return Promise.all(results.map(async (r) =>
-    toStem(r, files.has(r.sha256) && !(await projectFileRevoked(env, userId, projectId, r.sha256)))));
+  const revoked = await revokedProjectFiles(env, userId, projectId);
+  return results.map((r) => toStem(r, files.has(r.sha256) && !revoked.has(r.sha256)));
 }
 
 /**
@@ -85,6 +87,9 @@ export async function addStem(
   if (input.assetId && !(await env.DB.prepare("SELECT 1 FROM sound_stem_versions WHERE project_id = ? AND user_id = ? AND asset_id = ?")
     .bind(projectId, userId, input.assetId).first())) throw notFound("Sound not found");
 
+  // Before the file is kept: a refused upload must leave nothing in Files. The same bytes again are not a new version.
+  const held = await env.DB.prepare("SELECT COUNT(*) AS n FROM sound_stem_versions WHERE project_id = ?").bind(projectId).first<{ n: number }>();
+  if (held!.n >= MAX_PROJECT_STEMS && !(await byBytes(env, projectId, await sha256Hex(new Uint8Array(input.bytes))))) throw full();
   const { file } = await putProjectFile(env, { userId, projectId, bytes: input.bytes, contentType: STEM_MEDIA_TYPE, name: input.name });
   const assetId = input.assetId ?? id("stem");
   // One statement, so two uploads at once cannot take the same number or pass the limit together.
@@ -97,7 +102,7 @@ export async function addStem(
   `).bind(assetId, cleanFileName(input.name), file.id, input.bytes.byteLength, info.sampleRate, info.channels, info.frames,
     info.bitsPerSample, now(), projectId, userId, MAX_PROJECT_STEMS).run();
   const row = await byBytes(env, projectId, file.id);
-  if (!row) throw conflict(`A project can hold ${MAX_PROJECT_STEMS} sound versions, and this one is full.`);
+  if (!row) throw full();
   if (input.assetId && row.asset_id !== input.assetId)
     throw conflict(`This file is already in the project as "${row.name}".`);
   return { stem: await describe(env, row), created: added.meta.changes > 0 };
@@ -147,10 +152,10 @@ export async function reviewStemKey(
   env: Env, userId: string, projectId: string, take: Pick<Scene, "settings">, assetId: string, version: number,
 ) {
   const layout = soundLayoutOf(take);
-  const used = layout.state === "present" ? layout.layout.emitters.filter((e) => e.stem.assetId === assetId && e.stem.version === version) : [];
+  const used = layout.state === "present" ? layout.layout.emitters.flatMap(stemsOf).filter((s) => s.assetId === assetId && s.version === version) : [];
   if (!used.length) throw notFound("Sound not found");
   const row = await versionRow(env, userId, projectId, assetId, version);
-  if (!row.released_at || row.withdrawn_at || !used.some((e) => e.stem.sha256 === row.sha256) || !(await available(env, row))) throw notFound("Sound not found");
+  if (!row.released_at || row.withdrawn_at || !used.some((s) => s.sha256 === row.sha256) || !(await available(env, row))) throw notFound("Sound not found");
   return projectFilePrefix(userId, projectId) + row.sha256;
 }
 

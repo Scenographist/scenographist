@@ -180,6 +180,7 @@ A sound is an uploaded WAV with numbered versions. The bytes are a project file,
 - **Rights.** `basis` is `own`, `licensed` or `public_domain`; `holder` is required, and `licence` too when it is licensed. This is what the owner states. Nothing checks it, and it cannot be changed after release: withdraw the version and upload the sound again.
 - **Reviewers.** A draft, a withdrawn sound, one the take does not use and one that never existed all give the same 404. Audio is never kept by the browser, so a withdrawal stops the next play. Sound already playing or saved by someone cannot be recalled.
 - **Release ledger.** #363's `project_media_versions` records the safety check of the bytes, by digest. This table records the owner's decision about a sound and its rights. Both must allow a read.
+- **After a database restore** a sound withdrawn since the backup is released again. The [withdrawal record](withdrawal-record.md) does not cover sounds yet, so withdraw it again by hand before reopening.
 - **Playback.** `projectStemPorts(projectId)` gives `loadTakeSound` and `TakeSoundView` their `ReleaseAdapter`, `AssetAuthority` and `AssetBytes`.
 
 Not built: a screen to upload, release or withdraw a sound; sound in the review page; compressed formats. Export packages do not carry these records yet.

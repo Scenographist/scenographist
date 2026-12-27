@@ -123,6 +123,8 @@ it("stops at the number of versions a project can hold", async () => {
       bits_per_sample, rights, created_at, released_at, withdrawn_at FROM sound_stem_versions, n
   `).bind(MAX_PROJECT_STEMS).run();
   expect(await refusal(await post(`/api/projects/${project}/sounds`, tone(0.2)))).toMatchObject({ status: 409, error: expect.stringContaining("500") });
+  // The refused file is not left behind in Files.
+  expect(await (await requestAs(owner, `/api/projects/${project}/files`)).json()).toHaveLength(1);
   expect((await post(`/api/projects/${project}/sounds`, tone(0.5))).status).toBe(200);
   expect(s.version).toBe(1);
 });
@@ -208,4 +210,17 @@ it("is unknown to everyone but the project's owner", async () => {
   expect((await requestAs(other, stem.url)).status).toBe(404);
   expect((await post(`/api/projects/${project}/sounds`, tone(0.2), "audio/wav", "x.wav", other)).status).toBe(404);
   expect((await request(stem.url)).status).toBe(401);
+});
+
+it("serves a reviewer every recording of a scattered source, and only those (#1208)", async () => {
+  const [bird, owl, crow] = [await add(tone(0.5)), await add(tone(0.6)), await add(tone(0.7))];
+  for (const s of [bird, owl, crow]) await release(s);
+  const { revision } = await getScene(owner, scene);
+  const stem = (s: ProjectStem) => ({ assetId: s.assetId, version: s.version, sha256: s.sha256 });
+  const value = { ...LAYOUT(bird), emitters: [{ kind: "scatter", id: "birds", name: "Birds", stems: [stem(bird), stem(owl)], anchorObjectId: null, position: { x: 0, y: 3, z: 0 }, region: { x: 4, y: 2, z: 4 },
+    interval: { min: 1, max: 3 }, gainVaryDb: 3, pitchVary: 1, seed: 7, gainDb: 0, muted: false, distance: { refDistanceM: 1, maxDistanceM: 50, rolloff: 1 } }] };
+  expect((await requestAs(owner, `/api/scenes/${scene}/ops`, json("POST", { baseRevision: revision, ops: [{ type: "set scene setting", key: "sound", value }] }))).status).toBe(200);
+  const take = (await (await requestAs(owner, `/api/scenes/${scene}/takes`, json("POST", { name: "Dawn" }))).json()) as { id: string };
+  const { token } = (await (await requestAs(owner, `/api/scenes/${scene}/review-links`, json("POST", { access: "view", takeId: take.id }))).json()) as { token: string };
+  expect([(await heard(token, bird)).status, (await heard(token, owl)).status, (await heard(token, crow)).status]).toEqual([200, 200, 404]);
 });
