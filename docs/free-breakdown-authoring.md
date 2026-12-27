@@ -4,8 +4,24 @@ Refs #6, #362, #150. Manual rows and `explicit-lines/v1` are local deterministic
 authoring, not a replacement model evaluation. Neither invokes a provider,
 queues generation, reserves credits or changes the hosted-execution policy.
 
-**Go to breakdown** in New scene sends nothing and opens the step with **Write rows
-manually** and **Parse explicit dimensions**. **Use three-room recipe** is under
+**Review brief · free** in New scene, on the Scenes page and with ⌘/Ctrl+Enter in
+the brief opens the review (`review-step.tsx`, its rules in `brief-review.ts`). It
+sends nothing and starts nothing. It shows what was given and what happens to each
+part, and what is missing: a room size, a brief check that did not pass, or the
+first listed line that cannot be read, with its number. Its main button is the
+first that fits:
+
+1. An unfinished list from these same words: **Open the parts list you started · free**.
+   A list from other words is offered as **Open the unfinished parts list** beside
+   **Start another list**; the tab keeps one list for each project, and says so.
+2. Every line lists a part with its size: **Read the listed sizes · free**.
+3. A model is available and the server gave its price: **Read the brief · {price}**.
+   It is the only paid button, and without both there is none. A brief under 12
+   words turns it off; length stops nothing else.
+4. Otherwise **List the parts yourself · free**, which stays beside 2 and 3 too.
+
+**Start blank** is always there. An empty size field can be filled in the review;
+**Use 12.0 m** takes the size an empty field would give. **Use three-room recipe** is under
 More options and fills an empty brief. A parts list needs all three room sizes or
 none. A project's unfinished list opens by itself only for a project the person or
 the entry chose, and only over an empty brief; otherwise the form offers **Open the

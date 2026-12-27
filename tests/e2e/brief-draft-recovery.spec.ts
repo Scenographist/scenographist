@@ -4,6 +4,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { authSlot, fixtureOwner } from './fixture-auth';
 import { breakdownRequestFromDraft, type BriefDraft } from '../../shared/brief-draft';
 import { briefDestinationKnown, openBrief } from './brief-destination';
+import { readBrief } from './new-scene';
 
 // #134 acceptance at the application boundary, without product UI (the First
 // project frames await owner sign-off). The merged typed client
@@ -108,8 +109,9 @@ test('a draft with every optional field empty submits the exact body today\'s Ne
   await page.goto('/dashboard');
   await briefDestinationKnown(page);
   await page.getByRole('textbox', { name: 'Brief' }).fill(BRIEF);
-  // Ctrl/⌘+Enter on the dashboard opens New scene and starts the breakdown.
+  // Ctrl/⌘+Enter on the dashboard opens the free review; its paid button sends the brief.
   await page.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
+  await readBrief(page);
   await expect.poll(() => sent).not.toBeNull();
   const today = JSON.parse(sent!) as { projectId: string };
 

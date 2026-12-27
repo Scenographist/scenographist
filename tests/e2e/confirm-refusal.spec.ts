@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import compatibility from '../../evals/breakdown/compatibility.json' with { type: 'json' };
 import { fixtureOwner } from './fixture-auth';
-import { reviewParts } from './new-scene';
+import { readBrief, reviewParts } from './new-scene';
 import { briefDestinationKnown, openBrief } from './brief-destination';
 
 // #6 (S04 handoff): a stale New scene sheet confirms a breakdown that another
@@ -47,8 +47,7 @@ async function atConfirm(page: Page, context: BrowserContext, group: string, tit
   await briefDestinationKnown(page);
   await page.getByRole('textbox', { name: 'Brief' }).fill(fixture.brief);
   await page.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
-  const start = page.getByRole('button', { name: 'Start breakdown', exact: true });
-  if (await start.isVisible().catch(() => false)) await start.click();
+  await readBrief(page);
   await expect(page.getByLabel('Element 1', { exact: true })).toHaveValue('Bench');
   const draft = await reviewParts(page);
   await expect(draft).toBeVisible();
@@ -70,8 +69,7 @@ test('a confirm refused because the confirmed scene was deleted reads plainly an
   await briefDestinationKnown(page);
   await page.getByRole('textbox', { name: 'Brief' }).fill(fixture.brief);
   await page.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
-  const start = page.getByRole('button', { name: 'Start breakdown', exact: true });
-  if (await start.isVisible().catch(() => false)) await start.click();
+  await readBrief(page);
   await expect(page.getByLabel('Element 1', { exact: true })).toHaveValue('Bench');
   const draft = await reviewParts(page);
   await expect(draft).toBeVisible();
@@ -145,6 +143,7 @@ test('closing the sheet after a refusal and opening another project shows no sta
   await brief.getByRole('textbox', { name: 'Brief' }).fill('A second synthetic brief: one small room with a table and two chairs');
   await brief.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
   await expect(page.getByRole('dialog')).toBeVisible();
+  await readBrief(page);
   // The second run finishes (recorded reply) and still shows no earlier error.
   await expect(page.getByLabel('Element 1', { exact: true })).toHaveValue('Bench');
   await expect(page.getByRole('alert').filter({ hasText: 'Synthetic outage' })).toHaveCount(0);

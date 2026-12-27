@@ -1,6 +1,6 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
-import { brief, chooseProject, listParts, openForm, reviewParts } from './new-scene';
+import { brief, chooseProject, listParts, openForm, reviewParts, toReview } from './new-scene';
 
 /**
  * #6: the versioned brief workflow in one run, by keyboard and without a hosted
@@ -25,10 +25,11 @@ for (const width of [1440, 390]) test(`three rooms from an incomplete brief to o
   const sheet = await openForm(page);
   await chooseProject(page, project.id, press);
 
-  // Unknown scale: the line is named and nothing is sent.
+  // Unknown scale: the review names the line, does not offer to read it, and nothing is sent.
   await (await brief(page, press)).fill(ROOMS('6 x 4 x 3'));
-  await listParts(page, 'listed', press);
-  await expect(sheet.getByRole('alert').filter({ hasText: /Line 2/ })).toBeVisible();
+  await toReview(page, press);
+  await expect(sheet.getByTestId('review-line')).toContainText('Line 2');
+  await expect(sheet.getByRole('button', { name: 'Read the listed sizes · free' })).toHaveCount(0);
   await expect(await brief(page, press)).toHaveValue(ROOMS('6 x 4 x 3'));
   expect(sent).toEqual([]);
 

@@ -154,14 +154,14 @@ test('one complete synthetic journey on the sample, scored as a dry run', async 
     await expect(price).toContainText(/Estimate · \d+ credits/);
     observations.priceText = (await price.locator('[role=status]').innerText()).trim();
     observations.resultingBalanceShown = await sheet.getByText(/\bleft\b|balance/i).count() > 0;
-    await expect(sheet.getByRole('button', { name: 'Start breakdown' })).toBeEnabled();
+    await expect(sheet.getByRole('button', { name: /^Read the brief · / })).toBeEnabled();
     tasks.push({ id: 'T8-price', status: 'success', help: 'none', startMs: start, endMs: await now(), priceIdentified: true, balanceShown: observations.resultingBalanceShown, balanceIdentified: observations.resultingBalanceShown ? true : null });
   } else {
     // A withdrawn hosted quote is not an available paid action. Preserve C2
     // as blocked/unrecognised instead of inventing a replacement price.
     await expect(sheet.getByTestId('breakdown-price')).toHaveCount(0);
-    await expect(sheet.getByRole('button',{name:'Start breakdown'})).toBeDisabled();
-    await expect(sheet.getByRole('button',{name:'Write rows manually'})).toBeEnabled();
+    await expect(sheet.getByRole('button',{name:/^Read the brief/})).toHaveCount(0);
+    await expect(sheet.getByRole('button',{name:'List the parts yourself · free'})).toBeEnabled();
     observations.priceText='Unavailable: approved replacement assistance/quote pending';
     tasks.push({id:'T8-price',status:'blocked',blocker:'#6',help:'none',startMs:start,endMs:await now(),priceIdentified:false,balanceShown:false,balanceIdentified:null});
   }

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { fixtureOwner } from "./fixture-auth";
-import { brief, byEnter, chooseProject, listParts, reviewParts, sheet as sheetOf } from "./new-scene";
+import { brief, byEnter, chooseProject, listParts, reviewParts, sheet as sheetOf, toReview } from "./new-scene";
 import { briefDestinationKnown } from "./brief-destination";
 import type { Breakdown } from "../../shared/breakdown";
 import type { Scene } from "../../shared/scene";
@@ -59,8 +59,9 @@ test("one brief goes through a conflict, a missing scale, a cancel and two lost 
   page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/api/breakdowns")) posts.push(new URL(r.url()).pathname); });
   await open();
   await (await brief(page, byEnter)).fill("Opening | set | 1 | 2.2 x 0.2 x 2.4 | birch plywood");
-  await listParts(page, "listed", byEnter);
-  await expect(sheet.getByRole("alert")).toContainText("Missing dimensions stay unresolved");
+  await toReview(page, byEnter);
+  await expect(sheet.getByTestId("review-line")).toContainText("Missing dimensions stay unresolved");
+  await expect(sheet.getByRole("button", { name: "Read the listed sizes · free" })).toHaveCount(0);
   expect(posts).toEqual([]);
 
   // Cancel: closing the sheet here leaves the project as it was.

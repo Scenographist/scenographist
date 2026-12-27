@@ -57,20 +57,22 @@ export async function startBlank(page: Page, press: Press = click) {
 export async function trySample(page: Page, press: Press = click) {
   await press(sampleButton(page));
 }
-/** On to the step that offers rows by hand, listed sizes and the assisted run. */
-export async function toBreakdown(page: Page, press: Press = click) {
-  const on = sheet(page).getByRole('button', { name: 'Go to breakdown', exact: true }), there = sheet(page).getByRole('heading', { name: 'Breakdown', exact: true });
+/** On to the free review, which offers the parts by hand, listed sizes and, where a model is available, the paid reading. */
+export async function toReview(page: Page, press: Press = click) {
+  const on = sheet(page).getByRole('button', { name: 'Review brief · free', exact: true }), there = sheet(page).getByRole('heading', { name: 'Check your brief', exact: true });
   await expect(on.or(there).first()).toBeVisible();
   if (await on.isVisible()) await press(on);
 }
 /** Start the parts list: rows by hand, or read from the brief's own lines. */
 export async function listParts(page: Page, how: 'manual' | 'listed', press: Press = click) {
-  await toBreakdown(page, press);
-  await press(sheet(page).getByRole('button', { name: how === 'manual' ? 'Write rows manually' : 'Parse explicit dimensions' }));
+  await toReview(page, press);
+  await press(sheet(page).getByRole('button', { name: how === 'manual' ? 'List the parts yourself · free' : 'Read the listed sizes · free' }));
 }
-export async function startBreakdown(page: Page) {
-  await toBreakdown(page);
-  await sheet(page).getByRole('button', { name: 'Start breakdown', exact: true }).click();
+/** The one paid button. It carries its price, so it is found by its first words. */
+export const readButton = (page: Page) => sheet(page).getByRole('button', { name: /^Read the brief · / });
+export async function readBrief(page: Page) {
+  await toReview(page);
+  await readButton(page).click();
 }
 /** From the parts list to the button that saves it as a scene. */
 export async function reviewParts(page: Page, press: Press = click) {

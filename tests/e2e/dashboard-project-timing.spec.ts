@@ -37,7 +37,7 @@ test('a held project list blocks click and keyboard alike, then the brief starts
     const region = page.getByRole('region', { name: 'Brief', exact: true });
     const brief = region.getByRole('textbox', { name: 'Brief', exact: true });
     const line = region.getByTestId('brief-destination');
-    const start = region.getByRole('button', { name: 'Start breakdown', exact: true });
+    const start = region.getByRole('button', { name: 'Review brief · free', exact: true });
     const sheet = page.getByRole('dialog', { name: 'New scene' });
     const opens = await countOpens(page);
 
@@ -47,8 +47,8 @@ test('a held project list blocks click and keyboard alike, then the brief starts
     await expect(line).toContainText('Loading projects · no project assumed');
     await expect(region.getByRole('combobox', { name: 'Project', exact: true })).toHaveCount(0);
     await expect(start).toBeDisabled();
-    await expect(start).toHaveAccessibleDescription(/Start is unavailable until the project list loads/);
-    await expect(region.getByTestId('brief-start-reason')).toHaveText('Start is unavailable until the project list loads and a project is chosen. Your text is kept.');
+    await expect(start).toHaveAccessibleDescription(/The review opens once the project list loads/);
+    await expect(region.getByTestId('brief-start-reason')).toHaveText('The review opens once the project list loads and a project is chosen. Your text is kept.');
     await brief.press('ControlOrMeta+Enter');
     await start.click({ force: true });
     await expect(sheet).toHaveCount(0);
@@ -95,7 +95,7 @@ for (const width of [1440, 390]) {
     const region = page.getByRole('region', { name: 'Brief', exact: true });
     const brief = region.getByRole('textbox', { name: 'Brief', exact: true });
     const line = region.getByTestId('brief-destination');
-    const start = region.getByRole('button', { name: 'Start breakdown', exact: true });
+    const start = region.getByRole('button', { name: 'Review brief · free', exact: true });
     const sheet = page.getByRole('dialog', { name: 'New scene' });
     await brief.fill('Three-room harbour exhibition, arrival stays dim, with one low bench in each room');
     await expect(line).toHaveAttribute('data-state', 'failed');
@@ -104,7 +104,7 @@ for (const width of [1440, 390]) {
     await expect(region.getByRole('combobox', { name: 'Project', exact: true })).toHaveCount(0);
     await expect(region.getByTestId('input-new-project-name')).toHaveCount(0);
     await expect(start).toBeDisabled();
-    await expect(region.getByTestId('brief-start-reason')).toHaveText('Start needs a project. Retry, then choose one. Your text is kept.');
+    await expect(region.getByTestId('brief-start-reason')).toHaveText('The review needs a project. Retry, then choose one. Your text is kept.');
     await brief.press('ControlOrMeta+Enter');
     await expect(sheet).toHaveCount(0);
 
@@ -141,11 +141,11 @@ test('a confirmed empty list names the new project before the action, and cancel
   const name = region.getByRole('textbox', { name: 'New project name' });
   await expect(name).toHaveValue('Hall with a long table, six chairs, two doors and ');
   await name.fill('Harbour light exhibition');
-  const start = region.getByRole('button', { name: 'Create project and start', exact: true });
+  const start = region.getByRole('button', { name: 'Review brief · free', exact: true });
   await expect(start).toBeEnabled();
   await name.fill('');
   await expect(start).toBeDisabled();
-  await expect(region.getByTestId('brief-start-reason')).toContainText('Name the new project before starting.');
+  await expect(region.getByTestId('brief-start-reason')).toContainText('Name the new project first.');
   await name.fill('Harbour light exhibition');
   const opens = await countOpens(page);
   await start.dblclick();

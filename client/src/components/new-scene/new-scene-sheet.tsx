@@ -31,11 +31,12 @@ import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import { shownAccount } from "@/lib/shown-account";
 import { InterruptedCreation, type CreationStart, type DestinationState } from "./creation-panel";
-import { MAX_SCENE_SIZE, MIN_SCENE_SIZE, briefLengthRefusal } from "@shared/brief-policy";
-import { briefReady, missingItems, type BriefCheck } from "./brief-check";
+import { MAX_SCENE_SIZE, MIN_SCENE_SIZE } from "@shared/brief-policy";
+import { missingItems } from "./brief-check";
 import { useBriefSpeech } from "./brief-field";
 import { PartsTable } from "./parts-table";
 import { useReferenceImages } from "./reference-images";
+import { PriceAlert, ReviewStep } from "./review-step";
 import { SceneFormFields } from "./scene-form";
 import { SketchDialog, useSketchBoard } from "./sketch-dialog";
 import { useFreeRequest, usePartsDraft, written as writtenBrief } from "./use-parts-draft";
@@ -69,6 +70,7 @@ export interface NewSceneInput {
   discipline?: Discipline;
   referenceKeys?: string[];
   fixedDimensions?: { width: number; depth: number; height: number };
+  /** Open on the review of this brief. It starts nothing: the paid reading is a button there. */
   startBreakdown?: boolean;
   /** #362: the start the Scenes page chose (Try a sample or Start blank). */
   start?: CreationStart;
@@ -141,7 +143,7 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
           const sheet = event.currentTarget as HTMLElement, value = input?.value;
           const start = value?.start && sheet.querySelector<HTMLElement>(`[data-start="${value.start === "blank" ? "blank" : "sample"}"]:not(:disabled)`);
           const first = start || (value?.start || value?.refusedRequestId ? sheet : null)
-            || sheet.querySelector<HTMLElement>(value?.speak ? '[data-testid="button-brief-speak"]' : "[data-brief]");
+            || sheet.querySelector<HTMLElement>(value?.speak ? '[data-testid="button-brief-speak"]' : "[data-brief],[data-step]");
           if (!first) return;
           event.preventDefault();
           // On a phone the brief is further down: the form still opens at its top, with Close in view.
@@ -188,8 +190,8 @@ function useSceneForm(initial: NewSceneInput) {
     queryKey: ["/api/projects"],
   });
   const projects = projectsQuery.data ?? [];
-  // One form, then the steps of a parts list. A supplied brief that starts by
-  // itself, or an unacknowledged free draft, opens past the form.
+  // One form, its review, then the steps of a parts list. A brief written on the
+  // Scenes page, or an unacknowledged free draft, opens past the form.
   const [view, setView] = useState<"write" | "review" | "parts" | "confirm">(() =>
     initial.startBreakdown || (free.freeRequest && !initial.speak && !initial.sketch) ? "review" : "write");
   // The brief kept on this device that this sheet was opened with; it follows
@@ -235,8 +237,7 @@ function useSceneForm(initial: NewSceneInput) {
   const partsSizeRefusal = sizeRefusal || (!roomSize && axes.some((axis) => given[axis])
     ? "Give all three room sizes to list parts, or leave all three empty." : "");
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState(""),
-    [precheck, setPrecheck] = useState<BriefCheck[] | null>(null);
+    [error, setError] = useState("");
   const list = projectsQuery.data;
   const destination: DestinationState = projectsMoved && projectsQuery.fetchStatus !== "idle"
     ? { state: "loading" }
@@ -254,6 +255,12 @@ function useSceneForm(initial: NewSceneInput) {
   const destinationMissing = destinationReady ? "" : destination.state === "loading" ? "Loading projects…"
     : destination.state === "failed" ? "The projects could not be loaded. Go back to the brief and press Retry there."
     : `Go back to the brief and ${destinationId === NEW_PROJECT ? "name the new project" : "choose a project"} first.`;
+  const setSize = (axis: Axis, value: number | undefined) => {
+    setSizes((now) => ({ ...now, [axis]: value }));
+    setTyped((now) => ({ ...now, [axis]: value }));
+  };
+  /** The size fields close with their step: keep a size that was typed and never left. */
+  const keepSizes = () => { setSizes(given); setTyped({}); };
   /** What an empty size field gives a scene in this project. */
   const emptySize = (axis: Axis, inProject = destinationId) => {
     const venue = projects.find((p) => p.id === inProject)?.spatialConstraints?.[axis];
@@ -314,8 +321,8 @@ function useSceneForm(initial: NewSceneInput) {
     projectsQuery, projects, setProjectsMoved, refreshProjects, projectId, setProjectId, ensureProject,
     destination, destinationId, destinationReady, destinationMissing, destinationTouched, destinationRestored, destinationPicks, setDestinationPicks,
     newProjectTitle, setNewProjectTitle, newProjectCategory, setNewProjectCategory, discipline, setDiscipline, references, setReferences,
-    sizes, setSizes, setTyped, given, roomSize, template, setTemplate, emptySize, invalidSizes, sizeRefusal, partsSizeRefusal, projectsMoved,
-    busy, setBusy, error, setError, precheck, setPrecheck,
+    sizes, setSizes, setSize, setTyped, keepSizes, given, roomSize, template, setTemplate, emptySize, invalidSizes, sizeRefusal, partsSizeRefusal, projectsMoved,
+    busy, setBusy, error, setError,
   };
 }
 function BreakdownFlow({
@@ -335,12 +342,12 @@ function BreakdownFlow({
   const recovery = useFreeSceneRecovery();
   useCreationSheetOpen();
   const form = useSceneForm(initial);
-  const { mounted, units, brief, projectsQuery, view, setView, busy, error, setError, freeRequest, references } = form;
+  const { mounted, units, brief, projectsQuery, view, setView, busy, error, setError, references } = form;
   const briefHelpId = useId();
-  const parts = usePartsDraft(form, { initial, onClose, isCurrent, beforeClose, pendingCreation: recovery.pendingCreation });
+  const parts = usePartsDraft(form, { onClose, isCurrent, beforeClose });
   const {
     breakdown, saving, closeRefused, summary, typeCounts, saveNow,
-    price, priceQuery, priceReady, assistanceAvailable, assistanceReason, starting, start, retry, startFree, confirm, confirmButton,
+    price, priceQuery, priceReady, assistanceAvailable, assistanceReason, retry, confirm, confirmButton,
   } = parts;
   const creation = useSceneCreation(form, { initial, onClose, isCurrent, recovery });
   const { pendingCreation, attempt, creationCheck, firstReplyDue, creationStart, canCreate, empty, startOver } = creation;
@@ -351,15 +358,11 @@ function BreakdownFlow({
   // view, a creation that lost its reply, or the sketch board over the brief.
   const speakShown = view === "write" && !board.sketching && !(pendingCreation && !firstReplyDue);
   const speech = useBriefSpeech(form, speakShown);
-  // A list already started is offered alone, until the person asks for another one.
-  const [another, setAnother] = useState(false);
-  const offerList = parts.replacesList && !another && !freeRequest;
   // The control that led to another step is gone with its step: focus goes on to the new one.
   const heading = useRef<HTMLHeadingElement>(null), shown = useRef(view);
   useEffect(() => {
     if (shown.current === view) return;
     shown.current = view;
-    setAnother(false);
     (view === "write" ? speech.briefField.current : heading.current)?.focus();
   }, [view]);
   // While the form's own first request is on its way the form stays, busy: it
@@ -374,90 +377,40 @@ function BreakdownFlow({
     {speech.speechNote.note}
     <SketchDialog board={board} error={error} />
   </>;
+  const refused = error && <><ErrorMessage message={error} />{closeRefused && <Button variant="outline" onClick={onClose}>Discard unsaved edits and close</Button>}</>;
   if (view === "write") return (
     <>
       <SceneFormFields form={form} creation={creation} parts={parts} images={images} speech={speech} helpId={briefHelpId} blankNote={blankNote}
-        error={error && <><ErrorMessage message={error} />{closeRefused && <Button variant="outline" onClick={onClose}>Discard unsaved edits and close</Button>}</>}
+        error={refused}
         focusStart={!!initial.start || !!initial.refusedRequestId || form.destinationRestored.current}
         onSketch={() => { setError(""); board.setSketching(true); }} />
       {overlays}
     </>
   );
+  const steps = (
+    <nav className="flex flex-wrap gap-x-6 gap-y-1 border-b pb-3" aria-label="New scene steps">
+      {(["write", "review", "parts", "confirm"] as const).map((step, i) => (
+        <span key={step} aria-current={view === step ? "step" : undefined} className={view === step ? "text-primary" : "text-muted-foreground"}>
+          {i + 1} / {["Brief", "Review", "Breakdown", "Confirm"][i]}
+        </span>
+      ))}
+    </nav>
+  );
+  if (view === "review") return (
+    <div className="py-5 space-y-5 text-xs font-mono">
+      {steps}
+      <h2 ref={heading} data-step tabIndex={-1} className="font-serif text-2xl outline-none">Check your brief</h2>
+      <ReviewStep form={form} creation={creation} parts={parts} uploading={uploading} heading={heading} blankNote={blankNote} error={refused}
+        onBack={() => { form.keepSizes(); setView("write"); }} />
+      {overlays}
+    </div>
+  );
   return (
     <div className="max-w-5xl py-5 space-y-5 text-xs font-mono">
-      <nav className="flex gap-6 border-b pb-3" aria-label="New scene steps">
-        {(["write", "review", "confirm"] as const).map((step, i) => (
-          <span key={step} className={(view === "parts" ? "review" : view) === step ? "text-primary" : "text-muted-foreground"}>
-            {i + 1} / {["Brief", "Breakdown", "Confirm"][i]}
-          </span>
-        ))}
-      </nav>
+      {steps}
       <h2 ref={heading} tabIndex={-1} className="font-serif text-2xl outline-none">{view === "confirm" ? "Confirm blockout" : "Breakdown"}</h2>
-      {priceQuery.isError && assistanceAvailable && view !== "confirm" && (
-        <div role="alert" className="border border-destructive p-3">
-          Breakdown price unavailable. Retry before starting a model call.
-          <Button variant="outline" disabled={priceQuery.isFetching} onClick={() => void priceQuery.refetch()}>Retry price</Button>
-        </div>
-      )}
-      {error && (
-        <div
-          role="alert"
-          className="border border-destructive p-3 whitespace-pre-wrap break-words"
-        >
-          <ErrorMessage message={error} />
-          {closeRefused && <Button variant="outline" onClick={onClose}>Discard unsaved edits and close</Button>}
-        </div>
-      )}
-      {(view === "review" || (view === "parts" && !busy && (!breakdown || breakdown.status === "failed"))) && <section aria-label="Free breakdown authoring" className="border p-3 space-y-3">
-        <h3 className="font-serif text-xl">Write an editable breakdown · free</h3>
-        {!offerList && <p>No model or image analysis. Manual rows begin with assumed 1 m boxes for you to edit. The explicit-lines/v1 recipe reads only named elements and supplied dimensions; its room boxes are proxies, not surveyed geometry.</p>}
-        {offerList ? <>
-          <p>A parts list was started for this project. This tab keeps one list for each project: after you start another, this one cannot be opened again.</p>
-          <div className="flex flex-wrap gap-2">
-            <Button disabled={busy} onClick={() => void parts.openUnfinished()}>Open the unfinished parts list</Button>
-            <Button variant="outline" disabled={busy} onClick={() => { setAnother(true); heading.current?.focus(); }}>Start another list</Button>
-          </div>
-        </> : freeRequest ? <>
-          <p role="status">An earlier draft request has no acknowledgement. Recover its original inputs before starting another.</p>
-          <Button disabled={busy} onClick={() => void startFree(freeRequest.method)}>Retry original draft</Button>
-        </> : <>
-          {form.destinationMissing && <p role="status">{form.destinationMissing}</p>}
-          <div className="flex flex-wrap gap-2">
-            <Button disabled={busy || !form.destinationReady} onClick={() => void startFree("manual")}>Write rows manually</Button>
-            <Button variant="outline" disabled={busy || !form.destinationReady || !brief.trim()} onClick={() => void startFree("deterministic")}>Parse explicit dimensions</Button>
-          </div>
-          <p>Recipe: Name | set/prop/light/people | quantity | width x depth x height (each with units) | material. Prefix a room name with “room:”. Missing scale stays unresolved; edit manually instead. These actions do not analyze or attach images. Keep project reference files in Files; existing saved brief drafts are unchanged.</p>
-        </>}
-        <p className="text-muted-foreground">Hosted assistance remains unavailable under the current execution policy. Free authoring does not require its historical quote.</p>
-      </section>}
-      {view === "review" && (
-        <>
-          {!assistanceAvailable ? <p role="status">{assistanceReason} No assisted run will start here.</p> : price && !priceQuery.isError ? (
-            <div data-testid="breakdown-price">
-              <CostLine state="known" amount={price.credits} unit={price.unit} />
-              <p className="text-xs text-muted-foreground">
-                ${price.usd.toFixed(2)} · one model call ({price.model.split("/").pop()}) · about{" "}
-                {price.minutes} min
-              </p>
-              {price.imagesNote && (
-                <p className="text-xs text-muted-foreground" data-testid="images-note">
-                  {price.imagesNote}
-                </p>
-              )}
-            </div>
-          ) : (
-            <CostLine state={priceQuery.isError ? "unavailable" : "estimating"} unavailableReason="price could not be read" />
-          )}
-          {!briefReady(brief) && <p id={`${briefHelpId}-short`} className="text-muted-foreground">{briefLengthRefusal(brief)}</p>}
-          {!starting && !offerList && <Button
-            disabled={busy || uploading || !form.destinationReady || !briefReady(brief) || !priceReady || !assistanceAvailable}
-            aria-describedby={briefReady(brief) ? undefined : `${briefHelpId}-short`}
-            onClick={() => void start()}
-          >
-            Start breakdown
-          </Button>}
-        </>
-      )}
+      {view === "parts" && <PriceAlert parts={parts} />}
+      {refused && <div role="alert" className="border border-destructive p-3 whitespace-pre-wrap break-words">{refused}</div>}
       {overlays}
       {view === "parts" && (
         <>
@@ -469,17 +422,18 @@ function BreakdownFlow({
             <div data-testid="breakdown-failed" className="space-y-3">
               <div>No breakdown available. {breakdown?.error && <ErrorMessage message={breakdown.error} />}</div>
               <p className="text-sm text-muted-foreground">
-                Nothing was added to a scene. A model or validation failure can be
-                retried as is; a brief that is too short needs editing first.
+                Nothing was added to a scene. {assistanceAvailable
+                  ? "A model or validation failure can be retried as is; a brief that is too short needs editing first."
+                  : assistanceReason} The review has the free ways to go on.
               </p>
               <div className="flex flex-col sm:flex-row gap-3">
                 <Button variant="outline" onClick={() => setView("write")}>
                   Edit brief and retry
                 </Button>
-                {breakdown?.status === "failed" && (
-                  <Button disabled={busy || !priceReady || !assistanceAvailable} onClick={() => void retry()} data-testid="button-retry-breakdown">
-                    Retry this brief
-                    {price ? ` · ${price.credits} ${price.unit}` : ""}
+                <Button variant="outline" onClick={() => setView("review")}>Back to the review</Button>
+                {breakdown?.status === "failed" && assistanceAvailable && price && !priceQuery.isError && (
+                  <Button disabled={busy || !priceReady} onClick={() => void retry()} data-testid="button-retry-breakdown">
+                    Retry this brief · {price.credits} {price.unit}
                   </Button>
                 )}
               </div>
