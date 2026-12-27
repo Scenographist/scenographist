@@ -419,18 +419,6 @@ export interface UsageResponse {
   unit: string | null;
   rows: SceneUsage[];
 }
-/**
- * The customer's credits for one job (#1080), from the reservation and not from
- * the estimate. Provider money is a separate matter and is not shown here.
- */
-export interface JobCharge {
-  /** none: this job was never charged for. released: it was reserved, and nothing was charged. */
-  state: "none" | "reserved" | "settled" | "released";
-  /** Reserved or charged credits; 0 when released; null when there was never a charge. */
-  credits: number | null;
-  /** Why it is still reserved or was released. */
-  reason: string | null;
-}
 export interface JobChild {
   id: string;
   kind: string;
@@ -445,7 +433,6 @@ export interface JobChild {
   progress: number | null;
   durationMs: number | null;
   cost: number | null;
-  charge: JobCharge;
   retryCost: number | null;
   superseded: boolean;
   supersededBy: string | null;
@@ -474,7 +461,6 @@ export interface JobTree {
 }
 export interface JobDetail {
   id: string;
-  charge: JobCharge;
   reconciliationRequired?: true;
   request: unknown;
   timeline: { label: string; at: string | null; detail?: string | null }[];

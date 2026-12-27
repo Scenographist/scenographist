@@ -27,15 +27,13 @@ import { Switch } from "@/components/ui/switch";
 import { CostLine } from "@/components/ui/cost-line";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { uploadFailure } from "@/lib/upload-failure";
-import { ApiResponseError, apiRequest, mayHaveStarted } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 import { postAsset } from "@/lib/post-asset";
 
 interface Estimate {
-  /** The owner approved these prices. Until then the server refuses a world. */
-  approved: boolean;
   unit: string;
   usdPerCredit: number;
   draft: { credits: number; usd: number; minutes: number };
@@ -64,6 +62,17 @@ const NOT_A_SPLAT: { exts: string[]; reason: string }[] = [
 ];
 
 /** Message for a file over the recorded limit, or with a format Spark cannot load. */
+
+/**
+ * World generation spends credits, so it stays off until its price is
+ * verified. worker/services/pricing.ts marks the World rows (13 and 124
+ * credits) "provisional until the register row for worldlabs is confirmed",
+ * and GET /worlds/estimate does not say whether a price is verified. Set
+ * `verified` to true once the owner confirms the World Labs price; the
+ * estimate is still shown, labelled as not verified. Local scan import is
+ * free and is not affected.
+ */
+export const WORLD_PRICING = { verified: false };
 
 export function scanFileProblem(file: { name: string; size: number }): string | null {
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
@@ -106,41 +115,22 @@ export function WorldInspector({
     onEdit([{ type: "set params", id: object.id, params: { ...params, ...change } }]);
   const working = params.state === "queued" || params.state === "running";
   const price = estimate.data?.[quality];
-  // Unknown until the estimate is read; without one, priceReady is false anyway.
-  const priceVerified = !estimate.data || estimate.data.approved === true;
+  const priceVerified = WORLD_PRICING.verified;
   const priceReady = priceVerified && !!price && !estimate.isError && !estimate.isFetching;
-  const rereading = estimate.isFetching && !estimate.isError && priceVerified && !!price;
 
-  /** The price shown and one id per press. A press keeps its id until its end is known, so sending it again cannot pay twice. */
-  const unanswered = useRef<{ key: string; operationId: string } | null>(null);
-  async function paid(path: string, body: Record<string, unknown>, credits: number) {
-    // Without the price: a press whose answer was lost keeps its id when the price changes, so it is not paid twice.
-    const key = JSON.stringify([path, body]);
-    const operationId = unanswered.current?.key === key ? unanswered.current.operationId : crypto.randomUUID();
-    unanswered.current = { key, operationId };
-    try {
-      await apiRequest("POST", path, { ...body, confirm: { credits, operationId } });
-      unanswered.current = null;
-    } catch (e) {
-      if (!mayHaveStarted(e)) unanswered.current = null;
-      // The button must show the price that the next press confirms.
-      if (e instanceof ApiResponseError && /"(price_changed|confirmation_required)"/.test(e.message)) void estimate.refetch();
-      throw e;
-    }
-  }
   async function generate() {
     if (!priceReady) return;
     setBusy(true);
     setMessage("");
     try {
-      await paid(`/api/scenes/${scene.id}/worlds`, {
+      await apiRequest("POST", `/api/scenes/${scene.id}/worlds`, {
         source,
         quality,
         worldId: object.id,
         name: object.name,
         ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
         ...(referenceKey ? { referenceKey } : {}),
-      }, price.credits);
+      });
     } catch (e) {
       setMessage(errorText(e instanceof Error ? e.message : "Could not start the world"));
     } finally {
@@ -152,7 +142,7 @@ export function WorldInspector({
     setBusy(true);
     setMessage("");
     try {
-      await paid(`/api/jobs/${jobId}/retry`, {}, retryPrice!.credits);
+      await apiRequest("POST", `/api/jobs/${jobId}/retry`, {});
       await client.invalidateQueries({ queryKey: [`/api/scenes/${scene.id}/worlds/${object.id}/jobs`] });
     } catch (e) {
       setMessage(errorText(e instanceof Error ? e.message : "Retry failed"));
@@ -269,16 +259,16 @@ export function WorldInspector({
             <CostLine state={estimate.isError ? "unavailable" : "estimating"} unavailableReason="price could not be read" />
           )}
           <Button
-            className="h-auto min-h-9 w-full whitespace-normal aria-disabled:opacity-50"
-            // Not `disabled` while it works or reads a changed price again: that would drop the keyboard focus.
-            aria-disabled={busy || working || rereading || undefined}
+            className="w-full"
             disabled={
               disabled ||
-              (!priceReady && !busy && !working && !rereading) ||
+              !priceReady ||
+              busy ||
+              working ||
               (source === "text" && !prompt.trim()) ||
               ((source === "image" || source === "panorama") && !referenceKey)
             }
-            onClick={() => { if (!busy && !working && !rereading) void generate(); }}
+            onClick={() => void generate()}
           >
             {working ? "Generating…" : params.state === "succeeded" ? "Generate again" : "Generate"}
             {!priceVerified ? " · price unavailable" : price ? ` · ${price.credits} ${estimate.data!.unit}` : ""}
