@@ -176,6 +176,10 @@
     {
       "name": "0053_usage_events.sql",
       "sha256": "a8a906c02433c1a18ae42fd3cd396e1f74daad1f465b34b1aaf4e24e385c5514"
+    },
+    {
+      "name": "0054_account_deletions.sql",
+      "sha256": "5bd04d45f6892b744d5bd5cbe6de06670719a0ef07c1099ceada7005c8c0adf4"
     }
   ],
   "durableObjects": [

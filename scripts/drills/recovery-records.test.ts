@@ -42,6 +42,8 @@ test("the last entry decides, and another project's entries do not count", () =>
   assert(out.state === "verified");
   assert.deepEqual(out.media, backup.media);
   assert.equal(verified([entry(4, "project", "p"), entry(5, "task", "k")]).state, "held");
+  // A deleted account holds back each of its projects, like a deleted project does.
+  assert.equal(verified([entry(4, "account", "u"), entry(5, "task", "k")]).state, "held");
 });
 
 test("holds on a gap, an extra entry or a record shorter than at the backup", () => {

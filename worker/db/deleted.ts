@@ -28,3 +28,6 @@ export function includingDeleted(db: D1Database): D1Database {
   return handle;
 }
 export const seesDeleted = (db: D1Database) => finalHandles.has(db);
+
+/** The account is not waiting to be deleted (#1116). `id` is SQL from this codebase. */
+export const stayingAccount = (id: string) => `NOT EXISTS (SELECT 1 FROM account_deletions gone WHERE gone.user_id = ${id})`;

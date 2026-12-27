@@ -31,6 +31,8 @@ import imageLayoutRoutes from "./routes/imageLayout";
 import materialRoutes from "./routes/materials";
 import authRoutes from "./routes/auth";
 import accountRoutes from "./routes/account";
+import accountDeletionRoutes from "./routes/account-deletion";
+import { sweepAccountDeletions } from "./services/account-deletion";
 import pricingRoutes from "./routes/pricing";
 import adminRoutes from "./routes/admin";
 import fleetRoutes from "./routes/fleet";
@@ -193,6 +195,7 @@ export function createApp(
   app.route("/", dashboardRoutes);
   app.route("/", createJobRoutes(jobServices));
   app.route("/", accountRoutes);
+  app.route("/", accountDeletionRoutes);
   app.route("/", pricingRoutes);
   app.route("/", authRoutes);
   app.route("/", adminRoutes);
@@ -259,6 +262,7 @@ export default {
   scheduled: (controller: ScheduledController, env: Env, ctx: ExecutionContext) => {
     // Recently deleted: what is past its 30 days goes for good.
     ctx.waitUntil(sweepDeleted(env,controller.scheduledTime).catch(()=>{console.warn("Final deletion sweep failed");}));
+    ctx.waitUntil(sweepAccountDeletions(env,controller.scheduledTime).catch(()=>{console.warn("Account deletion sweep failed");}));
     ctx.waitUntil(pruneTelemetry(env,controller.scheduledTime).catch(()=>{console.warn("Telemetry retention failed");}));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
     ctx.waitUntil(recoverExports(env).catch(()=>{console.warn("Export recovery sweep failed");}));

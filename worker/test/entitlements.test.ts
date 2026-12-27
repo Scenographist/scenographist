@@ -171,6 +171,8 @@ const FREE = new Set([
   "POST /api/oauth/token",
   "POST /api/oauth/revoke",
   "POST /api/oauth/register",
+  "POST /api/account/deletion",
+  "POST /api/account/deletion/cancel",
   "POST /api/fleet/v1/enroll",
   "POST /api/fleet/v1/rotate",
   "POST /api/fleet/v1/heartbeat",
