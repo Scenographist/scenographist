@@ -53,7 +53,7 @@ If in doubt, pick the worse level and lower it later. Response times need someon
 1. See whether anything finishes. If some work finishes, it is slow, not stuck.
 2. If one generator fails, pause only that one: `generation.<provider>`, see [the switches](super-admin.md#pause-switches-and-read-only-mode-1329). If everything waits, pause generation, so people are told instead of queued behind it.
 3. Check in Cloudflare whether delivery was paused and whether the Worker is still the queue's consumer.
-4. **Do not replay or purge the queue.** Jobs send themselves again. See [queue failures](deployment.md#queue-failures-and-dlq-recovery).
+4. **Do not replay or purge the queue.** A waiting job sends itself again every minute for about four hours. After that it ends as failed and has to be started again. A pause does not stop that clock, so a queue stuck for longer means failed jobs to tell people about. See [queue failures](deployment.md#queue-failures-and-dlq-recovery).
 5. End the pause when the oldest waiting time falls.
 
 ## Stripe's messages fail
@@ -64,10 +64,10 @@ If in doubt, pick the worse level and lower it later. Response times need someon
 
    | Answer | Means | Do |
    | --- | --- | --- |
-   | 400 | The signature was refused | The signing secret here does not match the one in Stripe. The owner sets the right one |
-   | 503, "not configured" | No usable signing secret is set | The same |
+   | 400 | The signature was refused, or was more than five minutes old | The signing secret here does not match the one in Stripe. The owner sets the right one |
+   | 503, "not configured" | The signing secret or the Stripe key is missing | The owner sets it |
    | 503, saving is paused | Read-only mode is on | End it. Stripe sends the message again |
-   | 500 or 503, other | The database, or Stripe itself, could not be read | Follow the database steps |
+   | 500, 502 or 503, other | The database, or Stripe itself, could not be read | Follow the database steps |
 
 2. Pause checkout if new payments are not being recorded.
 3. When it works, let Stripe send the messages again, or send them again from Stripe. Repeating one is safe: each is acted on once.
@@ -86,7 +86,7 @@ There is no farm in production yet, so this could only be read, not walked throu
 1. `/api/ready` is a 200. Its `schedule` part can stay failed until the next hourly job has worked.
 2. In `/admin`, waiting work is going down and there are no new dead letters.
 3. Run the **Recovery check** in `/admin`. It lists saved work whose file is missing.
-4. Look up each dead letter's job or export. A job still queued will run by itself.
+4. Look up each dead letter's job or export. A job still queued sends itself again until about four hours have passed; one that failed has to be started again.
 5. End every pause, then end the notice and post one that says it is over.
 6. For level 1 or 2, write the review within five working days.
 
