@@ -36,6 +36,18 @@ This page covers the native spatial soundscape module. It ingests released stems
 - **Silent versus unavailable.** A layout with no playing source is *silent by design*. A placed source whose stem cannot play is *unavailable* and is named. A take with no `sound` setting (every take before this module) has *no sound*.
 - **Fail closed.** The exchange is refused if any stem is unauthorised, missing, altered or unreadable, or if any anchor is missing.
 
+## Loudness, loop joins and preview copies (#1209)
+
+`shared/sound/loudness.ts` and `proxy.ts` hold these. They work on sample arrays. Nothing stores their results yet: that waits for stem storage ([#1113](https://github.com/Scenographist/scenographist/issues/1113)).
+
+- **Loudness** is integrated loudness and true peak as ITU-R BS.1770 defines them. EBU Tech 3341 tests 1 to 5 are met within 0.1 LU at 44.1 and 48 kHz. A sound shorter than 0.4 s has no loudness figure.
+- **Level gain** brings a bed to −30 LUFS and a one-shot to −20 LUFS, and never lifts a true peak above −1 dBTP. The levels are our own starting points, not a delivery standard. The file is not changed.
+- **Loop join.** A loop is refused when its end meets its start with a bend more than twice any other within 20 ms, or with a level change over 6 dB. The old check allowed a fixed jump, so it refused good rain and wind. `crossfadeLoop` makes a seamless loop that is shorter by the length of the fade.
+- **Limiter.** The preview mix passes through a soft limiter. Below 0.7 of full scale nothing changes, and nothing leaves above 0.98.
+- **Preview copy.** An IMA ADPCM WAV, four bits a sample, at half the rate for stems at 44.1 kHz or more: about an eighth of a 16-bit master. Its length is within one frame of the master's. It is read by our own `decodeProxy`, because browsers do not decode this format. The WAV stays the master.
+
+On 27 December 2026 four mixed signals were compared with other software. pyloudnorm 0.2 and ffmpeg's `ebur128` gave the same loudness within 0.05 LU and the same true peak within 0.1 dB. ffmpeg and libsndfile decoded the preview copies to exactly the same samples. Nobody has listened to the result.
+
 ## What S10 needs from other owners
 
 These requirements are returned to their owners. S10 does not edit their manifests or protocols.
