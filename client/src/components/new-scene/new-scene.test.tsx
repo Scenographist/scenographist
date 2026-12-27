@@ -57,7 +57,7 @@ it("shows the price before the call, then a failed state that retries the stored
       if (url === "/api/projects") return Response.json([{ id: "p1", title: "Opera" }]);
       if (url === "/api/breakdowns" && init?.method === "POST")
         return new Response(JSON.stringify({ error: failed.error, details: { breakdownId: failed.id } }), { status: 503 });
-      if (url === `/api/breakdowns/${failed.id}/retry`)
+      if (url === `/api/breakdowns/${failed.id}/retry` && JSON.parse(init!.body as string).confirm?.credits === 1)
         return Response.json({ ...failed, status: "working", error: null });
       if (url === `/api/breakdowns/${failed.id}`) return Response.json(failed);
       return new Response("not found", { status: 404 });

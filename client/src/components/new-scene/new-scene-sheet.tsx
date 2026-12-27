@@ -10,6 +10,7 @@ import {
   type MutableRefObject,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { paidRequest, priceChanged } from "@/lib/paid-request";
 import { useLocation } from "wouter";
 import {
   Sheet,
@@ -537,13 +538,13 @@ function BreakdownFlow({
     }
     sendBrief(brief);
     try {
-      const res = await apiRequest("POST", "/api/breakdowns", {
+      const res = await paidRequest("/api/breakdowns", {
         projectId: id,
         brief,
         discipline,
         referenceKeys: references,
         ...(fixed ? { fixedDimensions: fixedSize } : {}),
-      }, shownAccount(user?.id));
+      }, price!.credits, shownAccount(user?.id));
       const b = (await res.json()) as Breakdown;
       setBreakdown(b);
       remember(`breakdown-draft:${id}`, b.id);
@@ -551,6 +552,7 @@ function BreakdownFlow({
       const message = e instanceof Error ? e.message : "Breakdown failed";
       if (projectGone(errorText(message))) { chooseAgain(); return; }
       setError(errorText(message));
+      if (priceChanged(e)) void priceQuery.refetch();
       // The run is stored as failed; load it so the failed state can retry it.
       const failedId = failedBreakdownId(message);
       if (failedId) remember(`breakdown-draft:${id}`, failedId);
@@ -563,17 +565,18 @@ function BreakdownFlow({
     } finally {
       setBusy(false);
     }
-  }, [projectId, ensureProject, brief, discipline, references, fixed, fixedSize.width, fixedSize.depth, fixedSize.height, sizeRefusal, priceReady, isCurrent, remember, assistanceAvailable, assistanceReason]);
+  }, [projectId, ensureProject, brief, discipline, references, fixed, fixedSize.width, fixedSize.depth, fixedSize.height, sizeRefusal, priceReady, price?.credits, isCurrent, remember, assistanceAvailable, assistanceReason]);
   const retry = useCallback(async () => {
     if (!latest.current || !priceReady || !assistanceAvailable) return;
     setBusy(true);
     setError("");
     try {
-      const res = await apiRequest("POST", `/api/breakdowns/${latest.current.id}/retry`, {});
+      const res = await paidRequest(`/api/breakdowns/${latest.current.id}/retry`, {}, price!.credits);
       setBreakdown((await res.json()) as Breakdown);
     } catch (e) {
       const message = e instanceof Error ? e.message : "Breakdown failed";
       setError(errorText(message));
+      if (priceChanged(e)) void priceQuery.refetch();
       await apiRequest("GET", `/api/breakdowns/${latest.current.id}`)
         .then((r) => r.json())
         .then((b: Breakdown) => setBreakdown(b))
@@ -581,7 +584,7 @@ function BreakdownFlow({
     } finally {
       setBusy(false);
     }
-  }, [priceReady, assistanceAvailable]);
+  }, [priceReady, price?.credits, assistanceAvailable]);
   const startFree = async (method: "manual" | "deterministic") => {
     if (busy) return;
     // The user has chosen free authoring. A late availability/quote reply

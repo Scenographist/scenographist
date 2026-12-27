@@ -26,13 +26,13 @@ const maybeStarted = (error: unknown) =>
  * (docs/credit-lifecycle.md, "One press, one charge"). A press whose outcome is
  * unknown keeps its id, so pressing again cannot start or charge the work twice.
  */
-export async function paidRequest(path: string, body: Record<string, unknown>, credits: number): Promise<Response> {
+export async function paidRequest(path: string, body: Record<string, unknown>, credits: number, init?: Parameters<typeof apiRequest>[3]): Promise<Response> {
   const key = JSON.stringify([path, body, credits]);
   const operationId = unanswered.get(key) ?? crypto.randomUUID();
   unanswered.set(key, operationId);
   const confirm: Confirmation = { credits, operationId };
   try {
-    const res = await apiRequest("POST", path, { ...body, confirm });
+    const res = await apiRequest("POST", path, { ...body, confirm }, init);
     unanswered.delete(key);
     return res;
   } catch (error) {
