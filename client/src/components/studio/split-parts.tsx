@@ -5,6 +5,8 @@
  */
 import { useCallback, useEffect, useState, useRef } from "react";
 import { serverReason } from "@/lib/request-reason";
+import { paidRequest, priceChanged } from "@/lib/paid-request";
+import { apiRequest } from "@/lib/queryClient";
 import { useQueryClient } from "@tanstack/react-query";
 import type { SceneObject } from "@shared/scene";
 import { Button } from "@/components/ui/button";
@@ -178,22 +180,19 @@ export function SplitParts({
     return () => clearInterval(timer);
   }, [active, refresh]);
 
-  async function call(url: string, body?: unknown) {
+  /** `credits` is the price shown for paid work; without it the request is free. */
+  async function call(url: string, body: Record<string, unknown> = {}, credits?: number) {
     if (pending.current) return;
     pending.current = true;
     const current = generation.current;
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(url, {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body ?? {}),
-      });
-      if (!res.ok) throw new Error(await errorText(res));
+      await (credits === undefined ? apiRequest("POST", url, body) : paidRequest(url, body, credits));
       if (current === generation.current) await refresh();
     } catch (e) {
+      // Read before the reason is shown: a price that loads clears the message.
+      if (priceChanged(e)) await loadEstimate();
       if (current === generation.current)
         setError(
           e instanceof Error
@@ -302,7 +301,7 @@ export function SplitParts({
           size="sm"
           disabled={disabled || busy || !!blocked}
           aria-describedby={blocked ? "split-blocked" : undefined}
-          onClick={() => void call(base, { granularity })}
+          onClick={() => void call(base, { granularity }, estimate.price?.credits)}
         >
           Split into parts
         </Button>
@@ -322,7 +321,7 @@ export function SplitParts({
               size="sm"
               variant="outline"
               disabled={busy || !!blocked}
-              onClick={() => void call(`/api/jobs/${job.id}/retry`)}
+              onClick={() => void call(`/api/jobs/${job.id}/retry`, {}, estimate.price?.credits)}
             >
               Retry split
             </Button>

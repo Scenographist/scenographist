@@ -137,9 +137,9 @@ it("Dress all working shows running, done and failed rows, and Retry posts the j
   expect(await screen.findByText("running 45%")).toBeTruthy();
   expect(screen.getByText("Provider timed out after 600 s")).toBeTruthy();
   const post = calls.find((c) => c.url.endsWith("/dress-all"))!;
-  expect(post.body).toEqual({ objects: [{ objectId: "Bar counter", quality: "draft" }, { objectId: "Stool", quality: "draft" }] });
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url === "/api/jobs/j2/retry")).toBe(true));
+  expect(post.body).toEqual({ objects: [{ objectId: "Bar counter", quality: "draft" }, { objectId: "Stool", quality: "draft" }], confirm: { credits: 11, operationId: expect.stringMatching(/^[A-Za-z0-9_-]{16,100}$/) } });
+  fireEvent.click(await screen.findByRole("button", { name: "Retry · 5 credits" }));
+  await waitFor(() => expect(calls.find((c) => c.method === "POST" && c.url === "/api/jobs/j2/retry")?.body).toEqual({ confirm: { credits: 5, operationId: expect.any(String) } }));
 });
 
 it("Dress all shows 'done' for a finished batch job", async () => {
@@ -250,4 +250,64 @@ it("Choose sends the scene revision being compared, and shows a refusal without 
   expect((await screen.findByRole("alert")).textContent).toContain("The scene changed since you compared these results.");
   expect(calls.find((c) => c.url.endsWith("/choose"))!.body).toEqual({ baseRevision: 2 });
   expect(choose.closest("figure")!.className).not.toContain("border-primary");
+});
+
+type Paid = { confirm: { credits: number; operationId: string } };
+
+it("sends the price on the button, and repeats the id only while the outcome is unknown (#1196)", async () => {
+  const answers = [
+    () => { throw new TypeError("Failed to fetch"); },
+    () => new Response("<html>Bad gateway</html>", { status: 502 }),
+    () => Response.json({ error: "Still being started", details: { reason: "already_submitted", credits: 6 } }, { status: 409 }),
+    () => Response.json(job("n1", "Bar counter", { status: "queued" })),
+    () => Response.json({ error: "Not enough credits", details: { reason: "insufficient" } }, { status: 402 }),
+    () => Response.json(job("n2", "Bar counter", { status: "queued" })),
+  ];
+  const calls = serve((url) => (url.endsWith("/dress") ? answers.shift()!() : undefined));
+  const sent = () => calls.filter((c) => c.url.endsWith("/dress")).map((c) => (c.body as Paid).confirm);
+  wrap(<DressControls scene={scene} object={scene.objects[0]} />);
+  await screen.findByText(/^6 credits/);
+  for (let press = 1; press <= 6; press++) {
+    await waitFor(() => expect(screen.getByRole("button", { name: "final" })).toHaveProperty("disabled", false));
+    fireEvent.click(screen.getByRole("button", { name: "final" }));
+    await waitFor(() => expect(sent()).toHaveLength(press));
+  }
+  const ids = sent().map((c) => c.operationId);
+  expect(sent().every((c) => c.credits === 6)).toBe(true);
+  // No reply, a broken-off server and a press still being started keep the id; an answer ends it.
+  expect(new Set(ids.slice(0, 4)).size).toBe(1);
+  expect(new Set(ids.slice(3)).size).toBe(3);
+});
+
+it("prices a retry at the failed job's own provider, not the one selected for the next run", async () => {
+  const calls = serve((url, init) => {
+    if (url.endsWith("/candidates")) return Response.json([job("f1", "Bar counter", { status: "failed", provider: "tripo" })]);
+    if (url.endsWith("/retry")) return Response.json(job("f2", "Bar counter", { status: "queued" }));
+    if (!url.endsWith("/estimate")) return undefined;
+    const { objects } = JSON.parse(String(init!.body)) as { objects: { provider?: string }[] };
+    return Response.json({ unit: "credits", objects: objects.map((o) => ({ ...o, credits: o.provider === "tripo" ? 30 : 5, minutes: 2 })), totalCredits: 0, totalMinutes: 0 });
+  });
+  wrap(<DressControls scene={scene} object={scene.objects[0]} />);
+  const alert = await screen.findByRole("alert");
+  fireEvent.click(await within(alert).findByRole("button", { name: "Retry · 30 credits" }));
+  await waitFor(() => expect((calls.find((c) => c.url === "/api/jobs/f1/retry")?.body as Paid | undefined)?.confirm.credits).toBe(30));
+});
+
+it("shows the new price after a refusal, and nothing is sent until it is pressed again", async () => {
+  let credits = 5;
+  const calls = serve((url, init) => {
+    if (url.endsWith("/dress")) {
+      credits = 9;
+      return Response.json({ error: "The price changed. Check it and confirm again. Nothing was sent or charged.", details: { reason: "price_changed", credits } }, { status: 409 });
+    }
+    if (!url.endsWith("/estimate")) return undefined;
+    const { objects } = JSON.parse(String(init!.body)) as { objects: object[] };
+    return Response.json({ unit: "credits", objects: objects.map((o) => ({ ...o, provider: "meshy", credits, minutes: 2 })), totalCredits: 0, totalMinutes: 0 });
+  });
+  wrap(<DressControls scene={scene} object={scene.objects[1]} />);
+  await screen.findAllByText(/^5 credits/);
+  fireEvent.click(screen.getByRole("button", { name: "draft" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("The price changed");
+  await screen.findAllByText(/^9 credits/);
+  expect(calls.filter((c) => c.url.endsWith("/dress"))).toHaveLength(1);
 });

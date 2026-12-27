@@ -19,6 +19,7 @@ import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { objectBox } from "@shared/scene";
 import { uploadFailure } from "@/lib/upload-failure";
 import { apiRequest } from "@/lib/queryClient";
+import { paidRequest } from "@/lib/paid-request";
 import { serverReason } from "@/lib/request-reason";
 import { formatLength } from "@/lib/units";
 import { postAsset } from "@/lib/post-asset";
@@ -69,6 +70,35 @@ export function useEstimate(
     queryFn: async () =>
       (await apiRequest("POST", `/api/scenes/${sceneId}/estimate`, { objects })).json(),
   });
+}
+
+/**
+ * Prices for repeating stored requests. A repeat runs at the job's own provider,
+ * which need not be the one selected for the next run.
+ */
+function useRepeatPrices(sceneId: string, jobs: GenerationJob[]) {
+  const wanted = new Map(
+    jobs.flatMap((j) => {
+      if (!j.objectId) return [];
+      const quality: Quality = j.quality ?? "draft";
+      return [[`${quality} ${j.provider}`, { objectId: j.objectId, quality, ...(j.provider ? { provider: j.provider } : {}) }] as const];
+    }),
+  );
+  const keys = Array.from(wanted.keys());
+  const prices = useEstimate(sceneId, Array.from(wanted.values()));
+  const creditsFor = (job: GenerationJob) =>
+    prices.data?.objects[keys.indexOf(`${job.quality ?? "draft"} ${job.provider}`)]?.credits;
+  return {
+    creditsFor,
+    label: (verb: string, job: GenerationJob) => {
+      const credits = creditsFor(job);
+      return credits !== undefined
+        ? `${verb} · ${credits} ${prices.data!.unit}`
+        : prices.error
+          ? `${verb} · price unavailable`
+          : `${verb} · pricing…`;
+    },
+  };
 }
 
 /** The job whose stored model an object currently shows, if any. */
@@ -234,8 +264,9 @@ export function progressExtras(scene: Scene, jobs: GenerationJob[]): ViewportExt
 function useJobAction(sceneId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async ({ path, body }: { path: string; body?: unknown }) =>
-      (await apiRequest("POST", path, body ?? {})).json(),
+    /** `credits` is the price on the pressed button; without it the action is free. */
+    mutationFn: async ({ path, body = {}, credits }: { path: string; body?: Record<string, unknown>; credits?: number }) =>
+      (await (credits === undefined ? apiRequest("POST", path, body) : paidRequest(path, body, credits))).json(),
     onSettled: () =>
       client.invalidateQueries({
         predicate: (q) =>
@@ -281,9 +312,11 @@ export function DressControls({
       q.state.data?.some((j) => j.status === "queued" || j.status === "running") ? 5000 : false,
   });
   const action = useJobAction(scene.id);
-  const run = (quality: Quality) =>
+  const report = { onError: (e: Error) => setError(serverReason(e.message)), onSuccess: () => setError("") };
+  const run = (quality: Quality, credits: number) =>
     action.mutate(
       {
+        credits,
         path: `/api/scenes/${scene.id}/dress`,
         body: {
           objectId: object.id,
@@ -293,7 +326,7 @@ export function DressControls({
           ...(reference ? { referenceKey: reference } : {}),
         },
       },
-      { onError: (e) => setError(serverReason(e.message)), onSuccess: () => setError("") },
+      report,
     );
   const upload = async (file: File) => {
     setUploading(true);
@@ -315,18 +348,11 @@ export function DressControls({
   // Candidates are newest first; a failed newest job is the object's state.
   const failed = jobs[0]?.status === "failed" ? jobs[0] : undefined;
   const promptField = useRef<HTMLTextAreaElement>(null);
-  // Retry and Regenerate repeat a stored request and spend at its quality's
-  // price, so each shows that price first and stays disabled without one.
-  const quoteFor = (job: GenerationJob) =>
-    priced.data?.objects.find((o) => o.quality === (job.quality ?? "draft"));
-  const priceLabel = (verb: string, job: GenerationJob) => {
-    const quote = quoteFor(job);
-    return quote
-      ? `${verb} · ${quote.credits} ${priced.data!.unit}`
-      : priced.error
-        ? `${verb} · price unavailable`
-        : `${verb} · pricing…`;
-  };
+  // Retry and Regenerate repeat a stored request and spend at its price, so
+  // each shows that price first and stays disabled without one.
+  const repeat = useRepeatPrices(scene.id, jobs.filter((j, i) => i === 0 || j.status === "failed"));
+  const again = (path: "retry" | "regenerate", job: GenerationJob) =>
+    action.mutate({ path: `/api/jobs/${job.id}/${path}`, credits: repeat.creditsFor(job) }, report);
   return (
     <fieldset className="space-y-3 border-t pt-4" aria-label="Generate">
       <legend className="text-xs font-mono flex items-center gap-2">
@@ -343,15 +369,10 @@ export function DressControls({
             {!failed.reconciliationRequired && <Button
               size="sm"
               variant="outline"
-              disabled={action.isPending || !!failed.supersededBy || !quoteFor(failed)}
-              onClick={() =>
-                action.mutate(
-                  { path: `/api/jobs/${failed.id}/retry` },
-                  { onError: (e) => setError(serverReason(e.message)), onSuccess: () => setError("") },
-                )
-              }
+              disabled={action.isPending || !!failed.supersededBy || repeat.creditsFor(failed) === undefined}
+              onClick={() => again("retry", failed)}
             >
-              {action.isPending ? "Retrying…" : priceLabel("Retry", failed)}
+              {action.isPending ? "Retrying…" : repeat.label("Retry", failed)}
             </Button>}
             <Button size="sm" variant="ghost" onClick={() => promptField.current?.focus()}>
               Edit prompt
@@ -429,7 +450,7 @@ export function DressControls({
                 size="sm"
                 className="w-full capitalize"
                 disabled={action.isPending || !row}
-                onClick={() => run(quality)}
+                onClick={() => row && run(quality, row.credits)}
               >
                 {quality}
               </Button>
@@ -477,7 +498,7 @@ export function DressControls({
                     onClick={() =>
                       action.mutate(
                         { path: `/api/jobs/${job.id}/choose`, body: { baseRevision: scene.revision } },
-                        { onError: (e) => setError(serverReason(e.message)), onSuccess: () => setError("") },
+                        report,
                       )
                     }
                   >
@@ -506,10 +527,10 @@ export function DressControls({
                   </p>
                   {!job.reconciliationRequired && <button
                     className="underline disabled:no-underline disabled:opacity-60"
-                    disabled={action.isPending || !quoteFor(job)}
-                    onClick={() => action.mutate({ path: `/api/jobs/${job.id}/retry` })}
+                    disabled={action.isPending || repeat.creditsFor(job) === undefined}
+                    onClick={() => again("retry", job)}
                   >
-                    {priceLabel("Retry", job)}
+                    {repeat.label("Retry", job)}
                   </button>}
                 </>
               )}
@@ -520,10 +541,10 @@ export function DressControls({
           <Button
             size="sm"
             variant="outline"
-            disabled={action.isPending || !quoteFor(jobs[0])}
-            onClick={() => action.mutate({ path: `/api/jobs/${jobs[0].id}/regenerate` })}
+            disabled={action.isPending || repeat.creditsFor(jobs[0]) === undefined}
+            onClick={() => again("regenerate", jobs[0])}
           >
-            {priceLabel("Regenerate", jobs[0])}
+            {repeat.label("Regenerate", jobs[0])}
           </Button>
         )}
         {compare.length === 2 && (
@@ -586,6 +607,7 @@ export function DressAllSheet({
   const unavailable = !!estimate.error || missing;
   const total = !unavailable && estimate.data ? estimate.data : null;
   const running = (jobs.data?.jobs ?? []).filter((j) => batch.includes(j.id));
+  const repeat = useRepeatPrices(scene.id, running.filter((j) => j.status === "failed"));
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="w-[640px] sm:max-w-[640px] overflow-auto font-mono">
@@ -690,14 +712,21 @@ export function DressAllSheet({
                             <Button
                               size="sm"
                               variant="outline"
+                              disabled={action.isPending || repeat.creditsFor(job) === undefined}
                               onClick={() =>
                                 action.mutate(
-                                  { path: `/api/jobs/${job.id}/retry` },
-                                  { onSuccess: (next: GenerationJob) => setBatch((b) => [...b, next.id]) },
+                                  { path: `/api/jobs/${job.id}/retry`, credits: repeat.creditsFor(job) },
+                                  {
+                                    onSuccess: (next: GenerationJob) => {
+                                      setBatch((b) => [...b, next.id]);
+                                      setError("");
+                                    },
+                                    onError: (e) => setError(serverReason(e.message)),
+                                  },
                                 )
                               }
                             >
-                              Retry
+                              {repeat.label("Retry", job)}
                             </Button>
                           )}
                         </span>
@@ -748,7 +777,7 @@ export function DressAllSheet({
           disabled={!checked.length || !total || action.isPending}
           onClick={() =>
             action.mutate(
-              { path: `/api/scenes/${scene.id}/dress-all`, body: { objects: request } },
+              { path: `/api/scenes/${scene.id}/dress-all`, body: { objects: request }, credits: total?.totalCredits },
               {
                 onSuccess: (result: { jobs: GenerationJob[] }) => {
                   setBatch((b) => [...b, ...result.jobs.map((j) => j.id)]);

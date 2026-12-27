@@ -76,8 +76,9 @@ Images already did. A command sends `credits` in its `guard`.
 | 402 | `unfunded`, `insufficient`, `debt`, `frozen` | The account cannot pay |
 | 429 | `spend_ceiling` | The approved spending limit is reached |
 
-Repeat the id only when no reply arrived. The first run's jobs then come back. All credits of
-a run are reserved before anything is written, and a job that was not started gives its back.
+Repeat the id only while the outcome is unknown: no reply, a 5xx, or `already_submitted`. The
+first run's jobs then come back. `client/src/lib/paid-request.ts` does this for the dress,
+dress all, retry, regenerate, split and world buttons. All credits of a run are reserved before anything is written, and a job that was not started gives its back.
 
 A scene breakdown is one charged call without a job row. Its id is the breakdown and the
 time of that run. Queue shows each job's charge from its reservation (`charge`), and images

@@ -270,7 +270,7 @@ it("retries failed registration using the stored file instead of uploading it tw
 
 it("sends the price shown and one id per press, and repeats the id only when nothing answered", async () => {
   const sent: { credits: number; operationId: string }[] = [];
-  const answers = [() => { throw new TypeError("Failed to fetch"); }, () => Response.json({ error: "Busy" }, { status: 503 }), () => Response.json({}, { status: 202 })];
+  const answers = [() => { throw new TypeError("Failed to fetch"); }, () => Response.json({ error: "Not enough credits" }, { status: 402 }), () => Response.json({}, { status: 202 })];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method !== "POST") return Response.json(url.endsWith("/estimate") ? { ...estimate, approved: true } : []);
     sent.push((JSON.parse(String(init.body)) as { confirm: (typeof sent)[number] }).confirm);

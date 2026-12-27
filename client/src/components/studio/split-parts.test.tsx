@@ -69,11 +69,11 @@ describe("Split into parts", () => {
     );
     expect(calls[0]).toEqual({
       url: "/api/scenes/s1/objects/chair/split",
-      body: { granularity: "detailed" },
+      body: { granularity: "detailed", confirm: { credits: 3, operationId: expect.stringMatching(/^[A-Za-z0-9_-]{16,100}$/) } },
     });
     fireEvent.click(screen.getByRole("button", { name: "Cancel split" }));
     await waitFor(() =>
-      expect(calls[1].url).toBe("/api/scenes/s1/objects/chair/split/j1/cancel"),
+      expect(calls[1]).toEqual({ url: "/api/scenes/s1/objects/chair/split/j1/cancel", body: {} }),
     );
   });
 
@@ -110,7 +110,7 @@ describe("Split into parts", () => {
       "Tripo task failed",
     );
     fireEvent.click(screen.getByRole("button", { name: "Retry split" }));
-    await waitFor(() => expect(calls[0].url).toBe("/api/jobs/j1/retry"));
+    await waitFor(() => expect(calls[0]).toEqual({ url: "/api/jobs/j1/retry", body: { confirm: { credits: 3, operationId: expect.any(String) } } }));
     cleanup();
     mount(estimate(), [
       [{ id: "j2", status: "failed", progress: 0, error: "Cancelled" }],
@@ -176,10 +176,14 @@ it("retains detail and recovers from a rejected network request", async () => {
   fail = false;
   fireEvent.click(screen.getByRole("button", { name: "Split into parts" }));
   await waitFor(() => expect(bodies).toHaveLength(2));
+  const confirm = { credits: 3, operationId: expect.any(String) };
   expect(bodies).toEqual([
-    { granularity: "detailed" },
-    { granularity: "detailed" },
+    { granularity: "detailed", confirm },
+    { granularity: "detailed", confirm },
   ]);
+  // Nobody knows whether the first one arrived, so it is the same press.
+  const [first, second] = bodies as { confirm: { operationId: string } }[];
+  expect(second.confirm.operationId).toBe(first.confirm.operationId);
 });
 it("ignores an old object estimate after selection changes", async () => {
   let resolve!: (response: Response) => void;
@@ -320,4 +324,28 @@ it.each(["cancelled", "blocked", "interrupted"] as const)("#159: a %s split says
   expect((await screen.findByTestId("split-stopped")).textContent).toBe(`Split ${status}: Stopped by the owner`);
   expect(screen.queryByRole("button", { name: "Retry split" })).toBeNull();
   expect(screen.getByRole("button", { name: "Split into parts" })).toBeTruthy();
+});
+
+it("shows the new price and why when the price changed, and sends nothing more by itself", async () => {
+  let credits = 3, posts = 0;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    if (init?.method === "POST") {
+      posts++;
+      credits = 8;
+      return Response.json({ error: "The price changed. Check it and confirm again.", details: { reason: "price_changed", credits } }, { status: 409 });
+    }
+    return String(input).endsWith("/estimate")
+      ? Response.json(estimate({ price: { credits, usd: 0.06, minutes: 2 } }))
+      : Response.json({ jobs: [] });
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SplitParts sceneId="s1" object={object} disabled={false} />
+    </QueryClientProvider>,
+  );
+  await screen.findByText("Estimate · 3 credits");
+  fireEvent.click(screen.getByRole("button", { name: "Split into parts" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("The price changed");
+  expect(screen.getByText("Estimate · 8 credits")).toBeTruthy();
+  expect(posts).toBe(1);
 });

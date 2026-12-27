@@ -28,6 +28,7 @@ import { CostLine } from "@/components/ui/cost-line";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { uploadFailure } from "@/lib/upload-failure";
 import { apiRequest } from "@/lib/queryClient";
+import { paidRequest } from "@/lib/paid-request";
 import { serverReason } from "@/lib/request-reason";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
@@ -110,27 +111,12 @@ export function WorldInspector({
   const priceVerified = !estimate.data || estimate.data.approved === true;
   const priceReady = priceVerified && !!price && !estimate.isError && !estimate.isFetching;
 
-  /** The price shown and one id per press. Only a press that got no reply keeps its id, so sending it again cannot pay twice. */
-  const unanswered = useRef<{ key: string; operationId: string } | null>(null);
-  async function paid(path: string, body: Record<string, unknown>, credits: number) {
-    const key = JSON.stringify([path, body, credits]);
-    const operationId = unanswered.current?.key === key ? unanswered.current.operationId : crypto.randomUUID();
-    unanswered.current = { key, operationId };
-    try {
-      await apiRequest("POST", path, { ...body, confirm: { credits, operationId } });
-      unanswered.current = null;
-    } catch (e) {
-      // A failed fetch is a TypeError: nobody knows whether the server had it.
-      if (!(e instanceof TypeError)) unanswered.current = null;
-      throw e;
-    }
-  }
   async function generate() {
     if (!priceReady) return;
     setBusy(true);
     setMessage("");
     try {
-      await paid(`/api/scenes/${scene.id}/worlds`, {
+      await paidRequest(`/api/scenes/${scene.id}/worlds`, {
         source,
         quality,
         worldId: object.id,
@@ -149,7 +135,7 @@ export function WorldInspector({
     setBusy(true);
     setMessage("");
     try {
-      await paid(`/api/jobs/${jobId}/retry`, {}, retryPrice!.credits);
+      await paidRequest(`/api/jobs/${jobId}/retry`, {}, retryPrice!.credits);
       await client.invalidateQueries({ queryKey: [`/api/scenes/${scene.id}/worlds/${object.id}/jobs`] });
     } catch (e) {
       setMessage(errorText(e instanceof Error ? e.message : "Retry failed"));

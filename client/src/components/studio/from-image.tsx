@@ -116,13 +116,14 @@ function SceneFromImage({ scene }: { scene: Scene }) {
     setState((s) => (s.step === "confirm" && s.key === key ? { ...s, price, configured } : s));
   }
 
-  async function start(key: string, preview: string) {
+  async function start(key: string, preview: string, credits?: number) {
     setState({ step: "working", key, preview });
     setNote(null);
     const res = await fetch(`/api/scenes/${scene.id}/image-layouts`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ assetKey: key }),
+      // A new id every time: a lost answer sends the person to the queue, not to a second press.
+      body: JSON.stringify({ assetKey: key, ...(credits ? { confirm: { credits, operationId: crypto.randomUUID() } } : {}) }),
       credentials: "include",
     }).catch(() => null);
     // The job may exist. Starting another could run, and cost, twice.
@@ -267,7 +268,7 @@ function SceneFromImage({ scene }: { scene: Scene }) {
             />
           )}
           <div className="flex gap-2">
-            <Button size="sm" onClick={() => start(state.key, state.preview)}>
+            <Button size="sm" onClick={() => start(state.key, state.preview, state.price?.credits)}>
               Make blockout
             </Button>
             <Button size="sm" variant="outline" onClick={() => setState({ step: "empty" })}>
