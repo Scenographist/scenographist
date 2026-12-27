@@ -183,6 +183,9 @@ export class ArCalibrationFlow {
     return this.status();
   }
 
+  /** The marks were pointed at again: checks made from the old placement no longer compare with new ones. */
+  forgetChecks() { this.checkpoints = {}; this.orientationDeg = null; }
+
   /** Abandon the draft: the committed calibration (or none) and the take are unchanged. */
   cancel() { this.cal = this.committed; return this.status(); }
 

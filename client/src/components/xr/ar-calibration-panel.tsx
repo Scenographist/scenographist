@@ -8,10 +8,12 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { enterAr } from "@shared/xr/ar-session";
-import { ArCalibrationFlow, type Candidate } from "@shared/xr/ar-flow";
+import { ArCalibrationFlow, basisIssues, type Candidate } from "@shared/xr/ar-flow";
 import { TOLERANCES, type Use } from "@shared/xr/calibration";
 import type { Vec3 } from "@shared/xr/space";
+import { deviceToSite, levelFloor, registerSite, takeToDevice, type Registration } from "@shared/xr/ar-register";
 import type { SessionLike, XrSystemLike } from "@shared/xr/vr-session";
+import type { ArDevice, OpenArDevice } from "@/lib/ar-present";
 import { observationPrefix, readArObservations, saveArObservation } from "@/lib/ar-observations";
 import { browserXr } from "@/lib/xr-system";
 
@@ -19,11 +21,26 @@ export interface ArSensors { floorNormal(): Vec3 | null; now(): string; newId():
 const NONE: Vec3[] = [];
 const USES: Record<Use, string> = { "visual-review": "Visual review", "layout-check": "Layout check", "setting-out": "Setting out" };
 
-export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors, xr = browserXr(), tracking = "tracking" }: {
+export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors, xr = browserXr(), tracking = "tracking", openDevice, pointingM = null }: {
   takeId: string; candidates: Candidate[]; extent?: Vec3[]; sensors: ArSensors; xr?: XrSystemLike | null;
   /** Tracking as the AR session reports it; a change is applied to the flow. */
   tracking?: "tracking" | "lost";
+  /** Draws over the camera and reads the marker. Without it the panel only calibrates. */
+  openDevice?: OpenArDevice;
+  /** How closely the person can hold the marker on a mark, ± metres, as they declared it. */
+  pointingM?: number | null;
 }) {
+  const section = useRef<HTMLElement>(null);
+  const device = useRef<ArDevice | null>(null);
+  const [ready, setReady] = useState(false);
+  /** Marks pointed at so far, and what they are for. */
+  const [aim, setAim] = useState<Vec3[]>([]);
+  /** Pointing at the same marks again, to see how far the heading has moved. */
+  const [checkingHeading, setCheckingHeading] = useState(false);
+  const [placed, setPlaced] = useState<Registration | null>(null);
+  const [heading, setHeading] = useState<string | null>(null);
+  const [who, setWho] = useState({ device: "", operator: "" });
+  const forget = () => { setPlaced(null); setHeading(null); setAim([]); setCheckingHeading(false); device.current?.show([], null); };
   // One flow per take: choosing another take starts clean, so no stale calibration carries over.
   // Hosts pass stable (memoised) `candidates` and `extent`; a new array restarts the flow.
   const flow = useMemo(() => new ArCalibrationFlow(takeId, candidates, extent), [takeId, candidates, extent]);
@@ -76,7 +93,7 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
     const attempt = ++request.current;
     pending.current = true;
     setMode("asking");
-    const r = await enterAr(xr);
+    const r = await enterAr(xr, openDevice ? section.current ?? undefined : undefined);
     if (attempt !== request.current) {
       if (r.mode === "ar") void r.session.end().catch(() => undefined);
       return;
@@ -89,12 +106,14 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
       active.current.detach();
       active.current = null;
       flow.tracking("restarted");
+      device.current = null; setReady(false); forget();
       setMode("plan");
       setPlanReason("AR ended. The 2D plan is available. Align again in a new session.");
     };
+    // Positions pointed at before a loss may no longer be where they were.
+    const moved = (now: "lost" | "restored") => { flow.tracking(now); if (now === "lost") forget(); refresh(); };
     const visible = () => {
-      flow.tracking(session.visibilityState === "visible" ? "restored" : "lost");
-      refresh();
+      moved(session.visibilityState === "visible" ? "restored" : "lost");
     };
     session.addEventListener("end", end);
     session.addEventListener("visibilitychange", visible);
@@ -103,6 +122,22 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
       session.removeEventListener("visibilitychange", visible);
     } };
     setMode("ar"); setPlanReason(null);
+    if (!openDevice) return;
+    if (!(session as { domOverlayState?: unknown }).domOverlayState) {
+      // Without them on screen there would be no way to mark anything, or to see that it is unsure.
+      await session.end().catch(() => undefined);
+      setPlanReason("This browser can't show the controls over the camera; showing the 2D plan");
+      return;
+    }
+    try {
+      const opened = await openDevice(session, moved);
+      if (active.current?.session !== session) return;
+      device.current = opened; setReady(true);
+    } catch {
+      if (active.current?.session !== session) return;
+      await session.end().catch(() => undefined);
+      setPlanReason("The 3D view could not be drawn over the camera; showing the 2D plan");
+    }
   };
   const returnToPlan = async () => {
     const current = active.current;
@@ -116,8 +151,16 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
     flow.select(next);
     setError(null); refresh();
   };
+  const floorNormal = () => openDevice ? levelFloor(device.current?.floorNormal() ?? null) : sensors.floorNormal();
+  // The floor under the marker changes without an event.
+  useEffect(() => {
+    if (!ready) return;
+    const timer = setInterval(refresh, 500);
+    return () => clearInterval(timer);
+  }, [ready]);
   const calibrate = () => {
-    const r = flow.solve({ floorNormal: sensors.floorNormal() ?? { x: 0, y: 0, z: 0 }, observedAt: sensors.now(), id: sensors.newId() });
+    flow.forgetChecks(); forget();
+    const r = flow.solve({ floorNormal: floorNormal() ?? { x: 0, y: 0, z: 0 }, observedAt: sensors.now(), id: sensors.newId() });
     setError(r.ok ? null : r.error);
     if (!r.ok) calibrateRef.current?.focus();
     refresh();
@@ -128,8 +171,48 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
   const status = flow.status();
   const draft = flow.draft;
   const warning = flow.spacingWarning();
-  const floor = mode === "ar" ? flow.checkFloor(sensors.floorNormal()) : null;
+  const floor = mode === "ar" ? flow.checkFloor(floorNormal()) : null;
   const saved = archive?.takeId === takeId ? archive.records : undefined;
+  const label = (id: string) => candidates.find((c) => c.id === id)?.label ?? id;
+  const committed = status.kind === "aligned" ? flow.committedCalibration : null;
+  const checks = committed ? candidates.filter((c) => !committed.references.some((r) => r.id === c.id) && basisIssues(c).length === 0) : [];
+  const point = () => {
+    const found = device.current?.point() ?? null;
+    setError(found ? null : "No floor under the marker. Point the device at the floor.");
+    return found;
+  };
+  const mark = () => {
+    const found = committed && point();
+    if (!found) return;
+    const points = [...aim, found];
+    if (points.length < 2) { setAim(points); if (!placed) device.current?.show(points, null); return; }
+    if (placed) {
+      const r = flow.measureOrientation(deviceToSite(placed, points[0]), deviceToSite(placed, points[1]), "m");
+      setAim([]); setCheckingHeading(false);
+      if (r.error !== undefined) setError(r.error); else setHeading(`Heading is off by ${r.deg.toFixed(2)}°`);
+      return;
+    }
+    const tolerance = flow.declaration?.toleranceM ?? TOLERANCES["visual-review"];
+    const r = registerSite(committed, [points[0], points[1]], tolerance + 2 * (pointingM ?? 0));
+    if (!r.ok) { forget(); setError(r.error); return; }
+    setPlaced(r.registration); setAim([]);
+    device.current?.show([], takeToDevice(committed, r.registration));
+  };
+  const measure = (c: Candidate) => {
+    const found = placed && point();
+    if (!found) return;
+    const phase = flow.confidence().kind === "unknown" ? "initial" as const : "after-walk" as const;
+    const r = flow.measure({ id: c.id, take: c.take, site: deviceToSite(placed, found), unit: "m", accuracy: pointingM }, phase, sensors.now());
+    if ("error" in r) setError(r.error);
+    refresh();
+  };
+  const receipt = () => {
+    const body = JSON.stringify(flow.receipt({ device: who.device.trim() || null, operator: who.operator.trim() || null, browser: navigator.userAgent, observedAt: sensors.now() }), null, 2);
+    const url = URL.createObjectURL(new Blob([body], { type: "application/json" })), link = document.createElement("a");
+    link.href = url; link.download = `ar-receipt-${takeId}.json`; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  };
+  const drift = flow.drift();
   const saveObservation = () => {
     const calibration = flow.committedCalibration;
     if (!calibration || flow.status().kind !== "aligned" || mode !== "ar") return;
@@ -143,7 +226,9 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
   };
 
   return (
-    <section aria-label={`AR calibration · take ${takeId}`} className="space-y-3 font-mono text-xs" data-testid="ar-calibration">
+    <section ref={section} aria-label={`AR calibration · take ${takeId}`} className="font-mono text-xs" data-testid="ar-calibration">
+      {/* Over the camera the browser makes the section fill the screen, so the controls keep to the bottom. */}
+      <div className={`space-y-3 ${mode === "ar" && openDevice ? "absolute inset-x-0 bottom-0 max-h-[45dvh] overflow-auto border-t bg-card p-3" : ""}`}>
       <h2 className="font-serif text-2xl leading-tight">Site calibration</h2>
       <p className="text-muted-foreground">Take {takeId} · frozen geometry. AR uses the camera to find the floor. The 2D plan stays available.</p>
       {mode === "ar" ? <div className="flex items-center gap-2"><p data-testid="ar-mode">AR open</p>
@@ -178,11 +263,41 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
         </button>
         {draft && <button type="button" className="h-11 rounded border px-3" onClick={() => act(() => flow.commit())}>Use this alignment</button>}
         {draft && <button type="button" className="h-11 rounded border px-3" onClick={() => act(() => flow.cancel())}>Cancel</button>}
-        {status.kind !== "idle" && <button type="button" className="h-11 rounded border px-3" onClick={() => act(() => flow.reset())}>Reset alignment on this device</button>}
+        {status.kind !== "idle" && <button type="button" className="h-11 rounded border px-3" onClick={() => { forget(); act(() => flow.reset()); }}>Reset alignment on this device</button>}
       </div>
       {error && <p role="alert" data-testid="ar-error">{error}</p>}
       <p role="status" data-testid="ar-status">{flow.statusText()}</p>
       <p data-testid="ar-confidence">{flow.confidenceText()}</p>
+      {ready && committed && (
+        <section aria-label="Place on site" className="space-y-2" data-testid="ar-place">
+          {!placed || checkingHeading ? (
+            <>
+              <p role="status">{`Hold the ring on ${label(committed.references[aim.length].id)}, then mark it.`}</p>
+              <button type="button" className="h-11 rounded bg-primary px-3 text-primary-foreground" onClick={mark}>Mark {label(committed.references[aim.length].id)}</button>
+            </>
+          ) : (
+            <>
+              <p role="status">{`The take is placed. The marks agree with the survey to ${Math.round(placed.mismatchM * 1000)} mm.`}</p>
+              <div className="flex flex-wrap gap-2">
+                {checks.map((c) => <button key={c.id} type="button" className="h-11 rounded border px-3" onClick={() => measure(c)}>Check {c.label}{flow.confidence().kind === "measured" && " after walking"}</button>)}
+                <button type="button" className="h-11 rounded border px-3" onClick={() => setCheckingHeading(true)}>Check heading</button>
+                <button type="button" className="h-11 rounded border px-3" onClick={() => { flow.forgetChecks(); forget(); }}>Mark both again</button>
+              </div>
+              {!checks.length && <p>Add a third surveyed mark to check the placement.</p>}
+            </>
+          )}
+          {drift && <p data-testid="ar-drift">{`After walking, the check moved by ${Math.round(drift.driftM * 1000)} mm.`}</p>}
+          {heading && <p data-testid="ar-heading">{heading}</p>}
+        </section>
+      )}
+      {openDevice && flow.confidence().kind === "measured" && (
+        <fieldset className="space-y-2">
+          <legend>Record</legend>
+          <label className="block">Device model <input className="h-11 w-full rounded border bg-background px-2" value={who.device} onChange={(e) => setWho({ ...who, device: e.target.value })} /></label>
+          <label className="block">Your role, not your name <input className="h-11 w-full rounded border bg-background px-2" value={who.operator} onChange={(e) => setWho({ ...who, operator: e.target.value })} /></label>
+          <button type="button" className="h-11 rounded border px-3" onClick={receipt}>Download record</button>
+        </fieldset>
+      )}
       <details className="rounded border px-3">
         <summary className="min-h-11 cursor-pointer py-3">Calibration observations</summary>
         <div className="space-y-2 pb-3">
@@ -203,6 +318,7 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
           {archiveMessage?.takeId === takeId && <p role={archiveMessage.failed ? "alert" : "status"}>{archiveMessage.text}</p>}
         </div>
       </details>
+      </div>
     </section>
   );
 }

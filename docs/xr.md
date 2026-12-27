@@ -89,7 +89,10 @@ Tests: `worker/test/xr-ar.test.ts`, using the #385 fixture: A=(0,0,0), B=(1,0,0)
   - **`receipt()`:** the field list S12 attaches to a physical AR receipt.
     - It stays `kind: "fixture"` until device, operator and observation time are all filled in by a person.
 - **`client/src/components/xr/ar-calibration-panel.tsx`**
-  - An isolated panel, not mounted in Studio or Review.
+  - Opened from **AR on site** in a review of a frozen take (`client/src/components/review/site-review.tsx`), where the person types the survey first. The survey stays on that device.
+  - `client/src/lib/ar-present.ts` draws the take over the camera, and `shared/xr/ar-register.ts` ties the session to the survey: the person holds a ring on the same two marks. Pointed positions place the picture and measure checks. They are never stored as references.
+  - Marks whose distance differs from the survey by more than the tolerance plus the declared pointing accuracy are refused.
+  - A tracking loss removes the take from the picture until the person realigns. A browser that can't keep the controls over the camera (`dom-overlay`) shows the 2D plan instead.
   - It requests AR only from **Open AR**. Absent support, or a denied request, keeps the 2D plan.
   - Floor normal, clock, IDs and tracking come from the host session. In tests they come from mocks.
 
