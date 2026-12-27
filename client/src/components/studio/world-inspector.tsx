@@ -109,6 +109,7 @@ export function WorldInspector({
   // Unknown until the estimate is read; without one, priceReady is false anyway.
   const priceVerified = !estimate.data || estimate.data.approved === true;
   const priceReady = priceVerified && !!price && !estimate.isError && !estimate.isFetching;
+  const rereading = estimate.isFetching && !estimate.isError && priceVerified && !!price;
 
   /** The price shown and one id per press. A press keeps its id until its end is known, so sending it again cannot pay twice. */
   const unanswered = useRef<{ key: string; operationId: string } | null>(null);
@@ -269,15 +270,15 @@ export function WorldInspector({
           )}
           <Button
             className="h-auto min-h-9 w-full whitespace-normal aria-disabled:opacity-50"
-            // Not `disabled` while it works: that would drop the keyboard focus.
-            aria-disabled={busy || working || undefined}
+            // Not `disabled` while it works or reads a changed price again: that would drop the keyboard focus.
+            aria-disabled={busy || working || rereading || undefined}
             disabled={
               disabled ||
-              (!priceReady && !busy && !working) ||
+              (!priceReady && !busy && !working && !rereading) ||
               (source === "text" && !prompt.trim()) ||
               ((source === "image" || source === "panorama") && !referenceKey)
             }
-            onClick={() => { if (!busy && !working) void generate(); }}
+            onClick={() => { if (!busy && !working && !rereading) void generate(); }}
           >
             {working ? "Generating…" : params.state === "succeeded" ? "Generate again" : "Generate"}
             {!priceVerified ? " · price unavailable" : price ? ` · ${price.credits} ${estimate.data!.unit}` : ""}
