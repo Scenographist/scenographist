@@ -194,7 +194,7 @@ const iterateSchema = z
   })
   .strict();
 
-generation.post("/api/iterate", rateLimit("RL_GENERATION"), async (c) => {
+generation.post("/api/iterate", async (c) => {
   const body = await parseBody(await c.req.json().catch(() => null), iterateSchema);
   const userId = c.get("userId");
   const project = await ownedProject(c.env.DB, body.projectId, userId);

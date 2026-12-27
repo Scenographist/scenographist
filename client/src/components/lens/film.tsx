@@ -57,6 +57,31 @@ const defaultCamera: CameraParams = {
   aspect: "2.39:1",
 };
 export { cameraView };
+/** A new camera 2 m in front of the scene. */
+export function cameraOp(scene: Scene) {
+  const count = scene.objects.filter((o) => o.kind === "camera").length;
+  return addObject({
+    kind: "camera",
+    name: `Camera ${count < 26 ? String.fromCharCode(65 + count) : count + 1}`,
+    group: "cameras",
+    params: defaultCamera,
+    position: { x: 0, y: 1.6, z: scene.bounds.depth / 2 + 2 },
+    size: { width: 0.2, depth: 0.32, height: 0.18 },
+  });
+}
+/** A half-cylinder with its centre of curvature at the stage centre, 6 m in radius or as large as the scene holds. */
+export function ledWallOp(scene: Scene) {
+  const { width, depth, height } = scene.bounds;
+  const p: LedWallParams = { radius: Math.min(6, width / 2, depth / 2), height: Math.min(4, height), arc: 180 };
+  const e = ledWallExtent(p);
+  return addObject({
+    kind: "led_wall",
+    name: `LED volume ${scene.objects.filter((o) => o.kind === "led_wall").length + 1}`,
+    params: p,
+    position: { x: 0, y: e.height / 2, z: (e.zMin + e.zMax) / 2 },
+    size: { width: e.width, depth: e.depth, height: e.height },
+  });
+}
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
 export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: PanelProps) {
@@ -158,32 +183,11 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
       patchShot(shot.id, { thumbnail: await uploadBlob(dataUrlToBlob(url), "image/png") });
     });
   const addCamera = () => {
-    const z = scene.bounds.depth / 2 + 2;
-    const op = addObject({
-      kind: "camera",
-      name: `Camera ${String.fromCharCode(65 + cameras.length)}`,
-      group: "cameras",
-      params: defaultCamera,
-      position: { x: 0, y: 1.6, z },
-      size: { width: 0.2, depth: 0.32, height: 0.18 },
-    });
+    const op = cameraOp(scene);
     onEdit([op]);
     if (op.type === "add") onSelect(op.object.id, false);
   };
-  const addWall = () => {
-    const p: LedWallParams = { radius: 6, height: 4, arc: 180 };
-    const e = ledWallExtent(p);
-    onEdit([
-      addObject({
-        kind: "led_wall",
-        name: `LED volume ${walls.length + 1}`,
-        params: p,
-        // Place the centre of curvature at the stage centre.
-        position: { x: 0, y: e.height / 2, z: (e.zMin + e.zMax) / 2 },
-        size: { width: e.width, depth: e.depth, height: e.height },
-      }),
-    ]);
-  };
+  const addWall = () => onEdit([ledWallOp(scene)]);
   const addShot = () => {
     if (!active) return;
     const p = active.params as CameraParams;
