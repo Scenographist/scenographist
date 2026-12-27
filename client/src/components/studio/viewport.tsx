@@ -669,7 +669,7 @@ export function Viewport({
       if (!isolatedPreview) viewportBridge.setStats(stats);
     };
     publishStats();
-    const stage = stageLights(world);
+    const stage = stageLights(world, renderer.capabilities.maxTextures);
     if (stage.spots.length) world.add(lightCatcher(gridSize, gridSize));
     const chosen = scene.objects.filter((o) => selected.includes(o.id) && roots.get(o.id)?.visible);
     let selectionHelper: THREE.Box3Helper | undefined;
