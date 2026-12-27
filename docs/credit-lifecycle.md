@@ -50,7 +50,7 @@ monthly credits are granted and nothing is sold until those values exist.
 | `checkout.session.completed` or `async_payment_succeeded`, paid | The bought amount, if amount, currency, pack and account all match | payment |
 | `refund.*`, succeeded | Takes back the same share of the credits as of the money, less what already expired | refund |
 | `refund.*`, failed | Gives those credits back | refund |
-| `charge.dispute.*` | Open: no new paid work. Lost: takes the credits back. Won: nothing | dispute |
+| `charge.dispute.*` | Open: no new paid work. Lost: takes the credits back. Won, prevented or closed another way: nothing | dispute |
 
 - **The return page grants nothing.** Only a signed event does, and only in the Stripe
   mode (test or live) of the Worker's own key.
@@ -62,6 +62,11 @@ monthly credits are granted and nothing is sold until those values exist.
 - **Older and newer events:** since the Stripe API of March 2025 an invoice event no longer names
   the plan or the payment. Both are then read from Stripe, so the key needs to read prices and
   invoices. If Stripe does not answer, the event is refused and comes again.
+- **Disputes that end without a decision** are logged. Stripe's prevention refunds the buyer; check that
+  the refund event came and took the credits. This has not been tried against Stripe.
+- **Known limits:** a top-up records its price before tax, while Stripe refunds with tax, so a partial
+  refund would take too many credits once tax is charged. A dispute that is lost and later won keeps the
+  credits taken. One that is won and later lost takes them but stays "won", and reconciliation reports it.
 - **Before going live,** the webhook in Stripe must also send `invoice.paid`,
   `checkout.session.async_payment_succeeded`, `refund.created`, `refund.updated`,
   `refund.failed`, and `charge.dispute.created`, `.updated` and `.closed`.
