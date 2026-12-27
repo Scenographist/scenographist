@@ -126,6 +126,7 @@ messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (
     {
       userMessage: toChatMessage(userMessage),
       assistantMessage: toChatMessage(assistantMessage),
+      applied: aiResponse.applied,
     },
     201,
   );
