@@ -127,7 +127,7 @@ async function exchange(
     ).bind(body.content.slice(0, 200), now(), project.id),
   ]);
 
-  return { userMessage, assistantMessage };
+  return { userMessage, assistantMessage, applied: aiResponse.applied };
 }
 
 messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (c) => {
@@ -137,7 +137,7 @@ messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (
 
   // Refused before the message is saved, so the composer still holds the text.
   const { confirm, ...request } = body;
-  const { userMessage, assistantMessage } = await runConfirmedImage(
+  const { userMessage, assistantMessage, applied } = await runConfirmedImage(
     c, userId, { route: "message", chatId: chat.id, ...request }, confirm,
     () => exchange(c, chat, project, request), (saved) => !!saved.assistantMessage.outputs,
   );
@@ -146,7 +146,7 @@ messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (
     {
       userMessage: toChatMessage(userMessage),
       assistantMessage: toChatMessage(assistantMessage),
-      applied: aiResponse.applied,
+      applied,
     },
     201,
   );
