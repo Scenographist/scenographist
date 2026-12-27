@@ -25,6 +25,7 @@ import { toBreakdown, type BreakdownRowRecord } from "../db/rows";
 import {
   runBreakdown,
   breakdownPrice,
+  breakdownJob,
   breakdownProvider,
   recoverBreakdown,
   assertBreakdownModel,
@@ -34,6 +35,9 @@ import {
   type BreakdownModel,
 } from "../services/breakdown";
 import { CREDIT } from "../services/pricing";
+import { callReserved, confirmCall, submitted } from "../services/job-credits";
+import { confirmationSchema } from "../../shared/confirmation";
+import { canonicalJson } from "../../shared/export/take-publication";
 import { rateLimit } from "../middleware/rateLimit";
 import { validateBreakdownReferences } from "../services/breakdown-references";
 import { DETERMINISTIC_BREAKDOWN, deterministicBreakdown } from "../../shared/deterministic-breakdown";
@@ -174,19 +178,21 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
     return storeFree(c,{...input,...parsed},JSON.stringify(input),DETERMINISTIC_BREAKDOWN);
   });
   routes.post("/api/breakdowns", rateLimit("RL_GENERATION"), async (c) => {
-    const input = await parseBody(
+    const { confirm, ...input } = await parseBody(
         await c.req.json().catch(() => null),
-        createBreakdownSchema,
+        createBreakdownSchema.extend({ confirm: confirmationSchema.optional() }),
       ),
       userId = c.get("userId");
     await ownedProject(c.env.DB, input.projectId, userId);
     assertModel(c.env, input.referenceKeys.length);
     await requireEntitlement(c.env, userId, "generation.kinds", "breakdown");
+    const callId = await confirmCall(userId, breakdownJob(input.referenceKeys.length), confirm);
     await validateBreakdownReferences(c.env, userId, input.referenceKeys);
-    const id = `breakdown-${crypto.randomUUID()}`,
+    // One press, one breakdown: the same confirmation always names the same one.
+    const id = `breakdown-${callId ?? crypto.randomUUID()}`,
       time = new Date().toISOString();
-    await c.env.DB.prepare(
-      "INSERT INTO breakdowns(id,user_id,project_id,brief,discipline,fixed_dimensions,reference_keys,header,status,model_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,'working',?,?,?)",
+    const stored = await c.env.DB.prepare(
+      "INSERT INTO breakdowns(id,user_id,project_id,brief,discipline,fixed_dimensions,reference_keys,header,status,model_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,'working',?,?,?) ON CONFLICT(id) DO NOTHING",
     )
       .bind(
         id,
@@ -209,7 +215,15 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
         time,
       )
       .run();
-    await runBreakdown(c.env, id, model);
+    if (!stored.meta.changes) {
+      const first = await ownedBreakdown(c.env.DB, id, userId);
+      const asked = (b: typeof input | Breakdown) =>
+        canonicalJson([b.projectId, b.brief, b.discipline, b.referenceKeys, b.fixedDimensions ?? null]);
+      if (asked(first) !== asked(input))
+        throw new ApiError(409, "This confirmation was already used for a different request.", { reason: "operation_reused" });
+      return c.json(response(first), 200);
+    }
+    await runBreakdown(c.env, id, model, callId);
     return c.json(response(await ownedBreakdown(c.env.DB, id, userId)), 201);
   });
   /**
@@ -218,20 +232,23 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
    * click or a second tab gets 409 and is not charged twice.
    */
   routes.post("/api/breakdowns/:id/retry", rateLimit("RL_GENERATION"), async (c) => {
-    await parseBody(await c.req.json().catch(() => ({})), z.object({}).strict());
+    const { confirm } = await parseBody(await c.req.json().catch(() => ({})), z.object({ confirm: confirmationSchema.optional() }).strict());
     const userId = c.get("userId"),
       current = await readBreakdown(c.env, c.req.param("id"), userId);
     if (current.status !== "failed")
       throw new ApiError(409, "Only a failed breakdown can be retried");
     assertModel(c.env, current.referenceKeys.length);
     await requireEntitlement(c.env, userId, "generation.kinds", "breakdown");
+    const callId = await confirmCall(userId, breakdownJob(current.referenceKeys.length), confirm);
+    // The same press again: it ran, and ended as the row says.
+    if (callId && (await callReserved(c.env, userId, callId))) throw submitted(confirm!.credits);
     const claimed = await c.env.DB.prepare(
       "UPDATE breakdowns SET status='working', error=NULL, updated_at=? WHERE id=? AND user_id=? AND status='failed'",
     )
       .bind(new Date().toISOString(), current.id, userId)
       .run();
     if (!claimed.meta.changes) throw new ApiError(409, "The breakdown is already running");
-    await runBreakdown(c.env, current.id, model);
+    await runBreakdown(c.env, current.id, model, callId);
     return c.json(response(await ownedBreakdown(c.env.DB, current.id, userId)));
   });
   routes.get("/api/breakdowns/:id", async (c) =>
