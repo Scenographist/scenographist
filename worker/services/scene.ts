@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 import type { SceneBatch, SceneOrigin } from "../../shared/scene";
-import { notFound } from "../lib/errors";
+import { ApiError, notFound } from "../lib/errors";
 import { liveScene, seesDeleted } from "../db/deleted";
 import { type SceneRow } from "../db/rows";
 
@@ -51,6 +51,22 @@ export async function sceneRequest(
     ? response
     : new Response(response.body, response);
 }
+/** The scene did not answer, or kept changing. The same step can work later. */
+export class SceneUnavailable extends Error {}
+/** Nothing in the scene waits for this result any more. */
+export class ResultUnwanted extends Error {}
+
+/** An answer from the scene, so that silence is never read as "done" or as "gone". */
+export async function sceneAnswer(request: Promise<Response>): Promise<Response> {
+  const response = await request.catch((error) => {
+    if (error instanceof ApiError && error.status === 404) return new Response(null, { status: 404 });
+    throw new SceneUnavailable("The scene did not answer");
+  });
+  if (response.status === 404) throw new ResultUnwanted("The scene was removed before this was finished");
+  if (response.status >= 500) throw new SceneUnavailable("The scene did not answer");
+  return response;
+}
+
 export function writeScene(
   env: Env,
   userId: string,

@@ -19,8 +19,13 @@ it is **settled**, and it is settled once.
 | Already queued without an approved price or a reservation, for example by an earlier release or replayed from the dead-letter queue | – | Refused before any provider call and never retried: the job ends as failed with the reason. A reservation it did hold is settled at zero |
 | Provider refuses, or the job never leaves the queue | – | Settled at zero |
 | Usable result stored | Full price | Full price, after the result is in the scene |
-| Putting the result in the scene is interrupted | – | Still reserved. The job finishes it later and then charges, or fails and charges zero |
-| The same, left by a release before this one | – | Never failed. Put in the scene from the stored files, unless the scene or its history shows it had arrived. If that fails five times the job stays succeeded and still reserved, its files are kept, the reason is stored on its row and shown, and it is logged. The hourly sweep tries once more each time |
+| A World request is refused | – | The scene is not changed, and a World that is being made goes on |
+| The World, part or structure is locked meanwhile | – | The result is still filled in, and charged. The lock stays on, and a locked part keeps its place |
+| The World is removed or replaced while it is being made | – | The provider's final answer is awaited. Then zero, counts towards the limit, and no file is kept |
+| The object of a finished result is gone, or has another model or World, when it is put in the scene | – | Zero, counts towards the limit, and no file is kept |
+| Putting the result in the scene is interrupted, the scene does not answer, or other edits land at the same moment | – | Still reserved, and tried again. A result that had arrived is not written twice, and a later attempt keeps the placement a person set since. A result the scene refuses fails the job: zero, and no file is kept |
+| The same, left by a release before this one | – | Never failed. Put in the scene from the stored files, unless the scene or its history shows it had arrived |
+| Five tries fail | – | The job stays succeeded and still reserved, its files are kept, the reason is stored on its row and shown, and it is logged. The hourly sweep tries once more each time. If its object is given another model or World by then, it is never delivered and never charged: it stays reserved, and Held credits says that it was made but is not in the scene |
 | Provider's final answer is a failure, or the files cannot be stored | Zero, counts towards the limit | The same |
 | Cancelled before it is sent, or the provider refused it | – | Settled at zero |
 | Cancelled after the provider accepted it | – | **Held** |
@@ -63,9 +68,10 @@ Built and tested here: reservation, settlement, limits, holding and recovery. No
 Owner decisions:
 
 1. Prices for objects, worlds and splits, and the spend limit per account and in total.
-2. Whether a provider's failure is free to the person, as built here and for images.
-3. Whether one or two people settle held credits ([settlement-approval.md](settlement-approval.md)). Worlds cost up to 124 credits, so the reason given there for one person, one small fixed price, no longer holds once worlds are sold.
-4. Whether hosted providers are allowed at all (D1 in #439).
+2. When the credits of a result that was made but can never be put in the scene are returned. Until then an admin settles each one.
+3. Whether a provider's failure is free to the person, as built here and for images.
+4. Whether one or two people settle held credits ([settlement-approval.md](settlement-approval.md)). Worlds cost up to 124 credits, so the reason given there for one person, one small fixed price, no longer holds once worlds are sold.
+5. Whether hosted providers are allowed at all (D1 in #439).
 
 **Going back.** Set `studioJobs.approved` to `false`: new jobs stop, and jobs already
 accepted still finish and settle. A release without this code settles nothing, so
