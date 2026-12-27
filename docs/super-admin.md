@@ -203,6 +203,8 @@ transaction with its `admin.end-access` audit row, so neither happens alone.
 
 - **It reaches a request already under way.** An admin change, a new connection
   or a new review link that was let in just before is refused when it is written.
+  Other requests already running can still finish once: saving a scene, project,
+  task or take, uploads, exports and starting paid work. The next one is refused.
 - **It is not a ban.** The account and its projects stay, and the person can
   sign in again. Blocking sign-in is not built; see
   [Ended, suspended, deleted](#ended-suspended-deleted).
