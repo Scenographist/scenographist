@@ -23,7 +23,7 @@ therefore asks for a release that has run well for a day before it, and for litt
 | D1 migrations to apply | 0013 to 0037 | 0041 and later |
 | Security headers (#1266), deep readiness check, applied-migration check (#1320) | Not in it | In it |
 
-**Recommended: two releases,** `a182cc46546ea7843041fdb375f8bb75e189850f` first. It is the
+**Recommended: two releases,** `a182cc46541ea7843041fdb375f8bb75e189850f` first. It is the
 newest commit without `v3` on which every check passed. One release of `main` is quicker, but the
 first deploy in weeks would then have no way back.
 
@@ -35,7 +35,7 @@ first deploy in weeks would then have no way back.
 | --- | --- | --- |
 | Front end identity | `build.json`, `release.json`: `release-probe.test.ts`, `smoke.test.ts` | Paired smoke passes against the kept build files |
 | Worker identity | `/api/release`: same tests | The same smoke. The commit equals the one released |
-| Database version | Upgrade from every earlier version with a row in every table: `migration-upgrade.test.ts`. The 8 December Worker on today's tables: see below | Names in `d1_migrations` before and after; `/api/health` does not say `behind` |
+| Database version | Upgrade from every earlier version with a row in every table: `migration-upgrade.test.ts`, release 2 only. The 8 December Worker on today's tables: see below | Names in `d1_migrations` before and after; `/api/health` does not say `behind` |
 | D1, R2 and Queue readiness | `readiness.test.ts`. Release 2 only | `/api/ready` answers 200 with the secret set. In release 1: upload, download and one free export of a disposable account |
 | Old browser tabs | The 8 December front end on the new Worker: see below. A missing part of the page: `release-missing-chunk.spec.ts` | "Old tab" row in section 4 of the acceptance page |
 | Pending drafts | `brief-draft-recovery.spec.ts`, `brief-draft-lifecycle.test.ts` | Type a draft before the release; it is there afterwards |
