@@ -104,7 +104,13 @@ export class WorkSession extends DurableObject<Env> {
     this.rows("INSERT OR REPLACE INTO operations VALUES (?, 'running', ?, ?)", operation.operationId, Date.now(), JSON.stringify(operation));
   }
   private end(id: string, state: Operation["state"]) { this.rows("UPDATE operations SET state = ? WHERE id = ?", state, id); }
-  private state(id: string) { return this.rows<Operation>("SELECT * FROM operations WHERE id = ?", id)[0]?.state; }
+  private operation(id: string): Operation | undefined { return this.rows<Operation>("SELECT * FROM operations WHERE id = ?", id)[0]; }
+  /** Whether this is the answer that was saved. It is the operation's last message; the question is its first. */
+  private answered(operationId: string, { id, files }: Pick<SessionMessage, "id" | "files">) {
+    const row = this.rows<{ value: string }>("SELECT value FROM messages WHERE operation_id = ? ORDER BY seq DESC LIMIT 1", operationId)[0];
+    const saved: SessionMessage = JSON.parse(row.value);
+    return saved.id === id && JSON.stringify(saved.files) === JSON.stringify(files);
+  }
   /** Its message, and the proposal in place of the one that waited. */
   private propose(proposal: SessionProposal, message: NewMessage, more: Partial<Saved> = {}): SessionMessage {
     const before = this.read("proposal");
@@ -142,7 +148,7 @@ export class WorkSession extends DurableObject<Env> {
   note(owner: string, message: NewMessage) { return this.run(owner, true, () => this.add(message)); }
   begin(owner: string, operation: RunningOperation, message: NewMessage) {
     return this.run(owner, true, () => {
-      const state = this.state(operation.operationId);
+      const state = this.operation(operation.operationId)?.state;
       if (!state) {
         this.start(operation);
         return this.add(message, { operationId: operation.operationId });
@@ -153,10 +159,15 @@ export class WorkSession extends DurableObject<Env> {
       return question;
     });
   }
-  finish(owner: string, operationId: string, result: Finish) {
+  /** `closed`: its project is deleted for now. The work ends, and counts as failed when its result is dropped. */
+  finish(owner: string, operationId: string, result: Finish, attempt: string | undefined, closed: boolean) {
     return this.run(owner, false, ({ usage }) => {
-      if (this.state(operationId) !== "running") return false;
-      this.end(operationId, result.outcome);
+      const operation = this.operation(operationId);
+      // A repeat after a lost answer: false would make the caller remove files that are saved.
+      if (operation?.state === "succeeded" && result.outcome === "succeeded") return this.answered(operationId, result.message);
+      if (operation?.state !== "running" || (JSON.parse(operation.value) as RunningOperation).attempt !== attempt) return false;
+      this.end(operationId, closed && result.outcome === "succeeded" ? "failed" : result.outcome);
+      if (closed) return false;
       if (result.outcome !== "succeeded") return true;
       const { message, proposal, usage: more } = result, about = { operationId, files: message.files };
       if (proposal) this.propose(proposal, message, about);

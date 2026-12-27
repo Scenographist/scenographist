@@ -35,11 +35,13 @@ export class WorkSessions implements SessionStore {
   /** The ids of this account's deleted sessions. An id has no "/", so the names never meet. */
   private account = (owner: string): Stub => this.env.WORK_SESSION.get(this.env.WORK_SESSION.idFromName(owner));
 
-  private async has(owner: string, projectId: string, sceneId: string | null) {
+  /** `sessions`: a scene that one of these already names may be recently deleted, as that session stays open too. */
+  private async has(owner: string, projectId: string, sceneId: string | null, sessions: string[] = []) {
     const found = await this.env.DB.prepare(
       `SELECT 1 FROM projects p WHERE p.id = ?1 AND p.user_id = ?2 AND ${liveProject("p.id")}
-         AND (?3 IS NULL OR EXISTS (SELECT 1 FROM scenes s WHERE s.id = ?3 AND s.project_id = ?1 AND s.user_id = ?2 AND ${liveScene("s.id")}))`,
-    ).bind(projectId, owner, sceneId).first();
+         AND (?3 IS NULL OR EXISTS (SELECT 1 FROM scenes s WHERE s.id = ?3 AND s.project_id = ?1 AND s.user_id = ?2 AND ${liveScene("s.id")})
+           OR EXISTS (SELECT 1 FROM project_chats c WHERE c.id IN (SELECT value FROM json_each(?4)) AND c.project_id = ?1 AND c.user_id = ?2 AND c.scene_id = ?3))`,
+    ).bind(projectId, owner, sceneId, JSON.stringify(sessions)).first();
     if (!found) throw new SessionError("not-found");
   }
 
@@ -64,7 +66,8 @@ export class WorkSessions implements SessionStore {
   /** The row comes first, hidden, so that private text always has a row that leads to it. */
   private async place(owner: string, session: Session, messages: SessionMessage[] = []): Promise<Session> {
     const { DB } = this.env, { id, projectId, sceneId } = session;
-    await this.has(owner, projectId, sceneId);
+    // A repeat finds its own row, and a fork its parent's.
+    await this.has(owner, projectId, sceneId, session.parent ? [id, session.parent.sessionId] : [id]);
     const added = await DB.prepare(
       `INSERT INTO project_chats (id, project_id, user_id, title, created_at, updated_at, scene_id, origin, state, parent_id)
        VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, 'starting', ?8) ON CONFLICT (id) DO NOTHING`,
@@ -79,8 +82,9 @@ export class WorkSessions implements SessionStore {
       throw new SessionError(reply.problem);
     }
     // From the object, because a repeat after a database restore finds a session that has moved on.
-    const { state, waiting, lastActiveAt } = reply.session;
-    await DB.prepare("UPDATE project_chats SET state = ?, waiting = ?, updated_at = ? WHERE id = ? AND state = 'starting'").bind(state, Number(waiting), lastActiveAt, id).run();
+    const { state, waiting, createdAt, lastActiveAt } = reply.session;
+    await DB.prepare("UPDATE project_chats SET state = ?, waiting = ?, created_at = ?, updated_at = ? WHERE id = ? AND state = 'starting'")
+      .bind(state, Number(waiting), createdAt, lastActiveAt, id).run();
     return reply.value;
   }
 
@@ -107,14 +111,18 @@ export class WorkSessions implements SessionStore {
   begin(owner: string, id: string, operation: Parameters<SessionStore["begin"]>[2], message: Parameters<SessionStore["begin"]>[3]) {
     return this.value(owner, id, (o) => o.begin(owner, operation, message));
   }
-  async finish(owner: string, id: string, operationId: string, result: Parameters<SessionStore["finish"]>[3]) {
+  async finish(owner: string, id: string, operationId: string, result: Parameters<SessionStore["finish"]>[3], attempt?: string) {
     try {
-      return await this.value(owner, id, (o) => o.finish(owner, operationId, result));
+      return await this.value(owner, id, (o) => o.finish(owner, operationId, result, attempt, false));
     } catch (e) {
       // Only "gone" means nobody waits. An outage is an error, so the caller keeps its files and asks again.
-      if (e instanceof SessionError && e.problem === "not-found") return false;
-      throw e;
+      if (!(e instanceof SessionError && e.problem === "not-found")) throw e;
     }
+    // While the row is there the project may come back. The work must not run for ever then.
+    const row = await this.env.DB.prepare("SELECT 1 FROM project_chats WHERE id = ? AND user_id = ? AND origin <> 'chat'").bind(id, owner).first();
+    if (!row) return false;
+    const reply = await this.object(owner, id).finish(owner, operationId, result, attempt, true);
+    return "value" in reply && reply.value;
   }
   proposal(owner: string, id: string) { return this.value(owner, id, (o) => o.proposal(owner) as Promise<Reply<SessionProposal | null>>); }
   keepProposal(owner: string, id: string, proposal: Parameters<SessionStore["keepProposal"]>[2], message: Parameters<SessionStore["keepProposal"]>[3]) {

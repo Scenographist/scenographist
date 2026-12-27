@@ -37,7 +37,8 @@ In code this is a **work session**: `sessions` and `X-Session-Id` already mean t
 `worker/services/sessions.ts` is the only way in. Creating writes the row first, hidden, so private text always has a row
 that leads to it. Deleting marks the id, clears the conversation, then drops the row. Repeating either finishes it.
 **The final deletion of a project clears its sessions first**, because the database would drop their rows by itself.
-When a scene is deleted for good its sessions stay and name no scene. The old chat routes answer "not found" for a work session.
+While a scene is in Recently deleted, its sessions can still be read and forked, but no new one starts on it. When it is
+deleted for good they stay and name no scene. The old chat routes answer "not found" for a work session.
 
 **Limits**
 - A database restored to before a session was made has no row for it. Its text is then kept, and nothing shows or deletes it.
@@ -65,6 +66,11 @@ project, or a person's newest sessions in all their projects.
 - Creating a session twice with the same id and input gives one session.
 - A reply still running after two minutes counts as failed. A result that arrives later is not kept.
 - A failed question runs again under the same operation id. An answered or cancelled one does not.
+- Each run names its own `attempt`, in `begin` and in `finish`. Without it a late "failed" of the first run would end the second.
+  If the session shows another attempt as running, another request already does the work.
+- Repeating `finish` after a lost answer gives `true` when that message and its files are saved, and writes nothing.
+- Work that ends while its project is in Recently deleted ends there too. `finish` answers `false`; a result is dropped, and
+  the question counts as failed.
 
 ## Four different things
 

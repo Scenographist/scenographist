@@ -46,10 +46,12 @@ export class MemorySessions implements SessionStore {
     p.operations.get(operationId)!.state = state;
   }
   private put(owner: string, session: Session, messages: SessionMessage[] = []): Session {
-    if (!this.owns(owner, session.projectId, session.sceneId)) throw new SessionError("not-found");
+    if (!this.owns(owner, session.projectId, null)) throw new SessionError("not-found");
     const made = this.live(session.id);
     // A repeat after a lost answer.
     if (made?.owner === owner && same(asked(made.session), asked(session))) return structuredClone(made.session);
+    // A fork keeps its parent's scene, also a recently deleted one.
+    if (!session.parent && !this.owns(owner, session.projectId, session.sceneId)) throw new SessionError("not-found");
     // Also for an id that was deleted, or that is someone else's.
     if (this.rows.has(session.id) || this.objects.has(session.id)) throw new SessionError("conflict");
     this.rows.set(session.id, { owner, projectId: session.projectId });
@@ -115,11 +117,17 @@ export class MemorySessions implements SessionStore {
     p.session.running.push(structuredClone(operation));
     p.operations.set(operation.operationId, { state: "running", started: this.clock });
   }
-  async finish(owner: string, id: string, operationId: string, result: Finish) {
-    let p: Private;
-    try { p = this.open(owner, id); } catch { return false; }
-    if (p.operations.get(operationId)?.state !== "running") return false;
-    this.end(p, operationId, result.outcome);
+  async finish(owner: string, id: string, operationId: string, result: Finish, attempt?: string) {
+    const row = this.rows.get(id), found = this.live(id);
+    if (!row || row.owner !== owner || found?.owner !== owner) return false;
+    const closed = !this.owns(owner, row.projectId, null), p = closed ? found : this.open(owner, id), state = p.operations.get(operationId)?.state;
+    if (state === "succeeded" && result.outcome === "succeeded") {
+      const saved = p.messages.filter((m) => m.operationId === operationId).at(-1)!;
+      return saved.id === result.message.id && same(saved.files, result.message.files);
+    }
+    if (state !== "running" || p.session.running.find((r) => r.operationId === operationId)!.attempt !== attempt) return false;
+    this.end(p, operationId, closed && result.outcome === "succeeded" ? "failed" : result.outcome);
+    if (closed) return false;
     if (result.outcome === "succeeded") {
       const message = { ...result.message, operationId };
       if (result.proposal) this.propose(p, result.proposal, message);

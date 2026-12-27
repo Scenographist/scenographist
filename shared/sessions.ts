@@ -21,6 +21,8 @@ export const runningOperation = z.object({
   operationId: z.string().uuid(), kind: z.enum(["reply", "job", "scene-edit"]), startedAt: time,
   /** The scene revision it was based on. The scene service refuses a stale one. */
   baseRevision: count.optional(),
+  /** This run of it: new each time it is asked, so a late result of an earlier run is told apart. Another one here means another request does the work. */
+  attempt: z.string().uuid().optional(),
 }).strict();
 export type RunningOperation = z.infer<typeof runningOperation>;
 
@@ -115,7 +117,7 @@ export type Finish = { outcome: "succeeded"; message: NewMessage & { files: stri
  * owner does not match.
  */
 export interface SessionStore {
-  /** Asking again with the same id and input gives the session already made, so a lost answer makes one. */
+  /** Asking again with the same id and input gives the session already made, so a lost answer makes one. A new one needs a scene that is not deleted. */
   create(ownerId: string, input: { id: string; projectId: string; sceneId: string | null; title: string }): Promise<Session>;
   get(ownerId: string, sessionId: string): Promise<Session>;
   /** Newest first, of one project or, with null, of all. The next page starts after the last row of this one. */
@@ -132,10 +134,14 @@ export interface SessionStore {
    */
   begin(ownerId: string, sessionId: string, operation: RunningOperation, message: NewMessage): Promise<SessionMessage>;
   /**
-   * False when nothing waits for this result any more: the operation ended, or
-   * the session is gone. The caller then removes the files it made.
+   * `attempt` is the one it began with. False when nothing waits for this
+   * result any more: the operation ended, runs again as another attempt, or the
+   * session is gone. The caller then removes the files it made. Asking again
+   * after a lost answer gives true when this same message, with these files, is
+   * saved. Work of a session whose project is closed still ends, so nothing
+   * runs for ever once the project is back; its result is not kept.
    */
-  finish(ownerId: string, sessionId: string, operationId: string, result: Finish): Promise<boolean>;
+  finish(ownerId: string, sessionId: string, operationId: string, result: Finish, attempt?: string): Promise<boolean>;
   /** The one proposal that waits for a decision. */
   proposal(ownerId: string, sessionId: string): Promise<SessionProposal | null>;
   /**
@@ -157,7 +163,7 @@ export interface SessionStore {
   reopen(ownerId: string, sessionId: string): Promise<Session>;
   /** A fresh context in the same session. The messages stay readable. */
   clear(ownerId: string, sessionId: string): Promise<Session>;
-  /** A new session with its own copy of the messages up to `through`, without running work, waiting proposal or draft. */
+  /** A new session with its own copy of the messages up to `through`, without running work, waiting proposal or draft. It names the same scene, also a recently deleted one. */
   fork(ownerId: string, sessionId: string, input: { id: string; through: number }): Promise<Session>;
   /**
    * Everything of this session, for good. Its scene and project stay. Returns

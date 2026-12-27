@@ -9,6 +9,8 @@ export interface Setup {
   /** Lets time pass. */
   later(ms: number): void;
   forget(owner: string, projectId: string): Promise<void>;
+  /** Moves the scene to Recently deleted. */
+  loseScene(owner: string, projectId: string, sceneId: string): Promise<void>;
   /** The project now belongs to someone else. */
   handOver(from: string, to: string, projectId: string): Promise<void>;
   /** The database as it is now; calling the result puts it back. Private storage is not part of it. */
@@ -159,6 +161,59 @@ export function sessionContract(name: string, setup: () => Promise<Setup>) {
       expect((await s.store.get(s.a, one)).running).toEqual([job, op]);
       expect(await s.store.finish(s.a, one, op.operationId, answer("reply"))).toBe(true);
       expect(await texts(one)).toEqual(["question", "job", "reply"]);
+    });
+
+    it("ignores a late end of an earlier run once the question runs again", async () => {
+      for (const late of [{ outcome: "failed" as const }, answer("late", ["late.png"])]) {
+        const op = work(), question = say("question"), first = crypto.randomUUID(), second = crypto.randomUUID();
+        await s.store.begin(s.a, one, { ...op, attempt: first }, question);
+        s.later(REPLY_LIMIT_MS);
+        await s.store.begin(s.a, one, { ...op, attempt: second }, question);
+        await s.store.begin(s.a, one, { ...op, attempt: crypto.randomUUID() }, question); // already runs: the second keeps it
+        expect(await s.store.finish(s.a, one, op.operationId, late, first)).toBe(false);
+        expect((await s.store.get(s.a, one)).running).toEqual([{ ...op, attempt: second }]);
+        expect(await s.store.finish(s.a, one, op.operationId, answer("real answer"), second)).toBe(true);
+      }
+      expect(await texts(one)).toEqual(["question", "real answer", "question", "real answer"]);
+    });
+
+    it("says a result is saved when asked again after a lost answer, and saves it once", async () => {
+      const op = work(), result = answer("reply", ["x.png"]);
+      await s.store.begin(s.a, one, op, say("question"));
+      await s.store.finish(s.a, one, op.operationId, result);
+      const before = await s.store.get(s.a, one);
+      expect(await s.store.finish(s.a, one, op.operationId, result)).toBe(true);
+      expect(await s.store.finish(s.a, one, op.operationId, { ...result, message: { ...result.message, files: ["y.png"] } })).toBe(false);
+      expect(await s.store.finish(s.a, one, op.operationId, { outcome: "failed" })).toBe(false);
+      await s.handOver(s.a, s.b, s.projectA);
+      expect(await s.store.finish(s.a, one, op.operationId, result)).toBe(true); // its files are still in use
+      await s.handOver(s.b, s.a, s.projectA);
+      expect([await s.store.get(s.a, one), await texts(one)]).toEqual([before, ["question", "reply"]]);
+    });
+
+    it("ends work while the project is closed, and keeps no result", async () => {
+      for (const result of [{ outcome: "cancelled" as const }, answer("lost", ["x.png"])]) {
+        const job = work({ kind: "job" });
+        await s.store.begin(s.a, one, job, say("job"));
+        await s.handOver(s.a, s.b, s.projectA);
+        expect(await s.store.finish(s.a, one, job.operationId, result)).toBe(false);
+        await s.handOver(s.b, s.a, s.projectA);
+        expect(await s.store.get(s.a, one)).toMatchObject({ running: [], usage: { turns: 0 } });
+      }
+      expect(await texts(one)).toEqual(["job", "job"]);
+      await s.store.archive(s.a, one);
+    });
+
+    it("can be forked, and asked for again, while its scene is recently deleted", async () => {
+      const input = { id: `s-${++n}`, projectId: s.projectA, sceneId: s.sceneA, title: "Asked" };
+      await s.store.create(s.a, input);
+      await s.store.note(s.a, input.id, say("kept"));
+      await s.loseScene(s.a, s.projectA, s.sceneA);
+      expect(await s.store.create(s.a, input)).toMatchObject({ id: input.id, sceneId: s.sceneA });
+      const copy = { id: `s-${++n}`, through: 1 };
+      expect(await s.store.fork(s.a, input.id, copy)).toMatchObject({ id: copy.id, sceneId: s.sceneA });
+      expect(await texts(copy.id)).toEqual(["kept"]);
+      await refused(s.store.create(s.a, { ...input, id: `s-${++n}` }), "not-found"); // a new one needs a scene that is there
     });
 
     it("keeps one waiting proposal, and sets an older one aside in the conversation", async () => {

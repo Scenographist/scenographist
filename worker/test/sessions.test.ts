@@ -10,6 +10,7 @@ sessionContract("in memory, for tests", async () => {
     store, a: "a", b: "b", projectA: "project-a", projectA2: "project-a2", projectB: "project-b", sceneA: "scene-a",
     later: (ms) => store.later(ms),
     forget: async (owner, project) => { owned.delete(`${owner}/${project}`); },
+    loseScene: async (owner, project, scene) => { owned.delete(`${owner}/${project}/${scene}`); },
     handOver: async (from, to, project) => { owned.delete(`${from}/${project}`); owned.add(`${to}/${project}`); },
     backup: async () => { const rows = structuredClone(store.rows); return async () => { store.rows = rows; }; },
   };

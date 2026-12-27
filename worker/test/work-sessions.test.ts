@@ -26,6 +26,7 @@ sessionContract("D1 and Durable Objects", async () => {
     store, a, b, projectA, projectA2, projectB, sceneA,
     later: (ms) => { vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + ms }); },
     forget: async (owner, project) => { await run("DELETE FROM projects WHERE id = ? AND user_id = ?", project, owner); },
+    loseScene: async (owner, project, scene) => { await run("UPDATE scenes SET deleted_at = ? WHERE id = ? AND project_id = ? AND user_id = ?", at, scene, project, owner); },
     handOver: async (from, to, project) => { await run("UPDATE projects SET user_id = ? WHERE id = ? AND user_id = ?", to, project, from); },
     backup: async () => {
       const saved = await rows();
@@ -91,12 +92,13 @@ describe("the two parts of a work session", () => {
 
   it("gives a session back its row when it is asked for again after a database restore", async () => {
     const input = { id: "lost", projectId, sceneId, title: "Lost" };
-    await store.create(user.id, input);
+    const { createdAt } = await store.create(user.id, input);
     await store.archive(user.id, "lost");
     await run("DELETE FROM project_chats");
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 86_400_000 });
     await store.create(user.id, input);
     expect(await store.list(user.id, null, "active")).toEqual([]);
-    expect((await store.list(user.id, null, "archived")).map((s) => s.id)).toEqual(["lost"]);
+    expect((await store.list(user.id, null, "archived")).map((s) => [s.id, s.createdAt])).toEqual([["lost", createdAt]]);
   });
 
   it("keeps a change when only its row cannot follow, says nothing private, and puts the row right later", async () => {
@@ -108,6 +110,15 @@ describe("the two parts of a work session", () => {
     expect(await store.list(user.id, null, "archived")).toEqual([]);
     expect(await store.get(user.id, id)).toMatchObject({ state: "archived" });
     expect((await store.list(user.id, null, "archived")).map((s) => s.id)).toEqual([id]);
+  });
+
+  it("lets a job end while its project is recently deleted, so the restored session is not busy", async () => {
+    const id = await make(), operationId = crypto.randomUUID();
+    await store.begin(user.id, id, { operationId, kind: "job", startedAt: at }, { id: "m-2", role: "user", text: MARK, refs: [] });
+    expect((await requestAs(user, `/api/projects/${projectId}`, { method: "DELETE" })).status).toBe(204);
+    expect(await store.finish(user.id, id, operationId, { outcome: "cancelled" })).toBe(false);
+    expect((await requestAs(user, `/api/deleted/projects/${projectId}/restore`, { method: "POST" })).status).toBe(204);
+    expect(await store.archive(user.id, id)).toMatchObject({ state: "archived", running: [] });
   });
 
   it("finishes a deletion that stopped after any step", async () => {
