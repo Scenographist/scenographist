@@ -499,7 +499,7 @@ class Meshes(unittest.TestCase):
         body = re.search(r"const nonSolid = new Set\(\[(.*?)\]\)", source, re.S)
         self.assertIsNotNone(body)
         kinds = re.findall(r'"([a-z_]+)"', body.group(1))
-        self.assertEqual(len(kinds), 9)
+        self.assertEqual(len(kinds), 10)
         self.assertEqual(checker.NON_SOLID, frozenset(kinds))
         self.assertIn("!nonSolid.has(o.kind)", source)
 
