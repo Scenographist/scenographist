@@ -59,6 +59,12 @@ afterEach(() => { spendCeiling.approved = null; unprice(); vi.restoreAllMocks();
 describe.each(names)("%s", (name) => {
   const send = routes[name];
 
+  it("counts one request against the rate limit once", async () => {
+    const limit = vi.spyOn(env.RL_GENERATION, "limit").mockResolvedValue({ success: true });
+    await send();
+    expect(limit).toHaveBeenCalledTimes(1);
+  });
+
   it("is refused with no approved price, even when confirmed and funded", async () => {
     await fund(100);
     for (const body of [{}, { confirm: confirm() }]) {
