@@ -64,6 +64,16 @@ export function playStep(p: Player, input: PlayInput, dt: number, solids: WalkSo
   return { ...at, yaw, pitch, rise, inAir };
 }
 
+/**
+ * After things moved by themselves (a cue, #1224): somebody goes up and down
+ * with the floor as far as a step, and falls when it is gone.
+ */
+export function settled(p: Player, solids: WalkSolid[], who: Walker): Player {
+  if (p.inAir) return p;
+  const ground = groundUnder({ ...p, y: p.y + who.stepHeight }, solidsNear(p, 0, solids, who), who);
+  return p.y - ground > who.stepHeight + 1e-6 ? { ...p, inAir: true, rise: 0 } : ground === p.y ? p : { ...p, y: ground };
+}
+
 /** How far somebody can reach something to use it. */
 export const REACH = 2.5;
 const NOT_THERE = new Set(["world", "volume"]);
