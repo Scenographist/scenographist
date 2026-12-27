@@ -9,6 +9,8 @@ import type { Env } from "../env";
 import { notFound } from "../lib/errors";
 import { estimateRoot, userRoot } from "../lib/storage-keys";
 import { zipStream, type UnmeasuredEntry, type ZipEntry } from "../lib/zip";
+import { PROJECT_FILE_SOURCE } from "./file-scan";
+import { projectFilePrefix } from "./projectFiles";
 import { accountFiles } from "./storage-limit";
 
 interface Table { where?: string; omit?: string[]; page?: number }
@@ -38,6 +40,7 @@ export const NOT_EXPORTED: Record<string, string> = {
   credit_postings: "how a ledger line was split over lots; the ledger and the lots are included",
   export_dispatches: "the state of a queue",
   oauth_codes: "one-time sign-in secrets",
+  project_media_versions: "the state of upload safety checks; the files that passed are included",
   scene_creations: "guards against a repeated request; the scene is included",
   storage_holds: "lives as long as one upload",
 };
@@ -113,10 +116,14 @@ export async function exportParts(env: Env, userId: string, limit = PART): Promi
 export async function exportFiles(env: Env, userId: string, first: string, last: string, limit = PART) {
   const entries: ZipEntry[] = [];
   let bytes = 0, inside = false, ended = false;
+  // A file whose safety check was withdrawn is not handed out here either (#363).
+  const { results } = await env.DB.prepare("SELECT project_id, revision FROM project_media_versions WHERE tenant_id = ? AND state = 'revoked' AND substr(source_id, 1, ?) = ?")
+    .bind(userId, PROJECT_FILE_SOURCE.length, PROJECT_FILE_SOURCE).all<{ project_id: string; revision: string }>();
+  const withdrawn = new Set(results.map((r) => projectFilePrefix(userId, r.project_id) + r.revision));
   for await (const { key, size } of accountFiles(env, userId)) {
     inside ||= key === first;
     if (!inside) continue;
-    entries.push({
+    if (!withdrawn.has(key)) entries.push({
       name: key.startsWith(userRoot(userId)) ? `files/${key.slice(userRoot(userId).length)}` : `estimates/${key.slice(estimateRoot(userId).length)}`,
       size,
       open: async () => {

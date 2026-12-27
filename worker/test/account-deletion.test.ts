@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { accountPolicy } from "../../shared/account-policy";
 import { generateToken, hashToken } from "../auth/session";
 import { checkoutRoot, estimateRoot, userRoot } from "../lib/storage-keys";
+import { quarantinePrefix } from "../services/project-quarantine";
 import { recordCredit } from "../services/credit-ledger";
 import { deletionStatus, sweepAccountDeletions } from "../services/account-deletion";
 import { json, makeSuperAdmin, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
@@ -184,7 +185,7 @@ describe("deleting for good", () => {
   it("waits for the period, then leaves no row and no file, and keeps the accounting", async () => {
     const other = await registerUser("neighbour@example.test", PASSWORD), theirs = await createScene(other);
     await recordCredit(env.DB, { userId: user.id, kind: "top_up", microcredits: 5, sourceId: `payment:${user.id}` });
-    const mine = [`${userRoot(user.id)}exports/a.zip`, `${userRoot(user.id)}models/b.glb`, `${userRoot(user.id)}projects/${projectId}/files/c`, `${estimateRoot(user.id)}p/d.json`, checkoutRoot(user.id)];
+    const mine = [`${userRoot(user.id)}exports/a.zip`, `${userRoot(user.id)}models/b.glb`, `${userRoot(user.id)}projects/${projectId}/files/c`, `${estimateRoot(user.id)}p/d.json`, checkoutRoot(user.id), `${await quarantinePrefix(user.id, "gone-project")}copy`];
     const kept = [`${userRoot(other.id)}exports/a.zip`, checkoutRoot(other.id)];
     for (const key of [...mine, ...kept]) await env.BUCKET.put(key, "x");
     await ask();
