@@ -1,5 +1,6 @@
 import { withdraw } from "../services/withdrawals";
 import { briefDraftKey, deleteProjectFiles } from "../services/projectFiles";
+import { deleteWithOutputs } from "../services/chat-outputs";
 import { deleteProjectEstimates } from "../services/project-estimate-files";
 import { deleteProjectCadMeshes } from "../services/cad-design";
 import { sceneRequest } from "../services/scene";
@@ -215,9 +216,9 @@ projects.delete("/api/projects/:id", async (c) => {
     await deleteProjectCadMeshes(c.env, userId, projectId);
     // #134: the project's brief draft lives beside its files.
     await c.env.BUCKET.delete(briefDraftKey(userId, projectId));
-    const result = await c.env.DB.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?")
-      .bind(projectId, userId)
-      .run();
+    const [result] = await deleteWithOutputs(c.env, userId, { project: projectId }, [
+      c.env.DB.prepare("DELETE FROM projects WHERE id = ? AND user_id = ?").bind(projectId, userId),
+    ]);
     if (!result.meta.changes) throw notFound("Project not found");
     await deleteProjectEstimates(c.env, userId, projectId);
   });
@@ -282,9 +283,9 @@ projects.delete("/api/chats/:chatId", async (c) => {
   const id = c.req.param("chatId"), userId = c.get("userId"), db = c.env.DB;
   if (!(await db.prepare("SELECT 1 FROM project_chats WHERE id = ? AND user_id = ?").bind(id, userId).first()))
     throw notFound("Chat not found");
-  // Its messages go with it (ON DELETE CASCADE). The project also keeps the
-  // start of its latest message, so that follows what is left.
-  await withdraw(c.env, userId, { kind: "chat", id }, () => db.batch([
+  // Its messages go with it (ON DELETE CASCADE), and the images they made. The
+  // project also keeps the start of its latest message, so that follows what is left.
+  await withdraw(c.env, userId, { kind: "chat", id }, () => deleteWithOutputs(c.env, userId, { chat: id }, [
     db.prepare(
       `UPDATE projects SET last_message = (
          SELECT substr(content, 1, 200) FROM chat_messages

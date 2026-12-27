@@ -11,6 +11,7 @@ import {
   type TestUser,
 } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
+import { applyProposal, getProposal } from "../services/mcp/proposals";
 import { sceneTools } from "../../shared/scene-tools";
 import type { SceneLog } from "../../shared/scene";
 
@@ -561,6 +562,38 @@ describe("paid tools are two-step", () => {
       expect(!next.isError).toBe("spendLimitDay" in limits);
     }
     expect((await requestAs(user, "/api/tokens", json("POST", { label: "x", clientKind: "other", spendLimitTotal: 5 }))).status).toBe(400);
+  });
+
+  it("counts a proposal that failed after its work began, and not one that began nothing (#1264)", async () => {
+    const { token: secret, id } = await makeToken(user, "other", { allowSpending: true, spendLimitTotal: 39 });
+    const quote = async () => (await call(secret, "regenerate", { sceneId, id: "proscenium" })).result!.structuredContent.proposalId as string;
+    const confirm = async (proposalId: string) => (await call(secret, "apply_proposal", { proposalId })).result;
+    const spent = async () => ((await (await requestAs(user, "/api/tokens")).json()) as any[]).find((t) => t.id === id).spentByToken;
+    const failing = async (table: string, work: () => Promise<unknown>) => {
+      await env.DB.prepare(`CREATE TRIGGER synthetic_failure BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT, 'synthetic'); END`).run();
+      try { return await work(); } finally { await env.DB.prepare("DROP TRIGGER synthetic_failure").run(); }
+    };
+    const first = await quote(), second = await quote();
+    await failing("scene_commands", () => confirm(first));
+    expect(await spent()).toBe(0);
+    await failing("takes", () => confirm(first));
+    expect(await count("generation_jobs")).toBe(1);
+    expect(await spent()).toBe(20);
+    expect((await confirm(second))!.structuredContent.details).toMatchObject({ status: 403, violations: { reason: "token_spend_limit" } });
+    // The same proposal again is not counted twice, and starts nothing twice.
+    expect(JSON.stringify(await confirm(first))).not.toContain("token_spend_limit");
+    expect([await spent(), await count("generation_jobs")]).toEqual([20, 1]);
+  });
+
+  it("lets a token that ended meanwhile, or may not spend, confirm nothing", async () => {
+    for (const change of ["revoked_at = '2026-01-01T00:00:00.000Z'", "expires_at = '2026-01-01T00:00:00.000Z'", "allow_spending = 0"]) {
+      const { token: secret, id } = await makeToken(user, "other", { allowSpending: true });
+      const proposalId = (await call(secret, "regenerate", { sceneId, id: "proscenium" })).result!.structuredContent.proposalId as string;
+      await env.DB.prepare(`UPDATE api_tokens SET ${change} WHERE id = ?`).bind(id).run();
+      await expect(applyProposal(env, user.id, proposalId, undefined, id), change).rejects.toMatchObject({ status: 403, details: { reason: "token_ended" } });
+      expect((await getProposal(env, user.id, proposalId)).status).toBe("pending");
+    }
+    expect(await count("generation_jobs")).toBe(0);
   });
 
   it("a rejected proposal never applies", async () => {

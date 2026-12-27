@@ -7,8 +7,12 @@
 Ten attempts are free. After that each wrong password starts a wait: 30 seconds, then twice as long each
 time, up to 15 minutes. It counts per account, from any address. A right password clears it, and so does a day.
 
-- During a wait nothing is checked, so the right password has to wait too. Someone who knows an address can
-  make its owner wait, for up to 15 minutes at a time. Open sessions and Google sign-in keep working.
+- During a wait nothing is checked, so the right password has to wait too. **Someone who knows an address and
+  keeps trying can keep its owner from signing in with a password for as long as they like.** Open sessions
+  and Google sign-in keep working. A password reset ends the wait, but recovery is off until a sender is
+  approved, and the next ten wrong tries start a new one.
+- **Owner decision:** let a browser that signed in to the account before skip the wait. That closes most of
+  this gap, and needs a cookie that outlives the session.
 - An address without an account gets the same answer. Only a hash of the address is stored, for a day or two.
 - The answer is 429 with `Retry-After`, `details.reason: "sign_in_wait"` and `details.retryAfter` in seconds.
 
@@ -19,8 +23,12 @@ A token that may spend can have two limits of its own, chosen when it is made: `
 
 - Only what the token confirms itself counts, at the price of the whole proposal. What the person approves
   in the app does not.
-- Past the limit the answer is 403 with `reason: "token_spend_limit"`. The proposal keeps waiting for the person.
-- `GET /api/tokens` has both limits and `spentByToken`.
+- A connected app gets refusals as an MCP tool error: HTTP 200 with `isError`, and in
+  `structuredContent.details` the `status` 403 and `violations.reason`. `token_spend_limit`: past the limit; the proposal
+  keeps waiting for the person. `token_ended`: the token was revoked, has expired or may not spend.
+- `GET /api/tokens` has both limits and `spentByToken`: what the token has confirmed. It is not the amount
+  charged. Work that failed and gave its credits back stays in it, so a token cannot try without end.
+- When a scene is deleted for good, 30 days after it was deleted, its proposals go, and so does their part of the total.
 
 A default limit, and whether tokens may spend at all, is the owner's decision (#1310).
 

@@ -1,3 +1,4 @@
+import { quoteProblem, type UsageLimits } from '../../shared/pricing/tariff';
 import { creditAccount, expireCredits, openCaps } from './credit-ledger';
 
 /** Proposed F7 accounting boundary. Units are integer millionths of one credit. */
@@ -7,8 +8,8 @@ export interface WorkspaceCreditQuote {
   capMicrocredits: number;
   /** The price list or tariff the amount came from. */
   rateVersion?: string;
-  /** Metered work only: the "model unit" pairs that were priced (shared/pricing/tariff.ts). */
-  usageScope?: string[];
+  /** Metered work only: the most one attempt may use of each priced unit (shared/pricing/tariff.ts). */
+  usageLimits?: UsageLimits;
   projectId?: string;
 }
 
@@ -64,16 +65,24 @@ export async function reserveWorkspaceCredits(
   jobId: string,
   quote: WorkspaceCreditQuote,
   limit?: SpendLimit,
+  /** This amount and what is reserved right after it. Refused when they do not fit together. */
+  together = quote.capMicrocredits,
 ): Promise<ReservationStatus> {
   if (!Number.isSafeInteger(quote.capMicrocredits) || quote.capMicrocredits <= 0) throw new RangeError('Invalid credit cap');
   if (limit && ![limit.accountMicrocredits, limit.totalMicrocredits, limit.since].every(Number.isSafeInteger)) throw new RangeError('Invalid spend limit');
-  const scope = quote.usageScope ? JSON.stringify(quote.usageScope) : null;
-  const counted = `SELECT COALESCE(SUM(MAX(COALESCE(s.settled_microcredits, s.cap_microcredits), s.incurred_microcredits)), 0)
+  if (!Number.isSafeInteger(together) || together < quote.capMicrocredits) throw new RangeError('Invalid credit total');
+  const problem = quote.usageLimits && quoteProblem(quote.rateVersion, quote.usageLimits, quote.capMicrocredits);
+  if (problem) throw new RangeError(problem);
+  const scope = quote.usageLimits ? JSON.stringify(quote.usageLimits) : null;
+  const counted = (incurred: string) => `SELECT COALESCE(SUM(MAX(COALESCE(s.settled_microcredits, s.cap_microcredits), ${incurred})), 0)
     FROM workspace_credit_reservations s
     WHERE (s.settlement_event_id IS NULL OR s.created_at IS NULL OR s.created_at > ?)`;
-  const withinLimit = limit ? `AND (${counted} AND s.user_id = w.user_id) + ? <= ? AND (${counted}) + ? <= ?` : '';
+  // Work that cost more than was agreed is the operator's: it counts in full for
+  // everyone together, and for the person only up to what was reserved.
+  const withinLimit = limit ? `AND (${counted('MIN(s.incurred_microcredits, s.cap_microcredits)')} AND s.user_id = w.user_id) + ? <= ?
+        AND (${counted('s.incurred_microcredits')}) + ? <= ?` : '';
   const limitBinds = limit
-    ? [limit.since, quote.capMicrocredits, limit.accountMicrocredits, limit.since, quote.capMicrocredits, limit.totalMicrocredits]
+    ? [limit.since, together, limit.accountMicrocredits, limit.since, together, limit.totalMicrocredits]
     : [];
   // The wallet keeps running totals, so this reads only what is reserved now.
   const available = `w.funded_microcredits - w.spent_microcredits - ${openCaps('w.user_id')}`;
@@ -88,10 +97,10 @@ export async function reserveWorkspaceCredits(
       WHERE w.user_id = ? AND ${available} >= ? AND w.debt_microcredits = 0 AND NOT ${disputed} ${withinLimit}
       ON CONFLICT(user_id, job_id) DO NOTHING
     `).bind(jobId, quote.id, quote.version, quote.capMicrocredits, Math.floor(Date.now() / 1000),
-      quote.rateVersion ?? null, scope, quote.projectId ?? null, userId, quote.capMicrocredits, ...limitBinds),
+      quote.rateVersion ?? null, scope, quote.projectId ?? null, userId, together, ...limitBinds),
     reservation(db, userId, jobId),
     db.prepare(`SELECT ${available} >= ? AS enough, w.debt_microcredits AS debt, ${disputed} AS disputed
-      FROM workspace_credit_wallets w WHERE w.user_id = ?`).bind(quote.capMicrocredits, userId),
+      FROM workspace_credit_wallets w WHERE w.user_id = ?`).bind(together, userId),
   ]);
   if (inserted.meta.changes > 0) return 'reserved';
   const row = saved.results[0];
@@ -207,11 +216,14 @@ export const HELD_AFTER_SECONDS = 15 * 60;
 
 /**
  * An unsettled reservation, bound with the time above, that no running work
- * explains. A Studio job can wait or run for longer; until it ends it is not held.
+ * explains. A Studio job or a job on our own machines can wait or run for
+ * longer; until it ends it is not held.
  */
 export const HELD = `settlement_event_id IS NULL AND (created_at IS NULL OR created_at <= ?)
   AND NOT EXISTS (SELECT 1 FROM generation_jobs g WHERE g.id = workspace_credit_reservations.job_id
-    AND g.user_id = workspace_credit_reservations.user_id AND g.status IN ('queued','running'))`;
+    AND g.user_id = workspace_credit_reservations.user_id AND g.status IN ('queued','running'))
+  AND NOT EXISTS (SELECT 1 FROM fleet_fixture_jobs f WHERE f.id = workspace_credit_reservations.job_id
+    AND f.tenant_id = workspace_credit_reservations.user_id AND f.status IN ('queued','leased'))`;
 
 /**
  * Reservations nobody settled (#547): the Worker stopped midway, or settling

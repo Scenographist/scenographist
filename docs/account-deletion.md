@@ -13,7 +13,10 @@ every request is refused and nothing changes.
 3. **They can change their mind.** Until the date they were given they can sign in, and the only thing they
    can do is cancel. Projects, links and the renewal come back. Tokens and connected apps do not: they have
    to be made again.
-4. **After that date** the hourly job deletes the account.
+4. **After that date** the hourly job deletes the account. Until that work begins, cancelling still works.
+
+Paid credits that were not used are lost with the account, and nothing is refunded. `unusedCredits` has the
+amount in microcredits, so the page can say so before the person confirms.
 
 ## What is deleted
 
@@ -24,12 +27,19 @@ every request is refused and nothing changes.
 
 A run that stops is taken up by the next one. A large account takes several runs.
 
+While an account waits, no job of it can start, and each hourly run stops what is left. A subscription that
+starts meanwhile, from a checkout page that was still open, is told not to renew as well.
+
+**A deletion that is stuck** begins nothing: Stripe does not answer, or the account got an admin role while it
+waited. `GET /api/admin/account-deletions` lists every waiting account, with `stuck` one day after its date.
+
 ## What is kept
 
 - The credit ledger, reservations, disputes and usage readings: amounts, dates, job ids and Stripe event
   ids, under the account's id. The id is random and names nobody once the account is gone. A reason an
   operator typed for a credit adjustment stays too.
-- The admin record. An account named in it cannot be deleted here.
+- The admin record. An account named in it cannot be deleted here. Each request, cancellation and finished
+  deletion adds a line to the admin audit with the account's id.
 - A row in `account_deletions` with the id and the dates.
 - With the withdrawal record on, an `account` entry, for 90 days.
 
@@ -40,7 +50,7 @@ drops them. Uploads held in quarantine are filed by content, not by account, so 
 
 | Route | Answer |
 | --- | --- |
-| `GET /api/account/deletion` | `available`, `reason` (`not_configured`, `admin_record`), `graceDays`, `confirmWith` (`password`, `recent-sign-in`), `pending` (`requestedAt`, `deleteAfter`, `cancellable`) |
+| `GET /api/account/deletion` | `available`, `reason` (`not_configured`, `admin_record`), `graceDays`, `confirmWith` (`password`, `recent-sign-in`), `unusedCredits`, `pending` (`requestedAt`, `deleteAfter`, `cancellable`) |
 | `POST /api/account/deletion` `{ confirm: "delete my account", password? }` | 202 with `requestedAt` and `deleteAfter`. The session has ended. Refusals in `details.reason`: `setting_missing`, `admin_record`, `password_required`, `password_wrong`, `sign_in_again` |
 | `POST /api/account/deletion/cancel` | `subscription`: `renews`, `unchanged`, or `ends` when Stripe could not be told. 410 `too_late` once deletion began |
 
@@ -50,6 +60,7 @@ While an account waits, `GET /api/auth/user` has `deleteAfter`, and every other 
 ## Decisions still open
 
 - The number of days.
+- Unused paid credits: lost, as built, or refunded.
 - How long accounting records are kept, and whether the law asks for more or less than this.
 - What happens to published takes and review links of a deleted account. Here they go.
 - An email when a deletion is asked for and when it is done. No sender is set up (#844).

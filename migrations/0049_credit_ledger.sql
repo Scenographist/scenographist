@@ -30,7 +30,7 @@ CREATE TABLE credit_reservations_next (
   PRIMARY KEY (user_id, job_id),
   UNIQUE (user_id, settlement_event_id),
   CHECK ((settlement_event_id IS NULL) = (settled_microcredits IS NULL))
-);
+) WITHOUT ROWID; -- so that REPLACE cannot reach a row by a hidden id either
 INSERT INTO credit_reservations_next
   SELECT user_id, job_id, quote_id, quote_version, cap_microcredits, settlement_event_id, settled_microcredits, created_at, incurred_microcredits
   FROM workspace_credit_reservations;
@@ -130,7 +130,7 @@ CREATE TABLE credit_disputes (
   opened_at INTEGER NOT NULL,
   closed_at INTEGER,
   CHECK ((status = 'open') = (closed_at IS NULL))
-);
+) WITHOUT ROWID;
 CREATE INDEX idx_credit_disputes_open ON credit_disputes (user_id) WHERE status = 'open';
 
 -- Wallets that exist already get an opening row, and their past charges.
@@ -213,6 +213,7 @@ END;
 CREATE TRIGGER credit_reservation_agreed BEFORE UPDATE ON workspace_credit_reservations
 WHEN NEW.user_id <> OLD.user_id OR NEW.job_id <> OLD.job_id OR NEW.quote_id <> OLD.quote_id
   OR NEW.quote_version <> OLD.quote_version OR NEW.cap_microcredits <> OLD.cap_microcredits
+  OR NEW.created_at IS NOT OLD.created_at -- it decides which expired credits the reservation keeps
   OR EXISTS (SELECT 1 FROM workspace_credit_reservations
     WHERE user_id = NEW.user_id AND settlement_event_id = NEW.settlement_event_id AND job_id <> OLD.job_id)
 BEGIN
