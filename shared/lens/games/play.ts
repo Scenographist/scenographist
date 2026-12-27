@@ -6,7 +6,7 @@
 import type { Scene, SceneObject } from "../../scene";
 import { partVisible } from "../../part-tree";
 import { rotate, segmentHitsObject, type Vec3 } from "../geometry";
-import { ceilingOver, groundUnder, solidsNear, walkStep, type Walker, type WalkSolid, type WalkStart } from "./walk";
+import { ceilingOver, groundUnder, solidsNear, stuckIn, walkStep, type Walker, type WalkSolid, type WalkStart } from "./walk";
 
 export interface Player extends WalkStart {
   /** Degrees up from level. */
@@ -38,7 +38,7 @@ export function playStep(p: Player, input: PlayInput, dt: number, solids: WalkSo
   const yaw = p.yaw + input.turn, pitch = Math.min(MOST_TILT, Math.max(-MOST_TILT, p.pitch + input.tilt)), turn = (yaw * Math.PI) / 180;
   const speed = (input.fast ? who.fast : who.speed) / Math.max(1, Math.hypot(input.ahead, input.side)), n = Math.max(1, Math.ceil(dt * STEPS - 1e-9)), h = dt / n;
   const move = { x: (-Math.sin(turn) * input.ahead + Math.cos(turn) * input.side) * speed * h, z: (-Math.cos(turn) * input.ahead - Math.sin(turn) * input.side) * speed * h };
-  const near = solidsNear(p, speed * dt, solids, who), { gravity, speed: off } = jumpOf(who), flying = { ...who, stepHeight: LEDGE };
+  const close = solidsNear(p, speed * dt, solids, who), near = stuckIn(p, close, who).length ? solids : close, { gravity, speed: off } = jumpOf(who), flying = { ...who, stepHeight: LEDGE };
   let at: Vec3 = { x: p.x, y: p.y, z: p.z }, { rise, inAir } = p;
   if (input.jump && !inAir && who.jump) { inAir = true; rise = off; }
   for (let i = 0; i < n; i++) {

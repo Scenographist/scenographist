@@ -49,12 +49,12 @@ Scene operations accept both score versions under `playback-score`. The native f
 ## Walking through a score (#1224)
 
 - **Where:** Guided's walk shows *Play cues* when the scene has cues. Nothing plays until it is pressed. *Reset cues*, or leaving the walk, puts the scene back. Nothing is saved.
-- **Presence:** `walk-through.ts` tests where the feet are with the same zone test as VR, and sends an input only when the rooms change. Pressing *Play cues* inside a room counts as entering it. After the end nothing fires.
+- **Presence:** `walk-through.ts` tests where the feet are with the same zone test as VR, and sends an input only when the rooms change. Pressing *Play cues* inside a room counts as entering it. While the cues are paused nothing fires and no cue is used up; the room somebody stands in when they play on counts as entered then. After the end nothing fires.
 - **Record:** every input is logged at its tick, so a walk replays to the same cues through `replay.ts`. Studio does not keep the log yet.
 - **State:** `scene-state.ts` turns track values into what each object shows. It is pure.
   - An object goes with its parent, and a lamp with the bar it hangs on.
   - A lamp gives its own level times its bar's. A bar with no lamps shows its level itself.
-- **Walking into things:** collisions and *What is ahead?* use the objects where the cues have put them. A floor that rises or sinks carries the person, up to one step at a time; a floor that goes lets them fall. A thing that moves sideways does not push or carry anybody.
+- **Walking into things:** collisions and *What is ahead?* use the objects where the cues have put them. A floor that rises or sinks carries the person, up to one step at a time; a floor that goes lets them fall. A thing that moves sideways does not push or carry anybody. Somebody it covers can walk out towards the nearest free place, never through a wall. On a slow device (about 10 frames a second) a lift that rises 3 m in a second or less leaves the person behind, and a room only 0.5 m deep can be missed at 6 m/s.
 - **Making a cue:** *Change an object*, under *Timing and cue details*, makes an object appear, go or move when a visitor enters the stop's room.
 - **Not yet:** no sound plays (#1114). Rehearse and the caption player still leave the view as it is.
 

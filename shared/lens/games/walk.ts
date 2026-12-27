@@ -189,6 +189,26 @@ export function levelsAt(x: number, z: number, list: WalkSolid[], who: Walker): 
   return levels.sort((a, b) => a - b).filter((y, i, all) => !i || y - all[i - 1] > 1e-4);
 }
 
+/** What somebody is inside of: something put, or moved, onto them. */
+export const stuckIn = (p: Vec3, list: WalkSolid[], who: Walker): WalkSolid[] => list.filter((s) => {
+  const at = nearest(s, p.x, p.z);
+  return at.away < who.capsuleRadius - EPS && s.low < p.y + who.capsuleHeight - EPS && (tooSteep(s, who) ? highest(s) : at.top) - p.y > who.stepHeight + EPS;
+});
+/** The nearest free place straight ahead in some direction, through nothing but what somebody is stuck in. */
+function wayOut(p: Vec3, stuck: WalkSolid[], list: WalkSolid[], who: Walker, bounds: Scene["bounds"]): { x: number; z: number } | null {
+  const reach = stuck.reduce((r, s) => r + 2 * Math.hypot(s.halfU, s.halfV), 0) + 2 * who.capsuleRadius, close = solidsNear(p, reach, list, who), others = close.filter((s) => !stuck.includes(s));
+  let best: { x: number; z: number } | null = null, nearestYet = Infinity;
+  for (let k = 0; k < 32; k++) {
+    const x = Math.cos((k * Math.PI) / 16), z = Math.sin((k * Math.PI) / 16);
+    for (let r = 0.05; r <= reach && r < nearestYet; r += 0.05) {
+      const to = { x: p.x + x * r, z: p.z + z * r };
+      if (Math.abs(to.x) > bounds.width / 2 || Math.abs(to.z) > bounds.depth / 2 || "by" in stand(to.x, p.y, to.z, others, who)) break;
+      if ("y" in stand(to.x, p.y, to.z, close, who)) { best = to; nearestYet = r; break; }
+    }
+  }
+  return best;
+}
+
 const within = (bounds: Scene["bounds"], p: { x: number; z: number }) => ({
   x: Math.min(bounds.width / 2, Math.max(-bounds.width / 2, p.x)), z: Math.min(bounds.depth / 2, Math.max(-bounds.depth / 2, p.z)) });
 
@@ -212,11 +232,20 @@ export function walkStep(p: Vec3, move: { x: number; z: number }, list: WalkSoli
   const far = Math.hypot(move.x, move.z);
   if (!far) return p;
   const close = solidsNear(p, far, list, who);
+  let stuck = stuckIn(p, close, who);
   // Short enough that no wall is thin enough to be stepped over.
   const n = Math.ceil(far / Math.max(0.01, Math.min(0.05, who.capsuleRadius / 2)));
   let at = p;
   for (let i = 0; i < n; i++) {
     let dx = move.x / n, dz = move.z / n, next: Vec3 | null = null;
+    // Between two things, or one and a wall, leaving one can mean going further into the other.
+    if (stuck.length) {
+      const out = wayOut(at, stuck, list, who, bounds), to = within(bounds, { x: at.x + dx, z: at.z + dz });
+      if (out && Math.hypot(out.x - to.x, out.z - to.z) < Math.hypot(out.x - at.x, out.z - at.z) - EPS) {
+        const ground = stand(to.x, at.y, to.z, close.filter((s) => !stuck.includes(s)), who);
+        if ("y" in ground) next = { ...to, y: air ? p.y : ground.y };
+      }
+    }
     for (let tries = 0; tries < 3 && !next; tries++) {
       const to = within(bounds, { x: at.x + dx, z: at.z + dz });
       if (Math.hypot(to.x - at.x, to.z - at.z) < EPS) break;
@@ -232,6 +261,7 @@ export function walkStep(p: Vec3, move: { x: number; z: number }, list: WalkSoli
     }
     if (!next) break;
     at = next;
+    if (stuck.length) stuck = stuckIn(at, close, who);
   }
   return at;
 }

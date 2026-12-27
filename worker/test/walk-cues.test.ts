@@ -129,6 +129,21 @@ describe("a walk through the score", () => {
     const manifest = await manifestFromSnapshot("take-1", scene), record = await makeRecord(threeRoomScore(), manifest, "seed", [...walk.log]);
     for (const displayHz of [120, 24]) expect((await replay(record, threeRoomScore(), manifest, { displayHz, wallSeconds: 50 })).cueOrder).toEqual(events);
   });
+  it("fires nothing while paused, and counts the room somebody is in when it plays on", () => {
+    const walk = new WalkThrough(threeRoomScore(), zones), count = () => walk.fires.filter((f) => f.cueId === "cue-c-enter").length;
+    walk.at(at(-8)); walk.apply({ kind: "play" }); walk.advance(seconds(1)); walk.apply({ kind: "pause" });
+    const logged = walk.log.length;
+    // Through the room and out again: nobody is told, and its one time is not used up.
+    walk.at(at(8)); walk.at(at(4));
+    expect([count(), walk.log.length]).toEqual([0, logged]);
+    walk.apply({ kind: "play" }); walk.apply({ kind: "pause" });
+    walk.at(at(8));
+    expect(count()).toBe(0);
+    walk.apply({ kind: "play" });
+    expect(count()).toBe(1);
+    walk.apply({ kind: "pause" }); walk.apply({ kind: "play" });
+    expect(count()).toBe(1);
+  });
   it("fires nothing after the end", () => {
     const score = { ...threeRoomScore(), durationTicks: seconds(5), loop: null };
     score.cues = score.cues.filter((c) => c.id === "cue-c-enter");
