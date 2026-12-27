@@ -576,6 +576,11 @@ describe("paid tools are two-step", () => {
     const first = await quote(), second = await quote();
     await failing("scene_commands", () => confirm(first));
     expect(await spent()).toBe(0);
+    // Refused when the job was about to be saved: nothing started, so it can be confirmed again.
+    const recovery = vi.spyOn(env.GENERATION_JOB, "get").mockReturnValue({ fetch: async () => new Response(null, { status: 500 }) } as never);
+    expect((await confirm(first))!.isError).toBe(true);
+    recovery.mockRestore();
+    expect([await spent(), await count("generation_jobs"), await count("scene_commands")]).toEqual([0, 0, 0]);
     await failing("takes", () => confirm(first));
     expect(await count("generation_jobs")).toBe(1);
     expect(await spent()).toBe(20);

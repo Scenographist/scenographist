@@ -77,36 +77,10 @@ monthly credits are granted and nothing is sold until those values exist.
   `checkout.session.async_payment_succeeded`, `refund.created`, `refund.updated`,
   `refund.failed`, and `charge.dispute.created`, `.updated` and `.closed`.
 
-## One press, one charge
+## Several jobs at once
 
-Every paid Studio action (dress, dress all, world, split, layout, retry, regenerate) takes
-`confirm: { credits, operationId }`: the price the person saw and a new id for that press.
-Images already did. A command sends `credits` in its `guard`.
-
-| Answer | Reason | Meaning |
-| --- | --- | --- |
-| 409 | `confirmation_required`, `price_changed` | Show `details.credits` and ask again |
-| 409 | `operation_reused` | The id belongs to another request. Use a new one |
-| 409 | `already_submitted` | The first press is still open. Keep the id and look in Queue |
-| 409 | `already_finished` | It ended. For a Studio job: nothing started and nothing was charged |
-| 402 | `unfunded`, `insufficient`, `debt`, `frozen` | The account cannot pay |
-| 429 | `spend_ceiling` | The approved spending limit is reached |
-
-Repeat the id only when no reply arrived, on a 5xx, or on `already_submitted`. The first run's jobs then come back. All credits of
-a run are reserved before anything is written, and its jobs are saved together: all of them or none. A job that was not started gives its back.
-
-A scene breakdown is one charged call without a job row. Creating one and trying a failed one
-again both take `confirm`; the same confirmation again returns the first breakdown. For a retry it
-is 409 `already_submitted` while the first is open, and `already_finished` once it has ended. Without an approved price it is refused before anything is stored.
-Editing by written command has no price and nothing charges for it, so its model call is refused
-wherever work is charged.
-
-Work a connected app proposes is confirmed by approving the proposal, at the price shown there.
-A proposal has one id, whichever of its rows are approved, so a repeat after a failure finds the
-work the first try started. When the first try started nothing and gave its credits back, approving
-again starts the work.
- Queue shows each job's charge from its reservation (`charge`), and images
-appear there once they have ended.
+The credits of every job of a run are reserved before the first is saved, and its jobs are saved
+together: all of them or none. A job that was not saved gives its credits back.
 
 ## States
 

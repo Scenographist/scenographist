@@ -6,20 +6,19 @@
  * to the scene's Durable Object as one batch with source "rail". Undo reads
  * the #3 log; no operation or inverse is stored here.
  */
-import { requireEntitlement } from "./entitlements";
+import { requireEntitlement, requireJobs } from "./entitlements";
 import { z } from "zod";
 import type { Env } from "../env";
-import { ApiError, badRequest, capabilityRefused, notFound, serviceUnavailable } from "../lib/errors";
+import { ApiError, badRequest, notFound, serviceUnavailable } from "../lib/errors";
 import { id, now, objectId as newObjectId } from "../lib/ids";
 import { assistanceModelDecision } from "./assistanceModels";
 import { gatewayOptions } from "./generation";
 import { readScene, createTake } from "./takes";
 import { carryMounted } from "../../shared/lens/stage/mounting";
 import { writeScene, sceneRequest } from "./scene";
-import { confirmedRun, type Priced } from "./job-credits";
+import { requireBalance } from "./job-credits";
 import { candidateCredits, candidateProvider, dressableObject, candidateJob } from "./dress";
-import { insertJobs, pricedJob, type JobInput } from "./jobs";
-import { studioJobs } from "./pricing";
+import { insertJobs, quoteJob, type JobInput } from "./jobs";
 import {
   applyOps,
   blockoutSettings,
@@ -348,9 +347,6 @@ If a phrase could mean more than one object, return no call for it and set
 export const defaultCommandModel: CommandModel = async (env, request) => {
   if (!assistanceModelDecision(COMMAND_MODEL, "structured-text").ok || !env.AI)
     throw serviceUnavailable("Command inference is unavailable. Use the Studio inspector to edit directly.");
-  // This call has no price and nothing charges for it, so it stays off wherever work is charged.
-  if (studioJobs.charge)
-    throw capabilityRefused("Editing by written command has no approved price yet. Nothing was sent or charged.", "analysis.commands", "price_missing");
 
   const result = await env.AI.run(
     COMMAND_MODEL,
@@ -478,8 +474,6 @@ export type CommandSource = "rail" | "mcp";
 export interface CommandGuard {
   operationId: string;
   baseRevision: number;
-  /** The credits the preview showed. Needed when a call costs credits. */
-  credits?: number;
   /** A stored proposal can be applied once, and is planned again when the scene has moved on. Never read from a request. */
   commandId?: string;
 }
@@ -571,19 +565,20 @@ export async function applyCommand(
   const operations = rows.filter((r): r is OperationRow => r.kind === "operation");
   const ops = carryMounted(scene, operations.flatMap((r) => (r.op ? [r.op] : [])));
   const regenerate = operations.filter((r) => !r.op);
-  // Refuse before any write when a provider is not configured, or the credits are not there.
-  const paid: Priced[] = [];
+  // Refuse before any write when a provider is not configured, the plan does not allow it, or the credits are not there.
+  const quotes = [];
   for (const r of regenerate) {
     const object = dressableObject(scene, r.objectId);
     const quality = (r.call.input.quality as Quality) ?? "draft";
-    paid.push(pricedJob(env, {
+    quotes.push({ quality, ...quoteJob(env, {
       kind: "object",
       provider: await candidateProvider(env, userId, scene.id, object.id, quality),
       quality,
-    } as never));
+    } as never) });
   }
-  const confirm = guard?.credits ? { credits: guard.credits, operationId: guard.operationId } : undefined;
-  return confirmedRun(env, userId, confirm, { commandId }, paid, async (run) => {
+  await requireJobs(env, userId, quotes);
+  await requireBalance(env, userId, quotes);
+
   if (ops.length && !resumed) {
     const response = await writeScene(
       env, userId, sceneId, { baseRevision: scene.revision, ops }, source, "drawn", guard && commandId,
@@ -615,18 +610,19 @@ export async function applyCommand(
       await candidateJob(env, userId, scene, object, {
         quality: (r.call.input.quality as Quality) ?? "draft",
         ...(typeof r.call.input.prompt === "string" ? { prompt: r.call.input.prompt } : {}),
-      }, run),
+      }),
     );
   }
   let jobs: Awaited<ReturnType<typeof insertJobs>>;
   try {
     jobs = await insertJobs(env, inputs);
   } catch (error) {
-    // Another request took the room since the check above. No job was written,
-    // so this is not done: a stored proposal applied again starts its jobs then.
-    if (!(error instanceof ApiError) || error.status !== 429) throw error;
+    // A refusal, such as room or credits another request took since the check above.
+    // No job was written, so this is not done: the same request sent again starts its jobs then.
+    // Any other failure may have come after the jobs were saved, so the record stays.
+    if (!(error instanceof ApiError)) throw error;
     await env.DB.prepare("DELETE FROM scene_commands WHERE id = ? AND user_id = ?").bind(commandId, userId).run();
-    throw ops.length ? new ApiError(429, `The scene was changed, but no object was generated. ${error.message}`, error.details) : error;
+    throw ops.length ? new ApiError(error.status, `The scene was changed, but no object was generated. ${error.message}`, error.details) : error;
   }
   if (jobs.length)
     await env.DB.prepare("UPDATE scene_commands SET credits_charged = ? WHERE id = ? AND user_id = ?")
@@ -647,7 +643,6 @@ export async function applyCommand(
     rows: operations.map(({ op: _op, ...r }) => r),
     replayed: false,
   };
-  }, async () => (await appliedCommand(env, userId, commandId))!);
 }
 
 async function commandRow(env: Env, userId: string, commandId: string) {
