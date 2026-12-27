@@ -8,6 +8,7 @@
  */
 import { inputBytes, inputTooLarge, MODEL_INPUT_BYTES, sceneInput, type SceneInput } from "./model-input";
 import { z } from "zod";
+import { historyPage } from "../db/history";
 import type { Env } from "../env";
 import { ApiError, badRequest, notFound, serviceUnavailable } from "../lib/errors";
 import { id, now, objectId as newObjectId } from "../lib/ids";
@@ -291,7 +292,15 @@ export interface CommandModelRequest {
   } & SceneInput;
   tools: { name: string; description: string; input_schema: Record<string, unknown> }[];
 }
-export type CommandModel = (env: Env, request: CommandModelRequest) => Promise<unknown>;
+/** Who asks, about which revision. `signal` aborts when the person has gone. */
+export interface CommandRun {
+  userId: string;
+  sceneId: string;
+  projectId: string;
+  baseRevision: number;
+  signal?: AbortSignal;
+}
+export type CommandModel = (env: Env, request: CommandModelRequest, run?: CommandRun) => Promise<unknown>;
 
 export const modelOutputSchema = z.object({
   calls: z.array(z.unknown()).max(50),
@@ -335,7 +344,7 @@ export const COMMAND_JSON_SCHEMA = {
   required: ["calls"],
   additionalProperties: false,
 };
-const COMMAND_SYSTEM = `You edit a 3D scene for a set designer by calling tools.
+export const COMMAND_SYSTEM = `You edit a 3D scene for a set designer by calling tools.
 Reply with JSON only: {"calls":[{"tool":name,"input":{...}}],"ambiguity":null}.
 Use only the listed tools and object ids from the scene listing. Lengths are metres,
 rotations degrees. position is the box centre; "height" of an object usually means
@@ -398,6 +407,7 @@ export async function proposeCommand(
   sceneId: string,
   input: { instruction: string; mentions?: string[] },
   model: CommandModel = defaultCommandModel,
+  signal?: AbortSignal,
 ) {
   const scene = await readScene(env, userId, sceneId);
   const mentions = (input.mentions ?? []).filter((id) => scene.objects.some((o) => o.id === id));
@@ -412,7 +422,11 @@ export async function proposeCommand(
     const shown = sceneInput(scene.objects, full, room);
     let raw: unknown;
     try {
-      raw = await model(env, { ...request, scene: { ...request.scene, ...shown } });
+      raw = await model(
+        env,
+        { ...request, scene: { ...request.scene, ...shown } },
+        { userId, sceneId, projectId: scene.projectId, baseRevision: scene.revision, signal },
+      );
     } catch (error) {
       if (error instanceof ApiError) throw error;
       throw serviceUnavailable("The command model is unavailable; try again");
@@ -654,6 +668,11 @@ export async function listCommands(env: Env, userId: string, sceneId: string) {
     .bind(sceneId, userId)
     .all<CommandRow>();
   return results.map(toCommand);
+}
+/** Commands of a scene in pages, newest first (#1387). */
+export async function pageCommands(env: Env, userId: string, sceneId: string, page: { limit: number; cursor?: string }) {
+  const { rows, next, total } = await historyPage<CommandRow>(env.DB, "scene_commands", sceneId, userId, page);
+  return { commands: rows.map(toCommand), next, total };
 }
 
 /** Locks only refuse edits; replaying history ignores them. */

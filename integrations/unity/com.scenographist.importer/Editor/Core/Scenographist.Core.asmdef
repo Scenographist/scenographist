@@ -1,0 +1,7 @@
+{
+  "name": "Scenographist.Core",
+  "includePlatforms": ["Editor"],
+  "overrideReferences": true,
+  "precompiledReferences": ["Newtonsoft.Json.dll"],
+  "noEngineReferences": true
+}

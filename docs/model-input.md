@@ -22,6 +22,13 @@ most two calls.
 The brief, fixed dimensions, instructions and answer format count together. Reference images have their own limits.
 An ordinary 20,000-character brief fits. One in a script that needs three bytes a character may not.
 
+## A model that Scenographist runs
+
+The limit covers every text the model is given: request, guidance, scene, tools and answer format. It does not
+cover the envelope around them (ids, digests and JSON escaping), which the service checks and does not show to the
+model. Nor does it cover what the service adds when the model asks one of its up to eight questions about the
+scene. The product answers from the scene as sent, so the questions are offered only when all of it was sent.
+
 ## What is not settled
 
 - **The number.** Bytes are an estimate. At 3 bytes a token this is 16,000 tokens. Cloudflare's pages found on
