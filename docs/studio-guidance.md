@@ -163,9 +163,8 @@ scene keeps a height that has room for what is on it, and scrolls under the bar.
 what is said into the field and never sends it. Before the first time in a visit a note says
 where speech goes. Typing, Stop, Escape, sending, closing Ask, leaving the page and a lost
 connection end it, and what was heard stays in the field. A browser without speech, a refused
-microphone and a site that turns the microphone off are said in the line above the field; the
-site's `Permissions-Policy` still turns it off on every page (owner decision, see
-`device-acceptance.md`). How requests,
+microphone and a site that turns the microphone off are said in the line above the field. The
+app's pages leave the microphone on (`client/public/_headers`). How requests,
 stale previews and Undo work is in `takes-and-command-rail.md`.
 
 ## The path for a second revision (#543)
