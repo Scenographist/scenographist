@@ -12,8 +12,8 @@ test.use({ storageState: { cookies: [], origins: [] } });
 
 const shot = async (page: Page, name: string) => { if (process.env.FINISH_SHOTS) await page.screenshot({ path: `${process.env.FINISH_SHOTS}/${name}.png` }); };
 
-async function setup(page: Page, context: BrowserContext) {
-  await fixtureOwner(context, 'finish-compare');
+async function setup(page: Page, context: BrowserContext, owner = 'finish-compare') {
+  await fixtureOwner(context, owner);
   const api = context.request;
   const user = await (await api.get('/api/auth/user')).json() as { id: string };
   const project = await (await api.post('/api/projects', { data: { title: 'Synthetic gallery', category: 'interior-design', chatType: 'concept' } })).json() as { id: string };
@@ -88,7 +88,8 @@ for (const [width, height] of [[1440, 900], [1024, 768], [844, 390], [390, 844]]
 });
 
 test('the full workspace compares a candidate, and a model that is missing or 3D that is lost leaves words and the choice', async ({ page, context }) => {
-  const { plinth, sheet, said, model, failures } = await setup(page, context);
+  // Its own account: the four cases before it use up most of the 100 requests a minute.
+  const { plinth, sheet, said, model, failures } = await setup(page, context, 'finish-compare-full');
   await pickObject(page, 'Plinth');
   // Precision has it as well as the bar on the scene.
   await expect(sizePanel(page, 'Plinth').getByTestId('finished-note')).toBeVisible();
