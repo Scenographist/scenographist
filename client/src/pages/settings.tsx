@@ -88,7 +88,7 @@ function WorkspaceCredits() {
       <div><dt>Spent</dt><dd>{creditAmount(balance.data.spent)}</dd></div>
     </dl>}
     {!!balance.data?.held?.count && <p className="text-sm text-muted-foreground" data-testid="text-held-credits">
-      {balance.data.held.count === 1 ? "1 request" : `${balance.data.held.count} requests`} did not finish. We do not know the outcome, so the credits stay reserved until it is checked. Nothing runs again.
+      {balance.data.held.count === 1 ? "1 request" : `${balance.data.held.count} requests`} did not finish. We do not know the outcome, so the credits stay reserved until it is checked. If a result could not be put in its scene, they can also go back by themselves after 7 days. Nothing runs again.
     </p>}
   </section>;
 }
