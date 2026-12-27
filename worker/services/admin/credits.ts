@@ -117,7 +117,7 @@ export async function adjustCredits(
   const [written] = await env.DB.batch([
     env.DB.prepare(`${entry.sql} AND u.id <> ? AND ${ACTOR_AUTHORIZED}
       AND (? > 0 OR EXISTS (SELECT 1 FROM workspace_credit_wallets w WHERE w.user_id = u.id
-        AND w.funded_microcredits - w.settled_microcredits - ${openCaps("w.user_id")} + ? >= 0))`)
+        AND w.funded_microcredits - w.spent_microcredits - ${openCaps("w.user_id")} + ? >= 0))`)
       .bind(...entry.args, actor.userId, actor.userId, actor.googleSub, microcredits, microcredits),
     conditionalAuditStatement(env.DB, { ...audit, outcome: "success" }, "changes() > 0"),
   ]);

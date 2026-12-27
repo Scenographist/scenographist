@@ -235,4 +235,4 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `usage_events` | `migrations/0053_usage_events.sql` | 2 | `job_id`, `attempt_id`, `unit`, `quantity`, `model`, `model_version`, `outcome`, `started_ms`, `ended_ms` |
 | `users` | `migrations/0001_initial_schema.sql` | 8 | `id`, `auth_provider`, `subscription_tier`, `subscription_status`, `created_at`, `updated_at`, `subscription_event_at`, `plan_period_start`, `plan_period_end`, `plan_ends_at`, `past_due_since`, `past_due_tier` |
 | `workspace_credit_reservations` | `migrations/0049_credit_ledger.sql` | 1 | `job_id`, `quote_id`, `quote_version`, `cap_microcredits`, `settlement_event_id`, `settled_microcredits`, `created_at`, `incurred_microcredits`, `rate_version`, `usage_scope`, `project_id` |
-| `workspace_credit_wallets` | `migrations/0049_credit_ledger.sql` | 1 | `funded_microcredits`, `settled_microcredits`, `debt_microcredits` |
+| `workspace_credit_wallets` | `migrations/0049_credit_ledger.sql` | 1 | `funded_microcredits`, `spent_microcredits`, `debt_microcredits` |
