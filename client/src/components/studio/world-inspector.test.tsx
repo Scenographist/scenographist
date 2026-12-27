@@ -285,7 +285,11 @@ it("sends the price shown, and keeps the id of a press until its end is known", 
     [() => Response.json({}, { status: 202 }), false],
   ];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-    if (init?.method !== "POST") return Response.json(url.endsWith("/estimate") ? { ...estimate, approved: true } : []);
+    if (init?.method !== "POST") {
+      // Slow, so that the button is seen while the price is read again after `price_changed`.
+      if (sent.length) await new Promise((done) => setTimeout(done, 30));
+      return Response.json(url.endsWith("/estimate") ? { ...estimate, approved: true } : []);
+    }
     sent.push((JSON.parse(String(init.body)) as { confirm: (typeof sent)[number] }).confirm);
     return answers[sent.length - 1][0]();
   }));
