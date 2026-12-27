@@ -171,7 +171,7 @@
     },
     {
       "name": "0049_credit_ledger.sql",
-      "sha256": "5556aa5fc1365b9a5a233895c6910a622f1f6c2985540a5f26a8daaa342671b0"
+      "sha256": "b448db0f2844a537d1f155cba42e7f19056a250ee14dec9fde14130ae03a9c81"
     },
     {
       "name": "0052_plan_periods.sql",

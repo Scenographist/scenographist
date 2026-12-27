@@ -11,7 +11,7 @@ import {
   type ShowcaseItem,
 } from "./landing-content";
 
-import { PLAN_IDS, planInfo, type PlanId } from "@shared/plans";
+import { FREE_PLAN, PLAN_IDS, planInfo, type PlanId } from "@shared/plans";
 import { PlanPricesNotice, usePlanPrices } from "@/components/billing/plan-prices";
 import { planPriceText, productForTier, type StripeProduct } from "@/lib/plan-checkout";
 
@@ -185,9 +185,9 @@ function Plans() {
                 <div className="text-[13px] text-muted-foreground">Price unavailable</div>
               )}
               {plan.description && <p className="m-0 text-[13px] leading-relaxed text-muted-foreground">{plan.description}</p>}
-              {plan.price || plan.tier === "concept" ? (
+              {plan.price || plan.tier === FREE_PLAN ? (
                 <a
-                  href={plan.tier === "concept" ? "/login" : `/login?next=checkout&tier=${plan.tier}`}
+                  href={plan.tier === FREE_PLAN ? "/login" : `/login?next=checkout&tier=${plan.tier}`}
                   className={`mt-auto self-start rounded px-3.5 py-2 text-[12.5px] font-medium ${
                     plan.highlighted
                       ? "border border-primary bg-primary text-primary-foreground hover:shadow-[0_0_0_4px_hsl(var(--primary)/.2)]"

@@ -35,7 +35,7 @@ import {
   type BreakdownModel,
 } from "../services/breakdown";
 import { CREDIT } from "../services/pricing";
-import { callReserved, confirmCall, submitted } from "../services/job-credits";
+import { callIdOf, callReserved, confirmCall, submitted } from "../services/job-credits";
 import { confirmationSchema } from "../../shared/confirmation";
 import { canonicalJson } from "../../shared/export/take-publication";
 import { rateLimit } from "../middleware/rateLimit";
@@ -184,6 +184,17 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       ),
       userId = c.get("userId");
     await ownedProject(c.env.DB, input.projectId, userId);
+    const asked = (b: typeof input | Breakdown) =>
+      canonicalJson([b.projectId, b.brief, b.discipline, b.referenceKeys, b.fixedDimensions ?? null]);
+    const repeated = (first: Breakdown) => {
+      if (asked(first) !== asked(input))
+        throw new ApiError(409, "This confirmation was already used for a different request.", { reason: "operation_reused" });
+      return c.json(response(first), 200);
+    };
+    // Before the price: it may have changed since, and confirming the new one would pay twice.
+    const made = confirm && `breakdown-${await callIdOf(userId, confirm)}`;
+    if (made && await c.env.DB.prepare("SELECT 1 FROM breakdowns WHERE id = ? AND user_id = ?").bind(made, userId).first())
+      return repeated(await ownedBreakdown(c.env.DB, made, userId));
     assertModel(c.env, input.referenceKeys.length);
     await requireEntitlement(c.env, userId, "generation.kinds", "breakdown");
     const callId = await confirmCall(userId, breakdownJob(input.referenceKeys.length), confirm);
@@ -215,14 +226,7 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
         time,
       )
       .run();
-    if (!stored.meta.changes) {
-      const first = await ownedBreakdown(c.env.DB, id, userId);
-      const asked = (b: typeof input | Breakdown) =>
-        canonicalJson([b.projectId, b.brief, b.discipline, b.referenceKeys, b.fixedDimensions ?? null]);
-      if (asked(first) !== asked(input))
-        throw new ApiError(409, "This confirmation was already used for a different request.", { reason: "operation_reused" });
-      return c.json(response(first), 200);
-    }
+    if (!stored.meta.changes) return repeated(await ownedBreakdown(c.env.DB, id, userId));
     await runBreakdown(c.env, id, model, callId);
     return c.json(response(await ownedBreakdown(c.env.DB, id, userId)), 201);
   });
@@ -237,11 +241,11 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       current = await readBreakdown(c.env, c.req.param("id"), userId);
     if (current.status !== "failed")
       throw new ApiError(409, "Only a failed breakdown can be retried");
+    // The same press again: it ran, and ended as the row says. Before the price, which may have changed since.
+    if (confirm && (await callReserved(c.env, userId, await callIdOf(userId, confirm)))) throw submitted(confirm.credits);
     assertModel(c.env, current.referenceKeys.length);
     await requireEntitlement(c.env, userId, "generation.kinds", "breakdown");
     const callId = await confirmCall(userId, breakdownJob(current.referenceKeys.length), confirm);
-    // The same press again: it ran, and ended as the row says.
-    if (callId && (await callReserved(c.env, userId, callId))) throw submitted(confirm!.credits);
     const claimed = await c.env.DB.prepare(
       "UPDATE breakdowns SET status='working', error=NULL, updated_at=? WHERE id=? AND user_id=? AND status='failed'",
     )
