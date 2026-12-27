@@ -55,6 +55,12 @@ export interface JobState extends TaskState {
   attempts: number;
   progress?: number;
   pollInFlight?: boolean;
+  /**
+   * Written before the row says "succeeded" and gone once the result is in the
+   * scene. An interruption in between is finished from here, and the job is not
+   * charged while it is set (services/job-credits.ts).
+   */
+  finishing?: { stored: StoredOutputs; result: PollResult };
 }
 
 const STATE_KEY = "job";
@@ -216,6 +222,15 @@ export class GenerationJob implements DurableObject {
       return Response.json({ ok: true });
     }
 
+    // Asked before a finished job is charged. True while its result may not be
+    // in the scene yet; then the alarm that finishes it is armed again.
+    if (url.pathname === "/undelivered" && request.method === "POST") {
+      const undelivered = !!(await this.state.storage.get(STATE_KEY));
+      if (undelivered && (await this.state.storage.getAlarm()) === null)
+        await this.state.storage.setAlarm(Date.now() + ENQUEUE_DELAY);
+      return Response.json({ undelivered });
+    }
+
     if (url.pathname === "/status") {
       const job = await this.state.storage.get<JobState>(STATE_KEY);
       const unadmitted = await this.state.storage.get<UnadmittedOutputs>(UNADMITTED_KEY);
@@ -242,6 +257,7 @@ export class GenerationJob implements DurableObject {
     )
       .bind(job.jobId, job.userId)
       .first<{ status: string; cost_credits: number | null }>();
+    if (live?.status === "succeeded") return this.finishDelivery(job);
     if (!live || (live.status !== "queued" && live.status !== "running")) {
       await this.stopRemote(job);
       await this.endJob();
@@ -721,6 +737,9 @@ export class GenerationJob implements DurableObject {
           console.error(`Job ${job.jobId} thumbnail copy failed`);
         }
       }
+      // Outputs are left out: they can be large, and their files are stored now.
+      job.finishing = { stored, result: { status: result.status, meta: result.meta } };
+      await this.state.storage.put(STATE_KEY, { ...job, pollInFlight: true });
       const time = new Date().toISOString();
       const settled = await this.env.DB.prepare(
         "UPDATE generation_jobs SET status = 'succeeded', r2_key = ?, output_keys = ?, thumbnail_key = ?, progress = 100, finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('queued','running')",
@@ -752,7 +771,27 @@ export class GenerationJob implements DurableObject {
       return;
     }
     // Only once the result is in the scene: until then the job can still fail.
-    await settleJobCredits(this.env, job.userId, job.jobId);
+    await settleJobCredits(this.env, job.userId, job.jobId, { delivered: true });
+  }
+
+  /**
+   * The row says "succeeded" and this object still holds the job, so putting the
+   * result in the scene was interrupted. Doing it twice changes nothing.
+   */
+  private async finishDelivery(job: JobState): Promise<void> {
+    try {
+      if (!job.finishing) throw new Error("Nothing to deliver");
+      await findAdapter(job.kind, job.provider)?.finish?.(this.env, job, job.finishing.stored, job.finishing.result);
+    } catch {
+      console.error(`Job ${job.jobId} delivery failed after an interruption`);
+      // With the database away this throws too. The job is kept, and is tried again.
+      await this.fail(job, "Could not store the generated files", { settledHere: true });
+      return;
+    }
+    await this.state.storage.deleteAlarm();
+    await this.state.storage.deleteAll();
+    await this.notify(job, "succeeded", 100);
+    await settleJobCredits(this.env, job.userId, job.jobId, { delivered: true });
   }
 
   private async fail(
