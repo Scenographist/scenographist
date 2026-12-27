@@ -109,3 +109,12 @@ it('refuses invalid input before constructing a request', async () => {
   await expect(uploadProjectFile('p1', file(), { timeoutMs: 0 })).rejects.toMatchObject({ kind: 'validation' });
   expect(requests).toHaveLength(0);
 });
+
+it('a stop after the file was stored ends the wait for its small picture', async () => {
+  const photo = file(), controller = new AbortController();
+  vi.stubGlobal('createImageBitmap', () => new Promise(() => {}));
+  const pending = uploadProjectFile('p1', photo, { signal: controller.signal });
+  requests[0].respond(201, receipt(photo));
+  controller.abort();
+  await expect(pending).resolves.toEqual({ file: receipt(photo), duplicate: false });
+});

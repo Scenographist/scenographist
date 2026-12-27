@@ -28,9 +28,11 @@ let files: ProjectFile[], sources: EvidenceSource[], posts: { path: string; body
 let intercept: (path: string, method: string) => Response | Promise<Response> | undefined;
 /** The change is stored and its answer never arrives. */
 let loseAnswers: number;
+/** Files of each reference's earlier versions. */
+let earlier: Record<string, string[]>;
 
 beforeEach(() => {
-  files = []; sources = []; posts = []; pageSize = 50; loseAnswers = 0;
+  files = []; sources = []; posts = []; pageSize = 50; loseAnswers = 0; earlier = {};
   intercept = () => undefined;
   upload.mockReset();
   window.sessionStorage.clear();
@@ -50,7 +52,8 @@ beforeEach(() => {
         const at = sources.find((s) => s.id === version[1])!;
         if (at.version === body.baseVersion + 1 && at.fileId === body.fileId) answer = Response.json(at);
         else if (at.version !== body.baseVersion) return Response.json({ error: "This changed since you opened it. Reload and try again." }, { status: 409 });
-        else { Object.assign(at, { version: at.version + 1, fileId: body.fileId, needsReview: 2 }); answer = Response.json(at); }
+        else if (at.fileId === body.fileId) return Response.json({ error: "This is the same file" }, { status: 400 });
+        else { (earlier[at.id] ??= []).push(at.fileId); Object.assign(at, { version: at.version + 1, fileId: body.fileId, needsReview: 2 }); answer = Response.json(at); }
       } else {
         const there = sources.find((s) => s.fileId === body.fileId), held = files.find((f) => f.id === body.fileId)!;
         if (!there) sources.unshift(source(Number(held.id), held.name));
@@ -63,6 +66,8 @@ beforeEach(() => {
       const from = Number(url.searchParams.get("cursor") ?? 0), end = from + pageSize;
       return Response.json({ sources: sources.slice(from, end), next: end < sources.length ? String(end) : null });
     }
+    const one = sources.find((s) => path.endsWith(`/evidence/sources/${s.id}`));
+    if (one) return Response.json({ ...one, versions: [one.fileId, ...earlier[one.id] ?? []].map((fileId, n) => ({ version: one.version - n, fileId, createdAt: "" })), approvals: [], items: [] });
     if (path.endsWith("/evidence")) return Response.json({ results: [], more: false, conflicts: [], outdatedPins: [] });
     return new Response("not found", { status: 404 });
   }));
@@ -249,4 +254,164 @@ it("/references opens the last project, or lets a person choose", async () => {
   window.localStorage.setItem("scenographist:files:project", "p1");
   act(() => { show(); });
   await waitFor(() => expect(window.location.pathname).toBe("/projects/p1/references"));
+});
+
+/** Stop, Escape and leaving arrive when the server already has the file, while its small picture is still being saved. */
+const storesLate = (n: number) => {
+  let finish = () => {};
+  upload.mockImplementation(async (project: string, chosen: File) => {
+    const receipt = await stores(n)(project, chosen);
+    await new Promise<void>((resolve) => { finish = resolve; });
+    return receipt;
+  });
+  return () => act(async () => finish());
+};
+
+it("Stop after the file was stored keeps it in the project and adds no reference", async () => {
+  const finish = storesLate(5);
+  show();
+  await screen.findByTestId("references-empty");
+  press("+ Add a reference");
+  pick(picked());
+  press("Add");
+  fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+  await finish();
+  await screen.findByText("Stopped. Plan A-102.pdf is kept in the project’s files, but it was not added to Knowledge.");
+  expect(posts).toEqual([]);
+  expect(readUnconfirmed()).toEqual([]);
+  // Changing one's mind sends nothing again.
+  press("Add");
+  await screen.findByText(/is a reference in Gallery study/);
+  expect(upload).toHaveBeenCalledTimes(1);
+});
+
+it("leaving the page after the file was stored adds no reference", async () => {
+  const finish = storesLate(5);
+  const page = show();
+  await screen.findByTestId("references-empty");
+  press("+ Add a reference");
+  pick(picked());
+  press("Add");
+  await screen.findByRole("button", { name: "Stop" });
+  await waitFor(() => expect(files).toHaveLength(1));
+  page.unmount();
+  await finish();
+  expect(posts).toEqual([]);
+});
+
+it("the same file brings a deleted one back, and is not refused as a version", async () => {
+  sources = [source(5, "Plan A-101.pdf", { state: "missing", url: null })];
+  upload.mockImplementation(async (project: string, chosen: File) => {
+    Object.assign(sources[0], { state: "ready", url: `/api/projects/p1/files/${digest(5)}` });
+    return stores(5)(project, chosen);
+  });
+  show();
+  expect(await screen.findByText("Add the file again, or a newer version")).toBeTruthy();
+  press("+ Add a reference");
+  pick(picked("Plan A-101.pdf"));
+  fireEvent.click(screen.getByRole("radio", { name: /A new version of one/ }));
+  fireEvent.change(screen.getByLabelText("Which reference"), { target: { value: "src_5" } });
+  press("Add");
+  expect((await screen.findByText(/This is the file Plan A-101.pdf already has, so it is still version 1\./)).textContent).toContain("It can be opened.");
+  expect(posts).toEqual([]);
+  press("Done");
+  expect(await screen.findByRole("link", { name: "Plan A-101.pdf" })).toBeTruthy();
+});
+
+it("says that an empty list could not be refreshed", async () => {
+  upload.mockImplementation(stores(5));
+  show();
+  await screen.findByTestId("references-empty");
+  loseAnswers = 1;
+  intercept = (path, method) => method === "GET" && path.includes("/evidence/sources") ? Response.json({}, { status: 500 }) : undefined;
+  press("+ Add a reference");
+  pick(picked());
+  press("Add");
+  await screen.findByText(/The answer did not arrive/);
+  press("Cancel");
+  expect((await screen.findByRole("alert")).textContent).toContain("This list could not be refreshed. It may be out of date.");
+  intercept = () => undefined;
+  press("Try again");
+  expect(await screen.findByRole("link", { name: "Plan A-102.pdf" })).toBeTruthy();
+});
+
+it("search says that statements to check again are left out", async () => {
+  sources = [source(1, "Plan A-101.pdf", { needsReview: 1 })];
+  show();
+  fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "exit clear" } });
+  expect(await screen.findByText(/^No reference found\..*Statements to check again, or from a file that cannot be opened, are not searched\.$/)).toBeTruthy();
+});
+
+it("an earlier version is not an unused file, and the sheet names its reference", async () => {
+  sources = [source(2, "Plan A-101.pdf", { version: 2 })];
+  earlier = { src_2: [digest(1)] };
+  files = [file(2, "Plan A-102.pdf"), file(1, "Old plan.pdf"), file(3, "Wall texts.pdf")];
+  show();
+  const others = await screen.findByRole("region", { name: "Other files in this project · 1" });
+  expect(others.textContent).not.toContain("Old plan.pdf");
+  press("+ Add a reference");
+  press("Already in this project");
+  expect(screen.getByRole("radio", { name: /Old plan\.pdf.*An earlier version of Plan A-101\.pdf/ })).toBeTruthy();
+});
+
+it("a history that cannot be read never offers an earlier version as unused", async () => {
+  sources = [source(2, "Plan A-101.pdf", { version: 2 })];
+  earlier = { src_2: [digest(1)] };
+  files = [file(2, "Plan A-102.pdf"), file(1, "Old plan.pdf")];
+  intercept = (path) => path.endsWith("/sources/src_2") ? Response.json({}, { status: 500 }) : undefined;
+  show();
+  expect((await screen.findByRole("alert")).textContent).toContain("other files could not be loaded");
+  expect(screen.queryByText("Old plan.pdf")).toBeNull();
+  intercept = () => undefined;
+  press("Try again");
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+it("a refusal after the sheet was closed is said on the page, with the file ready to try again", async () => {
+  files = [file(2, "Plan A-102.pdf")];
+  let answer = (_: Response) => {};
+  intercept = (_, method) => method === "POST" ? new Promise<Response>((resolve) => { answer = resolve; }) : undefined;
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Use as a reference: Plan A-102.pdf" }));
+  press("Add");
+  await screen.findByText("Adding it to Knowledge…");
+  fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await act(async () => answer(Response.json({ error: "A project keeps up to 200 sources. Remove one first." }, { status: 409 })));
+  expect((await screen.findByRole("alert")).textContent).toContain("Plan A-102.pdf: A project keeps up to 200 sources.");
+  press("Try again");
+  expect((await screen.findByRole("radio", { name: /Plan A-102/ }) as HTMLInputElement).checked).toBe(true);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("dropping several files adds none, and does not call the earlier choice a retry", async () => {
+  show();
+  await screen.findByTestId("references-empty");
+  press("+ Add a reference");
+  pick(picked("A.pdf"));
+  fireEvent.drop(screen.getByTestId("add-reference"), { dataTransfer: { files: [picked("B.pdf"), picked("C.pdf")] } });
+  await screen.findByText("Add one file at a time. None of these was added.");
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Add" })).toBeTruthy();
+  expect(screen.getByText("A.pdf")).toBeTruthy();
+});
+
+it("keeps the chosen project file in the list after a lost answer", async () => {
+  files = [file(2, "Plan A-102.pdf")];
+  loseAnswers = 1;
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Use as a reference: Plan A-102.pdf" }));
+  press("Add");
+  await screen.findByText(/The answer did not arrive/);
+  // The refreshed list already has the reference.
+  await screen.findByTestId("source-src_2");
+  expect((screen.getByRole("radio", { name: /Plan A-102/ }) as HTMLInputElement).checked).toBe(true);
+  expect(screen.queryByText(/No other files in this project/)).toBeNull();
+});
+
+it("tells how to reach this project's brief, and does not promise to open it", async () => {
+  intercept = (path) => path.endsWith("/brief-draft") ? Response.json({ assertions: [{ id: "a", status: "confirmed", outputIds: ["o"], locator: { kind: "pdf", page: 2 }, intent: { role: "dimension", axis: "width", metres: 2, metresPerUnit: 1 } }] }) : undefined;
+  show();
+  const brief = await screen.findByRole("region", { name: "Read in the saved brief · 1" });
+  expect(brief.textContent).toContain("go to Scenes, choose Gallery study, then “Saved draft and experience details” and “Resume saved draft”.");
 });

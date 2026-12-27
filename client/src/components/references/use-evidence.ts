@@ -1,6 +1,6 @@
 /** Every call the Knowledge pages make to a project's private references (docs/project-evidence.md). */
 import { useCallback } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ProjectFile } from "@shared/files";
 import type { EvidenceSearch, EvidenceSource, EvidenceSourceDetail } from "@shared/project-evidence";
 import { projectFilesKey } from "@/components/project/project-files-panel";
@@ -27,6 +27,22 @@ async function allSources(projectId: string): Promise<EvidenceSource[]> {
 // Files, Draw and other tabs change these lists too, so each visit reads them again.
 export const useSources = (projectId: string) =>
   useQuery({ queryKey: [...evidenceKey(projectId), "sources"], queryFn: () => allSources(projectId), staleTime: 0 });
+export const loadSource = async (projectId: string, sourceId: string) =>
+  await (await apiRequest("GET", `${base(projectId)}/sources/${encodeURIComponent(sourceId)}`)).json() as EvidenceSourceDetail;
+/** Files of earlier versions, with the name of their reference. The list route gives only the current file. */
+export const useEarlierFiles = (projectId: string, sources: EvidenceSource[] = []) =>
+  useQueries({
+    queries: sources.filter((source) => source.version > 1).map((source) => ({
+      // Not under evidenceKey: the history up to one version never changes, so a refresh need not read it again.
+      queryKey: ["/api/projects", projectId, "evidence-history", source.id, source.version],
+      queryFn: () => loadSource(projectId, source.id), staleTime: Infinity,
+    })),
+    combine: (all) => ({
+      names: all.every((one) => one.data) ? new Map(all.flatMap(({ data }) => data!.versions.map((v) => [v.fileId, data!.name] as const))) : undefined,
+      failed: all.some((one) => !one.data && (one.isError || one.isPaused)),
+      retry: () => all.forEach((one) => { if (!one.data) void one.refetch(); }),
+    }),
+  });
 export const useProjectFiles = (projectId: string) =>
   useQuery<ProjectFile[]>({ queryKey: projectFilesKey(projectId), staleTime: 0 });
 /** The brief keeps its own statements; null when the project has no saved brief. */

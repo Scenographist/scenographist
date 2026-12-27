@@ -66,7 +66,8 @@ for (const [width, height] of [[1440, 900], [768, 1024], [390, 844]]) test(`refe
   await page.getByRole("button", { name: "Clear the search" }).click();
 
   // A file the project already holds becomes the next version; what was read in the old one needs another look.
-  await context.request.post(`${api}/files`, { data: (await pdf("x", 400)).buffer, headers: { "Content-Type": "application/pdf", "X-Filename": "Plan%20A-102.pdf" } });
+  const second = await pdf("Plan A-102.pdf", 400);
+  await context.request.post(`${api}/files`, { data: second.buffer, headers: { "Content-Type": "application/pdf", "X-Filename": "Plan%20A-102.pdf" } });
   await page.reload();
   await page.getByRole("button", { name: "Use as a reference: Plan A-102.pdf" }).click();
   await sheet.getByRole("radio", { name: /A new version of one/ }).check();
@@ -78,10 +79,29 @@ for (const [width, height] of [[1440, 900], [768, 1024], [390, 844]]) test(`refe
   await sheet.getByRole("button", { name: "Done" }).click();
   await expect(page.getByTestId(`source-${first.id}`)).toContainText("1 to check again");
   expect((await sources()).map((s) => s.version)).toEqual([2]);
+  // The first file belongs to the history now. What was read in it is not searched, and the page says so.
+  await expect(page.getByRole("button", { name: "Use as a reference: Plan A-101.pdf" })).toHaveCount(0);
+  await box.fill("exit clear");
+  await expect(page.getByText("No reference found. It does not look inside the files. Statements to check again, or from a file that cannot be opened, are not searched.")).toBeVisible();
+  await page.getByRole("button", { name: "Clear the search" }).click();
   expect(await violations(page, root)).toEqual([]);
   expect(await fits(page, root)).toBe(true);
   if (width === 390) expect(await small(page, root)).toEqual([]);
   await info.attach(`knowledge-${width}`, { body: await page.screenshot(), contentType: "image/png" });
+
+  // A deleted file comes back by adding it again, also when that is asked for as a new version.
+  const [replaced] = await sources();
+  expect((await context.request.delete(`${api}/files/${replaced.fileId}?confirm=used`)).ok()).toBe(true);
+  await page.reload();
+  await expect(page.getByTestId(`source-${first.id}`)).toContainText("File deleted");
+  await page.getByRole("button", { name: "+ Add a reference" }).click();
+  await sheet.getByTestId("input-reference-file").setInputFiles(second);
+  await sheet.getByRole("radio", { name: /A new version of one/ }).check();
+  await sheet.getByLabel("Which reference").selectOption({ index: 1 });
+  await sheet.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(sheet.getByText("This is the file Plan A-101.pdf already has, so it is still version 2. It can be opened.")).toBeVisible();
+  await sheet.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("link", { name: "Plan A-101.pdf" })).toBeVisible();
 
   // More opens the last project's Knowledge, and Back does not loop through /references.
   await page.goto("/dashboard");

@@ -10,7 +10,7 @@ import { errorStatus, serverReason } from "@/lib/request-reason";
 import { readUnconfirmed, writeUnconfirmed } from "@/lib/unconfirmed-uploads";
 import { cn } from "@/lib/utils";
 import { fileNote } from "./file-note";
-import { addSource, addVersion, useRefreshReferences } from "./use-evidence";
+import { addSource, addVersion, loadSource, useRefreshReferences } from "./use-evidence";
 
 type Step =
   | { at: "form" }
@@ -18,6 +18,8 @@ type Step =
   | { at: "adding" }
   /** `unsure`: the bytes may or may not have arrived, so the chosen file must not be dropped without a word. */
   | { at: "failed"; message: string; unsure?: boolean }
+  /** Nothing to repeat: the person stopped, or dropped several files. */
+  | { at: "note"; message: string }
   | { at: "done"; lead: string; text: string; url: string | null };
 
 const choice = "flex min-h-11 cursor-pointer items-start gap-3 rounded-md border bg-card px-3.5 py-3 text-sm";
@@ -37,17 +39,21 @@ function rememberUpload(projectId: string, file: File, unconfirmed: boolean) {
 }
 
 /** Add one file as a reference, or as a newer version of one (#546). Two steps, and both are safe to repeat. */
-export function AddReferenceSheet({ projectId, projectName, sources, files, filesFailed, onRetryFiles, initialFile, onClose, onAddedFocus }: {
+export function AddReferenceSheet({ projectId, projectName, sources, files, earlier, filesFailed, onRetryFiles, initialFile, onClose, onMissed, onAddedFocus }: {
   projectId: string;
   projectName: string;
   sources: EvidenceSource[];
   /** Files of the project that are not a reference now; undefined until they are read. */
   files: ProjectFile[] | undefined;
+  /** Files of earlier versions, with the name of their reference. */
+  earlier: Map<string, string> | undefined;
   filesFailed: boolean;
   onRetryFiles: () => void;
   /** Opened from a file the project already holds. */
   initialFile?: ProjectFile;
   onClose: () => void;
+  /** The addition failed after the sheet was closed. `file` is there when it can be tried again. */
+  onMissed: (missed: { message: string; file?: ProjectFile }) => void;
   /** Takes the focus after an addition: the button that opened the sheet goes when the lists change. */
   onAddedFocus: () => void;
 }) {
@@ -62,6 +68,7 @@ export function AddReferenceSheet({ projectId, projectName, sources, files, file
   const uploaded = useRef<{ file: File; record: ProjectFile }>();
   /** A version whose answer was lost is repeated from the same base, or it would count as another change. */
   const pendingVersion = useRef<{ sourceId: string; fileId: string; baseVersion: number }>();
+  const closed = useRef(false);
   const refresh = useRefreshReferences(projectId);
 
   const busy = step.at === "uploading" || step.at === "adding";
@@ -69,7 +76,13 @@ export function AddReferenceSheet({ projectId, projectName, sources, files, file
   const target = sources.find((source) => source.id === replaces);
   const ready = !!file && (replaces === null || !!target);
 
-  useEffect(() => () => transfer.current?.abort(), []);
+  // A file being added leaves the lists as soon as the server has it, but it is still the chosen one.
+  const offered = files && held && !files.some((item) => item.id === held.id) ? [held, ...files] : files;
+
+  useEffect(() => {
+    closed.current = false;
+    return () => { closed.current = true; transfer.current?.abort(); };
+  }, []);
   // The pressed button changes or goes, so the news takes the focus.
   useEffect(() => { if (step.at !== "form") state.current?.focus(); }, [step.at]);
   const unsure = step.at === "uploading" || (step.at === "failed" && !!step.unsure);
@@ -84,7 +97,7 @@ export function AddReferenceSheet({ projectId, projectName, sources, files, file
   const choose = (list: FileList | null) => {
     if (busy || !list?.length) return;
     setPlace("computer");
-    if (list.length > 1) return setStep({ at: "failed", message: "Add one file at a time. None of these was added." });
+    if (list.length > 1) return setStep({ at: "note", message: "Add one file at a time. None of these was added." });
     setChosen(list[0]);
     setStep({ at: "form" });
   };
@@ -100,6 +113,12 @@ export function AddReferenceSheet({ projectId, projectName, sources, files, file
       });
       uploaded.current = { file: picked, record };
       rememberUpload(projectId, picked, false);
+      if (controller.signal.aborted) {
+        // Stopped after the file was stored: it stays a project file and goes no further.
+        setStep({ at: "note", message: `Stopped. ${record.name} is kept in the project’s files, but it was not added to Knowledge.` });
+        void refresh();
+        return null;
+      }
       return record;
     } catch (error) {
       const mayBeThere = error instanceof ProjectFileUploadError && error.mayHaveCommitted;
@@ -118,9 +137,19 @@ export function AddReferenceSheet({ projectId, projectName, sources, files, file
     const otherName = file.name === record.name ? "" : ` This project already had the same file under the name ${record.name}.`;
     try {
       if (target) {
-        const again = pendingVersion.current;
-        const { baseVersion } = pendingVersion.current = again?.sourceId === target.id && again.fileId === record.id
-          ? again : { sourceId: target.id, fileId: record.id, baseVersion: target.version };
+        const last = pendingVersion.current, again = last?.sourceId === target.id && last.fileId === record.id ? last : undefined;
+        // Adding a deleted file again brings it back by itself, and the server refuses it as a new version.
+        if (target.fileId === record.id && !again) {
+          const now = await loadSource(projectId, target.id);
+          if (now.fileId === record.id) {
+            setStep({
+              at: "done", lead: `This is the file ${now.name} already has, so it is still version ${now.version}.`, url: now.url,
+              text: `${now.url ? "It can be opened." : "It cannot be opened."}${otherName}`,
+            });
+            return void refresh();
+          }
+        }
+        const { baseVersion } = pendingVersion.current = again ?? { sourceId: target.id, fileId: record.id, baseVersion: target.version };
         const saved = await addVersion(projectId, target.id, baseVersion, record.id);
         setStep({
           at: "done", lead: `${record.name} is now version ${saved.version} of ${saved.name}.`, url: saved.url,
@@ -143,7 +172,9 @@ export function AddReferenceSheet({ projectId, projectName, sources, files, file
         : serverReason((error as Error).message);
       // Not found: the file may have been deleted meanwhile, so it is sent again and nothing is said about it.
       if (status === 404) uploaded.current = undefined;
-      setStep({ at: "failed", message: status === 404 ? message : `${message} ${record.name} is kept in the project’s files.` });
+      const news = status === 404 ? message : `${message} ${record.name} is kept in the project’s files.`;
+      setStep({ at: "failed", message: news });
+      if (closed.current) onMissed({ message: `${record.name}: ${news}`, file: status === 404 ? undefined : record });
     }
     // Also after a refusal or a lost answer: the lists then say what the server holds.
     void refresh();
@@ -193,11 +224,12 @@ export function AddReferenceSheet({ projectId, projectName, sources, files, file
               <p>The project’s files could not be loaded.</p>
               <Button type="button" variant="outline" className="min-h-11" onClick={onRetryFiles}>Try again</Button>
             </div>
-          ) : !files ? <p role="status" className="text-sm text-muted-foreground">Reading the project’s files…</p>
-          : files.length === 0 ? <p className="text-sm text-muted-foreground">No other files in this project. Choose one from this device.</p>
+          ) : !offered ? <p role="status" className="text-sm text-muted-foreground">Reading the project’s files…</p>
+          : offered.length === 0 ? <p className="text-sm text-muted-foreground">No other files in this project. Choose one from this device.</p>
           : (
             <div role="radiogroup" aria-label="Which file" className="grid max-h-64 gap-2.5 overflow-y-auto sm:grid-cols-2">
-              {files.map((item) => <Choice key={item.id} name="reference-file" checked={held?.id === item.id} title={item.name} note={fileNote(item)}
+              {offered.map((item) => <Choice key={item.id} name="reference-file" checked={held?.id === item.id} title={item.name}
+                note={earlier?.has(item.id) ? `${fileNote(item)} · An earlier version of ${earlier.get(item.id)}` : fileNote(item)}
                 onPick={() => { setHeld(item); setStep({ at: "form" }); }} />)}
             </div>
           )}
@@ -219,12 +251,12 @@ export function AddReferenceSheet({ projectId, projectName, sources, files, file
         </fieldset>}
 
         <div ref={state} role="status" tabIndex={-1} data-testid="add-reference-state" className="focus:outline-none">
-          {step.at !== "form" && <div className={cn("space-y-3 rounded-md border px-4 py-3.5 text-sm", step.at === "failed" ? "border-status-draft" : "border-primary")}>
+          {step.at !== "form" && <div className={cn("space-y-3 rounded-md border px-4 py-3.5 text-sm", step.at === "failed" || step.at === "note" ? "border-status-draft" : "border-primary")}>
             {step.at === "uploading" ? <>
               <p className="break-words">Adding {file?.name}. Keep this page open until it is done.</p>
               <Progress className="h-1.5" aria-label={`Uploading ${file?.name}`} value={file?.size ? Math.round((step.loaded / file.size) * 100) : 0} />
             </> : step.at === "adding" ? <p>Adding it to Knowledge…</p>
-            : step.at === "failed" ? <p className="break-words">{step.message}</p>
+            : step.at === "failed" || step.at === "note" ? <p className="break-words">{step.message}</p>
             : <p className="break-words">{step.lead} <span className="text-muted-foreground">{step.text}</span></p>}
           </div>}
         </div>

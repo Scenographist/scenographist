@@ -8,7 +8,7 @@ import type { Project } from "@shared/schema";
 import { sourceName } from "@/components/dashboard/reference-conflicts";
 import { AddReferenceSheet } from "@/components/references/add-reference-sheet";
 import { fileNote } from "@/components/references/file-note";
-import { foldedWords, searchFits, useBriefStatements, useProjectFiles, useSources, useStatementSearch } from "@/components/references/use-evidence";
+import { foldedWords, searchFits, useBriefStatements, useEarlierFiles, useProjectFiles, useSources, useStatementSearch } from "@/components/references/use-evidence";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -33,7 +33,7 @@ const placeLink = (url: string, locator: BriefReferenceAssertion["locator"]) =>
   locator.kind === "pdf" ? { href: `${url}#page=${locator.page}`, text: `Open page ${locator.page}` } : { href: url, text: "Open file" };
 
 function stateOf(source: EvidenceSource): { text: string; note?: string; warn?: boolean } {
-  if (source.state === "missing") return { text: "File deleted", note: "Add a new version to bring it back", warn: true };
+  if (source.state === "missing") return { text: "File deleted", note: "Add the file again, or a newer version", warn: true };
   if (source.state === "withdrawn") return { text: "Withdrawn", note: "Its safety check was withdrawn", warn: true };
   if (source.needsReview) return { text: `${source.needsReview} to check again`, note: "Read in an earlier version", warn: true };
   return { text: "Ready to open" };
@@ -97,12 +97,14 @@ function Library({ projectId, project, projects }: { projectId: string; project?
   const [text, setText] = useState("");
   /** Open with nothing chosen, or with a file the project already holds. */
   const [adding, setAdding] = useState<{ file?: ProjectFile } | null>(null);
+  const [missed, setMissed] = useState<{ message: string; file?: ProjectFile } | null>(null);
   const [allOthers, setAllOthers] = useState(false);
   const search = useRef<HTMLInputElement>(null), heading = useRef<HTMLHeadingElement>(null);
   const sourcesQuery = useSources(projectId), filesQuery = useProjectFiles(projectId), brief = useBriefStatements(projectId);
   const found = useStatementSearch(projectId, text);
-  const openAdd = useCallback(() => setAdding({}), []);
-  useShortcut({ id: "references-add", label: "Add a reference", key: "", run: openAdd, enabled: useCallback(() => sourcesQuery.isSuccess, [sourcesQuery.isSuccess]), group: "Knowledge" });
+  const earlier = useEarlierFiles(projectId, sourcesQuery.data);
+  const openAdd = useCallback((file?: ProjectFile) => { setMissed(null); setAdding({ file }); }, []);
+  useShortcut({ id: "references-add", label: "Add a reference", key: "", run: useCallback(() => openAdd(), [openAdd]), enabled: useCallback(() => sourcesQuery.isSuccess, [sourcesQuery.isSuccess]), group: "Knowledge" });
   useEffect(() => { if (project) writeLastProject(project.id); }, [project]);
 
   const sources = sourcesQuery.data;
@@ -110,7 +112,15 @@ function Library({ projectId, project, projects }: { projectId: string; project?
 
   const files = filesQuery.data, byFile = new Map(files?.map((file) => [file.id, file]));
   const used = new Set(sources?.map((source) => source.fileId));
-  const others = sources && files?.filter((file) => file.status !== "withdrawn" && !used.has(file.id));
+  // An earlier version belongs to its reference, so only the sheet still offers it, and says so.
+  const free = sources && earlier.names && files?.filter((file) => file.status !== "withdrawn" && !used.has(file.id));
+  const others = free?.filter((file) => !earlier.names?.has(file.id));
+  const othersFailed = (!files && (filesQuery.isError || filesQuery.isPaused)) || earlier.failed;
+  const retryOthers = () => { 
+    if (!files) void filesQuery.refetch();
+    // Its history also fails when a reference was removed elsewhere: the list then says so.
+    if (earlier.failed) { void sourcesQuery.refetch(); earlier.retry(); }
+  };
   const words = foldedWords(text), fits = searchFits(text);
   const named = (name: string) => { const folded = name.normalize("NFKC").toLowerCase(); return words.every((word) => folded.includes(word)); };
   // Until the answer for these words is here, only names count. An old answer never shows under new words.
@@ -120,6 +130,7 @@ function Library({ projectId, project, projects }: { projectId: string; project?
   const statements = (brief.data ?? []).filter((item) => named(`${briefWords(item)} ${sourceName(item)}`));
   const searching = words.length > 0 && fits && (!found.current || (found.isPending && found.fetchStatus === "fetching"));
   const searchLost = words.length > 0 && fits && found.current && !found.data && !searching;
+  const unsearched = sources?.some((source) => source.needsReview > 0 || source.state !== "ready");
   const title = project?.title ?? "this project";
 
   return (
@@ -129,7 +140,7 @@ function Library({ projectId, project, projects }: { projectId: string; project?
           <h1 ref={heading} tabIndex={-1} className="font-serif text-[2.75rem] leading-none focus:outline-none">Knowledge</h1>
           <p className="text-sm text-muted-foreground">Plans, photos and models this project refers to.</p>
         </div>
-        {!!sources?.length && <Button type="button" className="min-h-11 px-5" onClick={openAdd}>+ Add a reference</Button>}
+        {!!sources?.length && <Button type="button" className="min-h-11 px-5" onClick={() => openAdd()}>+ Add a reference</Button>}
       </div>
 
       <div className="flex flex-wrap items-end gap-3">
@@ -148,12 +159,14 @@ function Library({ projectId, project, projects }: { projectId: string; project?
             : !fits ? "Search for up to 8 words."
             : searching ? "Searching…"
             : searchLost ? "What was read could not be searched. Only names are shown."
-            : `${rows.length ? `Found in ${rows.length} ${rows.length === 1 ? "reference" : "references"}.` : "No reference found."} It does not look inside the files.${found.data?.more ? " There are more matches: add a word." : ""}`}
+            : `${rows.length ? `Found in ${rows.length} ${rows.length === 1 ? "reference" : "references"}.` : "No reference found."} It does not look inside the files.${found.data?.more ? " There are more matches: add a word." : ""}${unsearched ? " Statements to check again, or from a file that cannot be opened, are not searched." : ""}`}
         </p>
         {searchLost && <Button type="button" variant="outline" className="min-h-11" onClick={() => void found.refetch()}>Search again</Button>}
         {text && <Button type="button" variant="ghost" className="min-h-11" onClick={() => { setText(""); search.current?.focus(); }}>Clear the search</Button>}
       </div>}
 
+      {missed && !adding && <Failed onRetry={() => openAdd(missed.file)}>{missed.message}</Failed>}
+      {sources && (sourcesQuery.isRefetchError || sourcesQuery.isPaused) && <Failed onRetry={() => void sourcesQuery.refetch()}>This list could not be refreshed. It may be out of date.</Failed>}
       {!sources ? (sourcesQuery.isError || sourcesQuery.isPaused
         ? <Failed onRetry={() => void sourcesQuery.refetch()}>This project’s references could not be loaded. Nothing was changed.</Failed>
         : <p role="status" className="text-sm text-muted-foreground">Reading the references…</p>
@@ -161,22 +174,19 @@ function Library({ projectId, project, projects }: { projectId: string; project?
         <section aria-labelledby={`${id}-none`} data-testid="references-empty" className="space-y-3.5 rounded-md border border-dashed p-6 sm:p-8">
           <h2 id={`${id}-none`} className="font-serif text-[1.75rem] leading-tight">Nothing here yet</h2>
           <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">Add a plan, a photo or a model, and everything this project refers to is in one place, with its versions. Nothing reads the files: you open them here and check them yourself.</p>
-          <Button type="button" className="min-h-11 px-5" onClick={openAdd}>+ Add a reference</Button>
+          <Button type="button" className="min-h-11 px-5" onClick={() => openAdd()}>+ Add a reference</Button>
         </section>
-      ) : <>
-        {sourcesQuery.isRefetchError && <Failed onRetry={() => void sourcesQuery.refetch()}>This list could not be refreshed. It may be out of date.</Failed>}
-        {rows.length > 0 && <div className="overflow-hidden rounded-md border bg-card">
-          <table aria-label="References" className="w-full table-fixed border-separate border-spacing-0 text-sm [&_tbody_tr:last-child>*]:border-b-0">
-            <thead><tr>
-              <th scope="col" className={`${headClass} w-[60%] md:w-[48%]`}>Reference</th>
-              <th scope="col" className={headClass}>State</th>
-              <th scope="col" className={`${headClass} w-[10%] max-md:hidden`}>Version</th>
-              <th scope="col" className={`${headClass} w-[16%] max-md:hidden`}>Last changed</th>
-            </tr></thead>
-            <tbody>{rows.map((source) => <SourceRow key={source.id} source={source} file={byFile.get(source.fileId)} hits={hitsOf(source)} />)}</tbody>
-          </table>
-        </div>}
-      </>}
+      ) : rows.length > 0 && <div className="overflow-hidden rounded-md border bg-card">
+        <table aria-label="References" className="w-full table-fixed border-separate border-spacing-0 text-sm [&_tbody_tr:last-child>*]:border-b-0">
+          <thead><tr>
+            <th scope="col" className={`${headClass} w-[60%] md:w-[48%]`}>Reference</th>
+            <th scope="col" className={headClass}>State</th>
+            <th scope="col" className={`${headClass} w-[10%] max-md:hidden`}>Version</th>
+            <th scope="col" className={`${headClass} w-[16%] max-md:hidden`}>Last changed</th>
+          </tr></thead>
+          <tbody>{rows.map((source) => <SourceRow key={source.id} source={source} file={byFile.get(source.fileId)} hits={hitsOf(source)} />)}</tbody>
+        </table>
+      </div>}
 
       {statements.length > 0 && <section aria-labelledby={`${id}-brief`} className="space-y-3">
         <SectionTitle id={`${id}-brief`}>Read in the saved brief · {statements.length}</SectionTitle>
@@ -185,19 +195,19 @@ function Library({ projectId, project, projects }: { projectId: string; project?
             {briefWords(item)} <span className="text-muted-foreground">· {sourceName(item)} · {BRIEF_STATES[item.status]}</span>
           </li>)}
         </ul>
-        <p className="text-xs text-muted-foreground">These belong to the brief and have their own history. <Link href="/dashboard" className={linkClass}>Open the brief on Scenes</Link></p>
+        <p className="text-xs text-muted-foreground">These belong to the brief and have their own history. To open the brief, go to <Link href="/dashboard" className={linkClass}>Scenes</Link>, choose {title}, then “Saved draft and experience details” and “Resume saved draft”.</p>
       </section>}
       {brief.isError && <Failed onRetry={() => void brief.refetch()}>What was read in the saved brief could not be loaded.</Failed>}
 
-      {!words.length && sources && (!files && (filesQuery.isError || filesQuery.isPaused)
-        ? <Failed onRetry={() => void filesQuery.refetch()}>The project’s other files could not be loaded.</Failed>
+      {!words.length && sources && (othersFailed
+        ? <Failed onRetry={retryOthers}>The project’s other files could not be loaded.</Failed>
         : !!others?.length && <section aria-labelledby={`${id}-others`} className="space-y-3">
           <SectionTitle id={`${id}-others`}>Other files in this project · {others.length}</SectionTitle>
           <ul className="rounded-md border bg-card px-4 text-sm">
             {others.slice(0, allOthers ? undefined : OTHERS_SHOWN).map((file) => <li key={file.id} className="flex flex-wrap items-center gap-x-4 border-b last:border-b-0">
               <span className="min-w-0 flex-[1_1_16rem] break-words py-2"><FileLink href={file.url}>{file.name}</FileLink>
                 <span className="block text-xs text-muted-foreground">{fileNote(file)} · {relativeTime(file.createdAt)}</span></span>
-              <Button type="button" variant="ghost" className="min-h-11 px-2 underline underline-offset-4" aria-label={`Use as a reference: ${file.name}`} onClick={() => setAdding({ file })}>Use as a reference</Button>
+              <Button type="button" variant="ghost" className="min-h-11 px-2 underline underline-offset-4" aria-label={`Use as a reference: ${file.name}`} onClick={() => openAdd(file)}>Use as a reference</Button>
             </li>)}
           </ul>
           {!allOthers && others.length > OTHERS_SHOWN && <Button type="button" variant="outline" className="min-h-11" onClick={() => setAllOthers(true)}>Show all {others.length}</Button>}
@@ -207,8 +217,8 @@ function Library({ projectId, project, projects }: { projectId: string; project?
         <span>Only you can see this page. No answer uses a reference yet.</span>
         <Link href="/help" className={linkClass}>Tutorials and shortcuts are in Help</Link>
       </p>
-      {adding && sources && <AddReferenceSheet projectId={projectId} projectName={title} sources={sources} files={others} filesFailed={!files && (filesQuery.isError || filesQuery.isPaused)}
-        onRetryFiles={() => void filesQuery.refetch()} initialFile={adding.file} onClose={() => setAdding(null)}
+      {adding && sources && <AddReferenceSheet projectId={projectId} projectName={title} sources={sources} files={free} earlier={earlier.names} filesFailed={othersFailed}
+        onRetryFiles={retryOthers} onMissed={setMissed} initialFile={adding.file} onClose={() => setAdding(null)}
         onAddedFocus={() => heading.current?.focus()} />}
     </div>
   );
