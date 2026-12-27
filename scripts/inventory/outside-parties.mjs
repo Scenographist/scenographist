@@ -65,7 +65,8 @@ Written by \`scripts/inventory/outside-parties.mjs\` from \`${SOURCE}\`. Edit th
 It is an engineering inventory for the owner and a lawyer. It is not the published list of
 #1335 and not legal text. CI fails when the code contacts a host, uses a Cloudflare resource, registers a
 provider or reads a setting that is not listed. It cannot see an address that exists only in
-a setting or comes back from a provider.
+a setting or comes back from a provider, a setting whose type is not plain text, or a
+service binding such as \`FILE_SCANNER\`.
 
 ## Who can receive data
 

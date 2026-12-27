@@ -4,7 +4,8 @@ Written by `scripts/inventory/outside-parties.mjs` from `policy/outside-parties.
 It is an engineering inventory for the owner and a lawyer. It is not the published list of
 #1335 and not legal text. CI fails when the code contacts a host, uses a Cloudflare resource, registers a
 provider or reads a setting that is not listed. It cannot see an address that exists only in
-a setting or comes back from a provider.
+a setting or comes back from a provider, a setting whose type is not plain text, or a
+service binding such as `FILE_SCANNER`.
 
 ## Who can receive data
 
@@ -17,7 +18,7 @@ a setting or comes back from a provider.
 | X sign-in | Lets people sign in with an X account | Received: X account id, name, picture address. Sent: the sign-in request | Someone chooses X to sign in | **not decided** | **not decided** | **not decided** |
 | Meshy | Makes 3D objects from text or an image | The prompt and, for an image request, the image | Someone starts such a job, and a key is set | **not decided** | **not decided** | **not decided** |
 | Tripo | Makes 3D objects and splits them into parts | The prompt, image or model of the job | Someone starts such a job, and a key is set | **not decided** | **not decided** | **not decided** |
-| World Labs | Makes 3D worlds | The prompt and any image of the job | Someone starts such a job, and a key is set | **not decided** | **not decided** | **not decided** |
+| World Labs | Makes 3D worlds | The prompt, any image of the job, and the name given to the world | Someone starts such a job, and a key is set | **not decided** | **not decided** | **not decided** |
 | GPU host for image to layout (RunPod in the code's comments) | Runs the SAM 3D model on a rented machine | The image of the job, through signed addresses that last two hours | Never yet: refused until the owner confirms the provider and sets an endpoint | **not decided** | **not decided** | **not decided** |
 
 People can also connect their own tools through [Connect](connect.md). Those read what the
@@ -34,7 +35,7 @@ each: where the master copy is kept, who holds it, when it was last changed and 
 | `SESSION_SECRET_PREVIOUS` | The value before the last rotation, for 12 hours | Delete it after 12 hours | Delete it at once |
 | `GOOGLE_CLIENT_SECRET` | Google sign-in | Add a second secret in Google Cloud, set it here, then delete the old one | Delete the old one first; sign-in with Google stops until the new one is set |
 | `X_CLIENT_SECRET` | X sign-in | Regenerate at X and set it here; sign-in with X fails in between | Regenerate at once |
-| `STRIPE_SECRET_KEY` | Payments and billing portal | Roll the key in Stripe with an overlap, set it here, then expire the old one | Expire at once, set checkout to paused, and review Stripe's request log |
+| `STRIPE_SECRET_KEY` | Payments and billing portal | Roll the key in Stripe with an overlap, set it here, then expire the old one | Expire it in Stripe at once and remove it here, which stops new payments, then set a new key and review Stripe's request log |
 | `STRIPE_WEBHOOK_SECRET` | Proves that a payment message comes from Stripe | Roll it in Stripe with an overlap and set it here within that time | Roll without an overlap; Stripe sends refused messages again |
 | `MESHY_API_KEY` | Meshy jobs | New key there, set it here, then delete the old one | Delete at once; running jobs can no longer be read |
 | `TRIPO_API_KEY` | Tripo jobs | New key there, set it here, then delete the old one | Delete at once; running jobs can no longer be read |

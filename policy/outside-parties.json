@@ -128,7 +128,7 @@
       "id": "worldlabs",
       "name": "World Labs",
       "purpose": "Makes 3D worlds",
-      "data": "The prompt and any image of the job",
+      "data": "The prompt, any image of the job, and the name given to the world",
       "sentWhen": "Someone starts such a job, and a key is set",
       "hosts": [
         "api.worldlabs.ai"
@@ -200,7 +200,7 @@
       "name": "STRIPE_SECRET_KEY",
       "purpose": "Payments and billing portal",
       "rotate": "Roll the key in Stripe with an overlap, set it here, then expire the old one",
-      "ifLeaked": "Expire at once, set checkout to paused, and review Stripe's request log"
+      "ifLeaked": "Expire it in Stripe at once and remove it here, which stops new payments, then set a new key and review Stripe's request log"
     },
     {
       "name": "STRIPE_WEBHOOK_SECRET",
