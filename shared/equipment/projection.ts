@@ -83,6 +83,31 @@ function first(list: Target[], d: Vec3): Hit | null {
   return best;
 }
 
+/** Image coordinates of a point relative to the lens, `z` metres along the axis. */
+const imagePoint = (beam: Beam, to: Vec3, z: number) => ({
+  u: (dot(to, beam.right) / z) * beam.p.throwRatio - beam.p.shiftX + 0.5,
+  v: ((dot(to, beam.up) / z) * beam.p.throwRatio * beam.p.pixelsWide) / beam.p.pixelsHigh - beam.p.shiftY + 0.5,
+});
+/** For each cell of the image, the targets whose outline reaches it, in their own order. A ray meets no others, so the result is the same. */
+function byCell(beam: Beam, list: Target[], columns: number, rows: number): Target[][] {
+  const out = Array.from({ length: columns * rows }, (): Target[] => []), edge = 1e-6;
+  for (const t of list) {
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (let k = 0; k < 8; k++) {
+      const c = rotate({ x: k & 1 ? t.half.x : -t.half.x, y: k & 2 ? t.half.y : -t.half.y, z: k & 4 ? t.half.z : -t.half.z }, t.solid.rotation);
+      const to = sub({ x: t.solid.centre.x + c.x, y: t.solid.centre.y + c.y, z: t.solid.centre.z + c.z }, beam.lens), z = dot(to, beam.ahead);
+      // Partly beside or behind the lens, it has no outline: it may be anywhere.
+      if (z < 1e-3) { u0 = v0 = 0; u1 = v1 = 1; break; }
+      const { u, v } = imagePoint(beam, to, z);
+      u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+    }
+    const i0 = Math.max(0, Math.floor((u0 - edge) * columns)), i1 = Math.min(columns - 1, Math.floor((u1 + edge) * columns));
+    const j0 = Math.max(0, Math.floor((v0 - edge) * rows)), j1 = Math.min(rows - 1, Math.floor((v1 + edge) * rows));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) out[j * columns + i].push(t);
+  }
+  return out;
+}
+
 /** One patch of the image on one flat face. `at` runs lower left, lower right, upper right, upper left. */
 export interface Patch { id: string; face: Face; uv: [number, number, number, number]; at: [Vec3, Vec3, Vec3, Vec3] }
 export interface Throw { projectorId: string; lens: Vec3; patches: Patch[]; /** Share of the image that lands on each object; a gauze also lets the light on, so these can pass 1 together. */ shares: Map<string, number>; /** Objects the lens is inside. */ buried: string[] }
@@ -98,10 +123,10 @@ export function throwImage(scene: Pick<Scene, "objects" | "bounds">, projector: 
   // The image passes a gauze and goes on, so each gauze is followed on its own, up to whatever stops the light first.
   const passes: { list: Target[]; only: string | null }[] = [{ list: opaque, only: null }, ...all.filter((t) => t.solid.gauze).map((t) => ({ list: [...opaque, t], only: t.solid.id }))];
   for (const { list, only } of passes) {
-    const cache = new Map<number, Hit | null>(), fine = 2 * 2 ** SPLITS, stride = COLUMNS * fine + 1;
+    const cache = new Map<number, Hit | null>(), fine = 2 * 2 ** SPLITS, stride = COLUMNS * fine + 1, near = byCell(beam, list, COLUMNS, ROWS);
     const hit = (i: number, j: number) => {
       const key = j * stride + i; let h = cache.get(key);
-      if (h === undefined) { h = first(list, beam.dir(i / (COLUMNS * fine), j / (ROWS * fine))); cache.set(key, h); }
+      if (h === undefined) { h = first(near[Math.min(ROWS - 1, Math.floor(j / fine)) * COLUMNS + Math.min(COLUMNS - 1, Math.floor(i / fine))], beam.dir(i / (COLUMNS * fine), j / (ROWS * fine))); cache.set(key, h); }
       return h;
     };
     const cell = (i: number, j: number, size: number) => {
@@ -137,7 +162,7 @@ export function reaches(projector: SceneObject, solids: Solid[], point: Vec3, on
   if (!p) return false;
   const beam = beamOf(projector, p), to = sub(point, beam.lens), z = dot(to, beam.ahead);
   if (z <= NEAR) return false;
-  const u = (dot(to, beam.right) / z) * p.throwRatio - p.shiftX + 0.5, v = ((dot(to, beam.up) / z) * p.throwRatio * p.pixelsWide) / p.pixelsHigh - p.shiftY + 0.5;
+  const { u, v } = imagePoint(beam, to, z);
   if (u < 0 || u > 1 || v < 0 || v > 1) return false;
   return !blockerFrom(beam.lens, solids, [on, projector.id])(to);
 }
@@ -203,12 +228,24 @@ export function surfaceCover(scene: Pick<Scene, "objects" | "bounds">, surface: 
 
 /** Results are kept per scene state, since the viewport and the Inspector ask for the same ones. */
 const kept = new WeakMap<Pick<Scene, "objects" | "bounds">, Map<string, Throw>>();
+/** The latest images by all they depend on: the projector and what its beam meets. Moving something out of the beam costs nothing. */
+const recent = new Map<string, Throw>(), RECENT = 24;
+function recentImage(scene: Pick<Scene, "objects" | "bounds">, o: SceneObject, solids: Solid[]): Throw | null {
+  const p = paramsOf(o, "projector");
+  if (!p) return null;
+  const key = JSON.stringify([o.id, o.position, o.rotation, o.size, p, targets(beamOf(o, p), solids, o.id).map((t) => t.solid)]);
+  const made = recent.get(key) ?? throwImage(scene, o, solids)!;
+  recent.delete(key);
+  recent.set(key, made);
+  if (recent.size > RECENT) recent.delete(recent.keys().next().value!);
+  return made;
+}
 export function sceneThrows(scene: Pick<Scene, "objects" | "bounds">): Map<string, Throw> {
   let map = kept.get(scene);
   if (!map) {
     map = new Map();
     const on = scene.objects.filter((o) => o.kind === "projector" && o.visible), solids = on.length ? solidsOf(scene) : [];
-    for (const o of on) { const t = throwImage(scene, o, solids); if (t) map.set(o.id, t); }
+    for (const o of on) { const t = recentImage(scene, o, solids); if (t) map.set(o.id, t); }
     kept.set(scene, map);
   }
   return map;
