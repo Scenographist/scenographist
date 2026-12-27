@@ -11,6 +11,7 @@ import { relativeTime } from "@/lib/relative-time";
 import { errorStatus } from "@/lib/request-reason";
 import { refreshSessions, sessionReason, sessionsKey } from "@/lib/sessions";
 import { cn } from "@/lib/utils";
+import { uuid } from "@/lib/uuid";
 import type { DashboardScene, ProjectListItem } from "@shared/schema";
 import type { SessionList } from "@shared/session-api";
 import type { Session } from "@shared/sessions";
@@ -56,7 +57,7 @@ export default function NewSession() {
     event.preventDefault();
     if (busy) return;
     if (!chosen) { setFailed("Choose a scene first."); return; }
-    const input = again ?? { operationId: crypto.randomUUID(), projectId: chosen.projectId, sceneId: chosen.id, title: name.trim() || usual };
+    const input = again ?? { operationId: uuid(), projectId: chosen.projectId, sceneId: chosen.id, title: name.trim() || usual };
     operation.current = { asked, input };
     setBusy(true);
     setFailed("");
