@@ -40,8 +40,8 @@ queues, the Pages project and the public address.
    that its live deployment has Functions, that these pass `/api` to this Worker, and that no Worker has
    the address as its own domain. It cannot see zone routes, so step 1 has a tick box for them. That fix is newer
    than the release, and the check on `main` cannot be used for `a182cc46`, because it requires the class
-   that `v3` adds. Commit `9f0a9f4917d4cba68184ef6fd4019d92022a4e26`
-   (branch `claude/s39-1348-a182-tools`) is `a182cc46` plus only this fix.
+   that `v3` adds. Commit `bc418849524e54fb17d32f7139ecc7a678db1d82`
+   (branch `claude/s39-1348-a182-tools`) is `a182cc46` plus only this fix and the staging script.
 2. **A deploy replaces variables and bindings with those in the config.** The production part of
    `wrangler.toml` has no AI binding. If the live Worker has one, or variables set in the dashboard,
    they disappear unless they are in the private config first. Secrets stay. With an AI binding the
@@ -87,7 +87,7 @@ With the read token. Two checkouts side by side:
 ```sh
 git worktree add --detach ../release a182cc46541ea7843041fdb375f8bb75e189850f
 git fetch origin claude/s39-1348-a182-tools
-git worktree add --detach ../release-tools 9f0a9f4917d4cba68184ef6fd4019d92022a4e26
+git worktree add --detach ../release-tools bc418849524e54fb17d32f7139ecc7a678db1d82
 cd ../release && npm ci
 ln -s "$PWD/node_modules" ../release-tools/node_modules
 echo wrangler.local.toml >> "$(git rev-parse --git-path info/exclude)"
@@ -210,97 +210,62 @@ run well for at least a day first.
 
 ## Staging first
 
-A rehearsal of going back needs something to go back to. So staging starts with the 8 December version
-(`4489feba`), and then gets release 1 by the steps above. All of this **writes** and creates resources,
-so it needs the owner's go-ahead. Use synthetic data only: a `pages.dev` address is public.
+**The owner chose this on 27 December.** It still needs the owner's go-ahead for a person to create the
+resources. A rehearsal of going back needs something to go back to, so staging starts with the
+8 December version (`4489feba`), and then gets release 1.
 
-Rehearsed locally: the check passes offline for both versions, and both package with a dry run.
+`scripts/deployment/staging.mjs` does it in five steps. It can create exactly five things: the database
+`scenographist-preview`, a private bucket, two queues and the Pages project `scenographist-staging`. The
+first deploy then makes the Worker `scenographist-preview`. Any other write, and any command that does not name staging, is refused
+before it is sent. It deletes nothing. Before each step that writes, it says what it will do and asks for the word
+`staging`. If a step stops, run the same step again after the cause is gone.
 
-First make `../release` and `../release-tools` with the commands of step 1. The staging token needs Edit on
-Workers Scripts, D1, Workers R2 Storage, Queues and Cloudflare Pages, because these steps create a bucket.
+Use synthetic data only: a `pages.dev` address is public.
 
-1. Create a D1 database, a private R2 bucket, a queue and its dead-letter queue with exactly the names
-   under `[env.preview]` in `wrangler.toml`, and an empty Pages project:
-   `npx wrangler pages project create scenographist-staging --production-branch main`.
-   Use the `pages.dev` address it gives; it can differ from the name.
-2. Make a third checkout, of the 8 December version:
+**Before:** a computer with Git, Node 22 and a clone of this repository, and a token for this one account
+with Edit on Workers Scripts, D1, Workers R2 Storage, Queues and Cloudflare Pages, and Read on Account
+Settings. Such a token can also change production and the other products in the account, because Cloudflare
+cannot limit it to one Worker. So give it an end date of a day or two, and use it for this only.
 
-   ```sh
-   git worktree add --detach ../staging-old 4489febadc783990fa0b67038d40c048bb729c26
-   cd ../staging-old && npm ci
-   cp wrangler.toml wrangler.local.toml
-   cp deployment/intent.example.json deployment/preview.local.json
-   node --import tsx ../release-tools/scripts/deployment/history.ts wrangler.local.toml
-   ```
+```sh
+git fetch origin main claude/s39-1348-a182-tools
+git worktree add --detach ../release-tools bc418849524e54fb17d32f7139ecc7a678db1d82
+node ../release-tools/scripts/deployment/staging.mjs prepare
+read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN
+```
 
-   The last command makes the list of migrations that this version lacks. Fill in the two files as in
-   step 1, but under `[env.preview]`, with `"target": "preview"`, the Pages address as `PUBLIC_ORIGIN`,
-   `"pagesProject": "scenographist-staging"` and `"newWorker": true`. Put
-   `{"SESSION_SECRET": "a new random value"}` in `deployment/preview.secrets.json` (`chmod 600`), never
-   the production value.
-3. Migrate, then deploy:
+If the token sees more than one account, also `export CLOUDFLARE_ACCOUNT_ID=THE_ACCOUNT_ID`. Then, one at a
+time, each with `node ../release-tools/scripts/deployment/staging.mjs` in front:
 
-   ```sh
-   for operation in migrate deploy; do
-     node --import tsx ../release-tools/scripts/deployment/operate.ts $operation --target preview \
-       --intent deployment/preview.local.json --config wrangler.local.toml \
-       --secrets-file deployment/preview.secrets.json --online || break
-   done
-   ```
+| Step | What it does | Then check by hand |
+| --- | --- | --- |
+| `create` | Creates the five resources and writes the private files | The address it prints |
+| `old` | Creates the tables, deploys the 8 December Worker and front end, runs the deploy check | Make an account with invented data, a scene and a take. Leave a tab open with an unsaved draft |
+| `release` | Refuses unless exactly 23 migrations wait. Copies the database, migrates, deploys the Worker, confirms that it is `a182cc46`, deploys the front end, runs the smoke test | The open tab saves its draft once. The scene and the take look the same. Sign-in, upload, download and one free export work. The eight issue checks |
+| `back` | Asks for the front-end rollback in the dashboard, then rolls the Worker back and confirms it | The scene and the take still open, also ones changed after the release |
+| `release` | Releases again. Nothing is left to migrate | The same checks |
 
-   The first line says `first deploy`, and the check warns `PAGES_INITIAL`, because Pages has nothing to
-   pass on yet. This exception exists for `preview` only.
-4. Copy the Pages folder and deploy from the copy. **Never deploy a checkout's own `cloudflare-pages`
-   folder to staging:** it names the production Worker.
+Record each result on #1348. The smoke test needs a browser once: `npx playwright install chromium` in
+`../release`.
 
-   ```sh
-   cp -r cloudflare-pages ../staging-pages
-   ```
+**Rehearsed on 27 December without Cloudflare:** `prepare` for real; `create` with stand-in answers, and
+the deploy check passes on the files it writes; the order, retries, refusals and going back in
+`staging.test.ts`. Not tried: a real token, and any real answer from Cloudflare.
 
-   In `../staging-pages/wrangler.toml`, set `name = "scenographist-staging"`,
-   `service = "scenographist-preview"` and `pages_build_output_dir = "../staging-old/dist/public"`. Then:
+**After:**
 
-   ```sh
-   (cd ../staging-pages && ../staging-old/node_modules/.bin/wrangler pages deploy ../staging-old/dist/public \
-     --project-name scenographist-staging --branch main --force)
-   ```
-5. Take `newWorker` out and run the check again. It must pass without `PAGES_INITIAL`. Then make a scene
-   and a take.
-6. In `../release`, do steps 1 to 5 above with these changes everywhere:
-
-   | Instead of | Use |
-   | --- | --- |
-   | `--env production`, `[env.production]` | `--env preview`, `[env.preview]` |
-   | `--target production` | `--target preview` |
-   | `deployment/production.local.json` | `deployment/preview.local.json` |
-   | `--project-name scenographist` | `--project-name scenographist-staging` |
-   | `"target": "production"`, `"pagesProject": "scenographist"` in the intent file | `"target": "preview"`, `"pagesProject": "scenographist-staging"` |
-   | `/PRIVATE/before-release-1.sql` | `/PRIVATE/staging-before-release-1.sql` |
-
-   The commands under "Going back" change in the same way.
-
-   `"newWorker"` is `false`. The smoke command keeps the word `production`: staging runs in that mode too.
-   Instead of the three `cloudflare-pages` lines of step 4, set `pages_build_output_dir` in
-   `../staging-pages/wrangler.toml` to `"../release/dist/public"` and run:
-
-   ```sh
-   (cd ../staging-pages && ../release/node_modules/.bin/wrangler pages deploy ../release/dist/public \
-     --project-name scenographist-staging --branch main --force)
-   ```
-7. Go back, look at the scene and the take, and release again. Record each result on #1348.
-
-- [ ] `deployment/preview.secrets.json` is deleted.
-- [ ] The staging token is deleted.
-- [ ] `../staging-pages` is deleted, and `../staging-old` with `git worktree remove --force ../staging-old`
-      (its private files go with it).
-- [ ] Production next: keep the `exclude` line for it. Otherwise remove `wrangler.local.toml` from the
+- [ ] The staging token is deleted in the dashboard.
+- [ ] `../staging-private` (the copy of the staging database) and `../staging-pages` are deleted, and `../staging-old`
+      with `git worktree remove --force ../staging-old` (its private files go with it).
+- [ ] Production next: steps 1 to 6 above, in the same `../release`, whose `wrangler.local.toml` still has
+      placeholders under `[env.production]`. Keep the `exclude` line. Otherwise remove `wrangler.local.toml` from the
       `exclude` file.
+- [ ] Decide whether staging stays. It has an hourly task and a public address.
 
 ## Needed from the owner
 
-1. Staging first, or straight to production. Recommended: staging first (#1350, #1317). Going back has
-   never been tried on Cloudflare, and #1348 asks for that before the release. It means creating a
-   database, a bucket, two queues, a Worker and a Pages project.
-2. A named person with Cloudflare access for steps 1 to 5.
+1. A go-ahead to create the staging resources above. #1348 asks for a tried way back before the release, and
+   going back has never been tried on Cloudflare (#1350, #1317).
+2. A named person with Cloudflare access, for staging and then for steps 1 to 5.
 3. If the live Worker has an AI binding: confirm the model's terms, or release without AI.
 4. A time, and who may decide to go back.

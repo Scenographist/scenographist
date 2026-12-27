@@ -90,7 +90,7 @@ check does not finish those parts.
 
 ## Still needed from the owner
 
-1. Staging first, or straight to production. On 27 December the owner asked to plan `a182cc46` first.
+1. A go-ahead to create staging. On 27 December the owner asked to plan `a182cc46` first, and to prepare staging first.
    That is not permission to deploy.
 2. The Cloudflare account and a staging copy (#1350, #1317).
 3. A named person for the deploy, the going-back rehearsal and the checks above.
