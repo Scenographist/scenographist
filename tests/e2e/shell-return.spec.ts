@@ -177,6 +177,31 @@ test('a remembered scene that was deleted is forgotten once Studio finds that ou
   await expect(page.getByTestId('link-workspace-studio')).toHaveAttribute('href', '/studio');
 });
 
+test('the rail does not offer a scene that was deleted, here or on another device', async ({ page, context }) => {
+  const { scene, project } = await harbour(context, 'return-deleted-scene');
+  const row = page.getByTestId('link-active-workspace');
+  await page.goto(`/studio/${scene.id}`);
+  await expect(page.locator('canvas')).toHaveCount(1);
+  await page.getByTestId('link-scenes').click();
+  await expect(row).toContainText('Last open scene');
+  await page.getByRole('button', { name: `Actions for ${scene.title}` }).first().click();
+  await page.getByRole('menuitem', { name: 'Delete…' }).click();
+  await page.getByRole('button', { name: 'Delete scene' }).click();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+
+  // A whole project deleted elsewhere takes its scenes with it.
+  const other = await (await context.request.post(`/api/projects/${project.id}/scenes`, { data: { title: 'South quay', discipline: 'stage' } })).json() as Scene;
+  await page.goto(`/studio/${other.id}`);
+  await expect(page.locator('canvas')).toHaveCount(1);
+  expect((await context.request.delete(`/api/projects/${project.id}`)).ok()).toBe(true);
+  const read = page.waitForResponse('**/api/dashboard/scenes');
+  await page.goto('/files');
+  await read;
+  await expect(page.getByTestId('rail-files')).toBeVisible();
+  await expect(row).toHaveCount(0);
+});
+
 test('phone: the workspace name is whole, Connect keeps the scene, Projects has Back, at 390x844', async ({ page, context }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 390, height: 844 });

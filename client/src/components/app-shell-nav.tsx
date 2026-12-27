@@ -93,18 +93,22 @@ const useSceneRead = (id: string | undefined) => useRead<"loaded" | "gone" | und
  * Connect is not written: its rail link is the way back to the scene. Nor is a
  * scene that has not loaded, and one that is gone is forgotten.
  */
-export function useLastWorkspace(): LastWorkspace | null {
+export function useLastWorkspace(): { last: LastWorkspace | null; forget: (scene: string) => void } {
   const { location, search, current } = useShellLocation();
   const account = useAuth().user?.id;
   const open = sceneIdOf(location);
   const read = useSceneRead(open);
   const [last, setLast] = useState(() => ({ account, value: readLastWorkspace(account) }));
+  const forget = useCallback((scene: string) => {
+    if (!account) return;
+    forgetScene(account, scene);
+    setLast({ account, value: readLastWorkspace(account) });
+  }, [account]);
   useEffect(() => {
     if (!account || !open || !read) return;
     if (read === "loaded") return writeOpenScene(account, open);
-    forgetScene(account, open);
-    setLast({ account, value: readLastWorkspace(account) });
-  }, [account, open, read]);
+    forget(open);
+  }, [account, open, read, forget]);
   useEffect(() => {
     if (!account || !current || current === "connect" || (open && read !== "loaded")) return;
     const value = { id: current, href: `${location}${search ? `?${search}` : ""}` };
@@ -112,7 +116,7 @@ export function useLastWorkspace(): LastWorkspace | null {
     setLast({ account, value });
   }, [account, current, location, search, open, read]);
   // Another account signed in here: what this one remembers, not the last one's.
-  return last.account === account ? last.value : readLastWorkspace(account);
+  return { last: last.account === account ? last.value : readLastWorkspace(account), forget };
 }
 
 const SCENES = ["/api/dashboard/scenes"];
@@ -124,7 +128,7 @@ const SCENES = ["/api/dashboard/scenes"];
  */
 export function useRailScene(on: boolean) {
   const { location, search, current } = useShellLocation();
-  const last = useLastWorkspace();
+  const { last, forget } = useLastWorkspace();
   const account = useAuth().user?.id;
   const here = sceneIdOf(location), before = last ? sceneIdOf(last.href) : undefined;
   // Operations and the Studio's scene list replace the last workspace; the tab still knows its scene.
@@ -137,7 +141,12 @@ export function useRailScene(on: boolean) {
   });
   // After a reload only the address is known: the name is in the list Scenes and Commands read.
   const list = useQuery<DashboardScene[]>({ queryKey: SCENES, enabled: on && !!id && !here && !read, staleTime: 30_000 });
-  if (!id || gone) return null;
+  // Deleted here or on another device. A list that is loading, waiting or failed says nothing about it.
+  const deleted = !!id && !here && !read && list.isSuccess && list.fetchStatus === "idle" && !list.data.some((s) => s.id === id);
+  useEffect(() => {
+    if (deleted) forget(id);
+  }, [deleted, id, forget]);
+  if (!id || gone || deleted) return null;
   const name = read ?? list.data?.find((s) => s.id === id)?.title;
   const href = here ? location : before ? last!.href : workspaceHref("studio", id)!;
   const review = here ? current === "review" : before && last!.id === "review";
@@ -400,19 +409,27 @@ function MoreLink({ href, testId, children, onPick, current }: { href: string; t
 /** The jobs list holds the newest 50; older ones may be active too. */
 const JOBS_LISTED = 50;
 const JOBS = "/api/generate/jobs";
+// A key of its own: Studio's Outputs reads this list once, and must not be given an older one from here.
+const JOBS_COUNT = [JOBS, "count"];
 
 /** "2 running", "50+ queued", or nothing when there are none. A failed read says so, never none. */
 function useJobsNote(statuses: string[], options: { staleTime: number; enabled?: boolean; refetchOnWindowFocus?: boolean }) {
-  // A key of its own: Studio's Outputs reads this list once, and must not be given an older one from here.
-  const jobs = useQuery<{ status: string }[]>({ queryKey: [JOBS, "count"], queryFn: async () => (await apiRequest("GET", JOBS)).json(), ...options });
+  const jobs = useQuery<{ status: string }[]>({ queryKey: JOBS_COUNT, queryFn: async () => (await apiRequest("GET", JOBS)).json(), ...options });
   if (jobs.isError || jobs.isPaused) return "Count unavailable";
   const count = (status: string) => (jobs.data ?? []).filter((job) => job.status === status).length;
   const least = (jobs.data?.length ?? 0) >= JOBS_LISTED ? "+" : "";
   return statuses.filter(count).map((status) => `${count(status)}${least} ${status}`).join(" · ");
 }
-/** Beside Renders in the rail. No timer: it is read again on focus, and on a new page after 30 seconds. */
+/** Beside Renders in the rail. No timer: it is read again when the tab is shown again, and on a new page after 30 seconds. */
 export function RunningNote({ on }: { on: boolean }) {
   return <>{useJobsNote(["running"], { enabled: on, staleTime: 30_000, refetchOnWindowFocus: true })}</>;
+}
+/** For the Renders page: how many it shows running. The rail beside it reads its count again when that changes. */
+export function useRunningShown(running: number | undefined) {
+  const client = useQueryClient();
+  useEffect(() => {
+    if (running !== undefined) void client.invalidateQueries({ queryKey: JOBS_COUNT });
+  }, [client, running]);
 }
 
 /**

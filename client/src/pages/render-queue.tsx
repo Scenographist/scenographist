@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearch } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
+import { useRunningShown } from "@/components/app-shell-nav";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Progress } from "@/components/ui/progress";
@@ -440,6 +441,8 @@ export default function RenderQueue() {
     [flat.data, filters.scene, filters.status],
   );
   const scenes = useMemo(() => tree.data?.scenes ?? [], [tree.data]);
+  const shownJobs = view === "tree" ? tree.data && scenes.flatMap((s) => s.jobs) : flat.data;
+  useRunningShown(shownJobs?.filter((j) => j.status === "running").length);
   const jobsById = useMemo(() => {
     const map = new Map<string, JobChild>();
     for (const t of [all.data, tree.data]) for (const s of t?.scenes ?? []) for (const j of s.jobs) map.set(j.id, j);
