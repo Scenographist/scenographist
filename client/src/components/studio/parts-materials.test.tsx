@@ -102,20 +102,26 @@ it("explodes parts away from the object centre", () => {
   expect(explodedOffset({ position: { x: 0, y: 1, z: 0 } }, { x: 2, y: 1, z: -1 }, 0.5)).toEqual({ x: 1, y: 0, z: -0.5 });
 });
 
-it("from image shows not configured when the start route answers 503", async () => {
+it("from image starts nothing without a price, and shows not configured when the start route answers 503", async () => {
+  let estimate: object = { configured: false, price: null, unit: "credits" };
   vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x" }));
   vi.stubGlobal("fetch", vi.fn(async (url: string) =>
     url === "/api/assets"
       ? new Response(JSON.stringify({ key: "users/u/a.png" }), { status: 201 })
       : url.endsWith("/estimate")
-        ? new Response(JSON.stringify({ configured: false, price: null, unit: "credits" }))
+        ? new Response(JSON.stringify(estimate))
         : new Response(JSON.stringify({ error: "Image layout is not configured" }), { status: 503 }),
   ));
   wrap(<FromImage scene={scene} />);
   fireEvent.change(screen.getByLabelText("Reference image"), {
     target: { files: [new File([new Uint8Array([1])], "a.png", { type: "image/png" })] },
   });
-  await screen.findByText("Estimate unavailable · no price configured");
+  await screen.findByText("Estimate unavailable · no image-to-layout host is set up");
+  expect((screen.getByText("Make blockout") as HTMLButtonElement).disabled).toBe(true);
+  // The host was there when the price was read, and is gone when the work starts.
+  estimate = { configured: true, price: { credits: 12, minutes: 2 }, unit: "credits" };
+  fireEvent.click(screen.getByText("Check the price again"));
+  await screen.findByText("Estimate · 12 credits");
   fireEvent.click(screen.getByText("Make blockout"));
   await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/not configured/));
 });
