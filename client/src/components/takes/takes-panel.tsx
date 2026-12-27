@@ -21,6 +21,7 @@ import {
 } from "@shared/takes";
 import { apiRequest } from "@/lib/queryClient";
 import { serverReason as reasonText } from "@/lib/request-reason";
+import { focusFirstOf } from "@/lib/return-focus";
 import { sceneOutboxes } from "@/lib/scene-outbox";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
@@ -474,7 +475,7 @@ interface TakeRequest {
   take: Pick<Take, "id" | "number"> | null;
   /** Keep the working scene as a take of this scene before the restore or branch. */
   saveFirst?: boolean;
-  /** The take that was current before a restore or branch, for Go back. */
+  /** The take that was current before a restore or branch, or the one saved first, for Go back. */
   from?: string;
 }
 /** The actions that replace the working scene. */
@@ -529,7 +530,7 @@ export function TakesPanel({
     [rendering, setRendering] = useState<string | null>(null),
     [publishing, setPublishing] = useState<string | null>(null),
     [reviewing, setReviewing] = useState<string | null>(null),
-    [confirming, setConfirming] = useState<{ kind: Switch; take: Take; revision: number; changes: string; since?: number } | null>(null),
+    [confirming, setConfirming] = useState<{ kind: Switch; take: Take; revision: number; from?: string; changes: string; since?: number } | null>(null),
     [moved, setMoved] = useState<{ now: string; back: string; branchedFrom?: number } | null>(null);
   useEffect(() => {
     if (open && initialTakeId) setFocus(initialTakeId);
@@ -550,7 +551,8 @@ export function TakesPanel({
         return { data: await (await apiRequest(method, path, { baseRevision: saved.sceneRevision + 1 })).json(), saved };
       } catch (e) {
         // A branch can fail after its restore landed, so only a restore says what is Current.
-        throw new Error(`${serverReason(e as Error)}. The working scene was saved as Take ${saved.number}${kind === "restore" ? ", which is now Current" : ""}`);
+        const reason = `${serverReason(e as Error)}. The working scene was saved as Take ${saved.number}${kind === "restore" ? ", which is now Current" : ""}`;
+        throw Object.assign(new Error(reason), { savedId: saved.id });
       }
     },
     onSuccess: ({ data, saved }, request) => {
@@ -568,11 +570,11 @@ export function TakesPanel({
       // or branch is checked against the revision shown.
       return refresh();
     },
-    onError: (e: Error, request) => {
+    onError: (e: Error & { savedId?: string }, request) => {
       const reason = serverReason(e);
       if (request.kind === "rename")
         setRenameError(`Rename failed: ${reason}. Your typed name is kept; Save to retry or Cancel.`);
-      else setFailure({ request, reason });
+      else setFailure({ request: { ...request, from: e.savedId ?? request.from }, reason });
       // A branch can fail after its restore landed: reload so the markers shown are the server's.
       void refresh();
     },
@@ -603,13 +605,17 @@ export function TakesPanel({
   const takeAction = (kind: Switch | "approve", take: Take) => {
     if (kind === "approve") return send({ kind, method: "POST", path: `/api/takes/${take.id}/approve`, take });
     if (action.isPending || why(kind, take)) return;
-    if (working === "same") return switchTo(kind, take, scene.revision);
+    // A branch that failed after its restore landed left its own take Current:
+    // the way back is still the take before it.
+    const half = failure?.request.kind === "branch" && failure.request.take?.id === take.id && current?.id === take.id;
+    const from = half ? failure.request.from : current?.id;
+    if (working === "same") return switchTo(kind, take, scene.revision, from);
     // The scene holds work the current take does not, or that cannot be known.
     setFailure(null);
-    setConfirming({ kind, take, revision: scene.revision, changes, since: saved.data?.number });
+    setConfirming({ kind, take, revision: scene.revision, from, changes, since: saved.data?.number });
   };
-  const switchTo = (kind: Switch, take: Take, baseRevision: number, saveFirst = false) =>
-    send({ kind, method: "POST", path: `/api/takes/${take.id}/${kind}`, body: { baseRevision }, take, saveFirst, from: current?.id });
+  const switchTo = (kind: Switch, take: Take, baseRevision: number, from?: string, saveFirst = false) =>
+    send({ kind, method: "POST", path: `/api/takes/${take.id}/${kind}`, body: { baseRevision }, take, saveFirst, from });
   // Current names the take last saved or restored; the working scene can have
   // moved on since (#846). The snapshot never changes, so it is read once.
   const current = takes.find((t) => t.current);
@@ -638,10 +644,13 @@ export function TakesPanel({
         ? "your last changes are still being saved"
         : "";
   const waiting = unsaved || (working === "comparing" ? "comparing the working scene with the current take" : "");
+  const panel = useRef<HTMLDivElement>(null);
+  const confirmed = useRef<string | null>(null);
   const confirmSwitch = (saveFirst: boolean) => {
     if (!confirming) return;
+    confirmed.current = confirming.take.id;
     setConfirming(null);
-    switchTo(confirming.kind, confirming.take, confirming.revision, saveFirst);
+    switchTo(confirming.kind, confirming.take, confirming.revision, confirming.from, saveFirst);
   };
   const retry = (request: TakeRequest) => {
     const { kind } = request, take = takes.find((t) => t.id === request.take?.id);
@@ -753,6 +762,7 @@ export function TakesPanel({
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
+        ref={panel}
         side="right"
         className="w-full sm:w-[720px] sm:max-w-[720px] overflow-auto font-mono"
         // Escape in the rename field cancels the rename; it must not also close the panel.
@@ -1089,7 +1099,15 @@ export function TakesPanel({
         )}
       </SheetContent>
       <AlertDialog open={!!confirming} onOpenChange={(next) => !next && setConfirming(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          // The button that asked is off while the request runs, so focus would
+          // land behind the panel. The contact sheet has no row: the panel then.
+          onCloseAutoFocus={() => {
+            const id = confirmed.current;
+            confirmed.current = null;
+            if (id) focusFirstOf([panel.current?.querySelector<HTMLElement>(`[data-take-row="${id}"]`), panel.current]);
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>
               {confirming?.kind === "branch" ? "Branch from" : "Restore"} Take {confirming?.take.number} over the working scene?

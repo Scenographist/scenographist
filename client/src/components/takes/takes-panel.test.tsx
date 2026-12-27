@@ -491,11 +491,11 @@ it("current take, one-take scene: can keep the working scene as a take before re
 
 it("current take: a refused restore keeps the reason, and Retry asks again instead of resending", async () => {
   replies["GET /api/takes/t4"] = { body: { ...takes[3], snapshot: { ...scene, objects: [platform(4)] } } };
-  replies["POST /api/takes/t4/restore"] = { status: 409, body: { error: "The working scene changed after you chose to restore" } };
+  replies["POST /api/takes/t4/restore"] = { status: 409, body: { error: "The working scene changed after you chose this take" } };
   await setup(null, undefined, changed);
   fireEvent.click(within(await restoreCurrent()).getByRole("button", { name: "Restore without saving" }));
   const alert = await screen.findByRole("alert");
-  expect(alert.textContent).toContain("Restore failed for Take 4: The working scene changed after you chose to restore.");
+  expect(alert.textContent).toContain("Restore failed for Take 4: The working scene changed after you chose this take.");
   fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
   expect(await screen.findByRole("alertdialog")).toBeTruthy();
   expect(posts()).toHaveLength(1);
@@ -600,6 +600,53 @@ it("after a branch that saved the scene first, Go back returns to that saved tak
   replies["GET /api/scenes/scene/takes"] = { body: { takes: [...takes.map((t) => ({ ...t, current: false })), kept, branch] } };
   fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Save a take, then branch" }));
   expect((await screen.findByRole("button", { name: "Go back to Take 5" })).closest("[role=status]")!.textContent)
+    .toContain("The scene is now Take 6, branched from Take 1.");
+});
+
+it("after the question is answered, focus stays in the panel: on the take, or on the panel when no row is shown", async () => {
+  replies["GET /api/takes/t4"] = { body: { ...takes[3], snapshot: { ...scene, objects: [platform(4)] } } };
+  replies["POST /api/takes/t1/restore"] = { status: 409, body: { error: "The working scene changed after you chose this take" } };
+  await setup(null, undefined, changed);
+  const panel = screen.getByRole("dialog", { name: "Takes" });
+  const answer = async (button: HTMLElement, choice: string) => {
+    button.focus();
+    fireEvent.click(button);
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: choice }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  };
+  await answer(await ready(1, "Restore"), "Cancel");
+  await waitFor(() => expect(document.activeElement).toBe(within(row(1)).getByRole("button", { name: "Restore" })));
+  await answer(await ready(1, "Restore"), "Restore without saving");
+  await waitFor(() => expect(document.activeElement).toBe(within(row(1)).getByRole("button", { name: /^Take 1 · / })));
+  fireEvent.click(screen.getByRole("button", { name: "Contact sheet" }));
+  await answer(within(await screen.findByRole("alert")).getByRole("button", { name: "Retry" }), "Restore without saving");
+  await waitFor(() => expect(document.activeElement).toBe(panel));
+});
+
+it.each([
+  ["saved first", "Save a take, then branch", 5, false],
+  ["not saved, then edited", "Branch without saving", 4, true],
+])("a branch that failed after its restore, %s: Retry keeps the way back to the take before it", async (_case, choice, back, edited) => {
+  replies["GET /api/takes/t4"] = { body: { ...takes[3], snapshot: { ...scene, objects: [platform(4)] } } };
+  const kept = take({ id: "t5", number: 5, sceneRevision: 9 }), branch = take({ id: "t6", number: 6, parentTakeId: "t1", current: true });
+  replies["POST /api/scenes/scene/takes"] = { body: kept };
+  replies["POST /api/takes/t1/branch"] = { status: 500, body: { error: "Unavailable" } };
+  replies["GET /api/takes/t1"] = { body: { ...takes[0], snapshot: edited ? scene : changed } };
+  await setup(null, undefined, changed);
+  fireEvent.click(await ready(1, "Branch from here"));
+  // The restore inside the branch landed: Take 1 is Current.
+  const landed = [...takes.map((t) => ({ ...t, current: t.id === "t1" })), kept];
+  replies["GET /api/scenes/scene/takes"] = { body: { takes: landed } };
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: choice }));
+  await screen.findByRole("alert");
+  await waitFor(() => expect(within(row(1)).getByText("Current")).toBeTruthy());
+  await ready(1, "Branch from here");
+  replies["POST /api/takes/t1/branch"] = { body: branch };
+  replies["GET /api/takes/t6"] = { body: { ...branch, snapshot: changed } };
+  replies["GET /api/scenes/scene/takes"] = { body: { takes: [...landed.map((t) => ({ ...t, current: false })), branch] } };
+  fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Retry" }));
+  if (edited) fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: choice }));
+  expect((await screen.findByRole("button", { name: `Go back to Take ${back}` })).closest("[role=status]")!.textContent)
     .toContain("The scene is now Take 6, branched from Take 1.");
 });
 

@@ -88,8 +88,10 @@ test('restoring or branching from another take keeps work that is in no take', a
   }
   const before = await items.count();
   await four.getByRole('button', { name: /^Branch from here/ }).click();
-  await question.getByRole('button', { name: 'Save a take, then branch' }).click();
+  await question.getByRole('button', { name: 'Save a take, then branch' }).press('Enter');
   await expect(items).toHaveCount(before + 2);
+  // The button that asked is off while the request runs; focus stays in the panel, on that take.
+  await expect(four.getByRole('button', { name: /^Take \d+ · Four metre deck/ })).toBeFocused();
   await expect.poll(width).toBe(4);
   // The kept work is one press away, and nothing is in no take now: no question.
   await page.getByRole('button', { name: /^Go back to Take/ }).click();
