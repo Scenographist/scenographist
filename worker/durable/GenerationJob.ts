@@ -236,7 +236,7 @@ export class GenerationJob implements DurableObject {
       const { storage } = this.state;
       const held = await storage.get([STATE_KEY, ENQUEUE_KEY, UNADMITTED_KEY]);
       if (!held.size) throw error;
-      console.error("Job recovery deferred");
+      console.error(`Job recovery deferred: ${error instanceof Error ? error.name : "unknown"}`);
       if ((await storage.getAlarm()) === null) await storage.setAlarm(Date.now() + ENQUEUE_DELAY);
     }
   }
