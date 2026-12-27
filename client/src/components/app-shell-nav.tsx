@@ -410,8 +410,8 @@ export function MoreMenu() {
       // Speaking and sketching a brief are part of New scene (they were Voice and Draw).
       // Named so that typing "new scene" still finds plain New scene first. Off while a
       // dialog is open: over New scene itself they would start it again and empty its brief.
-      registerShortcut({ id: "shell-new-scene-speak", label: "Speak a brief (New scene)", key: "", run: () => openNewScene({ brief: "", speak: true }), enabled: noDialogOpen, group: "Shell" }),
-      registerShortcut({ id: "shell-new-scene-sketch", label: "Sketch a reference (New scene)", key: "", run: () => openNewScene({ brief: "", sketch: true }), enabled: noDialogOpen, group: "Shell" }),
+      registerShortcut({ id: "shell-new-scene-speak", label: "Voice: speak a brief (New scene)", key: "", run: () => openNewScene({ brief: "", speak: true }), enabled: noDialogOpen, group: "Shell" }),
+      registerShortcut({ id: "shell-new-scene-sketch", label: "Draw: sketch a reference (New scene)", key: "", run: () => openNewScene({ brief: "", sketch: true }), enabled: noDialogOpen, group: "Shell" }),
       registerShortcut({ id: "shell-open-settings", label: "Open Settings", key: "", run: () => navigate("/settings"), group: "Shell" }),
     ];
     return () => offs.forEach((off) => off());

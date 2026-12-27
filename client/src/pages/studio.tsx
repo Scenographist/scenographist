@@ -934,7 +934,7 @@ export default function Studio() {
               disabled={query.pending}
             />
           ))
-        : `No ${mode.toLowerCase()} panel registered for ${scene.discipline}.`}
+        : `There are no extra ${mode} tools for ${scene.discipline} scenes.`}
       {!isolated && <EquipmentPalette scene={scene} selected={selected} onSelect={choose} onEdit={edit} disabled={query.pending} />}
       {!isolated && <StudioSound scene={scene} view={soundView} onView={setSoundView} open={soundOpen} onOpen={setSoundOpen} onEdit={edit} />}
     </div>
