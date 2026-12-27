@@ -4,6 +4,7 @@ import { strFromU8, unzipSync } from "fflate";
 import { beforeEach, expect, it } from "vitest";
 import { hashToken } from "../auth/session";
 import { exportFiles, EXPORTED, exportParts, NOT_EXPORTED } from "../services/account-export";
+import { quarantinePrefix } from "../services/project-quarantine";
 import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene } from "./scene-fixtures";
 
@@ -25,7 +26,12 @@ it("covers every table that names an account: exported, or left out for a stated
   const { results } = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'd1_%'").all<{ name: string }>();
   const columns = new Map<string, string[]>();
   for (const { name } of results) columns.set(name, (await env.DB.prepare(`PRAGMA table_info(${name})`).all<{ name: string }>()).results.map((c) => c.name));
-  const mine = [...columns].filter(([, c]) => c.includes("user_id")).map(([name]) => name);
+  // By the link to the account, not by the column's name: project_media_versions calls it tenant_id.
+  const mine: string[] = [];
+  for (const [name, c] of columns) {
+    const { results: keys } = await env.DB.prepare(`PRAGMA foreign_key_list(${name})`).all<{ table: string; on_delete: string }>();
+    if (c.includes("user_id") || keys.some((k) => k.table === "users" && k.on_delete === "CASCADE")) mine.push(name);
+  }
   expect(mine.filter((name) => !(name in EXPORTED) && !(name in NOT_EXPORTED))).toEqual([]);
   // A new secret column in an exported table has to be left out by name.
   for (const [name, { omit = [] }] of Object.entries(EXPORTED)) {
@@ -81,4 +87,16 @@ it("divides many files into parts that together hold each file once", async () =
     const got = (await Promise.all(parts.map((p) => exportFiles(env, user.id, p.first, p.last, limit)))).flat().map((e) => e.name);
     expect(got).toEqual(names.map((n) => `files/${n}`));
   }
+});
+
+it("leaves out private copies of uploads, and a file whose safety check was withdrawn (#363)", async () => {
+  await put(user, `projects/${projectId}/files/${"a".repeat(64)}`); await put(user, `projects/${projectId}/files/${"b".repeat(64)}`);
+  await env.BUCKET.put(`${await quarantinePrefix(user.id, projectId)}copy`, "refused");
+  await env.DB.prepare(
+    `INSERT INTO project_media_versions (project_id, tenant_id, source_id, revision, digest, byte_length, policy_version, verifier, media_type, state, attempts, created_at, updated_at)
+     VALUES (?1, ?2, 'project-file:synthetic:image/png', ?3, ?3, 1, 'v1', 'synthetic', 'image/png', 'revoked', 1, 0, 0)`,
+  ).bind(projectId, user.id, "b".repeat(64)).run();
+  const { files } = await links();
+  expect(files).toHaveLength(1);
+  expect(Object.keys(await unzip(await requestAs(user, files[0].url)))).toEqual([`files/projects/${projectId}/files/${"a".repeat(64)}`]);
 });

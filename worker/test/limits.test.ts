@@ -3,6 +3,7 @@ import { env } from "cloudflare:test";
 import { beforeEach, expect, it, vi } from "vitest";
 import app from "../index";
 import type { Env } from "../env";
+import { quarantinePrefix } from "../services/project-quarantine";
 import { TEST_ORIGIN, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 
 beforeEach(resetDatabase);
@@ -69,8 +70,8 @@ it("counts past the first page of a listing", async () => {
   const BUCKET = { list, head: async () => null, put: vi.fn() };
   const on = withSettings({ ACCOUNT_STORAGE_LIMIT_BYTES: String(LIMIT), BUCKET });
   expect((await send(alice, files, "POST", bytes(101, 1), on)).status).toBe(413);
-  // Two pages of the account's files, and one of its estimates.
-  expect(list).toHaveBeenCalledTimes(3);
+  // Two pages of the account's files, one of its estimates and one of its private copies.
+  expect(list).toHaveBeenCalledTimes(4);
   expect(BUCKET.put).not.toHaveBeenCalled();
 });
 
@@ -126,4 +127,21 @@ it("gives the room back when the file cannot be stored", async () => {
   const BUCKET = { list: async () => ({ objects: [], truncated: false }), head: async () => null, put: async () => { throw new Error("synthetic"); } };
   expect((await send(alice, files, "POST", bytes(10, 1), withSettings({ ACCOUNT_STORAGE_LIMIT_BYTES: String(LIMIT), BUCKET }))).status).toBe(500);
   expect(await env.DB.prepare("SELECT count(*) AS n FROM storage_holds").first("n")).toBe(0);
+});
+
+it("counts private copies of uploads in the figure and the limit, but not an earlier try of the same file (#363)", async () => {
+  const alice = await registerUser("alice@example.com"), bob = await registerUser("bob@example.com");
+  const files = `/api/projects/${await projectOf(alice)}/files`;
+  // Refused copies are kept, so each different file takes its own room.
+  const refusing = withSettings({ ACCOUNT_STORAGE_LIMIT_BYTES: String(LIMIT), FILE_SCANNING: "required", FILE_SCANNER_ID: "synthetic-scanner-1",
+    FILE_SCANNER: { fetch: async () => Response.json({ contentValid: true, clean: false, verifier: "synthetic-scanner-1" }) } });
+  const held = async (who: TestUser) => (await env.BUCKET.list({ prefix: await quarantinePrefix(who.id) })).objects.reduce((sum, o) => sum + o.size, 0);
+  expect((await send(alice, files, "POST", bytes(600, 1), refusing)).status).toBe(422);
+  expect(await held(alice)).toBe(600);
+  const { usedBytes, byCategory } = (await (await app.fetch(new Request(`${TEST_ORIGIN}/api/account/storage`, { headers: { Cookie: alice.cookie } }), refusing)).json()) as { usedBytes: number; byCategory: { uploads: number } };
+  expect([usedBytes, byCategory.uploads]).toEqual([600, 600]);
+  expect((await send(alice, files, "POST", bytes(600, 1), refusing)).status).toBe(422);
+  expect((await send(alice, files, "POST", bytes(401, 2), refusing)).status).toBe(413);
+  expect((await send(bob, `/api/projects/${await projectOf(bob)}/files`, "POST", bytes(401, 2), refusing)).status).toBe(422);
+  expect([await held(alice), await held(bob)]).toEqual([600, 401]);
 });
