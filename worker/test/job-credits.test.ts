@@ -3,12 +3,12 @@
  * charging on, a synthetic ceiling and synthetic providers; nothing is paid.
  */
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, primitive } from "./scene-fixtures";
 import { providerGlb } from "./fixtures/provider-assets";
 import worker from "../index";
-import { registerAdapter, type PollResult } from "../services/adapters";
+import { registerAdapter, type PollResult, type ProviderAdapter } from "../services/adapters";
 import { evaluateCapabilities } from "../services/capabilities";
 import { jobEvidence, sweepJobCredits } from "../services/job-credits";
 import { cancelJob, insertJob, retryJob } from "../services/jobs";
@@ -94,6 +94,56 @@ it("reserves before the job exists, and charges once when the result is stored",
   await expect(cancelJob(env, user.id, job.id)).rejects.toMatchObject({ status: 409 });
   await sweepJobCredits(env, Date.now() + HOUR);
   expect([await balance(), await incurred(job.id), await reservations()]).toEqual([PAID, PRICE, 1]);
+});
+
+describe("when the database goes away while the result is put in the scene", () => {
+  /** The first delivery loses the database; `later` is what every further one does. */
+  async function interrupted(later: () => Promise<void>) {
+    let away: { mockRestore(): void } | undefined;
+    const finish = vi.fn<NonNullable<ProviderAdapter["finish"]>>(later).mockImplementationOnce(async () => {
+      away = vi.spyOn(env.DB, "prepare").mockImplementation(() => { throw new Error("D1 is away"); });
+      throw new Error("D1 is away");
+    });
+    undo.push(registerAdapter({ kind: "object", provider: "tripo", secret: "TRIPO_API_KEY", start, poll, finish, cancel: async () => {} }));
+    const job = await running();
+    poll.mockResolvedValue(done);
+    await alarm(job.id).catch(() => undefined);
+    away!.mockRestore();
+    return { job, finish, status: () => env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ?").bind(job.id).first<string>("status") };
+  }
+
+  it("does not charge before the result has arrived, then delivers it and charges once", async () => {
+    const { job, finish, status } = await interrupted(async () => {});
+    expect(await status()).toBe("succeeded");
+    // The sweep comes first, a day later. It arms the job's alarm and charges nothing.
+    expect(await sweepJobCredits(env, Date.now() + 24 * HOUR)).toEqual({ checked: 1, settled: 0 });
+    expect(await balance()).toEqual(HELD);
+    expect(await alarm(job.id)).toBe(true);
+    // The second delivery gets the same files.
+    expect(finish).toHaveBeenCalledTimes(2);
+    expect(finish.mock.calls[1][2]).toEqual(finish.mock.calls[0][2]);
+    expect([await status(), await balance()]).toEqual(["succeeded", PAID]);
+    await sweepJobCredits(env, Date.now() + 24 * HOUR);
+    expect([await balance(), poll.mock.calls.length]).toEqual([PAID, 1]);
+  });
+
+  it("charges nothing when the result can no longer be delivered", async () => {
+    const { job, status } = await interrupted(async () => { throw new Error("Synthetic refusal"); });
+    await sweepJobCredits(env, Date.now() + HOUR);
+    await alarm(job.id);
+    expect([await status(), await balance(), await incurred(job.id)]).toEqual(["failed", FREE, PRICE]);
+  });
+
+  it("keeps the credits reserved while the job itself does not answer", async () => {
+    const { job } = await interrupted(async () => {});
+    vi.spyOn(env.GENERATION_JOB, "get").mockImplementationOnce(() => ({ fetch: async () => { throw new Error("no answer"); } }) as never);
+    expect(await sweepJobCredits(env, Date.now() + HOUR)).toEqual({ checked: 1, settled: 0 });
+    expect(await balance()).toEqual(HELD);
+    // The next sweep reaches it, and the job finishes.
+    await sweepJobCredits(env, Date.now() + HOUR);
+    await alarm(job.id);
+    expect(await balance()).toEqual(PAID);
+  });
 });
 
 it("refuses with nothing written: unfunded, too little, over a ceiling, or no ceiling approved", async () => {

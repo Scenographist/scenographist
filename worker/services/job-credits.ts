@@ -4,7 +4,7 @@
  * A priced job reserves its credits before its row is written, under the job's
  * own id, and is settled from the row it ends with. Only three endings settle:
  *
- *  - it finished and its files are stored: the full price;
+ *  - it finished and its result was delivered: the full price;
  *  - it provably never reached the provider: nothing;
  *  - the provider gave its final answer and there is no usable result: nothing,
  *    but the price counts towards the spend ceiling, as it does for images.
@@ -125,11 +125,23 @@ const settle = (env: Env, row: Ended) =>
   reconcileWorkspaceJob(env.DB, row.user_id, row.id, eventId(row.id),
     { id: row.quote_id, version: row.quote_version, capMicrocredits: row.cap_microcredits }, jobEvidence(row));
 
+/**
+ * A row says "succeeded" just before its result goes into the scene. Only the
+ * job's own object knows whether that also happened. No answer throws, and the
+ * credits stay reserved.
+ */
+async function undelivered(env: Env, row: Ended): Promise<boolean> {
+  if (row.status !== "succeeded") return false;
+  const res = await env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(row.id)).fetch("https://job/undelivered", { method: "POST" });
+  if (!res.ok) throw new Error("The job did not answer");
+  return ((await res.json()) as { undelivered: boolean }).undelivered;
+}
+
 /** Settle one job if it has ended. Never throws: the hourly sweep repeats it. */
-export async function settleJobCredits(env: Env, userId: string, jobId: string) {
+export async function settleJobCredits(env: Env, userId: string, jobId: string, { delivered = false } = {}) {
   try {
     const row = await env.DB.prepare(`${ENDED} AND r.user_id = ? AND r.job_id = ?`).bind(userId, jobId).first<Ended>();
-    return row ? await settle(env, row) : null;
+    return row && (delivered || !(await undelivered(env, row))) ? await settle(env, row) : null;
   } catch {
     console.error(`Credits of job ${jobId} are still reserved; the sweep will settle them`);
     return null;
@@ -148,6 +160,10 @@ export async function sweepJobCredits(env: Env, nowMs = Date.now(), limit = 200)
        AND g.cancellation_disposition IS NOT 'unverified' ORDER BY g.finished_at, g.id LIMIT ?`,
   ).bind(new Date(nowMs - HELD_AFTER_SECONDS * 1000).toISOString(), limit).all<Ended>();
   let settled = 0;
-  for (const row of results) if ((await settle(env, row)) === "settled") settled++;
+  for (const row of results) {
+    // One job that does not answer must not hold up the others.
+    const wait = await undelivered(env, row).catch(() => true);
+    if (!wait && (await settle(env, row)) === "settled") settled++;
+  }
   return { checked: results.length, settled };
 }
