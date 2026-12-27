@@ -12,6 +12,8 @@ export type AuditAction =
   | "admin.bootstrap"
   | "admin.grant"
   | "admin.revoke"
+  | "admin.settle-credits"
+  | "admin.adjust-credits"
   | "admin.end-access"
   | "admin.denied"
   | `fleet.${FleetAction}`;

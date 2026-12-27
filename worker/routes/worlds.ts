@@ -13,7 +13,9 @@ import { ApiError, badRequest } from "../lib/errors";
 import { objectId as newObjectId } from "../lib/ids";
 import { ownedScene, writeScene } from "../services/scene";
 import { readScene } from "../services/takes";
-import { insertJob, objectJobs, quoteJob } from "../services/jobs";
+import { confirmationSchema } from "../../shared/confirmation";
+import { confirmedRun, requireStudioPrice } from "../services/job-credits";
+import { insertJob, jobsById, objectJobs, pricedJob } from "../services/jobs";
 import { requireAdapter, updateWorldNode } from "../services/adapters";
 import { CREDIT, estimate } from "../services/pricing";
 import { blockoutLayout, layoutPrompt } from "../services/worldLayout";
@@ -40,6 +42,7 @@ const createSchema = z
     /** Regenerate an existing world node; omit to add a new one. */
     worldId: id.optional(),
     name: z.string().min(1).max(200).optional(),
+    confirm: confirmationSchema.optional(),
   })
   .strict();
 const scanSchema = z
@@ -102,7 +105,15 @@ worlds.get("/api/scenes/:id/worlds/estimate", async (c) => {
     const o = quote.objects.find((x) => x.quality === q)!;
     return { credits: o.credits, usd: Math.round(o.credits * CREDIT.usd * 100) / 100, minutes: o.minutes };
   };
-  return c.json({ provider: PROVIDER, unit: CREDIT.name, usdPerCredit: CREDIT.usd, draft: row("draft"), final: row("final") });
+  let refusal: { message: string; reason: string | null } | null = null;
+  try {
+    for (const quality of ["draft", "final"] as const) requireStudioPrice({ kind: "world", provider: PROVIDER, quality });
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    refusal = { message: error.message, reason: (error.details as { reason?: string } | undefined)?.reason ?? null };
+  }
+  // #1110: whether the owner approved these prices. Until then a request for a world is refused.
+  return c.json({ approved: !refusal, refusal, provider: PROVIDER, unit: CREDIT.name, usdPerCredit: CREDIT.usd, draft: row("draft"), final: row("final") });
 });
 
 /** Generate a world: 202 with the job; 503 before any write when not configured. */
@@ -146,7 +157,8 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
     referenceKey: input.referenceKey ?? null,
     request: { source: input.source, textPrompt, name },
   };
-  quoteJob(c.env, request as GenerationRequest);
+  const { confirm, ...asked } = input;
+  const result = await confirmedRun(c.env, userId, confirm, { world: scene.id, ...asked }, [pricedJob(c.env, request as GenerationRequest)], async (run) => {
   const generationTag = crypto.randomUUID();
   const node = await putWorld(c.env, userId, scene, input.worldId, name, {
     source: input.source,
@@ -162,6 +174,7 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
       projectId: scene.projectId,
       sceneId: scene.id,
       objectId: node.id,
+      run,
       prompt: input.prompt ?? textPrompt,
       request: {
         ...request,
@@ -169,7 +182,7 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
         request: { ...request.request, generationTag },
       } as GenerationRequest,
     });
-    return c.json({ job, world: node }, 202);
+    return { job, world: node };
   } catch (error) {
     await updateWorldNode(c.env, userId, scene.id, node.id, {
       generationTag,
@@ -179,6 +192,11 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
     }).catch(() => undefined);
     throw error;
   }
+  }, async (ids) => {
+    const [job] = await jobsById(c.env, userId, ids);
+    return { job, world: scene.objects.find((o) => o.id === job.objectId)! };
+  });
+  return c.json(result, 202);
 });
 
 /** The world's runs, newest first, so a failed run can be retried. */

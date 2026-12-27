@@ -13,6 +13,8 @@ import { decodeCursor, listAudit } from "../services/admin/audit";
 import { endUserAccess, grantAdmin, listGrants, revokeAdmin } from "../services/admin/grants";
 import { buildOverview, findIncident } from "../services/admin/overview";
 import { findPrivateShape, privateShapeMessage } from "../../shared/admin";
+import { adjustCredits, HELD_OUTCOMES, listHeldCredits, settleHeldCredits, type HeldOutcome } from "../services/admin/credits";
+import { reconcileCredits } from "../services/credit-ledger";
 import { recoverySection } from "../services/recovery/consistency";
 
 const admin = new Hono<AppEnv>();
@@ -45,6 +47,22 @@ const reason = z
     if (shape) ctx.addIssue({ code: "custom", message: privateShapeMessage(shape) });
   });
 const grantSchema = z.object({ userId: z.string().min(1).max(100), reason }).strict();
+const settleSchema = z
+  .object({
+    userId: z.string().min(1).max(100),
+    jobId: z.string().min(1).max(256),
+    outcome: z.enum(Object.keys(HELD_OUTCOMES) as [HeldOutcome, ...HeldOutcome[]]),
+    evidence: reason,
+  })
+  .strict();
+const adjustSchema = z
+  .object({
+    userId: z.string().min(1).max(100),
+    credits: z.number().int().refine((n) => n !== 0 && Math.abs(n) <= 1_000_000, "Give a whole number of credits other than zero"),
+    operationId: z.string().regex(/^[A-Za-z0-9_-]{16,100}$/, "An operation id is required"),
+    reason,
+  })
+  .strict();
 const revokeSchema = z.object({ reason }).strict();
 
 admin.get("/api/admin/overview", async (c) => c.json(await buildOverview(c.env)));
@@ -106,6 +124,25 @@ admin.post("/api/admin/grants/:userId/revoke", async (c) => {
   );
   return c.json({ grant });
 });
+
+/** Credits an unfinished request left reserved (#547): see services/admin/credits.ts. */
+admin.get("/api/admin/credits/held", async (c) => c.json(await listHeldCredits(c.env)));
+
+admin.post("/api/admin/credits/settle", async (c) => {
+  const parsed = settleSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
+  return c.json({ settled: await settleHeldCredits(c.env, actorOf(c), parsed.data) });
+});
+
+/** Add credits, or take unused ones back (#1078). Refused until the owner approves a limit. */
+admin.post("/api/admin/credits/adjust", async (c) => {
+  const parsed = adjustSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
+  return c.json({ adjusted: await adjustCredits(c.env, actorOf(c), parsed.data) });
+});
+
+/** Differences between the ledger, the balances, the reservations and the jobs (#1199). Changes nothing. */
+admin.get("/api/admin/credits/reconciliation", async (c) => c.json(await reconcileCredits(c.env.DB)));
 
 /** Offboarding (#580): ends sign-ins and connected apps, not the account. */
 admin.post("/api/admin/users/:userId/end-access", async (c) => {

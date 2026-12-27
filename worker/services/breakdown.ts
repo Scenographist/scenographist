@@ -1,3 +1,4 @@
+import { chargeCall } from "./job-credits";
 import { liveScene } from "../db/deleted";
 import { briefLengthRefusal } from "../../shared/brief-policy";
 import {
@@ -243,12 +244,17 @@ async function referenceImages(env: Env, keys: string[]) {
   }
   return images;
 }
+/** What one breakdown call is priced as. */
+export const breakdownJob = (referenceCount: number) =>
+  ({ kind: "breakdown", provider: breakdownProvider(referenceCount), quality: "draft" }) as const;
 /** A run that has not finished after this long was interrupted. */
 export const STALE_WORKING_MS = 3 * 60 * 1000;
 export async function runBreakdown(
   env: Env,
   id: string,
   model: BreakdownModel = defaultBreakdownModel,
+  /** From confirmCall(). Null when the call is not charged. */
+  callId: string | null = null,
 ) {
   const record = await env.DB.prepare("SELECT * FROM breakdowns WHERE id=?")
     .bind(id)
@@ -275,10 +281,17 @@ export async function runBreakdown(
     assertProvider(provider);
     if (provider === "workersai-vision")
       run.images = await referenceImages(env, breakdown.referenceKeys);
+    // A retry is a new press with its own id and price.
+    await chargeCall(env, record.user_id, callId, breakdownJob(breakdown.referenceKeys.length), async (call) => {
     let raw: unknown;
     try {
+      call.sent();
       raw = await model(env, breakdown, run);
+      call.answered();
     } catch (error) {
+      // An answer that could not be read, or a model the list refused before it was called.
+      if (error instanceof ApiError && error.status === 502) call.answered();
+      else if (error instanceof ApiError) call.refused();
       if (error instanceof ApiError && error.status === 502) throw error;
       // A model the list refuses is not a transient failure: keep its reason.
       if (error instanceof ApiError && (error.details as { capability?: string } | undefined)?.capability === "analysis.breakdown")
@@ -344,6 +357,7 @@ export async function runBreakdown(
       )
       .run();
     if (!accepted.meta.changes) throw new ApiError(409, "The breakdown run changed; its late response was discarded");
+    });
   } catch (error) {
     const failure =
       error instanceof ApiError
@@ -362,10 +376,11 @@ export async function runBreakdown(
       )
       .run();
     // A refusal by the model list or runtime policy keeps its capability and reason next to the run id.
-    const refused = failure.details as { capability?: string; reason?: string } | undefined;
+    const refused = failure.details as { capability?: string; reason?: string; credits?: number } | undefined;
     throw new ApiError(failure.status, failure.message, {
       breakdownId: id,
       ...(refused?.capability === "analysis.breakdown" ? { capability: refused.capability, reason: refused.reason } : {}),
+      ...(refused?.credits !== undefined ? { reason: refused.reason, credits: refused.credits } : {}),
     });
   }
 }

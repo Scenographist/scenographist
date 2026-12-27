@@ -4,7 +4,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv, Env } from "../env";
-import type { JobChild, JobDetail, JobSceneGroup, JobTree } from "../../shared/schema";
+import type { JobCharge, JobChild, JobDetail, JobSceneGroup, JobTree } from "../../shared/schema";
 import type { Scene } from "../../shared/scene";
 import { rateLimit } from "../middleware/rateLimit";
 import { ownedScene } from "../services/scene";
@@ -51,6 +51,23 @@ export interface JobRow {
   bbox_depth?: number | null;
   bbox_height?: number | null;
   status_reason?: string | null;
+  reserved_microcredits?: number | null;
+  settled_microcredits?: number | null;
+  settlement_event_id?: string | null;
+}
+const CHARGE = "r.cap_microcredits AS reserved_microcredits, r.settled_microcredits, r.settlement_event_id";
+const RESERVATION = "LEFT JOIN workspace_credit_reservations r ON r.user_id = j.user_id AND r.job_id = j.id";
+export function chargeOf(row: JobRow): JobCharge {
+  if (row.reserved_microcredits == null) return { state: "none", credits: null, reason: null };
+  if (row.settlement_event_id == null) {
+    const over = row.status !== "queued" && row.status !== "running";
+    return { state: "reserved", credits: row.reserved_microcredits / 1_000_000,
+      reason: over ? "The provider's records decide this charge. Nothing more is charged meanwhile." : null };
+  }
+  const credits = (row.settled_microcredits ?? 0) / 1_000_000;
+  if (credits > 0) return { state: "settled", credits, reason: null };
+  return { state: "released", credits: 0,
+    reason: row.status === "cancelled" ? "Stopped before it was made. Not charged." : "There was no usable result. Not charged." };
 }
 /** #159: statuses that stop a job with a reason. */
 const STOPPED = new Set<string>(["blocked", "interrupted", "cancelled"]);
@@ -120,7 +137,8 @@ export function createJobRoutes(services: JobServices = {}) {
       progress: row.progress ?? null,
       durationMs: duration(row),
       cost: row.cost_credits ?? null,
-      retryCost: RETRYABLE.has(row.status) && !requiresReconciliation(row) && services.estimate ? await services.estimate(env, row) : null,
+      charge: chargeOf(row),
+      retryCost: RETRYABLE.has(row.status) && row.kind !== "image" && !requiresReconciliation(row) && services.estimate ? await services.estimate(env, row) : null,
       superseded: !!row.superseded_by,
       supersededBy: row.superseded_by ?? null,
       error: row.error,
@@ -140,7 +158,7 @@ export function createJobRoutes(services: JobServices = {}) {
     if (filters.provider) (where.push("j.provider = ?"), args.push(filters.provider));
     if (filters.kind) (where.push("j.kind = ?"), args.push(filters.kind));
     const { results } = await env.DB.prepare(
-      `SELECT j.* FROM generation_jobs j WHERE ${where.join(" AND ")} ORDER BY j.created_at DESC LIMIT 5000`,
+      `SELECT j.*, ${CHARGE} FROM generation_jobs j ${RESERVATION} WHERE ${where.join(" AND ")} ORDER BY j.created_at DESC LIMIT 5000`,
     )
       .bind(...args)
       .all<JobRow>();
@@ -247,7 +265,7 @@ export function createJobRoutes(services: JobServices = {}) {
     return c.json(await cancelJob(c.env, c.get("userId"), c.req.param("id"), parsed.data.reason ?? DEFAULT_CANCEL_REASON));
   });
   jobs.get("/api/generate/jobs/:id/detail", async (c) => {
-    const row = await c.env.DB.prepare("SELECT * FROM generation_jobs WHERE id=? AND user_id=?")
+    const row = await c.env.DB.prepare(`SELECT j.*, ${CHARGE} FROM generation_jobs j ${RESERVATION} WHERE j.id=? AND j.user_id=?`)
       .bind(c.req.param("id"), c.get("userId"))
       .first<JobRow>();
     if (!row) throw notFound("Job not found");
@@ -275,6 +293,7 @@ export function createJobRoutes(services: JobServices = {}) {
     }
     const body: JobDetail = {
       id: row.id,
+      charge: chargeOf(row),
       ...(requiresReconciliation(row) ? { reconciliationRequired: true as const } : {}),
       request,
       timeline: [

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { confirmationSchema } from "./confirmation";
 
 /**
  * #22: the product's own shape for a layout predicted from one image.
@@ -53,6 +54,7 @@ export const startImageLayoutSchema = z
     assetKey: z.string().min(1).max(1024),
     /** Metres per layout unit, overriding the result's own scale. */
     scale: finite.positive().max(1000).optional(),
+    confirm: confirmationSchema.optional(),
   })
   .strict();
 export const applyImageLayoutSchema = z

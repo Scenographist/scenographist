@@ -5,7 +5,7 @@ import { getQueryFn } from "@/lib/queryClient";
 import { BAKED_LIGHTING, defaultWorldParams, newWorldObject, type WorldParams } from "@shared/world";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
-import { WORLD_PRICING, WorldInspector, scanFileProblem } from "./world-inspector";
+import { WorldInspector, scanFileProblem } from "./world-inspector";
 import { Outliner } from "./outliner";
 
 afterEach(() => {
@@ -13,6 +13,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const estimate = {
+  approved: false,
   provider: "worldlabs",
   unit: "credits",
   usdPerCredit: 0.02,
@@ -81,8 +82,8 @@ it("keeps World generation off with 'price unavailable' while the World price is
 });
 
 describe("with a verified World price", () => {
-  beforeEach(() => { WORLD_PRICING.verified = true; });
-  afterEach(() => { WORLD_PRICING.verified = false; });
+  beforeEach(() => { estimate.approved = true; });
+  afterEach(() => { estimate.approved = false; });
 
   it("prices Draft and Final in credits and dollars before Generate, and shows 'not configured'", async () => {
     const calls: string[] = [];
@@ -175,8 +176,8 @@ it("adds a world from the Outliner's World group, tagged visual only", () => {
 });
 
 it("does not allow generation when a verified price cannot be read", async () => {
-  WORLD_PRICING.verified = true;
-  onTestFinished(() => { WORLD_PRICING.verified = false; });
+  estimate.approved = true;
+  onTestFinished(() => { estimate.approved = false; });
   mount(world({}), [], true);
   fireEvent.change(screen.getByLabelText("World prompt"), { target: { value: "city at dusk" } });
   await screen.findByText("Estimate unavailable · price could not be read");
@@ -266,6 +267,26 @@ it("retries failed registration using the stored file instead of uploading it tw
   expect(registrations).toBe(2);expect(sent).toHaveBeenCalledOnce();
 });
 
+
+it("sends the price shown and one id per press, and repeats the id only when nothing answered", async () => {
+  const sent: { credits: number; operationId: string }[] = [];
+  const answers = [() => { throw new TypeError("Failed to fetch"); }, () => Response.json({ error: "Busy" }, { status: 503 }), () => Response.json({}, { status: 202 })];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method !== "POST") return Response.json(url.endsWith("/estimate") ? { ...estimate, approved: true } : []);
+    sent.push((JSON.parse(String(init.body)) as { confirm: (typeof sent)[number] }).confirm);
+    return answers[sent.length - 1]();
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false } } });
+  render(<QueryClientProvider client={client}><WorldInspector scene={sceneWith([world({})])} object={world({})} onEdit={() => {}} disabled={false} /></QueryClientProvider>);
+  fireEvent.change(screen.getByLabelText("World prompt"), { target: { value: "city at dusk" } });
+  for (let i = 1; i <= 3; i++) {
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Generate · 13 credits/ })).toHaveProperty("disabled", false));
+    fireEvent.click(screen.getByRole("button", { name: /^Generate · 13 credits/ }));
+    await waitFor(() => expect(sent).toHaveLength(i));
+  }
+  expect(sent.map((c) => c.credits)).toEqual([13, 13, 13]);
+  expect([sent[1].operationId === sent[0].operationId, sent[2].operationId === sent[1].operationId]).toEqual([true, false]);
+});
 
 it("refuses generation from a cached estimate when its refresh fails", async () => {
   const posts: string[] = [];

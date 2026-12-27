@@ -31,7 +31,7 @@ const applySchema = z
     calls: z.array(toolCallSchema).min(1).max(50),
     // Optional so a tab opened before this release can still apply.
     guard: z
-      .object({ operationId: z.string().uuid(), baseRevision: z.number().int().nonnegative() })
+      .object({ operationId: z.string().uuid(), baseRevision: z.number().int().nonnegative(), credits: z.number().int().positive().optional() })
       .strict()
       .optional(),
   })
@@ -66,6 +66,8 @@ export function createCommandRoutes(model: CommandModel = defaultCommandModel) {
   commands.post("/api/scenes/:id/commands/apply", async (c) => {
     const input = await parseBody(await c.req.json().catch(() => null), applySchema);
     await ownedScene(c.env.DB, c.req.param("id"), c.get("userId"));
+    // Moving things is free and has the general limit. Starting a job has the limit every other way of starting one has.
+    if (input.calls.some((call) => call.tool === "regenerate")) await rateLimit("RL_GENERATION")(c, async () => {});
     const applied = await applyCommand(c.env, c.get("userId"), c.req.param("id"), input);
     return c.json(applied, applied.replayed ? 200 : 201);
   });

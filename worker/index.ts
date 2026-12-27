@@ -35,6 +35,8 @@ import fleetRoutes from "./routes/fleet";
 import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
+import { sweepCredits } from "./services/credit-ledger";
+import { sweepJobCredits } from "./services/job-credits";
 import { sweepQuarantine } from "./services/quarantine-sweep";
 import { sweepRevocations } from "./services/withdrawals";
 import projectRoutes from "./routes/projects";
@@ -257,6 +259,10 @@ export default {
     ctx.waitUntil(pruneTelemetry(env,controller.scheduledTime).catch(()=>{console.warn("Telemetry retention failed");}));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
     ctx.waitUntil(recoverExports(env).catch(()=>{console.warn("Export recovery sweep failed");}));
+    // Jobs whose credit settlement was interrupted (#360).
+    ctx.waitUntil(sweepJobCredits(env,controller.scheduledTime).catch(()=>{console.warn("Job credit sweep failed");}));
+    // Expired credits, and a daily comparison of the ledger with the jobs (#1195, #1199).
+    ctx.waitUntil(sweepCredits(env.DB,controller.scheduledTime).catch(()=>{console.error("Credit sweep failed");}));
     // Private copies of uploads that nothing needs any more (#363).
     ctx.waitUntil(sweepQuarantine(env,controller.scheduledTime).catch(()=>{console.warn("Quarantine sweep failed");}));
     ctx.waitUntil(sweepRevocations(env,controller.scheduledTime).catch(()=>{console.warn("Withdrawal sweep failed");}));
