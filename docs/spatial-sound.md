@@ -136,3 +136,27 @@ seek/pause on the browser rehearsal scheduler and real stereo/headphone or
 headset listening remain. Pure scheduler tests are separate from these graph
 measurements. No audible listening pass occurred, so #417's first-listening
 gate remains unmet. No paid generation, deployment or device claim is made.
+
+## Sounds of a project (#1113)
+
+Code: `shared/sound/project-stems.ts`, `worker/services/sound-stems.ts`, `worker/routes/sounds.ts`, `client/src/lib/sound/project-stems.ts`. Table: `sound_stem_versions`.
+
+A sound is an uploaded WAV with numbered versions. The bytes are a project file, so deleting, storage limits and the safety check work as for every other file.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/projects/:id/sounds` | Every version, newest first |
+| `POST /api/projects/:id/sounds` | Raw WAV with `X-Filename`; 201 for a new draft, 200 when the project already has these bytes |
+| `POST /api/projects/:id/sounds/:assetId` | The next version of that sound |
+| `POST .../:assetId/:version/release` | Release it, with a statement of rights |
+| `POST .../:assetId/:version/withdraw` | Stop every use of it. This cannot be undone |
+| `GET .../:assetId/:version/audio` | The bytes, whole or one range. A withdrawn version is 404 |
+| `GET /api/review/:token/sounds/:assetId/:version/audio` | The same for a reviewer, only when the link's take uses this exact version and it is released now |
+
+- **Formats.** PCM WAV (16, 24 or 32 bit) or 32-bit float, mono or stereo, up to 25 MB, 500 versions in a project. Everything else is refused in plain words and not stored.
+- **Rights.** `basis` is `own`, `licensed` or `public_domain`; `holder` is required, and `licence` too when it is licensed. This is what the owner states. Nothing checks it, and it cannot be changed after release: withdraw the version and upload the sound again.
+- **Reviewers.** A draft, a withdrawn sound, one the take does not use and one that never existed all give the same 404. Audio is never kept by the browser, so a withdrawal stops the next play. Sound already playing or saved by someone cannot be recalled.
+- **Release ledger.** #363's `project_media_versions` records the safety check of the bytes, by digest. This table records the owner's decision about a sound and its rights. Both must allow a read.
+- **Playback.** `projectStemPorts(projectId)` gives `loadTakeSound` and `TakeSoundView` their `ReleaseAdapter`, `AssetAuthority` and `AssetBytes`.
+
+Not built: a screen to upload, release or withdraw a sound; sound in the review page; compressed formats. Export packages do not carry these records yet.

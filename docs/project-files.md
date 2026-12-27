@@ -12,6 +12,10 @@ resolved on the server; the browser receives an authenticated relative URL.
 | `GET /api/projects/:id/files/:fileId` | Original bytes; `?download=1` requests an attachment |
 | `DELETE /api/projects/:id/files/:fileId` | 204 after removal |
 
+A sound is added through its own route, because it also needs versions and a
+record of rights: [Sounds of a project](spatial-sound.md#sounds-of-a-project-1113).
+Its WAV is then listed here like any other file.
+
 All routes check project ownership before accessing assets. Another user's project
 or file returns 404. File IDs are lowercase SHA-256 hex, scoped to the owner and
 project. Renaming the same bytes during a retry does not create another asset;

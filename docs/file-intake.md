@@ -14,6 +14,8 @@
 
 `application/octet-stream` accepts any bytes.
 
+`POST /api/projects/:id/sounds` takes WAV only, with the same 25 MB limit. It also reads the format and refuses a compressed, cut short or empty file, or one with more than two channels ([Sounds of a project](spatial-sound.md#sounds-of-a-project-1113)).
+
 ## Scanning before a file is available
 
 Built and **switched off**. No scanner is approved, and nothing here chooses one.
@@ -25,7 +27,7 @@ Built and **switched off**. No scanner is approved, and nothing here chooses one
 | `FILE_SCANNER_ID` | the exact name the scanner must answer with, including its version |
 | `QUARANTINE_RETENTION_DAYS` | whole days to keep refused and unchecked copies. Unset or mistyped keeps them until their project is deleted |
 
-With scanning on, `POST /api/projects/:id/files` and the Drive import keep the file in private quarantine, send its bytes to the scanner, and copy it to the project only after a clean answer for those exact bytes. The scanner gets the bytes alone: no name, project or account.
+With scanning on, `POST /api/projects/:id/files`, `POST /api/projects/:id/sounds` and the Drive import keep the file in private quarantine, send its bytes to the scanner, and copy it to the project only after a clean answer for those exact bytes. The scanner gets the bytes alone: no name, project or account.
 
 - **Rejected:** 422, and the file is never listed or served. Sending it again does not scan it again.
 - **No scanner, an outage, a timeout or an unclear answer:** 503, and nothing is added. Sending the same file again retries, up to three times in all. After that it stays refused, even if the cause was a short outage, until `FILE_SCANNER_ID` changes.

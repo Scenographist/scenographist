@@ -18,6 +18,7 @@ import { handleQueueBatch, type QueueBody } from "../queue";
 import { AUTHENTICATORS, authenticatorFor } from "../middleware/auth";
 import { flushTelemetry } from "../middleware/telemetry";
 import { NATIVE_COMPOSITION_KEY } from "../../shared/native/composition";
+import { encodeWav16 } from "../../shared/sound/wav";
 import { calibratedPhotoPng } from "./fixtures/calibrated-photo";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 import { TEST_ORIGIN, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
@@ -92,6 +93,7 @@ const ACCESS: Record<string, Access> = {
   "POST /api/review/:token/decision": "link-token",
   "GET /api/review/:token/live": "link-token",
   "GET /api/review/:token/assets/*": "link-token",
+  "GET /api/review/:token/sounds/:assetId/:version/audio": "link-token",
   "GET /api/mcp": "bearer",
   "POST /api/mcp": "bearer",
   "DELETE /api/mcp": "bearer",
@@ -155,6 +157,12 @@ const ACCESS: Record<string, Access> = {
   "POST /api/projects/:id/files": "owner",
   "GET /api/projects/:id/files/:fileId": "owner",
   "DELETE /api/projects/:id/files/:fileId": "owner",
+  "GET /api/projects/:id/sounds": "owner",
+  "POST /api/projects/:id/sounds": "owner",
+  "POST /api/projects/:id/sounds/:assetId": "owner",
+  "POST /api/projects/:id/sounds/:assetId/:version/release": "owner",
+  "POST /api/projects/:id/sounds/:assetId/:version/withdraw": "owner",
+  "GET /api/projects/:id/sounds/:assetId/:version/audio": "owner",
   "GET /api/projects/:id/estimates": "owner",
   "POST /api/projects/:id/estimates": "owner",
   "GET /api/projects/:id/estimates/:estimateId": "owner",
@@ -323,6 +331,7 @@ async function send(path: string, init: RequestInit = {}, user?: TestUser) {
 const MARK = "SYNTHETIC-OWNER-ONLY";
 const PNG = Uint8Array.from(atob(calibratedPhotoPng), (c) => c.charCodeAt(0));
 const GLB = new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]);
+const WAV = encodeWav16([Float32Array.of(0, 0.5, 0, -0.5)], 48000);
 const NOTE = new TextEncoder().encode(`${MARK} file bytes`);
 const HEX = "a".repeat(64);
 
@@ -427,6 +436,9 @@ async function ownerFixture(user: TestUser) {
   const token = await ok<{ id: string; token: string }>(
     await send("/api/tokens", json("POST", { label: MARK, clientKind: "blender", sceneId: scene.id }), user), "token");
   const file = await ok(await upload(user, project, PNG), "file");
+  const sound = await ok<{ assetId: string }>(await send(`/api/projects/${project}/sounds`, {
+    method: "POST", headers: { "Content-Type": "audio/wav", "X-Filename": `${MARK}.wav` }, body: WAV,
+  }, user), "sound");
   const asset = await ok<{ key: string }>(
     await send("/api/assets", { method: "POST", headers: { "Content-Type": "image/png" }, body: PNG }, user), "asset");
   await ok(await send(`/api/projects/${project}/brief-draft`, json("PUT", {
@@ -485,7 +497,7 @@ async function ownerFixture(user: TestUser) {
     creation,
     edit: { id: edit1.id, digest: edit1.digest, quotedCredits: 0 }, publicationFile: publication.files[0].url, dimension: sheet.dimensions[0].key,
     project, estimate: estimateId, scene: scene.id, take, take2, cadObject, chat, task, sprint: "sprint-a", token: token.id, secret: token.token,
-    file: file.id, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
+    file: file.id, sound: sound.assetId, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
     command: command.command?.id ?? command.id!, pkg, link: link.link.id, linkToken: link.token,
     nativeFile: native.manifest.definitions[0].recipe.sha256, revision,
   };
@@ -520,7 +532,7 @@ function ownerPath(route: string, f: Ids): string {
   if (!id) throw new Error(`No fixture for ${route}`);
   return path
     .replace(/:(id|sceneId|chatId)\b/, id)
-    .replace(":sequence", "1").replace(":fileId", f.file).replace(":objectId", "deck").replace(":worldId", "deck")
+    .replace(":sequence", "1").replace(":fileId", f.file).replace(":assetId", f.sound).replace(":version", "1").replace(":objectId", "deck").replace(":worldId", "deck")
     .replace(":jobId", "job-layout").replace(":other", f.take2).replace(":digest", f.nativeFile)
     .replace(":estimateId", f.estimate).replace(":format", "csv");
 }
@@ -532,6 +544,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "POST /api/projects/:id/chats": { title: "changed" },
     "POST /api/projects/:id/versions": { description: "changed" },
     "POST /api/projects/:id/scenes": { title: "changed" },
+    "POST /api/projects/:id/sounds/:assetId/:version/release": { basis: "own", holder: "changed" },
     "POST /api/projects/:id/estimates": estimate("changed"),
     "PUT /api/projects/:id/brief-draft": { baseVersion: 1, mutationId: "draft-two", brief: "changed", discipline: null, references: [] },
     "POST /api/projects/:id/brief-draft/assertions": {
@@ -597,6 +610,8 @@ function ownerRequest(route: string, f: Ids, revision?: number): [string, Reques
   const path = ownerPath(route, f);
   if (route === "POST /api/projects/:id/files")
     return [path, { method, headers: { "Content-Type": "image/png" }, body: PNG }];
+  if (/^POST \/api\/projects\/:id\/sounds(\/:assetId)?$/.test(route))
+    return [path, { method, headers: { "Content-Type": "audio/wav" }, body: WAV }];
   if (path.endsWith("/live")) return [path, { headers: { Upgrade: "websocket", Origin: TEST_ORIGIN } }];
   if (method === "GET" || method === "HEAD" || method === "DELETE") return [path, { method, headers: { Origin: TEST_ORIGIN } }];
   return [path, json(method, ownerBody(route, f, revision))];

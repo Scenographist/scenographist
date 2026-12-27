@@ -164,6 +164,10 @@
     {
       "name": "0047_project_media_versions.sql",
       "sha256": "c831dfcdf932b5a4f0ae4f65edd240a778fd0ff84fe086871bd280e9158d5baf"
+    },
+    {
+      "name": "0057_sound_stem_versions.sql",
+      "sha256": "f894a7ea00e7d7432a160e61aa44275e2fc3ab86be1a520383500489e950677e"
     }
   ],
   "durableObjects": [

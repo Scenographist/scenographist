@@ -1,4 +1,6 @@
 import { recordRevoked } from "../services/withdrawals";
+import { stemResponse } from "./sounds";
+import { reviewStemKey, stemVersion } from "../services/sound-stems";
 import { isOwnerSceneMedia } from "../lib/scene-media-access";
 /**
  * Review links (#19).
@@ -20,6 +22,7 @@ import { isOwnerSceneMedia } from "../lib/scene-media-access";
  *   GET  /api/review/:token                  take snapshot (counts a visit)
  *   GET  /api/review/:token/comments         threads, with "out of date" pins
  *   GET  /api/review/:token/assets/*         only R2 keys the take references
+ *   GET  /api/review/:token/sounds/:assetId/:version/audio  a released sound of the take
  *   POST /api/review/:token/comments         pin or reply      (comment links;
  *                                            Idempotency-Key replays, #138)
  *   POST /api/review/:token/comments/:cid/resolve               (comment links)
@@ -599,7 +602,7 @@ const assetReads = rateLimit("RL_REVIEW_ASSETS");
 /** Every anonymous review route spends exactly one review limiter. */
 review.use("/api/review/:token/*", async (c, next) => {
   const rest = c.req.path.split("/").slice(4);
-  if (rest[0] === "assets") return assetReads(c, next);
+  if (rest[0] === "assets" || rest[0] === "sounds") return assetReads(c, next);
   if (c.req.method === "POST" && (rest[0] === "unlock" || rest[0] === "comments")) return strict(c, next);
   return reads(c, next);
 });
@@ -722,6 +725,16 @@ review.get("/api/review/:token/assets/*", async (c) => {
   headers.set("etag", object.httpEtag);
   headers.set("Cache-Control", REVIEW_ASSET_CACHE);
   return new Response(object.body, { headers });
+});
+
+/** #1113: a sound the frozen take uses, while it is released. */
+review.get("/api/review/:token/sounds/:assetId/:version/audio", async (c) => {
+  const { link } = await loadLink(c);
+  const take = await linkTake(c.env, link);
+  const scene = await c.env.DB.prepare("SELECT project_id FROM scenes WHERE id = ? AND user_id = ?")
+    .bind(link.scene_id, link.user_id).first<{ project_id: string }>();
+  if (!scene) throw notFound("Sound not found");
+  return stemResponse(c, await reviewStemKey(c.env, link.user_id, scene.project_id, take.scene, c.req.param("assetId"), stemVersion(c.req.param("version"))));
 });
 
 /**
