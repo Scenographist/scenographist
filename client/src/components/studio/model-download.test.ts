@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { downloadModel, HANDOVER_MS } from "./model-download";
+import { downloadModel, HANDOVER_MS, STALLED_MS } from "./model-download";
 
 /** A response whose body the test ends, and which fails when the request is cancelled. */
 function slowFetch() {
@@ -50,6 +50,39 @@ it("shares one download, and one view closing leaves the other's alone", async (
   requests[0].finish([5]);
   expect(bytes(await open)).toEqual([5]);
   expect(requests).toHaveLength(1);
+});
+
+it("starts a stalled download again for the next view, but not one that still brings bytes or has a view", async () => {
+  const requests = slowFetch(), view = () => new AbortController();
+  const stuck = view();
+  downloadModel("/f.glb", stuck.signal).catch(() => {});
+  await vi.advanceTimersByTimeAsync(STALLED_MS);
+  stuck.abort();
+  const again = downloadModel("/f.glb", view().signal);
+  expect(requests).toHaveLength(2);
+  expect(requests[0].signal.aborted).toBe(true);
+  // Still waited for by one view: a second one shares it.
+  await vi.advanceTimersByTimeAsync(STALLED_MS);
+  const shared = downloadModel("/f.glb", view().signal);
+  expect(requests).toHaveLength(2);
+  requests[1].finish([8]);
+  expect([bytes(await again), bytes(await shared)]).toEqual([[8], [8]]);
+
+  // Slow, but alive: bytes came a moment ago.
+  let body!: ReadableStreamDefaultController<Uint8Array>;
+  const fetching = vi.fn(async () => new Response(new ReadableStream<Uint8Array>({ start(c) { body = c; } })));
+  vi.stubGlobal("fetch", fetching);
+  const slow = view();
+  downloadModel("/g.glb", slow.signal).catch(() => {});
+  await vi.advanceTimersByTimeAsync(STALLED_MS - 1);
+  body.enqueue(new Uint8Array([1]));
+  await vi.advanceTimersByTimeAsync(STALLED_MS - 1);
+  slow.abort();
+  const kept = downloadModel("/g.glb", view().signal);
+  body.enqueue(new Uint8Array([2]));
+  body.close();
+  expect(bytes(await kept)).toEqual([1, 2]);
+  expect(fetching).toHaveBeenCalledTimes(1);
 });
 
 it("keeps neither the bytes after use nor a failure", async () => {
