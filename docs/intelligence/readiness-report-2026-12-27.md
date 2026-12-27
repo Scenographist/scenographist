@@ -22,7 +22,7 @@ The current state of each requirement is in the [programme register](programme-r
 
 | Change | What it adds |
 | --- | --- |
-| [#1561](https://github.com/Scenographist/scenographist/pull/1561) | An agent may run only the model and runtime that were measured. Until it merges, a session accepts any registered model |
+| [#1561](https://github.com/Scenographist/scenographist/pull/1561) | An agent may run only the model and runtime that were measured. On `main` without it, a session accepts any registered model |
 | The pull request with this page | [Resource register](resource-register.md), [domain cases and sealing](sealed-cases.md), acceptance manifest |
 
 ## 3. Evidence from made-up data only

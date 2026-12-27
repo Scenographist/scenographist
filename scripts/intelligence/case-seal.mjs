@@ -10,6 +10,7 @@
 // Exit 0 done; 1 refused; 2 unusable input.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { NAME_ONLY, OWN_WORK } from './case-wording.mjs';
 import { DOMAIN_CASES, DOMAINS, domainOf } from './domain-cases.mjs';
 import { CATEGORIES, PUBLIC_CASES, validateCases } from './runtime-qualification.mjs';
 import { canonicalJson, recordDigest } from './schemas.mjs';
@@ -25,6 +26,17 @@ const closed = (value, keys) => Boolean(value) && typeof value === 'object' && !
 
 const publicCases = () => [...PUBLIC_CASES, ...DOMAIN_CASES];
 
+/** Everything `less` says is also in `more`: another field, another sentence or another order adds nothing new. */
+function within(less, more) {
+  if (typeof less === 'string') return typeof more === 'string' && normalise(more).includes(normalise(less));
+  if (Array.isArray(less)) return Array.isArray(more) && less.every((item) => more.some((other) => within(item, other)));
+  if (less && typeof less === 'object') return Boolean(more) && typeof more === 'object' && Object.entries(less).every(([key, value]) => Object.hasOwn(more, key) && within(value, more[key]));
+  return Object.is(less, more);
+}
+const resultsOf = (c) => c.transcript.filter((entry) => Object.hasOwn(entry, 'result')).map((entry) => entry.result);
+/** The question without the sentences that many cases share. */
+const questionOf = (c) => normalise([OWN_WORK, NAME_ONLY].reduce((task, shared) => task.replaceAll(shared, ''), c.task));
+
 /** What stops this set from being sealed. An empty list means nothing does. */
 export function sealProblems(cases, { author, implementers, perDomain }) {
   const out = validateCases(cases);
@@ -33,18 +45,15 @@ export function sealProblems(cases, { author, implementers, perDomain }) {
   if (!Array.isArray(implementers) || !implementers.length || !implementers.every((name) => NAME.test(name))) out.push('implementers: name everyone who worked on the agents, the grader or the retrieval');
   else if (implementers.some((name) => samePerson(name, author ?? ''))) out.push('author: whoever worked on what is measured cannot write the hidden cases');
   if (!Number.isSafeInteger(perDomain) || perDomain < NEEDED.length) out.push(`per domain: the owner sets a number of at least ${NEEDED.length}`);
-  // A public case stays public with its calls renamed or its question reworded: what came back is what counts.
-  const known = publicCases();
-  const results = (c) => canonicalJson(c.transcript.filter((entry) => Object.hasOwn(entry, 'result')).map((entry) => entry.result));
-  const EMPTY = canonicalJson([]);
-  const tasks = new Map(known.filter((c) => results(c) === EMPTY).map((c) => [normalise(c.task), c.id]));
-  const facts = new Map(known.filter((c) => results(c) !== EMPTY).map((c) => [results(c), c.id]));
+  // A public case stays public with its question reworded, its calls renamed or a field added; and with the same question and other facts.
+  const known = publicCases().map((c) => ({ id: c.id, question: questionOf(c), results: resultsOf(c) }));
   const own = new Set();
   for (const c of cases) {
     if (!domainOf(c.id)) out.push(`${c.id}: the ID must start with one of ${Object.values(DOMAINS).map((x) => `${x}-`).join(' ')}`);
-    const of = results(c) === EMPTY ? tasks.get(normalise(c.task)) : facts.get(results(c));
-    if (of) out.push(`${c.id}: the facts or the question of the public case ${of}`);
-    const whole = canonicalJson([normalise(c.task), results(c)]);
+    const [question, results] = [questionOf(c), resultsOf(c)];
+    const of = known.find((k) => k.question === question || (k.results.length > 0 && within(k.results, results)));
+    if (of) out.push(`${c.id}: the facts or the question of the public case ${of.id}`);
+    const whole = canonicalJson([question, results]);
     if (own.has(whole)) out.push(`${c.id}: asked twice in this set`);
     own.add(whole);
   }
