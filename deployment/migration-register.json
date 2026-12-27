@@ -78,7 +78,7 @@
     {
       "number": 69,
       "name": "0069_alert_state.sql",
-      "pr": 0,
+      "pr": 1514,
       "summary": "Adds alert_state: what operators were last told about each section of the operations console.",
       "workerFirst": "Each hour an alert says that the database could not be read, if a destination is set.",
       "workerRollback": "Safe. The older Worker does not read the table."
