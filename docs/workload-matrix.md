@@ -78,7 +78,7 @@ Values are read from the code and `wrangler.toml`. A crowded place stays usable 
 | Limit | Value | When it is reached |
 | --- | --- | --- |
 | Requests per person | 100 a minute (`RL_DEFAULT`) | 429 |
-| Sign-in, sign-up and password requests per address | 10 a minute (`RL_AUTH`) | 429. **An office or school behind one address shares this.** |
+| Sign-in, sign-up, password and assistant-connection (`/api/oauth`) requests per address | 10 a minute (`RL_AUTH`) | 429. **An office or school behind one address shares this.** |
 | Requests that start generation, a breakdown, an export or a chat message, per person | 30 a minute (`RL_GENERATION`) | 429 |
 | Connected-assistant (MCP) requests per person | 120 a minute (`RL_MCP`) | 429 |
 | Review link, per link and address: reads / files / password tries and comments | 120 / 600 / 10 a minute | 429 |
@@ -87,6 +87,8 @@ Values are read from the code and `wrangler.toml`. A crowded place stays usable 
 | Generation jobs running at once, per person | 4 (`RUNNING_CAP` in `worker/queue.ts`) | The next job stays queued and starts later |
 | Size of one uploaded project file | 25 MB | Refused before storage |
 | Storage per account | None until `ACCOUNT_STORAGE_LIMIT_BYTES` is set. The size is an owner decision. | 413 for an upload. A generated file is still kept. |
+
+A 429 from a request limit says to try again later, but not when: the Worker sends no `Retry-After`. The script below counts that as a fault.
 
 Cloudflare counts these request limits separately in each of its locations, so they are approximate.
 
@@ -102,9 +104,9 @@ From Cloudflare's own pages, read 2026-12-27:
 
 ## Many people at once
 
-`scripts/capacity/crowd.mjs` starts a throwaway local Worker, signs up made-up people, and gives each a project, two open tabs and a review link with several reviewers. They edit once a second for the time given, export, and ask for generation, which is off and refused. It fails if an accepted edit is missing or appears twice, if an editor misses a live update, if an answer is an unexplained 5xx, or if a 429 does not say when to try again.
+`scripts/capacity/crowd.mjs` starts a throwaway local Worker on a free port, signs up made-up people, and gives each a project, two open tabs and a review link with several reviewers. They edit once a second for the time given, export, and ask for generation, which is off and refused. It fails if an accepted edit is missing or appears twice, if an editor misses a live update, if an answer is an unexplained 5xx, or if a 429 does not say when to try again.
 
-On 2026-12-27, on one 4-CPU machine shared with other work: 8 people, 26 live connections, 25 seconds, 162 accepted edits, no fault. An edit took 124 ms at the median and 183 ms at the 95th percentile. That is one short local run, **not a capacity figure**. Several people editing the same scene are not covered yet. The run on an account, and the 24-hour soak, need the staging environment (#1317) and an approved budget.
+On 2026-12-27, on one 4-CPU machine shared with other work: 8 people, 26 live connections, 25 seconds, 169 accepted edits, no fault. An edit took 94 ms at the median and 162 ms at the 95th percentile. That is one short local run, **not a capacity figure**. Several people editing the same scene are not covered yet. The run on an account, and the 24-hour soak, need the staging environment (#1317) and an approved budget.
 
 ## Cost
 

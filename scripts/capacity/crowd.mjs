@@ -8,6 +8,7 @@
 // with synthetic data, not Cloudflare. It cannot be pointed at another host.
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { cpus } from 'node:os';
 import { resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -22,7 +23,11 @@ const whole = (name, fallback, max) => {
 };
 // The sign-up limit is 10 a minute per address, and here everyone shares one.
 const people = whole('--people', 8, 10), reviewers = whole('--reviewers', 3, 12), seconds = whole('--seconds', 20, 86_400), out = option('--out');
-const port = 4391, origin = `http://127.0.0.1:${port}`;
+// A free port, so the answers can only come from the Worker started below.
+const port = await new Promise((done, fail) => {
+  const probe = createServer().once('error', fail).listen(0, '127.0.0.1', () => { const { port: free } = probe.address(); probe.close(() => done(free)); });
+});
+const origin = `http://127.0.0.1:${port}`;
 
 const answers = {}, times = {}, faults = [];
 async function call(name, path, { method = 'GET', data, cookie, status } = {}) {
@@ -39,11 +44,10 @@ async function call(name, path, { method = 'GET', data, cookie, status } = {}) {
 }
 
 function watch(path, headers = {}) {
-  const socket = new WebSocket(origin.replace('http', 'ws') + path, { headers }), seen = { revision: 0, messages: 0 };
+  const socket = new WebSocket(origin.replace('http', 'ws') + path, { headers }), seen = new Set();
   socket.addEventListener('message', ({ data }) => {
-    seen.messages++;
     const revision = JSON.parse(String(data)).revision;
-    if (Number.isInteger(revision)) seen.revision = Math.max(seen.revision, revision);
+    if (Number.isInteger(revision)) seen.add(revision);
   });
   const open = new Promise((done, fail) => {
     socket.addEventListener('open', done, { once: true });
@@ -69,6 +73,7 @@ async function person(n, until) {
   await Promise.all(tabs.map((t) => t.open));
 
   let revision = (await call('read scene', path, { cookie, status: 200 })).body.revision, accepted = 0, i = 0;
+  const first = revision + 1;
   await post('edit', `${path}/ops`, { baseRevision: revision++, ops: [{ type: 'add', object: box('box', 0) }] }, 200);
   const link = (await post('review link', `${path}/review-links`, { access: 'comment' }, 201)).body;
   const token = (link.token ?? link.url).split('/').at(-1);
@@ -94,7 +99,10 @@ async function person(n, until) {
   if (last.body.revision !== revision) faults.push(`a scene is at revision ${last.body.revision}, but its accepted edits lead to ${revision}`);
   if (last.body.objects.length !== Math.min(accepted, 400) + 1) faults.push(`a scene has ${last.body.objects.length} objects after ${accepted} accepted edits`);
   await wait(500);
-  for (const tab of tabs) if (tab.seen.revision !== revision) faults.push(`an open tab stopped at revision ${tab.seen.revision} of ${revision}`);
+  for (const tab of tabs) {
+    const missed = Array.from({ length: revision - first + 1 }, (_, k) => first + k).filter((r) => !tab.seen.has(r));
+    if (missed.length) faults.push(`an open tab missed ${missed.length} of ${revision - first + 1} revisions: ${missed.slice(0, 5).join(', ')}`);
+  }
   const live = tabs.length + guests.length;
   for (const { socket } of [...tabs, ...guests]) socket.close();
   return { accepted, live };
@@ -109,6 +117,7 @@ try {
     if (i > 180 || server.exitCode !== null) throw new Error('the local Worker did not start');
     await wait(500);
   }
+  if (server.exitCode !== null) throw new Error('the local Worker stopped');
   const until = Date.now() + seconds * 1000;
   const done = await Promise.all(Array.from({ length: people }, (_, n) => person(n, until)));
   const round = (ms) => Math.round(ms * 10) / 10;
