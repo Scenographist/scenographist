@@ -1,13 +1,21 @@
 /**
- * Walking the open scene at eye height, inside Guided (#5). It only looks: the
- * scene, the selection and the orbit it came from are as they were on leaving.
+ * Walking the open scene at eye height, inside Guided (#5). The scene, the
+ * selection and the orbit it came from are as they were on leaving; only "Save
+ * this view for reviewers" keeps something, a review stop beside the scene.
  */
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
+import { useQuery } from "@tanstack/react-query";
 import type { Scene } from "@shared/scene";
 import { experienceOf } from "@shared/lens/experience/saved";
-import { walkerFor, walkSolids, walkStart, walkStep, type WalkStart } from "@shared/lens/games/walk";
+import { walkerFor, walkSolids, walkStart, walkStep, type WalkPlace, type WalkStart } from "@shared/lens/games/walk";
 import { insideZone } from "@shared/playback/targets";
+import { SEATED_EYE_HEIGHT_M } from "@shared/xr/navigation";
+import type { ReviewViewpoint } from "@/components/review/viewpoint-editor";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { errorStatus, serverReason } from "@/lib/request-reason";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import { viewportBridge } from "./viewport-bridge";
@@ -24,6 +32,15 @@ const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isCo
 /** A tap, or a click from a screen reader or a switch, moves for this long, in seconds of walking. */
 const TAP = 0.25;
 
+const viewsUrl = (sceneId: string) => `/api/scenes/${sceneId}/viewpoints`;
+/** The server takes this many stops in one list. */
+const MOST_VIEWS = 50;
+/** A point in the room: its middle, or for a bent room the middle of a corner's diagonal, one of which is always inside. */
+const middleOf = (room: { id: string; outline: { x: number; z: number }[] }) => {
+  const { outline } = room, n = outline.length, middle = { x: outline.reduce((sum, p) => sum + p.x, 0) / n, z: outline.reduce((sum, p) => sum + p.z, 0) / n };
+  return [middle, ...outline.map((p, i) => ({ x: (p.x + outline[(i + 2) % n].x) / 2, z: (p.z + outline[(i + 2) % n].z) / 2 }))].find((p) => insideZone(room, p)) ?? middle;
+};
+
 export function SceneWalk({ scene, mobile, below = false, onStop, onStart, announce, stopRef }: {
   scene: Scene;
   mobile: boolean;
@@ -39,8 +56,18 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
   const who = useMemo(() => walkerFor(scene), [scene.discipline, scene.settings]);
   const solids = useMemo(() => walkSolids(scene), [scene.objects, scene.settings]);
   const rooms = useMemo(() => { try { return experienceOf(scene)?.zones ?? []; } catch { return []; } }, [scene.settings]);
-  const live = useRef({ who, solids, rooms, bounds: scene.bounds, onStop, onStart, announce, mobile });
-  live.current = { who, solids, rooms, bounds: scene.bounds, onStop, onStart, announce, mobile };
+  const ids = useId();
+  // Guided is given its data as props and needs no provider, so the app's own client is named here.
+  const saved = useQuery<{ viewpoints: ReviewViewpoint[] }>({ queryKey: [viewsUrl(scene.id)], refetchOnMount: "always" }, queryClient);
+  const views = saved.data?.viewpoints ?? [];
+  const [seated, setSeated] = useState(false);
+  const eye = seated ? SEATED_EYE_HEIGHT_M : who.eyeHeight;
+  // The place chosen last, until a step or a turn leaves it; then it can be chosen again.
+  const [chosen, setChosen] = useState({ at: "start", note: "" });
+  const [open, setOpen] = useState(!mobile);
+  const control = useRef<{ go: (place?: WalkPlace) => WalkStart | null; show: () => void } | null>(null);
+  const live = useRef({ scene, who, eye, solids, rooms, onStop, onStart, announce, mobile });
+  live.current = { scene, who, eye, solids, rooms, onStop, onStart, announce, mobile };
   const [blocked, setBlocked] = useState(false);
   const [place, setPlace] = useState({ room: "", up: 0 });
   // What is held down, and what is left of its first step: a short tap still takes one.
@@ -93,13 +120,25 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
     const at: WalkStart = { ...start };
     let frame = 0, last = NaN, room: string | null = null, height = -1;
     const show = () => {
-      const { who, rooms } = live.current;
-      viewportBridge.setView({ position: { x: at.x, y: at.y + who.eyeHeight, z: at.z }, rotation: { x: 0, y: at.yaw, z: 0 }, fov: 70, restore: true });
+      const { eye, rooms } = live.current;
+      viewportBridge.setView({ position: { x: at.x, y: at.y + eye, z: at.z }, rotation: { x: 0, y: at.yaw, z: 0 }, fov: 70, restore: true });
       const now = rooms.find((r) => insideZone({ id: r.id, outline: r.outline }, at))?.name ?? "", floor = Math.round(at.y * 10) / 10;
       if (now === room && floor === height) return;
       if (now !== room && now && room !== null) live.current.announce(`Now in ${now}.`);
       room = now; height = floor;
       setPlace({ room: now, up: floor });
+    };
+    control.current = {
+      show,
+      go: (place) => {
+        const { scene, solids, who } = live.current, next = walkStart(scene, solids, who, place);
+        if (!next) return null;
+        clear();
+        Object.assign(at, next);
+        room = null; // The choice is announced instead of the room.
+        show();
+        return next;
+      },
     };
     const tick = (time: number) => {
       frame = requestAnimationFrame(tick);
@@ -108,7 +147,8 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
       if (!(dt > 0)) return; // The first frame only starts the clock.
       keys.forEach((key, way) => { if (!key.down && key.left <= 0) keys.delete(way); });
       if (!keys.size) return;
-      const on = (way: Way) => { const key = keys.get(way); return !key ? 0 : key.down ? 1 : Math.min(1, key.left / dt); }, { who, solids, bounds } = live.current;
+      setChosen((was) => (was.at || was.note ? { at: "", note: "" } : was));
+      const on = (way: Way) => { const key = keys.get(way); return !key ? 0 : key.down ? 1 : Math.min(1, key.left / dt); }, { who, solids, scene: { bounds } } = live.current;
       at.yaw += (on("turn-left") - on("turn-right")) * TURN * dt;
       const ahead = on("forward") - on("back"), side = on("right") - on("left");
       if (ahead || side) {
@@ -126,10 +166,35 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
     return () => {
       cancelAnimationFrame(frame);
       off();
+      control.current = null;
       viewportBridge.setView(null);
     };
     // One walk per scene; edits by others move the solids, not the person.
   }, [scene.id]);
+  useEffect(() => control.current?.show(), [eye]);
+
+  const choose = (at: string) => {
+    const room = rooms.find((r) => `room:${r.id}` === at), view = views.find((v) => `view:${v.id}` === at);
+    const place = room ? middleOf(room) : view ? { x: view.position.x, z: view.position.z, eye: view.position.y, toward: view.target } : undefined;
+    const name = room ? `the middle of ${room.name}` : view ? view.name : "the usual start";
+    const now = control.current?.go(place);
+    if (!now) {
+      const note = `There is no free place to stand near ${name}. You are where you were.`;
+      setChosen({ at: "", note });
+      return announce(note);
+    }
+    const notes: string[] = [], away = place ? Math.hypot(now.x - place.x, now.z - place.z) : 0;
+    if (away > 0.01) notes.push(`There is no free place at ${name}. You are at the nearest one, ${formatLength(away)} away.`);
+    if (view) {
+      // A view saved from a seat is seen from a seat again.
+      const height = view.position.y - now.y, sits = Math.abs(height - SEATED_EYE_HEIGHT_M) < 0.05, stands = Math.abs(height - who.eyeHeight) < 0.05;
+      if (sits !== stands) setSeated(sits);
+      if (!sits && !stands) notes.push(`This view was saved from ${formatLength(view.position.y)} up. You see it from ${formatLength(now.y + eye)}.`);
+    }
+    const note = notes.join(" ");
+    setChosen({ at, note });
+    announce(note || `Standing at ${name}.`);
+  };
 
   return (
     <div role="group" aria-label="Walking the scene" data-testid="scene-walk"
@@ -137,10 +202,37 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
       {blocked ? (
         <p role="alert">There is no free place to stand in this scene. Move or hide what fills it, then walk again.</p>
       ) : (
-        <p data-testid="scene-walk-place">
-          <span className="text-foreground">{place.room || "Walking"}</span>
-          <span className="text-muted-foreground"> · eye height {formatLength(who.eyeHeight)}{place.up >= 0.1 ? ` · standing ${formatLength(place.up)} up` : ""}</span>
-        </p>
+        <div className="flex items-center justify-between gap-2">
+          <p data-testid="scene-walk-place">
+            <span className="text-foreground">{place.room || "Walking"}</span>
+            <span className="text-muted-foreground"> · eye height {formatLength(eye)}{place.up >= 0.1 ? ` · standing ${formatLength(place.up)} up` : ""}</span>
+          </p>
+          {/* A phone keeps the scene clear until these are wanted. */}
+          {mobile && <Button type="button" size="sm" variant="outline" className="min-h-11" aria-expanded={open} aria-controls={`${ids}-place`} onClick={() => setOpen(!open)}>Place and view</Button>}
+        </div>
+      )}
+      {!blocked && open && (
+        <div id={`${ids}-place`} className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span id={`${ids}-at`}>Stand at</span>
+            <Select value={chosen.at} onValueChange={choose}>
+              <SelectTrigger id={`${ids}-list`} aria-labelledby={`${ids}-at ${ids}-list`} className={cn("h-auto min-h-8 min-w-0 flex-1 py-1 text-xs", mobile ? "min-h-11" : "w-48")}><SelectValue placeholder="Choose a place" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="start">The usual start</SelectItem>
+                {rooms.length > 0 && <SelectGroup><SelectLabel>Rooms</SelectLabel>{rooms.map((r) => <SelectItem key={r.id} value={`room:${r.id}`}>{r.name}</SelectItem>)}</SelectGroup>}
+                {views.length > 0 && <SelectGroup><SelectLabel>Saved views</SelectLabel>{views.map((v) => <SelectItem key={v.id} value={`view:${v.id}`}>{v.name}</SelectItem>)}</SelectGroup>}
+              </SelectContent>
+            </Select>
+            <div role="group" aria-label="Eye height" className={cn("flex gap-1", mobile && "w-full [&>button]:min-h-11 [&>button]:flex-1")}>
+              <Button type="button" size="sm" variant={seated ? "outline" : "secondary"} aria-pressed={!seated} onClick={() => setSeated(false)}>Standing</Button>
+              <Button type="button" size="sm" variant={seated ? "secondary" : "outline"} aria-pressed={seated} onClick={() => setSeated(true)}>Seated, {formatLength(SEATED_EYE_HEIGHT_M, undefined, 2)}</Button>
+            </div>
+          </div>
+          {chosen.note && <p>{chosen.note}</p>}
+          {seated && <p className="text-muted-foreground">Seated changes the view only: you still move as if standing.</p>}
+          {saved.isError && <p>The saved views could not be loaded, so they are not in this list.</p>}
+          <SaveView key={scene.id} sceneId={scene.id} suggested={`${place.room || "Visitor"} view${seated ? ", seated" : ""}`} mobile={mobile} announce={announce} />
+        </div>
       )}
       <div className="flex flex-wrap items-center gap-1">
         {!blocked && PADS.map(({ way, label, glyph }) => (
@@ -162,6 +254,74 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
       <p className={cn("text-muted-foreground", blocked && "hidden")}>
         {mobile ? "Hold a button, or tap for one step." : "W S or ↑ ↓ walk · A D sideways · Q E or ← → turn · Shift faster · Esc stops."} Generated models are walked round as boxes. Not an access or escape check.
       </p>
+    </div>
+  );
+}
+
+/** Keeps what the walk shows now as a scene-wide review stop, after saying who will see it. */
+function SaveView({ sceneId, suggested, mobile, announce }: { sceneId: string; suggested: string; mobile: boolean; announce: (text: string) => void }) {
+  const ids = useId();
+  const [name, setName] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [said, setSaid] = useState<{ text: string; failed: boolean } | null>(null);
+  const opener = useRef<HTMLButtonElement>(null), asked = useRef(false);
+  // Back to the button that asked, once it is there again.
+  useEffect(() => { if (name === null && asked.current) { asked.current = false; opener.current?.focus({ preventScroll: true }); } }, [name]);
+
+  async function save() {
+    const view = viewportBridge.get().view, wanted = name?.trim();
+    if (!view || !wanted || saving) return;
+    const url = viewsUrl(sceneId), turn = (view.rotation.y * Math.PI) / 180, { x, y, z } = view.position;
+    const read = async () => ((await (await apiRequest("GET", url)).json()) as { viewpoints: ReviewViewpoint[] }).viewpoints;
+    const fail = (text: string) => setSaid({ text, failed: true });
+    let sent = false;
+    setSaving(true);
+    setSaid(null);
+    try {
+      // The server replaces the whole list, so it is read just before and checked just after.
+      const before = await read();
+      if (before.length >= MOST_VIEWS) return fail(`A scene keeps at most ${MOST_VIEWS} saved views. Remove one under Viewpoints in Advanced, then save again.`);
+      sent = true;
+      const answer = await apiRequest("PUT", url, { viewpoints: [
+        ...before.map(({ id, name, position, target, fov }) => ({ id, name, position, target, fov })),
+        { name: wanted, position: { x, y, z }, target: { x: x - Math.sin(turn) * 3, y, z: z - Math.cos(turn) * 3 }, fov: view.fov },
+      ] });
+      const id = ((await answer.json()) as { viewpoints: ReviewViewpoint[] }).viewpoints.at(-1)?.id;
+      const now = await read().catch(() => null);
+      if (now && !now.some((v) => v.id === id)) return fail("The view is missing: the list was changed somewhere else at the same moment. Save it again.");
+      const text = now ? `“${wanted}” is saved. Reviewers can choose it.` : `“${wanted}” was saved, but the list could not be checked afterwards.`;
+      asked.current = true;
+      setName(null);
+      setSaid({ text, failed: false });
+      announce(text);
+    } catch (error) {
+      const reason = serverReason(error instanceof Error ? error.message : "");
+      // With no answer, the list may have been stored all the same.
+      fail(sent && errorStatus(error) === undefined ? `${reason} The view may have been saved: look under Saved views before trying again.` : `The view was not saved. ${reason}`);
+    } finally {
+      setSaving(false);
+      // The stop editor in Advanced would otherwise write its older list back.
+      void queryClient.invalidateQueries({ predicate: ({ queryKey: [key] }) => typeof key === "string" && key.startsWith(url) });
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      {name === null ? (
+        <Button ref={opener} type="button" size="sm" variant="outline" className={cn(mobile && "min-h-11 w-full")} onClick={() => { setSaid(null); setName(suggested); }}>Save this view for reviewers</Button>
+      ) : (
+        <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); void save(); }}
+          onKeyDown={(event) => { if (event.key === "Escape" && !saving) { event.stopPropagation(); asked.current = true; setName(null); } }}>
+          <p id={`${ids}-who`}>Every open review link of this scene will show this view, also links you have sent already and links to older takes.</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor={`${ids}-name`}>Name</label>
+            <Input id={`${ids}-name`} autoFocus value={name} maxLength={120} readOnly={saving} aria-describedby={`${ids}-who`} className={cn("min-w-0 flex-1", mobile ? "h-11" : "h-8 text-xs")} onChange={(event) => setName(event.target.value)} />
+            <Button type="submit" size="sm" className={cn(mobile && "min-h-11")} disabled={saving || !name.trim()}>{saving ? "Saving…" : "Save view"}</Button>
+            <Button type="button" size="sm" variant="ghost" className={cn(mobile && "min-h-11")} disabled={saving} onClick={() => { asked.current = true; setName(null); setSaid(null); }}>Cancel</Button>
+          </div>
+        </form>
+      )}
+      {said && <p role={said.failed ? "alert" : undefined}>{said.text}</p>}
     </div>
   );
 }
