@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type BrowserContext, type Locator, type Page, type Route } from "@playwright/test";
 import { fixtureOwner } from "./fixture-auth";
+import { objectRow, openObjects, pickObject, sizePanel, toolsButton } from "./simple-studio";
 import type { Scene, SceneObjectInput } from "../../shared/scene";
 import { exhibitionBounds, exhibitionTitle, seedExhibition } from "../fixtures/experience/second-revision";
 
@@ -82,8 +83,8 @@ test("Apply saves a take, and the header's Undo puts the bench back", async ({ p
   await info.attach("ask-applied-1440", { body: await page.screenshot(), contentType: "image/png" });
   expect(await x()).toBe(3);
   // A hand edit after it is undone first, then the request.
-  const width = page.getByRole("complementary", { name: "Bench size and position" }).getByLabel("Length", { exact: true });
-  await page.getByRole("option", { name: "Bench", exact: true }).click();
+  const width = sizePanel(page, "Bench").getByLabel("Length", { exact: true });
+  await pickObject(page, "Bench");
   await width.fill("2.5");
   await width.press("Enter");
   await expect(undo).toHaveAttribute("title", "Undo your last hand edit");
@@ -137,7 +138,7 @@ test("the proposal and the typed text are kept through Advanced and Field, and a
 test("a hand edit makes the preview stale, and only Ask again asks again", async ({ page, context }) => {
   const { bar, ask, sent, said, x } = await setup(page, context, "stale");
   await ask();
-  await page.getByRole("option", { name: "Bench", exact: true }).click();
+  await pickObject(page, "Bench");
   await page.getByRole("button", { name: "Move right 0.1 m" }).click();
   await expect(said).toHaveText("The scene changed since this preview. Nothing was applied.");
   await expect(bar.getByRole("button", { name: /^Apply/ })).toBeDisabled();
@@ -247,7 +248,7 @@ for (const size of [{ width: 1024, height: 768 }, { width: 1180, height: 820 }])
   const clear = async (state: string) => {
     await info.attach(`ask-large-${state}-${size.width}`, { body: await page.screenshot(), contentType: "image/png" });
     for (const button of await bar.getByRole("button").all()) expect(await reachable(button), `${state}: ${await button.textContent()}`).toBe(true);
-    for (const name of ["Advanced", "Scene tools"]) expect(await reachable(page.getByRole("button", { name, exact: true })), `${state}: ${name}`).toBe(true);
+    expect(await reachable(toolsButton(page)), `${state}: tools`).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   };
   // Typed first: a disabled Ask takes no pointer.
@@ -257,7 +258,8 @@ for (const size of [{ width: 1024, height: 768 }, { width: 1180, height: 820 }])
   await bar.getByRole("button", { name: "Ask", exact: true }).click();
   await expect(said).toHaveText("Preview. Nothing has changed yet.");
   await clear("rows");
-  const bench = page.getByRole("option", { name: "Bench", exact: true });
+  await openObjects(page);
+  const bench = objectRow(page, "Bench");
   // Under the bar, the scene keeps enough height for the list: it scrolls into view.
   await bench.evaluate((el) => el.scrollIntoView({ block: "nearest" }));
   expect(await reachable(bench)).toBe(true);

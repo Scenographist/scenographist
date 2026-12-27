@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 import { fixtureOwner } from './fixture-auth';
+import { openTools } from './simple-studio';
 
 // Walking any scene at eye height without leaving Guided (#5). Synthetic data only.
 const base = { parentId: null, group: 'set', role: '', params: {}, rotation: { x: 0, y: 0, z: 0 }, status: 'blockout', asset: null, material: null, notes: null, visible: true, locked: false } as const;
@@ -79,8 +80,7 @@ test('keys walk, turn and stop; letters keep their use in a field and after the 
   // Not a stage: the handoff stays the main action, and Walk is in Scene tools, from Plan too.
   await expect(page.getByRole('button', { name: 'Export handoff' })).toBeVisible();
   await page.getByRole('button', { name: 'Plan', exact: true }).click();
-  await page.getByRole('button', { name: 'Scene tools', exact: true }).click();
-  await page.getByRole('region', { name: 'Scene tools' }).getByRole('button', { name: 'Walk', exact: true }).click();
+  await (await openTools(page)).getByRole('button', { name: 'Walk', exact: true }).click();
   const walk = page.getByRole('group', { name: 'Walking the scene' });
   await expect(walk.getByRole('button', { name: 'Stop walking' })).toBeFocused();
   await expect(page.getByTestId('guided-announcer')).toContainText('Walking');

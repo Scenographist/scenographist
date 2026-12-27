@@ -4,6 +4,7 @@ import type { Scene } from '../../shared/scene';
 import type { Take } from '../../shared/takes';
 import { exhibitionBounds, exhibitionTitle, seedExhibition } from '../fixtures/experience/second-revision';
 import { fixtureOwner } from './fixture-auth';
+import { openObjects, sizePanel } from './simple-studio';
 
 // The guided path for a second revision (#543): resume, change, compare, visit, hand off. Synthetic data only.
 async function revised(context: BrowserContext, { edit = true, take = true } = {}) {
@@ -101,7 +102,7 @@ test('the path opens the changed object, follows a new edit, and is found in Com
   const path = page.getByRole('navigation', { name: 'Guided path' }), panel = page.getByTestId('guided-path');
   await path.getByRole('button', { name: /Opening/ }).click();
   await panel.getByRole('button', { name: 'Open Display aperture' }).click();
-  const size = page.getByRole('complementary', { name: 'Display aperture size and position' });
+  const size = sizePanel(page, 'Display aperture');
   await expect(size.getByLabel('Length', { exact: true })).toBeFocused();
   await path.getByRole('button', { name: /Compare/ }).click();
   await size.getByLabel('Length', { exact: true }).fill('2.4');
@@ -169,6 +170,7 @@ test('the visit keeps its place between the list and the path', async ({ page, c
   const path = page.getByRole('navigation', { name: 'Guided path' }), panel = page.getByTestId('guided-path'), time = page.getByTestId('guided-visit-time');
   const slider = page.getByRole('slider', { name: 'Place in the visit' });
   await expect(path).toBeVisible();
+  await openObjects(page);
   await slider.focus(); await page.keyboard.press('End');
   const at = await time.textContent();
   expect(at).not.toMatch(/^00:00/);

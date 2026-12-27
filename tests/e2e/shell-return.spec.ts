@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { openObjects, sizePanel } from './simple-studio';
 import type { Scene } from '../../shared/scene';
 
 // #149: Connect is a switch, not a new start. The open scene, its selection
@@ -28,7 +29,7 @@ async function find(page: Page, text: string) {
 /** The one selected object by name: its row in the list, or the panel named after it where that stands in for the list. */
 const row = (page: Page, name: string | RegExp) => page.getByRole('option', { name, selected: true });
 const selection = (page: Page, name: string) =>
-  page.getByRole('complementary', { name: `${name} size and position` }).or(row(page, new RegExp(`^${name}`))).first();
+  sizePanel(page, name).or(row(page, new RegExp(`^${name}`))).first();
 const settled = (page: Page) =>
   page.locator('[data-radix-popper-content-wrapper]').evaluateAll((els) => Promise.all(els.flatMap((el) => el.getAnimations({ subtree: true }).map((a) => a.finished))));
 
@@ -136,7 +137,7 @@ test('an object deleted while the person was on Connect is not selected on the w
   expect((await context.request.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: now.revision, ops: [{ type: 'remove', id: 'screen' }] } })).status()).toBe(200);
   await page.locator('body').press('s');
   // The list is what Guided shows with nothing selected.
-  await expect(page.getByRole('listbox', { name: 'Scene objects' }).getByRole('option')).toHaveCount(1);
+  await expect((await openObjects(page)).getByRole('option')).toHaveCount(1);
   await expect(page.getByRole('complementary', { name: / size and position$/ })).toHaveCount(0);
   await expect(row(page, /./)).toHaveCount(0);
 });

@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Scene } from '../../shared/scene';
 import { exhibitionBounds, exhibitionTitle, seedExhibition } from '../fixtures/experience/second-revision';
 import { fixtureOwner } from './fixture-auth';
+import { sizePanel } from './simple-studio';
 
 // Guided's sheets on a phone (#5, #137, #543): over the object list, with the
 // scene whole above them, and closed with a swipe. Synthetic scene, Chromium's touch.
@@ -33,7 +34,7 @@ test('on a phone the size panel, Scene tools and the revision path leave the sce
     const shot = (name: string) => page.screenshot().then(body => info.attach(name, { body, contentType: 'image/png' }));
     await page.goto(`/studio/${scene.id}?workspace=guided`);
     const area = page.getByTestId('guided-scene'), dock = page.getByTestId('guided-sheet'), list = page.getByTestId('guided-object-list'), nav = page.getByRole('navigation', { name: 'Guided actions' });
-    const panel = page.getByRole('complementary', { name: 'Arrival graphic size and position' }), tools = page.getByRole('region', { name: 'Scene tools' }), path = page.getByTestId('guided-path');
+    const panel = sizePanel(page, 'Arrival graphic'), tools = page.getByRole('region', { name: 'Scene tools' }), path = page.getByTestId('guided-path');
     /** The scene is above the sheet, not under it, and what is beside the sheet still answers. */
     const whole = async (sheet: Locator, share: number) => {
       await expect(sheet).toBeVisible();await expect(list).toBeHidden();

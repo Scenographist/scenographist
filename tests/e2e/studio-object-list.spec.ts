@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { openObjects, sizePanel } from './simple-studio';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 import { PLAYBACK_SETTINGS_KEY, emptyScore } from '../../shared/playback/score';
 import { TICKS_PER_SECOND } from '../../shared/playback/ticks';
@@ -77,10 +78,10 @@ test('desktop: open a bench by keyboard, edit it, dismiss the inspector, lose 3D
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(`/studio/${scene.id}`);
-  const list = page.getByRole('listbox', { name: 'Scene objects' });
+  const list = await openObjects(page);
   const row = (name: string) => list.getByRole('option', { name, exact: true });
   const announcer = page.getByTestId('guided-announcer');
-  const panel = page.getByRole('complementary', { name: 'Bench 2 size and position' });
+  const panel = sizePanel(page, 'Bench 2');
   await expect(row('Bench 1')).toHaveAttribute('tabindex', '0');
 
   // The list is one Tab stop: arrows select (no drag, no pointer) and say so.
@@ -225,7 +226,7 @@ test('phone 390 × 844 with touch and reduced motion: the list under the model, 
 
     // Tap a row: the inspector is a sheet over the list; edit, then Close.
     await row('Bench 2').tap();
-    const sheet = page.getByRole('complementary', { name: 'Bench 2 size and position' });
+    const sheet = sizePanel(page, 'Bench 2');
     await expect(sheet).toBeVisible();
     await expect(page.getByTestId('guided-selection-bar')).toBeHidden();
     const length = sheet.getByLabel('Length', { exact: true });
@@ -251,12 +252,12 @@ test('phone 390 × 844 with touch and reduced motion: the list under the model, 
     // Its sheet lies over the list now; the row under it is the selected one.
     await expect(page.locator('[data-object-list-row="bench-3"]')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('outline-plan').locator('[data-outline="bench-3"]')).toHaveAttribute('data-selected', 'true');
-    const depth = page.getByRole('complementary', { name: 'Bench 3 size and position' }).getByLabel('Depth', { exact: true });
+    const depth = sizePanel(page, 'Bench 3').getByLabel('Depth', { exact: true });
     await depth.fill('0.6');
     await depth.press('Enter');
     await expect.poll(async () => (await read(context, scene.id)).objects.find(o => o.id === 'bench-3')!.size.depth).toBe(0.6);
     await expect(page.getByTestId('guided-save-state')).toHaveText(/All changes saved/);
-    await page.getByRole('complementary', { name: 'Bench 3 size and position' }).getByRole('button', { name: 'Close' }).tap();
+    await sizePanel(page, 'Bench 3').getByRole('button', { name: 'Close' }).tap();
     const { default: AxeBuilder } = await import('@axe-core/playwright');
     const lost = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
     expect(lost.violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => n.target) }))).toEqual([]);

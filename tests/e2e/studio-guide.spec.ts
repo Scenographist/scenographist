@@ -1,5 +1,6 @@
 import { expect,test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { openTools } from './simple-studio';
 import type { Scene,SceneObject,SceneObjectInput } from '../../shared/scene';
 import { buildSync } from 'esbuild';
 import { createHash } from 'node:crypto';
@@ -39,19 +40,15 @@ for(const width of [1440,390]) test(`Guided and Advanced keep the same selection
   // The selection carries over.
   await expect(page.getByTestId('guided-selection-bar')).toContainText('Selected Native prism');
  };
- const sceneTools=async()=>{
-  await page.getByRole('button',{name:'Scene tools',exact:true}).click();
-  return page.getByRole('region',{name:'Scene tools'});
- };
  await toGuided();
- let actions=await sceneTools();
+ let actions=await openTools(page);
  await actions.getByRole('button',{name:'Rehearse',exact:true}).focus();await page.keyboard.press('Enter');
  const rehearsal=page.getByRole('region',{name:'Rehearsal dock contents'});
  await expect(rehearsal).toBeFocused();
  await expect(rehearsal.getByText('This scene has no score yet. Nothing is stored until you save.')).toBeVisible();
  expect(await (await context.request.get(`/api/scenes/${scene.id}`)).json()).toEqual(before);
  await toGuided();
- actions=await sceneTools();
+ actions=await openTools(page);
  await expect(actions.getByRole('button',{name:'Render',exact:true})).toBeDisabled();
  await expect(actions.getByRole('button',{name:'Walk',exact:true})).toBeEnabled();
  await actions.getByRole('button',{name:'Walk',exact:true}).focus();await page.keyboard.press('Enter');
@@ -61,11 +58,11 @@ for(const width of [1440,390]) test(`Guided and Advanced keep the same selection
  // Walking stays in Guided, with the selection it had.
  await expect(page.getByRole('region',{name:'Guided Studio'})).toBeVisible();
  await expect(page.getByTestId('guided-selection-bar')).toContainText('Selected Native prism');
- actions=await sceneTools();
+ actions=await openTools(page);
  await actions.getByRole('button',{name:'Draw primitives · Advanced Blockout',exact:true}).focus();await page.keyboard.press('Enter');
  await expect(page.getByRole('button',{name:'Blockout 1',exact:true})).toBeFocused();
  await toGuided();
- actions=await sceneTools();
+ actions=await openTools(page);
  await actions.getByRole('button',{name:/^Export/}).focus();await page.keyboard.press('Enter');
  const dialog=page.getByRole('dialog');await expect(dialog).toBeVisible();
  await expect.poll(()=>dialog.evaluate(d=>d.contains(document.activeElement))).toBe(true);

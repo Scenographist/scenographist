@@ -8,6 +8,7 @@ import { experienceOf } from '../../shared/lens/experience/saved';
 import { PLAYBACK_SETTINGS_KEY } from '../../shared/playback/score';
 import { apertureVolume, exhibitionBounds, exhibitionTitle, seedExhibition, stopIds } from '../fixtures/experience/second-revision';
 import { fixtureOwner } from './fixture-auth';
+import { objectRow, openObjects, sizePanel, toAdvanced } from './simple-studio';
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1440, height: 900 } });
 
@@ -48,10 +49,11 @@ test('Guided aperture revision survives undo, review and four frozen handoffs', 
   await page.goto(`/studio/${scene.id}`);
   await expect(page.getByRole('region', { name: 'Guided Studio' })).toBeVisible();
   await expect(page.locator('[data-testid="guided-scene"] canvas')).toHaveCount(1);
-  const row = page.getByRole('listbox', { name: 'Scene objects' }).getByRole('option', { name: 'Display aperture', exact: true });
+  const row = objectRow(page, 'Display aperture');
+  await openObjects(page);
   await row.focus();
   await page.keyboard.press('Enter');
-  const length = page.getByRole('complementary', { name: 'Display aperture size and position' }).getByLabel('Length', { exact: true });
+  const length = sizePanel(page, 'Display aperture').getByLabel('Length', { exact: true });
   await expect(length).toBeFocused();
   await length.fill('2.2');
   await length.press('Enter');
@@ -59,7 +61,7 @@ test('Guided aperture revision survives undo, review and four frozen handoffs', 
   await expect(page.getByTestId('guided-save-state')).toHaveText(/All changes saved/);
   await page.keyboard.press('Escape');
   await expect(row).toBeFocused();
-  await page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Advanced', exact: true }).click();
+  await toAdvanced(page);
   await page.getByRole('button', { name: 'Undo scene edit' }).click();
   await expect.poll(async () => width(await read())).toBe(2);
   await page.getByRole('button', { name: 'Redo scene edit' }).click();

@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 import type { Scene } from '../../shared/scene';
 import { exhibitionBounds, exhibitionTitle, seedExhibition } from '../fixtures/experience/second-revision';
 import { fixtureOwner } from './fixture-auth';
+import { closeSizes, openObjects } from './simple-studio';
 
 // The object list by room, in the order of the visit (#137). Synthetic data only.
 for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) test(`the object list follows the visit at ${size.width}`, async ({ page, context }, info) => {
@@ -15,7 +16,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   expect((await context.request.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: seedExhibition() } })).status()).toBe(200);
   const shot = (name: string) => page.screenshot().then((body) => info.attach(`${name}-${size.width}`, { body, contentType: 'image/png' }));
   await page.goto(`/studio/${scene.id}?workspace=guided`);
-  const list = page.getByRole('listbox', { name: 'Scene objects' }), rooms = list.getByRole('group'), option = (name: string) => list.getByRole('option', { name, exact: true });
+  const list = await openObjects(page), rooms = list.getByRole('group'), option = (name: string) => list.getByRole('option', { name, exact: true });
   const read = () => rooms.evaluateAll((all) => all.map((g) => [g.getAttribute('aria-label'), [...g.querySelectorAll('[role=option]')].map((o) => o.getAttribute('aria-label'))]));
   await expect(rooms.first()).toHaveAttribute('aria-label', 'Room 1 · Arrival stand · stop 1');
   const before = await read();
@@ -41,7 +42,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   await option('Display stand').click();
   await expect(page.getByTestId('guided-room')).toHaveText('Room 3 · Dwell · stop 3');
   await shot('rooms-panel');
-  await page.getByRole('complementary', { name: 'Display stand size and position' }).getByRole('button', { name: 'Close' }).click();
+  await closeSizes(page, 'Display stand');
   await page.getByLabel('Find objects by name or room').fill('');await option('Display stand').focus();
 
   // Moved to another room, it is listed there.

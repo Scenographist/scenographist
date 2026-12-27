@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import type { Scene, SceneObjectInput, SceneOp } from '../../shared/scene';
 import { fixtureOwner } from './fixture-auth';
+import { openObjects } from './simple-studio';
 
 // The selection is there again when a scene is reopened (#149). Synthetic scenes only.
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -28,17 +29,18 @@ for (const size of sizes) test(`a scene opens again with what was selected, in e
   const [one, two] = await scenes(page, context, size, 'open'), { row, length } = parts(page);
 
   await page.goto(`/studio/${one}?workspace=guided`);
-  await expect(row('Case')).toBeVisible();
+  await openObjects(page);
   await expect(page.getByTestId('guided-selection-bar')).toContainText('Nothing selected');
   await row('Case').click();await expect(length).toBeVisible();
   // Another scene has its own.
   await page.goto(`/studio/${two}?workspace=guided`);
-  await expect(row('Case')).toBeVisible();
+  await openObjects(page);
   await expect(page.getByTestId('guided-selection-bar')).toContainText('Nothing selected');
   // Back, and on a reload: selected in the list, without its panel over it.
   await page.goto(`/studio/${one}?workspace=guided`);
   for (const again of [false, true]) {
     if (again) await page.reload();
+    await openObjects(page);
     await expect(row('Case')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('guided-selection-bar')).toContainText('Selected Case');
     await expect(length).toHaveCount(0);
@@ -54,6 +56,7 @@ for (const size of sizes) test(`a scene opens again with what was selected, in e
     await page.keyboard.press('Escape');await expect(length).toHaveCount(0);
   }
   // Chosen by hand it opens as before.
+  await openObjects(page);
   await row('Bench').click();await expect(length).toBeVisible();
   // A new tab, and the other layouts.
   const tab = await context.newPage();await tab.setViewportSize(size);
@@ -69,13 +72,15 @@ for (const size of sizes) test(`moving between scenes without a page load keeps 
   test.setTimeout(120_000);
   const [one, two] = await scenes(page, context, size, 'move'), { row, length, bar } = parts(page);
   await page.goto(`/studio/${one}?workspace=guided`);
+  await openObjects(page);
   await row('Case').click();await expect(length).toBeVisible();
-  const here = async (name: string) => { await expect(row(name)).toHaveAttribute('aria-selected', 'true');await expect(bar).toContainText(`Selected ${name}`); };
+  const here = async (name: string) => { await openObjects(page);await expect(row(name)).toHaveAttribute('aria-selected', 'true');await expect(bar).toContainText(`Selected ${name}`); };
   const move = (to: string) => page.evaluate((path) => { history.pushState(null, '', path); }, to);
   await move('/studio');await expect(row('Case')).toHaveCount(0);
   await page.goBack();await here('Case');
   await move(`/studio/${two}?workspace=guided`);
   await expect(bar).toContainText('Nothing selected');
+  await openObjects(page);
   await row('Bench').click();await expect(length).toBeVisible();await page.keyboard.press('Escape');await here('Bench');
   await page.goBack();await here('Case');
   await page.goForward();await here('Bench');

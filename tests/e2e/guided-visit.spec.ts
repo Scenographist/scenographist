@@ -5,6 +5,7 @@ import { EXPERIENCE_KEY, newExperience } from '../../shared/lens/experience/save
 import { PLAYBACK_SETTINGS_KEY, type Score } from '../../shared/playback/score';
 import { seconds } from '../../shared/playback/ticks';
 import { fixtureOwner } from './fixture-auth';
+import { closeSizes, openObjects } from './simple-studio';
 
 // Playing a visit in Guided as written captions, without sound (#543, #137). Synthetic data only.
 const rooms = [
@@ -40,6 +41,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   page.on('request', (r) => { if (r.method() !== 'GET' && r.url().includes('/api/')) writes.push(`${r.method()} ${new URL(r.url()).pathname}`); });
   await page.goto(`/studio/${scene.id}?workspace=guided`);
   const captions = page.getByRole('group', { name: 'Cue captions' }), text = page.getByTestId('guided-caption-text'), time = page.getByTestId('guided-visit-time');
+  await openObjects(page);
   await captions.scrollIntoViewIfNeeded();
   await expect(text).toContainText('Stop 1 · Arrival');
   await expect(text).toContainText('Eyes settle in low light');
@@ -89,6 +91,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 1280, height: 640 }, 
   await fixtureOwner(context, 'guided-visit-long');
   const scene = await visit(context, true);
   await page.goto(`/studio/${scene.id}?workspace=guided`);
+  await openObjects(page);
   const captions = page.getByRole('group', { name: 'Cue captions' });
   for (const options of [false, true]) {
     if (options) await page.getByRole('button', { name: 'Options' }).click();
@@ -105,12 +108,13 @@ test('a covered visit stops, and another scene starts at its own beginning', asy
   const [first, second] = [await visit(context), await visit(context)];
   await page.goto(`/studio/${first.id}?workspace=guided`);
   const captions = page.getByRole('group', { name: 'Cue captions' }), time = page.getByTestId('guided-visit-time');
+  await openObjects(page);
   await captions.getByRole('button', { name: 'Play visit' }).click();
   await expect(time).toHaveText('00:01 / 00:08');
   await page.getByRole('option', { name: 'Reveal table' }).click();
   await expect(captions).toBeHidden();
   await page.waitForTimeout(2500);
-  await page.getByRole('complementary', { name: 'Reveal table size and position' }).getByRole('button', { name: 'Close' }).click();
+  await closeSizes(page, 'Reveal table');
   await expect(captions.getByRole('button', { name: 'Play visit' })).toBeVisible();
   expect(Number((await time.textContent())!.slice(3, 5))).toBeLessThan(3);
 

@@ -12,6 +12,7 @@ import type { Take } from '../../shared/takes';
 import { emitterPosition, seedFullExhibition, transitionScore } from '../fixtures/experience/full-second-revision';
 import { apertureVolume, exhibitionBounds, exhibitionTitle, stopIds } from '../fixtures/experience/second-revision';
 import { fixtureOwner } from './fixture-auth';
+import { objectRow, openObjects, sizePanel, toAdvanced } from './simple-studio';
 
 // #150's whole A/B change, made by hand in Studio: aperture, route, emitter, cue.
 // second-revision.spec.ts covers the aperture alone, with undo and review.
@@ -52,10 +53,10 @@ test('Take B widens the aperture, reorders the route, moves the emitter and shif
   await page.goto(`/studio/${scene.id}`);
   await expect(page.getByRole('region', { name: 'Guided Studio' })).toBeVisible();
   const open = async (name: string) => {
-    const row = page.getByRole('listbox', { name: 'Scene objects' }).getByRole('option', { name, exact: true });
-    await row.focus();
+    await openObjects(page);
+    await objectRow(page, name).focus();
     await page.keyboard.press('Enter');
-    return page.getByRole('complementary', { name: `${name} size and position` });
+    return sizePanel(page, name);
   };
   const length = (await open('Display aperture')).getByLabel('Length', { exact: true });
   await length.fill('2.2');
@@ -67,7 +68,7 @@ test('Take B widens the aperture, reorders the route, moves the emitter and shif
   await page.keyboard.press('Escape');
 
   // Advanced: the journey and the cue.
-  await page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name: 'Advanced', exact: true }).click();
+  await toAdvanced(page);
   await page.locator(`[data-journey-stop="${stopIds[2]}"]`).focus();
   await page.keyboard.press('Alt+ArrowUp');
   await expect.poll(async () => experienceOf(await read())?.routes[0].stopIds).toEqual(revisedStops);
