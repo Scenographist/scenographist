@@ -2,9 +2,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Scene, SceneObject } from "@shared/scene";
+import { playerAt } from "@shared/lens/games/play";
 import { PLAY_START_KEY } from "@shared/lens/games/play-start";
 import { queryClient } from "@/lib/queryClient";
 import { SceneWalk } from "./scene-walk";
+import { WalkReach } from "./walk-reach";
 import { viewportBridge } from "./viewport-bridge";
 
 const box = (id: string, extra: Partial<SceneObject> = {}): SceneObject => ({
@@ -43,13 +45,31 @@ it("names what cannot be reached, and says when the scene has changed since", as
   const announce = vi.fn(), props = { mobile: false, announce, onStop: vi.fn(), onEdit: vi.fn() };
   const { rerender } = render(<SceneWalk scene={base} {...props} />);
   fireEvent.click(button("Check what can be reached"));
-  await waitFor(() => expect(screen.getByTestId("reach-report").textContent).toContain("1 of 2 objects cannot be reached."));
+  await waitFor(() => expect(screen.getByTestId("reach-report").textContent).toContain("No way found to 1 of 2 objects."));
   expect(screen.getByRole("list", { name: "Not reached" }).textContent).toBe("Banner: no way found");
-  expect(announce).toHaveBeenLastCalledWith("1 of 2 objects cannot be reached.");
+  expect(announce).toHaveBeenLastCalledWith("No way found to 1 of 2 objects.");
   rerender(<SceneWalk scene={{ ...base, objects: [base.objects[0]] }} {...props} />);
   expect(screen.getByTestId("reach-report").textContent).toContain("The scene has changed since");
   fireEvent.click(button("Check what can be reached"));
   await waitFor(() => expect(screen.getByTestId("reach-report").textContent).toContain("The object can be reached."));
+});
+
+it("says what the check cannot tell", async () => {
+  render(<SceneWalk scene={base} mobile={false} announce={vi.fn()} onStop={vi.fn()} />);
+  fireEvent.click(button("Check what can be reached"));
+  await waitFor(() => expect(screen.getByTestId("reach-report").textContent).toContain("A narrow gap can be missed"));
+  expect(screen.getByTestId("reach-report").textContent).toContain("standing on a deck over it counts");
+});
+
+it("keeps no start point in mid-air", () => {
+  const onEdit = vi.fn(), announce = vi.fn(), you = { ...playerAt({ x: 1, y: 0.4, z: 2, yaw: 0 }), inAir: true };
+  const { rerender } = render(<WalkReach scene={base} mobile={false} disabled={false} onEdit={onEdit} announce={announce} at={() => you} />);
+  fireEvent.click(button("Start walks here"));
+  expect(onEdit).not.toHaveBeenCalled();
+  expect(announce).toHaveBeenLastCalledWith("Land first, then keep the start point.");
+  rerender(<WalkReach scene={base} mobile={false} disabled={false} onEdit={onEdit} announce={announce} at={() => ({ ...you, y: 0, inAir: false })} />);
+  fireEvent.click(button("Start walks here"));
+  expect(onEdit).toHaveBeenCalledTimes(1);
 });
 
 it("changes nothing while an edit is being saved, or for somebody who cannot edit", () => {

@@ -28,7 +28,7 @@ for (const phone of [false, true]) test(`a start point is kept and an unreachabl
     const workers = page.waitForEvent('worker');
     await reach.getByRole('button', { name: 'Check what can be reached' }).click();
     expect((await workers).url()).toContain('reach');
-    await expect(reach.getByTestId('reach-report')).toContainText('1 of 2 objects cannot be reached.');
+    await expect(reach.getByTestId('reach-report')).toContainText('No way found to 1 of 2 objects.');
     await expect(reach.getByRole('list', { name: 'Not reached' })).toHaveText('Cloud: no way found');
     await info.attach(`walk-reach-${phone ? 390 : 1440}`, { body: await page.screenshot(), contentType: 'image/png' });
     // Two steps in and a turn, then kept.

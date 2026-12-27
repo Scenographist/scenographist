@@ -83,6 +83,20 @@ describe("what can be reached", () => {
     expect(roomReach(square(-6, -6, 6, -1), nav)).toBe("no way back");
     expect(roomReach(square(-6, 1, 6, 6), nav)).toBe("yes");
   });
+  it("counts a game player's jump back up as a way back, as high as the player jumps", () => {
+    // They start on a deck and can only drop to the floor; the settings let a game's player jump 1.2 m.
+    const reach = (height: number, discipline: string) => roomReach(square(-6, -6, 6, -1), walk(sceneOf([object("deck", "platform", [0, height / 2, 3], [12, height, 6])], { discipline, start: { version: 1, x: 0, y: height, z: 3, yaw: 0 } })));
+    expect(reach(1, "stage")).toBe("no way back");
+    expect(reach(1, "game")).toBe("yes");
+    expect(reach(1.5, "game")).toBe("no way back");
+  });
+  it("does not take a step that was stopped for one that arrived, where the samples are far apart", () => {
+    // 1.2 m between samples: two of them can lie on either side of a thin wall.
+    const bounds: [number, number] = [210, 210], nav = walk(sceneOf([object("wall", "wall", [0, 1.5, 0.6], [210, 3, 0.05])], { bounds, start: { version: 1, x: 0, y: 0, z: 20, yaw: 0 } }));
+    expect(nav.cell).toBeGreaterThan(1.1);
+    expect(roomReach(square(-100, 2, 100, 100), nav)).toBe("yes");
+    expect(roomReach(square(-100, -100, 100, -2), nav)).toBe("no");
+  });
   it("lets only a game's player jump a gap, as far as the player can and no further", () => {
     const decks = (gap: number) => [object("near", "platform", [0, 1.5, 4], [4, 3, 4]), object("far", "platform", [0, 1.5, 2 - gap - 2], [4, 3, 4])];
     const over = (gap: number, discipline: string) => {

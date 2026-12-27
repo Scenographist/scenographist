@@ -26,7 +26,7 @@ function summary({ rooms, objects }: ReachReport) {
     if (!rows.length) return [];
     const no = rows.filter((r) => r.reach === "no").length, stuck = rows.filter((r) => r.reach === "no way back").length, of = `of ${count(rows.length, one)}`;
     if (!no && !stuck) return [`${rows.length === 1 ? `the ${one}` : `all ${count(rows.length, one)}`} can be reached`];
-    return [...(no ? [`${no} ${of} cannot be reached`] : []), ...(stuck ? [`${stuck} ${of} ${stuck === 1 ? "has" : "have"} no way back`] : [])];
+    return [...(no ? [`no way found to ${no} ${of}`] : []), ...(stuck ? [`${stuck} ${of} ${stuck === 1 ? "has" : "have"} no way back`] : [])];
   };
   if (!rooms.length && !objects.length) return "There are no rooms or loose objects to check.";
   const text = [...part(rooms, "room"), ...part(objects, "object")].join("; ");
@@ -101,7 +101,7 @@ export function WalkReach({ scene, mobile, disabled, onEdit, announce, at, quiet
               {rows.map((r) => <li key={r.id}>{r.name}: {r.reach === "no" ? "no way found" : "no way back to the start"}</li>)}
             </ul>
           )}
-          {found.report && <p className="text-muted-foreground">Checked from the start point with everything where the scene puts it, before any cue.</p>}
+          {found.report && <p className="text-muted-foreground">Checked from the start point with everything where the scene puts it, before any cue. A narrow gap can be missed, so “no way found” is not proof. A room has no height here: standing on a deck over it counts as being in it.</p>}
         </div>
       )}
     </div>

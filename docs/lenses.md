@@ -164,7 +164,8 @@ snap, and LOD keys per object.
   0.2 m (coarser above 1,200 m²) and tries each step with the walk itself; a
   game's player also jumps. It names rooms and loose objects with no way found, and
   those with no way back. "No way found" is not proof: a gap between loose
-  objects can lie between the samples. It uses generated models' boxes, runs in the browser and is
+  objects can lie between the samples. Rooms have no height, so standing on a deck
+  over a room counts as being in it. The panel says both. It uses generated models' boxes, runs in the browser and is
   not stored. Doors are sampled along their middle. Not an access or escape check.
 - **Walk mode:** WASD to move, Q/E or arrows to turn, drag the 3D view or Page
   Up and Page Down to look, Shift to run, J or Space to jump, F to select what
