@@ -108,6 +108,22 @@ describe("describeError", () => {
     ["client_secret=ab12cd34ef", "ab12cd34"],
     [`Unexpected token 'h', "hunter2-pw" is not valid JSON`, "hunter2"],
     ["connect to 203.0.113.77 failed", "203.0.113"],
+    ["connect to 203.0.113.77.", "203.0.113"],
+    [`Unexpected token 'h', "hunter2 pw and mo`, "hunter2"],
+    [`Unexpected token 'h', "{"a": "hunter2"}" is not valid JSON`, "hunter2"],
+    ['Unexpected identifier "hunter2x"', "hunter2"],
+    ['sent Bearer "abcdefghijklmnop"', "abcdefgh"],
+    ["sent Bearer <abcdefghijklmnop>", "abcdefgh"],
+    ["sent Bearer+abcdefghijklmnop", "abcdefgh"],
+    ["user_session=abc123def", "abc123"],
+    ['{"session-id":"abc123def"}', "abc123"],
+    ['Unterminated string "hunter2x', "hunter2"],
+    ["sent Bearer%20abcdefghijklmnop", "abcdefgh"],
+    ['{"session":"abc123def"}', "abc123"],
+    ['{"sessionId":"abc123def"}', "abc123"],
+    ['{"pass":"hunter2x"}', "hunter2"],
+    ["key 5lJ0a/Zk+Qm7Vt2Xh9sWc4Rb8Np1Ky3Ue6Gi0Tf5Dx=", "5lJ0a"],
+    ["id 3xQm7Vt2Xh9sWc4Rb8Np1Ky3Ue6Gi0Tf", "3xQm7"],
   ])("removes the secret from %s", (text, secret) => {
     expect(safeText(text, 500)).not.toContain(secret);
   });
@@ -125,8 +141,22 @@ describe("describeError", () => {
   });
 
   it("keeps what tells one failure from another", () => {
-    const text = "TypeError: Cannot read properties of undefined (reading 'revision') at SceneGraph.commit (worker.js:120:14)";
-    expect(safeText(text, 500)).toBe(text);
+    for (const text of [
+      "TypeError: Cannot read properties of undefined (reading 'revision') at SceneGraph.commit (worker.js:120:14)",
+      "D1_ERROR: UNIQUE constraint failed: export_packages.request_id at recoverPendingExportDispatches",
+      "job 7f9c2ba4-e88f-4277-8c1b-3f2a7d5e9b10 timed out after 30000 ms",
+    ]) expect(safeText(text, 500)).toBe(text);
+    expect(safeText('Unexpected number of rows for "scenes": expected 1, got 0', 500)).toBe('Unexpected number of rows for "scenes": expected 1, got 0');
+    // V8 shortens a long excerpt; the stack below it must stay.
+    for (const text of ["<!DOCTYPE html><html><body>hunter2 hunter2 hunter2</body></html>", '{"a":hunter2 and much more text than V8 repeats}', "hunter2"]) {
+      let error: unknown;
+      try { JSON.parse(text); } catch (e) { error = e; }
+      const logged = describeError(error);
+      expect(JSON.stringify(logged)).not.toContain("hunter2");
+      expect(logged.stack).toMatch(/ is not valid JSON\n\s+at /);
+    }
+    expect(safeText(`Provider "meshy" returned 502 for job 12: Unexpected token '<', "<html>" is not valid JSON`, 500))
+      .toMatch(/^Provider "meshy" returned 502 for job 12: Unexpected token '<', /);
   });
 
   it("logs an error whose own fields throw, instead of throwing", () => {

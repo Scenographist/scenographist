@@ -36,6 +36,7 @@ import fleetRoutes from "./routes/fleet";
 import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
+import { sweepQuarantine } from "./services/quarantine-sweep";
 import { sweepRevocations } from "./services/withdrawals";
 import projectRoutes from "./routes/projects";
 import projectEstimateRoutes from "./routes/project-estimates";
@@ -272,6 +273,8 @@ export default {
     ctx.waitUntil(watched(env,"pruneTelemetry",() => pruneTelemetry(env,controller.scheduledTime)).catch(cronFailure("Telemetry retention failed","pruneTelemetry",run)));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
     ctx.waitUntil(watched(env,"recoverExports",() => recoverExports(env)).catch(cronFailure("Export recovery sweep failed","recoverExports",run)));
+    // Private copies of uploads that nothing needs any more (#363).
+    ctx.waitUntil(watched(env,"sweepQuarantine",() => sweepQuarantine(env,controller.scheduledTime)).catch(cronFailure("Quarantine sweep failed","sweepQuarantine",run)));
     ctx.waitUntil(watched(env,"sweepRevocations",() => sweepRevocations(env,controller.scheduledTime)).catch(cronFailure("Withdrawal sweep failed","sweepRevocations",run)));
   },
   /** Queue consumer: 3D generation, and one file per message for exports (#20). */

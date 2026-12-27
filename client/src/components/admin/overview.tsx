@@ -492,6 +492,7 @@ const JOB_LABEL: Record<string, string> = {
   sweepDeleted: "Delete what is past its 30 days",
   pruneTelemetry: "Remove old request records",
   recoverExports: "Restart stuck exports",
+  sweepQuarantine: "Remove held uploads nobody needs",
   sweepRevocations: "Confirm withdrawn access",
 };
 
