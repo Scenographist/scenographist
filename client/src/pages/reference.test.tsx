@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
 import type { ProjectFile } from "@shared/files";
@@ -84,7 +84,7 @@ beforeEach(() => {
     return answer;
   }));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); focusManager.setFocused(undefined); vi.unstubAllGlobals(); });
 
 const show = () => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false } } })}><ReferencePage /></QueryClientProvider>);
@@ -92,6 +92,8 @@ const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("butto
 const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const box = (label: string | RegExp) => (screen.getByLabelText(label) as HTMLInputElement).value;
 const row = (id: string) => within(screen.getByTestId(`statement-${id}`));
+/** Back from another tab: the reference is read again. */
+const comeBack = () => act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
 const writeOpening = async () => {
   fireEvent.click(await screen.findByRole("button", { name: "+ New statement" }));
   for (const [side, value] of [["Left, %", "40"], ["Right, %", "60"], ["Top, %", "33"], ["Bottom, %", "47.5"]]) type(side, value);
@@ -235,6 +237,106 @@ it("carries a correction over to the statement that another tab made meanwhile",
   expect(posts[1]).toMatchObject({ path: "/api/projects/p1/evidence/evd_9/correct", body: { rationale: "New survey", decision: { confidence: "designer-attested" } } });
 });
 
+it("leads back to words whose statement was changed elsewhere while the form was closed", async () => {
+  source.items = [item("evd_1", { status: "confirmed" }), item("evd_2")];
+  show();
+  fireEvent.click(within(await screen.findByTestId("statement-evd_1")).getByRole("button", { name: /^Correct/ }));
+  type("What it says", "It is 1.90 m");
+  type("Why you are correcting it", "New survey");
+  fireEvent.click(row("evd_2").getByRole("button", { name: /^Confirm/ }));
+  type("How you know it is right", "Measured on site");
+  fireEvent.click(row("evd_2").getAllByRole("button")[0]);
+  // Both can still be reached from their own rows.
+  expect(screen.queryByRole("button", { name: /your (correction|reason)/ })).toBeNull();
+  source.items = [item("evd_9", { text: "It is 1.95 m", status: "confirmed", corrects: "evd_1" }), { ...source.items[0], status: "dismissed", revision: 2 }, { ...source.items[1], status: "confirmed", revision: 2 }];
+  comeBack();
+  fireEvent.click(await screen.findByRole("button", { name: "Open your reason" }));
+  expect(box("How you know it is right")).toBe("Measured on site");
+  press("Cancel");
+  expect(document.activeElement).not.toBe(document.body);
+  press("Continue your correction");
+  expect(box("What it says")).toBe("It is 1.90 m");
+  press("Save the correction");
+  fireEvent.click(await screen.findByRole("button", { name: "Correct that one with my words" }));
+  press("Save the correction");
+  await screen.findByText("The correction is saved as confirmed by you.", { selector: "[role=status]" });
+  expect(posts.at(-1)).toMatchObject({ path: "/api/projects/p1/evidence/evd_9/correct", body: { text: "It is 1.90 m", rationale: "New survey" } });
+  expect(window.sessionStorage.length).toBe(0);
+});
+
+it("keeps waiting for a lost answer when the next try is refused for being one too many", async () => {
+  loseAnswers = 1;
+  show();
+  await writeOpening();
+  press("Save as a suggestion");
+  await screen.findByRole("button", { name: "Try again" });
+  intercept = (_, method) => method === "POST" ? Response.json({ error: "Too many requests" }, { status: 429 }) : undefined;
+  press("Try again");
+  await screen.findByText("Too many requests");
+  expect(screen.getByLabelText("What it says").closest("fieldset")!.disabled).toBe(true);
+  intercept = () => undefined;
+  press("Try again");
+  await screen.findByText("Saved as a suggestion. It is not confirmed yet.");
+  expect(source.items).toHaveLength(1);
+  expect(posts[1].body).toEqual(posts[0].body);
+});
+
+it("keeps the keyboard focus when Enter in a field is refused", async () => {
+  source.items = [item("evd_1")];
+  let answer: (() => void) | undefined;
+  const plain = fetch, refused = () => Response.json({ error: "Refused" }, { status: 409 });
+  vi.stubGlobal("fetch", vi.fn((input: string, init?: RequestInit) => init?.method === "POST" ? new Promise<Response>((give) => { answer = () => give(refused()); }) : plain(input, init)));
+  show();
+  fireEvent.click(within(await screen.findByTestId("statement-evd_1")).getByRole("button", { name: /^Confirm/ }));
+  type("How you know it is right", "Measured");
+  const reason = screen.getByLabelText("How you know it is right") as HTMLInputElement;
+  reason.focus();
+  fireEvent.submit(reason.form!);
+  // A disabled field would lose the focus in a browser; jsdom leaves it there.
+  expect([reason.disabled, reason.readOnly]).toEqual([false, true]);
+  await waitFor(() => expect(answer).toBeTruthy());
+  answer!();
+  await screen.findByText("Refused");
+  expect(document.activeElement).toBe(reason);
+  press("Cancel");
+
+  fireEvent.click(row("evd_1").getByRole("button", { name: /^Correct/ }));
+  type("Why you are correcting it", "New survey");
+  screen.getByLabelText("Why you are correcting it").focus();
+  fireEvent.submit(screen.getByTestId("statement-form"));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Saving…" }));
+  await act(async () => {});
+  answer!();
+  await screen.findByText("Refused");
+  press("Cancel");
+
+  press("Record a use");
+  type("What for", "handoff");
+  type("Who will see it", "Builder");
+  type("At which venue", "Gallery A");
+  screen.getByLabelText("At which venue").focus();
+  fireEvent.submit(screen.getByRole("form", { name: "Record a use" }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Recording…" }));
+});
+
+it("picks and unpicks an object whose name holds a comma as one name", async () => {
+  intercept = (path) => path.endsWith("/scenes") ? Response.json([{ objects: [{ name: "Wall, north" }, { name: " Plinth " }] }]) : undefined;
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "+ New statement" }));
+  press("Names from my scenes");
+  fireEvent.click(await screen.findByRole("button", { name: "Wall north", pressed: false }));
+  press("Plinth");
+  expect(box(/What it is about/)).toBe("Wall north, Plinth");
+  fireEvent.click(screen.getByRole("button", { name: "Wall north", pressed: true }));
+  expect(box(/What it is about/)).toBe("Plinth");
+});
+
+it("says what the search can and cannot find once there are too many statements to show", async () => {
+  source.items = Array.from({ length: 200 }, (_, n) => item(`evd_${n}`));
+  show();
+  expect(await screen.findByText(/Search in Knowledge finds others that were read in the version in use\. Others that need another check, and dismissed ones, cannot be shown yet\./)).toBeTruthy();
+});
+
 it("names the size that disagrees, also in another reference", async () => {
   source.items = [item("evd_1")];
   intercept = (path) => path.endsWith("/review") ? Response.json({ error: "This conflicts with a confirmed size. Dismiss or correct that one first.", details: [{ evidence: ["evd_7", "evd_1"], axis: "width", valuesMetres: [2.2, 2], outputs: ["opening"] }] }, { status: 409 })
@@ -287,6 +389,35 @@ it("says what goes before it deletes, and keeps the two deletions apart", async 
   fireEvent.click(dialog.getByRole("button", { name: "Remove the reference" }));
   await waitFor(() => expect(window.location.pathname).toBe("/projects/p1/references"));
   expect(posts.at(-1)).toMatchObject({ method: "DELETE", path: "/api/projects/p1/evidence/sources/src_1" });
+});
+
+it("deletes only the file whose uses it showed, also when a newer one comes in while the dialog is open", async () => {
+  intercept = (path) => path.endsWith("/uses") ? Response.json({ usedBy: path.includes(digest(2)) ? [{ kind: "scene", id: "s", name: "Room two", deleted: false }] : [] }) : undefined;
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Delete the file…" }));
+  const dialog = within(screen.getByRole("alertdialog", { name: "Delete the file?" }));
+  await dialog.findByText("Nothing else in this project uses it.");
+  replaceFile(2);
+  comeBack();
+  await dialog.findByText(/Version 2 took its place/);
+  expect(dialog.getByText(/version 1, is deleted/)).toBeTruthy();
+  expect(dialog.queryByText("Nothing else in this project uses it.")).toBeNull();
+  expect(dialog.queryByRole("button", { name: "Delete the file" })).toBeNull();
+  fireEvent.click(dialog.getByRole("button", { name: "Look at version 2" }));
+  await dialog.findByText("Scene: Room two");
+  fireEvent.click(dialog.getByRole("button", { name: "Delete the file" }));
+  await screen.findByText("The file is deleted. The reference and its statements are still here.");
+  expect(posts.map((post) => post.path)).toEqual([`/api/projects/p1/files/${digest(2)}`]);
+});
+
+it("names the earlier versions that lose the same file", async () => {
+  replaceFile(2);
+  replaceFile(1);
+  intercept = (path) => path.endsWith("/uses") ? Response.json({ usedBy: [] }) : undefined;
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Delete the file…" }));
+  const dialog = within(screen.getByRole("alertdialog", { name: "Delete the file?" }));
+  expect(dialog.getByText(/Version 1 uses the same file and loses it too\. Files of other versions stay\./)).toBeTruthy();
 });
 
 it("shows two versions side by side without describing the difference", async () => {

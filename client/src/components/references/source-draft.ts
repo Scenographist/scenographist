@@ -37,8 +37,10 @@ export interface SourceDrafts {
 }
 const NONE: SourceDrafts = { correct: {}, confirm: {}, dismiss: {} };
 const written = (draft?: StatementDraft) => !!draft && !!(draft.touched || draft.sent);
+/** Somebody typed in it, so it is not to be lost. */
+export const isKept = (draft: StatementDraft | ReasonDraft) => ("text" in draft ? written(draft) : !!draft.rationale.trim());
 const holds = ({ add, use, correct, confirm, dismiss }: SourceDrafts) => written(add) || !!(use && (use.audience || use.venue || use.note).trim())
-  || Object.values(correct).some(written) || [confirm, dismiss].some((all) => Object.values(all).some((one) => one.rationale.trim()));
+  || [correct, confirm, dismiss].some((all) => Object.values(all).some(isKept));
 
 // Under the account that wrote it, so another one signed in on this device never reads it.
 const keyFor = (account: string, sourceId: string) => `scenographist:source-draft:${account}:${sourceId}`;

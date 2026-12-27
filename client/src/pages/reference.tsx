@@ -8,10 +8,10 @@ import { fileNote } from "@/components/references/file-note";
 import { CompareVersions, fileOfVersion, Original } from "@/components/references/original";
 import { RemoveSource } from "@/components/references/remove-source";
 import type { Region } from "@/components/references/sheet";
-import { forgetSourceDrafts, placeText, readSourceDrafts, regionOf, typedTexts, useSourceDrafts, type ReasonDraft, type SourceDrafts, type StatementDraft } from "@/components/references/source-draft";
+import { forgetSourceDrafts, isKept, placeText, readSourceDrafts, regionOf, typedTexts, useSourceDrafts, type ReasonDraft, type SourceDrafts, type StatementDraft } from "@/components/references/source-draft";
 import { draftFrom, emptyDraft, labelClass, StatementForm, type StatementContent } from "@/components/references/statement-form";
-import { actionId, replacementOf, stateOfItem, StatementRow, type ItemAction } from "@/components/references/statement-list";
-import { claimOf, day, metresText, whyNotConfirm } from "@/components/references/statement-words";
+import { actionId, actionsOf, replacementOf, stateOfItem, StatementRow, type ItemAction } from "@/components/references/statement-list";
+import { claimOf, day, metresText, shortened, whyNotConfirm } from "@/components/references/statement-words";
 import { emptyUse, Uses } from "@/components/references/uses";
 import {
   addStatement, correctStatement, failureOf, loadCitation, loadSource, recordUse, reviewStatement, sourceKey, useFreeFiles, useProjectFiles, useProjectNames,
@@ -51,7 +51,7 @@ function ReasonForm({ action, item, source, draft, blocked, busy, notice, onChan
       {action === "confirm" && item.version !== source.version && !blocked && <p className="text-xs">It was read in version {item.version}. The original shows the same place in version {source.version}: confirm only when it still says this there.</p>}
       <div className="space-y-1">
         <label className={labelClass}>{action === "confirm" ? "How you know it is right" : "Why you dismiss it"}
-          <Input maxLength={300} autoComplete="off" disabled={busy} className="mt-1 h-11 text-foreground" value={draft.rationale} aria-invalid={pressed && empty} aria-describedby={pressed && empty ? id : undefined} onChange={(event) => onChange(event.target.value)} />
+          <Input maxLength={300} autoComplete="off" readOnly={busy} className="mt-1 h-11 text-foreground" value={draft.rationale} aria-invalid={pressed && empty} aria-describedby={pressed && empty ? id : undefined} onChange={(event) => onChange(event.target.value)} />
         </label>
         {pressed && empty && <p id={id} className="text-xs text-destructive">Give a short reason.</p>}
       </div>
@@ -142,7 +142,7 @@ function Reference({ account, projectId, project, source }: { account: string; p
     const form = open;
     change((all) => without(all, form));
     show(null);
-    then.current = () => document.getElementById(form.itemId !== undefined ? actionId(form.form, form.itemId) : form.form === "add" ? "add-statement" : "record-use")?.focus();
+    then.current = () => (document.getElementById(form.itemId !== undefined ? actionId(form.form, form.itemId) : form.form === "add" ? "add-statement" : "record-use") ?? work.current)?.focus();
   };
   // After the palette has closed and given the focus back.
   const openAdd = useCallback(() => void setTimeout(() => start({ form: "add" })), [source.fileId, busy]);
@@ -192,9 +192,11 @@ function Reference({ account, projectId, project, source }: { account: string; p
       const found = failureOf(error);
       // The words stay locked together with their operation id until the server has answered for them.
       if (found.kind === "lost") return failed(null);
+      // Refused before anything looked at the earlier try, so that one is still not answered.
+      if (before && (found.kind === "account" || found.kind === "early")) return failed(await explain(found));
       const now = await reread(), item = now?.items.find((one) => one.id === correcting), newer = item && replacementOf(item, now!.items);
       const version = found.kind === "changed" && now && now.version !== source.version;
-      patchWriting({ sent: before && found.kind === "account" ? before : undefined, ...(item ? { base: item.revision } : {}) });
+      patchWriting({ sent: undefined, ...(item ? { base: item.revision } : {}) });
       failed(newer ? <p>This statement was corrected in another tab. It now says “{newer.text}”. <Button type="button" variant="outline" className="min-h-11" onClick={() => {
           change((all) => ({ ...without(all, form), correct: { ...without(all, form).correct, [newer.id]: { ...writing, sent: undefined, touched: true, base: newer.revision } } }));
           setPicked(newer.id);
@@ -261,6 +263,11 @@ function Reference({ account, projectId, project, source }: { account: string; p
   const retryFiles = () => { void filesQuery.refetch(); void reread(); };
   const rows = (list: EvidenceItem[]) => list.map((item) => <StatementRow key={item.id} item={item} items={items} source={source} shown={!writing && shownItem?.id === item.id}
     onShow={() => pick(item)} onAct={(action) => start({ form: action, itemId: item.id })} />);
+  // Words whose statement was changed elsewhere, so that its row no longer has the button that leads back to them.
+  const astray = (["correct", "confirm", "dismiss"] as const).flatMap((form) => Object.entries(drafts[form]).flatMap(([itemId, draft]) => {
+    const item = items.find((one) => one.id === itemId);
+    return !isKept(draft) || (open?.form === form && open.itemId === itemId) || (item ? actionsOf(item, items, source).includes(form) : form !== "correct") ? [] : [{ form, itemId, item }];
+  }));
   const file = files?.find((one) => one.id === source.fileId), filesFailed = !filesQuery.isFetching && (!files || !file);
   // A version added in another tab brings a file that the list read earlier does not name.
   const unlisted = source.state === "ready" && !!files && !file;
@@ -298,7 +305,7 @@ function Reference({ account, projectId, project, source }: { account: string; p
           <section aria-labelledby={`${id}-statements`} className="space-y-3">
             <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-2">
               <SectionTitle id={`${id}-statements`}>Statements · {active.length}</SectionTitle>
-              {!writing && source.state === "ready" && !unmarkable && <Button type="button" id="add-statement" className="min-h-11" onClick={() => start({ form: "add" })}>{drafts.add ? "Continue the new statement" : "+ New statement"}</Button>}
+              {!writing && (drafts.add || (source.state === "ready" && !unmarkable)) && <Button type="button" id="add-statement" className="min-h-11" onClick={() => start({ form: "add" })}>{drafts.add ? "Continue the new statement" : "+ New statement"}</Button>}
             </div>
             <p ref={newsLine} tabIndex={-1} role="status" className={news ? "rounded-md border border-primary px-4 py-2.5 text-sm focus:outline-none" : "sr-only"}>{news?.text}</p>
             <div ref={work} tabIndex={-1} className="scroll-mt-4 focus:outline-none">
@@ -317,11 +324,15 @@ function Reference({ account, projectId, project, source }: { account: string; p
                 onChange={(rationale) => { const { form, itemId } = open; change((all) => ({ ...all, [form]: { ...all[form], [itemId]: { ...all[form][itemId], rationale } } })); }}
                 onSave={() => void review()} onCancel={cancel} />}
             </div>
+            {astray.map(({ form, itemId, item }) => <div key={`${form}-${itemId}`} className="flex flex-wrap items-center gap-3 rounded-md border border-status-draft px-3 py-2 text-sm">
+              <p className="min-w-0 flex-1 basis-48 break-words">What you typed about {item ? `“${shortened(item.text)}”` : "a statement that is not shown here"} is kept.</p>
+              <Button type="button" variant="outline" className="min-h-11" onClick={() => start({ form, itemId })}>{form === "correct" ? "Continue your correction" : "Open your reason"}</Button>
+            </div>)}
             {unmarkable ? <p className="text-sm">A statement needs a place in a PDF, a picture or a GLB model, and this file is none of these.</p>
               : !items.length && !writing && <p className="text-sm text-muted-foreground">Nothing is written down yet. Nothing reads the file for you: mark a place and say what it says.</p>}
             {active.length > 0 && <ul aria-label="Statements" className="space-y-2.5">{rows(active)}</ul>}
             {past.length > 0 && <details><summary className="min-h-11 cursor-pointer py-3 text-sm">Dismissed and corrected · {past.length}</summary><ul aria-label="Dismissed and corrected" className="space-y-2.5">{rows(past)}</ul></details>}
-            {items.length >= ITEMS_SHOWN && <p className="text-xs text-muted-foreground">Only the {ITEMS_SHOWN} statements changed last are shown. Search in Knowledge finds the others.</p>}
+            {items.length >= ITEMS_SHOWN && <p className="text-xs text-muted-foreground">Only the {ITEMS_SHOWN} statements changed last are shown. Search in Knowledge finds others that were read in the version in use. Others that need another check, and dismissed ones, cannot be shown yet.</p>}
           </section>
 
           <Uses source={source} draft={open?.form === "use" ? drafts.use : undefined} onChange={(now) => change((all) => ({ ...all, use: { ...all.use!, ...now } }))}
@@ -344,7 +355,7 @@ function Reference({ account, projectId, project, source }: { account: string; p
 
           <RemoveSource account={account} projectId={projectId} source={source} typing={held}
             onRemoved={() => { forgetSourceDrafts(account, source.id); navigate(libraryHref(projectId), { replace: true }); void refresh(); }}
-            onFileDeleted={() => { store((now) => ({ ...now, state: "missing", url: null, thumbnailUrl: null })); done(null, "The file is deleted. The reference and its statements are still here."); }} />
+            onFileDeleted={(fileId) => { store((now) => (now.fileId === fileId ? { ...now, state: "missing", url: null, thumbnailUrl: null } : now)); done(null, "The file is deleted. The reference and its statements are still here."); }} />
         </div>
       </div>
       {adding && <AddVersion projectId={projectId} projectName={title} source={source} onClose={() => setAdding(false)} onMissed={setMissed} onAddedFocus={() => heading.current?.focus()} />}

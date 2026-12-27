@@ -14,6 +14,7 @@ import { loadBriefDraft } from "@/lib/brief-draft-client";
 import { apiRequest } from "@/lib/queryClient";
 import { errorStatus, serverReason } from "@/lib/request-reason";
 import { shownAccount } from "@/lib/shown-account";
+import { splitNames } from "./statement-words";
 
 const base = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/evidence`;
 const evidenceKey = (projectId: string) => ["/api/projects", projectId, "evidence"] as const;
@@ -136,16 +137,16 @@ export const useProjectNames = (projectId: string, enabled: boolean) =>
     queryKey: [...evidenceKey(projectId), "names"], enabled, staleTime: 0,
     queryFn: async () => (await (await apiRequest("GET", base(projectId))).json() as EvidenceSearch).results.flatMap(({ item }) => item.decision.outputIds),
   });
-/** Names of the objects in a project's scenes, read only when somebody asks for them. */
+/** Names of the objects in a project's scenes, read only when somebody asks for them. A comma stands between names, so none may hold one. */
 export const loadObjectNames = async (projectId: string) => {
   const scenes = await (await apiRequest("GET", `/api/projects/${encodeURIComponent(projectId)}/scenes`)).json() as Scene[];
-  return Array.from(new Set(scenes.flatMap((scene) => scene.objects.map((object) => object.name))));
+  return Array.from(new Set(scenes.flatMap((scene) => scene.objects.map((object) => splitNames(object.name).join(" "))).filter(Boolean)));
 };
 
 /** What became of a change that was not acknowledged, and what to say about it. */
 export interface Failure {
-  /** lost: it may be saved. changed: another tab was first. Otherwise nothing was saved. */
-  kind: "lost" | "changed" | "account" | "gone" | "refused";
+  /** lost: it may be saved. changed: another tab was first. early: too many requests, refused before it was read. Otherwise nothing was saved. */
+  kind: "lost" | "changed" | "account" | "early" | "gone" | "refused";
   message: string;
   /** Statements that the server named as the reason, when a size conflicts. */
   conflicts: { evidence: string[]; valuesMetres: number[] }[];
@@ -161,7 +162,7 @@ export function failureOf(error: unknown): Failure {
   let details: unknown;
   try { details = JSON.parse(text.replace(/^\d{3}:\s*/, "")).details; } catch { /* no details to read */ }
   const changed = status === 409 && !!details && !Array.isArray(details) || /changed since you opened/.test(text);
-  return { kind: changed ? "changed" : "refused", message: serverReason(text), conflicts: Array.isArray(details) ? details : [] };
+  return { kind: changed ? "changed" : status === 429 ? "early" : "refused", message: serverReason(text), conflicts: Array.isArray(details) ? details : [] };
 }
 
 /** Read both lists afresh. A first read still running may have started before the change, so it is dropped. */

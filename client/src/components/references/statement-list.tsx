@@ -21,13 +21,18 @@ export function stateOfItem(item: EvidenceItem, replacement?: EvidenceItem): { t
 
 export type ItemAction = "confirm" | "correct" | "dismiss";
 export const actionId = (action: ItemAction | "show", itemId: string) => `${action}-${itemId}`;
+const LABELS: Record<ItemAction, string> = { confirm: "Confirm", correct: "Correct", dismiss: "Dismiss" };
+/** What can still be decided about a statement. One that was corrected is history. */
+export function actionsOf(item: EvidenceItem, items: EvidenceItem[], source: EvidenceSourceDetail): ItemAction[] {
+  if (replacementOf(item, items)) return [];
+  return [...(item.status !== "confirmed" && !whyNotConfirm(item, source) ? ["confirm" as const] : []), "correct", ...(item.status !== "dismissed" ? ["dismiss" as const] : [])];
+}
 
 export function StatementRow({ item, items, source, shown, onShow, onAct }: {
   item: EvidenceItem; items: EvidenceItem[]; source: EvidenceSourceDetail; shown: boolean; onShow: () => void; onAct: (action: ItemAction) => void;
 }) {
   const replacement = replacementOf(item, items), state = stateOfItem(item, replacement), blocked = whyNotConfirm(item, source);
-  const open = !replacement && item.status !== "confirmed";
-  const actions: [ItemAction, string, boolean][] = [["confirm", "Confirm", open && !blocked], ["correct", "Correct", !replacement], ["dismiss", "Dismiss", !replacement && item.status !== "dismissed"]];
+  const undecided = !replacement && item.status !== "confirmed" && item.status !== "dismissed";
   return (
     <li data-testid={`statement-${item.id}`} className={cn("rounded-md border bg-card text-sm", shown && "border-primary")}>
       <button type="button" id={actionId("show", item.id)} aria-pressed={shown} onClick={onShow}
@@ -38,10 +43,10 @@ export function StatementRow({ item, items, source, shown, onShow, onAct }: {
           <span className="text-muted-foreground"> · {placeOf(item.decision.locator)}{item.version === source.version ? "" : `, version ${item.version}`}</span></span>
         {item.rationale && <span className="block text-xs text-muted-foreground">Reason: {item.rationale}</span>}
       </button>
-      {open && item.status !== "dismissed" && blocked && <p className="px-4 pb-2 text-xs">{blocked}</p>}
+      {undecided && blocked && <p className="px-4 pb-2 text-xs">{blocked}</p>}
       {!replacement && <div className="flex flex-wrap gap-x-1 px-2 pb-1">
-        {actions.map(([action, label, can]) => can && <Button key={action} type="button" variant="ghost" id={actionId(action, item.id)} className="min-h-11 px-2 underline underline-offset-4"
-          aria-label={`${label}: ${item.text}`} onClick={() => onAct(action)}>{label}</Button>)}
+        {actionsOf(item, items, source).map((action) => <Button key={action} type="button" variant="ghost" id={actionId(action, item.id)} className="min-h-11 px-2 underline underline-offset-4"
+          aria-label={`${LABELS[action]}: ${item.text}`} onClick={() => onAct(action)}>{LABELS[action]}</Button>)}
       </div>}
     </li>
   );

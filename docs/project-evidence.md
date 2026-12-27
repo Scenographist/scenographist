@@ -22,7 +22,8 @@ One source has its own page, at `/projects/:id/references/:sourceId` (`client/sr
   page reads the source again after a lost answer.
 
 The page leaves out what the server has no field for: where a source came from, renaming it, members who may see it, a
-free note on a statement, and confirming one size while dismissing the other in one step. It cannot set pins.
+free note on a statement, statements after the 200 changed last (search finds only those read in the version in use, and
+no dismissed ones), and confirming one size while dismissing the other in one step. It cannot set pins.
 
 ## The parts
 

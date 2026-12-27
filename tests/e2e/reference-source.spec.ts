@@ -135,9 +135,10 @@ for (const [width, height] of [[1440, 900], [768, 1024], [390, 844]]) test(`a st
   await page.reload();
   await page.getByTestId(`statement-${second.id}`).getByRole("button", { name: /^Confirm/ }).click();
   await page.getByLabel("How you know it is right").fill("The client asked");
-  await page.getByRole("button", { name: "Confirm", exact: true }).click();
+  await page.getByLabel("How you know it is right").press("Enter");
   await expect(page.getByText(/This conflicts with a confirmed size.*The sizes are 2\.00 m and 2\.20 m.*The confirmed one is “The opening in the display wall/)).toBeVisible();
   await expect(page.getByLabel("How you know it is right")).toHaveValue("The client asked");
+  await expect(page.getByLabel("How you know it is right")).toBeFocused();
   await page.getByRole("button", { name: "Cancel" }).click();
   await page.getByTestId(`statement-${second.id}`).getByRole("button", { name: /^Dismiss/ }).click();
   await page.getByLabel("Why you dismiss it").fill("Only an idea");
@@ -150,8 +151,9 @@ for (const [width, height] of [[1440, 900], [768, 1024], [390, 844]]) test(`a st
   await form.getByLabel("Size as written").fill("1.90");
   await form.getByLabel("Why you are correcting it").fill("The new plan says so");
   expect((await context.request.post(`${api}/evidence/sources/${source.id}/versions`, { data: { baseVersion: 1, fileId: await upload(await plan(1.9), "Plan A-101 rev 4.pdf") } })).ok()).toBe(true);
-  await form.getByRole("button", { name: "Save the correction" }).press("Enter");
+  await form.getByLabel("Why you are correcting it").press("Enter");
   await expect(form.getByText("Version 2 replaced the file while you were writing.", { exact: false })).toBeVisible();
+  await expect(form.getByRole("button", { name: "Save the correction" })).toBeFocused();
   await expect(form.getByLabel("What it says")).toHaveValue("The opening is 1.90 m wide");
   await form.getByRole("button", { name: "The place is right" }).press("Enter");
   await form.getByRole("button", { name: "Save the correction" }).press("Enter");

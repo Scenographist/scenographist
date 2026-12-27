@@ -116,11 +116,13 @@ export function StatementForm({ draft, onChange, projectId, source, kind, pages,
         className={cn("min-h-11 max-w-full break-words rounded-md border px-3 text-left text-xs sm:min-h-8", names.includes(name) ? "border-primary bg-primary/10" : "text-muted-foreground")}>{name}</button>)}
     </div>
   );
+  // The fields are locked while it is saved. One that has the focus would lose it for good, so the button takes it.
+  const send = (now?: StatementContent) => { form.current?.querySelector<HTMLElement>("[type=submit]")?.focus(); onSave(now); };
   const save = () => {
     if (busy) return;
-    if (waiting) return onSave();
+    if (waiting) return send();
     setPressed(true);
-    if (content && !closed) return onSave(content);
+    if (content && !closed) return send(content);
     const first = problems[0]?.[0];
     if (first) form.current?.querySelector<HTMLElement>(`#${CSS.escape(at(first))}`)?.focus();
   };

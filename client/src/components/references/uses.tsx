@@ -59,6 +59,8 @@ export function Uses({ source, draft, onChange, onOpen, onCancel, busy, notice, 
           event.preventDefault();
           setPressed(true);
           if (busy || missing) return;
+          // The fields are locked while it is recorded, and one that has the focus would lose it.
+          event.currentTarget.querySelector<HTMLElement>("[type=submit]")?.focus();
           onRecord({ purpose: draft.purpose as UseDecision["purpose"], audience: draft.audience.trim(), venue: draft.venue.trim(), version: source.version, outcome: draft.outcome,
             expiresAt: ends?.toISOString() ?? null, ...(draft.note.trim() ? { note: draft.note.trim() } : {}) }, true);
         }}>
