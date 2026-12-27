@@ -11,6 +11,7 @@ import { focusFirstOf, nothingFocused } from "@/lib/return-focus";
 import { cn } from "@/lib/utils";
 
 type Part = OpenPart["part"];
+type CheckFrom = { button: HTMLElement } | null;
 type Edit = (ops: SceneOp[], saved?: () => void) => void;
 /** The room comes first, then the parts as they are recorded. */
 const place = (part: Part) => part === "room" ? -1 : part;
@@ -37,7 +38,7 @@ function roomNote(bounds: Scene["bounds"], axes: Axis[]) {
 }
 const count = (n: number) => `${n} ${n === 1 ? "part has an assumed size" : "parts have assumed sizes"}`;
 
-export function AssumedSizesStrip({ scene, open, shown, sheet, held, at, onAt, onEdit, onHide, announce, after }: {
+export function AssumedSizesStrip({ scene, open, shown, sheet, held, at, from = null, onAt, onEdit, onHide, announce, after }: {
   scene: Scene;
   open: OpenPart[];
   /** Out of sight, it keeps what is typed. */
@@ -47,6 +48,8 @@ export function AssumedSizesStrip({ scene, open, shown, sheet, held, at, onAt, o
   held: boolean;
   /** Where the check is; null while it is closed. */
   at: number | null;
+  /** Precision's button, when the check was opened there: a new one for every press. */
+  from?: CheckFrom;
   onAt: (at: number | null) => void;
   onEdit: Edit;
   onHide?: () => void;
@@ -59,9 +62,9 @@ export function AssumedSizesStrip({ scene, open, shown, sheet, held, at, onAt, o
   // "2 of 4" counts from what was open when the check began.
   if (current && !was.current) total.current = open.length;
   // A button that is only hidden can still hold the focus for a moment.
-  const leave = () => requestAnimationFrame(() => { if (nothingFocused() || (root.current?.hidden && root.current.contains(document.activeElement))) focusFirstOf([checkButton.current, after()]); });
+  const leave = (back?: HTMLElement) => requestAnimationFrame(() => { if (nothingFocused() || (root.current?.hidden && root.current.contains(document.activeElement))) focusFirstOf([back, checkButton.current, after()]); });
   useEffect(() => {
-    if (was.current && !current) { onAt(null); leave(); }
+    if (was.current && !current) { onAt(null); leave(from?.button); }
     was.current = !!current;
   }, [!!current]);
   if (!open.length) return null;
@@ -79,7 +82,7 @@ export function AssumedSizesStrip({ scene, open, shown, sheet, held, at, onAt, o
         onAt(null);
       }}>
       {current ? (
-        <Check key={current.part} scene={scene} open={current} sheet={sheet} held={held} step={[Math.max(1, total.current - open.filter(({ part }) => place(part) >= place(current.part)).length + 1), total.current]}
+        <Check key={current.part} scene={scene} open={current} sheet={sheet} held={held} from={from} step={[Math.max(1, total.current - open.filter(({ part }) => place(part) >= place(current.part)).length + 1), total.current]}
           onEdit={onEdit} announce={announce} onClose={() => onAt(null)}
           onLeave={() => {
             if (!checkedPart(open, place(current.part) + 1)) announce(`Checked. ${count(open.length)}.`);
@@ -100,8 +103,8 @@ export function AssumedSizesStrip({ scene, open, shown, sheet, held, at, onAt, o
 }
 
 /** One part with all its open sizes. Its units change together, in one edit, or not at all. */
-function Check({ scene, open: { part, axes, units: open }, sheet, held, step: [n, total], onEdit, announce, onLeave, onClose }: {
-  scene: Scene; open: OpenPart; sheet: boolean; held: boolean; step: [number, number]; onEdit: Edit; announce: (text: string) => void; onLeave: () => void; onClose: () => void;
+function Check({ scene, open: { part, axes, units: open }, sheet, held, from, step: [n, total], onEdit, announce, onLeave, onClose }: {
+  scene: Scene; open: OpenPart; sheet: boolean; held: boolean; from: CheckFrom; step: [number, number]; onEdit: Edit; announce: (text: string) => void; onLeave: () => void; onClose: () => void;
 }) {
   const id = useId(), root = useRef<HTMLDivElement>(null), units = unitsOf(scene, open.map((unit) => unit.id));
   const marks = assumedSizes(scene)!, room = part === "room", assumed = (room ? scene.bounds : marks.parts[part].assumed) as Scene["bounds"];
@@ -110,8 +113,8 @@ function Check({ scene, open: { part, axes, units: open }, sheet, held, step: [n
   const lock = blockoutSettings(scene).structureLocked ? "The structure is locked. Unlock it in the full workspace, in Blockout, to change a size."
     : units.some((unit) => unit.locked) ? `${nameOf(units)} is locked. Unlock it to change its size.` : "";
   const title = room ? "The room" : titleOf(units);
-  // A part can be back here after a refused edit, while somebody types elsewhere.
-  useEffect(() => { if (nothingFocused()) focusFirstOf([sheet ? null : root.current?.querySelector<HTMLElement>("input:enabled"), root.current?.querySelector<HTMLElement>("button")]); }, []);
+  // A part can be back here after a refused edit, while somebody types elsewhere. Precision's button stays where it is, so it gives the focus up.
+  useEffect(() => { if (nothingFocused() || document.activeElement === from?.button) focusFirstOf([sheet ? null : root.current?.querySelector<HTMLElement>("input:enabled"), root.current?.querySelector<HTMLElement>("button")]); }, [from]);
   const settle = () => {
     if (held || bad.length) return;
     const ops = open.flatMap((unit): SceneOp[] => {
@@ -170,13 +173,13 @@ export function AssumedSizesRow({ scene, open, held, onEdit, onSelect, onCheck, 
   /** Selects the part's first object, at its size fields. */
   onSelect: (id: string) => void;
   /** Brings the check back after Not now. A phone has it at the top of the same sheet. */
-  onCheck?: () => void;
+  onCheck?: (button: HTMLElement) => void;
   announce: (text: string) => void;
 }) {
   return (
     <div className="space-y-2">
       <p className="text-muted-foreground">Sizes nobody gave when this scene was made. {open.length ? count(open.length) : "None is assumed now"}.</p>
-      {onCheck && open.length > 0 && <Button size="sm" type="button" variant="outline" className="min-h-11" onClick={onCheck}>Check {open.length === 1 ? "it" : "them"}</Button>}
+      {onCheck && open.length > 0 && <Button size="sm" type="button" variant="outline" className="min-h-11" onClick={(event) => onCheck(event.currentTarget)}>Check {open.length === 1 ? "it" : "them"}</Button>}
       <ul aria-label="Parts and sizes">
         {recordedParts(scene, open).map(({ part, first, name, size, state }) => {
           const words = <><span className="block break-words">{name}</span><span className="block text-muted-foreground">{size} · <span className={state === "Assumed" ? "text-amber-700 dark:text-amber-400" : undefined}>{state}</span></span></>;

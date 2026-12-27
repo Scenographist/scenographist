@@ -91,7 +91,7 @@ the scene counts them in parts: "4 parts have assumed sizes", Accept all, Check 
 now, which puts the line away until the page is loaded again. Check them shows one part at a time with all its
 open sizes. Keep accepts them; a typed size is saved for every unit of the part in one edit,
 and what was not typed is accepted with it; Leave it assumed goes on. Enter in a field does
-the same as the button, Escape goes back to Check them. A locked part can be kept, not
+the same as the button, Escape goes back to the Check them that was pressed. A locked part can be kept, not
 changed. The room can be accepted; for another size, start a new scene. When only the room is
 left, the line gives its assumed size: "Assumed room: 24.00 × 18.00 × 12.00 m, because no
 size was given.", or only the height when only that is assumed. Precision has **Parts

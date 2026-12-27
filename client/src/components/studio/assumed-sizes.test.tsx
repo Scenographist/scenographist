@@ -55,7 +55,12 @@ it("counts parts, and accepts them all in one edit", async () => {
 });
 
 it("gives way to a selection, a proposal, a walk and Not now, and is not there without marks", () => {
-  for (const options of [{ selected: ["wall"] }, { askWaiting: true }]) { show(options); expect(strip(), JSON.stringify(options)).toBeNull(); cleanup(); }
+  for (const options of [{ selected: ["wall"] }, { askWaiting: true }]) {
+    show(options);
+    expect(strip(), JSON.stringify(options)).toBeNull();
+    expect(viewports.at(-1)!.extras, JSON.stringify(options)).toBeUndefined();
+    cleanup();
+  }
   show();
   press("Walk the stage");
   expect(strip()).toBeNull();
@@ -138,6 +143,28 @@ it("lists the room and every part in Precision, and takes an acceptance back on 
   fireEvent.click(document.activeElement!);
   expect(setting(edits[1])!.room).toEqual({ assumed: { height: 4 } });
   expect(rows()[0]).toContain("Assumed");
+});
+
+it("takes the focus into a check opened from Precision, and gives it back", async () => {
+  show({ precision: { at: "sizes" } });
+  for (const line of ["shown", "put away"]) {
+    if (line === "put away") {
+      press("Not now");
+      (document.activeElement as HTMLElement).blur();
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Precision" })));
+    }
+    const button = within(screen.getByRole("list", { name: "Parts and sizes" }).parentElement!).getByRole("button", { name: "Check them" });
+    button.focus();
+    fireEvent.click(button);
+    const keep = screen.getByRole("button", { name: "Keep" });
+    expect(document.activeElement, line).toBe(keep);
+    // Pressed again while the check is open.
+    button.focus();
+    fireEvent.click(button);
+    expect(document.activeElement, line).toBe(keep);
+    fireEvent.keyDown(keep, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement, line).toBe(button));
+  }
 });
 
 it("draws one set of dashed lines, the same function while no line moves, and a proposal's first", () => {

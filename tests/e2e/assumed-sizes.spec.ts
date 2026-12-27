@@ -165,8 +165,13 @@ test('Not now puts the line away for the visit, and Precision still has the part
   await openRow(page, 'Parts and sizes');
   await page.getByRole('list', { name: 'Parts and sizes' }).getByRole('button', { name: /^Plinth/ }).click();
   await expect(sizePanel(page, 'Plinth').getByLabel('Width', { exact: true })).toBeFocused();
-  await page.getByRole('button', { name: 'Check them' }).click();
-  await expect(part(page, /The room/)).toBeVisible();
+  // Only Precision has the button now. It gives the focus to the check, and gets it back.
+  const check = page.getByRole('button', { name: 'Check them' });
+  await check.press('Enter');
+  await expect(part(page, /The room/).getByRole('button', { name: 'Keep' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(strip(page)).toBeHidden();
+  await expect(check).toBeFocused();
   expect(posts).toEqual([]);
   await page.reload();
   await expect(toolsButton(page)).toBeVisible();

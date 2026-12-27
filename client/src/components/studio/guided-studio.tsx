@@ -302,7 +302,7 @@ export function GuidedStudio({
   const [backs, setBacks] = useState(0);
   const [renaming, setRenaming] = useState(false);
   // Where the check of assumed sizes is; null while it is closed.
-  const [checkAt, setCheckAt] = useState<number | null>(null);
+  const [checkAt, setCheckAt] = useState<number | null>(null), [checkFrom, setCheckFrom] = useState<{ button: HTMLElement } | null>(null);
   const adjustButton = useRef<HTMLButtonElement>(null),
     toolsButton = useRef<HTMLButtonElement | null>(null),
     nextButton = useRef<HTMLButtonElement>(null),
@@ -734,7 +734,7 @@ export function GuidedStudio({
   const sizesShown = !walking && !askWaiting && (mobile ? toolsOpen : !selected.length && (checkAt !== null || !quiet));
   const checking = sizesShown ? checkedPart(assumed, checkAt) : undefined;
   // Dashes alone say nothing: they are drawn where the words are, too.
-  const dashed = mobile ? toolsOpen : !quiet || !!checking || (precise && rowAt === "sizes");
+  const dashed = sizesShown || (precise && rowAt === "sizes");
   // A new function draws the whole scene again, so it stays the same one until a line has to move.
   const boxes = useMemo(() => JSON.stringify(outlinedBoxes(scene, !dashed ? [] : checking ? [checking] : assumed, parts?.isolated ? [] : onlyShown ? aloneIds : undefined)), [scene.objects, scene.bounds, assumed, dashed, checking, parts?.isolated, onlyShown, aloneIds]);
   const assumedExtras = useMemo(() => assumedOutlines(JSON.parse(boxes)), [boxes]);
@@ -1189,7 +1189,7 @@ export function GuidedStudio({
         onSelect={selectFromList} onOpen={openFromList} onReveal={revealList} announce={announce} />}
       </div>
       <InSlot slot={mobile ? sizesSlot : null}>
-        <AssumedSizesStrip scene={scene} open={assumed} shown={sizesShown} sheet={mobile} held={held} at={checkAt} onAt={setCheckAt} onEdit={onEdit} announce={announce}
+        <AssumedSizesStrip scene={scene} open={assumed} shown={sizesShown} sheet={mobile} held={held} at={checkAt} from={checkFrom} onAt={(at) => { if (at === FIRST_PART) setCheckFrom(null); setCheckAt(at); }} onEdit={onEdit} announce={announce}
           onHide={mobile ? undefined : () => { quietScenes.add(scene.id); setQuiet(true); }} after={() => mobile ? toolsPanel.current?.querySelector<HTMLElement>("button") ?? null : toolsButton.current} />
       </InSlot>
       {/* Kept during a walk, out of sight: what was typed or proposed is there afterwards. */}
@@ -1239,7 +1239,7 @@ export function GuidedStudio({
           ...(scene.settings[ASSUMED_SIZES_KEY] ? [{ id: "sizes" as const, name: "Parts and sizes", note: assumed.length ? `${assumed.length} assumed` : "none assumed", content: (open: boolean) => open && (
             <AssumedSizesRow scene={scene} open={assumed} held={held} onEdit={onEdit} announce={announce}
               onSelect={(id) => { setToolsOpen(false); openFromList(id, "key"); if (object?.id !== id) onSelect(id, false); }}
-              onCheck={mobile || askWaiting ? undefined : () => { setSelected([]); setCheckAt(FIRST_PART); }} />) }] : []),
+              onCheck={mobile || askWaiting ? undefined : (button) => { setSelected([]); setCheckFrom({ button }); setCheckAt(FIRST_PART); }} />) }] : []),
           { id: "objects", name: mobile ? "Groups, hide and lock" : "Objects and layers", note: `${objects.filter((o) => o.visible).length} of ${objects.length} shown`, content: (open) => <>
             {/* Always there, so a visit that plays in it keeps its place. A phone has the list under its scene. */}
             {!mobile && <GuidedObjectList ref={list} scene={scene} objects={objects} selected={selected} edited={edited} mobile={false} hidden={!open} noted={noted}
