@@ -46,7 +46,7 @@
     {
       "number": 57,
       "name": "0057_sound_stem_versions.sql",
-      "pr": 0,
+      "pr": 1563,
       "summary": "Adds sound_stem_versions: uploaded sounds of a project, their rights and their release.",
       "workerFirst": "The Sounds list, uploads and playback fail. Nothing else reads it.",
       "workerRollback": "Safe. The older Worker does not read the table; the sound files stay listed in Files."
