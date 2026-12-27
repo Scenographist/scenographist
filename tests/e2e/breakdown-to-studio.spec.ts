@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { expect, test, type BrowserContext } from '@playwright/test';
 import compatibility from '../../evals/breakdown/compatibility.json' with { type: 'json' };
 import { fixtureOwner } from './fixture-auth';
-import { blankButton, brief, form, reviewParts, sheet } from './new-scene';
+import { blankButton, brief, form, openMore, reviewParts, sheet } from './new-scene';
 
 // #6 designer handoff: a stored draft breakdown (a recorded response, seeded in
 // the local D1 because the e2e Worker has no AI binding) is edited in the New
@@ -177,7 +177,7 @@ test('a size and quantity edit survives a reload, the Confirm summary reflects i
   expect(creates).toBe(1);
 });
 
-test('the header New scene opens the creation sheet, whose Brief step is one choice away, from the Dashboard and /projects/new', async ({ page, context }) => {
+test('the header New scene opens the one form, with its brief, from the Dashboard and /projects/new', async ({ page, context }) => {
   test.setTimeout(90_000);
   await fixtureOwner(context, 'header-new-scene');
   const dialog = sheet(page);
@@ -186,7 +186,8 @@ test('the header New scene opens the creation sheet, whose Brief step is one cho
   await page.getByTestId('button-new-scene-header').click();
   await expect(form(page)).toBeVisible();
   await expect(await brief(page)).toBeVisible();
-  // #6: the relocated whole-scene controls and the no-model empty scene are on the Brief step.
+  // #6: the relocated whole-scene controls and the no-model empty scene are on the form.
+  await openMore(page);
   await expect(dialog.getByText('Advanced · whole-scene parameters')).toBeVisible();
   await expect(blankButton(page)).toBeVisible();
   await dialog.getByRole('button', { name: 'Close' }).click();

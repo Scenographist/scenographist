@@ -9,11 +9,10 @@ import { proposedSceneName } from "@/lib/scene-name";
 import { beginFirstSteps } from "@/components/studio/first-steps-model";
 import { FREE_SAMPLES, MAX_BRIEF_LENGTH, sceneCreationSchema, type SceneCreation } from "@shared/scene-creation";
 import { HARBOUR_LIGHT_SIZE } from "@shared/harbour-light";
-import type { Breakdown } from "@shared/breakdown";
-import { boundsSchema, type Scene } from "@shared/scene";
+import type { Scene } from "@shared/scene";
 import type { DashboardScene } from "@shared/schema";
 import { SAMPLE, type CreationFailure, type CreationStart } from "./creation-panel";
-import type { NewSceneInput, SceneForm } from "./new-scene-sheet";
+import { axes, type Axis, type NewSceneInput, type SceneForm } from "./new-scene-sheet";
 /** Select value for the project that newProject describes, before it exists. */
 export const NEW_PROJECT = "new";
 /** Answers that may pass later with the same request: signed out, too many requests. */
@@ -33,33 +32,30 @@ export function refusal(status: number | undefined, message: string): string {
   return `${serverReason(message).replace(/[.\s]+$/, "")}. Nothing was created. Your choices are kept.`;
 }
 /** The free creation of a scene (#353): its name, its one request, and what became of that request. */
-export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent, recovery, breakdown }: {
+export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent, recovery }: {
   initial: NewSceneInput;
   onClose: () => void;
   isCurrent: () => boolean;
   recovery: ReturnType<typeof useFreeSceneRecovery>;
-  breakdown: Breakdown | null;
 }) {
   const {
-    mounted, user, navigate, projectsQuery, projects, brief, setBrief, sendBrief, mode, setMode, setProjectsMoved, refreshProjects,
-    projectId, setProjectId, destinationTouched, destinationRestored, newProjectTitle, setNewProjectTitle, newProjectCategory, setNewProjectCategory,
-    discipline, setDiscipline, fixed, setFixed, setDimensions, fixedSize, sizeRefusal,
-    step, setStep, busy, setBusy, setError,
+    mounted, user, navigate, projectsQuery, brief, setBrief, sendBrief, keepWords, view, setView, setProjectsMoved, refreshProjects,
+    destinationId, destinationReady, setProjectId, destinationTouched, destinationRestored, newProjectTitle, setNewProjectTitle, newProjectCategory, setNewProjectCategory,
+    discipline, setDiscipline, given, setSizes, setTyped, setTemplate, emptySize, invalidSizes, sizeRefusal, busy, setBusy, setError,
   } = form;
   const {pendingCreation,setPendingCreation,isCreationPending,clearCreation,isCreationOwner,settleCreation,recoveredCreation,refusedCreations,refuseCreation,openedCreation,beginAttempt,attemptsOf}=recovery;
   // #543: a request found unconfirmed when the sheet opens is looked up once;
   // after that, Retry in this sheet is what settles it.
   const [checkStored, setCheckStored] = useState(!!pendingCreation);
   const creationCheck = useCreationCheck(checkStored);
-  // The request whose choices each of this sheet's forms still holds.
-  const held = useRef<{ create?: string; brief?: string }>({});
-  const holds = (requestId?: string) => !!requestId && Object.values(held.current).includes(requestId);
+  // The request whose choices the form still holds.
+  const held = useRef<string>();
+  const holds = (requestId?: string) => !!requestId && held.current === requestId;
+  // The start the form was opened for, or was last pressed or refused.
   const [creationStart, setCreationStart] = useState<CreationStart>(initial.start ?? "blank");
   // Null until the person names the scene: until then the sheet proposes a
   // name the destination does not already hold.
   const [typedName, setTypedName] = useState<string | null>(null);
-  // The brief that came with a refused request's choices (#362).
-  const [choicesBrief, setChoicesBrief] = useState<string>();
   // What this sheet's own attempts of one request came to. It is read only
   // while that request is the stored one, so whatever settles the request,
   // here or behind the sheet, also ends what was said about it (#543).
@@ -69,44 +65,48 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
   // when the person continues it: any other opening keeps the project and
   // start it was opened with, and the refused choices stay on the page.
   const shownRequest = useRef(initial.refusedRequestId);
-  // A confirmed-empty account always creates the project with the scene.
-  const destinationId = mode === "create" && projectsQuery.data?.length === 0 ? NEW_PROJECT : projectId;
-  const scenesQuery = useQuery<DashboardScene[]>({ queryKey: ["/api/dashboard/scenes"], enabled: mode === "create", staleTime: 0 });
-  // The proposed name waits for the names in use, so it is not one of them and
+  const named = !!typedName?.trim();
+  const scenesQuery = useQuery<DashboardScene[]>({ queryKey: ["/api/dashboard/scenes"], enabled: view === "write" || !brief.trim(), staleTime: 0 });
+  // A proposed name waits for the names in use, so it is not one of them and
   // does not change under the person. A typed name never waits.
-  const readingNames = typedName === null && scenesQuery.isFetching && projectsQuery.data?.length !== 0;
-  const sceneName = typedName ?? (readingNames ? "" : proposedSceneName(
-    (scenesQuery.data ?? []).filter(scene => scene.projectId === destinationId).map(scene => scene.title),
-    creationStart === "blank" ? undefined : FREE_SAMPLES[creationStart].label,
-  ));
+  const readingNames = !named && scenesQuery.isFetching && projectsQuery.data?.length !== 0;
+  const proposed = (base?: string) => readingNames ? "" : proposedSceneName(
+    (scenesQuery.data ?? []).filter(scene => scene.projectId === destinationId).map(scene => scene.title), base);
+  /** A blank scene is named by its brief. The sample never is: it carries none of the person's words. */
+  const nameFor = (start: CreationStart) => typedName?.trim()
+    || (start === "blank" ? brief.trim().replace(/\s+/g, " ").slice(0, 80).trim() || proposed() : proposed(FREE_SAMPLES[start].label));
+  const sceneName = typedName ?? nameFor("blank");
   const nameNote = readingNames
-    ? "Reading the names in use… Create waits for a name; type one to go on."
-    : typedName === null && scenesQuery.isError && !scenesQuery.data && destinationId !== NEW_PROJECT
+    ? `Reading the names in use… ${brief.trim() ? "The sample waits for them." : "Start blank waits for a name; type one under More options to go on."}`
+    : !named && !brief.trim() && scenesQuery.isError && !scenesQuery.data && destinationId !== NEW_PROJECT
       ? "The names in use could not be read, so this one may already be taken."
       : undefined;
-  // One guard for click, Enter and a rapid double submit: one request at a time.
+  const canCreate = (start: CreationStart) => !busy && destinationReady && !invalidSizes.length && !!nameFor(start);
+  // One guard for click, key and a rapid double submit: one request at a time.
   const sending = useRef(false);
   /** Put a refused request's choices back in the form when no form here has them. */
   const restoreChoices = (request: SceneCreation, projectExists: boolean) => {
     if (!holds(request.requestId)) {
-      held.current.create = request.requestId;
-      // Also when the sheet was opened for a brief: that form cannot show them.
-      // Its brief stays behind "Write a brief instead".
-      setMode("create");
-      setStep(breakdown ? step : 0);
+      // A typed brief stays. The refused one then stays with its notice, also once these choices are sent again.
+      const otherBrief = !!request.brief && !!brief.trim() && request.brief !== brief;
+      held.current = otherBrief ? undefined : request.requestId;
+      if (request.brief && !brief.trim()) setBrief(request.brief);
+      setView("write");
       destinationRestored.current = true;
       // The form offers one sample: an earlier one starts from it instead, under its name and at a size it fits.
       const replaced = !!request.sample && request.sample !== SAMPLE;
       setTypedName(replaced && request.title === FREE_SAMPLES[request.sample!].label ? FREE_SAMPLES[SAMPLE].label : request.title);
-      setChoicesBrief(request.brief);
-      if (request.brief && !brief.trim()) setBrief(request.brief);
       setDiscipline(request.discipline);
       setCreationStart(request.sample ? SAMPLE : "blank");
-      setFixed(true);
       const { bounds } = request;
-      setDimensions(replaced ? {
-        width: Math.max(bounds.width, HARBOUR_LIGHT_SIZE.width), depth: Math.max(bounds.depth, HARBOUR_LIGHT_SIZE.depth), height: Math.max(bounds.height, HARBOUR_LIGHT_SIZE.height),
-      } : bounds);
+      const least = replaced ? HARBOUR_LIGHT_SIZE : { width: 0, depth: 0, height: 0 };
+      // A request holds three sizes whichever were typed. One that an empty field gives comes back
+      // empty: it is sent the same again. That is known for a new project, or once the list is read.
+      const known = request.project.kind === "new" || !!projectsQuery.data;
+      const project = request.project.kind === "new" ? NEW_PROJECT : request.project.id;
+      setSizes(Object.fromEntries(axes.map((axis) => [axis, Math.max(bounds[axis], least[axis])])
+        .filter(([axis, value]) => !known || value !== emptySize(axis as Axis, project).value)));
+      setTyped({}); setTemplate(null);
       destinationTouched.current = true;
       setProjectId(request.project.kind === "new" ? NEW_PROJECT : request.project.id);
       if (request.project.kind === "new") { setNewProjectTitle(request.project.title); setNewProjectCategory(request.project.category); }
@@ -114,6 +114,9 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
     // Its new project was saved with it: the list offers that one, not a second.
     if (projectExists && request.project.kind === "new") destinationTouched.current = false;
   };
+  /** Why it was refused and, when a typed brief kept its place, where the refused one is. */
+  const refusedText = (request: SceneCreation, reason: string) => holds(request.requestId) || !request.brief ? reason
+    : `${reason} The brief you typed stays here. The refused scene's own brief stays with its notice on Scenes.`;
   // The request this sheet shows can also be settled from outside it.
   useEffect(() => {
     if (pendingCreation) { shownRequest.current = pendingCreation.requestId; return; }
@@ -122,29 +125,34 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
     const refused = refusedCreations.find(({ request }) => request.requestId === shown);
     if (refused) {
       restoreChoices(refused.request, false);
-      setError(refused.reason);
+      setError(refusedText(refused.request, refused.reason));
     } else if (recoveredCreation?.requestId === shown) setProjectsMoved(true);
     shownRequest.current = undefined;
   }, [pendingCreation, refusedCreations, recoveredCreation]);
   /**
-   * The one free creation operation (#353): Projects, Scenes, Studio and the
-   * Brief footer all send POST /api/scenes/create. The request is stored
+   * The one free creation operation (#353): Start blank and the free sample,
+   * from every page, send POST /api/scenes/create. The request is stored
    * before it is sent, so a lost acknowledgement retries the same request id
    * (no duplicate) and Cancel before sending writes nothing.
    */
   const empty = async (start: CreationStart = "blank") => {
     if (sending.current) return;
-    // The whole brief stays with the scene (#362), so one that is too long is refused, never cut.
-    const text = mode === "brief" ? brief : choicesBrief;
-    if (!pendingCreation && (text?.length ?? 0) > MAX_BRIEF_LENGTH) {
-      setError(`This brief has ${text!.length} characters and a scene keeps at most ${MAX_BRIEF_LENGTH}. Shorten it, then create again. Nothing was created.`);
-      return;
+    if (!pendingCreation) {
+      // The whole brief stays with the scene (#362), so one that is too long is refused, never cut.
+      if (start === "blank" && brief.length > MAX_BRIEF_LENGTH) {
+        setError(`This brief has ${brief.length} characters and a scene keeps at most ${MAX_BRIEF_LENGTH}. Shorten it, then create again. Nothing was created.`);
+        return;
+      }
+      if (!destinationId || (destinationId === NEW_PROJECT && !newProjectTitle.trim())) {
+        setError(destinationId === NEW_PROJECT ? "Enter a project name" : "Choose a project for the scene");
+        return;
+      }
+      if (sizeRefusal) { setError(sizeRefusal); return; }
+      // The sample takes none of the person's words, so they stay as this device's draft.
+      const lost = start === "blank" ? "" : keepWords();
+      if (lost) { setError(lost); return; }
+      setCreationStart(start);
     }
-    if (!pendingCreation && (!destinationId || (destinationId === NEW_PROJECT && !newProjectTitle.trim()))) {
-      setError(destinationId === NEW_PROJECT ? "Enter a project name" : "Choose a project for the scene");
-      return;
-    }
-    if (!pendingCreation && sizeRefusal) { setError(sizeRefusal); return; }
     sending.current = true;
     setBusy(true);
     setError("");
@@ -152,26 +160,22 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
     let sent: string | null = null;
     let ended: ReturnType<typeof beginAttempt> | undefined;
     try {
-      const spatial = projects.find(project => project.id === destinationId)?.spatialConstraints;
-      const venue = boundsSchema.safeParse({width:spatial?.width,depth:spatial?.depth,height:spatial?.height});
-      const title = mode === "create" ? sceneName.trim() : brief.trim().slice(0, 80);
       const request = pendingCreation ?? sceneCreationSchema.parse({
         requestId: crypto.randomUUID(),
         project: destinationId === NEW_PROJECT
           ? { kind: "new", title: newProjectTitle.trim(), category: newProjectCategory }
           : { kind: "existing", id: destinationId },
-        title: title || "Untitled scene",
+        title: nameFor(start) || "Untitled scene",
         discipline,
-        bounds: fixed ? fixedSize : venue.success ? venue.data : { width: 24, depth: 18, height: 12 },
-        ...(start !== "blank" ? { sample: start } : {}),
-        ...(text?.trim() ? { brief: text } : {}),
+        bounds: Object.fromEntries(axes.map((axis) => [axis, given[axis] ?? emptySize(axis).value])),
+        ...(start !== "blank" ? { sample: start } : brief.trim() ? { brief } : {}),
       });
       // Persist before dispatch. Closing the sheet or losing its acknowledgement
       // must retry the same operation, including its original inputs.
       if (!pendingCreation) {
-        if (mode === "brief") sendBrief(brief);
-        setPendingCreation(request, held.current[mode]);
-        held.current[mode] = request.requestId;
+        if (start === "blank") sendBrief(brief);
+        setPendingCreation(request, held.current);
+        held.current = request.requestId;
       }
       sent = request.requestId;
       ended = beginAttempt(sent, !!pendingCreation);
@@ -206,10 +210,11 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
             clearCreation(request.requestId);
             restoreChoices(request, outcome.state === "deleted");
             if (status === 404 || status === 409) refreshProjects();
-            if (status === 404 && held.current.brief === request.requestId) setProjectId("");
+            // Asked again on the form, never replaced by the next project in the list.
+            if (status === 404) { destinationTouched.current = true; setProjectId(""); setView("write"); }
             setError(outcome.state === "deleted"
               ? "This scene was saved earlier and has been deleted since. Your choices are kept in this form; create again to start a new scene."
-              : refusal(status, (e as Error).message));
+              : refusedText(request, refusal(status, (e as Error).message)));
             return;
           }
         }
@@ -279,15 +284,14 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
     }
     if (!mounted.current) return;
     // What the form makes next is another scene, not this one again.
-    if (held.current.create === pendingCreation.requestId) delete held.current.create;
-    if (held.current.brief === pendingCreation.requestId) delete held.current.brief;
+    if (holds(pendingCreation.requestId)) held.current = undefined;
     setBusy(false); setError("");
     refreshProjects();
   };
   // The first reply of a creation this sheet just sent is still due: the brief stays on screen meanwhile.
   const firstReplyDue = busy && !attempt && holds(pendingCreation?.requestId);
   return {
-    pendingCreation, attempt, creationCheck, firstReplyDue, destinationId, sceneName, typedName, setTypedName, nameNote,
-    creationStart, setCreationStart, choicesBrief, empty, startOver,
+    pendingCreation, attempt, creationCheck, firstReplyDue, sceneName, nameFor, typedName, setTypedName, nameNote,
+    creationStart, canCreate, empty, startOver,
   };
 }

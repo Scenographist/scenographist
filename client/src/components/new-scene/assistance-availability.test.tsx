@@ -34,7 +34,10 @@ it('choosing manual rows cancels assisted-entry intent before a late availabilit
  const client=new QueryClient({defaultOptions:{queries:{retry:false,queryFn:getQueryFn({on401:'throw'})}}});
  render(<QueryClientProvider client={client}><NewSceneSheet/></QueryClientProvider>);
  act(()=>openNewScene({projectId:'owned-project',brief:'An exhibition hall with three quiet rooms and a well marked visitor route.',startBreakdown:true}));
- const {fireEvent}=await import('@testing-library/react');fireEvent.click(screen.getByRole('button',{name:'Write rows manually'}));
+ const {fireEvent}=await import('@testing-library/react');
+ // The project list still decides: nothing is offered before it has loaded.
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Write rows manually'})).toHaveProperty('disabled',false));
+ fireEvent.click(screen.getByRole('button',{name:'Write rows manually'}));
  await screen.findByLabelText('Element 1');
  await act(async()=>release(Response.json({contract:'scenographist.capabilities/v1',capabilities:[{id:'analysis.breakdown',state:'available',message:'Synthetic test only'}]})));
  await waitFor(()=>expect(client.getQueryState(['/api/capabilities'])?.status).toBe('success'));

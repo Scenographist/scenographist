@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
+import { keepTypedBrief, readKeptBrief } from "@/lib/kept-brief";
 import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
 import { NewSceneSheet } from "@/components/new-scene/new-scene-sheet";
 import { CommandPalette } from "@/components/command-palette";
@@ -343,6 +344,19 @@ it("restores the kept brief on opening, and an untouched empty brief never drops
   fireEvent.change(screen.getByTestId("input-brief"), { target: { value: `${longBrief} More.` } });
   await waitFor(() => expect(screen.getByTestId("brief-kept").textContent).toMatch(/^Draft kept \D{0,3}\d{1,2}\D\d{2}\D/));
   expect(screen.getByTestId("brief-kept").textContent).not.toContain(String(new Date().getFullYear()));
+  localStorage.clear();
+});
+
+it("an empty brief takes up the words kept from the New scene sheet, with their pictures", async () => {
+  localStorage.clear();
+  serve([]);
+  renderDashboard();
+  const box = await openBrief();
+  const key = "users/account-a/2026-01-01/plan.png";
+  act(() => { keepTypedBrief("account-a", { brief: "Typed in the sheet.", discipline: "stage", references: [{ key, name: "Reference 1", ref: { kind: "asset", key } }], projectId: "", newName: null, open: true, savedAt: "2026-12-27T10:00:00.000Z" }); });
+  await waitFor(() => expect(box.value).toBe("Typed in the sheet."));
+  expect(screen.getByRole("list", { name: "References" }).textContent).toContain("Reference 1");
+  expect(readKeptBrief("account-a")).toMatchObject({ brief: "Typed in the sheet.", references: [{ key }] });
   localStorage.clear();
 });
 

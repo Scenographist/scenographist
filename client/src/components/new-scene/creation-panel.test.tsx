@@ -7,9 +7,11 @@ vi.mock("@/hooks/use-auth", () => ({ useAuth: () => auth }));
 vi.mock("wouter", async (original) => ({ ...(await original<typeof import("wouter")>()), useLocation: () => ["/", navigate] }));
 import { NewSceneSheet, openNewScene } from "./new-scene-sheet";
 import { getQueryFn } from "@/lib/queryClient";
+import { keepBrief, readKeptBrief } from "@/lib/kept-brief";
+import { useShortcuts } from "@/lib/shortcuts";
 
-// #353: one shared creation sheet. Start blank and Try a sample are both
-// free, go to one known destination and send one POST /api/scenes/create.
+// #353: one New scene form. Start blank and the free sample go to one known
+// destination and send one POST /api/scenes/create each.
 
 afterEach(async () => {
   const restored = screen.queryAllByRole("dialog").map((dialog) => new Promise<void>((resolve) => {
@@ -18,12 +20,13 @@ afterEach(async () => {
   cleanup();
   await Promise.all(restored);
   sessionStorage.clear();
+  localStorage.clear();
   navigate.mockReset();
   vi.unstubAllGlobals();
 });
 
-type Body = { requestId: string; project: { kind: string; id?: string; title?: string }; title: string; sample?: string; discipline: string };
-function setup(projects: unknown | (() => Promise<Response>), create: (body: Body, n: number) => Promise<Response> | Response, scenes: () => Promise<Response> | Response = () => Response.json([])) {
+type Body = { requestId: string; project: { kind: string; id?: string; title?: string; category?: string }; title: string; sample?: string; discipline: string; brief?: string; bounds: object };
+function setup(projects: unknown | (() => Promise<Response>), create: (body: Body, n: number) => Promise<Response> | Response, scenes: () => Promise<Response> | Response = () => Response.json([]), reads: Record<string, unknown> = {}) {
   const writes: string[] = [];
   const bodies: Body[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -35,6 +38,7 @@ function setup(projects: unknown | (() => Promise<Response>), create: (body: Bod
     }
     if (url === "/api/projects") return typeof projects === "function" ? (projects as () => Promise<Response>)() : Response.json(projects);
     if (url === "/api/dashboard/scenes") return scenes();
+    if (reads[url]) return Response.json(reads[url]);
     if (url.includes("/price")) return Response.json({ state: "known", credits: 1, usd: 0.02, unit: "credits", minutes: 1, model: "unused", readsImages: false, imagesNote: null });
     return Response.json([]);
   }));
@@ -47,6 +51,19 @@ const projects = [
   { id: "recent", title: "Mirror pavilion" },
   { id: "older", title: "Harbour light exhibition" },
 ];
+const button = (name: RegExp | string) => within(screen.getByTestId("creation-panel")).getByRole<HTMLButtonElement>("button", { name });
+const blank = () => button(/^Start blank/), sample = () => button("Open the free sample");
+const picker = () => within(screen.getByTestId("creation-panel")).getByRole<HTMLSelectElement>("combobox", { name: "Project" });
+const destination = () => picker().selectedOptions[0].textContent;
+const brief = () => screen.getByLabelText<HTMLTextAreaElement>("Brief");
+/** Opened, with its project known. */
+async function opened(input?: Parameters<typeof openNewScene>[0], title = "Mirror pavilion") {
+  act(() => openNewScene(input));
+  const panel = await screen.findByTestId("creation-panel");
+  await waitFor(() => expect(destination()).toBe(title));
+  await waitFor(() => expect(blank().disabled).toBe(false));
+  return panel;
+}
 
 it("a suggested name that arrives while the field is in use is selected, so typing replaces it", async () => {
   let answer = (_: Response) => {};
@@ -64,37 +81,29 @@ it("a suggested name that arrives while the field is in use is selected, so typi
   expect(field.selectionStart).toBe(field.selectionEnd);
 });
 
-it("zero projects: proposes the project and scene together and creates both with one free request", async () => {
+it("zero projects: a new project is named and made with the scene, in one free request", async () => {
   const { writes, bodies } = setup([], created);
-  act(() => openNewScene());
-  const panel = await screen.findByTestId("creation-panel");
-  await within(panel).findByText("Proposed together · no project to pick");
-  expect(within(panel).getAllByText("Free · 0 credits")).toHaveLength(2);
-  expect(within(panel).getByText("Both free. No brief, credit balance or render queue needed.")).toBeTruthy();
-  expect(within(panel).queryByLabelText("Design brief or script page")).toBeNull();
-  fireEvent.change(within(panel).getByLabelText(/Project name/), { target: { value: "Synthetic first project" } });
-  fireEvent.click(within(panel).getByRole("button", { name: /Create project and scene/ }));
+  const panel = await opened(undefined, "New project…");
+  expect(brief().value).toBe("");
+  fireEvent.change(within(panel).getByLabelText("Name of the new project"), { target: { value: " " } });
+  expect(blank().disabled).toBe(true);
+  expect(sample().disabled).toBe(true);
+  fireEvent.change(within(panel).getByLabelText("Name of the new project"), { target: { value: "Synthetic first project" } });
+  fireEvent.click(blank());
   await waitFor(() => expect(navigate).toHaveBeenCalledWith("/studio/scene-1"));
   expect(writes).toEqual(["POST /api/scenes/create"]);
-  expect(bodies[0]).toMatchObject({ project: { kind: "new", title: "Synthetic first project" }, title: "Scene 1" });
+  expect(bodies[0]).toMatchObject({ project: { kind: "new", title: "Synthetic first project", category: "stage-design" }, title: "Scene 1", bounds: { width: 24, depth: 18, height: 12 } });
   expect(bodies[0].sample).toBeUndefined();
+  expect(bodies[0].brief).toBeUndefined();
 });
 
-it("several projects: the most recent is selected, Change picks another, and Try a sample sends the sample", async () => {
+it("several projects: the most recent is selected, another can be chosen, and the free sample sends the sample", async () => {
   const { bodies } = setup(projects, created);
-  act(() => openNewScene());
-  const panel = await screen.findByTestId("creation-panel");
-  await waitFor(() => expect(within(panel).getByTestId("creation-destination").textContent).toBe("Mirror pavilion"));
-  expect(within(panel).queryByRole("combobox", { name: "Project" })).toBeNull();
-  fireEvent.click(within(panel).getByRole("button", { name: "Change" }));
-  const picker = within(panel).getByRole("combobox", { name: "Project" });
-  expect(document.activeElement).toBe(picker);
-  fireEvent.change(picker, { target: { value: "older" } });
-  expect(within(panel).getByTestId("creation-destination").textContent).toBe("Harbour light exhibition");
-  fireEvent.click(within(panel).getByRole("radio", { name: /Try a sample/ }));
-  expect(within(panel).getByLabelText(/Scene name/)).toHaveProperty("value", "Harbour light exhibition");
-  fireEvent.change(within(panel).getByRole("combobox", { name: "Discipline" }), { target: { value: "game" } });
-  fireEvent.click(within(panel).getByRole("button", { name: /^Create scene/ }));
+  const panel = await opened();
+  fireEvent.change(picker(), { target: { value: "older" } });
+  expect(destination()).toBe("Harbour light exhibition");
+  fireEvent.change(within(panel).getByRole("combobox", { name: "Kind of scene" }), { target: { value: "game" } });
+  fireEvent.click(sample());
   await waitFor(() => expect(navigate).toHaveBeenCalled());
   expect(bodies).toHaveLength(1);
   expect(bodies[0]).toMatchObject({ project: { kind: "existing", id: "older" }, sample: "harbour-light", discipline: "game", title: "Harbour light exhibition" });
@@ -102,9 +111,165 @@ it("several projects: the most recent is selected, Change picks another, and Try
 
 it("an entry with a project (Studio) keeps that destination", async () => {
   setup(projects, created);
-  act(() => openNewScene({ projectId: "older" }));
-  const panel = await screen.findByTestId("creation-panel");
-  await waitFor(() => expect(within(panel).getByTestId("creation-destination").textContent).toBe("Harbour light exhibition"));
+  await opened({ projectId: "older" }, "Harbour light exhibition");
+});
+
+it("the free sample takes none of the words: they stay as this device's draft", async () => {
+  const { bodies } = setup(projects, created);
+  await opened();
+  fireEvent.change(brief(), { target: { value: "A private hall." } });
+  fireEvent.click(sample());
+  await waitFor(() => expect(navigate).toHaveBeenCalled());
+  expect(JSON.stringify(bodies)).not.toContain("private hall");
+  expect(bodies[0].title).toBe("Harbour light exhibition");
+  expect(readKeptBrief("creator")).toMatchObject({ brief: "A private hall.", projectId: "recent" });
+});
+
+it("the draft the form was opened with stays through the free sample, with its edit; another one is not replaced", async () => {
+  const { writes } = setup(projects, () => new Promise<Response>(() => {}));
+  const kept = { brief: "Kept words.", discipline: "stage" as const, references: [], projectId: "", newName: null, open: true, savedAt: "2026-12-27T10:00:00Z" };
+  keepBrief("creator", kept);
+  await opened({ projectId: "recent", brief: "Kept words." });
+  fireEvent.change(brief(), { target: { value: "Kept words, edited." } });
+  fireEvent.click(sample());
+  expect(readKeptBrief("creator")?.brief).toBe("Kept words, edited.");
+  await waitFor(() => expect(writes).toHaveLength(1));
+
+  cleanup();
+  sessionStorage.clear();
+  const second = setup(projects, created);
+  await opened();
+  fireEvent.change(brief(), { target: { value: "Other words." } });
+  fireEvent.click(sample());
+  expect((await screen.findByRole("alert")).textContent).toContain("Another draft is kept on this device");
+  expect(second.writes).toEqual([]);
+  expect(brief().value).toBe("Other words.");
+  expect(readKeptBrief("creator")?.brief).toBe("Kept words, edited.");
+});
+
+it("Start blank keeps the brief with the scene and names it by the brief; a typed name wins", async () => {
+  const { bodies } = setup(projects, (_body, n) => n === 1 ? Response.json({ error: "Refused" }, { status: 422 }) : created());
+  await opened();
+  fireEvent.change(brief(), { target: { value: "A bare hall.\nTwo doors." } });
+  const name = screen.getByLabelText<HTMLInputElement>("Scene name");
+  expect(name.value).toBe("A bare hall. Two doors.");
+  fireEvent.click(blank());
+  await screen.findByRole("alert");
+  fireEvent.change(name, { target: { value: "Entry court" } });
+  fireEvent.click(blank());
+  await waitFor(() => expect(navigate).toHaveBeenCalled());
+  expect(bodies.map(({ title, brief }) => [title, brief])).toEqual([["A bare hall. Two doors.", "A bare hall.\nTwo doors."], ["Entry court", "A bare hall.\nTwo doors."]]);
+});
+
+it("each empty size is said before the press: the project's venue, else the usual size", async () => {
+  const { bodies } = setup([{ ...projects[0], spatialConstraints: { width: 9, depth: 7 } }], created);
+  await opened();
+  const note = screen.getByTestId("size-note");
+  expect(note.textContent).toContain("width 9.0 m from the project's venue, depth 7.0 m from the project's venue, height 12.0 m assumed");
+  fireEvent.change(screen.getByRole("textbox", { name: "Scene depth" }), { target: { value: "5" } });
+  expect(note.textContent).toContain("Empty sizes in a blank scene: width 9.0 m from the project's venue, height 12.0 m assumed.");
+  fireEvent.click(blank());
+  await waitFor(() => expect(navigate).toHaveBeenCalled());
+  expect(bodies[0].bounds).toEqual({ width: 9, depth: 5, height: 12 });
+});
+
+it("a template fills size and kind only; typing a size ends it, and a new project follows the kind", async () => {
+  const { bodies } = setup(projects, created);
+  await opened({ newProject: { title: "New hall", category: "film-scenography" } }, "New project…");
+  fireEvent.change(brief(), { target: { value: "My words." } });
+  fireEvent.click(button(/^Gallery room/));
+  expect(button(/^Gallery room/).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByTestId("size-note").textContent).toContain("From the Gallery room template.");
+  expect(brief().value).toBe("My words.");
+  expect(screen.getByRole("combobox", { name: "Kind of scene" })).toHaveProperty("value", "interior");
+  fireEvent.change(screen.getByRole("textbox", { name: "Scene height" }), { target: { value: "3" } });
+  expect(button(/^Gallery room/).getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(blank());
+  await waitFor(() => expect(navigate).toHaveBeenCalled());
+  expect(bodies[0]).toMatchObject({ project: { kind: "new", title: "New hall", category: "interior-design" }, discipline: "interior", bounds: { width: 12, depth: 8, height: 3 } });
+});
+
+it("Enter in a field creates nothing, and Ctrl+Enter in the brief only goes on", async () => {
+  const { writes } = setup(projects, created);
+  const panel = await opened();
+  // There is no <form>, so Enter in a field presses nothing.
+  expect(panel.querySelector("form") ?? panel.closest("form")).toBeNull();
+  fireEvent.keyDown(brief(), { key: "Enter", ctrlKey: true });
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Breakdown" })));
+  expect(writes).toEqual([]);
+  expect(navigate).not.toHaveBeenCalled();
+});
+
+it("the form opens on the brief, or on the button of the start it was opened for; its commands move focus and make nothing", async () => {
+  const { writes } = setup(projects, created);
+  for (const [input, at] of [[{}, brief], [{ start: "blank" }, blank], [{ start: "harbour-light" }, sample]] as const) {
+    await opened(input);
+    await waitFor(() => expect(document.activeElement).toBe(at()));
+    // Enter still held from the press that opened it repeats here.
+    if (at !== brief) expect(fireEvent.keyDown(at(), { key: "Enter", repeat: true })).toBe(false);
+  }
+  let commands: ReturnType<typeof useShortcuts> = [];
+  function Probe() { commands = useShortcuts(); return null; }
+  render(<Probe />);
+  for (const [id, at] of [["start-blank", blank], ["try-sample", sample], ["change-destination", picker], ["write-brief", brief]] as const) {
+    act(() => commands.find((c) => c.id === `new-scene-${id}`)!.run());
+    expect(document.activeElement).toBe(at());
+  }
+  expect(writes).toEqual([]);
+});
+
+it("a project with an old parts list keeps the typed words and offers the list; opening it leaves them in the brief", async () => {
+  const run = { id: "run-1", projectId: "older", sceneId: null, brief: "Old words.", discipline: "film", fixedDimensions: null, referenceKeys: [], header: { period: "", mood: "", palette: [], performerCount: 0 },
+    rows: [{ element: "Old bench", type: "set", quantity: 1, size: { width: 1, depth: 1, height: 1 }, material: "", sourcePhrase: null, source: null, assumed: true }],
+    status: "draft", modelId: "manual", durationMs: null, error: null, quotedCredits: 0, createdAt: "", updatedAt: "" };
+  sessionStorage.setItem("breakdown-draft:older", "run-1");
+  sessionStorage.setItem("breakdown-draft:recent", "run-0");
+  const { writes } = setup(projects, created, undefined, { "/api/breakdowns/run-1": run });
+  await opened();
+  // The project the sheet chose by itself opens nothing; its list is offered.
+  expect(button("Open the unfinished parts list")).toBeTruthy();
+  fireEvent.change(brief(), { target: { value: "New words." } });
+  fireEvent.change(picker(), { target: { value: "older" } });
+  await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+  expect(brief().value).toBe("New words.");
+  fireEvent.click(button("Open the unfinished parts list"));
+  expect(await screen.findByLabelText("Element 1")).toHaveProperty("value", "Old bench");
+  expect(screen.getByRole("region", { name: "Brief source" }).textContent).toBe("Old words.");
+  fireEvent.click(screen.getByRole("button", { name: "Back to the brief" }));
+  await waitFor(() => expect(brief().value).toBe("New words."));
+  expect(document.activeElement).toBe(brief());
+  expect(writes).toEqual([]);
+  // With nothing typed, the person's choice opens it at once.
+  act(() => openNewScene());
+  await waitFor(() => expect(destination()).toBe("Mirror pavilion"));
+  fireEvent.change(picker(), { target: { value: "older" } });
+  expect(await screen.findByLabelText("Element 1")).toHaveProperty("value", "Old bench");
+});
+
+it("a refused request's empty sizes come back empty, and its brief never replaces a typed one", async () => {
+  const refused = { requestId: "0b0f5a0e-5b0c-4b7e-9a53-6f6d1f2f3a4b", project: { kind: "new", title: "Kept project", category: "film-scenography" }, title: "Refused hall",
+    discipline: "stage", bounds: { width: 24, depth: 9, height: 12 }, brief: "Refused words." };
+  const store = () => sessionStorage.setItem("refused-scene-creations:creator", JSON.stringify([{ request: refused, reason: "Refused. Nothing was created." }]));
+  store();
+  const { bodies } = setup(projects, created);
+  await opened({ refusedRequestId: refused.requestId }, "New project…");
+  expect(["width", "depth", "height"].map((axis) => screen.getByRole<HTMLInputElement>("textbox", { name: `Scene ${axis}` }).value)).toEqual(["", "9", ""]);
+  expect(brief().value).toBe("Refused words.");
+  await waitFor(() => expect(document.activeElement).toBe(blank()));
+  fireEvent.click(blank());
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect({ ...bodies[0], requestId: refused.requestId }).toEqual(refused);
+
+  cleanup();
+  store();
+  const second = setup(projects, created);
+  await opened({ refusedRequestId: refused.requestId, brief: "Typed words." }, "New project…");
+  expect(brief().value).toBe("Typed words.");
+  expect(screen.getByRole("alert").textContent).toContain("The refused scene's own brief stays with its notice on Scenes.");
+  fireEvent.click(blank());
+  await waitFor(() => expect(second.bodies).toHaveLength(1));
+  expect(second.bodies[0].brief).toBe("Typed words.");
+  expect(sessionStorage.getItem("refused-scene-creations:creator")).toContain("Refused words.");
 });
 
 it("waits for a known destination: loading disables Create, a failed list offers Retry", async () => {
@@ -112,29 +277,27 @@ it("waits for a known destination: loading disables Create, a failed list offers
   setup(() => fail ? Promise.resolve(new Response("down", { status: 503 })) : Promise.resolve(Response.json(projects)), created);
   act(() => openNewScene());
   const panel = await screen.findByTestId("creation-panel");
-  expect(within(panel).getByRole("button", { name: /Create/ })).toHaveProperty("disabled", true);
+  for (const start of [blank(), sample()]) expect(start.disabled).toBe(true);
+  expect(destination()).toBe("Loading projects…");
   const alert = await within(panel).findByRole("alert");
   expect(alert.textContent).toContain("Couldn't load projects");
   fail = false;
   fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
-  await waitFor(() => expect(within(panel).getByTestId("creation-destination").textContent).toBe("Mirror pavilion"));
-  expect(within(panel).getByRole("button", { name: /^Create scene/ })).toHaveProperty("disabled", false);
+  await waitFor(() => expect(destination()).toBe("Mirror pavilion"));
+  await waitFor(() => expect(blank().disabled).toBe(false));
 });
 
-it("a double submit sends one request, and Cancel before creating writes nothing", async () => {
+it("a double press sends one request, and closing before creating writes nothing", async () => {
   let release!: (r: Response) => void;
   const { writes } = setup(projects, () => new Promise<Response>((r) => { release = r; }));
-  act(() => openNewScene());
-  let panel = await screen.findByTestId("creation-panel");
-  fireEvent.click(within(panel).getByRole("button", { name: "Cancel" }));
+  await opened();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
   await waitFor(() => expect(screen.queryByTestId("creation-panel")).toBeNull());
   expect(writes).toEqual([]);
-  act(() => openNewScene());
-  panel = await screen.findByTestId("creation-panel");
-  await waitFor(() => expect(within(panel).getByTestId("creation-destination").textContent).toBe("Mirror pavilion"));
-  const form = screen.getByRole("form", { name: "Create a scene" });
-  fireEvent.submit(form);
-  fireEvent.submit(form);
+  await opened();
+  const press = blank();
+  fireEvent.click(press);
+  fireEvent.click(press);
   await waitFor(() => expect(writes).toEqual(["POST /api/scenes/create"]));
   // #543: a request on its way is busy, not unconfirmed.
   expect(screen.queryByTestId("creation-interrupted")).toBeNull();
@@ -146,11 +309,8 @@ it("a double submit sends one request, and Cancel before creating writes nothing
 
 it("an interrupted creation keeps its choices and retries the same request once, then waits to create again", async () => {
   const { bodies } = setup(projects, (_body, n) => n < 3 ? Promise.reject(new TypeError("Failed to fetch")) : created());
-  act(() => openNewScene());
-  const panel = await screen.findByTestId("creation-panel");
-  await waitFor(() => expect(within(panel).getByTestId("creation-destination").textContent).toBe("Mirror pavilion"));
-  fireEvent.click(within(panel).getByRole("radio", { name: /Try a sample/ }));
-  fireEvent.click(within(panel).getByRole("button", { name: /^Create scene/ }));
+  await opened();
+  fireEvent.click(sample());
   const interrupted = await screen.findByTestId("creation-interrupted");
   expect(within(interrupted).getByRole("status").textContent).toMatch(/▲\s*Not confirmed · connection lost \d/);
   expect(interrupted.textContent).toContain("Try a sample · Harbour light exhibition · Free");
@@ -171,14 +331,13 @@ it("an interrupted creation keeps its choices and retries the same request once,
 
 it("a refused sample (does not fit) keeps the form and stores no retry", async () => {
   setup(projects, () => Response.json({ error: "The sample does not fit these scene dimensions; enlarge the scene or start blank" }, { status: 422 }));
-  act(() => openNewScene());
-  const panel = await screen.findByTestId("creation-panel");
-  await waitFor(() => expect(within(panel).getByTestId("creation-destination").textContent).toBe("Mirror pavilion"));
-  fireEvent.click(within(panel).getByRole("radio", { name: /Try a sample/ }));
-  fireEvent.click(within(panel).getByRole("button", { name: /^Create scene/ }));
+  await opened();
+  sample().focus();
+  fireEvent.click(sample());
   const kept = await waitFor(() => { const p = screen.getByTestId("creation-panel"); within(p).getByRole("alert"); return p; });
   expect(within(kept).getByRole("alert").textContent).toContain("does not fit");
-  expect(within(kept).getByRole("radio", { name: /Try a sample/ })).toHaveProperty("checked", true);
+  // The start that was refused is the one offered again.
+  await waitFor(() => expect(document.activeElement).toBe(sample()));
   expect(screen.queryByTestId("creation-interrupted")).toBeNull();
   expect(sessionStorage.getItem("free-scene-creation:creator")).toBeNull();
 });
@@ -188,10 +347,8 @@ it("each refusal brings its alert into view and gives focus back to Create; a fi
   Element.prototype.scrollIntoView = function () { shown(this); };
   try {
     setup(projects, () => Response.json({ error: "The scene was refused" }, { status: 422 }));
-    act(() => openNewScene());
-    const panel = await screen.findByTestId("creation-panel");
-    await waitFor(() => expect(within(panel).getByTestId("creation-destination").textContent).toBe("Mirror pavilion"));
-    const create = () => screen.getByRole("button", { name: /^Create scene/ });
+    await opened();
+    const create = () => blank();
     for (const n of [1, 2]) {
       create().focus();
       fireEvent.click(create());
@@ -209,10 +366,8 @@ it("each refusal brings its alert into view and gives focus back to Create; a fi
 
 it("a 5xx reply may follow a commit, so it reads as not confirmed and keeps Retry once", async () => {
   const { bodies } = setup(projects, (_body, n) => n === 1 ? new Response("Bad gateway", { status: 502 }) : created());
-  act(() => openNewScene());
-  const panel = await screen.findByTestId("creation-panel");
-  await waitFor(() => expect(within(panel).getByTestId("creation-destination").textContent).toBe("Mirror pavilion"));
-  fireEvent.click(within(panel).getByRole("button", { name: /^Create scene/ }));
+  await opened();
+  fireEvent.click(blank());
   const interrupted = await screen.findByTestId("creation-interrupted");
   expect(within(interrupted).getByRole("status").textContent).toMatch(/▲\s*Not confirmed · connection lost \d/);
   expect(within(interrupted).getByRole("status").textContent).not.toContain("Not created");
@@ -226,45 +381,39 @@ it("a refusal resets the attempts, so a later lost reply still offers Retry once
   const { bodies } = setup(projects, (_body, n) => n === 1
     ? Response.json({ error: "The sample does not fit these scene dimensions; enlarge the scene or start blank" }, { status: 422 })
     : Promise.reject(new TypeError("Failed to fetch")));
-  act(() => openNewScene());
-  const panel = await screen.findByTestId("creation-panel");
-  await waitFor(() => expect(within(panel).getByTestId("creation-destination").textContent).toBe("Mirror pavilion"));
-  fireEvent.click(within(panel).getByRole("radio", { name: /Try a sample/ }));
-  fireEvent.click(within(panel).getByRole("button", { name: /^Create scene/ }));
+  await opened();
+  fireEvent.click(sample());
   await waitFor(() => expect(within(screen.getByTestId("creation-panel")).getByRole("alert").textContent).toContain("does not fit"));
-  fireEvent.click(within(screen.getByTestId("creation-panel")).getByRole("radio", { name: /Start blank/ }));
-  fireEvent.click(within(screen.getByTestId("creation-panel")).getByRole("button", { name: /^Create scene/ }));
+  fireEvent.click(blank());
   const interrupted = await screen.findByTestId("creation-interrupted");
   expect(bodies).toHaveLength(2);
   expect(within(interrupted).getByRole("button", { name: "Retry once" })).toHaveProperty("disabled", false);
   expect(interrupted.textContent).not.toContain("These choices stay here");
 });
 
-it("two submits in the same tick, before the busy state renders, still send one request", async () => {
+it("two presses in the same tick, before the busy state renders, still send one request", async () => {
   let release!: (r: Response) => void;
   const { writes } = setup(projects, () => new Promise<Response>((r) => { release = r; }));
-  act(() => openNewScene());
-  const panel = await screen.findByTestId("creation-panel");
-  await waitFor(() => expect(within(panel).getByTestId("creation-destination").textContent).toBe("Mirror pavilion"));
-  const form = screen.getByRole("form", { name: "Create a scene" });
-  act(() => {
-    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-  });
+  await opened();
+  const press = blank();
+  act(() => { press.click(); press.click(); });
   await waitFor(() => expect(writes).toEqual(["POST /api/scenes/create"]));
   await act(async () => { release(created()); });
   await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
   expect(writes).toEqual(["POST /api/scenes/create"]);
 });
 
-it("More options holds discipline, scene size and the brief; Write a brief instead opens the brief flow", async () => {
+it("More options starts closed and holds the scene name, the parameters and words to start from", async () => {
   setup(projects, created);
-  act(() => openNewScene());
-  const panel = await screen.findByTestId("creation-panel");
-  const more = panel.querySelector("details")!;
+  const panel = await opened();
+  const more = Array.from(panel.querySelectorAll("details")).find((d) => d.textContent!.includes("More options"))!;
   expect(more.open).toBe(false);
-  expect(within(more).getByRole("combobox", { name: "Discipline" })).toBeTruthy();
-  expect(within(more).getByLabelText(/Set scene size/)).toBeTruthy();
-  fireEvent.click(within(more).getByRole("button", { name: "Write a brief instead" }));
-  expect(await screen.findByLabelText("Design brief or script page")).toBeTruthy();
+  expect(within(more).getByLabelText("Scene name")).toBeTruthy();
+  expect(within(more).getByText("Advanced · whole-scene parameters")).toBeTruthy();
+  const recipe = within(more).getByRole("button", { name: "Use three-room recipe" });
+  fireEvent.change(brief(), { target: { value: "Mine." } });
+  expect(recipe).toHaveProperty("disabled", true);
+  fireEvent.click(within(panel).getByRole("button", { name: "Clear" }));
+  fireEvent.click(recipe);
+  expect(brief().value).toContain("room: Entrance | set | 1");
 });

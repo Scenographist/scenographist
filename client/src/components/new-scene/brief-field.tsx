@@ -1,12 +1,12 @@
 import { useEffect, useRef } from "react";
-import { AudioLines, PenTool, Square } from "lucide-react";
+import { AudioLines, Paperclip, PenTool, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useSpeechNote } from "@/components/speech-note";
 import { useDictation } from "@/hooks/use-dictation";
 import { MIN_BRIEF_WORDS, countWords } from "./brief-check";
 import type { SceneForm } from "./new-scene-sheet";
-/** A sample brief for "Use sample": illustrative text only, not a saved scene. */
+/** A sample brief for "Use sample text": illustrative text only, not a saved scene. */
 export const SAMPLE_BRIEF =
   "INT. ORBITAL OPERA HOUSE, NIGHT. A circular stage about 14 m across sits under a floating ring truss. Three stepped platforms rise upstage for a chorus of twelve, with a single spiral stair to the top step and two follow-spot towers at the edges.";
 /** What is said goes after what is written: on the same line, unless the text ends one. */
@@ -39,13 +39,17 @@ export function useBriefSpeech({ brief, setBrief, setPrecheck }: SceneForm, show
   useEffect(() => { if (!shown) { dictation.stop(); speechNote.close(); } }, [shown]);
   return { briefField, dictation, speechNote, speak, speechStatus, writeBrief };
 }
-/** The brief itself: why it is too short, Voice, Draw and the sample beside it, and its length. */
-export function BriefField({ form: { brief, precheck }, speech: { briefField, dictation, speak, speechStatus, writeBrief }, helpId: briefHelpId, sketchDisabled, onSketch }: {
+/** The brief itself: why it is too short, Attach, Voice and Draw beside it, and its length. */
+export function BriefField({ form: { brief, precheck }, speech: { briefField, dictation, speak, speechStatus, writeBrief }, helpId: briefHelpId, picturesDisabled, onAttach, onSketch, onReview }: {
   form: SceneForm;
   speech: ReturnType<typeof useBriefSpeech>;
   helpId: string;
-  sketchDisabled: boolean;
+  /** While one uploads, and with six of them. */
+  picturesDisabled: boolean;
+  onAttach: () => void;
   onSketch: () => void;
+  /** Ctrl/Cmd+Enter: on to the next step. It sends and makes nothing. */
+  onReview: () => void;
 }) {
   return (
     <>
@@ -72,8 +76,11 @@ export function BriefField({ form: { brief, precheck }, speech: { briefField, di
         </div>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <label htmlFor={`${briefHelpId}-brief`}>Design brief or script page</label>
+        <label htmlFor={`${briefHelpId}-brief`}>Brief</label>
         <span className="flex flex-wrap justify-end gap-2" data-testid="brief-tools">
+          <Button type="button" variant="outline" size="sm" className="min-h-11 gap-1.5 sm:min-h-8" disabled={picturesDisabled} onClick={onAttach}>
+            <Paperclip className="h-3.5 w-3.5" aria-hidden />Attach
+          </Button>
           {/* Speaking and sketching were pages of their own (Voice, Draw). The name is the
               next action, Voice or Stop, so the button carries no pressed state beside it. */}
           <Button type="button" variant={dictation.recording ? "secondary" : "outline"} size="sm" className="min-h-11 gap-1.5 sm:min-h-8"
@@ -81,14 +88,11 @@ export function BriefField({ form: { brief, precheck }, speech: { briefField, di
             {dictation.recording ? <Square className="h-3.5 w-3.5" aria-hidden /> : <AudioLines className="h-3.5 w-3.5" aria-hidden />}
             {dictation.recording ? "Stop" : "Voice"}
           </Button>
-          <Button type="button" variant="outline" size="sm" className="min-h-11 gap-1.5 sm:min-h-8" disabled={sketchDisabled}
+          <Button type="button" variant="outline" size="sm" className="min-h-11 gap-1.5 sm:min-h-8" disabled={picturesDisabled}
             aria-haspopup="dialog" data-testid="button-brief-sketch" onClick={onSketch}>
             <PenTool className="h-3.5 w-3.5" aria-hidden />Draw
           </Button>
-          <Button type="button" variant="outline" size="sm" onClick={() => writeBrief(SAMPLE_BRIEF)}>
-            Use sample
-          </Button>
-          <Button type="button" variant="outline" size="sm" disabled={!brief} onClick={() => writeBrief("")}>
+          <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-8" disabled={!brief} onClick={() => writeBrief("")}>
             Clear
           </Button>
         </span>
@@ -96,9 +100,20 @@ export function BriefField({ form: { brief, precheck }, speech: { briefField, di
       <Textarea
         id={`${briefHelpId}-brief`}
         ref={briefField}
-        className="min-h-40"
+        data-brief
+        className="min-h-28"
         value={brief}
         onChange={(e) => writeBrief(e.target.value)}
+        // In the field, as on the Scenes page: the registry's mod+enter is the last step's.
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.nativeEvent.isComposing) return;
+          e.preventDefault();
+          onReview();
+        }}
+        aria-keyshortcuts="Control+Enter Meta+Enter"
+        // A field that is partly in view is not scrolled on focus or while typing, so its last
+        // lines could stay behind the phone's action row. By key only: a press must not move the page.
+        onKeyUp={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest" })}
         aria-describedby={briefHelpId}
         aria-invalid={precheck ? true : undefined}
         placeholder="INT. ORBITAL OPERA HOUSE, NIGHT. A circular stage under a floating ring truss…"

@@ -261,9 +261,9 @@ test('a refused request found by the brief entry puts its own choices back', asy
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('scenographist:new-scene', { detail: { brief: 'Synthetic brief words' } })));
   await interrupted(page).getByRole('button', { name: 'Retry once' }).click();
   await expect(sheet(page).getByRole('alert')).toContainText('Your choices are kept');
+  await expectStart(page, 'sample');
   await expect(await sceneName(page)).toHaveValue('Synthetic kept');
   await expect(projectName(page)).toHaveValue('Synthetic kept project');
-  await expectStart(page, 'sample');
   await expect(await brief(page)).toHaveValue('Synthetic brief words');
 });
 
@@ -384,9 +384,9 @@ test('a refusal after the sheet was closed: the page says why, and the choices a
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await notice(page).getByRole('button', { name: 'Continue scene' }).click();
   await expect(form(page).getByRole('alert')).toContainText('Nothing was created');
+  await expectStart(page, 'sample');
   await expect(await sceneName(page)).toHaveValue('Synthetic refused late');
   await expect(projectName(page)).toHaveValue('Synthetic kept project');
-  await expectStart(page, 'sample');
   // Refused again, this time with the sheet open: closing it loses nothing.
   await trySample(page);
   await expect.poll(() => release.length).toBe(2);

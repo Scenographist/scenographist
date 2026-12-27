@@ -8,8 +8,9 @@ import { lengthInput, parseLength, readableNumber, settleLength, type DisplayUni
  * `positive` is for sizes: any length above zero is accepted, however small. */
 export function LengthInput({ value, onCommit, onDraft, onEmpty, units: explicit, min, max, positive, ...props }: Omit<ComponentProps<typeof Input>, 'value'|'defaultValue'|'onChange'|'onBlur'|'type'|'min'|'max'> & {
   value: number | undefined; onCommit: (metres: number) => void;
-  /** What the text means as it is typed: metres, or null while it is not a length in bounds. */
-  onDraft?: (metres: number | null) => void;
+  /** What the text means as it is typed: metres, null while it is not a length in bounds,
+   * or undefined while it is empty in a field that may be (`onEmpty`). */
+  onDraft?: (metres: number | null | undefined) => void;
   onEmpty?: () => void; units?: DisplayUnits; min?: number; max?: number; positive?: boolean;
 }) {
   const current = useDisplayUnits(), units = explicit ?? current;
@@ -18,6 +19,7 @@ export function LengthInput({ value, onCommit, onDraft, onEmpty, units: explicit
   const [draft, setDraft] = useState(initial), [error, setError] = useState('');
   const outside = (v: number) => (positive && v <= 0) || (min !== undefined && v < min) || (max !== undefined && v > max);
   const read = (text: string) => {
+    if (!text.trim() && onEmpty) return undefined;
     const v = parseLength(text, units);
     // As on blur, the shown length written another way still means the stored value.
     if (value !== undefined && (text === initial || (v !== null && v === parseLength(initial, units)))) return value;
@@ -48,7 +50,7 @@ export function LengthInput({ value, onCommit, onDraft, onEmpty, units: explicit
       }}
       onKeyDown={e => {
         if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
-        if (e.key === 'Escape') { e.currentTarget.value = initial; e.currentTarget.setCustomValidity(''); setDraft(initial); onDraft?.(value ?? null); setError(''); e.currentTarget.blur(); }
+        if (e.key === 'Escape') { e.currentTarget.value = initial; e.currentTarget.setCustomValidity(''); setDraft(initial); onDraft?.(onEmpty ? value : value ?? null); setError(''); e.currentTarget.blur(); }
         props.onKeyDown?.(e);
       }} />
     {error && <span id={id} role="alert" className="text-xs text-destructive">{error}</span>}

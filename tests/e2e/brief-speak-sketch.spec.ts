@@ -75,6 +75,8 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
   await expect(note).toHaveCount(0);await expect(speak).toBeFocused();
   await speak.click();
   await expect(start).toBeFocused();
+  // It handles Esc only once it is the top layer; Radix sets this style in the same step.
+  await expect.poll(() => note.evaluate((el) => el.style.pointerEvents)).toBe('auto');
   await page.keyboard.press('Escape');
   await expect(note).toHaveCount(0);await expect(speak).toBeFocused();
   await expect(status).toHaveText('');expect(await starts()).toBe(0);
@@ -175,7 +177,7 @@ test('what is typed while listening stays: typing, Clear and the board each end 
   await expect(speak).toBeFocused();
   await settled(sheet);
   expect(await sheet.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-  for (const name of ['Voice', 'Draw', 'Use sample', 'Clear']) {
+  for (const name of ['Attach', 'Voice', 'Draw', 'Clear']) {
     const box = (await sheet.getByRole('button', { name, exact: true }).boundingBox())!;
     expect([name, box.x >= 0, box.x + box.width <= 320]).toEqual([name, true, true]);
   }

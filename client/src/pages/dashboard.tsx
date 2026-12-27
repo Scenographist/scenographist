@@ -21,6 +21,7 @@ import { hasFields, normalizeFields, type BriefDraft, type BriefFields, type Dra
 import { SceneCard, takeLabel } from "@/components/dashboard/scene-card";
 import { ItemMenu } from "@/components/lists/item-menu";
 import { openNewScene, type BreakdownPrice } from "@/components/new-scene/new-scene-sheet";
+import { categoryFor } from "@/lib/project-category";
 import { SAMPLE, type CreationStart } from "@/components/new-scene/creation-panel";
 import { CreationNotice } from "@/components/new-scene/creation-notice";
 import { useFreeSceneRecovery } from "@/lib/free-scene-recovery";
@@ -57,13 +58,6 @@ const examples = [
   "Derelict freighter cargo bay, two levels joined by a ramp, crates for cover.",
   "Skyline terrace lounge: bar counter, eight lounge chairs, planters along the glass edge.",
 ];
-const categoryFor: Record<Discipline, string> = {
-  stage: "stage-design",
-  film: "film-scenography",
-  game: "set-design",
-  architecture: "architecture-concept",
-  interior: "interior-design",
-};
 const MAX_REFERENCES = 6;
 /** One line per stage for the first-run list, in sceneStages order. */
 const stageDescriptions: Record<SceneStage, string> = {
@@ -152,7 +146,8 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
     if (!to && !stay.length) return empty();
     if (!to) forget();
     setBrief(to);
-    setReferences(stay);
+    // An empty composer takes the pictures kept with the text as well.
+    setReferences(stay.length || !to ? stay : readKeptBrief(user?.id)?.references ?? []);
   }), [user?.id, empty, forget]);
   useEffect(() => onKeptBriefElsewhere(user?.id, () => {
     const there = readKeptBrief(user?.id);

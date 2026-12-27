@@ -4,8 +4,12 @@ Refs #6, #362, #150. Manual rows and `explicit-lines/v1` are local deterministic
 authoring, not a replacement model evaluation. Neither invokes a provider,
 queues generation, reserves credits or changes the hosted-execution policy.
 
-New scene exposes **Write rows manually**, **Parse explicit dimensions** and
-**Use three-room recipe**. Manual starts an editable assumed 1 m placeholder;
+**Go to breakdown** in New scene sends nothing and opens the step with **Write rows
+manually** and **Parse explicit dimensions**. **Use three-room recipe** is under
+More options and fills an empty brief. A parts list needs all three room sizes or
+none. A project's unfinished list opens by itself only for a project the person or
+the entry chose, and only over an empty brief; otherwise the form offers **Open the
+unfinished parts list**, which leaves the typed brief as it is. Manual starts an editable assumed 1 m placeholder;
 its dimensions are not extracted from the brief. Existing row/proposal editing,
 stamped autosave, review and confirmation remain shared. Existing saved brief
 reference data is untouched. These free actions do not analyze or attach images;
@@ -43,7 +47,7 @@ The free response reports zero quoted credits and identifies `manual` or
 `explicit-lines/v1`. Historical hosted estimates are not execution permission.
 No hosted baseline, model quality, latency or licence approval is claimed.
 
-Help and Commands expose versioned `workspace-tools/v3` purpose, inputs, outputs,
+Help and Commands expose versioned `workspace-tools/v4` purpose, inputs, outputs,
 availability and cost guidance, plus the free sample (Harbour light, `docs/free-scene-creation.md`) and this
 explicit three-room recipe. Opening Help, the sample or the recipe sends no
 authoring/generation request. The recipe explicitly names a new project and does not choose #514's dashboard loading default.

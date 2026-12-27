@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
-import { blankButton, brief as briefInSheet, openSizes, sheet as sheetOf, sizeField, toBreakdown } from './new-scene';
+import { blankButton, brief as briefInSheet, sheet as sheetOf, sizeField, toBreakdown } from './new-scene';
 
 // #836 (production QA, 23 December 2026): the counter asked for 12 words while
 // Start was offered at one, and an invalid fixed size left both routes open.
@@ -38,20 +38,20 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.reload();
     await page.getByTestId('brief-keys').waitFor({ state: 'attached' });
     await page.keyboard.press('n');
-    // A bad size typed here must not follow, unseen, into the brief step.
-    await openSizes(page);
-    await sizeField(page, 'width').fill('abc');
-    await page.keyboard.press('Tab'); // the error appears on leaving the field and moves the button
-    const sheet = sheetOf(page), empty = blankButton(page);
+    // A bad size typed here must not follow, unseen, into the next step.
+    const sheet = sheetOf(page), empty = blankButton(page), size = sizeField(page, 'width');
     await (await briefInSheet(page)).fill('one');
+    await size.fill('abc');
+    await page.keyboard.press('Tab');
+    await expect(sheet.getByRole('button', { name: 'Go to breakdown' })).toBeDisabled();
+    // Emptied, it is a size that is not known, which holds nothing up.
+    await size.fill('');
     await toBreakdown(page);
     await expect(sheet.getByRole('button', { name: 'Start breakdown' })).toBeDisabled();
     // The free route has no word minimum, but it does need real sizes.
     await expect(empty).toBeEnabled();
-    await openSizes(page);
-    await expect(empty).toBeEnabled();
-    const size = sizeField(page, 'width');
-    for (const bad of ['-2', '0', 'abc', '', '10001']) { await size.fill(bad); await expect(empty).toBeDisabled(); }
+    await briefInSheet(page);
+    for (const bad of ['-2', '0', 'abc', '10001']) { await size.fill(bad); await expect(empty).toBeDisabled(); }
     await size.press('Tab');
     await expect(size).toHaveAttribute('aria-invalid', 'true');
     await expect.poll(() => sheet.evaluate(el => el.getAnimations({ subtree: true }).every(a => a.playState === 'finished'))).toBe(true);

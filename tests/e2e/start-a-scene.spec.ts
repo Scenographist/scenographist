@@ -495,7 +495,7 @@ test('Plan, Rehearse, Takes and Review read the sample like any other scene', as
   await fixtureOwner(context, 'start-sample-tools');
   await page.goto('/dashboard');
   await page.getByTestId('button-try-sample').click();
-  await sheetOf(page).getByRole('button', { name: /^Create project and scene/ }).click();
+  await trySample(page);
   await expect(page).toHaveURL(/\/studio\//);
   const id = sceneId(page);
   await page.goto(`/studio/${id}?workspace=advanced`);

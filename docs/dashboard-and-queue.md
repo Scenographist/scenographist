@@ -28,7 +28,8 @@ moves to Handed off without waiting for its next edit.
 - A brief box with example briefs, discipline and project selects, up to six
   reference images (uploaded through `POST /api/assets`), the cost line, and
   "Start breakdown". That opens the New scene sheet with the brief filled in
-  and starts the breakdown. A project is created only if the user has none.
+  and starts the breakdown; without an assisted run it stops on the Breakdown
+  step, where the free ways to list parts are. A project is created only if the user has none.
   `N` focuses the brief; `⌘/Ctrl+Enter` in the brief starts it. That key is
   handled in the field rather than the shortcut registry, because the New
   scene sheet registers `mod+enter` (Draft blockout) while it is open. Before

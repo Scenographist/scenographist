@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
-import { blankButton, kind, openSizes, projectName, sheet, sizeField, startBlank } from './new-scene';
+import { blankButton, kind, projectName, sheet, sizeField, startBlank } from './new-scene';
 
 // #353 (production QA, 23 December 2026): with projects already there, New
 // project led to a scene in an existing one, and a Game scene made in a Stage
@@ -50,7 +50,6 @@ for (const name of names) test(`${name} chosen from Studio is kept in a Stage pr
   await page.getByTestId('blockout-empty').waitFor();
   await page.keyboard.press('n');
   await (await kind(page)).selectOption({ label: name });
-  await openSizes(page);
   for (const [axis, value] of [['width', '12'], ['depth', '8'], ['height', '4']] as const) {
     const field = sizeField(page, axis);
     await field.fill(value);

@@ -7,6 +7,7 @@ on:
       - client/src/components/new-scene/brief-field.tsx
       - client/src/components/new-scene/parts-table.tsx
       - client/src/components/new-scene/reference-images.tsx
+      - client/src/components/new-scene/scene-form.tsx
       - client/src/components/new-scene/sketch-dialog.tsx
       - client/src/components/new-scene/use-parts-draft.ts
       - client/src/components/new-scene/use-scene-creation.ts
@@ -57,6 +58,7 @@ on:
       - playwright.config.ts
       - scripts/e2e-server.mjs
       - tests/e2e/fixture-auth.ts
+      - tests/e2e/new-scene.ts
       - tests/e2e/registration-pacing.ts
       - .github/workflows/draw-input.yml
   push:
@@ -67,6 +69,7 @@ on:
       - client/src/components/new-scene/brief-field.tsx
       - client/src/components/new-scene/parts-table.tsx
       - client/src/components/new-scene/reference-images.tsx
+      - client/src/components/new-scene/scene-form.tsx
       - client/src/components/new-scene/sketch-dialog.tsx
       - client/src/components/new-scene/use-parts-draft.ts
       - client/src/components/new-scene/use-scene-creation.ts
@@ -117,6 +120,7 @@ on:
       - playwright.config.ts
       - scripts/e2e-server.mjs
       - tests/e2e/fixture-auth.ts
+      - tests/e2e/new-scene.ts
       - tests/e2e/registration-pacing.ts
       - .github/workflows/draw-input.yml
 permissions:

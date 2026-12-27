@@ -26,7 +26,7 @@ on anything that looked wrong. Keep private artboards and screenshots out of Git
 | 3 | Close the browser. Open it again, choose the project, **Resume saved draft**. | Every field, both references, same order. |
 | 4 | Change one word. In another tab, resume the same draft, change Audience and save. In the first tab, **Save draft**. | "A newer draft is available. Your current text is kept." Nothing is lost until you choose. |
 | 5 | Repeat 1 to 3 with the keyboard only. | Focus is always visible; no step needs the mouse. |
-| 6 | With all the optional fields empty, press Ctrl/⌘+Enter, then **Create empty scene**. | The scene opens. The optional fields were never asked for. |
+| 6 | With all the optional fields empty, press Ctrl/⌘+Enter, then **Start blank · free**. | The scene opens. The optional fields were never asked for. |
 
 Tests: `brief-draft-recovery`, `brief-draft-editor`, `keyboard-brief-to-review`, `saved-brief.test.tsx`.
 **Left for you:** the visual sign-off of the First project screens.

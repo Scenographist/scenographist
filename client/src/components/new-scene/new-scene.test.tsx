@@ -5,6 +5,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
 import { NewSceneSheet, errorText, failedBreakdownId, openNewScene } from "./new-scene-sheet";
 
+/** The assisted run, rows by hand and listed sizes are one step on; going there sends nothing. */
+const toBreakdown = () => fireEvent.click(screen.getByRole("button", { name: "Go to breakdown" }));
+const toBrief = () => { fireEvent.click(screen.getByRole("button", { name: "Back to the brief" })); return screen.findByLabelText("Brief"); };
+
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
@@ -72,6 +76,7 @@ it("shows the price before the call, then a failed state that retries the stored
     </QueryClientProvider>,
   );
   act(() => openNewScene({ projectId: "p1", brief: failed.brief }));
+  toBreakdown();
   const line = await screen.findByTestId("breakdown-price");
   expect(line.textContent).toContain("1 credits");
   expect(line.textContent).toContain("$0.02");
@@ -93,8 +98,6 @@ it("rejects unsupported and oversized reference batches before uploading any fil
   const client = new QueryClient({defaultOptions:{queries:{retry:false,queryFn:getQueryFn({on401:"throw"})}}});
   render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
   act(() => openNewScene({projectId:"upload-fixture"}));
-  // #353: without a brief the sheet opens on creation; the brief is one step away.
-  fireEvent.click(screen.getByRole("button", { name: "Write a brief instead" }));
   const field = screen.getByLabelText(/Reference images/);
   expect(field.getAttribute("accept")).toBe("image/png,image/jpeg,image/webp");
   fireEvent.change(field,{target:{files:[new File(["png"],"good.png",{type:"image/png"}),new File(["GIF89a"],"bad.gif",{type:"image/gif"})]}});
@@ -134,6 +137,7 @@ it("retains successful reference receipts when a later upload fails and retries 
   expect(screen.getByLabelText(/Reference images/).closest("label")?.textContent).toContain("1/6");
   fireEvent.change(screen.getByLabelText(/Reference images/), { target: { files: [second] } });
   await waitFor(() => expect(screen.getByLabelText(/Reference images/).closest("label")?.textContent).toContain("2/6"));
+  toBreakdown();
   await waitFor(() => expect(screen.getByRole("button", { name: "Start breakdown" })).toHaveProperty("disabled", false));
   fireEvent.click(screen.getByRole("button", { name: "Start breakdown" }));
   await waitFor(() => expect(submitted).toHaveLength(1));
@@ -148,8 +152,6 @@ it.each([{}, { key: "" }, { key: 42 }])("refuses a malformed reference receipt %
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
   render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
   act(() => openNewScene({ projectId: "receipt-fixture" }));
-  // #353: without a brief the sheet opens on creation; the brief is one step away.
-  fireEvent.click(screen.getByRole("button", { name: "Write a brief instead" }));
   fireEvent.change(screen.getByLabelText(/Reference images/), { target: { files: [new File(["png"], "first.png", { type: "image/png" })] } });
   expect((await screen.findByRole("alert")).textContent).toContain("missing asset receipt");
   expect(screen.getByLabelText(/Reference images/).closest("label")?.textContent).toContain("0/6");
@@ -179,6 +181,7 @@ it("requires a known price and offers recovery when the quote request fails", as
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
   render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
   act(() => openNewScene({ projectId: "price-fixture", brief: failed.brief }));
+  toBreakdown();
   await waitFor(() => expect(client.getQueryState(["/api/breakdowns/price?references=0"])?.status).toBe("error"));
   expect(screen.getByRole("button", { name: "Start breakdown" })).toHaveProperty("disabled", true);
   expect(screen.getByRole("button", { name: "Retry price" })).toBeTruthy();
@@ -263,6 +266,7 @@ it("restores the latest failed run after closing and reopening the sheet", async
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
   render(<QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider>);
   act(() => openNewScene({ projectId: "failed-recovery", brief: failed.brief }));
+  toBreakdown();
   await waitFor(() => expect(screen.getByRole("button", { name: "Start breakdown" })).toHaveProperty("disabled", false));
   fireEvent.click(screen.getByRole("button", { name: "Start breakdown" }));
   await screen.findByTestId("breakdown-failed");
@@ -350,7 +354,8 @@ it("prechecks a short brief supplied from the Dashboard without calling the brea
   expect(alert.textContent).toContain("Nothing was generated and no credits were used.");
   await new Promise((r) => setTimeout(r, 20));
   expect(posts).toEqual([]);
-  expect(screen.getByText("1 / Brief").className).toContain("text-primary");
+  // Back on the brief itself, with its text.
+  expect(screen.getByLabelText("Brief")).toHaveProperty("value", "A stage with a ring truss.");
 });
 
 it("shows a live word count, fills a sample, clears it and starts only a ready brief", async () => {
@@ -362,33 +367,39 @@ it("shows a live word count, fills a sample, clears it and starts only a ready b
   }));
   renderSheet();
   act(() => openNewScene({ projectId: "word-count" }));
-  // #353: without a brief the sheet opens on creation; the brief is one step away.
-  fireEvent.click(screen.getByRole("button", { name: "Write a brief instead" }));
-  const field = screen.getByLabelText("Design brief or script page");
+  const field = screen.getByLabelText("Brief");
   const help = screen.getByTestId("brief-readiness");
   expect(field.getAttribute("aria-describedby")).toBe(help.id);
   expect(help.textContent).toContain("0 words · 0 characters · at least 12 words");
   fireEvent.change(field, { target: { value: "One two three four five" } });
   expect(help.textContent).toContain("5 words · 23 characters · 7 more words needed");
   // Under the minimum the button is off, with the count as its description.
+  toBreakdown();
   await screen.findByTestId("breakdown-price");
-  const start = screen.getByRole("button", { name: "Start breakdown" });
-  expect(start).toHaveProperty("disabled", true);
-  expect(start.getAttribute("aria-describedby")).toBe(help.id);
-  fireEvent.click(start);
+  const start = () => screen.getByRole("button", { name: "Start breakdown" });
+  expect(start()).toHaveProperty("disabled", true);
+  expect(document.getElementById(start().getAttribute("aria-describedby")!)!.textContent).toContain("5 words, and at least 12 are needed");
+  fireEvent.click(start());
   expect(posts).toEqual([]);
-  fireEvent.change(field, { target: { value: Array(11).fill("word").join(" ") } });
-  expect(start).toHaveProperty("disabled", true);
-  fireEvent.change(field, { target: { value: Array(12).fill("word").join(" ") } });
-  expect(start).toHaveProperty("disabled", false);
-  fireEvent.click(screen.getByRole("button", { name: "Use sample" }));
-  expect((field as HTMLTextAreaElement).value).toContain("INT. ORBITAL OPERA HOUSE");
-  expect(help.textContent).toContain("ready to break down");
-  expect(screen.queryByTestId("brief-precheck")).toBeNull();
+  for (const [words, off] of [[11, true], [12, false]] as const) {
+    fireEvent.change(await toBrief(), { target: { value: Array(words).fill("word").join(" ") } });
+    toBreakdown();
+    await waitFor(() => expect(start(), `${words}`).toHaveProperty("disabled", off));
+  }
+  // Sample words fill an empty brief only: typed ones are never replaced.
+  const again = await toBrief() as HTMLTextAreaElement;
+  const use = screen.getByRole("button", { name: "Use sample text" });
+  expect(use).toHaveProperty("disabled", true);
   fireEvent.click(screen.getByRole("button", { name: "Clear" }));
-  expect((field as HTMLTextAreaElement).value).toBe("");
-  fireEvent.click(screen.getByRole("button", { name: "Use sample" }));
-  fireEvent.click(screen.getByRole("button", { name: "Start breakdown" }));
+  expect(again.value).toBe("");
+  fireEvent.click(use);
+  expect(again.value).toContain("INT. ORBITAL OPERA HOUSE");
+  expect(document.activeElement).toBe(again);
+  expect(screen.getByTestId("brief-readiness").textContent).toContain("ready to break down");
+  expect(screen.queryByTestId("brief-precheck")).toBeNull();
+  toBreakdown();
+  await waitFor(() => expect(start()).toHaveProperty("disabled", false));
+  fireEvent.click(start());
   await waitFor(() => expect(posts).toEqual(["/api/breakdowns"]));
 });
 
@@ -401,29 +412,36 @@ it("refuses a size that is not a length in bounds for both routes, while it is t
   }));
   renderSheet();
   act(() => openNewScene({ projectId: "sizes", brief: failed.brief }));
-  await screen.findByTestId("breakdown-price");
-  const start = screen.getByRole("button", { name: "Start breakdown" }), empty = screen.getByRole("button", { name: "Create empty scene" });
-  fireEvent.change(screen.getByLabelText("Design brief or script page"), { target: { value: Array(12).fill("word").join(" ") } });
-  fireEvent.click(screen.getByRole("checkbox", { name: "Fixed dimensions" }));
-  expect(start).toHaveProperty("disabled", false);
-  const width = screen.getByRole("textbox", { name: "Scene width" });
+  const on = screen.getByRole("button", { name: "Go to breakdown" }), blank = screen.getByRole("button", { name: /^Start blank/ });
+  const sample = screen.getByRole("button", { name: "Open the free sample" });
+  fireEvent.change(screen.getByLabelText("Brief"), { target: { value: Array(12).fill("word").join(" ") } });
+  await waitFor(() => expect(blank).toHaveProperty("disabled", false));
+  const size = (axis: string) => screen.getByRole("textbox", { name: `Scene ${axis}` });
   // No blur in between: typing or pasting alone decides.
-  for (const bad of ["-2", "0", "abc", "", "0.05", "10001"]) {
-    fireEvent.change(width, { target: { value: bad } });
-    expect(start, bad).toHaveProperty("disabled", true);
-    expect(empty, bad).toHaveProperty("disabled", true);
-    fireEvent.click(start); fireEvent.click(empty);
+  for (const bad of ["-2", "0", "abc", "0.05", "10001"]) {
+    fireEvent.change(size("width"), { target: { value: bad } });
+    for (const button of [on, blank, sample]) { expect(button, bad).toHaveProperty("disabled", true); fireEvent.click(button); }
   }
-  fireEvent.blur(width);
-  expect(width.getAttribute("aria-invalid")).toBe("true");
-  expect(start).toHaveProperty("disabled", true);
+  fireEvent.blur(size("width"));
+  expect(size("width").getAttribute("aria-invalid")).toBe("true");
+  expect(blank).toHaveProperty("disabled", true);
   expect(posts).toEqual([]);
-  // Turning fixed sizes off frees both; turning them on again starts from the last valid size.
-  fireEvent.click(screen.getByRole("checkbox", { name: "Fixed dimensions" }));
-  expect(empty).toHaveProperty("disabled", false);
-  fireEvent.click(screen.getByRole("checkbox", { name: "Fixed dimensions" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "Scene width" }), { target: { value: "750 cm" } });
-  fireEvent.click(start);
+  // Emptied, the size is not known, and that holds nothing up.
+  fireEvent.change(size("width"), { target: { value: "" } });
+  expect(blank).toHaveProperty("disabled", false);
+  // One size of three is enough for a blank scene, not for a parts list: nothing is sent.
+  fireEvent.change(size("width"), { target: { value: "750 cm" } });
+  fireEvent.click(on);
+  await screen.findByTestId("breakdown-price");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Start breakdown" })).toHaveProperty("disabled", false));
+  fireEvent.click(screen.getByRole("button", { name: "Start breakdown" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Give all three room sizes to list parts");
+  expect(posts).toEqual([]);
+  expect(size("width")).toHaveProperty("value", "7.5");
+  fireEvent.change(size("depth"), { target: { value: "18" } });
+  fireEvent.change(size("height"), { target: { value: "12" } });
+  toBreakdown();
+  fireEvent.click(await screen.findByRole("button", { name: "Start breakdown" }));
   await waitFor(() => expect(posts).toHaveLength(1));
   expect(posts[0]).toMatchObject({ url: "/api/breakdowns", body: { fixedDimensions: { width: 7.5, depth: 18, height: 12 } } });
 });
@@ -443,7 +461,7 @@ it("lists the items of a server 'Brief is missing' error and keeps Edit brief an
   const lists = await screen.findAllByRole("list", { name: "Missing from the brief" });
   expect(within(lists[0]).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["a named place", "objects to place"]);
   fireEvent.click(screen.getByRole("button", { name: "Edit brief and retry" }));
-  expect(screen.getByLabelText("Design brief or script page")).toHaveProperty("value", failed.brief);
+  expect(screen.getByLabelText("Brief")).toHaveProperty("value", failed.brief);
 });
 
 it("adds and deletes breakdown rows through the saved draft and numbers every source phrase", async () => {
