@@ -1,5 +1,6 @@
 /**
- * Plays the scene's stored score in Guided as written captions (#543, #137).
+ * Plays the scene's stored score as written captions (#543, #137), in Guided
+ * and on a review link, where the scene is the link's frozen take.
  * It reads the same score with the same engine as Rehearse, changes nothing,
  * and makes no sound. Its own component, so a moving playhead does not draw
  * the object list again. The caption is always worked out from the place in
@@ -42,6 +43,9 @@ function readVisit(scene: Pick<Scene, "settings" | "objects">): { score: Score; 
   return { score: { ...split.playable, cues }, cues, skipped };
 }
 
+/** Whether a scene has a visit to play: a score that can be read, with a cue that plays here. */
+export const hasPlayableVisit = (scene: Pick<Scene, "settings" | "objects">) => !!readVisit(scene)?.cues.length;
+
 /** Cues at one time are one step: their captions show together. */
 function stepsOf(cues: Cue[]) {
   const steps: { at: number; ids: string[] }[] = [];
@@ -52,14 +56,22 @@ function stepsOf(cues: Cue[]) {
   return steps;
 }
 
-export interface VisitHandle { step: (delta: number) => void }
+export interface VisitHandle {
+  step: (delta: number) => void;
+  /** Stops a visit that is playing, and says why. */
+  pause: (why: string) => void;
+}
 const EDITED = "Paused, because the scene changed.", AWAY = "Paused, because this page was left or fell behind.";
+const GUIDED = { id: "studio-guided", name: "Guided" };
 
 export const VisitPlayer = forwardRef<VisitHandle, {
   scene: Pick<Scene, "settings" | "objects">;
   captions: CueCaption[];
-  selected: string[];
-  onSelect: (id: string) => void;
+  selected?: string[];
+  /** Without it the objects of a cue are only named. */
+  onSelect?: (id: string) => void;
+  /** The visit reached a cue at this stop, or plays on from one. */
+  onStop?: (stopId: string) => void;
   announce: (text: string) => void;
   /** Whether Previous and Next can go anywhere, for the same controls in Options. */
   onEdges?: (edges: { previous: boolean; next: boolean }) => void;
@@ -67,7 +79,11 @@ export const VisitPlayer = forwardRef<VisitHandle, {
   /** Covered by another panel: a visit nobody can see or pause does not play. */
   hidden?: boolean;
   clock?: Clock;
-}>(function VisitPlayer({ scene, captions, selected, onSelect, announce, onEdges, mobile, hidden = false, clock = browserClock }, ref) {
+  /** Whose commands these are, in the command list. */
+  commands?: { id: string; name: string };
+  /** What playing leaves as it is. */
+  note?: string;
+}>(function VisitPlayer({ scene, captions, selected = [], onSelect, onStop, announce, onEdges, mobile, hidden = false, clock = browserClock, commands = GUIDED, note = "Captions only · no sound" }, ref) {
   const visit = useMemo(() => readVisit(scene), [scene.settings, scene.objects]);
   const cues = visit?.cues ?? [], duration = visit?.score.durationTicks ?? 0;
   const steps = useMemo(() => stepsOf(visit?.cues ?? []), [visit]);
@@ -97,6 +113,12 @@ export const VisitPlayer = forwardRef<VisitHandle, {
     if (now.ids.join() === spoken.current) return;
     spoken.current = now.ids.join();
     if (now.ids.length) announce(now.ids.map(speak).join(" "));
+    follow(now.ids);
+  };
+  const follow = (ids: string[]) => {
+    const at = ids.map((id) => caption(id)?.stopId).filter(Boolean).pop();
+    // Through the ref: the clock keeps the functions of the render that started it.
+    if (at) live.current.onStop?.(at);
   };
   const caption = (id: string) => captions.find((c) => c.id === id);
   const number = (id: string) => cues.findIndex((c) => c.id === id) + 1;
@@ -155,14 +177,22 @@ export const VisitPlayer = forwardRef<VisitHandle, {
       pb.apply({ kind: "play" });
     }
     sync();
+    // Another stop may have been looked at since this cue was reached.
+    if (pb.playing) follow(place().ids);
   };
-  const live = useRef({ toggle, step });
-  live.current = { toggle, step };
-  useImperativeHandle(ref, () => ({ step: (delta) => live.current.step(delta) }), []);
+  const pause = (why: string) => {
+    if (!playback.current.playing) return;
+    playback.current.apply({ kind: "pause" });
+    setPaused(why);
+    sync();
+  };
+  const live = useRef({ toggle, step, pause, onStop });
+  live.current = { toggle, step, pause, onStop };
+  useImperativeHandle(ref, () => ({ step: (delta) => live.current.step(delta), pause: (why) => live.current.pause(why) }), []);
   const can = useCallback(() => ready && !hidden, [ready, hidden]);
-  useShortcut({ id: "studio-guided-visit", label: "Guided: play or pause the visit, with captions", key: "", run: useCallback(() => live.current.toggle(), []), enabled: can });
-  useShortcut({ id: "studio-guided-cue-previous", label: "Guided: previous cue caption", key: "[", run: useCallback(() => live.current.step(-1), []), enabled: can });
-  useShortcut({ id: "studio-guided-cue-next", label: "Guided: next cue caption", key: "]", run: useCallback(() => live.current.step(1), []), enabled: can });
+  useShortcut({ id: `${commands.id}-visit`, label: `${commands.name}: play or pause the visit, with captions`, key: "", run: useCallback(() => live.current.toggle(), []), enabled: can });
+  useShortcut({ id: `${commands.id}-cue-previous`, label: `${commands.name}: previous cue caption`, key: "[", run: useCallback(() => live.current.step(-1), []), enabled: can });
+  useShortcut({ id: `${commands.id}-cue-next`, label: `${commands.name}: next cue caption`, key: "]", run: useCallback(() => live.current.step(1), []), enabled: can });
   const previous = shown.step > 0, next = shown.step < steps.length - 1;
   useEffect(() => onEdges?.({ previous, next }), [previous, next]);
   if (!visit) return null;
@@ -200,11 +230,12 @@ export const VisitPlayer = forwardRef<VisitHandle, {
       {held ? <p role="status">Waiting at {held}. Go starts it.</p> : paused && !shown.playing ? <p role="status" className="text-muted-foreground">{paused}</p> : null}
       {now.length > 0 && (
         <p>
+          {!onSelect && objects.length > 0 && "Objects: "}
           {objects.length ? objects.map((o, i) => (
             <span key={o.id}>{i > 0 && ", "}
-              <button type="button" className={cn("underline", touch, selected.includes(o.id) && "text-primary")} aria-pressed={selected.includes(o.id)} onClick={() => onSelect(o.id)}>
+              {onSelect ? <button type="button" className={cn("underline", touch, selected.includes(o.id) && "text-primary")} aria-pressed={selected.includes(o.id)} onClick={() => onSelect(o.id)}>
                 {o.name}{selected.includes(o.id) && " · selected"}
-              </button>
+              </button> : o.name}
             </span>
           )) : <span className="text-muted-foreground">{now.length > 1 ? "These cues change" : "This cue changes"} no scene object.</span>}
         </p>
@@ -212,7 +243,7 @@ export const VisitPlayer = forwardRef<VisitHandle, {
       <div className="flex flex-wrap items-center gap-1">
         <Button size="sm" variant="ghost" type="button" className={touch} aria-label="Previous cue caption" disabled={!previous} onClick={() => step(-1)}>‹ Previous</Button>
         <Button size="sm" variant="ghost" type="button" className={touch} aria-label="Next cue caption" disabled={!next} onClick={() => step(1)}>Next ›</Button>
-        <span className="text-muted-foreground">Captions only · no sound</span>
+        <span className="text-muted-foreground">{note}</span>
       </div>
       {visit.skipped.length > 0 && (
         <details className="text-muted-foreground" data-testid="guided-visit-skipped">

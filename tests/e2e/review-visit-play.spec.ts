@@ -1,0 +1,113 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test } from '@playwright/test';
+import type { Scene } from '../../shared/scene';
+import { experienceOp } from '../../shared/lens/experience/saved';
+import { PLAYBACK_SETTINGS_KEY, type Score } from '../../shared/playback/score';
+import { seconds } from '../../shared/playback/ticks';
+import { avObjects } from '../fixtures/experience/av';
+import { savedPreset } from '../fixtures/experience/saved-preset';
+import { fixtureOwner } from './fixture-auth';
+
+// A client plays the visit as captions on a review link. Synthetic data only; real local Worker and D1.
+const stops = ['stop-arrival', 'stop-immersive', 'stop-return'];
+const labels = ['Doors open', 'Light rises on the long table', 'Back to the hall'];
+
+for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]])
+  test(`a client plays the visit of a frozen take at ${width}px`, async ({ browser, context, baseURL }, info) => {
+    test.setTimeout(120_000);
+    await fixtureOwner(context, `review-visit-${width}`);
+    const api = context.request;
+    const project = await (await api.post('/api/projects', { data: { title: 'Synthetic visit review', category: 'stage-design', chatType: 'concept' } })).json();
+    const scene = await (await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Synthetic harbour', bounds: { width: 20, depth: 20, height: 8 } } })).json() as Scene;
+    const objects = avObjects().map(({ provenance: _provenance, ...object }) => object);
+    const score = (names: string[]): Score => ({ version: 1, frameRate: { num: 25, den: 1 }, durationTicks: seconds(8), loop: null,
+      tracks: [{ id: 't', target: { kind: 'object', id: objects[0].id }, param: 'level', base: 0 }],
+      cues: stops.map((stopId, i) => ({ id: `cue-${i}`, label: names[i], order: i, stopId, trigger: { type: 'time', at: seconds(i * 3) }, changes: [{ trackId: 't', curve: 'step', points: [{ at: 0, value: 1 }] }] })) });
+    const save = async (ops: unknown[]) => {
+      const { revision } = await (await api.get(`/api/scenes/${scene.id}`)).json() as Scene;
+      const saved = await api.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: revision, ops } });
+      expect(saved.status(), await saved.text()).toBe(200);
+    };
+    await save([...objects.map((object) => ({ type: 'add', object })), experienceOp(savedPreset(scene)), { type: 'set scene setting', key: PLAYBACK_SETTINGS_KEY, value: score(labels) }]);
+    const take = await (await api.post(`/api/scenes/${scene.id}/takes`, { data: { name: 'Take for the client' } })).json();
+    const link = await (await api.post(`/api/scenes/${scene.id}/review-links`, { data: { access: 'view', takeId: take.id } })).json();
+    // Written after the take was frozen: the client must never see it.
+    await save([{ type: 'set scene setting', key: PLAYBACK_SETTINGS_KEY, value: score(['Later one', 'Later two', 'Later three']) }]);
+    const later = await (await api.post(`/api/scenes/${scene.id}/takes`, { data: { name: 'Later take' } })).json();
+    const revised = await (await api.post(`/api/scenes/${scene.id}/review-links`, { data: { access: 'view', takeId: later.id } })).json();
+
+    const reviewer = await browser.newContext({ baseURL, viewport: { width, height }, reducedMotion: 'reduce' });
+    try {
+      const page = await reviewer.newPage();
+      const settled = async (name: string) => {
+        expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => ({ id: v.id, targets: v.nodes.map((n) => n.target) }))).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await info.attach(name, { body: await page.screenshot({ path: info.outputPath(`${name}.png`) }), contentType: 'image/png' });
+      };
+      const visit = page.getByTestId('review-visit'), text = page.getByTestId('guided-caption-text'), time = page.getByTestId('guided-visit-time');
+      const stop = (id: string) => page.locator(`[data-review-stop="${id}"]`);
+      await page.goto(link.path);
+      const summary = visit.getByText('Play the visit as captions', { exact: true });
+      await expect(summary).toBeVisible();
+      if (width < 768) {
+        await expect(text).toBeHidden();
+        await settled(`review-visit-folded-${width}`);
+        await summary.focus();
+        await page.keyboard.press('Enter');
+      }
+      await expect(visit).toContainText('Captions only. The light and sound do not change on this page.');
+      await expect(text).toContainText(labels[0]);
+      const asked: string[] = [];
+      page.on('request', (r) => { if (r.url().includes('/api/')) asked.push(`${r.method()} ${new URL(r.url()).pathname}`); });
+
+      await visit.getByRole('button', { name: 'Play visit' }).click();
+      await expect(text).toContainText(labels[1], { timeout: 8000 });
+      await expect(stop('stop-immersive')).toHaveAttribute('aria-current', 'step');
+      await expect(page.getByTestId('review-visit-announcer')).toContainText(labels[1]);
+      // Choosing a stop pauses the visit and keeps its place.
+      await stop('stop-arrival').click();
+      await expect(visit.getByRole('status')).toHaveText('Paused, because you chose another view.');
+      const paused = await time.textContent();
+      await page.waitForTimeout(1300);
+      await expect(time).toHaveText(paused!);
+      await expect(stop('stop-arrival')).toHaveAttribute('aria-current', 'step');
+      await settled(`review-visit-${width}`);
+      const view = (await page.getByLabel('Scene viewport', { exact: true }).boundingBox())!;
+      expect(view.height).toBeGreaterThan(width < 768 ? 120 : 200);
+
+      await page.keyboard.press(']');
+      await expect(text).toContainText(labels[2]);
+      await expect(stop('stop-return')).toHaveAttribute('aria-current', 'step');
+      await visit.getByRole('button', { name: 'Play visit' }).click();
+      await expect(visit.getByRole('button', { name: 'Play again' })).toBeVisible({ timeout: 6000 });
+      expect(asked).toEqual([]);
+
+      // Not offered while two takes are compared; the later take's captions never appear.
+      await page.getByText('Compare a revised take', { exact: true }).click();
+      await page.getByLabel('Revised take review link', { exact: true }).fill(revised.path);
+      await page.getByRole('button', { name: 'Compare take', exact: true }).click();
+      await expect(page.getByRole('region', { name: 'Take comparison' })).toBeVisible();
+      await expect(visit).toBeHidden();
+      await page.getByRole('button', { name: 'Return to source take', exact: true }).click();
+      await expect(visit).toBeVisible();
+      await expect(text).toContainText(labels[2]);
+      await expect(page.locator('body')).not.toContainText('Later one');
+
+      // A phone held sideways: folded, and opening it pushes neither the player nor the last row off the page.
+      if (width === 1024) {
+        await page.setViewportSize({ width: 844, height: 390 });
+        await expect(text).toBeHidden();
+        expect((await page.getByLabel('Scene viewport', { exact: true }).boundingBox())!.height).toBeGreaterThan(80);
+        await summary.click();
+        await visit.getByRole('button', { name: 'Play again' }).click();
+        await expect(visit.getByRole('button', { name: 'Pause visit' })).toBeVisible();
+        // The scene does not lie over the captions.
+        expect(await text.evaluate((e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + 10, r.y + r.height / 2)); })).toBe(true);
+        const last = (await page.getByRole('region', { name: 'Decision' }).boundingBox())!;
+        expect(last.y + last.height).toBeLessThanOrEqual(390.5);
+        await settled('review-visit-sideways');
+      }
+    } finally {
+      await reviewer.close();
+    }
+  });

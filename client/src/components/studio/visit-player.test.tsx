@@ -166,6 +166,27 @@ it("reads the caption from the stop the visitor is at, for each of its cues", ()
   expect(screen.getByTestId("guided-visit-skipped").textContent).toContain("room: it waits for a visitor to enter a room");
 });
 
+it("names the stop of each cue it reaches, also one it comes back to after the page moved on", () => {
+  const plan = { ...newExperience({ bounds: { width: 20, depth: 10, height: 4 } }, "exhibition-event"),
+    zones: ["A", "B"].map((name, i) => ({ id: name, name, kind: "experience", objectIds: [], notes: "", outline: [{ x: i * 4, z: 0 }, { x: i * 4 + 3, z: 0 }, { x: i * 4 + 3, z: 3 }] })),
+    routes: [{ id: "r", name: "Route", points: [{ x: 0, z: 0 }, { x: 5, z: 0 }], targetWidthM: 1, assumedSpeedMps: null, waypointIds: ["w1", "w2"], segmentIds: ["g"], zoneIds: ["A", "B"], stopIds: ["sa", "sb"] }] };
+  const s = scene([cue("one", 0, { stopId: "sa" }), cue("two", 3, { stopId: "sb" }), cue("three", 6, { stopId: "sa" })]);
+  s.settings[EXPERIENCE_KEY] = plan;
+  const time = hands(), changes: string[] = [], handle = createRef<VisitHandle>();
+  function Host() {
+    const [at, setAt] = useState("sa");
+    // As the review page does: a stop already shown is not chosen again. It needs the newest `at`.
+    return <VisitPlayer ref={handle} scene={s} captions={cueCaptions(s)} announce={() => {}} onStop={(id) => { if (id !== at) { changes.push(id); setAt(id); } }} mobile={false} clock={time.clock} />;
+  }
+  render(<Host />);
+  act(() => handle.current!.pause("Not playing"));
+  expect(screen.queryByRole("status")).toBeNull();
+  press("Play visit"); time.run(4); time.run(3);
+  expect(changes).toEqual(["sb", "sa"]);
+  act(() => handle.current!.pause("Because"));
+  expect(screen.getByRole("status").textContent).toBe("Because");
+});
+
 it("writes a time as minutes and seconds", () => {
   expect([minutes(0), minutes(seconds(70)), minutes(seconds(59.9))]).toEqual(["00:00", "01:10", "00:59"]);
 });

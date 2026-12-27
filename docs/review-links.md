@@ -61,6 +61,24 @@ by three reviewers behind one address (180 reads plus snapshots).
 - **Ended link.** A revoked or expired link says that comments and answers already
   given are kept. A link that was not found does not.
 
+## Playing the visit
+
+When the link's take has a score with at least one cue that plays, **Play the visit as
+captions** sits under the journey stops (open on a wide screen, folded on a phone or in a low window). It is
+the player from [playback.md](playback.md#playing-a-visit-in-guided-543-137), on the
+frozen snapshot the link already sent: it makes no request and saves nothing. The page
+says that the light and sound do not change on it.
+
+- **What is shown:** each cue's label, its stop, what was written for that stop
+  (`intent` and `viewpoint`), and the names of the objects it changes. A view-only link
+  shows the same. Cues that do not play are listed with the reason.
+- **The view follows.** Reaching a cue that belongs to a stop selects that stop.
+  Choosing a stop or viewpoint, by click or key, pauses the visit; Play goes on from the
+  same place and returns to its stop.
+- **It pauses** when it is folded or under the phone's comments. While two takes are
+  compared it is put away, paused. It keeps its place each time.
+- **Keys:** `[` and `]` go to the previous and next cue. No other review key uses them.
+
 ## Passwords
 
 The password is checked once, by `unlock`, with bcrypt (cost 10, roughly

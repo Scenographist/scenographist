@@ -10,6 +10,8 @@ import { CueComment, CueCommentPosition } from "@/components/review/cue-comment"
 import { HeadsetReadiness } from "@/components/review/headset-readiness";
 import { JourneyWalkthrough, journeyOverview, journeyOverlay } from "@/components/review/journey";
 import { StopComment, StopLabel } from "@/components/review/stop-comment";
+import { CHOSE_VIEW, ReviewVisit } from "@/components/review/visit";
+import type { VisitHandle } from "@/components/studio/visit-player";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -224,9 +226,13 @@ function ReviewView({
   // one meanwhile, and leaving the comparison returns the walkthrough to it.
   const sourceStopIds = useMemo(() => new Set(reviewStops(data.scene).map(s => s.id)), [data.scene]);
   const [sourceJourney, setSourceJourney] = useState(journeyId);
-  const selectJourney = useCallback((id: string) => {
+  const visit = useRef<VisitHandle>(null);
+  const showJourney = useCallback((id: string) => {
     setJourneyId(id);if (sourceStopIds.has(id)) setSourceJourney(id);setStop(-1);setFocusVersion(v => v + 1);
   }, [sourceStopIds]);
+  // What the reviewer chooses to look at stops the visit, or its next cue would take the view away.
+  const selectJourney = useCallback((id: string) => { visit.current?.pause(CHOSE_VIEW);showJourney(id); }, [showJourney]);
+  const selectViewpoint = useCallback((next: number | ((i: number) => number)) => { visit.current?.pause(CHOSE_VIEW);setStop(next); }, []);
   const displayedStops = useMemo(() => reviewStops(displayed.scene), [displayed.scene]);
   const selectedJourney = displayedStops.find(s => s.id === journeyId);
   const focusStopOnReturn = useRef(false);
@@ -412,9 +418,9 @@ function ReviewView({
   const go = useCallback(
     (delta: number) => {
       if (displayedStops.length) { const i = displayedStops.findIndex(s => s.id === journeyId);selectJourney(displayedStops[i < 0 ? 0 : (i + delta + displayedStops.length) % displayedStops.length].id); }
-      else if (stops.length) setStop(i => i < 0 ? 0 : (i + delta + stops.length) % stops.length);
+      else if (stops.length) selectViewpoint(i => i < 0 ? 0 : (i + delta + stops.length) % stops.length);
     },
-    [stops.length, displayedStops, journeyId, selectJourney],
+    [stops.length, displayedStops, journeyId, selectJourney, selectViewpoint],
   );
   const prev = useCallback(() => go(-1), [go]);
   const next = useCallback(() => go(1), [go]);
@@ -425,9 +431,9 @@ function ReviewView({
   useEffect(() => {
     const off = displayedStops.length ? displayedStops.slice(0, 9).map((s, i) =>
       registerShortcut({id: `review-stop-${i + 1}`, label: `Go to journey stop ${s.number}: ${s.zoneName}`, key: String(i + 1), run: () => selectJourney(s.id)})) : stops.slice(0, 9).map((s, i) =>
-      registerShortcut({id: `review-stop-${i + 1}`, label: `Go to viewpoint: ${s.name}`, key: String(i + 1), run: () => setStop(i)}));
+      registerShortcut({id: `review-stop-${i + 1}`, label: `Go to viewpoint: ${s.name}`, key: String(i + 1), run: () => selectViewpoint(i)}));
     return () => off.forEach((fn) => fn());
-  }, [stops, displayedStops, selectJourney]);
+  }, [stops, displayedStops, selectJourney, selectViewpoint]);
   const toggleSheet = useCallback(() => setSheet((v) => !v), []);
   useEffect(
     () => (mobile ? registerShortcut({ id: "review-comments", label: "Show or hide comments", key: "c", run: toggleSheet }) : undefined),
@@ -534,6 +540,9 @@ function ReviewView({
       <Button size="sm" variant="outline" className="min-h-11 mt-1" onClick={returnToSource}>Return to source take</Button>
     </div>}
     <JourneyWalkthrough scene={displayed.scene} selected={journeyId} onSelect={selectJourney} />
+    {/* Two takes are two visits: the source take's keeps its place, stopped, while they are compared. */}
+    <ReviewVisit ref={visit} scene={data.scene} mobile={mobile} off={comparing} covered={mobile && sheet}
+      onStop={(id) => { if (id !== journeyId || stop >= 0) showJourney(id); }} />
     <ComparisonControls state={{...comparison, clear: returnToSource}} />
   </>;
 
@@ -550,7 +559,7 @@ function ReviewView({
           aria-current={i === stop ? "step" : undefined}
           data-review-viewpoint={s.id}
           className={mobile ? "snap-start shrink-0" : ""}
-          onClick={() => setStop(i)}
+          onClick={() => selectViewpoint(i)}
         >
           {s.name}
         </Button>
@@ -789,7 +798,8 @@ function ReviewView({
   return (
     <main ref={reviewRoot} className="fixed inset-0 flex flex-col bg-background" data-testid="review-desktop">
       {header}
-      <div className="flex flex-1 min-h-0">
+      {/* In a low window an open visit can take this row's room: the canvas must not lie over it. */}
+      <div className="flex flex-1 min-h-0 overflow-hidden">
         <div ref={viewportHost} className="relative flex-1 min-w-0">{viewport}</div>
         <aside tabIndex={0} className="w-80 border-l overflow-y-auto focus-visible:outline focus-visible:outline-2" aria-label="Comment threads">
           {threadList}

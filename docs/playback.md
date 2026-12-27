@@ -176,3 +176,6 @@ Cues that do not play here are listed with the reason. The visit pauses when the
 left, falls more than a second behind, or is covered by the size panel, and when an edit
 changes the score; it keeps its time. Changing between Guided and Advanced, or between
 the phone and desktop layouts, starts it again.
+
+A review link plays its frozen take with the same player; see
+[review-links.md](review-links.md#playing-the-visit).

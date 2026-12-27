@@ -87,8 +87,9 @@ export interface CueCaption {
   id: string;
   /** The cue's label, or "Cue n" when it has none. */
   label: string;
-  /** Where the visitor is: "Stop 2 · Archive". */
+  /** Where the visitor is: "Stop 2 · Archive", and that stop's own id. */
   stop?: string;
+  stopId?: string;
   /** What was written for that stop: what happens, and where the visitor stands or looks. */
   line?: string;
   viewpoint?: string;
@@ -125,7 +126,7 @@ export function cueCaptions(scene: Pick<Scene, "settings" | "objects">): CueCapt
       const stop = stops.get(cue.stopId ?? beat?.stopId ?? "");
       return {
         id: cue.id,
-        ...(stop ? { stop: `Stop ${stop.number} · ${stop.zoneName}` } : {}),
+        ...(stop ? { stop: `Stop ${stop.number} · ${stop.zoneName}`, stopId: stop.id } : {}),
         ...(beat?.intent.trim() ? { line: beat.intent.trim() } : {}),
         ...(beat?.viewpoint.trim() ? { viewpoint: beat.viewpoint.trim() } : {}),
         label: cue.label?.trim() || `Cue ${index + 1}`,

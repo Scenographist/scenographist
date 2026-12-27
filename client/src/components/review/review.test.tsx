@@ -2,6 +2,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ReviewPage from "@/pages/review";
 import type { Scene } from "@shared/scene";
+import { EXPERIENCE_KEY, newExperience } from "@shared/lens/experience/saved";
+import { PLAYBACK_SETTINGS_KEY, type Score } from "@shared/playback/score";
+import { seconds } from "@shared/playback/ticks";
 
 const scene: Scene = {
   id: "scene",
@@ -606,4 +609,123 @@ it("mints a new Idempotency-Key when the reviewer renames before Retry, so a pin
   expect(keys[3]).not.toBe(keys[2]);
   // The refused reply keeps its text for the next Retry.
   await waitFor(() => expect((screen.getByLabelText("Reply to comment") as HTMLInputElement).value).toBe("Agreed"));
+});
+
+/** A take with three stops, and a cue at each: at 0, 3 and 6 of 8 seconds. */
+function visitScene(stops = ["Arrival", "Archive", "Reveal"], cues = true): Scene {
+  const ids = stops.map((name) => name.toLowerCase());
+  const plan = { ...newExperience(scene, "exhibition-event"),
+    zones: stops.map((name, i) => ({ id: ids[i], name, kind: "experience", objectIds: [], notes: `Private ${name}`, outline: [{ x: i * 4, z: 0 }, { x: i * 4 + 3, z: 0 }, { x: i * 4 + 3, z: 3 }] })),
+    routes: [{ id: "r", name: "Route", points: ids.map((_, i) => ({ x: i * 4, z: 0 })), targetWidthM: 1, assumedSpeedMps: null, waypointIds: ids.map((id) => `w-${id}`), segmentIds: ids.slice(1).map((id) => `g-${id}`), zoneIds: ids, stopIds: ids.map((id) => `s-${id}`),
+      beats: ids.map((id, i) => ({ stopId: `s-${id}`, intent: `What happens in ${stops[i]}`, viewpoint: `Look into ${stops[i]}`, reveal: "hold", durationTicks: null, cueId: `c-${id}`, skipToStopId: null, stepFreeAlternative: null })) }] };
+  const score: Score = { version: 1, frameRate: { num: 25, den: 1 }, durationTicks: seconds(8), loop: null,
+    tracks: [{ id: "t", target: { kind: "object", id: "gen" }, param: "level", base: 0 }],
+    cues: cues ? ids.map((id, i) => ({ id: `c-${id}`, label: `${stops[i]} cue`, order: i, stopId: `s-${id}`, trigger: { type: "time", at: seconds(i * 3) }, changes: [{ trackId: "t", curve: "step", points: [{ at: 0, value: 1 }] }] })) : [] };
+  return { ...scene, settings: { [EXPERIENCE_KEY]: plan, [PLAYBACK_SETTINGS_KEY]: score } };
+}
+function serveVisit(shown: Scene, access = "view", viewpoints: unknown[] = []) {
+  const asked = vi.fn((url: string, _init?: RequestInit) => {
+    if (url.endsWith("/comments")) return respond(200, { threads: [], decisions: [] });
+    const other = url.includes("/revised");
+    return respond(200, { link: { access, takeId: other ? "take-2" : "take-1", takeName: other ? "Take 2" : "Take 1", takeDate: "2026-12-04", sceneName: "Main stage" }, scene: shown, viewpoints, ar: {} });
+  });
+  vi.stubGlobal("fetch", asked);
+  return asked;
+}
+const atStop = () => document.querySelector("[data-review-stop][aria-current='step']")?.getAttribute("data-review-stop");
+const caption = () => screen.getByTestId("guided-caption-text").textContent;
+const visitButton = (name: string) => screen.getByRole("button", { name });
+
+it("plays the frozen take's visit as captions on a view-only link, and says light and sound do not change", async () => {
+  const asked = serveVisit(visitScene());
+  render(<ReviewPage token="t" />);
+  expect((await screen.findByTestId("review-visit")).textContent).toContain("Captions only. The light and sound do not change on this page.");
+  expect(caption()).toBe("Cue 1 of 3 · Arrival cueStop 1 · ArrivalWhat happens in ArrivalLook into Arrival");
+  // The object is named, but is no button: nothing on this page selects one.
+  expect(screen.getByRole("group", { name: "Cue captions" }).textContent).toContain("Objects: Bar counter");
+  expect(screen.queryByRole("button", { name: /Bar counter/ })).toBeNull();
+  const before = asked.mock.calls.length;
+  fireEvent.click(visitButton("Next cue caption"));
+  expect(caption()).toContain("What happens in Archive");
+  expect(atStop()).toBe("s-archive");
+  expect(screen.getByTestId("review-visit-announcer").textContent).toContain("Cue 2 of 3, Archive cue");
+  // The review page's own keys leave [ and ] free.
+  fireEvent.keyDown(document.body, { key: "]" });
+  expect([caption()!.includes("Reveal"), atStop()]).toEqual([true, "s-reveal"]);
+  fireEvent.keyDown(document.body, { key: "[" });
+  expect(atStop()).toBe("s-archive");
+  expect(asked.mock.calls.length).toBe(before);
+  // The planner's own room notes are in the plan, but are not part of the visit.
+  expect(document.body.textContent).not.toContain("Private");
+});
+
+it("pauses the visit when a stop is chosen by click or key, and Play returns to its place", async () => {
+  serveVisit(visitScene());
+  render(<ReviewPage token="t" />);
+  await screen.findByTestId("review-visit");
+  fireEvent.click(visitButton("Play visit"));
+  fireEvent.click(screen.getByRole("button", { name: /^3\. Reveal/ }));
+  expect(atStop()).toBe("s-reveal");
+  expect(screen.getByText("Paused, because you chose another view.")).toBeTruthy();
+  expect(caption()).toContain("Arrival");
+  fireEvent.click(visitButton("Play visit"));
+  expect(atStop()).toBe("s-arrival");
+  fireEvent.keyDown(document.body, { key: "ArrowRight" });
+  expect(atStop()).toBe("s-archive");
+  expect(visitButton("Play visit")).toBeTruthy();
+});
+
+it("pauses for a viewpoint where the take has no journey stops", async () => {
+  const bare = visitScene();
+  delete bare.settings[EXPERIENCE_KEY];
+  for (const cue of (bare.settings[PLAYBACK_SETTINGS_KEY] as Score).cues) delete cue.stopId;
+  serveVisit(bare, "view", [{ id: "v", name: "From the house", position: { x: 0, y: 1, z: 5 }, target: { x: 0, y: 1, z: 0 } }]);
+  render(<ReviewPage token="t" />);
+  await screen.findByTestId("review-visit");
+  fireEvent.click(visitButton("Play visit"));
+  fireEvent.click(visitButton("From the house"));
+  expect(visitButton("From the house").getAttribute("aria-current")).toBe("step");
+  expect(visitButton("Play visit")).toBeTruthy();
+});
+
+it("offers no visit without a score that plays", async () => {
+  for (const shown of [scene, visitScene(undefined, false), { ...scene, settings: { [PLAYBACK_SETTINGS_KEY]: { version: 999 } } }]) {
+    serveVisit(shown);
+    render(<ReviewPage token="t" />);
+    await screen.findByRole("heading", { name: "Main stage" });
+    expect(screen.queryByTestId("review-visit")).toBeNull();
+    cleanup();
+  }
+});
+
+it("folds the visit on a phone, and folding it again pauses it", async () => {
+  phone();
+  serveVisit(visitScene());
+  render(<ReviewPage token="t" />);
+  await screen.findByTestId("review-phone");
+  const fold = screen.getByTestId("review-visit") as HTMLDetailsElement;
+  await waitFor(() => expect(fold.open).toBe(false));
+  fireEvent.click(screen.getByText("Play the visit as captions"));
+  await waitFor(() => expect(fold.open).toBe(true));
+  await waitFor(() => { fireEvent.click(visitButton("Play visit")); expect(visitButton("Pause visit")).toBeTruthy(); });
+  fireEvent.click(screen.getByText("Play the visit as captions"));
+  await waitFor(() => expect(fold.textContent).toContain("Play visit"));
+});
+
+it("puts the visit away, paused, while takes are compared", async () => {
+  serveVisit(visitScene());
+  render(<ReviewPage token="t" />);
+  const visit = await screen.findByTestId("review-visit");
+  fireEvent.click(visitButton("Next cue caption"));
+  fireEvent.click(visitButton("Play visit"));
+  fireEvent.change(screen.getByLabelText("Revised take review link"), { target: { value: `${location.origin}/review/revised` } });
+  fireEvent.submit(screen.getByRole("form", { name: "Compare a revised take" }));
+  await screen.findByRole("region", { name: "Take comparison" });
+  expect(visit.hidden).toBe(true);
+  expect(visit.textContent).toContain("Play visit");
+  fireEvent.keyDown(document.body, { key: "]" });
+  expect(caption()).toContain("Archive");
+  fireEvent.click(visitButton("Return to source take"));
+  await waitFor(() => expect(visit.hidden).toBe(false));
+  expect(caption()).toContain("Archive");
 });
