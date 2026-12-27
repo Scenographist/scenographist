@@ -160,6 +160,10 @@
     {
       "name": "0046_fleet_keys_and_shares.sql",
       "sha256": "29f9512dabd3ab6f5f3bdcec9319d08ccf1760873d50a07d7d298a05f1dd9f4a"
+    },
+    {
+      "name": "0049_work_sessions.sql",
+      "sha256": "c85172f1a30053cd7762a5598cfdd185135d551a730e4d350dcc637fa5a4eee5"
     }
   ],
   "durableObjects": [
@@ -179,6 +183,12 @@
       "tag": "v3",
       "new_sqlite_classes": [
         "WithdrawalLog"
+      ]
+    },
+    {
+      "tag": "v5",
+      "new_sqlite_classes": [
+        "WorkSession"
       ]
     }
   ]

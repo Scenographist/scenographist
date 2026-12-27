@@ -235,6 +235,7 @@ const app = createApp(undefined, jobServices);
 export { SceneGraph } from "./durable/SceneGraph";
 export { GenerationJob } from "./durable/GenerationJob";
 export { WithdrawalLog } from "./durable/WithdrawalLog";
+export { WorkSession } from "./durable/WorkSession";
 
 export default {
   fetch: app.fetch,

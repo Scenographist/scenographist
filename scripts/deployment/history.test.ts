@@ -50,7 +50,7 @@ function fixture() {
   mkdirSync(join(root, "worker"));
   writeFileSync(
     join(root, "worker/index.ts"),
-    'export {GenerationJob} from "./g"; export {SceneGraph} from "./s"; export {WithdrawalLog} from "./w";',
+    'export {GenerationJob} from "./g"; export {SceneGraph} from "./s"; export {WithdrawalLog} from "./w"; export {WorkSession} from "./k";',
   );
   mkdirSync(join(root, "deployment"));
   const save = () =>
@@ -238,7 +238,7 @@ test("DO: the current history passes, and an appended migration passes once reco
   const f = fixture();
   assert.deepEqual(
     f.config.migrations.map((m: any) => m.tag),
-    ["v1", "v2", "v3"],
+    ["v1", "v2", "v3", "v5"],
   );
   assert.equal(inspect({ ...f.options, historyBase: f.base }).report.ok, true);
   f.config.migrations.push({ tag: "v4", new_sqlite_classes: ["Extra"] });

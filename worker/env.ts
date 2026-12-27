@@ -18,6 +18,8 @@ export interface Env {
   SCENE_GRAPH: DurableObjectNamespace;
   /** Deletions and revocations, one object per account, outside D1 (#548). */
   WITHDRAWAL_LOG: DurableObjectNamespace<import("./durable/WithdrawalLog").WithdrawalLog>;
+  /** The private part of each work session, and one object per account for the ids of deleted ones (#1405). */
+  WORK_SESSION: DurableObjectNamespace<import("./durable/WorkSession").WorkSession>;
   DB: D1Database;
   BUCKET: R2Bucket;
   AI: Ai;

@@ -1,7 +1,8 @@
 # Sessions: the rules any storage must keep
 
 **Nothing in the product uses this yet.** `shared/sessions.ts` says what a session is and what can be done with it.
-`worker/test/session-contract.ts` tests those rules against any storage. For now that is an in-memory one for tests.
+`worker/test/session-contract.ts` tests those rules against any storage: the real one below, and one in memory. No route
+or screen reaches either yet.
 
 **Decided by the owner on 26 December 2026:** one private session per conversation, with several allowed on one scene
 (#1403), stored on Cloudflare without a new product (#1405).
@@ -21,6 +22,29 @@ it comes from the signed-in request, and the storage checks it on every call.
 
 A chat from before sessions becomes a session with the same id, so old links open. It gets no scene and no model,
 and its earlier use is not guessed.
+
+## Where it is kept
+
+In code this is a **work session**: `sessions` and `X-Session-Id` already mean the sign-in.
+
+- **A row in `project_chats`** (migration `0049_work_sessions.sql`) with the names, dates, state, scene and whether a
+  proposal waits. It is only the list. An old chat has origin `chat` there; it is not a work session yet and stays where it is.
+- **One Durable Object per session** (`WorkSession`), named by owner and session id, with everything else. It decides
+  when the two differ. The row is put right the next time the session is opened.
+- **One more object per account**, with only the ids of deleted sessions. A list asks it once, so an older database
+  cannot list a deleted session again.
+
+`worker/services/sessions.ts` is the only way in. Creating writes the row first, hidden, so private text always has a row
+that leads to it. Deleting marks the id, clears the conversation, then drops the row. Repeating either finishes it.
+**The final deletion of a project clears its sessions first**, because the database would drop their rows by itself.
+When a scene is deleted for good its sessions stay and name no scene. The old chat routes answer "not found" for a work session.
+
+**Limits**
+- A database restored to before a session was made has no row for it. Its text is then kept, and nothing shows or deletes it.
+- Cloudflare can restore a Durable Object to a moment in the last 30 days, so deleted text can be recovered there by an
+  operator for that long. The database has the same limit.
+- After the release that adds `WorkSession`, no earlier version of the app can be deployed again
+  ([migration-register.md](migration-register.md)).
 
 ## Lists
 

@@ -49,7 +49,7 @@ function fixture() {
   mkdirSync(join(root, "worker"));
   writeFileSync(
     join(root, "worker/index.ts"),
-    'export {GenerationJob} from "./g"; export {SceneGraph} from "./s"; export {WithdrawalLog} from "./w";',
+    'export {GenerationJob} from "./g"; export {SceneGraph} from "./s"; export {WithdrawalLog} from "./w"; export {WorkSession} from "./k";',
   );
   const env = config.env.preview;
   // Authored policy fixtures, never live terms/pricing changes. Owner readiness

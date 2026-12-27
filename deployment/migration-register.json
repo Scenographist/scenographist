@@ -41,6 +41,14 @@
       "summary": "Adds project_media_versions: one row per scanned upload version.",
       "workerFirst": "Uploads fail once scanning is on, and the hourly quarantine sweep fails.",
       "workerRollback": "Safe. The older Worker does not read the table."
+    },
+    {
+      "number": 49,
+      "name": "0049_work_sessions.sql",
+      "pr": 0,
+      "summary": "Work sessions: scene, origin, state, parent and waiting on project_chats, and session_id on scene_commands. The number is provisional and is taken when this merges.",
+      "workerFirst": "Project chats and the final deletion of a project fail. Nothing is lost; both work once it is applied.",
+      "workerRollback": "Not possible: the same release adds Durable Object v5 (WorkSession). On the schema alone the older Worker still runs, but shows work sessions as empty chats and leaves their private text behind when a project is deleted for good."
     }
   ]
 }

@@ -34,9 +34,11 @@ A migration on `main` is never renamed or edited: a database may already have it
 | 0046 | #977, fleet keys and shares | Fleet fixture routes fail | Safe for the schema; the earlier Worker does not read the new tables |
 | 0047 | #943, reservation time | No credit can be reserved | Safe |
 | 0048 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
+| 0049, provisional | Work sessions, not opened yet (`"pr": 0` in the register) | Project chats and the final deletion of projects fail | **Not possible**: the same release adds Durable Object `v5` |
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. They were never used and stay
-empty. The next free number is 0049.
+empty. The next free number is 0050. Open pull requests hold later
+ones that are not in the register yet, so 0049 is given out again when work sessions merge.
 
 ## Applying and undoing
 
@@ -54,7 +56,9 @@ empty. The next free number is 0049.
 - **Durable Objects** have their own list in `wrangler.toml`. `v3` (`WithdrawalLog`) is
   one way: once deployed, no earlier version can be deployed again. Fix problems after it
   with a new version, never a rollback. Its release needs the owner's approval
-  ([withdrawal-record.md](withdrawal-record.md)).
+  ([withdrawal-record.md](withdrawal-record.md)). `v5` (`WorkSession`, [sessions.md](sessions.md)) is
+  one way too. `v4` is kept for #1487; if `v5` merges first, the two swap, because a tag is
+  never added before one that is on `main`.
 
 ## What is tested
 

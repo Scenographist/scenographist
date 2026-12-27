@@ -3,6 +3,7 @@ import { briefDraftKey, deleteProjectFiles } from "../services/projectFiles";
 import { deleteProjectEstimates } from "../services/project-estimate-files";
 import { deleteProjectCadMeshes } from "../services/cad-design";
 import { sceneRequest } from "../services/scene";
+import { WorkSessions } from "../services/sessions";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
@@ -230,6 +231,7 @@ projects.delete("/api/projects/:id", async (c) => {
   await ownedProject(c.env.DB, projectId, userId);
   // The project's entry covers its scenes and files.
   await withdraw(c.env, userId, { kind: "project", id: projectId }, async () => {
+    await new WorkSessions(c.env).removeProject(projectId, (files) => c.env.BUCKET.delete(files));
     const scenes = await c.env.DB.prepare("SELECT id FROM scenes WHERE project_id=? AND user_id=?").bind(projectId, userId).all<{id:string}>();
     for (const scene of scenes.results) {
       const res = await sceneRequest(c.env,userId,scene.id,"/delete","DELETE");
@@ -261,7 +263,7 @@ projects.get("/api/projects/:id/chats", async (c) => {
   await ownedProject(c.env.DB, c.req.param("id"), userId);
 
   const { results } = await c.env.DB.prepare(
-    "SELECT * FROM project_chats WHERE project_id = ? AND user_id = ? ORDER BY updated_at DESC",
+    "SELECT * FROM project_chats WHERE project_id = ? AND user_id = ? AND origin = 'chat' ORDER BY updated_at DESC",
   )
     .bind(c.req.param("id"), userId)
     .all<ProjectChatRow>();

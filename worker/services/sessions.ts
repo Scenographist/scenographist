@@ -1,0 +1,170 @@
+/**
+ * Where work sessions are kept (#1368, #1405): a row in project_chats for the
+ * lists, and a WorkSession object for everything private. A call needs both,
+ * and both must name the same owner. The object decides; a row that fell behind
+ * is put right when the session is next opened.
+ *
+ * "Work session", because `sessions` and X-Session-Id already mean the sign-in.
+ */
+import type { Env } from "../env";
+import type { Reply, WorkSession } from "../durable/WorkSession";
+import { liveProject, liveScene } from "../db/deleted";
+import { now } from "../lib/ids";
+import { sha256Hex } from "../../shared/export/take-publication";
+import { SessionError, type Session, type SessionMessage, type SessionProposal, type SessionStore, type SessionSummary } from "../../shared/sessions";
+
+type SessionEnv = Pick<Env, "DB" | "WORK_SESSION">;
+type Stub = DurableObjectStub<WorkSession>;
+interface Row {
+  id: string; project_id: string; scene_id: string | null; title: string; origin: Session["origin"];
+  state: Session["state"]; waiting: number; created_at: string; updated_at: string;
+}
+/** Rows that belong to this person, in a project that is still theirs and not deleted. 'starting' is not a session yet. */
+const OPEN = `SELECT c.id, c.project_id, c.scene_id, c.title, c.origin, c.state, c.waiting, c.created_at, c.updated_at
+  FROM project_chats c JOIN projects p ON p.id = c.project_id AND p.user_id = c.user_id
+  WHERE c.user_id = ?1 AND c.origin <> 'chat' AND c.state <> 'starting' AND ${liveProject("c.project_id")}`;
+
+/** The same request gives the same id, so a lost answer creates one session, never two. */
+export const workSessionId = async (ownerId: string, operationId: string) =>
+  `session-${(await sha256Hex(`${ownerId}/${operationId}`)).slice(0, 32)}`;
+
+export class WorkSessions implements SessionStore {
+  constructor(private env: SessionEnv) {}
+
+  private object = (owner: string, id: string): Stub => this.env.WORK_SESSION.get(this.env.WORK_SESSION.idFromName(`${owner}/${id}`));
+  /** The ids of this account's deleted sessions. An id has no "/", so the names never meet. */
+  private account = (owner: string): Stub => this.env.WORK_SESSION.get(this.env.WORK_SESSION.idFromName(owner));
+
+  private async has(owner: string, projectId: string, sceneId: string | null) {
+    const found = await this.env.DB.prepare(
+      `SELECT 1 FROM projects p WHERE p.id = ?1 AND p.user_id = ?2 AND ${liveProject("p.id")}
+         AND (?3 IS NULL OR EXISTS (SELECT 1 FROM scenes s WHERE s.id = ?3 AND s.project_id = ?1 AND s.user_id = ?2 AND ${liveScene("s.id")}))`,
+    ).bind(projectId, owner, sceneId).first();
+    if (!found) throw new SessionError("not-found");
+  }
+
+  private async open<T>(owner: string, id: string, act: (object: Stub) => Promise<Reply<T>>): Promise<{ session: Session; value: T }> {
+    const row = await this.env.DB.prepare(`${OPEN} AND c.id = ?2`).bind(owner, id).first<Row>();
+    if (!row) throw new SessionError("not-found");
+    const reply = await act(this.object(owner, id));
+    if ("problem" in reply) throw new SessionError(reply.problem);
+    const { session, value } = reply;
+    if (row.updated_at < session.lastActiveAt) {
+      // The change is saved. If only the list cannot follow, that is no reason to report a failure.
+      await this.env.DB.prepare("UPDATE project_chats SET state = ?1, waiting = ?2, updated_at = ?3 WHERE id = ?4 AND updated_at < ?3")
+        .bind(session.state, Number(session.waiting), session.lastActiveAt, id).run()
+        .catch(() => console.error("A work session's row was not updated"));
+    }
+    // The database clears the scene of a session when the scene is deleted for good.
+    return { session: { ...session, sceneId: row.scene_id }, value };
+  }
+  private value = async <T>(owner: string, id: string, act: (object: Stub) => Promise<Reply<T>>) => (await this.open(owner, id, act)).value;
+  private session = async (owner: string, id: string, act: (object: Stub) => Promise<Reply<Session>>) => (await this.open(owner, id, act)).session;
+
+  /** The row comes first, hidden, so that private text always has a row that leads to it. */
+  private async place(owner: string, session: Session, messages: SessionMessage[] = []): Promise<Session> {
+    const { DB } = this.env, { id, projectId, sceneId } = session;
+    await this.has(owner, projectId, sceneId);
+    const added = await DB.prepare(
+      `INSERT INTO project_chats (id, project_id, user_id, title, created_at, updated_at, scene_id, origin, state, parent_id)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, 'starting', ?8) ON CONFLICT (id) DO NOTHING`,
+    ).bind(id, projectId, owner, session.title, session.createdAt, sceneId, session.origin, session.parent?.sessionId ?? null).run();
+    // A repeat finds its own row, also one that a stopped creation left. Any other row holds the id.
+    const mine = added.meta.changes || await DB.prepare("SELECT 1 FROM project_chats WHERE id = ? AND user_id = ? AND project_id = ? AND title = ? AND scene_id IS ? AND origin = ?")
+      .bind(id, owner, projectId, session.title, sceneId, session.origin).first();
+    if (!mine) throw new SessionError("conflict");
+    const reply = await this.object(owner, id).make(owner, session, messages) as Reply<Session>;
+    if ("problem" in reply) {
+      if (added.meta.changes) await DB.prepare("DELETE FROM project_chats WHERE id = ? AND state = 'starting'").bind(id).run();
+      throw new SessionError(reply.problem);
+    }
+    // From the object, because a repeat after a database restore finds a session that has moved on.
+    const { state, waiting, lastActiveAt } = reply.session;
+    await DB.prepare("UPDATE project_chats SET state = ?, waiting = ?, updated_at = ? WHERE id = ? AND state = 'starting'").bind(state, Number(waiting), lastActiveAt, id).run();
+    return reply.value;
+  }
+
+  create(owner: string, input: Parameters<SessionStore["create"]>[1]) {
+    const at = now();
+    return this.place(owner, { ...input, origin: "new", state: "active", createdAt: at, lastActiveAt: at, generation: 0, clearedThrough: 0, parent: null,
+      selected: [], running: [], waiting: false, model: null, usage: { turns: 0, inputTokens: 0, outputTokens: 0, credits: 0, bytes: 0 } });
+  }
+  get(owner: string, id: string) { return this.session(owner, id, (o) => o.get(owner)); }
+  async list(owner: string, projectId: string | null, state: Session["state"], page?: Parameters<SessionStore["list"]>[3]): Promise<SessionSummary[]> {
+    if (projectId !== null) await this.has(owner, projectId, null);
+    // A restored database may hold rows of sessions that were deleted since.
+    const deleted = JSON.stringify(await this.account(owner).forgotten());
+    const { results } = await this.env.DB.prepare(
+      `${OPEN} AND (?2 IS NULL OR c.project_id = ?2) AND c.state = ?3 AND c.id NOT IN (SELECT value FROM json_each(?4))
+         AND (?5 IS NULL OR (c.updated_at, c.id) < (?5, ?6)) ORDER BY c.updated_at DESC, c.id DESC LIMIT ?7`,
+    ).bind(owner, projectId, state, deleted, page?.after?.lastActiveAt ?? null, page?.after?.id ?? null, page?.limit ?? -1).all<Row>();
+    return results.map((r) => ({ id: r.id, projectId: r.project_id, sceneId: r.scene_id, origin: r.origin, title: r.title, state: r.state,
+      createdAt: r.created_at, lastActiveAt: r.updated_at, waiting: r.waiting === 1 }));
+  }
+  messages(owner: string, id: string, page: Parameters<SessionStore["messages"]>[2]) { return this.value(owner, id, (o) => o.messages(owner, page)); }
+  select(owner: string, id: string, refs: Parameters<SessionStore["select"]>[2]) { return this.session(owner, id, (o) => o.select(owner, refs)); }
+  note(owner: string, id: string, message: Parameters<SessionStore["note"]>[2]) { return this.value(owner, id, (o) => o.note(owner, message)); }
+  begin(owner: string, id: string, operation: Parameters<SessionStore["begin"]>[2], message: Parameters<SessionStore["begin"]>[3]) {
+    return this.value(owner, id, (o) => o.begin(owner, operation, message));
+  }
+  async finish(owner: string, id: string, operationId: string, result: Parameters<SessionStore["finish"]>[3]) {
+    try {
+      return await this.value(owner, id, (o) => o.finish(owner, operationId, result));
+    } catch (e) {
+      // Only "gone" means nobody waits. An outage is an error, so the caller keeps its files and asks again.
+      if (e instanceof SessionError && e.problem === "not-found") return false;
+      throw e;
+    }
+  }
+  proposal(owner: string, id: string) { return this.value(owner, id, (o) => o.proposal(owner) as Promise<Reply<SessionProposal | null>>); }
+  keepProposal(owner: string, id: string, proposal: Parameters<SessionStore["keepProposal"]>[2], message: Parameters<SessionStore["keepProposal"]>[3]) {
+    return this.value(owner, id, (o) => o.keepProposal(owner, proposal, message));
+  }
+  settleProposal(owner: string, id: string, proposalId: string, outcome: Parameters<SessionStore["settleProposal"]>[3], message?: Parameters<SessionStore["settleProposal"]>[4]) {
+    return this.session(owner, id, (o) => o.settleProposal(owner, proposalId, outcome, message));
+  }
+  draft(owner: string, id: string) { return this.value(owner, id, (o) => o.draft(owner)); }
+  saveDraft(owner: string, id: string, draft: Parameters<SessionStore["saveDraft"]>[2]) { return this.value(owner, id, (o) => o.saveDraft(owner, draft)); }
+  archive(owner: string, id: string) { return this.session(owner, id, (o) => o.archive(owner)); }
+  reopen(owner: string, id: string) { return this.session(owner, id, (o) => o.reopen(owner)); }
+  clear(owner: string, id: string) { return this.session(owner, id, (o) => o.clear(owner)); }
+  async fork(owner: string, id: string, input: Parameters<SessionStore["fork"]>[2]) {
+    const { session, value } = await this.open(owner, id, (o) => o.messages(owner, { before: input.through + 1, limit: -1 })), at = now();
+    // Files stay with the parent, and a proposal waits in one session only.
+    const copy = value.reverse().map((m) => ({ ...m, files: [], operationId: null,
+      event: m.event?.kind === "proposal" ? { ...m.event, outcome: m.event.outcome ?? "set-aside" as const } : m.event }));
+    return this.place(owner, { ...session, id: input.id, origin: "fork", state: "active", createdAt: at, lastActiveAt: at, running: [], waiting: false,
+      clearedThrough: Math.min(session.clearedThrough, copy.length), parent: { sessionId: id, through: copy.length },
+      usage: { turns: 0, inputTokens: 0, outputTokens: 0, credits: 0, bytes: 0 } }, copy);
+  }
+
+  /** Mark, then clear, then drop the row. Stopped anywhere, the same call finishes it and gives the same files. */
+  async remove(owner: string, id: string): Promise<string[]> {
+    const row = await this.env.DB.prepare("SELECT 1 FROM project_chats WHERE id = ? AND user_id = ? AND origin <> 'chat'").bind(id, owner).first();
+    if (!row && !(await this.object(owner, id).known())) throw new SessionError("not-found");
+    const files = await this.erase(owner, id);
+    await this.drop(owner, id);
+    return files;
+  }
+  private async erase(owner: string, id: string): Promise<string[]> {
+    await this.account(owner).forget(id);
+    return this.object(owner, id).erase(owner);
+  }
+  private drop = (owner: string, id: string) => this.env.DB.prepare("DELETE FROM project_chats WHERE id = ? AND user_id = ?").bind(id, owner).run();
+
+  /**
+   * Before a project is deleted for good: the database drops the rows by itself
+   * and would leave the private text with nothing pointing at it. Every owner's,
+   * because a project can change hands. A row goes last, after its files.
+   */
+  async removeProject(projectId: string, removeFiles: (files: string[]) => Promise<void>): Promise<void> {
+    const { results } = await this.env.DB.prepare("SELECT id, user_id FROM project_chats WHERE project_id = ? AND origin <> 'chat'")
+      .bind(projectId).all<{ id: string; user_id: string }>();
+    for (const { id, user_id } of results) {
+      const files = await this.erase(user_id, id);
+      // R2 takes at most 1000 at once.
+      for (let i = 0; i < files.length; i += 1000) await removeFiles(files.slice(i, i + 1000));
+      await this.drop(user_id, id);
+    }
+  }
+}
