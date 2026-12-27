@@ -374,13 +374,19 @@ export function inspect(options: Options): Inspection {
       "queues",
       "A distinct dead-letter queue is required.",
     );
-  else if (!effective.queues.consumers.some((x: any) => x.queue === consumer.dead_letter_queue))
-    add(
-      "QUEUE_DLQ_READER",
-      "error",
-      "queues",
-      "Nothing reads the dead-letter queue, so lost messages would go unnoticed.",
-    );
+  else {
+    const reader = effective.queues.consumers.find((x: any) => x.queue === consumer.dead_letter_queue);
+    // The Worker tells the two queues apart by this ending, and would run a dead letter as new work.
+    if (!String(consumer.dead_letter_queue).endsWith("-dlq"))
+      add("QUEUE_DLQ_NAME", "error", "queues", "The name of the dead-letter queue must end in -dlq.");
+    if (reader?.max_retries !== 100)
+      add(
+        "QUEUE_DLQ_READER",
+        "error",
+        "queues",
+        "The dead-letter queue needs a reader with 100 retries, or lost messages go unnoticed.",
+      );
+  }
   if (
     consumer?.max_retries !== 3 ||
     consumer?.max_batch_size !== 5 ||

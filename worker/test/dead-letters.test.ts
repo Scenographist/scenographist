@@ -1,10 +1,10 @@
-/** #1325: a message that failed every delivery is recorded, ends the job it left waiting, and runs nothing. */
+/** #1325: a message that failed every delivery is recorded by its ids, and neither runs nor ends any work. */
 import { env } from "cloudflare:test";
 import { beforeEach, expect, it, vi } from "vitest";
 import worker from "../index";
 import type { Env } from "../env";
 import { MAX_WAIT_SECONDS, deadLettersSince } from "../services/dead-letters";
-import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { registerUser, resetDatabase, type TestUser } from "./helpers";
 
 let user: TestUser;
 beforeEach(async () => { await resetDatabase(); user = await registerUser("dead-letters@example.com"); });
@@ -22,7 +22,7 @@ const job = (id: string, status: string) => env.DB.prepare(
 const rows = async () => (await env.DB.prepare("SELECT message_id, kind, target_id FROM dead_letters ORDER BY message_id").all()).results;
 const statuses = async () => (await env.DB.prepare("SELECT id, status FROM generation_jobs ORDER BY id").all()).results;
 
-it("ends a job that never started, leaves the others, and keeps no message text", async () => {
+it("records each message, changes no job, and keeps no message text", async () => {
   await job("queued", "queued"); await job("running", "running"); await job("theirs", "queued");
   const send = vi.spyOn(env.GENERATION_QUEUE, "send"), log = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
@@ -35,22 +35,17 @@ it("ends a job that never started, leaves the others, and keeps no message text"
     expect(send).not.toHaveBeenCalled();
     expect(JSON.stringify([await rows(), log.mock.calls])).not.toMatch(/private|someone-else/);
   } finally { send.mockRestore(); log.mockRestore(); }
-  expect(await statuses()).toEqual([{ id: "queued", status: "failed" }, { id: "running", status: "running" }, { id: "theirs", status: "queued" }]);
+  expect(await statuses()).toEqual([{ id: "queued", status: "queued" }, { id: "running", status: "running" }, { id: "theirs", status: "queued" }]);
   expect(await rows()).toEqual([
     { message_id: "m0", kind: "generation", target_id: "queued" }, { message_id: "m1", kind: "generation", target_id: "running" },
     { message_id: "m2", kind: "generation", target_id: "theirs" }, { message_id: "m3", kind: "unknown", target_id: null }, { message_id: "m4", kind: "unknown", target_id: null },
   ]);
 });
 
-it("hands a lost export to its repair, once for a repeated message", async () => {
-  const project = await (await requestAs(user, "/api/projects", json("POST", { title: "One", category: "stage-design", chatType: "concept" }))).json() as { id: string };
-  const scene = await (await requestAs(user, `/api/projects/${project.id}/scenes`, json("POST", { title: "One" }))).json() as { id: string };
-  await env.DB.prepare(
-    "INSERT INTO export_packages (id, user_id, scene_id, kind, snapshot, status, r2_prefix, created_at, updated_at) VALUES ('pkg', ?1, ?2, 'stage', '{}', 'running', 'users/x/', ?3, ?3)",
-  ).bind(user.id, scene.id, "2026-01-01T00:00:00.000Z").run();
+it("records an export's message once, however often it arrives", async () => {
   const final = { kind: "export", packageId: "pkg", userId: user.id, final: true };
   await deliver([final]); await deliver([final]);
-  expect((await env.DB.prepare("SELECT package_id, target, reason FROM export_repairs").all()).results).toMatchObject([{ package_id: "pkg", reason: "lost_finaliser" }]);
+  expect((await env.DB.prepare("SELECT * FROM export_repairs").all()).results).toEqual([]);
   expect(await rows()).toEqual([{ message_id: "m0", kind: "export", target_id: "pkg" }]);
   expect(await deadLettersSince(env, "2026-01-01T00:00:00.000Z")).toBe(1);
   expect(await deadLettersSince(env, "2999-01-01T00:00:00.000Z")).toBe(0);
