@@ -42,7 +42,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await expect(grid).toHaveAttribute('aria-pressed', 'false');
     expect(await unnamed(page)).toEqual([]);
 
-    await page.goto(`/projects/${project.id}`);
+    await page.goto(`/projects/${project.id}/conversations`);
     const message = page.getByRole('textbox', { name: 'Message' }), send = page.getByRole('button', { name: 'Send message' });
     for (const name of ['Add attachment', 'Send message', 'Dictate the message', 'Parameters', 'Project options']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
     expect(await unnamed(page)).toEqual([]);
@@ -89,7 +89,7 @@ test('a priced image is confirmed once, can be declined, and a changed price ask
   const { project, sent } = await open(page);
   let price: number | undefined = 3;
   await declareImage(page, () => price);
-  await page.goto(`/projects/${project.id}`);
+  await page.goto(`/projects/${project.id}/conversations`);
   const message = page.getByRole('textbox', { name: 'Message' }), confirm = page.getByRole('alertdialog', { name: 'Make 1 image?' });
   await expect(page.getByTestId('composer-output-status')).toHaveText('1 output · Image · 3 credits, asked before it runs');
   await message.fill('A ring truss over an empty stage');
@@ -125,7 +125,7 @@ test('a priced image is confirmed once, can be declined, and a changed price ask
 test('Cancel stops a send whose price check is still running', async ({ page }) => {
   const { project, sent } = await open(page);
   await declareImage(page, () => 3);
-  await page.goto(`/projects/${project.id}`);
+  await page.goto(`/projects/${project.id}/conversations`);
   const message = page.getByRole('textbox', { name: 'Message' }), confirm = page.getByRole('alertdialog', { name: 'Make 1 image?' });
   await message.fill('A ring truss over an empty stage');
   await message.press('Enter');
@@ -157,7 +157,7 @@ test('Cancel stops a send whose price check is still running', async ({ page }) 
 test('text handed over from Draw or Voice waits in the composer and survives a reload', async ({ page }) => {
   const { project, sent } = await open(page, 'Generate a CAD file based on my attached sketch.');
   await page.addInitScript(key => { if (!sessionStorage.getItem('asked')) { sessionStorage.setItem('asked', '1'); sessionStorage.setItem(key, 'cad'); } }, `project_${project.id}_initial_output`);
-  await page.goto(`/projects/${project.id}`);
+  await page.goto(`/projects/${project.id}/conversations`);
   const message = page.getByRole('textbox', { name: 'Message' }), cad = page.getByRole('radiogroup', { name: 'Output' }).getByRole('radio', { name: 'CAD' });
   await expect(message).toHaveValue('Generate a CAD file based on my attached sketch.');
   await expect(cad).toBeChecked();

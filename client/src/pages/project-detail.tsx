@@ -145,7 +145,8 @@ import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { OutputChoice, OutputConfirm, OutputStatus, outputLabel, isComposerOutput, useOutputGate, type ComposerOutput } from "@/components/project/composer-output";
 
 export default function ProjectDetail() {
-  const [, params] = useRoute("/projects/:id");
+  const [, params] = useRoute("/projects/:id/conversations");
+  const [asked] = useState(() => new URLSearchParams(window.location.search));
   const projectId = params?.id;
   const { toast } = useToast();
   const { setHeaderActions } = useAppContext();
@@ -174,7 +175,7 @@ export default function ProjectDetail() {
   const [lightboxItem, setLightboxItem] = useState<{ url: string; name: string; type: string } | null>(null);
   
   // Edit project state
-  const [editDialogOpen, setEditDialogOpen] = useState(false);
+  const [editDialogOpen, setEditDialogOpen] = useState(asked.get("instructions") === "1");
   const [editTitle, setEditTitle] = useState("");
   const [editInstructions, setEditInstructions] = useState("");
   
@@ -339,7 +340,8 @@ export default function ProjectDetail() {
 
   useEffect(() => {
     if (projectChats.length > 0 && !selectedChatId) {
-      setSelectedChatId(projectChats[0].id);
+      // The one its link names, unless it is gone.
+      setSelectedChatId((projectChats.find((chat) => chat.id === asked.get("chat")) ?? projectChats[0]).id);
     }
   }, [projectChats, selectedChatId]);
 
@@ -1034,6 +1036,7 @@ export default function ProjectDetail() {
       )}
       
       <div className="flex-1 flex flex-col overflow-hidden">
+        <Link href={`/projects/${project.id}`} className="inline-flex min-h-11 shrink-0 items-center self-start px-4 text-sm underline underline-offset-4">Back to project</Link>
         <div className="flex-1 flex flex-col overflow-hidden">
           {messages.length > 0 && selectedChatId ? (
             <ScrollArea className="flex-1 p-4">
