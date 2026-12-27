@@ -24,6 +24,8 @@ export function lazyRoute<T extends ComponentType<any>>(load: () => Promise<{ de
 interface Props {
   children: ReactNode;
   fallback?: ReactNode;
+  /** A change clears a shown error: what failed is no longer the page asked for. */
+  resetKey?: unknown;
 }
 
 interface State {
@@ -43,6 +45,11 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     console.error("Error caught by boundary:", error, errorInfo);
+  }
+
+  componentDidUpdate(before: Props, was: State) {
+    // Only an error that was already showing: a page that fails as it opens keeps its message.
+    if (was.hasError && this.state.hasError && before.resetKey !== this.props.resetKey) this.handleRetry();
   }
 
   handleRetry = () => {
