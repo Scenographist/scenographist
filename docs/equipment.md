@@ -24,6 +24,30 @@ The palette also places the older kinds: camera, curved LED wall, lighting bar, 
 - **Playing area:** loudspeakers and projectors may stand outside it. Screens must fit inside.
 - **Dress this blockout** skips these four kinds, so no credits are spent on them.
 
+## Projected image (#1149)
+
+Studio draws a line-up pattern wherever a visible projector's light lands: 16 × 9 squares, a frame, and a different colour in each quarter. Lit patches are dimmed first so the pattern shows under Studio's own light. Where two images overlap, the light adds up. To remove the pattern, hide the projector.
+
+Straight rays leave one point at the lens and stop at the first solid object. Walls keep their openings. A gauze is lit and also lets the light on. A surface set for rear or either-side projection shows the image on both faces.
+
+| Read-out | Meaning |
+| --- | --- |
+| Lands here, misses | Share of the image on this surface, and the rest |
+| Whole image on its plane | Edge lengths of the full image, spill included |
+| Keystone | Longer over shorter of the opposite edges |
+| Pixel size | Side of a square with one pixel's area, finest to coarsest corner |
+| Average light | Lumens over the whole image area |
+| Covered, covered twice | Share of a surface that one, or two or more, projectors light |
+
+All of them are estimates:
+
+- An object stops light as its whole box, whatever its drawn shape. Generated models too.
+- Lattices, seating blocks, cameras, lights and the curved LED wall do not stop light, and the curved wall shows no image.
+- Objects narrower than 1/48 of the image may be missed.
+- Lens loss, focus, warping, reflection, ambient light and screen gain are left out.
+
+The code is `shared/equipment/projection.ts`. `throwImage` follows the image forwards, and `reaches` works backwards from a point. The tests hold each against the other.
+
 ## Tags
 
 An experience plan can tag a box as equipment. A box tagged projection, audio, LED screen, or audio and video offers the typed kinds it may stand for. The change keeps the object's ID, size, place and tag, and is one undo. A box with a generated model, parts or a lock gets no offer.
@@ -35,9 +59,9 @@ Every format writes these kinds as plain boxes at their real size and place, wit
 ## Not covered
 
 - Sound level, room coverage and hearing safety.
-- Brightness, focus, keystone and lens choice.
+- Measured brightness, focus, keystone correction and lens choice.
 - Weight, rigging, power and heat.
-- Coverage on a chosen floor or surface: [#1148](https://github.com/Scenographist/scenographist/issues/1148) and [#1149](https://github.com/Scenographist/scenographist/issues/1149).
+- Loudspeaker coverage on the floor: [#1148](https://github.com/Scenographist/scenographist/issues/1148).
 
 ## Add a kind
 

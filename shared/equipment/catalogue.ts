@@ -106,8 +106,8 @@ export function equipmentFacts(o: Pick<SceneObject, "kind" | "params" | "size">,
 }
 export const EQUIPMENT_NOTICE: Record<TypedEquipmentKind, string> = {
   loudspeaker: "Geometry only. This does not predict sound level, coverage in the room or hearing safety, and is no rigging check.",
-  projector: "Geometry only, square to the lens. Brightness, focus, keystone and lens models are not checked.",
-  projection_surface: "A flat surface at the object's size. Gain, light loss and fixing are not checked.",
+  projector: "Estimates from straight rays. Lens loss, focus, correction, ambient light and real lens models are not included, and an object may stop light as its whole box.",
+  projection_surface: "A flat surface at the object's size. Shares are estimates from straight rays. Gain, light loss and fixing are not checked.",
   led_screen: "Flat cabinets at the object's size. Power, processing, weight and rigging are not checked.",
 };
 
