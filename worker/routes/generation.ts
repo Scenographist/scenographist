@@ -8,7 +8,7 @@ import { liveJob } from "../db/deleted";
 import { parseBody, ownedProject, createVersion } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
 import { generateImage } from "../services/generation";
-import { confirmationSchema, imageKeys, requireCapability, runConfirmedImage } from "../services/generation-authorization";
+import { confirmationSchema, requireCapability, runConfirmedImage } from "../services/generation-authorization";
 
 const generation = new Hono<AppEnv>();
 
@@ -60,8 +60,7 @@ generation.post("/api/generate", async (c) => {
   if (body.mode === "Image") {
     const { confirm, ...options } = body;
     const result = await runConfirmedImage(c, userId, { route: "generate", ...options }, confirm,
-      { prompt: options.prompt, projectId: options.projectId ?? null },
-      () => generateImage(c, options), (r) => r.success ? imageKeys(r.output) : []);
+      () => generateImage(c, options), (r) => r.success);
     if (!result.success) {
       throw new ApiError(result.retryable ? 503 : 502, result.error ?? "Generation failed");
     }
@@ -217,7 +216,7 @@ generation.post("/api/iterate", async (c) => {
 
   const { confirm, ...request } = body;
   // The version is part of the work: if it cannot be saved, the credits are released.
-  const { result, version } = await runConfirmedImage(c, userId, { route: "iterate", ...request }, confirm, { prompt: options.prompt, projectId: project.id }, async () => {
+  const { result, version } = await runConfirmedImage(c, userId, { route: "iterate", ...request }, confirm, async () => {
     const result = await generateImage(c, { ...options, colorPalette: "" });
     // Record the iteration as a version, as the Express build did.
     const version = result.success
@@ -225,7 +224,7 @@ generation.post("/api/iterate", async (c) => {
           `Iteration: ${body.changes.slice(0, 100)}${body.changes.length > 100 ? "..." : ""}`)
       : null;
     return { result, version };
-  }, (r) => r.result.success ? imageKeys(r.result.output) : []);
+  }, (r) => r.result.success);
   if (!result.success || !version) {
     throw new ApiError(result.retryable ? 503 : 502, result.error ?? "Iteration failed");
   }

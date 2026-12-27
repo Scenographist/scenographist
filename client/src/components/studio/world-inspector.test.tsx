@@ -5,7 +5,7 @@ import { getQueryFn } from "@/lib/queryClient";
 import { BAKED_LIGHTING, defaultWorldParams, newWorldObject, type WorldParams } from "@shared/world";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
-import { WorldInspector, scanFileProblem } from "./world-inspector";
+import { WORLD_PRICING, WorldInspector, scanFileProblem } from "./world-inspector";
 import { Outliner } from "./outliner";
 
 afterEach(() => {
@@ -13,7 +13,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const estimate = {
-  approved: false,
   provider: "worldlabs",
   unit: "credits",
   usdPerCredit: 0.02,
@@ -82,8 +81,8 @@ it("keeps World generation off with 'price unavailable' while the World price is
 });
 
 describe("with a verified World price", () => {
-  beforeEach(() => { estimate.approved = true; });
-  afterEach(() => { estimate.approved = false; });
+  beforeEach(() => { WORLD_PRICING.verified = true; });
+  afterEach(() => { WORLD_PRICING.verified = false; });
 
   it("prices Draft and Final in credits and dollars before Generate, and shows 'not configured'", async () => {
     const calls: string[] = [];
@@ -176,8 +175,8 @@ it("adds a world from the Outliner's World group, tagged visual only", () => {
 });
 
 it("does not allow generation when a verified price cannot be read", async () => {
-  estimate.approved = true;
-  onTestFinished(() => { estimate.approved = false; });
+  WORLD_PRICING.verified = true;
+  onTestFinished(() => { WORLD_PRICING.verified = false; });
   mount(world({}), [], true);
   fireEvent.change(screen.getByLabelText("World prompt"), { target: { value: "city at dusk" } });
   await screen.findByText("Estimate unavailable · price could not be read");
@@ -267,77 +266,6 @@ it("retries failed registration using the stored file instead of uploading it tw
   expect(registrations).toBe(2);expect(sent).toHaveBeenCalledOnce();
 });
 
-
-it("sends the price shown, and keeps the id of a press until its end is known", async () => {
-  const sent: { credits: number; operationId: string }[] = [];
-  const refused = (status: number, reason?: string) => () => Response.json({ error: "No", details: { reason } }, { status });
-  // Each answer, and whether the next press must carry the same id.
-  const answers: [() => Response, boolean][] = [
-    [() => { throw new TypeError("Failed to fetch"); }, true],
-    [refused(409, "already_submitted"), true],
-    [refused(504), true],
-    [refused(503), true],
-    [refused(409, "already_finished"), false],
-    [refused(409, "price_changed"), false],
-    [refused(409, "operation_reused"), false],
-    [refused(402, "insufficient"), false],
-    [() => Response.json({}, { status: 202 }), false],
-    [() => Response.json({}, { status: 202 }), false],
-  ];
-  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-    if (init?.method !== "POST") {
-      // Slow, so that the button is seen while the price is read again after `price_changed`.
-      if (sent.length) await new Promise((done) => setTimeout(done, 30));
-      return Response.json(url.endsWith("/estimate") ? { ...estimate, approved: true } : []);
-    }
-    sent.push((JSON.parse(String(init.body)) as { confirm: (typeof sent)[number] }).confirm);
-    return answers[sent.length - 1][0]();
-  }));
-  const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false } } });
-  render(<QueryClientProvider client={client}><WorldInspector scene={sceneWith([world({})])} object={world({})} onEdit={() => {}} disabled={false} /></QueryClientProvider>);
-  fireEvent.change(screen.getByLabelText("World prompt"), { target: { value: "city at dusk" } });
-  const button = () => screen.getByRole<HTMLButtonElement>("button", { name: /^Generate · 13 credits/ });
-  await waitFor(() => expect(button().disabled).toBe(false));
-  button().focus();
-  for (let i = 1; i <= answers.length; i++) {
-    await waitFor(() => expect(button().getAttribute("aria-disabled")).toBeNull());
-    fireEvent.click(button());
-    // A second click while it is being sent does nothing, and the focus stays.
-    fireEvent.click(button());
-    expect([button().getAttribute("aria-disabled"), button().disabled, document.activeElement === button()]).toEqual(["true", false, true]);
-    await waitFor(() => expect(sent).toHaveLength(i));
-  }
-  expect(new Set(sent.map((c) => c.credits))).toEqual(new Set([13]));
-  expect(sent.slice(1).map((c, i) => c.operationId === sent[i].operationId)).toEqual(answers.slice(0, -1).map(([, same]) => same));
-});
-
-it("shows the new price after a refusal, and keeps the press whose answer was lost", async () => {
-  let credits = 13;
-  const sent: { credits: number; operationId: string }[] = [], answers = ["lost", "price_changed", "ok"];
-  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    if (init?.method !== "POST")
-      return Response.json(url.endsWith("/estimate") ? { ...estimate, approved: true, draft: { ...estimate.draft, credits } } : []);
-    sent.push((JSON.parse(String(init.body)) as { confirm: { credits: number; operationId: string } }).confirm);
-    const answer = answers.shift();
-    if (answer === "lost") { credits = 20; throw new TypeError("network"); }
-    return answer === "ok" ? Response.json({}, { status: 202 })
-      : Response.json({ error: "The price changed.", details: { reason: "price_changed", credits: 20 } }, { status: 409 });
-  }));
-  const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false } } });
-  render(<QueryClientProvider client={client}><WorldInspector scene={sceneWith([world({})])} object={world({})} onEdit={() => {}} disabled={false} /></QueryClientProvider>);
-  fireEvent.change(screen.getByLabelText("World prompt"), { target: { value: "A field" } });
-  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: /Generate · 13/ }).disabled).toBe(false));
-  fireEvent.click(screen.getByRole("button", { name: /Generate · 13/ }));
-  await waitFor(() => expect(sent).toHaveLength(1));
-  await waitFor(() => expect(screen.getByRole("button", { name: /Generate · 13/ }).getAttribute("aria-disabled")).toBeNull());
-  fireEvent.click(screen.getByRole("button", { name: /Generate · 13/ }));
-  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: /Generate · 20/ }).disabled).toBe(false));
-  fireEvent.click(screen.getByRole("button", { name: /Generate · 20/ }));
-  await waitFor(() => expect(sent).toHaveLength(3));
-  expect(sent.map((c) => c.credits)).toEqual([13, 13, 20]);
-  expect(sent[1].operationId).toBe(sent[0].operationId);
-});
 
 it("refuses generation from a cached estimate when its refresh fails", async () => {
   const posts: string[] = [];

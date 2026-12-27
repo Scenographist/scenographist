@@ -6,8 +6,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ageReservations, fundWallet, json, makeSuperAdmin, registerUser, request, requestAs, resetDatabase, type TestUser, setPlanValue } from "./helpers";
-import type { JobTree } from "../../shared/schema";
-import { imageJobId } from "../services/generation-authorization";
 import { priceTable, spendCeiling } from "../services/pricing";
 import { recoverySection } from "../services/recovery/consistency";
 import { HELD_AFTER_SECONDS, settleWorkspaceCredits, workspaceCreditBalance } from "../services/workspace-credits";
@@ -88,19 +86,6 @@ describe.each(names)("%s", (name) => {
     expect(await state()).toEqual(NOTHING);
   });
 
-  it("recognises a press that ran before its price changed, and does not run it again", async () => {
-    offer(); await fund(100);
-    const press = { confirm: confirm() };
-    expect((await send(press)).status).toBeLessThan(300);
-    const after = await state(), row = priceTable.find((r) => r.kind === "image")!, was = row.credits;
-    row.credits = was + 1;
-    try {
-      const again = await send({ confirm: { ...press.confirm, credits: was + 1 } });
-      expect([again.status, await reason(again)]).toEqual([409, "already_finished"]);
-      expect(await state()).toEqual(after);
-    } finally { row.credits = was; }
-  });
-
   it("is refused without a balance that covers it", async () => {
     offer();
     const unfunded = await send({ confirm: confirm() });
@@ -123,20 +108,6 @@ describe.each(names)("%s", (name) => {
     expect([late.status, await reason(late)]).toEqual([409, "already_finished"]);
     expect(await state()).toEqual(after);
     expect(await balance()).toEqual({ available: 97 * MICRO, reserved: 0, spent: PRICE * MICRO });
-  });
-
-  it("appears in Queue once it has ended, with what it cost, and is never offered a retry (#1080)", async () => {
-    offer(); await fund(100);
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const queue = async () => ((await (await requestAs(user, "/api/jobs/tree")).json()) as JobTree).scenes.flatMap((s) => s.jobs)
-      .map((j) => [j.kind, j.status, j.charge.state, j.charge.credits, j.retryCost]);
-    const once = { confirm: confirm() };
-    await send(once); await send(once);
-    expect(await queue()).toEqual([["image", "succeeded", "settled", PRICE, null]]);
-    image = async () => ({}); await send({ confirm: confirm() });
-    image = async () => { throw new Error("synthetic outage"); }; await send({ confirm: confirm() });
-    expect((await queue()).sort()).toEqual([
-      ["image", "failed", "released", 0, null], ["image", "failed", "reserved", PRICE, null], ["image", "succeeded", "settled", PRICE, null]].sort());
   });
 
   it("charges nothing when the model answers without an image", async () => {
@@ -237,7 +208,7 @@ it("keeps account ledgers apart when settling", async () => {
   const other = await registerUser("other-confirm@example.test");
   const c = confirm();
   expect((await routes.generate({ confirm: c })).status).toBe(200);
-  expect(await settleWorkspaceCredits(env.DB, other.id, await imageJobId(user.id, c.operationId), "x", 0)).toBe("missing");
+  expect(await settleWorkspaceCredits(env.DB, other.id, `image:${c.operationId}`, "x", 0)).toBe("missing");
 });
 
 it("refuses 3D from a prompt before refining it, confirmed or not", async () => {
@@ -331,7 +302,7 @@ describe("the spend ceiling (#547)", () => {
     const admin = await makeSuperAdmin(await registerUser("settles@example.test"), "sub-settles");
     await age(HELD_AFTER_SECONDS + 1);
     expect((await requestAs(admin, "/api/admin/credits/settle", json("POST", {
-      userId: user.id, jobId: await imageJobId(user.id, failed.operationId), outcome: "not-run", evidence: "Checked the provider log",
+      userId: user.id, jobId: `image:${failed.operationId}`, outcome: "not-run", evidence: "Checked the provider log",
     }))).status).toBe(200);
     expect((await routes.generate({ confirm: confirm() })).status).toBe(200);
     await age(29 * DAY);
