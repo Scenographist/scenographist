@@ -47,8 +47,8 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0041 | on `main`, recently deleted | Lists still work; deleting is refused | **Deleted projects and scenes show again.** Restore or purge them first |
 | 0044, 0045 | #960, fleet fixture | Fleet fixture routes fail | Safe |
 | 0046 | #977, fleet keys and shares | Fleet fixture routes fail | Safe for the schema; the earlier Worker does not read the new tables |
-| 0047 | #943, reservation time | No credit can be reserved | Safe |
-| 0048 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
+| 0047 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
+| 0048 | #943, reservation time | No credit can be reserved | Safe |
 | 0057 | owner review comments (#1090, #1091) | The owner's review and take list fail; review links still work | Safe; the owner's comments on takes are kept but not shown |
 | 0058 | notices (#1093) | Notices are not stored; reviews and jobs still work | Safe |
 
