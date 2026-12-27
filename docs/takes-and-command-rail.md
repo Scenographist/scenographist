@@ -21,6 +21,18 @@ shows Current/Approved on tiles, a selected count, Clear and an explicit Compare
 selected that explains why it is off; Compare has compact A/B pickers, a
 difference count, an overlay colour legend and Home/End on the wipe.
 
+`POST /api/takes/:id/scene` with `{ requestId, title }` starts a separate scene
+from a take, in the same project. The take and its scene are only read. The new
+scene starts at revision 0 with the take's content as its Take 1; its files are
+referenced, not copied. It does not get review links, comments, the approval,
+saved viewpoints, jobs, export or CAD history, or the brief. A world that was
+still being generated when the take was saved is not shown as generating in the
+new scene. The request uses the receipt of `docs/free-scene-creation.md`: the same
+`requestId` returns the same scene, a changed request is refused (409), and
+`GET /api/scene-creations/:requestId` answers after a lost reply. A take that
+breaks today's scene rules or limits is refused (422) and nothing is written.
+No screen offers this yet.
+
 The command rail pickers move with ↑ ↓ and pick with Enter; Escape closes a
 picker, then cancels planning (a late response is ignored), then clears the card.
 A failed propose keeps the text and the previous card (labelled as kept) and
