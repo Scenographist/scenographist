@@ -25,7 +25,8 @@ These are facts, not approvals. How long each kind of data may be kept is the ow
 
 1. **Generated files outlive their scene and project.** When either goes for good, its rows go. Its models, worlds,
    layouts, publications and packages stay in storage, without a row that points to them. Only their owner could
-   read them, by exact address. (#1373)
+   read them, by exact address. (#1373) Images made in a chat do go, with the chat or the project, unless something
+   else uses them. Images a person added to a message stay.
 2. **A prompt outlives its scene.** A render request stays, with its prompt, until its project is deleted.
 3. **Failed queue messages carry the prompt.** Cloudflare deletes them after 4 days. Deleting the scene or project
    does not remove them earlier.
