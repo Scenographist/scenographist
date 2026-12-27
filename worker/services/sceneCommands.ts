@@ -629,8 +629,8 @@ export async function applyCommand(
     throw ops.length ? new ApiError(429, `The scene was changed, but no object was generated. ${error.message}`, error.details) : error;
   }
   if (jobs.length)
-    await env.DB.prepare("UPDATE scene_commands SET credits_charged = ? WHERE id = ?")
-      .bind(jobs.reduce((sum, job) => sum + (job.costCredits ?? 0), 0), commandId)
+    await env.DB.prepare("UPDATE scene_commands SET credits_charged = ? WHERE id = ? AND user_id = ?")
+      .bind(jobs.reduce((sum, job) => sum + (job.costCredits ?? 0), 0), commandId, userId)
       .run();
   const summary = operations.map((r) => r.summary).join("; ");
   const take = await createTake(env, userId, sceneId, {
