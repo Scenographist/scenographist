@@ -70,6 +70,11 @@ function settingLimit(setting: string | undefined): number | null {
   return limit;
 }
 
+/** The limit for everyone, as a figure. A setting that cannot be used refuses every upload. */
+export function everyonesLimit(env: Pick<Env, "ACCOUNT_STORAGE_LIMIT_BYTES">): number | null {
+  try { return settingLimit(env.ACCOUNT_STORAGE_LIMIT_BYTES); } catch { return 0; }
+}
+
 async function limits(env: Pick<Env, "DB" | "ACCOUNT_STORAGE_LIMIT_BYTES">, userId: string) {
   const everyone = settingLimit(env.ACCOUNT_STORAGE_LIMIT_BYTES);
   const account = await accountPlan(env.DB, userId);
@@ -80,12 +85,19 @@ async function limits(env: Pick<Env, "DB" | "ACCOUNT_STORAGE_LIMIT_BYTES">, user
 /** What Settings shows: the same count and the same limit that decide an upload. */
 export async function storageStatus(env: Pick<Env, "BUCKET" | "DB" | "ACCOUNT_STORAGE_LIMIT_BYTES">, userId: string) {
   const asOf = new Date().toISOString();
-  const [{ limit }, measured] = await Promise.all([limits(env, userId), measureStorage(env, userId)]);
-  return { ...measured, limitBytes: limit, asOf };
+  const [{ limit }, measured, uploading] = await Promise.all([
+    limits(env, userId), measureStorage(env, userId),
+    env.DB.prepare("SELECT SUM(bytes) AS n FROM storage_holds WHERE user_id = ? AND expires_at > ?").bind(userId, Math.floor(Date.now() / 1000)).first<number>("n"),
+  ]);
+  /** `uploadingBytes`: room taken by uploads that are not done, or were cut off less than an hour ago. */
+  return { ...measured, uploadingBytes: uploading ?? 0, limitBytes: limit, asOf };
 }
 
 /** An upload that takes longer than this no longer counts as being written. */
 const HOLD_SECONDS = 60 * 60;
+
+/** How long to wait for another upload that may be refused, and how often. */
+const WAIT_MS = 400, TRIES = 3;
 
 /**
  * Write a file of `incoming` bytes, or refuse it when it does not fit.
@@ -94,6 +106,9 @@ const HOLD_SECONDS = 60 * 60;
  * and the ones before it. A hold is given back only after its file is stored, so
  * whoever counts next sees the hold or the file. It may see both for a moment and
  * refuse a file that would just have fitted; it never lets one through too many.
+ *
+ * When only another upload is in the way, that one may be about to be refused
+ * itself, so it is looked at again.
  */
 export async function withStorageRoom<T>(
   env: Pick<Env, "BUCKET" | "DB" | "ACCOUNT_STORAGE_LIMIT_BYTES">,
@@ -104,6 +119,17 @@ export async function withStorageRoom<T>(
 ): Promise<T> {
   const { everyone, account, limit } = await limits(env, userId);
   if (limit === null) return write();
+  const refused = (used: number, uploading: boolean) => {
+    const refusal = limitRefusal(account, "storage.bytes", used, incoming)?.details as PlanRefusal | undefined;
+    return new ApiError(413, uploading
+      ? "Another upload to your account is still running, and this file does not fit next to it. Try again when it is done. An upload that was cut off takes up its room for an hour."
+      : "This file does not fit in your account's storage. Delete files you no longer need, then try again.", {
+      ...(refusal ?? { reason: "plan_limit", entitlement: "storage.bytes", plan: account.plan, upgradeTo: null, resetsAt: null }),
+      // A larger plan does not help against the limit for everyone.
+      ...(everyone !== null && used + incoming > everyone ? { upgradeTo: null } : {}),
+      limit, used,
+    } satisfies PlanRefusal);
+  };
   const now = Math.floor(Date.now() / 1000);
   const [, held] = await env.DB.batch<{ id: number }>([
     env.DB.prepare("DELETE FROM storage_holds WHERE user_id = ? AND expires_at <= ?").bind(userId, now),
@@ -111,16 +137,13 @@ export async function withStorageRoom<T>(
   ]);
   const { id } = held.results[0];
   try {
-    const writing = (await env.DB.prepare("SELECT SUM(bytes) AS n FROM storage_holds WHERE user_id = ? AND id < ?").bind(userId, id).first<number>("n")) ?? 0;
-    const used = (await measureStorage(env, userId, replaces)).usedBytes + writing;
-    if (used + incoming > limit) {
-      const refusal = limitRefusal(account, "storage.bytes", used, incoming)?.details as PlanRefusal | undefined;
-      throw new ApiError(413, "This file does not fit in your account's storage. Delete files you no longer need, then try again.", {
-        ...(refusal ?? { reason: "plan_limit", entitlement: "storage.bytes", plan: account.plan, upgradeTo: null, resetsAt: null }),
-        // A larger plan does not help against the limit for everyone.
-        ...(everyone !== null && used + incoming > everyone ? { upgradeTo: null } : {}),
-        limit, used,
-      } satisfies PlanRefusal);
+    for (let attempt = 1; ; attempt += 1) {
+      const writing = (await env.DB.prepare("SELECT SUM(bytes) AS n FROM storage_holds WHERE user_id = ? AND id < ?").bind(userId, id).first<number>("n")) ?? 0;
+      const used = (await measureStorage(env, userId, replaces)).usedBytes;
+      if (used + writing + incoming <= limit) break;
+      const uploading = used + incoming <= limit;
+      if (!uploading || attempt === TRIES) throw refused(used + writing, uploading);
+      await new Promise((resolve) => setTimeout(resolve, WAIT_MS));
     }
     return await write();
   } finally {

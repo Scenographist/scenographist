@@ -13,13 +13,17 @@ import { PROJECT_FILE_SOURCE } from "./file-scan";
 import { projectFilePrefix } from "./projectFiles";
 import { accountFiles } from "./storage-limit";
 
-interface Table { where?: string; omit?: string[]; page?: number }
+interface Table {
+  where?: string; omit?: string[]; page?: number;
+  /** For a table without row ids: a text column that differs in every row of one account. */
+  by?: string;
+}
 const OF_MY_SCENES = "scene_id IN (SELECT id FROM scenes WHERE user_id = ?1)";
 const OF_MY_PIECES = "piece_id IN (SELECT id FROM build_pieces WHERE user_id = ?1)";
 /** Rows that hold a whole scene: few at a time. */
 const LARGE = 10;
 
-/** Tables in the archive. `omit` names secrets and what belongs to someone else. */
+/** Tables in the archive. `omit` names secrets, what belongs to someone else, and what an operator typed. */
 export const EXPORTED: Record<string, Table> = {
   users: { where: "id = ?1", omit: ["password_hash"] },
   projects: {}, project_chats: {}, chat_messages: {}, project_versions: {}, tasks: {}, sprints: {},
@@ -30,8 +34,8 @@ export const EXPORTED: Record<string, Table> = {
   review_links: { omit: ["token_hash", "password_hash"] }, review_comments: {}, review_decisions: {}, review_viewpoints: {},
   api_tokens: { omit: ["token_hash"] }, mcp_proposals: { page: 50 }, scene_links: {}, oauth_audit: {},
   sessions: { omit: ["id"] }, password_resets: { omit: ["id"] },
-  workspace_credit_wallets: {}, workspace_credit_reservations: {}, credit_ledger: { omit: ["actor_user_id"] }, credit_lots: {}, credit_disputes: {},
-  usage_events: { omit: ["reported_by"] }, usage_counters: {}, plan_overrides: { omit: ["granted_by"] }, account_deletions: {},
+  workspace_credit_wallets: {}, workspace_credit_reservations: { by: "job_id" }, credit_ledger: { omit: ["actor_user_id", "reason"] }, credit_lots: {}, credit_disputes: { by: "id" },
+  usage_events: { omit: ["reported_by"] }, usage_counters: {}, plan_overrides: { omit: ["granted_by", "reason"] }, account_deletions: {},
 };
 
 /** Tables that name an account and are left out, with the reason. */
@@ -47,15 +51,15 @@ export const NOT_EXPORTED: Record<string, string> = {
 
 /** One table as a JSON list, read a page at a time. */
 async function* rows(db: D1Database, name: string, userId: string): AsyncGenerator<Uint8Array> {
-  const { where = "user_id = ?1", omit = [], page = 200 } = EXPORTED[name];
+  const { where = "user_id = ?1", omit = [], page = 200, by = "rowid" } = EXPORTED[name];
   const text = new TextEncoder();
-  let after = -1, first = true;
+  let after: unknown = by === "rowid" ? -1 : "", first = true;
   yield text.encode("[");
   for (;;) {
-    const { results } = await db.prepare(`SELECT rowid AS _row, * FROM ${name} WHERE ${where} AND rowid > ?2 ORDER BY rowid LIMIT ?3`)
+    const { results } = await db.prepare(`SELECT ${by} AS _row, * FROM ${name} WHERE ${where} AND ${by} > ?2 ORDER BY ${by} LIMIT ?3`)
       .bind(userId, after, page).all<Record<string, unknown>>();
     for (const { _row, ...row } of results) {
-      after = _row as number;
+      after = _row;
       for (const column of omit) delete row[column];
       yield text.encode(`${first ? "\n" : ",\n"}${JSON.stringify(row)}`);
       first = false;

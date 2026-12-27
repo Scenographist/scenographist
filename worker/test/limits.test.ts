@@ -99,7 +99,7 @@ it("shows the same figure and limit that decide an upload", async () => {
     await env.BUCKET.put(`users/${alice.id}/${path}`, bytes(size, 1));
   await env.BUCKET.put(`project-estimates/${alice.id}/${project}/a`, bytes(9, 1));
   const shown = await status(on);
-  expect(shown).toEqual({ usedBytes: 243, limitBytes: LIMIT, asOf: expect.any(String),
+  expect(shown).toEqual({ usedBytes: 243, uploadingBytes: 0, limitBytes: LIMIT, asOf: expect.any(String),
     byCategory: { uploads: 120, images: 3, exports: 40, generated: 63, estimates: 9, other: 8 } });
   expect(await status(env as Env)).toMatchObject({ usedBytes: 243, limitBytes: null });
   expect((await send(alice, files, "POST", bytes(LIMIT - 243 + 1, 2), on)).status).toBe(413);
@@ -120,6 +120,35 @@ it("never passes the limit with several uploads at once, and gives the room back
   const bobs = `/api/projects/${await projectOf(bob)}/files`;
   expect((await send(bob, bobs, "POST", bytes(LIMIT, 1), on)).status).toBe(201);
   expect((await send(alice, files, "POST", bytes(1, 99), on)).status).toBe(413);
+});
+
+it("lets a file that fits through next to one that is refused, and says when another upload is in the way", async () => {
+  const alice = await registerUser("alice@example.com"), files = `/api/projects/${await projectOf(alice)}/files`;
+  const on = withSettings({ ACCOUNT_STORAGE_LIMIT_BYTES: String(LIMIT) });
+  const status = async () => (await (await app.fetch(new Request(`${TEST_ORIGIN}/api/account/storage`, { headers: { Cookie: alice.cookie } }), on)).json()) as Record<string, unknown>;
+  // Larger than everything the account may store. It takes the room only while it is looked at.
+  const [large, small] = await Promise.all([send(alice, files, "POST", bytes(LIMIT + 1, 1), on), send(alice, files, "POST", bytes(100, 2), on)]);
+  expect([large.status, small.status]).toEqual([413, 201]);
+  // One that is about to be refused itself: its room is free again a moment later.
+  const hold = await env.DB.prepare("INSERT INTO storage_holds (user_id, bytes, expires_at) VALUES (?, 850, 9999999999) RETURNING id").bind(alice.id).first<number>("id");
+  expect(await status()).toMatchObject({ usedBytes: 100, uploadingBytes: 850 });
+  const freed = new Promise((done) => setTimeout(done, 200)).then(() => env.DB.prepare("DELETE FROM storage_holds WHERE id = ?").bind(hold).run());
+  expect((await send(alice, files, "POST", bytes(200, 3), on)).status).toBe(201);
+  await freed;
+  // One that goes on.
+  await env.DB.prepare("INSERT INTO storage_holds (user_id, bytes, expires_at) VALUES (?, 700, 9999999999)").bind(alice.id).run();
+  const waiting = await send(alice, files, "POST", bytes(100, 4), on);
+  expect([waiting.status, ((await waiting.json()) as { error: string }).error]).toEqual([413, expect.stringContaining("Another upload")]);
+  const full = await send(alice, files, "POST", bytes(800, 5), on);
+  expect(((await full.json()) as { error: string }).error).toContain("Delete files");
+});
+
+it("answers the same file sent twice at once with the one that was stored", async () => {
+  const alice = await registerUser("alice@example.com"), files = `/api/projects/${await projectOf(alice)}/files`;
+  const on = withSettings({ ACCOUNT_STORAGE_LIMIT_BYTES: String(LIMIT) });
+  const both = await Promise.all([1, 2].map(() => send(alice, files, "POST", bytes(600, 1), on)));
+  expect(both.map((r) => r.status).sort()).toEqual([200, 201]);
+  expect(await stored(alice)).toBe(600);
 });
 
 it("gives the room back when the file cannot be stored", async () => {

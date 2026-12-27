@@ -9,7 +9,7 @@
  */
 import type { Env } from "../env";
 import { ApiError } from "../lib/errors";
-import { priceUsage, scopeOf, tariffByVersion, type UsageLine } from "../../shared/pricing/tariff";
+import { priceUsage, tariffByVersion, usagePair, type UsageLimits, type UsageLine } from "../../shared/pricing/tariff";
 import type { UsageReport } from "../../shared/usage";
 import { settleWorkspaceCredits, type SettlementStatus } from "./workspace-credits";
 
@@ -45,7 +45,7 @@ export async function recordUsage(db: D1Database, source: UsageSource, report: U
  */
 export type UsageSettlement =
   | { status: SettlementStatus; charged: number }
-  | { status: "held"; reason: "usage_missing" | "usage_unpriced" | "usage_out_of_scope" }
+  | { status: "held"; reason: "usage_missing" | "usage_unpriced" | "usage_out_of_scope" | "usage_over_limit" }
   | { status: "fixed" | "missing" };
 
 /** Settles a metered job that has ended. Call it only once no attempt can still finish. */
@@ -61,12 +61,14 @@ export async function settleUsage(db: D1Database, userId: string, jobId: string,
   const tariff = tariffByVersion(reserved.rate_version);
   if (!tariff) return { status: "held", reason: "usage_unpriced" };
 
-  const scope: string[] = JSON.parse(reserved.usage_scope);
+  const limits: UsageLimits = JSON.parse(reserved.usage_scope);
   const used = events.results;
-  if (scopeOf(used).some((pair) => !scope.includes(pair))) return { status: "held", reason: "usage_out_of_scope" };
+  if (used.some((line) => !Object.hasOwn(limits, usagePair(line)))) return { status: "held", reason: "usage_out_of_scope" };
+  // A signature shows which node answered, not that it counted well. A person looks at an amount the job cannot have used.
+  if (used.some((line) => line.quantity > limits[usagePair(line)])) return { status: "held", reason: "usage_over_limit" };
   const done = used.filter((line) => line.outcome === "completed");
   // A finished job needs exactly one accepted attempt, with every priced unit measured.
-  if (ended === "completed" && (new Set(done.map((l) => l.attempt_id)).size !== 1 || scopeOf(done).length !== scope.length))
+  if (ended === "completed" && (new Set(done.map((l) => l.attempt_id)).size !== 1 || done.length !== Object.keys(limits).length))
     return { status: "held", reason: "usage_missing" };
   const customerPaysFailures = tariff.failedAttempts === "customer";
   if (ended === "failed" && !used.length && customerPaysFailures) return { status: "held", reason: "usage_missing" };

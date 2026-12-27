@@ -18,10 +18,14 @@ archive, made once a day, that expired.
 sheets, review links and comments, estimates, token and session dates, credits and usage, and every file
 under the account's folders. Things in Recently deleted are in it too, with `deleted_at`.
 
-**Left out:** passwords, tokens and session ids, the names of operators, and the tables in `NOT_EXPORTED`
+**Left out:** passwords, tokens and session ids, the names of operators and the reasons they typed, and the tables in `NOT_EXPORTED`
 (`worker/services/account-export.ts`), each with its reason. A test fails when a new table names an account
 and is in neither list. Also left out: private copies of uploads that wait for a safety check or were
 refused by one, and files whose check was withdrawn.
+
+**Owner decisions, not taken here:** whether the password is asked again before a download, whether each
+download is recorded, and whether there should be a link that expires or a limit of one export a day.
+[#1118](https://github.com/Scenographist/scenographist/issues/1118) stays open for these.
 
 **Limits:**
 - Comments that a client left on a review link are included, with the name the client typed.
