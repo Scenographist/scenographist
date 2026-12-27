@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { applyOps, type Scene, type SceneObject } from "@shared/scene";
+import { applyOps, type Scene, type SceneObject, type SceneOp } from "@shared/scene";
 import type { GenerationJob } from "@shared/dress";
 import { sceneOutboxes } from "@/lib/scene-outbox";
 import { beforeFinish, CompareButton, FinishCompare, FinishedNote, takeOutOps, type PutIn } from "./finish-compare";
@@ -56,7 +56,7 @@ function open(scene = start, jobs = [job()], answer?: (url: string, server: { sc
     const plinth = data!.objects.find((o) => o.id === "Plinth");
     return <>
       {plinth && <FinishedNote object={plinth} jobs={jobs} putIn={putIn} onCompare={setComparing} />}
-      <FinishCompare scene={data!} job={jobs.find((j) => j.id === comparing)} putIn={putIn} onPutIn={(id, before) => setPutIn((all) => ({ ...all, [id]: before }))}
+      <FinishCompare scene={data!} job={jobs.find((j) => j.id === comparing)} jobs={jobs} putIn={putIn} onPutIn={(id, before) => setPutIn((all) => ({ ...all, [id]: before }))}
         onClose={() => setComparing(null)} assetUrl={(key) => key} />
     </>;
   }
@@ -197,6 +197,127 @@ it("waits for an edit that is not saved, and says when Undo itself is not saved 
   expect(button("Put it in the scene · free").disabled).toBe(true);
   expect(sent.filter((s) => s.url.endsWith("/choose"))).toHaveLength(1);
   await act(() => outbox.discard());
+});
+
+const look = async () => fireEvent.click(await screen.findByRole("button", { name: "Look again or undo" }));
+const shut = () => fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
+const step = (scene: Scene, ...ops: SceneOp[]): Scene => ({ ...applyOps(scene, ops), revision: scene.revision + 1 });
+const give = (asset: string): SceneOp => ({ type: "set asset", id: "Plinth", asset });
+const entry = (revision: number, ...ops: SceneOp[]) => ({ revision, ops });
+
+it("forgets what was there before once another model took its place, also when that one is gone again", async () => {
+  const { server, show, sent } = open();
+  press();
+  await waitFor(() => expect(said()).toMatch(IN));
+  await show(step(server.scene, give("users/u/models/b.glb")));
+  await show(choose(server));
+  expect(said()).toContain("The object was changed since, so it cannot be undone here.");
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  shut();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.queryByRole("button", { name: "Look again or undo" })).toBeNull();
+  expect(sent).toHaveLength(1);
+});
+
+it("asks the log before a later Undo, for a model that came and went unseen", async () => {
+  const J1 = give("users/u/models/j1.glb");
+  const { server, show, sent, plinth } = open(start, [job()], (url) => url.includes("/ops?since=7") ? Response.json([entry(8, J1), entry(9, give("users/u/models/b.glb")), entry(10, J1)]) : undefined);
+  press();
+  await waitFor(() => expect(said()).toMatch(IN));
+  await show({ ...server.scene, revision: 10 });
+  fireEvent.click(button("Undo"));
+  expect((await screen.findByRole("alert")).textContent).toBe("The object has held another model since. Nothing was undone.");
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  expect(plinth().asset).toBe("users/u/models/j1.glb");
+  expect(sent).toHaveLength(1);
+});
+
+it("keeps Undo when Undo itself is refused", async () => {
+  let refuse = true;
+  const { plinth } = open(start, [job()], (url) => url.endsWith("/ops") && refuse ? Response.json({ error: "Not allowed right now." }, { status: 422 }) : undefined);
+  press();
+  await waitFor(() => expect(said()).toMatch(IN));
+  fireEvent.click(button("Undo"));
+  expect((await screen.findByRole("alert")).textContent).toBe("Not allowed right now. Nothing was undone.");
+  refuse = false;
+  fireEvent.click(button("Undo"));
+  await waitFor(() => expect(said()).toMatch(/^Undone\./));
+  expect(plinth().asset).toBeNull();
+});
+
+it("speaks of locked parts only when one is locked, and puts back the match of a part matched again since", async () => {
+  const scene = { ...start, objects: [object("Plinth", { asset: "old" }), part("Cap", 2), part("Base", 0)] };
+  const { server, show, plinth } = open(scene);
+  press();
+  await waitFor(() => expect(said()).toMatch(IN));
+  const cap = server.scene.objects[1].params;
+  await show(step(server.scene, { type: "remove", id: "Base" }, { type: "set params", id: "Cap", params: { ...cap, meshRef: 5, sourceNodeIndex: 9 } }));
+  expect(said()).not.toContain("locked");
+  await show(step(server.scene, { type: "set locked", id: "Cap", locked: true }));
+  expect(said()).toContain("Its parts are locked");
+  await show(step(server.scene, { type: "set locked", id: "Cap", locked: false }));
+  fireEvent.click(button("Undo"));
+  await waitFor(() => expect(said()).toMatch(/^Undone\./));
+  expect(plinth().asset).toBe("old");
+  expect(server.scene.objects[1].params).toEqual(scene.objects[1].params);
+});
+
+it("does not take an earlier refusal for this Undo's", async () => {
+  let offline = false;
+  const { outbox, plinth } = open(start, [job()], (url) => { if (offline) throw new TypeError("Failed to fetch"); return undefined; });
+  press();
+  await waitFor(() => expect(said()).toMatch(IN));
+  await act(() => outbox.edit([{ type: "rename", id: "Nobody", name: "x" }]));
+  expect(outbox.snapshot().refused).not.toBeNull();
+  offline = true;
+  fireEvent.click(button("Undo"));
+  await waitFor(() => expect(said()).toMatch(/^Undone here, not saved yet\./));
+  expect(screen.queryByRole("alert")).toBeNull();
+  offline = false;
+  await act(() => outbox.retry());
+  await waitFor(() => expect(said()).toMatch(/^Undone\. What was there before is back\./));
+  expect(plinth().asset).toBeNull();
+});
+
+it("finds a lost answer in the log when another edit came on top, and claims nothing while the log cannot be read", async () => {
+  let readable = false;
+  const { server, plinth } = open(start, [job()], (url, server) => {
+    if (url.endsWith("/choose")) { choose(server); server.scene = step(server.scene, { type: "rename", id: "Bench", name: "Long bench" }); throw new TypeError("Failed to fetch"); }
+    if (url.includes("/ops?since=7")) return readable ? Response.json([entry(8, give("users/u/models/j1.glb")), entry(9, { type: "rename", id: "Bench", name: "Long bench" })]) : new Response("", { status: 503 });
+    return undefined;
+  });
+  press();
+  await waitFor(() => expect(said()).toMatch(IN));
+  expect(said()).toContain("It is not known yet if it was put in from here, so there is no Undo.");
+  readable = true;
+  shut();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await look();
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(said()).toMatch(/^Undone\./));
+  expect(plinth()).toMatchObject({ asset: null, status: "blockout" });
+  expect(server.scene.objects[1].name).toBe("Long bench");
+});
+
+it("stays open while it is being put in, and lets go when no answer comes", async () => {
+  let answer!: (late: Response) => void;
+  const { client, server } = open(start, [job()], (url) => url.endsWith("/choose") ? new Promise<Response>((done) => { answer = done; }) : undefined);
+  vi.useFakeTimers();
+  try {
+    press();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent.click(button("Close"));
+    expect(said()).toContain("Putting it in the scene…");
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(screen.getByRole("alert").textContent).toBe("There is no answer yet. It is not known if it was put in. You can press again: it cannot go in twice.");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // One that comes after all is still shown, with its Undo.
+    await act(async () => { answer(Response.json(choose(server))); await vi.advanceTimersByTimeAsync(100); });
+    expect(client.getQueryData<Scene>(KEY)?.revision).toBe(8);
+    expect(button("Look again or undo")).toBeTruthy();
+  } finally { vi.useRealTimers(); }
 });
 
 it("replaces a view whose 3D or model is lost with words, the picture and another try; the choice stays", () => {

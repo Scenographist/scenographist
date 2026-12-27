@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { fitRatio, type GenerationJob } from "@shared/dress";
-import { applyOps, lockViolation, meshPartsOf, objectBox, paletteOf, PARTS_MATERIALS_KEY, type Scene, type SceneObject, type SceneOp } from "@shared/scene";
+import { applyOps, lockViolation, meshPartsOf, objectBox, paletteOf, PARTS_MATERIALS_KEY, type Scene, type SceneLog, type SceneObject, type SceneOp } from "@shared/scene";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { toast } from "@/hooks/use-toast";
@@ -19,12 +19,14 @@ import { Viewport } from "./viewport";
 
 /** What an object held before a result was put in. A new model unmatches the object's parts, so their matches are here too. */
 export interface BeforeFinish {
+  /** The revision it was read from. */
+  revision: number;
   asset: string | null;
   status: SceneObject["status"];
   parts: { id: string; match: Record<string, unknown> }[];
 }
-/** By job: what this page put in, and can still take out. */
-export type PutIn = Record<string, BeforeFinish>;
+/** By job: what this page put in, and can still take out. Null once the object has held another model since. */
+export type PutIn = Record<string, BeforeFinish | null>;
 
 const usable = (job: GenerationJob) => job.kind === "object" && job.status === "succeeded" && !!job.assetKey && !job.supersededBy;
 const statusOf = (job: GenerationJob) => job.quality ?? "draft";
@@ -32,11 +34,14 @@ const matched = (scene: Scene, objectId: string) => meshPartsOf(scene.objects, o
 
 export function beforeFinish(scene: Scene, object: SceneObject): BeforeFinish {
   return {
+    revision: scene.revision,
     asset: object.asset,
     status: object.status,
     parts: matched(scene, object.id).map(({ id, params }) => ({ id, match: { meshRef: params.meshRef, ...("sourceNodeIndex" in params && { sourceNodeIndex: params.sourceNodeIndex }) } })),
   };
 }
+// A lock refuses a part's match, and would take the whole Undo with it.
+const lockedPart = (scene: Scene, part: SceneObject) => !!lockViolation(scene, part, "set params");
 /** Only the model, the status and the parts' matches go back: a size, name or material changed since stays. */
 export function takeOutOps(scene: Scene, objectId: string, before: BeforeFinish): SceneOp[] {
   return [
@@ -44,12 +49,23 @@ export function takeOutOps(scene: Scene, objectId: string, before: BeforeFinish)
     { type: "set status", id: objectId, status: before.status },
     ...before.parts.flatMap(({ id, match }): SceneOp[] => {
       const part = scene.objects.find((o) => o.id === id);
-      // A lock refuses this one, and would take the whole Undo with it.
-      return part && part.params.meshRef === null && !lockViolation(scene, part, "set params")
-        ? [{ type: "set params", id, params: { ...part.params, ...match } }] : [];
+      if (!part || lockedPart(scene, part)) return [];
+      // A split of the finished model may have matched it since: that match belongs to the model going out.
+      const { sourceNodeIndex, ...params } = part.params;
+      return [{ type: "set params", id, params: { ...params, ...match } }];
     }),
   ];
 }
+/** From the scene's log: whether this result went in right after `revision`, and whether the object was given a model again later. Null when it cannot be read. */
+async function sincePut(sceneId: string, job: GenerationJob, revision: number) {
+  try {
+    const log = await (await apiRequest("GET", `/api/scenes/${sceneId}/ops?since=${revision}`)).json() as SceneLog[];
+    const given = log.flatMap((entry) => entry.ops.flatMap((op) => op.type === "set asset" && op.id === job.objectId ? [{ revision: entry.revision, asset: op.asset }] : []));
+    return { putIn: given[0]?.revision === revision + 1 && given[0].asset === job.assetKey, again: given.length > 1 };
+  } catch { return null; }
+}
+/** How long the sheet waits for an answer. It cannot be closed meanwhile: an edit made then would be refused. */
+const ANSWER_MS = 20_000;
 
 /** The way in, on one finished result: compare it, or come back to one that was put in here. Null when there is neither. */
 export function CompareButton({ object, job, putIn, onCompare, className }: { object: SceneObject; job: GenerationJob; putIn: PutIn; onCompare: (jobId: string) => void; className?: string }) {
@@ -127,12 +143,14 @@ function ObjectView({ heading, scene, picture, assetUrl, children }: { heading: 
   );
 }
 
-export function FinishCompare({ scene, job, putIn, onPutIn, onClose, assetUrl }: {
+export function FinishCompare({ scene, job, jobs, putIn, onPutIn, onClose, assetUrl }: {
   scene: Scene;
   /** The result being compared; undefined while this is closed. */
   job: GenerationJob | undefined;
+  /** All of this scene's. */
+  jobs: GenerationJob[];
   putIn: PutIn;
-  onPutIn: (jobId: string, before: BeforeFinish) => void;
+  onPutIn: (jobId: string, before: BeforeFinish | null) => void;
   onClose: () => void;
   assetUrl: (key: string) => string;
 }) {
@@ -140,7 +158,7 @@ export function FinishCompare({ scene, job, putIn, onPutIn, onClose, assetUrl }:
   const client = useQueryClient(), box = sceneOutboxes(client).for(scene.id);
   const edits = useSyncExternalStore(box.subscribe, box.snapshot);
   const [busy, setBusy] = useState<"put" | "undo" | null>(null), working = useRef(false);
-  const [problem, setProblem] = useState<{ of: "put" | "undo"; text: string } | null>(null), 
+  const [problem, setProblem] = useState<{ of: "put" | "undo"; text: string } | null>(null),
     // The revision Undo was pressed on: while the scene still shows it, with an edit waiting, that is not saved.
     [undone, setUndone] = useState<number | null>(null);
   const status = useRef<HTMLDivElement>(null), shown = useRef(job?.id), name = useRef("");
@@ -153,15 +171,27 @@ export function FinishCompare({ scene, job, putIn, onPutIn, onClose, assetUrl }:
   const before = job && putIn[job.id];
   const undoable = there && before && object.status === statusOf(job) ? before : undefined;
 
-  // An answer can be lost after the server put it in. The very next revision holding this result is that press.
-  const pressed = useRef<{ job: GenerationJob; revision: number; before: BeforeFinish } | null>(null);
-  const settle = (next: Scene) => {
-    const was = pressed.current;
-    if (!was || next.revision !== was.revision + 1 || next.objects.find((o) => o.id === was.job.objectId)?.asset !== was.job.assetKey) return;
-    pressed.current = null;
-    onPutIn(was.job.id, was.before);
+  // An answer can be lost after the server put it in. Right after the revision it was pressed on, this result is that press.
+  const [pressed, setPressed] = useState<{ job: GenerationJob; before: BeforeFinish } | null>(null);
+  const settle = async (was: NonNullable<typeof pressed>, next: Scene) => {
+    const { job, before } = was;
+    if (next.revision <= before.revision || next.objects.find((o) => o.id === job.objectId)?.asset !== job.assetKey) return;
+    // Somebody else's edit may have come on top before this page read the scene again: the log tells them apart.
+    const since = next.revision === before.revision + 1 ? { putIn: true, again: false } : await sincePut(scene.id, job, before.revision);
+    if (!since) return;
+    setPressed((now) => now === was ? null : now);
+    if (since.putIn) onPutIn(job.id, since.again ? null : before);
   };
-  useEffect(() => settle(scene), [scene]);
+  useEffect(() => { if (pressed) void settle(pressed, scene); }, [pressed, scene, job?.id]);
+  // Another model took this one's place, so what was there before it is no longer the step back.
+  // An Undo not saved yet may still be refused, so only the saved scene counts.
+  useEffect(() => {
+    const saved = box.busy ? undefined : client.getQueryData<Scene>(["/api/scenes", scene.id]);
+    for (const { id, objectId, assetKey } of jobs) {
+      const holds = putIn[id] && saved?.objects.find((o) => o.id === objectId);
+      if (holds && holds.asset !== assetKey) onPutIn(id, null);
+    }
+  }, [scene, edits, jobs, putIn]);
 
   const run = async (what: "put" | "undo", work: () => Promise<string | null>) => {
     if (working.current) return;
@@ -177,24 +207,42 @@ export function FinishCompare({ scene, job, putIn, onPutIn, onClose, assetUrl }:
     else if (text) toast({ title: what === "put" ? "The finished object was not put in" : "Undo was not saved", description: text, variant: "destructive" });
   };
   const put = () => run("put", async () => {
-    pressed.current = { job: job!, revision: scene.revision, before: beforeFinish(scene, object!) };
+    const press = { job: job!, before: beforeFinish(scene, object!) };
+    let late: ReturnType<typeof setTimeout> | undefined;
+    setPressed(press);
     try {
-      const next = await (await apiRequest("POST", `/api/jobs/${job!.id}/choose`, { baseRevision: scene.revision })).json() as Scene;
-      settle(next);
-      client.setQueryData<Scene>(["/api/scenes", scene.id], box.read(next));
+      const next = await Promise.race([
+        apiRequest("POST", `/api/jobs/${job!.id}/choose`, { baseRevision: scene.revision }).then(async (answer) => {
+          const next = await answer.json() as Scene;
+          // Here, so an answer after the wait is still shown: the next edit needs its revision.
+          client.setQueryData<Scene>(["/api/scenes", scene.id], box.read(next));
+          return next;
+        }),
+        new Promise<never>((_, reject) => { late = setTimeout(() => reject(new Error("There is no answer yet.")), ANSWER_MS); }),
+      ]);
+      await settle(press, next);
       return null;
     } catch (error) {
       const code = errorStatus(error), refused = !!code && code < 500 && code !== 408;
-      if (refused) pressed.current = null;
+      if (refused) setPressed(null);
       void client.invalidateQueries({ queryKey: ["/api/scenes", scene.id] });
       return `${serverReason(error instanceof Error ? error.message : "")} ${refused ? "Nothing was put in the scene." : "It is not known if it was put in. You can press again: it cannot go in twice."}`;
+    } finally {
+      clearTimeout(late);
     }
   });
   const undo = () => run("undo", async () => {
     const revision = scene.revision;
+    // Another model may have come and gone without this page seeing it.
+    if (revision > undoable!.revision + 1 && (await sincePut(scene.id, job!, undoable!.revision))?.again) {
+      onPutIn(job!.id, null);
+      return "The object has held another model since. Nothing was undone.";
+    }
+    // An earlier refusal stays up until it is dismissed: it is not this one's.
+    const earlier = box.snapshot().refused;
     await box.editAt(revision, takeOutOps(scene, object!.id, undoable!));
     const after = box.snapshot();
-    if (after.refused) return `${after.refused.message.replace(/\.$/, "")}. Nothing was undone.`;
+    if (after.refused && after.refused !== earlier) return `${after.refused.message.replace(/\.$/, "")}. Nothing was undone.`;
     if (after.conflict) return "The scene changed while this was being saved. Close this to choose what to keep.";
     setUndone(revision);
     return null;
@@ -210,15 +258,16 @@ export function FinishCompare({ scene, job, putIn, onPutIn, onClose, assetUrl }:
   const unsaved = undone === scene.revision && !there && edits.count > 0;
   const waiting = edits.conflict ? "The scene changed while an edit of yours was waiting. Close this to choose what to keep." : edits.count && !busy && !unsaved ? "Another edit is not saved yet. This waits for it." : "";
   const unmatched = object && !there ? matched(scene, object.id).length : 0;
-  const locked = undoable && takeOutOps(scene, object!.id, undoable).length < 2 + undoable.parts.length;
+  const locked = undoable && undoable.parts.some(({ id }) => { const part = scene.objects.find((o) => o.id === id); return part && lockedPart(scene, part); });
   const [say, more] = busy ? [busy === "put" ? "Putting it in the scene…" : "Undoing…", ""]
     : undone !== null && !there ? unsaved ? ["Undone here, not saved yet.", "Studio keeps trying and says when it is saved."]
       : ["Undone.", `What was there before is back.${object?.provenance === "visual only" && !object.asset ? " The object stays marked “visual only”." : ""}`]
     : there ? ["The finished object is in the scene.", undoable ? `Undo brings back what was there before.${locked ? " Its parts are locked, so they are not matched to the old model again. Unlock them first to keep that." : ""}`
-      : before ? "The object was changed since, so it cannot be undone here." : "It was not put in from here, so there is nothing to undo here."]
-    : [before ? "The finished object is not in the scene." : "Nothing has changed yet.", `It goes into the same box, in the same place. This makes a new revision, and Undo brings back what was there.${unmatched ? ` ${unmatched === 1 ? "1 part loses its match" : `${unmatched} parts lose their match`} to the model until the object is split again.` : ""}`];
+      : job && job.id in putIn ? "The object was changed since, so it cannot be undone here."
+      : pressed?.job.id === job?.id ? "It is not known yet if it was put in from here, so there is no Undo." : "It was not put in from here, so there is nothing to undo here."]
+    : [job && job.id in putIn ? "The finished object is not in the scene." : "Nothing has changed yet.", `It goes into the same box, in the same place. This makes a new revision, and Undo brings back what was there.${unmatched ? ` ${unmatched === 1 ? "1 part loses its match" : `${unmatched} parts lose their match`} to the model until the object is split again.` : ""}`];
   return (
-    <Sheet open={!!job} onOpenChange={(open) => !open && onClose()}>
+    <Sheet open={!!job} onOpenChange={(open) => !open && busy !== "put" && onClose()}>
       <SheetContent side="right" aria-describedby={undefined} className="flex w-full flex-col gap-3 overflow-y-auto p-4 font-mono sm:max-w-4xl"
         onOpenAutoFocus={(event) => { event.preventDefault(); status.current?.focus(); }}>
         <SheetHeader className="pr-8 text-left"><SheetTitle className="break-words font-serif">{name.current || "Finished object"}</SheetTitle></SheetHeader>

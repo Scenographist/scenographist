@@ -1284,7 +1284,7 @@ export default function Studio() {
       </>}</>}
       <EditConflictBanner scene={scene} conflict={query.conflict} busy={query.pending || !!query.unsaved}
         onSave={() => void query.resolveConflict()} onKeep={query.dismissConflict} />
-      <FinishCompare key={`finish-${scene.id}`} scene={scene} job={objectJobs.find((j) => j.id === comparing)} putIn={putIn}
+      <FinishCompare key={`finish-${scene.id}`} scene={scene} job={objectJobs.find((j) => j.id === comparing)} jobs={objectJobs} putIn={putIn}
         onPutIn={(jobId, before) => setPutIn((all) => ({ ...all, [jobId]: before }))} onClose={() => setComparing(null)} assetUrl={resolveAsset} />
       {/* Keyed: a pending restore, a new link or a package belongs to one scene. */}
       <TakesPanel
