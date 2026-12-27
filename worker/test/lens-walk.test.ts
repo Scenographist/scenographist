@@ -173,6 +173,11 @@ describe("walking a scene", () => {
     expect(Math.hypot(beside.x - 6, beside.z)).toBeGreaterThan(0.7);
     expect(at({ x: 40, z: 0 })).toMatchObject({ x: 10, z: 0 });
   });
+  it("stays beside what fills a chosen place in a large scene too", () => {
+    const crate = object({ id: "crate", kind: "box", position: { x: 0, y: 1, z: 0 }, size: { width: 1, height: 2, depth: 1 } }), scene = { objects: [crate], bounds: { width: 100, depth: 100, height: 6 }, settings: {} };
+    const at = walkStart(scene, walkSolids(scene), WALKER, { x: 0, z: 0 })!;
+    expect(Math.hypot(at.x, at.z)).toBeLessThan(1.6);
+  });
   it("uses the game's own player in a game scene", () => {
     expect(walkerFor({ discipline: "stage", settings: {} })).toBe(WALKER);
     expect(walkerFor({ discipline: "game", settings: {} })).toMatchObject({ eyeHeight: 1.65, fast: 6, speed: 3 });
