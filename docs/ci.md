@@ -211,8 +211,10 @@ git grep -nE "docs/" -- ':!docs' ':!*.md'
     - Startup is the static-import closure from the manifest. Lazy is what
       those chunks reach through a dynamic import, without walking into another
       measured route's page, minus the startup files.
-    - A shared file is counted once per row. Images, fonts and wasm count in
-      "all client files" only.
+    - A script that a chunk loads by address, such as the PDF reader's worker,
+      counts with that chunk, so it is lazy when the chunk is.
+    - A shared file is counted once per row. Images, fonts, wasm and the PDF
+      reader's character maps count in "all client files" only.
   - A row is flagged only when it grew by more than both 8 KiB and 2%.
   - It never fails the gate: the script exits 0 on every path, the step has
     `continue-on-error: true` and a 3-minute bound, and the script stops

@@ -136,9 +136,17 @@ has **Show source**.
 | Source | What is shown |
 | --- | --- |
 | Image crop | The picture with the area outlined. **Open picture** shows it large inside the app, and **Enlarge** moves to the outlined area |
-| PDF region | A blank page with the area outlined, and a link that opens the file at that page. The app does not draw PDF pages |
+| PDF region | A blank page with the area outlined. **View page N here** draws that page inside the app with the area outlined, one page at a time. **Open page N** opens the file in the browser's own reader |
 | Brief excerpt | The words underlined in the saved brief, with up to 60 characters around them |
 | GLB frame | The part number and frame, in words |
+
+A PDF is drawn in the browser by pdf.js (`client/src/components/references/pdf-page.tsx`),
+which loads when the first PDF opens. Everything it needs comes from the app's
+own address. A page is a flat picture of at most 5 million pixels: its scripts,
+form fields and links do nothing, and notes drawn on it are shown. The area is
+measured on the page as it is seen, after the turn and crop the file asks for.
+A locked or damaged file, or a page that cannot be drawn whole, is not shown,
+and the view says so. Damage inside a compressed picture can still pass unseen.
 
 The area is also given in words, as distances from the left and top edges. When
 the brief changed after an excerpt was read, its place is not shown.
