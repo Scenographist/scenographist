@@ -1,0 +1,52 @@
+# Production equipment (#1147)
+
+Equipment is what a production hires or buys: loudspeakers, projectors, screens, lights, cameras. **Production equipment**, under the mode panels in Studio, offers the same list in every scene type.
+
+## Kinds
+
+| Kind | Settings | Read off the object |
+| --- | --- | --- |
+| `loudspeaker` | Type, angle across, angle up and down (both may be unknown) | Pattern width and height at 10 m |
+| `projector` | Shortest, longest and set throw ratio, image shift, pixels, lumens (may be unknown) | Image size at 10 m |
+| `projection_surface` | Screen, gauze or scenery; projected from the front, behind or either side | |
+| `led_screen` | Cabinet size and cabinet pixels (pixels may be unknown) | Cabinet count, total pixels, pitch |
+
+The palette also places the older kinds: camera, curved LED wall, lighting bar, truss, hung light and seating. Their settings did not change.
+
+## Rules
+
+- **Size and place are stored once,** on the object. Settings never repeat them. An LED screen resized to 4.2 m says that this is not a whole number of 0.5 m cabinets; it does not round.
+- **Front is local +Z.** A lens or horn sits in the middle of the front face. A projector's right is what it would see on its right.
+- **Throw ratio** is lens distance divided by image width. Shift is a share of the image: +50% up moves it by half its height.
+- **Settings carry `version: 1`** and are flat, so the comparison of two takes can name what changed.
+- **Figures have a source.** They start as `generic` placeholders. `supplied` and `measured` need a reference.
+- **Shapes are made by our code.** No maker's model, name or figure is used.
+- **Playing area:** loudspeakers and projectors may stand outside it. Screens must fit inside.
+- **Dress this blockout** skips these four kinds, so no credits are spent on them.
+
+## Tags
+
+An experience plan can tag a box as equipment. A box tagged projection, audio, LED screen, or audio and video offers the typed kinds it may stand for. The change keeps the object's ID, size, place and tag, and is one undo. A box with a generated model, parts or a lock gets no offer.
+
+## Exports
+
+Every format writes these kinds as plain boxes at their real size and place, with the object ID where the format has one. The type and settings are not in the files, and the pack notes say so. Carrying them is [#1156](https://github.com/Scenographist/scenographist/issues/1156).
+
+## Not covered
+
+- Sound level, room coverage and hearing safety.
+- Brightness, focus, keystone and lens choice.
+- Weight, rigging, power and heat.
+- Coverage on a chosen floor or surface: [#1148](https://github.com/Scenographist/scenographist/issues/1148) and [#1149](https://github.com/Scenographist/scenographist/issues/1149).
+
+## Add a kind
+
+1. Name it in `shared/equipment/kinds.ts`.
+2. Add its settings to `shared/equipment/schema.ts`.
+3. Add its label, starting size and notice to `shared/equipment/catalogue.ts`.
+4. Add its shape and Inspector section in `client/src/components/equipment/`.
+5. List what makes it a different product in `shared/revision-components.ts`.
+
+## Rollback
+
+A scene that holds one of these kinds cannot be read by a build without them. Before rolling back past this change, remove the new objects or keep `shared/equipment/schema.ts` in the older build. Scenes without them are not affected, and there is no migration.
