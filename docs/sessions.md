@@ -3,23 +3,44 @@
 **Nothing in the product uses this yet.** `shared/sessions.ts` says what a session is and what can be done with it.
 `worker/test/session-contract.ts` tests those rules against any storage. For now that is an in-memory one for tests.
 
+**Decided by the owner on 26 December 2026:** one private session per conversation, with several allowed on one scene
+(#1403), stored on Cloudflare without a new product (#1405).
+
 ## Waiting for the owner
 
 | Decision | What it changes here |
 | --- | --- |
-| What one session is (#1403) | This describes one private session per project chat, as chats work today. One per project, or one shared by a team, needs other access rules |
-| Where sessions live (#1405) | The interface only assumes a list in the database and private storage per session. It works without a new product |
 | How long things are kept (#1408) | Nothing expires here |
 | Which model answers (#1410) and context sizes (#1411) | `model` stays empty, and no size is set |
 
 ## What a session holds
 
 Its id, project and title; the scene, only if a person chose one; creation and last activity; active or archived;
-messages; what is running; what is selected; the model and its version; and what was used. The owner is not a field:
+messages; what is running; the proposal that waits; what is selected; the model and its version; and what was used. The owner is not a field:
 it comes from the signed-in request, and the storage checks it on every call.
 
 A chat from before sessions becomes a session with the same id, so old links open. It gets no scene and no model,
 and its earlier use is not guessed.
+
+## Lists
+
+A list shows a session's names, dates, state and whether a proposal waits. It opens no private storage. It covers one
+project, or a person's newest sessions in all their projects.
+
+## A waiting proposal
+
+- A session has at most one. It keeps what is needed to check it against the scene again: the words, the objects meant,
+  the calls, who read them (rules or a model) and the scene revision.
+- A new one replaces it. The message of the old one stays and says "set aside".
+- It ends as applied, rejected or set aside. A repeat changes nothing, and another decision is refused. Only "applied"
+  may follow "set aside", because the scene did change.
+- A message can say what happened: a question back, a proposal, applied, undone, or the scene changed. It holds ids only.
+
+## Asking again
+
+- Creating a session twice with the same id and input gives one session.
+- A reply still running after two minutes counts as failed. A result that arrives later is not kept.
+- A failed question runs again under the same operation id. An answered or cancelled one does not.
 
 ## Four different things
 

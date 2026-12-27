@@ -1,10 +1,11 @@
 /**
- * What a session is, as an interface (#1368, #1369, #1388, #1389). No route or
- * storage uses it yet: what one session covers (#1403) and where it is kept
- * (#1405) are owner decisions. docs/sessions.md explains the rules, and
+ * What a session is, as an interface (#1368, #1369, #1388, #1389). No route
+ * uses it yet. One private session per conversation (#1403), kept on
+ * Cloudflare (#1405). docs/sessions.md explains the rules, and
  * worker/test/session-contract.ts tests any storage against them.
  */
 import { z } from "zod";
+import { toolCallSchema } from "./scene-tools";
 
 const id = z.string().min(1).max(100).regex(/^[\w-]+$/);
 const time = z.string().datetime();
@@ -23,6 +24,34 @@ export const runningOperation = z.object({
 }).strict();
 export type RunningOperation = z.infer<typeof runningOperation>;
 
+/** Longer than any reading of a request takes. After it a "reply" counts as failed and can be asked again. */
+export const REPLY_LIMIT_MS = 120_000;
+
+export const proposalOutcome = z.enum(["applied", "rejected", "set-aside"]);
+export type ProposalOutcome = z.infer<typeof proposalOutcome>;
+const objectIds = z.array(id).max(50);
+/** A change that waits for the person's decision, with what is needed to check it against the scene again. */
+export const sessionProposal = z.object({
+  id: z.string().uuid(), sceneId: id, baseRevision: count,
+  words: z.string().min(1).max(2000),
+  mentions: objectIds, selection: objectIds,
+  calls: z.array(toolCallSchema).min(1).max(50),
+  reader: z.enum(["rules", "model"]), createdAt: time,
+}).strict();
+export type SessionProposal = z.infer<typeof sessionProposal>;
+
+/** What a message records besides its text. Ids only: the text stays the one private part. */
+export const sessionEvent = z.discriminatedUnion("kind", [
+  /** The assistant asks something back. */
+  z.object({ kind: z.literal("question") }).strict(),
+  /** `outcome` is null while the proposal waits. */
+  z.object({ kind: z.literal("proposal"), proposalId: z.string().uuid(), outcome: proposalOutcome.nullable() }).strict(),
+  z.object({ kind: z.literal("applied"), proposalId: z.string().uuid(), commandId: id }).strict(),
+  z.object({ kind: z.literal("undone"), commandId: id }).strict(),
+  z.object({ kind: z.literal("scene-changed"), sceneId: id, revision: count }).strict(),
+]);
+export type SessionEvent = z.infer<typeof sessionEvent>;
+
 export const sessionUsage = z.object({ turns: count, inputTokens: count, outputTokens: count, credits: z.number().nonnegative(), bytes: count }).strict();
 export type SessionUsage = z.infer<typeof sessionUsage>;
 
@@ -40,12 +69,16 @@ export const sessionSchema = z.object({
   parent: z.object({ sessionId: id, through: count }).strict().nullable(),
   selected: z.array(sessionRef).max(50),
   running: z.array(runningOperation).max(20),
+  /** Whether a proposal waits for a decision. */
+  waiting: z.boolean(),
   /** The model that answers here, by id and exact version; null until one is chosen (#1410). */
   model: z.object({ id: z.string().max(200), version: z.string().max(200) }).strict().nullable(),
   usage: sessionUsage,
 }).strict();
 /** It has no owner field: a session is only ever read as its owner. */
 export type Session = z.infer<typeof sessionSchema>;
+/** What a list shows. Reading a list opens no session's private storage. */
+export type SessionSummary = Pick<Session, "id" | "projectId" | "sceneId" | "origin" | "title" | "state" | "createdAt" | "lastActiveAt" | "waiting">;
 
 export const sessionMessage = z.object({
   /** 1, 2, 3… within the session. */
@@ -54,9 +87,11 @@ export const sessionMessage = z.object({
   operationId: z.string().uuid().nullable(),
   /** Storage keys made for this message, all under the session's own folder. */
   files: z.array(z.string().max(500)).max(20),
+  event: sessionEvent.nullable(),
 }).strict();
 export type SessionMessage = z.infer<typeof sessionMessage>;
-export type NewMessage = Pick<SessionMessage, "id" | "role" | "text" | "refs">;
+/** The store itself marks the message of a proposal. */
+export type NewMessage = Pick<SessionMessage, "id" | "role" | "text" | "refs"> & { event?: Exclude<SessionEvent, { kind: "proposal" }> };
 
 /** Text not sent yet, for another device (#1389). */
 export interface SessionDraft { version: number; text: string; refs: SessionRef[] }
@@ -66,13 +101,13 @@ export type SessionProblem =
   | "not-found"
   /** Archived: open it again first. */
   | "archived"
-  /** The draft changed, or the operation id was used for something else. */
+  /** The draft changed, the proposal was settled another way, or the id was used for something else. */
   | "conflict"
   /** Something is still running. */
   | "busy";
 export class SessionError extends Error { constructor(readonly problem: SessionProblem) { super(problem); } }
 
-export type Finish = { outcome: "succeeded"; message: NewMessage & { files: string[] }; usage: Partial<SessionUsage> } | { outcome: "failed" | "cancelled" };
+export type Finish = { outcome: "succeeded"; message: NewMessage & { files: string[] }; usage: Partial<SessionUsage>; proposal?: SessionProposal } | { outcome: "failed" | "cancelled" };
 
 /**
  * `ownerId` always comes from the signed-in request, never from its body.
@@ -80,21 +115,41 @@ export type Finish = { outcome: "succeeded"; message: NewMessage & { files: stri
  * owner does not match.
  */
 export interface SessionStore {
+  /** Asking again with the same id and input gives the session already made, so a lost answer makes one. */
   create(ownerId: string, input: { id: string; projectId: string; sceneId: string | null; title: string }): Promise<Session>;
   get(ownerId: string, sessionId: string): Promise<Session>;
-  list(ownerId: string, projectId: string, state: Session["state"]): Promise<Session[]>;
+  /** Newest first, of one project or, with null, of all. The next page starts after the last row of this one. */
+  list(ownerId: string, projectId: string | null, state: Session["state"], page?: { after?: Pick<SessionSummary, "id" | "lastActiveAt">; limit: number }): Promise<SessionSummary[]>;
   /** Newest first, below `before`. */
   messages(ownerId: string, sessionId: string, page: { before?: number; limit: number }): Promise<SessionMessage[]>;
   select(ownerId: string, sessionId: string, refs: SessionRef[]): Promise<Session>;
   /** A note: saved, and nothing runs. */
   note(ownerId: string, sessionId: string, message: NewMessage): Promise<SessionMessage>;
-  /** Saves the question and marks the work as running. Asking again with the same id and text changes nothing. */
+  /**
+   * Saves the question and marks the work as running. Asking again with the same
+   * id and text changes nothing, except that work that failed, or a reply that
+   * took longer than REPLY_LIMIT_MS, runs again.
+   */
   begin(ownerId: string, sessionId: string, operation: RunningOperation, message: NewMessage): Promise<SessionMessage>;
   /**
    * False when nothing waits for this result any more: the operation ended, or
    * the session is gone. The caller then removes the files it made.
    */
   finish(ownerId: string, sessionId: string, operationId: string, result: Finish): Promise<boolean>;
+  /** The one proposal that waits for a decision. */
+  proposal(ownerId: string, sessionId: string): Promise<SessionProposal | null>;
+  /**
+   * Saves a proposal that no running work made, with the message that shows it.
+   * One that waited before is set aside; its message stays. `finish` does the
+   * same with the proposal of its result. Asking again with the same id changes nothing.
+   */
+  keepProposal(ownerId: string, sessionId: string, proposal: SessionProposal, message: NewMessage): Promise<SessionMessage>;
+  /**
+   * The decision, and the message about it, if any. Asking again changes
+   * nothing; another decision is refused. Only "applied" may follow "set-aside":
+   * the scene did change, whatever arrived here in between.
+   */
+  settleProposal(ownerId: string, sessionId: string, proposalId: string, outcome: ProposalOutcome, message?: NewMessage): Promise<Session>;
   draft(ownerId: string, sessionId: string): Promise<SessionDraft>;
   saveDraft(ownerId: string, sessionId: string, draft: SessionDraft): Promise<SessionDraft>;
   /** Hidden from the list and read-only. Nothing is removed, and it can be opened again. */
@@ -102,7 +157,7 @@ export interface SessionStore {
   reopen(ownerId: string, sessionId: string): Promise<Session>;
   /** A fresh context in the same session. The messages stay readable. */
   clear(ownerId: string, sessionId: string): Promise<Session>;
-  /** A new session with its own copy of the messages up to `through`, without running work or draft. */
+  /** A new session with its own copy of the messages up to `through`, without running work, waiting proposal or draft. */
   fork(ownerId: string, sessionId: string, input: { id: string; through: number }): Promise<Session>;
   /**
    * Everything of this session, for good. Its scene and project stay. Returns
@@ -120,7 +175,7 @@ export const sendable = (session: Pick<Session, "clearedThrough">, messages: rea
 export function sessionFromChat(chat: { id: string; projectId: string; title: string; createdAt: string; updatedAt: string }, turns: number): Session {
   return {
     id: chat.id, projectId: chat.projectId, sceneId: null, origin: "chat", title: chat.title, state: "active",
-    createdAt: chat.createdAt, lastActiveAt: chat.updatedAt, generation: 0, clearedThrough: 0, parent: null, selected: [], running: [], model: null,
+    createdAt: chat.createdAt, lastActiveAt: chat.updatedAt, generation: 0, clearedThrough: 0, parent: null, selected: [], running: [], waiting: false, model: null,
     // What earlier replies used was never recorded. Only the turns are known.
     usage: { turns, inputTokens: 0, outputTokens: 0, credits: 0, bytes: 0 },
   };

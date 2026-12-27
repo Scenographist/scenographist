@@ -1,15 +1,21 @@
 /**
  * An in-memory session store that keeps the rules of shared/sessions.ts, for
- * tests until #1405 decides on real storage. Like the likely real one it has
+ * tests. Like the real one it has
  * two parts: `rows`, the list in the database, and `objects`, each session's
  * private storage. A call needs both, and both must name the same owner.
  */
-import { SessionError, type Finish, type Session, type SessionDraft, type SessionMessage, type SessionStore } from "../../../shared/sessions";
+import { REPLY_LIMIT_MS, SessionError, type Finish, type NewMessage, type ProposalOutcome, type Session, type SessionDraft, type SessionMessage, type SessionProposal, type SessionStore } from "../../../shared/sessions";
 
 export interface Row { owner: string; projectId: string }
-interface Private { owner: string; session: Session; messages: SessionMessage[]; draft: SessionDraft }
+/** `started` is this storage's own time: what a caller calls the start is not trusted. */
+interface Operation { state: "running" | "succeeded" | "failed" | "cancelled"; started: number }
+interface Private { owner: string; session: Session; messages: SessionMessage[]; draft: SessionDraft; proposal: SessionProposal | null; operations: Map<string, Operation> }
 /** What a deleted session leaves: its mark, and the files still to be removed. */
 interface Deleted { owner: string; files: string[] }
+
+/** What a creation was asked for. The same again is a repeat, not a second session. */
+const asked = ({ projectId, sceneId, title, origin, parent }: Session) => ({ projectId, sceneId, title, origin, parent });
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export class MemorySessions implements SessionStore {
   rows = new Map<string, Row>();
@@ -19,6 +25,8 @@ export class MemorySessions implements SessionStore {
   /** What the database says: whether this person has this project, or scene in it. */
   constructor(private owns: (owner: string, projectId: string, sceneId: string | null) => boolean) {}
 
+  /** Lets time pass. */
+  later(ms: number) { this.clock += ms; }
   private now = () => new Date((this.clock += 1000)).toISOString();
   private live(id: string) {
     const found = this.objects.get(id);
@@ -27,39 +35,64 @@ export class MemorySessions implements SessionStore {
   private open(owner: string, id: string, writes = false): Private {
     const row = this.rows.get(id), found = this.live(id);
     if (!row || !found || row.owner !== owner || found.owner !== owner || !this.owns(owner, row.projectId, null)) throw new SessionError("not-found");
+    for (const { operationId, kind } of [...found.session.running]) {
+      if (kind === "reply" && this.clock - found.operations.get(operationId)!.started >= REPLY_LIMIT_MS) this.end(found, operationId, "failed");
+    }
     if (writes && found.session.state === "archived") throw new SessionError("archived");
     return found;
   }
+  private end(p: Private, operationId: string, state: Operation["state"]) {
+    p.session.running = p.session.running.filter((r) => r.operationId !== operationId);
+    p.operations.get(operationId)!.state = state;
+  }
   private put(owner: string, session: Session, messages: SessionMessage[] = []): Session {
     if (!this.owns(owner, session.projectId, session.sceneId)) throw new SessionError("not-found");
+    const made = this.live(session.id);
+    // A repeat after a lost answer.
+    if (made?.owner === owner && same(asked(made.session), asked(session))) return structuredClone(made.session);
     // Also for an id that was deleted, or that is someone else's.
     if (this.rows.has(session.id) || this.objects.has(session.id)) throw new SessionError("conflict");
     this.rows.set(session.id, { owner, projectId: session.projectId });
-    this.objects.set(session.id, { owner, session, messages, draft: { version: 0, text: "", refs: [] } });
+    this.objects.set(session.id, { owner, session, messages, draft: { version: 0, text: "", refs: [] }, proposal: null, operations: new Map() });
     return structuredClone(session);
   }
   private touch(p: Private, change: Partial<Session> = {}): Session {
     Object.assign(p.session, change, { lastActiveAt: this.now() });
     return structuredClone(p.session);
   }
-  private add(p: Private, message: Pick<SessionMessage, "id" | "role" | "text" | "refs" | "operationId" | "files">): SessionMessage {
-    const saved = structuredClone({ ...message, seq: p.messages.length + 1, createdAt: this.now() });
+  private add(p: Private, { event = null, ...message }: Omit<SessionMessage, "seq" | "createdAt" | "event"> & { event?: SessionMessage["event"] }): SessionMessage {
+    const saved = structuredClone({ ...message, event, seq: p.messages.length + 1, createdAt: this.now() });
     p.messages.push(saved);
     this.touch(p);
     return structuredClone(saved);
+  }
+  /** Its message, and the proposal in place of the one that waited. */
+  private propose(p: Private, proposal: SessionProposal, message: Omit<SessionMessage, "seq" | "createdAt" | "event">): SessionMessage {
+    if (p.proposal) this.mark(p, p.proposal.id, "set-aside");
+    p.proposal = structuredClone(proposal);
+    p.session.waiting = true;
+    return this.add(p, { ...message, event: { kind: "proposal", proposalId: proposal.id, outcome: null } });
+  }
+  private shown = (p: Private, proposalId: string) => p.messages.find((m) => m.event?.kind === "proposal" && m.event.proposalId === proposalId);
+  private mark(p: Private, proposalId: string, outcome: ProposalOutcome) {
+    this.shown(p, proposalId)!.event = { kind: "proposal", proposalId, outcome };
+    if (p.proposal?.id === proposalId) { p.proposal = null; p.session.waiting = false; }
   }
 
   async create(owner: string, input: { id: string; projectId: string; sceneId: string | null; title: string }) {
     const at = this.now();
     return this.put(owner, { ...input, origin: "new", state: "active", createdAt: at, lastActiveAt: at, generation: 0, clearedThrough: 0, parent: null,
-      selected: [], running: [], model: null, usage: { turns: 0, inputTokens: 0, outputTokens: 0, credits: 0, bytes: 0 } });
+      selected: [], running: [], waiting: false, model: null, usage: { turns: 0, inputTokens: 0, outputTokens: 0, credits: 0, bytes: 0 } });
   }
   async get(owner: string, id: string) { return structuredClone(this.open(owner, id).session); }
-  async list(owner: string, projectId: string, state: Session["state"]) {
-    if (!this.owns(owner, projectId, null)) throw new SessionError("not-found");
-    return [...this.rows].filter(([id, row]) => row.owner === owner && row.projectId === projectId && this.live(id)?.owner === owner)
-      .map(([id]) => structuredClone(this.live(id)!.session)).filter((s) => s.state === state)
-      .sort((a, b) => (a.lastActiveAt < b.lastActiveAt ? 1 : -1));
+  async list(owner: string, projectId: string | null, state: Session["state"], page?: Parameters<SessionStore["list"]>[3]) {
+    if (projectId !== null && !this.owns(owner, projectId, null)) throw new SessionError("not-found");
+    const sorted = [...this.rows].filter(([id, row]) => row.owner === owner && (projectId ?? row.projectId) === row.projectId && this.owns(owner, row.projectId, null) && this.live(id)?.owner === owner)
+      .map(([id]) => this.live(id)!.session).filter((s) => s.state === state)
+      .sort((a, b) => (a.lastActiveAt < b.lastActiveAt ? 1 : -1))
+      .map(({ id, projectId, sceneId, origin, title, state, createdAt, lastActiveAt, waiting }) => ({ id, projectId, sceneId, origin, title, state, createdAt, lastActiveAt, waiting }));
+    const after = page?.after;
+    return (after ? sorted.filter((s) => s.lastActiveAt < after.lastActiveAt) : sorted).slice(0, page?.limit);
   }
   async messages(owner: string, id: string, { before = Infinity, limit }: { before?: number; limit: number }) {
     return structuredClone(this.open(owner, id).messages.filter((m) => m.seq < before).reverse().slice(0, limit));
@@ -72,24 +105,45 @@ export class MemorySessions implements SessionStore {
     const p = this.open(owner, id, true), asked = p.messages.find((m) => m.role === "user" && m.operationId === operation.operationId);
     if (asked) {
       if (asked.text !== message.text || JSON.stringify(asked.refs) !== JSON.stringify(message.refs)) throw new SessionError("conflict");
+      if (p.operations.get(operation.operationId)!.state === "failed") this.start(p, operation);
       return structuredClone(asked);
     }
-    p.session.running.push(structuredClone(operation));
+    this.start(p, operation);
     return this.add(p, { ...message, operationId: operation.operationId, files: [] });
+  }
+  private start(p: Private, operation: Session["running"][number]) {
+    p.session.running.push(structuredClone(operation));
+    p.operations.set(operation.operationId, { state: "running", started: this.clock });
   }
   async finish(owner: string, id: string, operationId: string, result: Finish) {
     let p: Private;
     try { p = this.open(owner, id); } catch { return false; }
-    const at = p.session.running.findIndex((r) => r.operationId === operationId);
-    if (at < 0) return false;
-    p.session.running.splice(at, 1);
+    if (p.operations.get(operationId)?.state !== "running") return false;
+    this.end(p, operationId, result.outcome);
     if (result.outcome === "succeeded") {
-      this.add(p, { ...result.message, operationId });
+      const message = { ...result.message, operationId };
+      if (result.proposal) this.propose(p, result.proposal, message);
+      else this.add(p, message);
       const u = p.session.usage, more = result.usage;
       p.session.usage = { turns: u.turns + 1, inputTokens: u.inputTokens + (more.inputTokens ?? 0), outputTokens: u.outputTokens + (more.outputTokens ?? 0),
         credits: u.credits + (more.credits ?? 0), bytes: u.bytes + (more.bytes ?? 0) };
     }
     return true;
+  }
+  async proposal(owner: string, id: string) { return structuredClone(this.open(owner, id).proposal); }
+  async keepProposal(owner: string, id: string, proposal: SessionProposal, message: NewMessage) {
+    const p = this.open(owner, id, true), shown = this.shown(p, proposal.id);
+    if (shown && shown.text !== message.text) throw new SessionError("conflict");
+    return shown ? structuredClone(shown) : this.propose(p, proposal, { ...message, operationId: null, files: [] });
+  }
+  async settleProposal(owner: string, id: string, proposalId: string, outcome: ProposalOutcome, message?: NewMessage) {
+    const p = this.open(owner, id, true), event = this.shown(p, proposalId)?.event;
+    if (event?.kind !== "proposal") throw new SessionError("conflict");
+    if (event.outcome === outcome) return structuredClone(p.session);
+    if (event.outcome && !(event.outcome === "set-aside" && outcome === "applied")) throw new SessionError("conflict");
+    this.mark(p, proposalId, outcome);
+    if (message) this.add(p, { ...message, operationId: null, files: [] });
+    return this.touch(p);
   }
   async draft(owner: string, id: string) { return structuredClone(this.open(owner, id).draft); }
   async saveDraft(owner: string, id: string, draft: SessionDraft) {
@@ -111,8 +165,10 @@ export class MemorySessions implements SessionStore {
   async fork(owner: string, id: string, input: { id: string; through: number }) {
     const { session, messages } = this.open(owner, id), at = this.now();
     // Files stay with the parent; the copy keeps the text and what it refers to.
-    const copy = messages.filter((m) => m.seq <= input.through).map((m) => ({ ...structuredClone(m), files: [], operationId: null }));
-    return this.put(owner, { ...structuredClone(session), id: input.id, origin: "fork", state: "active", createdAt: at, lastActiveAt: at, running: [],
+    // A proposal waits in one session only, so in the copy it is set aside.
+    const copy = messages.filter((m) => m.seq <= input.through).map((m) => ({ ...structuredClone(m), files: [], operationId: null,
+      event: m.event?.kind === "proposal" ? { ...m.event, outcome: m.event.outcome ?? "set-aside" as const } : m.event }));
+    return this.put(owner, { ...structuredClone(session), id: input.id, origin: "fork", state: "active", createdAt: at, lastActiveAt: at, running: [], waiting: false,
       clearedThrough: Math.min(session.clearedThrough, copy.length), parent: { sessionId: id, through: copy.length },
       usage: { turns: 0, inputTokens: 0, outputTokens: 0, credits: 0, bytes: 0 } }, copy);
   }

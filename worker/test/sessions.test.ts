@@ -4,10 +4,11 @@ import { MemorySessions } from "./fixtures/session-store";
 import { sessionContract } from "./session-contract";
 
 sessionContract("in memory, for tests", async () => {
-  const owned = new Set(["a/project-a", "a/project-a/scene-a", "b/project-b"]);
+  const owned = new Set(["a/project-a", "a/project-a/scene-a", "a/project-a2", "b/project-b"]);
   const store = new MemorySessions((owner, project, scene) => owned.has(`${owner}/${project}`) && (scene === null || owned.has(`${owner}/${project}/${scene}`)));
   return {
-    store, a: "a", b: "b", projectA: "project-a", projectB: "project-b", sceneA: "scene-a",
+    store, a: "a", b: "b", projectA: "project-a", projectA2: "project-a2", projectB: "project-b", sceneA: "scene-a",
+    later: (ms) => store.later(ms),
     forget: async (owner, project) => { owned.delete(`${owner}/${project}`); },
     handOver: async (from, to, project) => { owned.delete(`${from}/${project}`); owned.add(`${to}/${project}`); },
     backup: async () => { const rows = structuredClone(store.rows); return async () => { store.rows = rows; }; },

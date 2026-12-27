@@ -1,11 +1,13 @@
 /** The rules of shared/sessions.ts as tests. Each session storage runs them (#1368, #1369, #1388, #1389). */
 import { beforeEach, describe, expect, it } from "vitest";
-import { sendable, sessionMessage, sessionSchema, type NewMessage, type RunningOperation, type SessionStore } from "../../shared/sessions";
+import { REPLY_LIMIT_MS, sendable, sessionMessage, sessionProposal, sessionSchema, type NewMessage, type RunningOperation, type SessionProposal, type SessionStore } from "../../shared/sessions";
 
-/** Two people, each with a project of the same name. Deleting a project or losing it is `forget`. */
+/** Two people with a project each, and a second one for the first. Deleting a project or losing it is `forget`. */
 export interface Setup {
   store: SessionStore;
-  a: string; b: string; projectA: string; projectB: string; sceneA: string;
+  a: string; b: string; projectA: string; projectA2: string; projectB: string; sceneA: string;
+  /** Lets time pass. */
+  later(ms: number): void;
   forget(owner: string, projectId: string): Promise<void>;
   /** The project now belongs to someone else. */
   handOver(from: string, to: string, projectId: string): Promise<void>;
@@ -16,6 +18,10 @@ export interface Setup {
 let n = 0;
 const say = (text: string, role: NewMessage["role"] = "user"): NewMessage => ({ id: `m-${++n}`, role, text, refs: [] });
 const work = (more: Partial<RunningOperation> = {}): RunningOperation => ({ operationId: crypto.randomUUID(), kind: "reply", startedAt: "2026-01-01T00:00:00.000Z", ...more });
+const propose = (words: string, more: Partial<SessionProposal> = {}): SessionProposal => sessionProposal.parse({
+  id: crypto.randomUUID(), sceneId: "scene", baseRevision: 3, words, mentions: [], selection: ["bench"],
+  calls: [{ tool: "move", input: { id: "bench", position: { x: 1, y: 0, z: 0 } } }], reader: "rules", createdAt: "2026-01-01T00:00:00.000Z", ...more,
+});
 const refused = (promise: Promise<unknown>, problem: string) => expect(promise).rejects.toMatchObject({ problem });
 
 export function sessionContract(name: string, setup: () => Promise<Setup>) {
@@ -33,11 +39,14 @@ export function sessionContract(name: string, setup: () => Promise<Setup>) {
       await s.store.note(s.a, one, say("private marker"));
       const file = "users/a/sessions/one/x.png", op = work();
       await s.store.begin(s.a, one, op, say("question"));
+      const waiting = propose("private marker");
+      await s.store.keepProposal(s.a, one, waiting, say("a proposal"));
       const before = [await s.store.get(s.a, one), await texts(one)];
       const calls: ((id: string) => Promise<unknown>)[] = [
         (id) => s.store.get(s.b, id), (id) => s.store.messages(s.b, id, { limit: 5 }), (id) => s.store.select(s.b, id, []), (id) => s.store.note(s.b, id, say("x")),
         (id) => s.store.begin(s.b, id, work(), say("x")), (id) => s.store.draft(s.b, id), (id) => s.store.saveDraft(s.b, id, { version: 0, text: "x", refs: [] }),
         (id) => s.store.archive(s.b, id), (id) => s.store.reopen(s.b, id), (id) => s.store.clear(s.b, id), (id) => s.store.fork(s.b, id, { id: `s-${++n}`, through: 1 }), (id) => s.store.remove(s.b, id),
+        (id) => s.store.proposal(s.b, id), (id) => s.store.keepProposal(s.b, id, propose("x"), say("x")), (id) => s.store.settleProposal(s.b, id, waiting.id, "applied"),
       ];
       for (const call of calls) {
         await refused(call(one), "not-found");
@@ -49,6 +58,8 @@ export function sessionContract(name: string, setup: () => Promise<Setup>) {
       await refused(s.store.create(s.b, { id: one, projectId: s.projectB, sceneId: null, title: "x" }), "conflict");
       expect(await s.store.finish(s.b, one, op.operationId, answer("x", [file]))).toBe(false);
       expect(await s.store.list(s.b, s.projectB, "active")).toEqual([]);
+      expect(await s.store.list(s.b, null, "active")).toEqual([]);
+      expect(await s.store.proposal(s.a, one)).toEqual(waiting);
       expect([await s.store.get(s.a, one), await texts(one)]).toEqual(before);
     });
 
@@ -63,6 +74,37 @@ export function sessionContract(name: string, setup: () => Promise<Setup>) {
       expect((await s.store.list(s.a, s.projectA, "active")).map((x) => x.id)).toEqual([two, one]);
       for (const id of [one, two]) sessionSchema.parse(await s.store.get(s.a, id));
       for (const m of await s.store.messages(s.a, one, { limit: 5 })) sessionMessage.parse(m);
+    });
+
+    it("makes one session for one id, and refuses the id for something else", async () => {
+      const input = { id: `s-${++n}`, projectId: s.projectA, sceneId: s.sceneA, title: "Asked" };
+      const made = await s.store.create(s.a, input);
+      await s.store.note(s.a, input.id, say("kept"));
+      expect(await s.store.create(s.a, input)).toMatchObject({ id: input.id, createdAt: made.createdAt }); // after a lost answer
+      expect(await texts(input.id)).toEqual(["kept"]);
+      for (const other of [{ title: "Other" }, { sceneId: null }, { projectId: s.projectA2, sceneId: null }]) await refused(s.store.create(s.a, { ...input, ...other }), "conflict");
+      const copy = { id: `s-${++n}`, through: 1 };
+      await s.store.fork(s.a, input.id, copy);
+      await s.store.fork(s.a, input.id, copy);
+      expect(await texts(copy.id)).toEqual(["kept"]);
+      expect(await s.store.list(s.a, s.projectA, "active")).toHaveLength(4);
+    });
+
+    it("lists the newest sessions of all projects, in pages", async () => {
+      const three = (await s.store.create(s.a, { id: `s-${++n}`, projectId: s.projectA2, sceneId: null, title: "Three" })).id;
+      await s.store.create(s.b, { id: `s-${++n}`, projectId: s.projectB, sceneId: null, title: "Not theirs" });
+      await s.store.note(s.a, one, say("newest"));
+      const page = await s.store.list(s.a, null, "active", { limit: 2 });
+      expect(page.map((x) => x.id)).toEqual([one, three]);
+      expect((await s.store.list(s.a, null, "active", { limit: 2, after: page[1] })).map((x) => x.id)).toEqual([two]);
+      const { id, projectId, sceneId, origin, title, state, createdAt, lastActiveAt, waiting } = await s.store.get(s.a, one);
+      expect(page[0]).toEqual({ id, projectId, sceneId, origin, title, state, createdAt, lastActiveAt, waiting }); // and nothing private
+      await s.store.archive(s.a, three);
+      await s.store.remove(s.a, two);
+      expect((await s.store.list(s.a, null, "active")).map((x) => x.id)).toEqual([one]);
+      expect((await s.store.list(s.a, null, "archived")).map((x) => x.id)).toEqual([three]);
+      await s.forget(s.a, s.projectA);
+      expect(await s.store.list(s.a, null, "active")).toEqual([]);
     });
 
     it("saves a note without starting anything or using anything", async () => {
@@ -90,6 +132,88 @@ export function sessionContract(name: string, setup: () => Promise<Setup>) {
       expect(await s.store.finish(s.a, one, op.operationId, { outcome: "failed" })).toBe(true);
       expect(await s.store.get(s.a, one)).toMatchObject({ running: [], usage: { turns: 0 } });
       expect(await texts(one)).toEqual(["question"]);
+    });
+
+    it("runs a failed question again under the same id, but not a cancelled one", async () => {
+      const op = work(), question = say("question"), stopped = work(), other = say("stopped");
+      const saved = await s.store.begin(s.a, one, op, question);
+      await s.store.finish(s.a, one, op.operationId, { outcome: "failed" });
+      expect(await s.store.begin(s.a, one, op, question)).toEqual(saved);
+      expect((await s.store.get(s.a, one)).running).toEqual([op]);
+      expect(await s.store.finish(s.a, one, op.operationId, answer("reply"))).toBe(true);
+      await s.store.begin(s.a, one, stopped, other);
+      await s.store.finish(s.a, one, stopped.operationId, { outcome: "cancelled" });
+      await s.store.begin(s.a, one, stopped, other);
+      expect((await s.store.get(s.a, one)).running).toEqual([]);
+      expect(await texts(one)).toEqual(["question", "reply", "stopped"]);
+    });
+
+    it("counts a reply that takes too long as failed, and leaves a longer job running", async () => {
+      const op = work(), question = say("question"), job = work({ kind: "job" });
+      await s.store.begin(s.a, one, op, question);
+      await s.store.begin(s.a, one, job, say("job"));
+      s.later(REPLY_LIMIT_MS);
+      expect((await s.store.get(s.a, one)).running).toEqual([job]);
+      expect(await s.store.finish(s.a, one, op.operationId, answer("too late"))).toBe(false);
+      await s.store.begin(s.a, one, op, question);
+      expect((await s.store.get(s.a, one)).running).toEqual([job, op]);
+      expect(await s.store.finish(s.a, one, op.operationId, answer("reply"))).toBe(true);
+      expect(await texts(one)).toEqual(["question", "job", "reply"]);
+    });
+
+    it("keeps one waiting proposal, and sets an older one aside in the conversation", async () => {
+      const op = work(), first = propose("first"), second = propose("second"), shown = say("the second", "assistant");
+      expect([(await s.store.get(s.a, one)).waiting, await s.store.proposal(s.a, one)]).toEqual([false, null]);
+      await s.store.begin(s.a, one, op, say("question"));
+      await s.store.finish(s.a, one, op.operationId, { ...answer("the first"), proposal: first });
+      expect([(await s.store.get(s.a, one)).waiting, await s.store.proposal(s.a, one)]).toEqual([true, first]);
+      expect((await s.store.list(s.a, s.projectA, "active")).map((x) => [x.id, x.waiting])).toEqual([[one, true], [two, false]]);
+      const kept = await s.store.keepProposal(s.a, one, second, shown);
+      expect(await s.store.keepProposal(s.a, one, second, shown)).toEqual(kept);
+      await refused(s.store.keepProposal(s.a, one, second, say("other text")), "conflict");
+      expect(await s.store.proposal(s.a, one)).toEqual(second);
+      const all = await s.store.messages(s.a, one, { limit: 9 });
+      expect(all.map((m) => sessionMessage.parse(m).event)).toEqual([
+        { kind: "proposal", proposalId: second.id, outcome: null }, { kind: "proposal", proposalId: first.id, outcome: "set-aside" }, null]);
+      expect(await s.store.proposal(s.a, two)).toBeNull();
+    });
+
+    it("settles a proposal once, and records what was done with ids only", async () => {
+      const first = propose("first"), second = propose("second");
+      const done: NewMessage = { ...say("Applied", "assistant"), event: { kind: "applied", proposalId: first.id, commandId: "command-1" } };
+      await s.store.keepProposal(s.a, one, first, say("the first", "assistant"));
+      await refused(s.store.settleProposal(s.a, one, second.id, "applied"), "conflict");
+      expect(await s.store.settleProposal(s.a, one, first.id, "applied", done)).toMatchObject({ waiting: false });
+      await s.store.settleProposal(s.a, one, first.id, "applied", done); // after a lost answer
+      await refused(s.store.settleProposal(s.a, one, first.id, "rejected"), "conflict");
+      expect(await s.store.proposal(s.a, one)).toBeNull();
+      expect((await s.store.messages(s.a, one, { limit: 9 })).map((m) => m.event)).toEqual([done.event, { kind: "proposal", proposalId: first.id, outcome: "applied" }]);
+      await s.store.keepProposal(s.a, one, second, say("the second", "assistant"));
+      await s.store.settleProposal(s.a, one, second.id, "rejected");
+      expect(await texts(one)).toEqual(["the first", "Applied", "the second"]);
+      await s.store.note(s.a, one, { ...say("Undone", "assistant"), event: { kind: "undone", commandId: "command-1" } });
+      expect((await s.store.messages(s.a, one, { limit: 1 }))[0].event).toEqual({ kind: "undone", commandId: "command-1" });
+    });
+
+    it("still records a change that was applied while another proposal took its place", async () => {
+      const first = propose("first"), second = propose("second");
+      await s.store.keepProposal(s.a, one, first, say("the first", "assistant"));
+      await s.store.keepProposal(s.a, one, second, say("the second", "assistant"));
+      await refused(s.store.settleProposal(s.a, one, first.id, "rejected"), "conflict");
+      expect(await s.store.settleProposal(s.a, one, first.id, "applied")).toMatchObject({ waiting: true });
+      expect(await s.store.proposal(s.a, one)).toEqual(second);
+    });
+
+    it("keeps a waiting proposal while archived, and never copies one into a fork", async () => {
+      const waiting = propose("waiting");
+      await s.store.keepProposal(s.a, one, waiting, say("a proposal", "assistant"));
+      const fork = await s.store.fork(s.a, one, { id: `s-${++n}`, through: 1 });
+      expect([fork.waiting, await s.store.proposal(s.a, fork.id)]).toEqual([false, null]);
+      expect((await s.store.messages(s.a, fork.id, { limit: 1 }))[0].event).toEqual({ kind: "proposal", proposalId: waiting.id, outcome: "set-aside" });
+      await s.store.archive(s.a, one);
+      expect(await s.store.proposal(s.a, one)).toEqual(waiting);
+      await refused(s.store.keepProposal(s.a, one, propose("x"), say("x")), "archived");
+      await refused(s.store.settleProposal(s.a, one, waiting.id, "applied"), "archived");
     });
 
     it("reads messages in pages", async () => {
@@ -174,6 +298,7 @@ export function sessionContract(name: string, setup: () => Promise<Setup>) {
       await restore();
       await refused(s.store.get(s.a, one), "not-found");
       expect((await s.store.list(s.a, s.projectA, "active")).map((x) => x.id)).toEqual([two]);
+      expect((await s.store.list(s.a, null, "active")).map((x) => x.id)).toEqual([two]);
     });
 
     it("stays private when its project gets another owner", async () => {
@@ -181,6 +306,7 @@ export function sessionContract(name: string, setup: () => Promise<Setup>) {
       await s.handOver(s.a, s.b, s.projectA);
       for (const owner of [s.a, s.b]) await refused(s.store.get(owner, one), "not-found");
       await refused(s.store.messages(s.b, one, { limit: 5 }), "not-found");
+      for (const owner of [s.a, s.b]) expect(await s.store.list(owner, null, "active")).toEqual([]);
       expect(await s.store.list(s.b, s.projectA, "active")).toEqual([]);
     });
 
