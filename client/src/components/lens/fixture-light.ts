@@ -9,6 +9,8 @@ import { unrotate } from "@shared/lens/geometry";
 const PLAIN = 40, PER_CANDELA = 1 / 500;
 /** The nearest lights cast shadows. A gobo needs its shadow map, so a few more may have one. */
 export const SHADOWS = 4, EXTRA_GOBOS = 2;
+/** Textures a lit surface may need for itself and the sun's shadow. A surface over the device's limit is not drawn at all. */
+const OWN_TEXTURES = 8;
 
 /** Original patterns: white lets light through. Drawn here, not taken from a maker's range. */
 export function goboTexture(gobo: Gobo, turn: number) {
@@ -74,8 +76,8 @@ export function fixture(o: SceneObject) {
   spot.shadow.autoUpdate = false;
   const full = (peak === null ? PLAIN : peak * PER_CANDELA) * (p.level ?? 1);
   spot.intensity = full;
-  spot.userData.stage = { full, positionId: p.positionId };
-  if (p.gobo !== undefined) spot.map = goboTexture(p.gobo, p.goboTurn ?? 0);
+  // The pattern goes on the light only while it casts: three.js gives every light with a map a texture in every surface.
+  spot.userData.stage = { full, positionId: p.positionId, gobo: p.gobo === undefined ? null : goboTexture(p.gobo, p.goboTurn ?? 0) };
   g.add(spot, spot.target);
   return g;
 }
@@ -97,14 +99,19 @@ export function catcherShader(source: string) {
   return out;
 }
 
-/** Which of these lights cast: the nearest `SHADOWS`, then the nearest gobos that are left. */
-export function castingLights<T>(lights: { light: T; distance: number; gobo: boolean }[]): Set<T> {
+/**
+ * Which of these lights cast: the nearest `SHADOWS`, then the nearest gobos that are left, as far as the
+ * device's textures go. A shadow takes one and a gobo another.
+ */
+export function castingLights<T>(lights: { light: T; distance: number; gobo: boolean }[], maxTextures: number): Set<T> {
   const near = [...lights].sort((a, b) => a.distance - b.distance);
-  return new Set([...near.slice(0, SHADOWS), ...near.slice(SHADOWS).filter((l) => l.gobo).slice(0, EXTRA_GOBOS)].map((l) => l.light));
+  let left = maxTextures - OWN_TEXTURES;
+  return new Set([...near.slice(0, SHADOWS), ...near.slice(SHADOWS).filter((l) => l.gobo).slice(0, EXTRA_GOBOS)]
+    .filter((l) => { const cost = l.gobo ? 2 : 1; if (cost > left) return false; left -= cost; return true; }).map((l) => l.light));
 }
 const REFRESH_MS = 250;
 /** Runs the lights of one view: levels every frame, shadows a few times a second. */
-export function stageLights(world: THREE.Object3D) {
+export function stageLights(world: THREE.Object3D, maxTextures: number) {
   const spots: THREE.SpotLight[] = [], at = new THREE.Vector3();
   world.traverseVisible((node) => { if ((node as THREE.SpotLight).isSpotLight && node.userData.stage) spots.push(node as THREE.SpotLight); });
   let last = -Infinity;
@@ -115,10 +122,10 @@ export function stageLights(world: THREE.Object3D) {
       if (now - last < REFRESH_MS) return;
       last = now;
       // A light that is out needs no shadow, so it does not use up a place.
-      const lit = spots.filter((s) => s.intensity > 0).map((light) => ({ light, distance: light.getWorldPosition(at).distanceTo(camera), gobo: light.map !== null }));
-      const casting = castingLights(lit);
-      for (const s of spots) { s.castShadow = casting.has(s); s.shadow.needsUpdate = s.castShadow; }
+      const lit = spots.filter((s) => s.intensity > 0).map((light) => ({ light, distance: light.getWorldPosition(at).distanceTo(camera), gobo: light.userData.stage.gobo !== null }));
+      const casting = castingLights(lit, maxTextures);
+      for (const s of spots) { s.castShadow = casting.has(s); s.map = s.castShadow ? s.userData.stage.gobo : null; s.shadow.needsUpdate = s.castShadow; }
     },
-    dispose() { for (const s of spots) { s.map?.dispose(); s.dispose(); } },
+    dispose() { for (const s of spots) { s.userData.stage.gobo?.dispose(); s.dispose(); } },
   };
 }
