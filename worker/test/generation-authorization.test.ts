@@ -88,6 +88,19 @@ describe.each(names)("%s", (name) => {
     expect(await state()).toEqual(NOTHING);
   });
 
+  it("recognises a press that ran before its price changed, and does not run it again", async () => {
+    offer(); await fund(100);
+    const press = { confirm: confirm() };
+    expect((await send(press)).status).toBeLessThan(300);
+    const after = await state(), row = priceTable.find((r) => r.kind === "image")!, was = row.credits;
+    row.credits = was + 1;
+    try {
+      const again = await send({ confirm: { ...press.confirm, credits: was + 1 } });
+      expect([again.status, await reason(again)]).toEqual([409, "already_finished"]);
+      expect(await state()).toEqual(after);
+    } finally { row.credits = was; }
+  });
+
   it("is refused without a balance that covers it", async () => {
     offer();
     const unfunded = await send({ confirm: confirm() });

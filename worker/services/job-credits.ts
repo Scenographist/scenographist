@@ -85,6 +85,7 @@ async function reserveJobCredits(env: Env, userId: string, jobId: string, job: P
   if (status === "ceiling") throw refused(429, "spend_ceiling", credits);
   if (isCannotPay(status)) throw refused(402, status, credits);
   // Another delivery of the same press reserved it first and is starting the work.
+  if (status === "finalized") await refuseRepeat(env, userId, jobId, credits);
   if (status !== "reserved") throw submitted(credits);
 }
 
@@ -204,9 +205,19 @@ export async function confirmCall(userId: string, job: Priced, confirm: Confirma
 export const callIdOf = async (userId: string, confirm: Confirmation) =>
   `call-${(await sha256Hex(canonicalJson([userId, confirm.operationId]))).slice(0, 32)}`;
 
-/** Whether this confirmed call was already reserved, whatever became of it. */
-export const callReserved = async (env: Env, userId: string, callId: string) =>
-  !!(await env.DB.prepare("SELECT 1 FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ?").bind(userId, callId).first());
+/**
+ * Refuse a press that was made before, whatever it costs now. While its end is
+ * not known the page keeps the id (`already_submitted`); once it is over, the
+ * next press is a new one (`already_finished`).
+ */
+export async function refuseRepeat(env: Env, userId: string, pressId: string, credits: number): Promise<void> {
+  const row = await env.DB.prepare("SELECT settled_microcredits AS settled FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ?")
+    .bind(userId, pressId).first<{ settled: number | null }>();
+  if (!row) return;
+  if (row.settled === null) throw submitted(credits);
+  throw new ApiError(409, row.settled ? "This request already ran and was charged. It was not run again." : "This request ended without a result and was not charged. Send it again as a new request.",
+    { reason: "already_finished", credits });
+}
 
 /**
  * Charge one model call that has no job row, such as a scene breakdown (#1079).

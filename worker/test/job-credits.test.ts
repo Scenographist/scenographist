@@ -569,11 +569,21 @@ describe("a breakdown (#1079)", () => {
     const row = () => env.DB.prepare("SELECT status, error, updated_at FROM breakdowns WHERE id = ?").bind(id).first();
     const before = await row();
     const again = await retry(press, good);
-    expect([again.status, await again.json(), calls]).toMatchObject([409, { details: { reason: "already_submitted" } }, 2]);
+    expect([again.status, await again.json(), calls]).toMatchObject([409, { details: { reason: "already_finished" } }, 2]);
     // The repeat did not touch the breakdown either.
     expect(await row()).toEqual(before);
     expect((await retry({ confirm: confirm(1) }, good)).status).toBe(200);
     expect([calls, await balance()]).toEqual([3, { available: FUNDED - 1_000_000, reserved: 0, spent: 1_000_000 }]);
+  });
+  it("says that a retry is still open while the model has not answered", async () => {
+    await run(async () => ({ nonsense: true }));
+    const id = (await env.DB.prepare("SELECT id FROM breakdowns").first<string>("id"))!, press = { confirm: confirm(1) };
+    const retry = (model: () => Promise<unknown>) => post(`/api/breakdowns/${id}/retry`, press, model);
+    expect((await retry(async () => { throw new TypeError("connection lost"); })).status).toBeGreaterThanOrEqual(500);
+    // No answer: the call may have been made, so its credits stay reserved.
+    expect(await balance()).toMatchObject({ reserved: 1_000_000 });
+    const again = await retry(async () => good);
+    expect([again.status, await again.json()]).toMatchObject([409, { details: { reason: "already_submitted" } }]);
   });
 });
 

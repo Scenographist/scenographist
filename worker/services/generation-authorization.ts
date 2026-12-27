@@ -91,15 +91,21 @@ export async function runConfirmedImage<T>(
   const ceiling = approvedCeiling();
   if (!ceiling) throw capabilityRefused("This has no approved spend limit. Nothing was sent or charged.", capability, "ceiling_missing");
   const price = { capability, credits };
+  const repeated = (reason: "operation_reused" | "already_finished" | "already_submitted") => new ApiError(409,
+    reason === "operation_reused" ? "This confirmation was already used for a different request." : "This request was already submitted. It was not run again.", { ...price, reason });
   if (!confirm) throw new ApiError(409, "Confirm the price first. Nothing was sent or charged.", { ...price, reason: "confirmation_required" });
+  const operation = await imageJobId(userId, confirm.operationId), digest = await sha256Hex(canonicalJson(request));
+  // A press made before is found first: its price may have changed since, and it must not be paid twice.
+  const earlier = await env.DB.prepare("SELECT quote_version AS version, settled_microcredits AS settled FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ?")
+    .bind(userId, operation).first<{ version: string; settled: number | null }>();
+  if (earlier) throw repeated(earlier.version.endsWith(`:${digest}`) ? (earlier.settled === null ? "already_submitted" : "already_finished") : "operation_reused");
   if (confirm.credits !== credits)
     throw new ApiError(409, "The price changed. Check it and confirm again. Nothing was sent or charged.", { ...price, reason: "price_changed" });
 
-  const operation = await imageJobId(userId, confirm.operationId);
   const startedAt = now();
   const status = await reserveWorkspaceCredits(env.DB, userId, operation, {
     id: capability,
-    version: `${credits}:${await sha256Hex(canonicalJson(request))}`,
+    version: `${credits}:${digest}`,
     capMicrocredits: credits * MICRO,
   }, {
     accountMicrocredits: ceiling.accountCredits * MICRO,
@@ -110,13 +116,8 @@ export async function runConfirmedImage<T>(
     throw new ApiError(429, "The spending limit for this period is reached. Nothing was sent or charged.", { ...price, reason: "spend_ceiling" });
   if (isCannotPay(status))
     throw new ApiError(402, `${cannotPay(status)} Nothing was sent or charged.`, { ...price, reason: status });
-  if (status === "conflict")
-    throw new ApiError(409, "This confirmation was already used for a different request.", { ...price, reason: "operation_reused" });
-  if (status !== "reserved")
-    throw new ApiError(409, "This request was already submitted. It was not run again.", {
-      ...price,
-      reason: status === "finalized" ? "already_finished" : "already_submitted",
-    });
+  if (status === "conflict") throw repeated("operation_reused");
+  if (status !== "reserved") throw repeated(status === "finalized" ? "already_finished" : "already_submitted");
 
   const settle = async (actual: number) => {
     if (c.get("imageCall") === "unknown") {
