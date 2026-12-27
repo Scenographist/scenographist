@@ -98,6 +98,17 @@ See `FILM-RECEIVING.md`.
   another plan or build (kept in `journal.excluded.jsonl`) and renders those
   frames again. The default still refuses.
 
+## Geometry passes and the layout check (#1164, #1167)
+
+No recipe calls these yet, and stills and shots are unchanged.
+
+- `passes.ts` gives depth, normal, base colour, object, kind and motion for one view, one sample at each pixel's centre. The object pass equals the renderer's own id buffer.
+- `exr-layers.ts` writes the picture and its passes to one ZIP-compressed OpenEXR file, and reads it back. The labels are in the header. The #392 masters keep their own writer and bytes.
+- A take may now record each object's `kind`. Older takes read as before and their objects are labelled `unlabelled`. The product does not write the field yet.
+- `layout-check.ts` looks for each object's outline in a finished picture and says `kept`, `changed` (with what moved, and how far) or `undecided`.
+
+Limits of the layout check: it sees outlines only, not depth, added objects or quality. Its limits were set on two views of one authored scene. There it found every shifted, mirrored and empty picture, but 3 of 8 cases in which one object had moved 15 cm went unseen (in two of them the object moved mostly along the view). **It is not qualified on generated pictures, as there are none.**
+
 ## Tolerances used by the tests
 
 | Check | Tolerance |

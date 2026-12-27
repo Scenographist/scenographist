@@ -24,6 +24,8 @@ step khronos khronos & wait
 step walls-blender "$py" "$here/blender_read.py" "$walls/cases.json" "$walls" &
 step walls-godot godot & wait
 step exchange "$py" "$here/exchange_check.py" "$out/exchange"
+step random-write $tsx "$here/random_walls.ts" "$tree" "$out/random"
+step random-walls "$py" "$here/random_walls_check.py" "$out/random"
 step planar-write $tsx "$here/planar.ts" "$tree" "$out/planar.json"
 step planar "$py" "$here/planar_check.py" "$out/planar.json"
 step usdz-write "$py" "$here/usdz_make.py" "$out/usdz"
