@@ -57,6 +57,11 @@ export interface Intent {
   publicOrigin: string;
   bucketJurisdiction?: string;
   newWorker?: boolean;
+  /**
+   * The Pages project that serves the public origin and passes /api to this
+   * Worker (cloudflare-pages/). The Worker itself then has no public address.
+   */
+  pagesProject?: string;
 }
 export interface Options {
   root: string;
@@ -824,6 +829,7 @@ export function inspect(options: Options): Inspection {
             "publicOrigin",
             "bucketJurisdiction",
             "newWorker",
+            "pagesProject",
           ].includes(k),
       ) ||
       [
@@ -835,7 +841,9 @@ export function inspect(options: Options): Inspection {
         "deadLetterQueue",
         "publicOrigin",
       ].some((k) => typeof (intent as any)[k] !== "string") ||
-      (intent.newWorker !== undefined && typeof intent.newWorker !== "boolean"))
+      (intent.newWorker !== undefined && typeof intent.newWorker !== "boolean") ||
+      (intent.pagesProject !== undefined &&
+        !(typeof intent.pagesProject === "string" && /^[a-z0-9][a-z0-9-]{0,57}$/.test(intent.pagesProject))))
   )
     add(
       "INTENT_SCHEMA",
@@ -906,6 +914,7 @@ export function inspect(options: Options): Inspection {
       )
         throw new Error();
       if (
+        !intent?.pagesProject &&
         !(effective.workers_dev && url.hostname.endsWith(".workers.dev")) &&
         !effective.routes?.some((route: any) => routeCovers(route, url))
       )
@@ -923,7 +932,16 @@ export function inspect(options: Options): Inspection {
         "A real HTTPS origin without path, query or credentials is required.",
       );
     }
-    if (!effective.workers_dev && !effective.routes?.length)
+    if (intent?.pagesProject) {
+      // A route on the origin would take live traffic away from Pages.
+      if (effective.workers_dev || effective.routes?.length)
+        add(
+          "PAGES_ROUTE",
+          "error",
+          "routes",
+          "Pages serves this origin, so the Worker must have no route or workers.dev endpoint of its own.",
+        );
+    } else if (!effective.workers_dev && !effective.routes?.length)
       add(
         "PUBLIC_ROUTE",
         "error",

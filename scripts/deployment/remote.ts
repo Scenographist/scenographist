@@ -375,7 +375,30 @@ export async function verifyRemote(
   }
   // Verifying domain assignment is metadata-only; do not create DNS/routes.
   const origin = new URL(intent.publicOrigin);
-  if (c.workers_dev && origin.hostname.endsWith(".workers.dev")) {
+  if (intent.pagesProject) {
+    const project = await get(
+      `${account}/pages/projects/${encodeURIComponent(intent.pagesProject)}`,
+      "origin",
+    );
+    const services = project?.result?.deployment_configs?.production?.services;
+    if (
+      project &&
+      (!Array.isArray(project.result?.domains) ||
+        !project.result.domains.includes(origin.hostname))
+    )
+      add(
+        "LIVE_ROUTE",
+        "routes",
+        "The Pages project does not serve the reviewed public origin.",
+      );
+    // The binding that cloudflare-pages/functions/api passes requests to.
+    if (project && services?.SCENOGRAPHIST_API?.service !== intent.workerName)
+      add(
+        "LIVE_BINDING",
+        "SCENOGRAPHIST_API",
+        "The Pages project does not pass /api to the reviewed Worker.",
+      );
+  } else if (c.workers_dev && origin.hostname.endsWith(".workers.dev")) {
     const sub = await get(`${account}/workers/subdomain`, "origin");
     if (
       sub &&
