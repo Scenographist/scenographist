@@ -23,7 +23,7 @@ let asked: string[], bought: { packId: string; operationId: string }[], go: Retu
 const reply = async (answer: Answer): Promise<Response> => typeof answer === "function" ? (answer as () => Response)() : Response.json(answer);
 
 beforeEach(() => {
-  offers = onSale(); purchase = { state: "confirming" };
+  offers = onSale(); purchase = { state: "confirming", paid: false };
   balance = { status: "unfunded", unit: "microcredits", available: null, reserved: null, spent: null };
   buy = () => Response.json({ url: "https://checkout.stripe.test/one" });
   asked = []; bought = [];
@@ -182,6 +182,24 @@ it("does not open the payment page of a purchase that was closed meanwhile", asy
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add credits" })));
 });
 
+it("keeps the focus on the amount when Enter there submits, and changes nothing until the answer", async () => {
+  let answer = (_: Response) => {};
+  buy = () => new Promise<Response>((resolve) => { answer = resolve; });
+  shop();
+  const dialog = await open();
+  const [few, many] = within(dialog).getAllByRole("radio") as HTMLInputElement[];
+  few.focus();
+  fireEvent.submit(few.form!);
+  await screen.findByRole("button", { name: "Opening the payment page…" });
+  // jsdom keeps the focus on a control that is disabled; a browser drops it.
+  expect([document.activeElement, few.matches(":disabled")]).toEqual([few, false]);
+  fireEvent.click(many);
+  expect([few.checked, many.checked]).toEqual([true, false]);
+  await act(async () => answer(refused(409, "You can buy credits 3 times in 24 hours. Nothing was charged.")()));
+  expect(problem()).toBe("You can buy credits 3 times in 24 hours. Nothing was charged.");
+  expect(document.activeElement).toBe(few);
+});
+
 it("shows nothing about a purchase without one in the address", () => {
   render(<QueryClientProvider client={queryClient}><PurchaseResult /></QueryClientProvider>);
   expect(screen.queryByTestId("purchase-result")).toBeNull();
@@ -213,13 +231,47 @@ it("stops asking after a while, says so, and asks again by hand", async () => {
   await act(async () => { await vi.advanceTimersByTimeAsync(600_000); });
   expect(checks()).toBe(PURCHASE_CHECKS_MS.length + 1);
   expect(result().textContent).toContain("Your payment is not confirmed yet.");
-  expect(result().textContent).toContain("do not pay again");
+  expect(result().textContent).toContain("Do not pay again");
+  expect(result().textContent).not.toMatch(/(are|will be) added/);
   // The slow payment failed in the end.
   purchase = { state: "failed" };
   await act(async () => { fireEvent.click(within(result()).getByRole("button", { name: "Check again" })); await vi.advanceTimersByTimeAsync(1); });
   expect(result().textContent).toContain("The payment did not go through.No credits were added.");
   await act(async () => { await vi.advanceTimersByTimeAsync(600_000); });
   expect(checks()).toBe(PURCHASE_CHECKS_MS.length + 2);
+});
+
+it("does not promise credits for a payment that arrived and brought none", async () => {
+  vi.useFakeTimers();
+  purchase = { state: "confirming", paid: true };
+  returned();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(result().textContent).toContain("No credits have been added yet.");
+  await act(async () => { await vi.advanceTimersByTimeAsync(600_000); });
+  expect(result().textContent).toContain("You paid, but the credits have not been added.Do not pay again. If they are still missing tomorrow, contact support.");
+});
+
+it.each(["by hand", "by itself"])("moves the focus to the answer when a check %s takes the button away", async (how) => {
+  vi.useFakeTimers();
+  returned();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  const again = within(result()).getByRole("button", { name: "Check again" });
+  again.focus();
+  purchase = { state: "added", microcredits: 7 * M };
+  await act(async () => { if (how === "by hand") fireEvent.click(again); await vi.advanceTimersByTimeAsync(how === "by hand" ? 1 : PURCHASE_CHECKS_MS[0]); });
+  expect(result().textContent).toContain("Paid. 7 credits were added.");
+  expect(document.activeElement).toBe(within(result()).getByRole("status"));
+});
+
+it("leaves the focus where the person put it when the answer arrives", async () => {
+  vi.useFakeTimers();
+  returned();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  const close = within(result()).getByRole("button", { name: "Close" });
+  close.focus();
+  purchase = { state: "added", microcredits: 7 * M };
+  await act(async () => { await vi.advanceTimersByTimeAsync(PURCHASE_CHECKS_MS[0]); });
+  expect(document.activeElement).toBe(close);
 });
 
 it("claims nothing when the purchase could not be read, keeps trying and keeps the button", async () => {

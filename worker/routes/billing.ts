@@ -27,7 +27,7 @@ import {
 
 import { rateLimit } from "../middleware/rateLimit";
 import { creditPolicy } from "../services/credit-policy";
-import { assertSameMode, findPack, planCreditEvent, topUpPurchase, TOP_UP_SESSION_ID } from "../services/stripe-credits";
+import { assertSameMode, findPack, planCreditEvent, topUpCustomer, topUpPurchase, TOP_UP_SESSION_ID } from "../services/stripe-credits";
 
 const billing = new Hono<AppEnv>();
 
@@ -87,7 +87,7 @@ const topUpSchema = z.object({
 
 /**
  * Start a one-off purchase. It grants nothing: the signed payment event does
- * (services/stripe-credits.ts). Leaving the payment page has no effect.
+ * (services/stripe-credits.ts). Leaving the payment page buys nothing.
  */
 billing.post("/api/billing/credits/top-up", rateLimit("RL_GENERATION"), async (c) => {
   const policy = creditPolicy.topUps;
@@ -109,7 +109,7 @@ billing.post("/api/billing/credits/top-up", rateLimit("RL_GENERATION"), async (c
   const origin = new URL(c.req.url).origin;
   const session = await createTopUpSession(secret, {
     userId: user.id, operationId, packId: pack.id, priceId: pack.priceId,
-    customerId: user.stripeCustomerId ?? null, email: user.email ?? null,
+    customerId: await topUpCustomer(c.env.DB, secret, user, operationId),
     // Stripe puts the id of this purchase in place of the braces.
     successUrl: `${origin}/settings?purchase={CHECKOUT_SESSION_ID}`, cancelUrl: `${origin}/settings?purchase=cancelled`,
   });

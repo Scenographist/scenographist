@@ -171,7 +171,8 @@ describe("buying credits", () => {
 
   it("starts one payment for a repeated press, names the account from the session, and grants nothing itself", async () => {
     const calls: { key: string | null; body: URLSearchParams }[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith("/customers")) return Response.json({ id: "cus_1" });
       calls.push({ key: new Headers(init.headers).get("Idempotency-Key"), body: new URLSearchParams(String(init.body)) });
       return Response.json({ id: "cs_1", url: "https://checkout.stripe.com/c/pay/1" });
     }));
@@ -234,18 +235,43 @@ describe("buying credits", () => {
   });
 
   it("comes back to a page that names the purchase, also for an account Stripe does not know yet", async () => {
-    const bodies: URLSearchParams[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
-      bodies.push(new URLSearchParams(String(init.body)));
+    const bodies: URLSearchParams[] = [], customers: URLSearchParams[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      const body = new URLSearchParams(String(init.body));
+      if (url.endsWith("/customers")) { customers.push(body); return Response.json({ id: "cus_1" }); }
+      bodies.push(body);
       return Response.json({ id: "cs_1", url: "https://checkout.stripe.com/c/pay/1" });
     }));
     expect((await buy()).status).toBe(200);
     expect(bodies[0].get("success_url")).toMatch(/\/settings\?purchase=\{CHECKOUT_SESSION_ID\}$/);
     expect(bodies[0].get("cancel_url")).toMatch(/\/settings\?purchase=cancelled$/);
-    expect(Object.fromEntries(bodies[0])).toMatchObject({ customer_creation: "always", customer_email: user.email });
-    await link("cus_1");
     await buy({ operationId: "top-up-operation-2" });
-    expect([bodies[1].get("customer"), bodies[1].get("customer_creation"), bodies[1].get("customer_email")]).toEqual(["cus_1", null, null]);
+    expect(bodies.map((body) => body.get("customer"))).toEqual(["cus_1", "cus_1"]);
+    expect(customers.map((body) => Object.fromEntries(body))).toEqual([{ "metadata[userId]": user.id, email: user.email }]);
+  });
+
+  it.each(["one after the other", "at the same moment"])("credits both payments of a new buyer who opened two tabs %s", async (how) => {
+    // Like Stripe: a new customer per request, and one per payment page that names none.
+    const pages: string[] = []; let made = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith("/customers")) return Response.json({ id: `cus_new_${++made}` });
+      pages.push(new URLSearchParams(String(init.body)).get("customer") ?? `cus_new_${++made}`);
+      return Response.json({ id: "cs_1", url: "https://checkout.stripe.com/c/pay/1" });
+    }));
+    const tabs = [() => buy({ operationId: "top-up-operation-1" }), () => buy({ operationId: "top-up-operation-2" })];
+    const answers = how === "at the same moment" ? await Promise.all(tabs.map((tab) => tab())) : [await tabs[0](), await tabs[1]()];
+    expect(answers.map(({ status }) => status)).toEqual([200, 200]);
+    expect(await Promise.all(pages.map((customer, i) => send(paid({ customer, payment_intent: `pi_tab_${i}` }))))).toEqual([200, 200]);
+    expect(await rows()).toEqual([["top_up", 10], ["top_up", 10]]);
+    expect(logged()).toEqual([]);
+  });
+
+  it("opens no payment page when the customer record cannot be made", async () => {
+    const stripe = vi.fn(async (_url: string) => new Response("", { status: 500 }));
+    vi.stubGlobal("fetch", stripe);
+    expect((await buy()).status).toBe(502);
+    expect(stripe.mock.calls.map(([url]) => url)).toEqual(["https://api.stripe.com/v1/customers"]);
+    expect(await env.DB.prepare("SELECT stripe_customer_id AS c FROM users WHERE id = ?").bind(user.id).first("c")).toBeNull();
   });
 
   it("is not offered with a key that the purchase would refuse", async () => {
@@ -279,8 +305,8 @@ describe("how one purchase stands", () => {
   const state = async (extra?: object) => { stripe(() => Response.json(page(extra))); return (await ask()).json(); };
 
   it("says added only once the ledger has the credits, and asking adds nothing", async () => {
-    expect(await state()).toEqual({ state: "confirming" });
-    expect(await state()).toEqual({ state: "confirming" });
+    expect(await state()).toEqual({ state: "confirming", paid: true });
+    expect(await state()).toEqual({ state: "confirming", paid: true });
     expect(await account()).toBeNull();
     await send(paid());
     const fetched = stripe(() => Response.json(page()));
@@ -297,13 +323,13 @@ describe("how one purchase stands", () => {
   });
 
   it.each([
-    ["left open", { status: "open", payment_status: "unpaid", payment_intent: null }, "not_paid"],
-    ["left until it expired", { status: "expired", payment_status: "unpaid", payment_intent: null }, "not_paid"],
-    ["paid by a slow method", { payment_status: "unpaid", payment_intent: { id: "pi_top", status: "processing" } }, "confirming"],
-    ["paid by a slow method that then failed", { payment_status: "unpaid", payment_intent: { id: "pi_top", status: "requires_payment_method" } }, "failed"],
-    ["cancelled after it was finished", { payment_status: "unpaid", payment_intent: { id: "pi_top", status: "canceled" } }, "failed"],
+    ["left open", { status: "open", payment_status: "unpaid", payment_intent: null }, { state: "not_paid" }],
+    ["left until it expired", { status: "expired", payment_status: "unpaid", payment_intent: null }, { state: "not_paid" }],
+    ["paid by a slow method", { payment_status: "unpaid", payment_intent: { id: "pi_top", status: "processing" } }, { state: "confirming", paid: false }],
+    ["paid by a slow method that then failed", { payment_status: "unpaid", payment_intent: { id: "pi_top", status: "requires_payment_method" } }, { state: "failed" }],
+    ["cancelled after it was finished", { payment_status: "unpaid", payment_intent: { id: "pi_top", status: "canceled" } }, { state: "failed" }],
   ])("knows a purchase that was %s", async (_, extra, expected) => {
-    expect(await state(extra)).toEqual({ state: expected });
+    expect(await state(extra)).toEqual(expected);
   });
 
   it("is told to nobody else, and says no more than for an id that does not exist", async () => {

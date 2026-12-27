@@ -64,12 +64,13 @@ function TopUpForm({ packs, expiresAfterDays, close }: { packs: Offers["packs"];
 
   return (
     <form className="min-w-0 space-y-5" onSubmit={(event) => { event.preventDefault(); void pay(); }}>
-      <fieldset className="min-w-0 space-y-2" disabled={opening}>
+      {/* Not disabled either: Enter on an amount submits, and the focus must stay on it. */}
+      <fieldset className="min-w-0 space-y-2" aria-disabled={opening || undefined}>
         <legend className="pb-2 text-sm text-muted-foreground">How many</legend>
         {packs.map(({ id, credits, price }) => (
           <label key={id} className="flex min-h-14 cursor-pointer flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border px-4 py-2 has-[:checked]:border-primary has-[:checked]:bg-primary/5 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
             <input type="radio" name="credit-pack" className="h-[18px] w-[18px] shrink-0 accent-primary outline-none" value={id} checked={id === pack.id}
-              onChange={() => { setChosen(id); setProblem(null); }} />
+              onChange={() => { if (!busy.current) { setChosen(id); setProblem(null); } }} />
             <span className="flex-1">{packName(credits)}</span>
             <span className="tabular-nums">{price}</span>
           </label>

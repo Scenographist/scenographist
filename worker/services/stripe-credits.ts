@@ -9,7 +9,7 @@
  * An event that should add credits but does not add up (another amount, another
  * customer, no such pack) adds none and is logged for an operator.
  */
-import { invoicePayment, priceLookupKey, usableStripeKey, type StripeEvent } from "./stripe";
+import { createCustomer, invoicePayment, priceLookupKey, usableStripeKey, type StripeEvent } from "./stripe";
 import { creditPolicy, expiryOf, wholeCredits, type CreditPack } from "./credit-policy";
 import { creditEntry, type Fragment } from "./credit-ledger";
 import { ApiError } from "../lib/errors";
@@ -159,6 +159,21 @@ async function topUp(db: D1Database, event: StripeEvent): Promise<CreditPlan> {
   };
 }
 
+/**
+ * The account's one customer record, made before its first purchase. If each payment
+ * page made its own, paying two of them would leave the second payment with a customer
+ * that is not the account's, and its credits would be refused.
+ */
+export async function topUpCustomer(db: D1Database, secretKey: string, user: { id: string; email?: string | null; stripeCustomerId?: string | null }, operationId: string) {
+  if (user.stripeCustomerId) return user.stripeCustomerId;
+  const created = await createCustomer(secretKey, {
+    userId: user.id, email: user.email ?? null, idempotencyKey: `scenographist-top-up-customer-${user.id}-${operationId}`,
+  });
+  // Another tab may have been first: every purchase then uses the one that was stored.
+  await db.prepare("UPDATE users SET stripe_customer_id = ? WHERE id = ? AND stripe_customer_id IS NULL").bind(created, user.id).run();
+  return (await db.prepare("SELECT stripe_customer_id FROM users WHERE id = ?").bind(user.id).first<string>("stripe_customer_id")) ?? created;
+}
+
 /** Shaped like Stripe's id of a payment page, so that nothing else reaches Stripe's address. */
 export const TOP_UP_SESSION_ID = /^cs_(test|live)_[A-Za-z0-9_]{1,200}$/;
 
@@ -177,7 +192,8 @@ export async function topUpPurchase(db: D1Database, userId: string, session: Jso
   if (session.status !== "complete") return { state: "not_paid" };
   // A delayed payment that fails goes back to waiting for a payment method, on a page that is already closed.
   const outcome = object(session.payment_intent).status;
-  return { state: session.payment_status === "unpaid" && (outcome === "requires_payment_method" || outcome === "canceled") ? "failed" : "confirming" };
+  if (session.payment_status === "unpaid" && (outcome === "requires_payment_method" || outcome === "canceled")) return { state: "failed" };
+  return { state: "confirming", paid: session.payment_status === "paid" };
 }
 
 /**

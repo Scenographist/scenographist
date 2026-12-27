@@ -257,10 +257,19 @@ export async function invoicePayment(secretKey: string, invoiceId: string): Prom
   return typeof intent === "string" ? intent : intent?.id ?? null;
 }
 
+/** A new customer record, for an account that has none. */
+export async function createCustomer(secretKey: string, params: { userId: string; email: string | null; idempotencyKey: string }): Promise<string> {
+  return (await stripeRequest<{ id: string }>(secretKey, "/customers", {
+    method: "POST",
+    idempotencyKey: params.idempotencyKey,
+    body: { "metadata[userId]": params.userId, ...(params.email ? { email: params.email } : {}) },
+  })).id;
+}
+
 /** A one-off purchase of credits. The operation id makes a repeated request the same session. */
 export function createTopUpSession(
   secretKey: string,
-  params: { userId: string; operationId: string; packId: string; priceId: string; customerId: string | null; email: string | null; successUrl: string; cancelUrl: string },
+  params: { userId: string; operationId: string; packId: string; priceId: string; customerId: string; successUrl: string; cancelUrl: string },
 ): Promise<{ id: string; url: string | null }> {
   const metadata = { userId: params.userId, packId: params.packId, purpose: "credit_top_up" };
   return stripeRequest(secretKey, "/checkout/sessions", {
@@ -273,12 +282,10 @@ export function createTopUpSession(
       success_url: params.successUrl,
       cancel_url: params.cancelUrl,
       client_reference_id: params.userId,
+      customer: params.customerId,
       ...Object.fromEntries(Object.entries(metadata).flatMap(([key, value]) => [
         [`metadata[${key}]`, value], [`payment_intent_data[metadata][${key}]`, value],
       ])),
-      ...(params.customerId
-        ? { customer: params.customerId }
-        : { customer_creation: "always", ...(params.email ? { customer_email: params.email } : {}) }),
     },
   });
 }

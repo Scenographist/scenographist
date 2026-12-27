@@ -25,14 +25,14 @@ for (const [width, height] of [[1440, 900], [390, 844], [844, 390]] as const)
     await fixtureOwner(context, 'top-up');
     await page.setViewportSize({ width, height });
     const bought: { packId: string; operationId: string }[] = [];
-    let state: object = { state: 'confirming' }, have = 12;
+    let state: object = { state: 'confirming', paid: true }, have = 12;
     await page.route('**/api/stripe/products', (r) => r.fulfill({ json: { data: plans } }));
     await page.route('**/api/billing/credits', (r) => r.fulfill({ json: funded(have) }));
     await page.route('**/api/billing/credits/top-ups', (r) => r.fulfill({ json: offers }));
     await page.route('**/api/billing/credits/purchases/*', (r) => r.fulfill({ json: state }));
     await page.route('**/api/billing/credits/top-up', (r) => {
       bought.push(r.request().postDataJSON());
-      return bought.length === 1
+      return bought.length <= 2
         ? r.fulfill({ status: 409, json: { error: 'You can buy credits 3 times in 24 hours. Nothing was charged.', details: { reason: 'top_up_count' } } })
         // Stands in for Stripe's page, which comes back to this address.
         : r.fulfill({ json: { url: '/settings?purchase=cs_test_made_up' } });
@@ -66,10 +66,17 @@ for (const [width, height] of [[1440, 900], [390, 844], [844, 390]] as const)
     await expect(dialog.getByRole('alert')).toHaveText('You can buy credits 3 times in 24 hours. Nothing was charged.');
     await expect(pay).toBeFocused();
     await axe(page);
+    // Enter on the amount submits too, and the focus stays there after a refusal.
+    const amount = dialog.getByRole('radio', { name: /250 credits/ });
+    await amount.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => bought.length).toBe(2);
+    await expect(dialog.getByRole('alert')).toHaveText('You can buy credits 3 times in 24 hours. Nothing was charged.');
+    await expect(amount).toBeFocused();
     await page.keyboard.press('Enter');
 
     await expect(page).toHaveURL(/\/settings\?purchase=cs_test_made_up$/);
-    expect(bought.map((b) => b.packId)).toEqual(['made-up-250', 'made-up-250']);
+    expect(bought.map((b) => b.packId)).toEqual(['made-up-250', 'made-up-250', 'made-up-250']);
     expect(bought[1].operationId).not.toBe(bought[0].operationId);
     const result = page.getByRole('region', { name: 'Your purchase' });
     await expect(result.getByRole('status')).toContainText('Your payment is being confirmed.');
@@ -79,8 +86,12 @@ for (const [width, height] of [[1440, 900], [390, 844], [844, 390]] as const)
     // The same after a reload; then the server has the credits.
     await page.reload();
     await expect(result.getByRole('status')).toContainText('Your payment is being confirmed.');
+    await result.getByRole('button', { name: 'Check again' }).focus();
     state = { state: 'added', microcredits: 250 * M }; have = 262;
+    await page.keyboard.press('Enter');
     await expect(result.getByRole('status')).toContainText('Paid. 250 credits were added.');
+    // The button is gone, so the keyboard is on the answer.
+    await expect(result.getByRole('status')).toBeFocused();
     await expect(page.getByTestId('credit-figures')).toContainText('Available262');
     await page.screenshot({ path: info.outputPath(`top-up-added-${width}.png`) });
     await fits(page);
@@ -94,7 +105,7 @@ for (const [width, height] of [[1440, 900], [390, 844], [844, 390]] as const)
     await result.getByRole('button', { name: 'Close' }).press('Enter');
     await expect(result).toHaveCount(0);
     await expect(page).toHaveURL(/\/settings$/);
-    expect(bought).toHaveLength(2);
+    expect(bought).toHaveLength(3);
   });
 
 test('a cancelled payment says so and offers the choice again', async ({ page, context }) => {

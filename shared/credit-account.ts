@@ -60,7 +60,7 @@ export interface CreditOffers {
 /**
  * GET /api/billing/credits/purchases/:sessionId.
  * `added`: the ledger holds the credits. `confirming`: finished on Stripe's page, and the
- * credits are not recorded yet. `failed`: a delayed payment did not go through.
+ * credits are not recorded yet; `paid` says whether Stripe has the money. `failed`: a delayed payment did not go through.
  * `not_paid`: Stripe's page was never finished.
  */
-export type TopUpPurchase = { state: "added"; microcredits: number } | { state: "confirming" | "failed" | "not_paid" };
+export type TopUpPurchase = { state: "added"; microcredits: number } | { state: "confirming"; paid: boolean } | { state: "failed" | "not_paid" };

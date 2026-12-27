@@ -18,9 +18,12 @@ function saidOf({ data, error, failed, stopped }: ReturnType<typeof useTopUpPurc
   if (data?.state === "added") return { lead: `Paid. ${creditAmount(data.microcredits)} credits were added.`, words: "Your balance is below." };
   if (data?.state === "failed") return { lead: "The payment did not go through.", words: "No credits were added. You can try another way to pay.", next: "choose" };
   if (data?.state === "not_paid") return { lead: "This purchase was not paid.", words: "No credits were added.", next: "choose" };
-  if (data) return stopped
-    ? { lead: "Your payment is not confirmed yet.", words: "Some ways to pay take longer. The credits are added once it is confirmed, so do not pay again. You can close this and look at your balance later.", next: "check" }
-    : { lead: "Your payment is being confirmed.", words: "You can close this. The credits are added as soon as it is confirmed, so you do not need to pay again.", next: "check" };
+  // A payment can arrive and still bring no credits, so none are promised.
+  if (data?.state === "confirming") return !stopped
+    ? { lead: "Your payment is being confirmed.", words: "No credits have been added yet. You can close this and look at your balance later. Do not pay again.", next: "check" }
+    : data.paid
+    ? { lead: "You paid, but the credits have not been added.", words: "Do not pay again. If they are still missing tomorrow, contact support.", next: "check" }
+    : { lead: "Your payment is not confirmed yet.", words: "Some ways to pay take a few days. No credits have been added yet. Do not pay again. You can close this and look at your balance later.", next: "check" };
   if (errorStatus(error) === 404) return { lead: "This purchase was not found on this account.", words: "If you started it with another account, sign in to that one." };
   if (failed) return { lead: "This payment could not be checked.", words: "That says nothing about the payment itself. Check again before you pay a second time.", next: "check" };
   return { lead: "Checking your payment…", words: "" };
@@ -33,10 +36,13 @@ function Result({ id }: { id: string }) {
   const purchase = useTopUpPurchase(id, !cancelled);
   const { lead, words, next } = cancelled ? CANCELLED : saidOf(purchase);
   const added = purchase.data?.state === "added";
-  const text = useRef<HTMLDivElement>(null);
+  const text = useRef<HTMLDivElement>(null), check = useRef<HTMLButtonElement>(null);
+  // Read before the answer is drawn: a settled purchase takes the button away.
+  const onCheck = check.current !== null && document.activeElement === check.current;
 
   // Another site was on screen until now: begin at the answer, not at the top of the page.
   useEffect(() => text.current?.focus(), []);
+  useEffect(() => { if (onCheck && next !== "check") text.current?.focus(); }, [next]);
   // The balance may have been read just before the credits arrived.
   useEffect(() => { if (added) void client.invalidateQueries({ queryKey: [CREDITS_KEY] }); }, [added, client]);
 
@@ -48,7 +54,7 @@ function Result({ id }: { id: string }) {
       </div>
       <div className="flex flex-wrap gap-3">
         {next === "choose" && <AddCreditsButton label="Choose credits again" />}
-        {next === "check" && <Button type="button" variant="outline" className={touch} aria-disabled={purchase.isFetching || undefined}
+        {next === "check" && <Button ref={check} type="button" variant="outline" className={touch} aria-disabled={purchase.isFetching || undefined}
           onClick={() => { if (!purchase.isFetching) void purchase.refetch(); }}>
           {purchase.isFetching ? "Checking…" : "Check again"}
         </Button>}
