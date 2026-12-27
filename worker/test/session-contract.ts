@@ -286,6 +286,19 @@ export function sessionContract(name: string, setup: () => Promise<Setup>) {
       expect(await s.store.proposal(s.a, one)).toEqual(second);
     });
 
+    it("still records a change that was applied while it was rejected elsewhere", async () => {
+      const first = propose("first"), second = propose("second");
+      const done: NewMessage = { ...say("Applied", "assistant"), event: { kind: "applied", proposalId: first.id, commandId: "command-1" } };
+      await s.store.keepProposal(s.a, one, first, say("the first", "assistant"));
+      await s.store.settleProposal(s.a, one, first.id, "rejected");
+      await s.store.keepProposal(s.a, one, second, say("the second", "assistant"));
+      for (let i = 0; i < 2; i++) expect(await s.store.settleProposal(s.a, one, first.id, "applied", done)).toMatchObject({ waiting: true });
+      await refused(s.store.settleProposal(s.a, one, first.id, "rejected"), "conflict");
+      expect(await s.store.proposal(s.a, one)).toEqual(second);
+      expect((await s.store.messages(s.a, one, { limit: 9 })).map((m) => m.event)).toEqual([
+        done.event, { kind: "proposal", proposalId: second.id, outcome: null }, { kind: "proposal", proposalId: first.id, outcome: "applied" }]);
+    });
+
     it("keeps a waiting proposal while archived, and never copies one into a fork", async () => {
       const waiting = propose("waiting");
       await s.store.keepProposal(s.a, one, waiting, say("a proposal", "assistant"));

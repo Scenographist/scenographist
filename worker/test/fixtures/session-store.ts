@@ -150,7 +150,7 @@ export class MemorySessions implements SessionStore {
     const p = this.open(owner, id, true), event = this.shown(p, proposalId)?.event;
     if (event?.kind !== "proposal") throw new SessionError("conflict");
     if (event.outcome === outcome) return structuredClone(p.session);
-    if (event.outcome && !(event.outcome === "set-aside" && outcome === "applied")) throw new SessionError("conflict");
+    if (event.outcome && outcome !== "applied") throw new SessionError("conflict");
     this.mark(p, proposalId, outcome);
     if (message) this.add(p, { ...message, operationId: null, files: [] });
     return this.touch(p);

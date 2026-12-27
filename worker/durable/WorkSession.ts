@@ -194,7 +194,7 @@ export class WorkSession extends DurableObject<Env> {
       const event = this.message("proposal_id", proposalId)?.event as Extract<SessionEvent, { kind: "proposal" }> | undefined;
       if (!event) throw new SessionError("conflict");
       if (event.outcome === outcome) return session;
-      if (event.outcome && !(event.outcome === "set-aside" && outcome === "applied")) throw new SessionError("conflict");
+      if (event.outcome && outcome !== "applied") throw new SessionError("conflict");
       this.mark(proposalId, outcome);
       if (message) this.add(message);
       return this.touch();

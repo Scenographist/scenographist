@@ -64,7 +64,7 @@ under its new name.
   the calls, who read them (rules or a model) and the scene revision.
 - A new one replaces it. The message of the old one stays and says "set aside".
 - It ends as applied, rejected or set aside. A repeat changes nothing, and another decision is refused. Only "applied"
-  may follow "set aside", because the scene did change.
+  may follow "set aside" or "rejected", because the scene did change.
 - A message can say what happened: a question back, a proposal, applied, undone, or the scene changed. It holds ids only.
 
 ## Asking again
@@ -101,7 +101,8 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
 - The same question sent again gives the saved answer. It is 202 with no answer while another request still works on it.
 - **Apply takes free changes only, and refuses a scene that moved on.** The person then sees a new check, and applies
   for its revision. If the words mean something new there, that new change is applied.
-- A proposal changes the scene once. An apply that stopped half way is completed by the next apply, check or refusal.
+- A proposal changes the scene once. An apply that stopped half way is completed by the next question, apply, check or refusal.
+  When a refusal arrives while the change is being applied, the scene changes, and the conversation then says "applied".
 - **The take and the command are named after the change**, such as "Opening, width 2 m to 2.2 m", because a take can be
   shared. A material was typed by the person, so the name only says "new material". The take's summary still names it,
   as the scene itself does.

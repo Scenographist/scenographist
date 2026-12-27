@@ -68,6 +68,9 @@ function read(scene: Scene, { text, mentions, selection }: AskInput, attempt: st
 export async function askInSession(env: Env, userId: string, sessionId: string, input: AskInput): Promise<SessionAnswer> {
   const store = new WorkSessions(env), { operationId } = input;
   const sceneId = await sceneOf(env, userId, await store.get(userId, sessionId));
+  // Before a new proposal can take its place: only the waiting one leads to a change that was not recorded.
+  const before = await store.proposal(userId, sessionId), applied = before && await earlier(env, userId, sessionId, sceneId, before.id, before);
+  if (applied) await settleApplied(store, userId, sessionId, before.id, applied);
   const scene = await readScene(env, userId, sceneId);
   // New each time, so a late result of an earlier request is told apart (docs/sessions.md, "Asking again").
   const attempt = crypto.randomUUID();
@@ -119,7 +122,7 @@ async function settleApplied(store: WorkSessions, userId: string, sessionId: str
       refs: takeId ? [{ kind: "take", id: takeId, sceneId: command.sceneId }] : [], event: { kind: "applied", proposalId, commandId: command.id },
     });
   } catch (error) {
-    // Archived or rejected from elsewhere in the meantime. The scene did change, so this is not reported as a failure.
+    // Archived from elsewhere in the meantime. The scene did change, so this is not reported as a failure.
     if (error instanceof SessionError && error.problem !== "not-found") return store.get(userId, sessionId);
     throw error;
   }

@@ -241,7 +241,7 @@ describe("the waiting proposal", () => {
   });
 
   it("records an apply that stopped after the scene changed, and never applies the words twice", async () => {
-    for (const next of ["apply", "recheck", "reject"] as const) {
+    for (const next of ["apply", "recheck", "reject", "ask"] as const) {
       const before = await width(), { waiting } = await ask(widen), { proposal, check } = waiting!;
       const prepare = env.DB.prepare.bind(env.DB);
       const broken = { ...env, DB: { prepare: (query: string) => { if (query.includes("INSERT INTO scene_commands")) throw new Error("stopped"); return prepare(query); }, batch: env.DB.batch.bind(env.DB) } as D1Database };
@@ -251,12 +251,31 @@ describe("the waiting proposal", () => {
       expect(after).toBeCloseTo(before + 0.2);
       expect((await made<OpenSession>("GET", `/${id}`)).session.waiting).toBe(true);
       const revision = (await getScene(user, scene.id)).revision;
-      const answer = await call<{ error?: string }>("POST", `/${id}/proposal/${next}`, { proposalId: proposal.id, ...(next === "apply" ? { revision } : {}) });
-      expect(answer.status, next).toBe(next === "apply" ? 201 : 409);
+      const answer = next === "ask" ? await call<SessionAnswer>("POST", `/${id}/ask`, question(widen))
+        : await call("POST", `/${id}/proposal/${next}`, { proposalId: proposal.id, ...(next === "apply" ? { revision } : {}) });
+      expect(answer.status, next).toBe({ apply: 201, recheck: 409, reject: 409, ask: 200 }[next]);
       expect(await width(), next).toBe(after);
-      expect((await conversation()).slice(-2).map((m) => m.event), next).toMatchObject([{ kind: "proposal", outcome: "applied" }, { kind: "applied", proposalId: proposal.id }]);
+      // A new question and its answer come after what was recorded.
+      const messages = await conversation();
+      expect((next === "ask" ? messages.slice(0, -2) : messages).slice(-2).map((m) => m.event), next).toMatchObject([{ kind: "proposal", outcome: "applied" }, { kind: "applied", proposalId: proposal.id }]);
     }
-    expect(await count("scene_commands")).toBe(3);
+    expect([await count("scene_commands"), await count("takes")]).toEqual([4, 4]);
+  });
+
+  it("says applied, and can be undone, when a rejection arrives while the change is being applied", async () => {
+    const proposal = await propose(), read = WorkSessions.prototype.proposal;
+    vi.spyOn(WorkSessions.prototype, "proposal").mockImplementationOnce(async function (this: WorkSessions, ...args) {
+      const saved = await read.apply(this, args);
+      await made("POST", `/${id}/proposal/reject`, { proposalId: proposal.id });
+      return saved;
+    });
+    const { status, body: { applied: { command } } } = await apply(proposal.id, scene.revision);
+    expect([status, await width()]).toEqual([201, 2.2]);
+    const applied = [null, { kind: "proposal", proposalId: proposal.id, outcome: "applied" }, { kind: "applied", proposalId: proposal.id, commandId: command.id }];
+    expect(await events()).toEqual(applied);
+    expect((await call("POST", `/${id}/proposal/reject`, { proposalId: proposal.id })).status).toBe(409);
+    expect((await requestAs(user, `/api/commands/${command.id}/undo`, json("POST", {}))).status).toBe(200);
+    expect([await width(), await events()]).toEqual([2, [...applied, { kind: "undone", commandId: command.id }]]);
   });
 
   it("notes an apply whose session answered too late, when it is sent again", async () => {

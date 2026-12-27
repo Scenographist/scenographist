@@ -161,8 +161,8 @@ export interface SessionStore {
   keepProposal(ownerId: string, sessionId: string, proposal: SessionProposal, message: NewMessage): Promise<SessionMessage>;
   /**
    * The decision, and the message about it, if any. Asking again changes
-   * nothing; another decision is refused. Only "applied" may follow "set-aside":
-   * the scene did change, whatever arrived here in between.
+   * nothing; another decision is refused. Only "applied" may follow "set-aside" or
+   * "rejected": the scene did change, whatever arrived here in between.
    */
   settleProposal(ownerId: string, sessionId: string, proposalId: string, outcome: ProposalOutcome, message?: NewMessage): Promise<Session>;
   draft(ownerId: string, sessionId: string): Promise<SessionDraft>;
