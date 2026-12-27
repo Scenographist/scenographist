@@ -175,7 +175,7 @@
     },
     {
       "name": "0069_alert_state.sql",
-      "sha256": "bb1a99926f1f9fb8d716f3288e605cbed5a2a7d8ff1d87205f520706ee3ee0e0"
+      "sha256": "ae50988be08ded92219a08fe94ba37a63e5146b9b688a9e19536921d6b4eca87"
     }
   ],
   "durableObjects": [

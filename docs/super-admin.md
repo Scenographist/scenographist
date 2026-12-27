@@ -732,8 +732,8 @@ Worker compares every section with what it last sent and posts the changes as on
   The overview says whether alerting is on, off or set wrongly.
 - One change is sent once, and so is the recovery. A new kind of problem in a section that is already
   degraded is a change; a higher count of the same problem is not.
-- Two things that happen in ordinary use are never sent: an hour without any request, and a sign-in that
-  was rate limited. A single server error is sent.
+- An hour without any request changes nothing, because nothing was measured. A rate-limited sign-in is
+  ordinary and is not sent. A single server error is sent.
 - Sections already degraded when alerting is turned on are sent
   the first time. A section that changes and changes back within the hour is not sent.
 - A message has the environment, section names, states and the reasons shown in the console. No account,

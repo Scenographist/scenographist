@@ -73,6 +73,23 @@ it("says nothing about a quiet hour, a rate-limited sign-in, or its own failed r
   expect(sent).toEqual([]);
 });
 
+it("does not call a quiet hour a recovery, and names a job that failed beside its own", async () => {
+  const minute = (ago: number) => new Date(Date.now() - ago * 60_000).toISOString().slice(0, 16);
+  const rollup = (at: string, kind: string) => env.DB.prepare("INSERT INTO request_rollups (minute, route, status_class, count, total_ms, max_ms) VALUES (?, '/api/projects', ?, 1, 1, 1)").bind(at, kind).run();
+  await rollup(minute(1), "2xx"); await settle();
+  await rollup(minute(1), "5xx"); await sendAlerts(on());
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toContain("- api: degraded (1 server error(s)");
+  await env.DB.prepare("DELETE FROM request_rollups").run();
+  await rollup(minute(300), "2xx");
+  await sendAlerts(on());
+  expect(sent).toHaveLength(1);
+  await env.DB.prepare("UPDATE scheduled_runs SET last_ok_at = '2026-01-01T00:00:00.000Z' WHERE task = 'sendAlerts'").run();
+  await env.DB.prepare("UPDATE scheduled_runs SET last_failed_at = ? WHERE task = 'recoverExports'").bind(new Date(Date.now() + 1000).toISOString()).run();
+  await sendAlerts(on());
+  expect(sent[1]).toMatch(/- schedule: degraded \(1 hourly job\(s\) failed on the last run\)$/);
+});
+
 it("does not fail the readiness check when alerts cannot be sent", async () => {
   await env.DB.prepare("UPDATE scheduled_runs SET last_ok_at = '2026-01-01T00:00:00.000Z' WHERE task = 'sendAlerts'").run();
   expect((await checkReadiness(env as Env)).checks.schedule.status).toBe("ok");

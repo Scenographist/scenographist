@@ -6,4 +6,5 @@ CREATE TABLE alert_state (
   told_at TEXT NOT NULL
 );
 -- The new hourly job counts from now, not from the start of the older watch, or it would read as late at once.
-INSERT INTO scheduled_runs (task, watched_since) VALUES ('sendAlerts', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+-- The row is already there when the new Worker ran first.
+INSERT OR IGNORE INTO scheduled_runs (task, watched_since) VALUES ('sendAlerts', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));

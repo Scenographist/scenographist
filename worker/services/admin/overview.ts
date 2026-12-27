@@ -712,15 +712,20 @@ async function connectorsSection(env: Env, nowMs: number): Promise<Loaded<Connec
  * Hourly jobs (#1323)
  * ------------------------------------------------------------------------ */
 
-async function scheduleSection(env: Env, nowMs: number): Promise<Loaded<{ tasks: TaskReport[] }>> {
-  const tasks = await scheduleReport(env, nowMs);
+export function scheduleTrouble(tasks: TaskReport[]): string | null {
   const late = tasks.filter((t) => t.late).length;
   const failing = tasks.filter((t) => !t.late && t.lastFailedAt && t.lastFailedAt > (t.lastOkAt ?? "")).length;
+  return [
+    late ? `${late} hourly job(s) have not worked for over two hours` : null,
+    failing ? `${failing} hourly job(s) failed on the last run` : null,
+  ].filter(Boolean).join("; ") || null;
+}
+
+async function scheduleSection(env: Env, nowMs: number): Promise<Loaded<{ tasks: TaskReport[] }>> {
+  const tasks = await scheduleReport(env, nowMs);
   return {
     data: { tasks },
-    degraded: late
-      ? `${late} hourly job(s) have not worked for over two hours`
-      : failing ? `${failing} hourly job(s) failed on the last run` : null,
+    degraded: scheduleTrouble(tasks),
     sourceAsOf: newestOf(...tasks.flatMap((t) => [t.lastOkAt, t.lastFailedAt])),
   };
 }

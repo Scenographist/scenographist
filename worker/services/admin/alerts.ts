@@ -9,7 +9,7 @@
  */
 import type { Env } from "../../env";
 import type { TaskReport } from "../schedule";
-import { buildOverview, type Section } from "./overview";
+import { buildOverview, scheduleTrouble, type Section } from "./overview";
 
 export type Alerting = "on" | "off" | "invalid";
 const TIMEOUT_MS = 10_000;
@@ -30,18 +30,21 @@ export function alerting(env: Pick<Env, "ALERT_WEBHOOK_URL">): Alerting {
   return to === null ? "off" : to === "invalid" ? "invalid" : "on";
 }
 
-/** Reasons that come and go in ordinary use: a quiet hour, and one person trying a password too often. */
-const ORDINARY = [/^no telemetry in the last /, / rate limited in the last /];
+/** A quiet hour: nothing was measured, so there is no news either way. */
+const UNKNOWN = /^no telemetry in the last /;
+/** Comes and goes in ordinary use: one person trying a password too often. */
+const ORDINARY = / rate limited in the last /;
 
-/** What is wrong with a section, in the console's words; empty when there is nothing to tell. */
-function trouble(name: string, section: Section<unknown>): string[] {
+/** What is wrong with a section, in the console's words; empty when nothing is, null when it is not known. */
+function trouble(name: string, section: Section<unknown>): string[] | null {
   if (section.status === "ok") return [];
   if (name === "schedule" && section.status === "degraded") {
     // This job's own failed run is not news: whoever would read it did not get it.
     const { tasks } = section.data as { tasks: TaskReport[] };
-    if (!tasks.some((t) => t.task !== "sendAlerts" && (t.late || (t.lastFailedAt ?? "") > (t.lastOkAt ?? "")))) return [];
+    return scheduleTrouble(tasks.filter((t) => t.task !== "sendAlerts"))?.split("; ") ?? [];
   }
-  return (section.reason ?? section.status).split("; ").filter((reason) => !ORDINARY.some((ordinary) => ordinary.test(reason)));
+  const reason = section.reason ?? section.status;
+  return UNKNOWN.test(reason) ? null : reason.split("; ").filter((part) => !ORDINARY.test(part));
 }
 
 /** The JSON body `{ "text": ... }` is what Slack and many other services take. */
@@ -76,11 +79,12 @@ export async function sendAlerts(env: Env, nowMs = Date.now()): Promise<void> {
   }
 
   const { sections } = await buildOverview(env, nowMs);
-  const changes = Object.entries(sections).map(([name, section]) => {
+  const changes = Object.entries(sections).flatMap(([name, section]) => {
     const reasons = trouble(name, section);
+    if (!reasons) return [];
     // Without the counts, so that one more failure of the same kind is not a new message.
     const kind = reasons.length ? `${section.status}: ${reasons.join("; ").replace(/\d+/g, "#")}` : "";
-    return { name, kind, line: reasons.length ? `${section.status} (${reasons.join("; ")})` : "ok again" };
+    return [{ name, kind, line: reasons.length ? `${section.status} (${reasons.join("; ")})` : "ok again" }];
   }).filter(({ name, kind }) => kind !== (told.get(name) ?? ""));
   if (!changes.length) return;
   await send(to, [
