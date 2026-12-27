@@ -66,8 +66,10 @@ export const VisitPlayer = forwardRef<VisitHandle, {
   mobile: boolean;
   /** Covered by another panel: a visit nobody can see or pause does not play. */
   hidden?: boolean;
+  /** Away only because its place is closed: the commands open that, then act. */
+  onShow?: () => void;
   clock?: Clock;
-}>(function VisitPlayer({ scene, captions, selected, onSelect, announce, onEdges, mobile, hidden = false, clock = browserClock }, ref) {
+}>(function VisitPlayer({ scene, captions, selected, onSelect, announce, onEdges, mobile, hidden = false, onShow, clock = browserClock }, ref) {
   const visit = useMemo(() => readVisit(scene), [scene.settings, scene.objects]);
   const cues = visit?.cues ?? [], duration = visit?.score.durationTicks ?? 0;
   const steps = useMemo(() => stepsOf(visit?.cues ?? []), [visit]);
@@ -145,7 +147,7 @@ export const VisitPlayer = forwardRef<VisitHandle, {
 
   const ready = steps.length > 0;
   const toggle = () => {
-    if (!ready || hidden) return;
+    if (!ready) return;
     setPaused("");
     const pb = playback.current;
     if (pb.held) { pb.apply({ kind: "go" }); pb.apply({ kind: "play" }); }
@@ -156,13 +158,13 @@ export const VisitPlayer = forwardRef<VisitHandle, {
     }
     sync();
   };
-  const live = useRef({ toggle, step });
-  live.current = { toggle, step };
+  const live = useRef({ toggle, step, show: () => {} });
+  live.current = { toggle, step, show: () => { if (hidden) onShow?.(); } };
   useImperativeHandle(ref, () => ({ step: (delta) => live.current.step(delta) }), []);
-  const can = useCallback(() => ready && !hidden, [ready, hidden]);
-  useShortcut({ id: "studio-guided-visit", label: "Guided: play or pause the visit, with captions", key: "", run: useCallback(() => live.current.toggle(), []), enabled: can });
-  useShortcut({ id: "studio-guided-cue-previous", label: "Guided: previous cue caption", key: "[", run: useCallback(() => live.current.step(-1), []), enabled: can });
-  useShortcut({ id: "studio-guided-cue-next", label: "Guided: next cue caption", key: "]", run: useCallback(() => live.current.step(1), []), enabled: can });
+  const away = hidden && !onShow, can = useCallback(() => ready && !away, [ready, away]);
+  useShortcut({ id: "studio-guided-visit", label: "Guided: play or pause the visit, with captions", key: "", run: useCallback(() => { live.current.show(); live.current.toggle(); }, []), enabled: can });
+  useShortcut({ id: "studio-guided-cue-previous", label: "Guided: previous cue caption", key: "[", run: useCallback(() => { live.current.show(); live.current.step(-1); }, []), enabled: can });
+  useShortcut({ id: "studio-guided-cue-next", label: "Guided: next cue caption", key: "]", run: useCallback(() => { live.current.show(); live.current.step(1); }, []), enabled: can });
   const previous = shown.step > 0, next = shown.step < steps.length - 1;
   useEffect(() => onEdges?.({ previous, next }), [previous, next]);
   if (!visit) return null;

@@ -131,3 +131,22 @@ test('a covered visit stops, and another scene starts at its own beginning', asy
   await expect(time).toHaveText('00:00 / 00:08');
   await expect(page.getByTestId('guided-caption-text')).toContainText('Stop 1 · Arrival');
 });
+
+test('the visit keys work with Precision closed: they open the visit, then act', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await fixtureOwner(context, 'guided-visit-keys');
+  const scene = await visit(context);
+  await page.goto(`/studio/${scene.id}?workspace=guided`);
+  await expect(page.getByTestId('guided-scene').locator('canvas')).toHaveCount(1);
+  await page.keyboard.press(']');
+  await expect(page.getByTestId('guided-announcer')).toContainText('Cue 2 of 3, Archive cue. Light rises on the long table');
+  await expect(page.getByRole('group', { name: 'Cue captions' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^What a visitor sees/ })).toBeFocused();
+  await page.keyboard.press(']');
+  await expect(page.getByTestId('guided-visit-time')).toHaveText('00:06 / 00:08');
+  await page.getByRole('button', { name: 'Close Precision' }).click();
+  await page.getByRole('button', { name: /^Open commands/ }).click();
+  await page.getByPlaceholder('Find a command').fill('play or pause the visit');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Pause visit' })).toBeVisible();
+});

@@ -4,7 +4,8 @@ import { forwardRef, useRef, type ReactNode } from "react";
 import type { SceneObject, SceneOp } from "@shared/scene";
 import { resizeOps } from "@shared/resize";
 import { LengthInput } from "@/components/ui/length-input";
-import { formatLength } from "@/lib/units";
+import { parseLength } from "@shared/units";
+import { formatLength, getDisplayUnits } from "@/lib/units";
 import { cn } from "@/lib/utils";
 
 const NAMES = { width: "Width", height: "Height", depth: "Depth", floor: "From floor" } as const;
@@ -22,8 +23,8 @@ const opsFor = (object: Sized, axis: SizeAxis, value: number): SceneOp[] => axis
   : resizeOps(object, axis, value);
 
 const said = (metres: number) => formatLength(metres, undefined, 2);
-export const draftLine = ({ axis, was, value }: SizeDraft) => value === null
-  ? `${NAMES[axis]} is not a length yet. Escape keeps ${said(was)}.`
+export const draftLine = ({ axis, was, value, text }: SizeDraft) => value === null
+  ? `${NAMES[axis]} ${parseLength(text, getDisplayUnits()) === null ? "is not a length yet" : "must be more than 0"}. Escape keeps ${said(was)}.`
   : `${NAMES[axis]} ${said(was)} → ${said(value)}. Enter sets it. Escape keeps ${said(was)}.`;
 
 export const SizeFields = forwardRef<HTMLFieldSetElement, {
@@ -35,6 +36,8 @@ export const SizeFields = forwardRef<HTMLFieldSetElement, {
   saving: boolean;
   /** Labels beside the fields, in one row. */
   inline?: boolean;
+  /** The line that says what is typed, where there is one. */
+  noteId?: string;
   onSet: (change: SizeChange) => void;
   /** Kept by the Studio, so that text goes on when a turned tablet or a lost 3D view draws the fields elsewhere. */
   draft: SizeDraft | null;
@@ -42,7 +45,7 @@ export const SizeFields = forwardRef<HTMLFieldSetElement, {
   /** The field somebody is in. */
   onIn: (axis: SizeAxis | null) => void;
   children?: ReactNode;
-}>(function SizeFields({ object, axes, fixed, saving, inline = false, onSet, draft, onDraft, onIn, children }, ref) {
+}>(function SizeFields({ object, axes, fixed, saving, inline = false, noteId, onSet, draft, onDraft, onIn, children }, ref) {
   const text = useRef("");
   return (
     <fieldset ref={ref} disabled={fixed} onBlur={() => onIn(null)}
@@ -55,7 +58,7 @@ export const SizeFields = forwardRef<HTMLFieldSetElement, {
           <label key={`${object.id}-${axis}`} className={inline ? "flex items-center gap-2 text-muted-foreground" : "space-y-1"}>
             <span>{NAMES[axis]}</span>
             <LengthInput aria-label={NAMES[axis]} value={was} positive={axis !== "floor"}
-              className={cn("min-h-11", inline && "w-20 text-foreground")} readOnly={saving || undefined}
+              className={cn("min-h-11", inline && "w-20 text-foreground")} readOnly={saving || undefined} noteId={noteId}
               data-axis={axis} onFocus={() => onIn(axis)} typed={draft?.axis === axis ? draft.text : undefined}
               onDraft={(value) => onDraft(value === was ? null : { axis, was, value, text: text.current })}
               onCommit={(value) => {

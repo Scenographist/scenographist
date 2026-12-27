@@ -36,7 +36,8 @@ action at the bottom left. Visitor is the walk above.
 Width, Height, From floor, Place (P), Lock and More. Under 1200 px Place and Lock are in
 Precision only. From floor moves the object; a tilted one has none, because its lowest
 point is not under its centre. Enter or leaving a field saves, Escape keeps the old
-value, and a line says so while a size is typed. A lock says why the fields are off.
+value, and a line says so while a size is typed, or why it cannot be saved. Lock and Place
+pressed while a size saves are kept, and follow it. A lock says why the fields are off.
 Several objects have "Edit together" instead. A part or a World has no size there: its
 fields are in Precision.
 
@@ -56,6 +57,8 @@ amber names a model that did not load, or rigging outside the playing area.
 - When 3D is lost it opens at the object list by itself and leaves the focus alone.
 - A CAD part's draft, and the place in a visit that plays, are kept while their row is
   closed. The panel and the guided path are not open together.
+- The visit's keys, [ and ], and play or pause in Commands open Precision at What a
+  visitor sees when the visit is closed, then act.
 - A size or a name that is typed and not saved goes on, with the focus, when a tablet is
   turned over 1024 px or 3D is lost. Enter still saves it and Escape still drops it.
 - What is open is kept while the page is, and not stored.

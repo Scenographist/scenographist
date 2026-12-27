@@ -80,11 +80,13 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
   /** The guided path plays the visit in its own panel (#543). */
   visitSlot?: HTMLElement | null;
   visitCovered?: boolean;
+  /** Opens the visit's place, for its keys while that is only closed. */
+  onShowVisit?: () => void;
   /** Phone: above the rows, in the list's own scroll, so the scene keeps its room (#362). */
   lead?: ReactNode;
   /** On a short screen it comes after the rows, which would have no room under it. */
   leadLast?: boolean;
-}>(function GuidedObjectList({ scene, objects: inScene, selected, edited, mobile, onSelect, onOpen, announce, onReveal, hidden = false, roomy = false, large = false, fills = false, noted, visitSlot = null, visitCovered, lead, leadLast = false }, ref) {
+}>(function GuidedObjectList({ scene, objects: inScene, selected, edited, mobile, onSelect, onOpen, announce, onReveal, hidden = false, roomy = false, large = false, fills = false, noted, visitSlot = null, visitCovered, onShowVisit, lead, leadLast = false }, ref) {
   useDisplayUnits();
   const ids = useId();
   const [filter, setFilter] = useState("");
@@ -305,7 +307,7 @@ export const GuidedObjectList = forwardRef<ObjectListHandle, {
         <InSlot slot={visitSlot}><VisitPlayer key={scene.id} ref={visit} scene={scene} captions={captions} selected={selected}
           // On a phone the size panel would lie over the visit and pause it: Adjust opens it.
           onSelect={(id) => onSelect(id, false, mobile)}
-          announce={announce} onEdges={setEdges} mobile={mobile} hidden={visitCovered ?? hidden} /></InSlot>
+          announce={announce} onEdges={setEdges} mobile={mobile} hidden={visitCovered ?? hidden} onShow={onShowVisit} /></InSlot>
       )}
       {leadLast && lead}
     </section>

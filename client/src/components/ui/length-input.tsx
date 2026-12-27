@@ -6,12 +6,15 @@ import { lengthInput, parseLength, readableNumber, settleLength, type DisplayUni
 /** Convert only an intentional, valid edit. Never save a rounded readout on
  * blur, preference changes, remounts or rerenders. Bounds are canonical metres.
  * `positive` is for sizes: any length above zero is accepted, however small. */
-export function LengthInput({ value, onCommit, onDraft, typed, onEmpty, units: explicit, min, max, positive, ...props }: Omit<ComponentProps<typeof Input>, 'value'|'defaultValue'|'onChange'|'onBlur'|'type'|'min'|'max'> & {
+export function LengthInput({ value, onCommit, onDraft, typed, noteId, onEmpty, units: explicit, min, max, positive, ...props }: Omit<ComponentProps<typeof Input>, 'value'|'defaultValue'|'onChange'|'onBlur'|'type'|'min'|'max'> & {
   value: number | undefined; onCommit: (metres: number) => void;
   /** What the text means as it is typed: metres, or null while it is not a length in bounds. */
   onDraft?: (metres: number | null) => void;
   /** Text to go on with, typed in a field that stood elsewhere before the layout changed. */
   typed?: string;
+  /** Where the page itself says what is wrong as it is typed. The field then adds no line, which would move
+   * what is beside it from under a press. */
+  noteId?: string;
   onEmpty?: () => void; units?: DisplayUnits; min?: number; max?: number; positive?: boolean;
 }) {
   const current = useDisplayUnits(), units = explicit ?? current;
@@ -28,7 +31,7 @@ export function LengthInput({ value, onCommit, onDraft, typed, onEmpty, units: e
   };
   useEffect(() => { if (goesOn.current) { goesOn.current = false; return; } setDraft(initial); setError(''); ref.current?.setCustomValidity(''); }, [initial, units]);
   return <>
-    <Input {...props} ref={ref} type="text" inputMode="text" value={draft} aria-invalid={!!error} aria-describedby={error ? id : props['aria-describedby']}
+    <Input {...props} ref={ref} type="text" inputMode="text" value={draft} aria-invalid={!!error} aria-describedby={error ? noteId ?? id : props['aria-describedby']}
       title={units === 'imperial' ? 'Feet & inches; bare numbers are feet. Explicit m, cm, mm, ft and in are accepted.' : 'Metres; explicit m, cm, mm, ft and in are accepted.'}
       onChange={e => { setDraft(e.target.value); onDraft?.(read(e.target.value)); setError(''); e.currentTarget.setCustomValidity(''); }}
       onBlur={e => {
@@ -54,7 +57,7 @@ export function LengthInput({ value, onCommit, onDraft, typed, onEmpty, units: e
         if (e.key === 'Escape') { e.currentTarget.value = initial; e.currentTarget.setCustomValidity(''); setDraft(initial); onDraft?.(value ?? null); setError(''); e.currentTarget.blur(); }
         props.onKeyDown?.(e);
       }} />
-    {error && <span id={id} role="alert" className="text-xs text-destructive">{error}</span>}
+    {error && !noteId && <span id={id} role="alert" className="text-xs text-destructive">{error}</span>}
   </>;
 }
 

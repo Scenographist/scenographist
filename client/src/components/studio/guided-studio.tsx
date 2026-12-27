@@ -443,9 +443,11 @@ export function GuidedStudio({
     setPathStep(null);
     const active = document.activeElement instanceof HTMLElement && !nothingFocused() ? document.activeElement : null;
     if (!was && from.current !== "more") from.current = active && !active.closest('[role="dialog"]') ? active : null;
-    if (quietly.current || first || aside.current?.contains(active)) { quietly.current = false; return; }
+    if (quietly.current || first) { quietly.current = false; return; }
     return onceFocusReturned(() => aside.current?.querySelector<HTMLElement>(precision.at === "top" ? "h2" : `[data-precision-row="${precision.at}"]`)?.focus());
   }, [precision]);
+  // A button that goes away with its press hands the focus on, or it would fall to the page.
+  const handOn = (...to: (() => HTMLElement | null | undefined)[]) => requestAnimationFrame(() => { if (nothingFocused()) focusFirstOf(to.map((find) => find())); });
   const openMore = (at: PrecisionPlace) => { from.current = "more"; onPrecision({ at }); };
   const closePrecision = () => {
     const back = from.current;
@@ -518,11 +520,14 @@ export function GuidedStudio({
   };
   const liveMove = useRef(move);
   liveMove.current = move;
+  // A save under way queues what comes next, and a press that ends a typed size starts one: Lock and Place still
+  // take it. Not while edits are held for another account, which takes none.
+  const held = disabled && !!history.unsaved;
   const startPlacing = useCallback(() => {
-    if (!object || fixed || disabled) return;
+    if (!object || fixed || held) return;
     setPlacing((value) => !value);
     if (view !== "plan") onViewChange("plan");
-  }, [object, fixed, disabled, view, onViewChange]);
+  }, [object, fixed, held, view, onViewChange]);
   // Walking is a look from inside: it needs the 3D view, and somewhere to walk.
   const canWalk = !lost && (objects.length > 0 || hasNativeGeometry(scene));
   const walk = () => {
@@ -590,6 +595,7 @@ export function GuidedStudio({
     setRenaming(true);
   }, [object, mobile, precision, onPrecision]);
   const canPlace = useCallback(() => !!object && !fixed && !disabled && !walkingNow.current, [object, fixed, disabled]);
+  const placeable = useCallback(() => !!object && !fixed && !held && !walkingNow.current, [object, fixed, held]);
   useShortcut({ id: "studio-guided-view", label: "Guided: switch Plan / 3D", key: "shift+x", run: switchView });
   useShortcut({ id: "studio-guided-tools", label: mobile ? "Guided: open Scene tools" : "Guided: open or close Precision", key: "shift+k", run: toggleTools });
   useShortcut({ id: "studio-guided-next", label: `Guided: next action · ${next.label}`, key: "shift+n", run: runNext });
@@ -663,7 +669,7 @@ export function GuidedStudio({
     <p data-testid="guided-applied"><span aria-hidden>✓ </span>{applied.name} {formatLength(applied.value, undefined, 2)} applied · was {formatLength(applied.was, undefined, 2)} at revision {applied.revision}</p>
   );
   // Like the other controls it keeps the focus while the last edit saves.
-  const setLocked = () => object && !disabled && onEdit([{ type: "set locked", id: object.id, locked: !object.locked }]);
+  const setLocked = () => object && !held && onEdit([{ type: "set locked", id: object.id, locked: !object.locked }]);
   // A phone's sheet and Precision.
   const renameRow = object && (
     <GuidedName key={object.id} object={object} mobile={mobile} disabled={disabled} editing={renaming} field={nameField} kept={keptName}
@@ -691,7 +697,7 @@ export function GuidedStudio({
           </Button>
         ))}
         <Button ref={placeButton} size="sm" variant={placing ? "secondary" : "outline"} type="button" aria-pressed={placing}
-          aria-keyshortcuts={placeKeyAvailable ? "P" : undefined} disabled={fixed} aria-disabled={disabled || undefined} className="min-h-11"
+          aria-keyshortcuts={placeKeyAvailable ? "P" : undefined} disabled={fixed} aria-disabled={held || undefined} className="min-h-11"
           onClick={startPlacing}>
           Place{placeKeyAvailable && <kbd className="ml-1 text-[10px]">P</kbd>}
         </Button>
@@ -830,17 +836,17 @@ export function GuidedStudio({
                 {object ? `Selected ${nameOf(object)} ${object.status}` : selected.length > 1 ? `${selected.length} selected` : objects.length ? "Nothing selected" : "Empty scene · place a platform to start"}
               </p>
               {!precise && object && (
-                <ObjectBar object={object} name={nameOf(object)} note={sizeNote} applied={appliedLine} placing={placing} placeKey={placeKeyAvailable} fixed={fixed} saving={disabled}
-                  fields={sizable && <SizeFields ref={sizeFields} inline object={object} axes={standsUpright(object) ? ["width", "height", "floor"] : ["width", "height"]} fixed={fixed} saving={disabled}
+                <ObjectBar object={object} name={nameOf(object)} note={sizeNote} noteId={`${ids}-size`} applied={appliedLine} placing={placing} placeKey={placeKeyAvailable} fixed={fixed} held={held}
+                  fields={sizable && <SizeFields ref={sizeFields} inline noteId={`${ids}-size`} object={object} axes={standsUpright(object) ? ["width", "height", "floor"] : ["width", "height"]} fixed={fixed} saving={disabled}
                     onSet={setSize(object.id)} draft={typed} onDraft={setDraft} onIn={(axis) => { inField.current = axis; }} />}
                   placeButton={placeButton} moreButton={moreButton} onPlace={startPlacing} onLock={setLocked} onMore={() => openMore(sizable ? "top" : "fields")} />
               )}
-              {!precise && selected.length > 1 && <SeveralBar count={selected.length} moreButton={moreButton} onClear={() => setSelected([])} onMore={() => openMore("fields")} />}
+              {!precise && selected.length > 1 && <SeveralBar count={selected.length} moreButton={moreButton} onClear={() => { setSelected([]); handOn(() => toolsButton.current); }} onMore={() => openMore("fields")} />}
             </div>
             {parts?.isolated && (
               <div role="group" aria-label="Part view" className="flex items-center gap-3 self-center rounded-md border bg-background/90 px-3 py-1 text-xs">
                 <ExplodeSlider value={parts.explode} onChange={parts.onExplode} />
-                <Button size="sm" type="button" variant="outline" className="min-h-11" onClick={() => parts.onIsolate(null)}>Exit part view</Button>
+                <Button size="sm" type="button" variant="outline" className="min-h-11" onClick={() => { parts.onIsolate(null); handOn(() => moreButton.current, () => toolsButton.current); }}>Exit part view</Button>
               </div>
             )}
             {placing && object && (
@@ -932,7 +938,7 @@ export function GuidedStudio({
           covered={walking || (mobile && (toolsOpen || (panelOpen && !!object)))} navSlot={walking ? null : pathNav} onVisitSlot={setVisitSlot}
           hasVisit={hasVisit} saving={!!history.pending || !!history.unsaved || !!history.conflict || !!disabled} onOpenObject={(id) => { openFromList(id, "key"); if (object?.id !== id) onSelect(id, false); }}
           onExport={tools.onExport} onTakes={tools.onTakes} announce={announce} onChanges={setPathReady} />}
-        {placeKeyAvailable && <PlaceShortcut run={startPlacing} enabled={canPlace} />}
+        {placeKeyAvailable && <PlaceShortcut run={startPlacing} enabled={placeable} />}
         {!mobile && !walking && (
           <div className="absolute bottom-2 left-2 z-20"><Button size="sm" type="button" className="min-h-11" aria-keyshortcuts="Shift+N" title={next.reason} ref={nextButton} onClick={runNext}>{next.label}</Button></div>
         )}
@@ -947,7 +953,7 @@ export function GuidedStudio({
       {/* Kept during a walk, out of sight: what was typed or proposed is there afterwards. */}
       {ask && <div hidden={walking} className="large-text:sticky large-text:bottom-0 large-text:z-40 large-text:shrink-0">{ask}</div>}
       </div>
-      {!mobile && <PrecisionPanel ref={aside} id={`${ids}-precision`} open={precise} at={precision?.at ?? "top"} onAt={(at) => onPrecision({ at })} onClose={closePrecision}
+      {!mobile && <PrecisionPanel ref={aside} id={`${ids}-precision`} open={precise} at={precision?.at ?? "top"} onAt={(at) => { quietly.current = true; onPrecision({ at }); }} onClose={closePrecision}
         selection={precise && (object ? (
           <section ref={region} aria-label={`${object.name} size and position`} className="space-y-3">
             <div>
@@ -960,7 +966,7 @@ export function GuidedStudio({
               {room && <p className="text-muted-foreground" data-testid="guided-room">{room}</p>}
             </div>
             {sizable ? (<>
-              <SizeFields ref={sizeFields} object={object} axes={standsUpright(object) ? ["width", "height", "depth", "floor"] : ["width", "height", "depth"]} fixed={fixed} saving={disabled}
+              <SizeFields ref={sizeFields} object={object} axes={standsUpright(object) ? ["width", "height", "depth", "floor"] : ["width", "height", "depth"]} noteId={`${ids}-size`} fixed={fixed} saving={disabled}
                 onSet={setSize(object.id)} draft={typed} onDraft={setDraft} onIn={(axis) => { inField.current = axis; }}>
                 <label className="space-y-1"><span className="block">Arrow step</span>
                   <select value={step} onChange={(event) => setStep(Number(event.target.value))} className="h-11 w-full rounded-md border bg-background px-2">
@@ -968,20 +974,24 @@ export function GuidedStudio({
                   </select>
                 </label>
               </SizeFields>
-              <p role="status" data-testid="guided-size-note" className={sizeNote ? undefined : "sr-only"}>{sizeNote}</p>
-              {appliedLine}
+              {/* It keeps the height of two lines: Place and Lock, under it, stay where a press on them began. */}
+              <div className="min-h-8">
+                <p role="status" id={`${ids}-size`} data-testid="guided-size-note" className={sizeNote ? undefined : "sr-only"}>{sizeNote}</p>
+                {!sizeNote && appliedLine}
+              </div>
               {moveGroup}
             </>) : <p>Its own fields are under All fields.</p>}
-            <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="h-[18px] w-[18px] accent-primary" checked={object.locked} aria-disabled={disabled || undefined} onChange={setLocked} />Lock size and position</label>
+            <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="h-[18px] w-[18px] accent-primary" checked={object.locked} aria-disabled={held || undefined} onChange={setLocked} />Lock size and position</label>
           </section>
         ) : <p>{selected.length > 1 ? `${selected.length} selected. All fields changes them together.` : "Nothing selected. Pick an object in the scene, or in Objects and layers."}</p>)}
-        problem={problem && { text: problem.text, show: selected.length === 1 && selected[0] === problem.id ? undefined : () => setSelected([problem.id]) }}
+        problem={problem && { text: problem.text, show: selected.length === 1 && selected[0] === problem.id ? undefined : () => { setSelected([problem.id]); handOn(() => aside.current?.querySelector("h2")); } }}
         rows={[
           { id: "site", name: "From the site", note: panels.siteCount ? `${panels.siteCount}` : "none yet", content: (open) => open && (panels.siteCount ? fieldDrafts?.() : <p className="text-muted-foreground">Nothing measured or noted in Field mode yet.</p>) },
           { id: "objects", name: "Objects and layers", note: `${objects.filter((o) => o.visible).length} of ${objects.length} shown`, content: (open) => <>
             {/* Always there, so a visit that plays in it keeps its place. */}
             <GuidedObjectList ref={list} scene={scene} objects={objects} selected={selected} edited={edited} mobile={false} hidden={!open} noted={noted}
               visitSlot={visitSlot ?? visitorSlot} visitCovered={walking || !(open || visitorSlot || (pathShown && pathStep === "visit"))}
+              onShowVisit={walking || pathShown ? undefined : () => onPrecision({ at: "visitor" })}
               onSelect={selectFromList} onOpen={openFromList} onReveal={revealList} announce={announce} />
             {open && <section aria-label="Groups, hide and lock" className="mt-3 border-t pt-2 [&>nav]:h-auto [&>nav]:p-0"><h3 className="mb-2 text-muted-foreground">Groups, hide and lock</h3>{panels.groups}</section>}
           </> },

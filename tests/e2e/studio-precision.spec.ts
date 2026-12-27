@@ -132,6 +132,77 @@ test('a size typed on the object is saved by Enter alone, and From floor, Lock a
   }
 });
 
+/** A mouse press as long as a person's, on where the control is as it goes down. */
+async function press(page: Page, control: Locator) {
+  await control.scrollIntoViewIfNeeded();
+  const at = (await control.boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(90);
+  await page.mouse.up();
+}
+
+test('a press right after typing a size is not lost, on the object or in Precision', async ({ page, context }) => {
+  const { read, panel } = await open(page, context, 'press'), bench = async () => (await read()).objects.find((o) => o.id === 'bench')!;
+  // A save that is still under way when the press ends.
+  await page.route('**/ops', async (route) => { await new Promise((done) => setTimeout(done, 500)); await route.continue(); });
+  const bar = await select(page, 'Bench'), saved = async () => { const { size, locked } = await bench(); return [size.width, locked]; };
+  const lock = bar.getByRole('button', { name: 'Lock' }), place = bar.getByRole('button', { name: /^Place/ });
+  await bar.getByLabel('Width', { exact: true }).fill('2.4');
+  await press(page, lock);
+  await expect.poll(saved).toEqual([2.4, true]);
+  await lock.click();
+  await expect.poll(saved).toEqual([2.4, false]);
+  await bar.getByLabel('Width', { exact: true }).fill('2.6');
+  await press(page, place);
+  await expect(place).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(saved).toEqual([2.6, false]);
+  await page.keyboard.press('Escape');
+
+  // Not a size: said once, under the row, which keeps its shape.
+  await bar.getByLabel('Width', { exact: true }).fill('0');
+  const before = await bar.boundingBox();
+  await expect(bar.getByTestId('guided-size-note')).toHaveText('Width must be more than 0. Escape keeps 2.60 m.');
+  await bar.getByLabel('Height', { exact: true }).focus();
+  expect(await bar.boundingBox()).toEqual(before);
+  await expect(bar.getByLabel('Width', { exact: true })).toHaveAccessibleDescription(/must be more than 0/);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await bar.getByLabel('Width', { exact: true }).focus();
+  await press(page, bar.getByRole('button', { name: 'More' }));
+  await expect(panel).toBeVisible();
+
+  const width = panel.getByLabel('Width', { exact: true }), box = panel.getByLabel('Lock size and position');
+  for (const [typed, result] of [['0', [2.6, true]], ['2.8', [2.8, true]]] as const) {
+    if (await box.isChecked()) { await box.click(); await expect.poll(saved).toEqual([2.6, false]); }
+    await expect(width).toBeEditable();
+    await width.fill(typed);
+    await press(page, box);
+    await expect.poll(saved).toEqual(result);
+  }
+});
+
+test('O and I go to their row from inside Precision, and a button that goes away hands the focus on', async ({ page, context }) => {
+  const { precision, panel } = await open(page, context, 'focus', [box('bench', 'Bench', 0), { ...box('bar', 'High bar', 0), kind: 'lighting_position', group: 'lights', params: { type: 'bar', label: 'High', length: 8, height: 6 }, position: { x: 0, y: 6, z: 0 }, size: { width: 8, height: 0.1, depth: 0.1 } }]);
+  await select(page, 'Bench');
+  await page.locator('body').press('Enter');
+  await page.getByRole('button', { name: 'Exit part view' }).press('Enter');
+  await expect(page.getByRole('toolbar', { name: 'Bench', exact: true }).getByRole('button', { name: 'More' })).toBeFocused();
+  await page.keyboard.press('Shift+K');
+  const title = panel.getByRole('heading', { name: 'Precision', exact: true });
+  await expect(title).toBeFocused();
+  await page.keyboard.press('o');
+  await expect(panel.getByRole('button', { name: /^Objects and layers/ })).toBeFocused();
+  await page.keyboard.press('i');
+  await expect(panel.getByRole('button', { name: /^All fields/ })).toBeFocused();
+  await panel.getByRole('button', { name: 'Show it' }).press('Enter');
+  await expect(title).toBeFocused();
+  await expect(panel.getByRole('region', { name: 'High bar size and position' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.getByRole('toolbar', { name: 'Several objects' }).getByRole('button', { name: 'Clear' }).press('Enter');
+  await expect(precision).toBeFocused();
+});
+
 test('part view opens from the scene and has its way out', async ({ page, context }) => {
   await open(page, context, 'parts');
   await select(page, 'Bench');

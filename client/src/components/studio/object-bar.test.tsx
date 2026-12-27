@@ -73,6 +73,28 @@ it("locks and unlocks, and says why a locked object's size is off", () => {
   expect(locked.edits).toEqual([[{ type: "set locked", id: "Bench", locked: false }]]);
 });
 
+it("takes Lock and Place while the last size saves, but not while edits are held for another account", () => {
+  const { edits, props, rerender } = show([object("Bench")], ["Bench"]);
+  const press = () => { for (const name of [/^Place/, /^Lock/]) fireEvent.click(screen.getByRole("button", { name })); };
+  rerender(<Guided {...props} disabled history={{ ...props.history, pending: true, unsaved: "account" }} />);
+  press();
+  expect([edits, screen.queryByText(/^Placing/)]).toEqual([[], null]);
+  rerender(<Guided {...props} disabled history={{ ...props.history, pending: true }} />);
+  press();
+  expect(edits).toEqual([[{ type: "set locked", id: "Bench", locked: true }]]);
+  expect(screen.getByText(/^Placing Bench/)).toBeTruthy();
+});
+
+it("says once, in the bar's own line, that a typed size cannot be saved", () => {
+  const { edits } = show([object("Bench")], ["Bench"]);
+  field("Width").focus();
+  fireEvent.change(field("Width"), { target: { value: "0" } });
+  fireEvent.blur(field("Width"));
+  expect([note(), edits, screen.queryByRole("alert")]).toEqual(["Width must be more than 0. Escape keeps 3.00 m.", [], null]);
+  expect(field("Width").getAttribute("aria-invalid")).toBe("true");
+  expect(document.getElementById(field("Width").getAttribute("aria-describedby")!)!.textContent).toBe(note());
+});
+
 it("explains a structure lock, which this bar cannot take off", () => {
   show([object("Bench")], ["Bench"], { blockout: { ...blockoutSettings({ settings: {} }), structureLocked: true } });
   expect(field("Width").matches(":disabled")).toBe(true);
