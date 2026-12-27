@@ -17,6 +17,25 @@ import { normalizeForScan, redactPrivate, REDACTED } from "../../shared/admin";
 
 export const ERROR_LOG_LIMITS = { name: 80, message: 500, stack: 2_000, stackLines: 12 } as const;
 
+/** IPv6 in full, or shortened with "::", its colons as they are or percent-encoded. */
+const IPV6 = (() => {
+  const hex = "[0-9a-f]{1,4}";
+  const colon = "(?::|%(?:25){0,3}3a)";
+  const ipv4 = "\\d{1,3}(?:\\.\\d{1,3}){3}";
+  // Not inside a word. What follows a written-out escape or a colour code only looks as if it were.
+  const start = "(?:(?<![\\p{L}\\p{M}\\p{N}])|(?<=\\\\(?:[nrt]|x[0-9a-f]{2}|u[0-9a-f]{4})|%(?:25){0,3}[0-9a-f]{2}|\\[[0-9;:]{0,32}m))";
+  // Names in code: "a::add" or "::b", hex letters only; "a1::b_c"; "f32::a1::go"; "std::a1::b". Other short ones, such as "c3::d3", cannot be told from an address.
+  const name = [
+    `[a-f]{0,4}${colon}{2}[a-f]{0,4}(?!${colon}?[0-9a-f])`,
+    `(?:${hex})?${colon}{2}(?:${hex})?(?:_|${colon}{2}[\\p{L}_])`,
+    `(?<=\\p{L}${colon}{2})${hex}${colon}{2}[a-f]`,
+  ].join("|");
+  const full = `(?:${hex}${colon}){6}(?:${hex}${colon}${hex}|${ipv4})`;
+  const groups = `${hex}(?:${colon}${hex}){0,6}`;
+  const short = `(?:${groups})?${colon}{2}(?:${groups}(?:(?:\\.\\d{1,3}){3})?)?`;
+  return new RegExp(`${start}(?!${name})(?:${full}|${short})(?:%[\\w.-]{1,32})?(?![\\p{L}\\p{M}\\p{N}])`, "giu");
+})();
+
 const LOG_ONLY: [RegExp, string][] = [
   // JSON.parse quotes the text it could not read, quotes and all. The end may have been cut off.
   // The excerpt may hold quotes, and V8 ends a long one with "... is not valid JSON".
@@ -29,35 +48,40 @@ const LOG_ONLY: [RegExp, string][] = [
   [/\b(bearer|basic)(?:\s|%20|["'\\:=+<])+[A-Za-z0-9._~+/=%-]{8,}/gi, `$1 ${REDACTED}`],
   // Names too ordinary for the shared redactor.
   [/(?<![A-Za-z0-9])((?:user[_-]?)?session(?:[_-]?id)?|sid|pass(?:phrase|code)?|pwd|pin|otp)(["'\\]*\s*[:=]\s*["'\\]*)[^\s"'\\,;}&]+/gi, `$1$2${REDACTED}`],
+  // The name of the value may have gone with the address before it: "a@example.test.session=...".
+  [/\[redacted\]=[^\s"'\\,;}&]+/g, `${REDACTED}=${REDACTED}`],
   // Padded base64, before its parts are taken for words.
   [/[A-Za-z0-9+/]{27,}={1,2}/g, REDACTED],
   // This app's session, review and reset tokens: 43 base64url characters, no prefix. Shorter ones only when they look random.
   [/[A-Za-z0-9_-]{40,}/g, REDACTED],
   [/(?<![A-Za-z0-9_-])(?=[A-Za-z_-]*\d)(?=[a-z0-9_-]*[A-Z])(?=[A-Z0-9_-]*[a-z])[A-Za-z0-9_-]{28,}/g, REDACTED],
-  // IPv6 in full, or shortened with "::"; before IPv4, which may be its last part. "a::add" or "::b", hex letters only, is a name in code.
-  [/(?:(?<![\p{L}\p{M}\p{N}_])|(?<=\\[nrt]))(?![a-f]{0,4}::[a-f]{0,4}(?!:?[0-9a-f]))(?:(?:[0-9a-f]{1,4}:){6}(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|\d{1,3}(?:\.\d{1,3}){3})|(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}(?:(?:\.\d{1,3}){3})?)?)(?:%[\w.-]{1,32})?(?![\p{L}\p{M}\p{N}_])/giu, REDACTED],
+  [IPV6, REDACTED], // Before IPv4, which may be its last part.
   [/(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)/g, REDACTED],
 ];
 
 /**
- * An email address in any alphabet, also percent-encoded. The shared redactors
- * read ASCII only and would leave the part before an accented letter. It starts
- * only where a run of these characters does, and a run is at most MAX_RUN long,
- * so the scan stays short.
+ * An email address in any alphabet, also percent-encoded. It starts only where
+ * a run of these characters does, and a run is at most MAX_RUN long, so the
+ * scan stays short.
  */
 const ANY_EMAIL =
-  /(?<![\p{L}\p{M}\p{N}\p{Cf}._%+-])[\p{L}\p{M}\p{N}\p{Cf}._%+-]{1,200}(?:[@\uFF20]|%(?:25){0,3}40)(?:[\p{L}\p{M}\p{N}\p{Cf}_%-]{1,200}\.){1,8}[\p{L}%][\p{L}\p{M}\p{N}\p{Cf}_%-]{1,200}/gu;
-const NOT_ASCII = /[^\x00-\x7F]|%(?:25){0,3}[89A-F][0-9A-F]/i;
+  /(?<![\p{L}\p{M}\p{N}\p{Cf}._%+-])[\p{L}\p{M}\p{N}\p{Cf}._%+-]{1,200}(?:[@\uFF20]|%(?:25){0,3}40)(?:[\p{L}\p{M}\p{N}\p{Cf}%-]{1,200}\.){1,8}[\p{L}%][\p{L}\p{M}\p{N}\p{Cf}%-]{1,200}/gu;
 /**
- * Replaced with an ASCII address, which the shared redactors then remove. A
- * mark here would hide the "@" by which they find a password in an address
- * ("https://name:password@host"). The digit is there because some of their
- * rules only take a value that has one.
+ * The shared redactors read ASCII only and would leave the part before an
+ * accented letter, so other letters in an address become "xx" first, and its
+ * "@" a plain one. Nothing else changes: a match can hold more than the address
+ * ("email%3D...%26password%3D..."), and the names and separators in it are what
+ * those redactors find a credential by.
  */
-const foldEmails = (text: string) => text.replace(ANY_EMAIL, (match) => (NOT_ASCII.test(match) ? "x0@redacted.invalid" : match));
+const foldEmails = (text: string) =>
+  text.replace(ANY_EMAIL, (match) => match.replace(/\uFF20|%(?:25){0,3}40/g, "@").replace(/(?:[^\x00-\x7F]|%(?:25){0,3}[89A-F][0-9A-F])+/gi, "xx"));
+/** The part of an email name before an apostrophe ("o'brien@"), which those redactors leave. */
+const BEFORE_APOSTROPHE = /(?<![\p{L}\p{M}\p{N}\p{Cf}._%+'’-])[\p{L}\p{M}\p{N}\p{Cf}._%+'’-]{1,200}(?<=[\p{L}\p{M}])['’]\[redacted\]/gu;
 
 const redactForLog = (text: string) =>
-  redactPrivate(LOG_ONLY.reduce((out, [pattern, to]) => out.replace(pattern, to), redactString(foldEmails(text)).text.replace(/\[REDACTED:[a-z0-9-]+\]/g, REDACTED)));
+  redactPrivate(
+    LOG_ONLY.reduce((out, [pattern, to]) => out.replace(pattern, to), redactString(foldEmails(text)).text.replace(/\[REDACTED:[a-z0-9-]+\]/g, REDACTED)),
+  ).replace(BEFORE_APOSTROPHE, REDACTED);
 
 /** What a very long run of characters without a space is replaced with. */
 export const LONG_RUN_REMOVED = "[long text removed]";

@@ -140,6 +140,10 @@ describe("describeError", () => {
     ["mailto:josé+news@example.test?", "mailto:[redacted]?"],
     ["GET /people?email=jos%C3%A9.garc%C3%ADa%40example.test failed", "GET /people?email=[redacted] failed"],
     ["josé@example.test,maria@müller.test", "[redacted],[redacted]"],
+    ["seán.o'brien@example.test failed", "[redacted] failed"],
+    ["seán.o’brien@example.test failed", "[redacted] failed"],
+    ["se%C3%A1n.o'brien%40example.test failed", "[redacted] failed"],
+    ["no user 'josé@example.test'", "no user '[redacted]'"],
   ])("removes the whole email address from %s", (text, expected) => {
     expect(safeText(text, 500)).toBe(expected);
   });
@@ -148,6 +152,18 @@ describe("describeError", () => {
     const logged = safeText("fetch https://admin:hunter2/pässword@files.example.test/a failed", 500);
     expect(logged).not.toMatch(/hunter2|ssword/);
     expect(safeText("run --password hunter2é@example.test/Tr0ub4", 500)).not.toMatch(/hunter2|Tr0ub4/);
+  });
+
+  // The name of the credential must survive the email step, or its value is not recognised.
+  it.each([
+    ["body email%3Djos%C3%A9%40example.test%26password%3DTr0ub4!dour99 failed", "body [redacted]%26password%3D[redacted] failed"],
+    ["password%3Dhunter2é@example.test/Tr0ub4dour", "password%3D[redacted]"],
+    ["josé@example.test_password=hunter22 x", "[redacted]_password=[redacted] x"],
+    ["josé@example.test.password=hunter22 x", "[redacted]=[redacted] x"],
+    ["josé@example.test.session=hunter22 x", "[redacted]=[redacted] x"],
+    ["password='abc def'é@example.test x", "password='[redacted]'[redacted] x"],
+  ])("hides the credential next to an accented address in %s", (text, expected) => {
+    expect(safeText(text, 500)).toBe(expected);
   });
 
   it.each([
@@ -166,6 +182,17 @@ describe("describeError", () => {
     ["range 2001:db8::/32", "range [redacted]/32"],
     ["line\\n2001:db8::1 failed", "line\\n[redacted] failed"],
     ["fdab:cdef::abc failed", "[redacted] failed"],
+    ["%5B2001:db8:85a3:0:0:8a2e:370:7334%5D x", "%5B[redacted] x"],
+    ["x%202001:db8:85a3:0:0:8a2e:370:7334 x", "x%20[redacted] x"],
+    ["\x1b[31m2001:db8:85a3:0:0:8a2e:370:7334\x1b[0m x", "\x1b[31m[redacted]\x1b[0m x"],
+    ["\\u001b[31m2001:db8::1\\u001b[0m x", "\\u001b[31m[redacted]\\u001b[0m x"],
+    ["peer_2001:db8:85a3:0:0:8a2e:370:7334", "peer_[redacted]"],
+    ["peer_2001:db8::1_port", "peer_[redacted]_port"],
+    ["ip=2001%3Adb8%3A85a3%3A0%3A0%3A8a2e%3A370%3A7334", "ip=[redacted]"],
+    ["ip=2001%3Adb8%3A%3A1&page=2", "ip=[redacted]&page=2"],
+    ["peer::fe80::1", "peer::[redacted]"],
+    // Cannot be told from an address, so it goes too.
+    ["c3::d3 and vec[1::2]", "[redacted] and vec[[redacted]]"],
   ])("removes the IPv6 address from %s", (text, expected) => {
     expect(safeText(text, 500)).toBe(expected);
   });
@@ -175,6 +202,8 @@ describe("describeError", () => {
     "at a (index.js:12:34)",
     "at index.js:12:34: unexpected end",
     "Foo::bar and std::dec::add in ::before, a::after, ::add and a::b",
+    "at std::a1::b, f32::a1::go, e2::add_one and vec_2::push",
+    "at 12%3A34%3A56",
     "commit 412d861b, colour ::, ratio 16:9 or 4:3:2",
     "from 00:1a:2b:3c:4d:5e",
     "ask @oncall about @scope/name and naïve@oncall",
