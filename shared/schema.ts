@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PROJECT_MODES, planInfo, type ProjectMode } from "./plans";
+import type { ProjectParameters } from "./project-parameters";
 
 export * from "./models/auth";
 
@@ -74,7 +75,8 @@ export const colorPaletteOptions = {
 // Density options for spatial program
 export const densityOptions = ["minimal", "comfortable", "moderate", "dense", "packed"];
 
-export interface DesignIntent {
+/** Older projects have only the first four. */
+export interface DesignIntent extends ProjectParameters {
   styles: string[];
   mood: string;
   colorPalette: string;
