@@ -91,6 +91,8 @@ export type Asked = Proposal & { request: ProposeBody; objects: SceneObject[];
   behind?: Asked;
   /** An answer about a change that was decided already: the scene may have changed. */
   settled?: boolean;
+  /** An answer: whether the change proposed before still waits. Missing when nobody could say. */
+  waits?: boolean;
 };
 /** What the rail holds, kept by the page while another layout is shown. */
 export interface RailMemory {
@@ -360,7 +362,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     setError(null);
     setFailed(null);
     setAsked(null);
-    setUnanswered(false);
+    setUnanswered(!!under && unanswered);
     setOutdated(false);
   };
 
@@ -373,24 +375,29 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
       session ? session.ask(body, operationId)
         : { ...(await (await apiRequest("POST", `/api/scenes/${scene.id}/commands/propose`, body)).json()) as Proposal, request: body, objects: scene.objects },
     onSuccess: (p, { operationId }) => {
-      const answer = (now: Pick<RailMemory, "proposal" | "asked">) => ({
+      const answer = (now: Pick<RailMemory, "proposal" | "asked" | "unanswered">) => {
         // What waits in the session is not gone when a later question gets an answer without a proposal.
-        proposal: session && !p.saved ? { ...p, behind: answeredOver(now.proposal) ?? (now.proposal?.saved ? now.proposal : undefined) } : p,
-        checked: applicable(p.rows), asking: null, sentAs: undefined, unanswered: false, outdated: false, error: null, failed: null,
-        // Still open while the server asks: which object, or for other words.
-        asked: p.rows.some((r) => r.kind !== "choice") ? null : now.asked,
-      });
+        const behind = session && !p.saved && p.waits !== false ? answeredOver(now.proposal) ?? (now.proposal?.saved ? now.proposal : undefined) : undefined;
+        return {
+          proposal: behind ? { ...p, behind } : p,
+          // An Apply of it that was never answered stays in doubt until the session says that it still waits.
+          unanswered: !!behind && !p.waits && now.unanswered,
+          checked: applicable(p.rows), asking: null, sentAs: undefined, outdated: false, error: null, failed: null,
+          // Still open while the server asks: which object, or for other words.
+          asked: p.rows.some((r) => r.kind !== "choice") ? null : now.asked,
+        };
+      };
       if (left.current) return void answerKept((now) => now.asking, operationId, answer);
       // It is in the session all the same, and what it proposes waits there.
       if (operationId !== latest.current) return void session?.sync();
-      const now = answer({ proposal, asked });
+      const now = answer({ proposal, asked, unanswered });
       latest.current = sentAs.current = undefined;
       setAsking(null);
       setProposal(now.proposal);
       setError(null);
       setFailed(null);
       setAsked(now.asked);
-      setUnanswered(false);
+      setUnanswered(now.unanswered);
       setOutdated(false);
       setChecked(now.checked);
     },
@@ -535,8 +542,9 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   const choice = rows.find((r): r is Extract<RailRow, { kind: "choice" }> => r.kind === "choice");
   // The server's words when there is nothing to choose or apply.
   const answer = (!rows.length && proposal?.message) || null;
-  const under = answeredOver(proposal) ? " The change proposed before still waits: Close shows it." : "";
-  const answered = `${answer}${proposal?.settled ? "" : " Nothing has changed."}${under}`;
+  const doubted = unanswered && !!answeredOver(proposal);
+  const under = answeredOver(proposal) ? ` The change proposed before ${doubted ? "may already be applied" : "still waits"}: Close shows it.` : "";
+  const answered = `${answer}${proposal?.settled || doubted ? "" : " Nothing has changed."}${under}`;
   // A cost is only said beside work that has one.
   const priced = operations.some((r) => !r.free);
   const total = selected.reduce((s, r) => s + r.credits, 0);
@@ -554,6 +562,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     const key = JSON.stringify([proposal.revision, body]);
     if (attempt.current?.key !== key) attempt.current = { key, operationId: proposal.saved ?? crypto.randomUUID() };
     setApplying(true);
+    // How the change came to wait here says nothing about what comes of it.
+    onOutcome?.(null);
     apply.mutate({ saved: proposal.saved, body: { ...body, guard: { operationId: attempt.current.operationId, baseRevision: proposal.revision } } });
   };
   const applyRef = useRef(applySelected);
@@ -746,10 +756,10 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   const preview = planning ? `Working on “${asking.body.instruction}”. You can keep editing.`
     : applying ? "Applying…"
     : !proposal ? ""
-    : unanswered ? lost
+    : unanswered && !doubted ? lost
     : answer ? answered
     : stale && operations.length ? "The scene changed since this preview. Nothing was applied."
-    : !operations.length ? (choice ? "Which one? Nothing has changed yet." : "Nothing here can be applied. Nothing has changed.")
+    : !operations.length ? (choice ? `Which one?${doubted ? under : " Nothing has changed yet."}` : "Nothing here can be applied. Nothing has changed.")
     : ["Preview. Nothing has changed yet.", waiting && later, single && `${selected[0].objectName}: ${selected[0].changes.map(changeText).join(", ")}`].filter(Boolean).join(" ");
   // An Undo can end while another preview is open: that is said too.
   const cut = offline && (sheet || !!text.trim() || !!proposal) && "No connection. Asking and Apply wait for it; what you typed is kept, and you can still edit by hand.";

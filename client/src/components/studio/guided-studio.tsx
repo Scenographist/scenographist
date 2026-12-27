@@ -94,7 +94,9 @@ export interface PartView {
 }
 
 /** The session's conversation, kept by the page as Precision is. */
-export interface Talk { name: string | null; open: boolean; onOpen: (open: boolean) => void; content: ReactNode }
+export interface Talk { name: string | null; open: boolean; onOpen: (open: boolean) => void; content: ReactNode;
+  /** The person closed it, and opened nothing in its place. */
+  onClose: () => void }
 
 const directions = [
   { id: "back", label: "Move back", key: "ArrowUp", glyph: "↑" },
@@ -467,12 +469,13 @@ export function GuidedStudio({
   }, [talk?.open]);
   useEffect(() => { if (askOpen) return () => talk?.onOpen(false); }, [askOpen]);
   const closeTalk = () => {
-    talk?.onOpen(false);
+    talk?.onClose();
     requestAnimationFrame(() => { if (nothingFocused()) focusFirstOf([talkButton.current]); });
   };
   // A sheet that is only hidden can still hold the focus for a moment.
   const left = (sheet: RefObject<HTMLElement>) => nothingFocused() || !!sheet.current?.contains(document.activeElement);
   const closeAsk = () => {
+    if (talk?.open) talk.onClose();
     setAskOpen(false);
     requestAnimationFrame(() => left(askSheet) && focusFirstOf([askButton.current, toolsButton.current]));
   };

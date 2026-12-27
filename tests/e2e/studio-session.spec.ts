@@ -348,3 +348,80 @@ test('a proposal with several changes is applied as a whole', async ({ page, con
   await expect(second).toBeChecked();
   await expect(page.getByRole('button', { name: /^Apply selected · 2/ })).toBeEnabled();
 });
+
+test('after a lost answer nothing old comes back, and what is said of an earlier change is true', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  const scene = await gallery(context, 'late');
+  await page.goto(scene.path);
+  const { command, status } = parts(page), apply = page.getByRole('button', { name: /^Apply/ });
+  await ask(page, 'widen the opening by 10 cm');
+  await expect(status).toContainText('2.0 m → 2.1 m');
+  await page.getByRole('button', { name: 'Reject' }).click();
+  await expect(status).toHaveText('Rejected. Nothing changed.');
+  const id = sessionOf(page);
+  await command.fill('');
+  await command.blur();
+  await expect.poll(() => scene.draft(id)).toBe('');
+  // The text is saved without an answer, and then applied: it is gone for good.
+  let lost = 0;
+  await page.route('**/draft', async (route) => {
+    if (route.request().method() !== 'PUT' || lost) return route.fallback();
+    lost++;
+    await route.fetch();
+    await route.abort();
+  });
+  await ask(page, 'widen the opening by 20 cm');
+  await expect(status).toContainText(preview);
+  await command.blur();
+  await expect.poll(() => lost).toBe(1);
+  await expect.poll(() => scene.draft(id)).toBe('widen the opening by 20 cm');
+  await apply.click();
+  await expect(command).toHaveValue('');
+  await expect.poll(() => scene.draft(id), { timeout: 20_000 }).toBe('');
+  await expect(command).toHaveValue('');
+
+  // An Apply without an answer, then a question: the session knows that the change was applied.
+  await ask(page, 'widen the opening by 30 cm');
+  await expect(status).toContainText('2.2 m → 2.5 m');
+  await page.route('**/api/sessions/*/proposal/apply', async (route) => { await route.fetch(); await route.abort(); }, { times: 1 });
+  await apply.click();
+  await expect(status).toContainText('this may already be applied');
+  await ask(page, 'what does the last row see?');
+  await expect(status).toContainText('The change that waited here was decided. The conversation says how.');
+  await expect(status).not.toContainText(/still waits|Nothing has changed/);
+  await page.getByTestId('ask-bar').getByRole('button', { name: 'Close' }).first().click();
+  await expect(apply).toHaveCount(0);
+  expect(await scene.width()).toBe(2.5);
+
+  // Stop, and the answer comes after it.
+  await ask(page, 'widen the opening by 20 cm');
+  await expect(status).toContainText('2.5 m → 2.7 m');
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/api/sessions/*/ask', async (route) => { const response = await route.fetch(); await held; await route.fulfill({ response }); }, { times: 1 });
+  await ask(page, 'widen the opening by 40 cm');
+  await page.getByRole('button', { name: 'Stop' }).click();
+  release();
+  await expect(status).toContainText('The answer to your last question came: the change waits here now. Preview. Nothing has changed yet. Opening: width 2.5 m → 2.9 m');
+});
+
+for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) test(`the conversation opened from the full workspace goes back to it, and changes no choice, at ${size.width}`, async ({ page, context }) => {
+  await page.setViewportSize(size);
+  const scene = await gallery(context, `full-${size.width}`), id = await scene.start('The reveal');
+  await page.goto(`${scene.path}?session=${id}`);
+  await expect(simpleStudio(page)).toBeVisible();
+  await page.locator('body').press('Shift+G');
+  await expect(simpleStudio(page)).toHaveCount(0);
+  const chosen = () => page.evaluate(() => localStorage.getItem('scenographist.studio-workspace'));
+  expect(await chosen()).toBe('advanced');
+  await page.locator('body').press('Control+k');
+  await page.getByPlaceholder(/command/i).last().fill('open the conversation of this session');
+  await page.getByRole('option', { name: /open the conversation of this session/ }).click();
+  await expect(page.getByRole('heading', { name: 'Conversation' })).toBeFocused();
+  expect(await chosen()).toBe('advanced');
+  await page.keyboard.press('Escape');
+  await expect(simpleStudio(page)).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Conversation' })).toHaveCount(0);
+  expect(await chosen()).toBe('advanced');
+  expect(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+});

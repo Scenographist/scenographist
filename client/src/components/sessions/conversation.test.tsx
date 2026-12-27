@@ -61,7 +61,7 @@ function Studio({ mobile }: { mobile: boolean }) {
   return <GuidedStudio scene={scene} selected={[]} tool="select" mobile={mobile} onSelect={() => {}} setSelected={() => {}} onEdit={() => {}} disabled={false} assetUrl={(key) => key}
     history={{ pending: false, canUndo: false, canRedo: false, undo: async () => {}, redo: async () => {} }} connection="live" view="perspective" onViewChange={() => {}} onCamera={() => {}} onWorkspace={() => {}} onNext={() => {}}
     tools={guidedTools()} placeKeyAvailable guidedRef={{ current: null }} panels={{ groups: null, fields: () => null, keepFields: false, units: null, siteCount: 0 }} ask={<input aria-label="Command" />}
-    precision={at} onPrecision={(next) => { setAt(next); if (next) setOpen(false); }} talk={{ name: "The reveal", open, onOpen: (next) => { setOpen(next); if (next) setAt(null); }, content: <p>What was said</p> }} />;
+    precision={at} onPrecision={(next) => { setAt(next); if (next) setOpen(false); }} talk={{ name: "The reveal", open, onOpen: (next) => { setOpen(next); if (next) setAt(null); }, onClose: () => setOpen(false), content: <p>What was said</p> }} />;
 }
 const wrapped = (mobile: boolean) => <QueryClientProvider client={new QueryClient()}><Studio mobile={mobile} /></QueryClientProvider>;
 

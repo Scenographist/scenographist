@@ -262,3 +262,74 @@ it("still finds the question to answer when the first reading stopped half way, 
   }
   expect(desk.state.outcome).toMatchObject({ elsewhere: true, text: expect.stringContaining("waits here now") });
 });
+
+it("does not bring back words that were cleared or changed while a save of them had no answer", async () => {
+  const lose = () => { special = (method, path, body) => { if (method !== "PUT") return undefined; special = () => undefined; real(method, path, body); return { lost: true }; }; };
+  // Cleared, as after an Apply, and edited back to the text that was saved before.
+  for (const [before, saved, now] of [["", "widen the bench", ""], ["raise it", "raise it by 2 m", "raise it"]]) {
+    server.draft = { version: 0, text: before, refs: [] };
+    const desk = open();
+    await desk.sync();
+    type(desk, saved);
+    lose();
+    await desk.save();
+    expect(server.draft.text).toBe(saved);
+    type(desk, now);
+    await pass(15_000);
+    expect([text(desk), desk.state.conflict, server.draft.text]).toEqual([now, null, now]);
+  }
+});
+
+it("does not bring back words that were cleared while their save was still on its way", async () => {
+  const desk = open();
+  await desk.sync();
+  type(desk, "widen the bench");
+  let release = () => {};
+  special = (method, path, body) => {
+    if (method !== "PUT") return undefined;
+    special = () => undefined;
+    const reply = real(method, path, body);
+    return new Promise((resolve) => { release = () => resolve(reply); });
+  };
+  const saving = desk.save();
+  await pass(0);
+  type(desk, "");
+  await desk.sync();
+  expect(text(desk)).toBe("");
+  release();
+  await saving;
+  await pass(4_000);
+  expect([text(desk), server.draft.text]).toEqual(["", ""]);
+});
+
+it("shows both texts when another one came while a save of this page had no answer", async () => {
+  server.draft = { version: 0, text: "raise it", refs: [] };
+  const desk = open();
+  await desk.sync();
+  type(desk, "raise it by 2 m");
+  special = (method) => (method === "PUT" ? { lost: true } : undefined);
+  await desk.save();
+  special = () => undefined;
+  type(desk, "raise it");
+  elsewhere("turn it");
+  await desk.sync();
+  expect([text(desk), desk.state.conflict?.text]).toEqual(["raise it", "turn it"]);
+});
+
+it("does not call a change that was asked for here one of another window", async () => {
+  Object.assign(server, { proposal: proposal("p1"), session: { ...server.session, lastActiveAt: later } });
+  const desk = open(), body = { instruction: "raise the bench", mentions: [] };
+  await desk.sync();
+  const waits = (id: string, hour: number) => Object.assign(server, { proposal: proposal(id, body.instruction), session: { ...server.session, lastActiveAt: `2026-12-27T${hour}:00:00.000Z` } });
+  // The answer came after Stop, so only the session shows it.
+  special = (_, path) => (path.endsWith("/ask") ? { json: { answer: {}, waiting: { proposal: waits("p2", 12).proposal, check: { revision: 3, message: null, rows } } } } : undefined);
+  await desk.ask(body, "op-1");
+  await desk.sync();
+  expect([desk.memory.current?.proposal?.saved, desk.state.outcome?.text]).toEqual(["p2", "The answer to your last question came: the change waits here now."]);
+  // Its answer was lost.
+  special = (_, path) => { if (!path.endsWith("/ask")) return undefined; waits("p3", 13); return { lost: true }; };
+  await expect(desk.ask(body, "op-2")).rejects.toThrow();
+  desk.tell(null);
+  await desk.sync();
+  expect([desk.memory.current?.proposal?.saved, desk.state.outcome?.text]).toEqual(["p3", "The answer to your last question came: the change waits here now."]);
+});

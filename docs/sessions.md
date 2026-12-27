@@ -144,7 +144,8 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
 - An answer that comes after the person went to another session or page is kept in the conversation it belongs to.
 - A proposal of a session is applied as a whole. Reject is said only once the server has it.
 - **Conversation** shows the messages, thirty at a time, with Undo on each applied change. It has Precision's place beside
-  the scene, one of them at a time, and is in the Ask sheet on a phone. In the full workspace, Commands opens it.
+  the scene, one of them at a time, and is in the Ask sheet on a phone. In the full workspace, Commands opens it
+  in the simple Studio, and closing it goes back; the workspace that the browser keeps stays as it was chosen.
 - What is on the page is in memory, per account. The browser stores none of it.
 
 Not here yet: what changed in the scene while a proposal waited, and by which session. The bar lists the edits, as before.

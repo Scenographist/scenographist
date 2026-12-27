@@ -1029,12 +1029,13 @@ it.each(["bar", "overlay"] as const)("%s: says what it can read once the server 
 
 const waits = (id = "p1") => ({ answer: { text: "Ring truss" }, waiting: { proposal: { id, words: "lower the truss", mentions: [], selection: [] }, check: { revision: 3, message: null, rows: one.rows } } });
 const noChange = { answer: { text: "I can't read that yet.\n\"make Ring truss 20 cm wider\"", event: null, refs: [] }, waiting: null };
-/** The rail as the page shows it for one session, with every request answered by the test. */
+/** The rail as the page shows it for one session, with every request answered by the test. `read.now`: the proposal that the session has waiting. */
 function openSession(id = "s1", client = new QueryClient()) {
-  const calls: { path: string; body: any }[] = [], waiting: ((r: Response | Error) => void)[] = [];
+  const calls: { path: string; body: any }[] = [], waiting: ((r: Response | Error) => void)[] = [], read: { now?: string | null } = {};
   vi.stubGlobal("fetch", vi.fn((url: string, init: RequestInit) => {
     const path = url.replace(/^\/api\/sessions\/?/, "");
     // Reading and saving the text is tested with the desk (session-desk.test.ts).
+    if (path === id && read.now !== undefined) return Promise.resolve(Response.json({ session: {}, proposal: read.now && { id: read.now } }));
     if (init.method !== "POST" || path.endsWith("/recheck")) return Promise.resolve(Response.json({ error: "x" }, { status: 503 }));
     calls.push({ path, body: JSON.parse(String(init.body)) });
     return new Promise<Response>((resolve, fail) => waiting.push((r) => (r instanceof Error ? fail(r) : resolve(r))));
@@ -1054,7 +1055,7 @@ function openSession(id = "s1", client = new QueryClient()) {
   const view = render(<QueryClientProvider client={client}><Page /></QueryClientProvider>);
   const input = () => screen.getByLabelText("Command") as HTMLInputElement;
   const ask = (text: string) => { fireEvent.change(input(), { target: { value: text } }); fireEvent.submit(input().closest("form")!); };
-  return { ...view, calls, answer, ghosts, applied, input, ask, client, go: (next: Parameters<typeof go>[0]) => go(next), said: () => screen.getByTestId("ask-status").textContent, button: (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement };
+  return { ...view, calls, read, answer, ghosts, applied, input, ask, client, go: (next: Parameters<typeof go>[0]) => go(next), said: () => screen.getByTestId("ask-status").textContent, button: (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement };
 }
 
 it("session: asks, applies as a whole under the proposal's id, and says Rejected only when the server has it", async () => {
@@ -1144,4 +1145,34 @@ it("session: a request that is too long is not sent, and stays", async () => {
   ask("x".repeat(2001));
   expect(screen.getByRole("alert").textContent).toContain("can have 2,000 characters, and this one has 2,001");
   expect([calls.length, input().value.length]).toEqual([0, 2001]);
+});
+
+it("session: after an Apply without an answer, the next answer says of that change only what the session knows", async () => {
+  for (const known of ["applied", "waits", "nobody"]) {
+    const { ask, answer, said, button, read, unmount } = openSession();
+    ask("lower the truss");
+    await answer(waits());
+    fireEvent.click(button(/^Apply/));
+    await answer(new TypeError("Failed to fetch"));
+    if (known !== "nobody") read.now = known === "applied" ? null : "p1";
+    ask("what does the last row see?");
+    await answer(noChange);
+    if (known === "applied") {
+      await waitFor(() => expect(said()).toBe("The change that waited here was decided. The conversation says how. I can't read that yet."));
+      fireEvent.click(button("Close"));
+      expect(screen.queryByRole("button", { name: /^Apply/ })).toBeNull();
+    } else if (known === "waits") {
+      await waitFor(() => expect(said()).toBe("I can't read that yet. Nothing has changed. The change proposed before still waits: Close shows it."));
+      fireEvent.click(button("Close"));
+      expect(said()).toContain("Preview. Nothing has changed yet.");
+    } else {
+      await waitFor(() => expect(said()).toBe("I can't read that yet. The change proposed before may already be applied: Close shows it."));
+      fireEvent.click(button("Close"));
+      expect(said()).toContain("this may already be applied");
+      fireEvent.click(button(/^Apply/));
+      await answer({ applied: applyReply });
+      expect(screen.queryByRole("button", { name: /^Apply/ })).toBeNull();
+    }
+    unmount();
+  }
 });

@@ -173,8 +173,10 @@ export default function Studio() {
   const [precision,placePrecision]=useState<PrecisionAt|null>(()=>moved&&!shownTheWay?{at:"top"}:null);
   // The session's conversation has the same place beside the scene: one of them at a time.
   const [talking,placeTalk]=useState(false);
-  const setPrecision=useCallback((at:PrecisionAt|null)=>{ placePrecision(at); if(at) placeTalk(false); },[]);
-  const setTalking=useCallback((open:boolean)=>{ placeTalk(open); if(open) placePrecision(null); },[]);
+  // It was opened from the full workspace, and closing it goes back there. Not once something else is used here.
+  const fromFull=useRef(false);
+  const setPrecision=useCallback((at:PrecisionAt|null)=>{ placePrecision(at); if(at){ placeTalk(false); fromFull.current=false; } },[]);
+  const setTalking=useCallback((open:boolean)=>{ placeTalk(open); if(open) placePrecision(null); else fromFull.current=false; },[]);
   useEffect(()=>{ if(moved) shownTheWay=true; },[]);
   // Kept here so a trip through Field mode returns to the same Blockout view.
   const [blockoutView,setBlockoutView]=useState<GuidedView>("plan");
@@ -188,9 +190,19 @@ export default function Studio() {
   // throttled reports during an orbit can miss the last steps.
   const cameraPending=useRef(false);
   const reopenCamera=useCallback(()=>{cameraPending.current=true;},[]);
+  /** For this visit: what the person chose stays stored. */
+  const showWorkspace=useCallback((next:StudioWorkspace,focus?:(()=>void)|null)=>{
+    fromFull.current=false;
+    setWorkspace(next);
+    reopenCamera();
+    if(focus===null)return;
+    requestAnimationFrame(()=>{
+      if(focus)focus();
+      else (next==='guided'?guidedButton.current:modeButtons.current[modeRef.current])?.focus({preventScroll:true});
+    });
+  },[reopenCamera]);
   const applyWorkspace=useCallback((next:StudioWorkspace,focus?:(()=>void)|null)=>{
     storeStudioWorkspace(next);
-    setWorkspace(next);
     setMoved(false);
     // The person chose: a reload follows that choice, not the link's.
     if(requestedWorkspace&&id){
@@ -198,13 +210,8 @@ export default function Studio() {
       params.delete(STUDIO_WORKSPACE_PARAM);
       navigate(`/studio/${id}${params.size?`?${params}`:""}`,{replace:true});
     }
-    reopenCamera();
-    if(focus===null)return;
-    requestAnimationFrame(()=>{
-      if(focus)focus();
-      else (next==='guided'?guidedButton.current:modeButtons.current[modeRef.current])?.focus({preventScroll:true});
-    });
-  },[reopenCamera,requestedWorkspace,id,search,navigate]);
+    showWorkspace(next,focus);
+  },[showWorkspace,requestedWorkspace,id,search,navigate]);
   const changeGuidance=useCallback((enabled:boolean)=>applyWorkspace(enabled?'guided':'advanced'),[applyWorkspace]);
   const changeGuidedView=useCallback((view:GuidedView)=>{reopenCamera();setGuidedView(view);},[reopenCamera]);
   const guidedViewRef=useRef(guidedView);
@@ -384,9 +391,17 @@ export default function Studio() {
   const setRailOutcome = (outcome: RailOutcome | null) => desk?.tell(outcome);
   const showTalk = useCallback(() => {
     if (fieldMode) setFieldMode(false);
-    if (!guided) applyWorkspace("guided", null);
+    if (!guided) {
+      showWorkspace("guided", null);
+      fromFull.current = true;
+    }
     setTalking(true);
-  }, [fieldMode, setFieldMode, guided, applyWorkspace, setTalking]);
+  }, [fieldMode, setFieldMode, guided, showWorkspace, setTalking]);
+  const closeTalk = () => {
+    const back = fromFull.current;
+    setTalking(false);
+    if (back) showWorkspace("advanced");
+  };
   useShortcut({ id: "studio-conversation", label: "Studio: open the conversation of this session", key: "", run: showTalk, enabled: () => !!id && !!query.data });
   // Targeted undo of the last rail command, from the palette. ⌘Z reverses it
   // too, while it is the last change made here (undo-source.ts).
@@ -1065,7 +1080,7 @@ export default function Studio() {
           onDock: (name) => { applyWorkspace("advanced"); setDock(name); showDock(); },
         }}
         project={project} precision={precision} onPrecision={setPrecision}
-        talk={{ name: session?.title ?? null, open: talking, onOpen: setTalking,
+        talk={{ name: session?.title ?? null, open: talking, onOpen: setTalking, onClose: closeTalk,
           content: <Conversation key={desk?.key} desk={desk?.key} sessionId={session?.sessionId ?? null} undone={undone} undoing={undoing} onUndo={(commandId) => void undo(commandId)} /> }}
         onMenu={railFolded ? () => { setPrecision(null); setTalking(false); requestAnimationFrame(() => guidedButton.current?.focus({ preventScroll: true })); } : undefined}
         panels={{

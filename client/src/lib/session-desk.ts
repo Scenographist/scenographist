@@ -68,6 +68,8 @@ export class SessionDesk {
   private syncing: Promise<void> | null = null;
   /** Counts what this page asked, so that an older reading of the session does not undo it. */
   private turn = 0;
+  /** What was asked here: the proposals that came of it, and the words of a question while no answer came. */
+  private own = new Set<string>();
   private seen = "";
 
   constructor(private client: QueryClient, public scene: Scene, asked: string | null, private moveTo: (sessionId: string) => void) {
@@ -140,12 +142,17 @@ export class SessionDesk {
   /** The same `operationId` gives the saved answer. */
   async ask(body: ProposeBody, operationId: string): Promise<Asked> {
     this.turn++;
+    this.own.add(body.instruction);
     try {
       const id = this.state.sessionId ?? await this.start(body.instruction);
       for (let tries = 1; ; tries++) {
         const { answer, waiting } = await this.call<Answer>("POST", `/${id}/ask`, { operationId, text: body.instruction, mentions: body.mentions, selection: body.selection ?? [] });
-        if (waiting) return this.proposed(waiting);
-        if (answer) return this.answered(answer, body);
+        if (waiting || answer) this.own.delete(body.instruction);
+        if (waiting) {
+          this.own.add(waiting.proposal.id);
+          return this.proposed(waiting);
+        }
+        if (answer) return await this.beside(this.answered(answer, body), id);
         // Another request still reads it, such as one whose answer was lost.
         if (tries === 5) throw new Error("Your question is saved, and its answer is not there yet. Ask again to see it.");
         await new Promise((resolve) => setTimeout(resolve, SAVE_EVERY));
@@ -157,6 +164,20 @@ export class SessionDesk {
       this.turn++;
       this.moved();
     }
+  }
+  /** What waited here may be decided by now, by an Apply whose answer was lost or in another window: only the session knows. */
+  private async beside(answer: Asked, sessionId: string): Promise<Asked> {
+    const shown = waitingId(this.memory.current);
+    if (!shown) return answer;
+    try {
+      const { proposal } = await this.call<OpenSession>("GET", `/${sessionId}`);
+      if (proposal?.id === shown) return { ...answer, waits: true };
+    } catch {
+      return answer;
+    }
+    this.tell({ elsewhere: true, text: "The change that waited here was decided. The conversation says how." });
+    void this.client.invalidateQueries({ queryKey: ["/api/scenes", this.scene.id], exact: true });
+    return { ...answer, waits: false, settled: true };
   }
   async apply(proposalId: string, revision: number): Promise<Applied> {
     this.turn++;
@@ -277,7 +298,7 @@ export class SessionDesk {
     if (waits) Object.assign(change, NO_PROPOSAL, { proposal: open ? { ...open, behind: waits } : waits, checked: applicable(waits.rows) });
     else if (!proposal && shown) Object.assign(change, NO_PROPOSAL, { proposal: open && { ...open, behind: undefined } });
     if (shown && proposal?.id !== shown)
-      this.tell({ elsewhere: true, text: proposal ? "Another change was asked for in another window, and waits here now." : "The change that waited here was decided in another window. The conversation says how." });
+      this.tell({ elsewhere: true, text: proposal ? this.own.has(proposal.id) || this.own.has(proposal.words) ? "The answer to your last question came: the change waits here now." : "Another change was asked for in another window, and waits here now." : "The change that waited here was decided in another window. The conversation says how." });
     const last = newest.at(-1), question = last?.role === "user" ? last : newest.at(-2);
     if (last && question?.role === "user") {
       const asked = { instruction: question.text, mentions: question.refs.map((ref) => ref.id) };
@@ -294,7 +315,8 @@ export class SessionDesk {
     const { text, mentions } = this.memory.current ?? BLANK;
     return { text, refs: mentions.filter((m: { name: string }) => text.includes(`@${m.name}`)).slice(0, 50).map((m: { id: string }) => ({ kind: "object" as const, id: m.id, sceneId: this.scene.id })) };
   }
-  private isSaved = (now = this.now()) => (this.base ? same(now, this.base) : !now.text);
+  // While a save has no answer, nobody knows that the server still has the old text.
+  private isSaved = (now = this.now()) => (this.base ? !this.sent.length && same(now, this.base) : !now.text);
   /** Words that no server has. */
   unsaved = () => {
     const now = this.now();
@@ -349,12 +371,17 @@ export class SessionDesk {
   private take(server: SessionDraft) {
     const before = this.base, mine = this.now();
     if (before && server.version <= before.version) return;
+    // This page's own save, whose answer is late or was lost: what is here now is newer, also when it is empty.
+    if (this.sent.some((typed) => same(typed, server))) {
+      this.settle(server);
+      return this.typed();
+    }
     // Only when both hold words, and they differ, is there something to choose.
-    const mineIsOld = !mine.text.trim() || (before && same(mine, before));
+    const mineIsOld = !mine.text.trim() || (before && !this.sent.length && same(mine, before));
     if (mineIsOld || same(mine, server)) {
       this.settle(server);
       if (!same(mine, server)) this.change({ text: server.text, mentions: this.names(server) });
-    } else if (!server.text.trim() || (before && same(server, before)) || this.sent.some((typed) => same(typed, server))) {
+    } else if (!server.text.trim() || (before && same(server, before))) {
       this.settle(server);
       this.typed();
     } else this.set({ conflict: server });
