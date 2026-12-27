@@ -20,7 +20,8 @@ under the account's folders. Things in Recently deleted are in it too, with `del
 
 **Left out:** passwords, tokens and session ids, the names of operators, and the tables in `NOT_EXPORTED`
 (`worker/services/account-export.ts`), each with its reason. A test fails when a new table names an account
-and is in neither list.
+and is in neither list. Also left out: private copies of uploads that wait for a safety check or were
+refused by one, and files whose check was withdrawn.
 
 **Limits:**
 - Comments that a client left on a review link are included, with the name the client typed.

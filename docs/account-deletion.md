@@ -19,7 +19,7 @@ every request is refused and nothing changes.
 
 - Any open subscription, first. If Stripe does not answer, nothing is deleted and the next run tries again.
 - Every project, through the same final deletion as Recently deleted.
-- Every file under the account's own folders, including packages, models, worlds and published takes.
+- Every file under the account's own folders, including packages, models, worlds and published takes, and private copies of uploads that wait for a safety check or were refused by one.
 - The account, and with it every other table that belongs to it.
 
 A run that stops is taken up by the next one. A large account takes several runs.
