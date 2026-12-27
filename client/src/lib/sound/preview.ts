@@ -1,7 +1,7 @@
 /**
  * Native browser preview for spatial sound (#387). A Web Audio graph:
  *
- *   source → instance gain → (point: panner) → monitor gain → destination
+ *   source → instance gain → (point: panner) → monitor gain → soft limiter → destination
  *
  * Every source reaches the speakers through one monitor gain. The panner is
  * configured with the same inverse distance model and limits as the offline
@@ -12,6 +12,7 @@
  * caller gets an "unavailable" state and editing carries on silently.
  */
 import type { Vec3 } from "@shared/lens/geometry";
+import { LIMIT_RANGE, limiterCurve } from "@shared/sound/loudness";
 import type { Emitter, PlacedEmitter } from "@shared/sound/layout";
 import { dbToGain, type ListenerPose } from "@shared/sound/listener";
 import { audibility, MIN_RAMP_SECONDS, planRamp, rampValue, type GainRamp } from "@shared/sound/mix";
@@ -85,6 +86,8 @@ export interface AudioContextLike {
   };
   createGain(): GainLike;
   createPanner(): PannerLike;
+  /** Absent only in test contexts that measure the mix before the limiter. */
+  createWaveShaper?(): NodeLike & { curve: Float32Array | null };
   createBufferSource(): SourceLike;
   createBuffer(
     channels: number,
@@ -134,6 +137,19 @@ function ramp(param: Param, to: number, now: number) {
   gainRamps.set(param, r);
 }
 
+/** Puts the limiter after the monitor, so a loud mix bends instead of clipping. Quiet mixes pass unchanged. */
+function limit(ctx: AudioContextLike, monitor: GainLike): NodeLike[] {
+  if (!ctx.createWaveShaper) { monitor.connect(ctx.destination); return []; }
+  const into = ctx.createGain(), shaper = ctx.createWaveShaper();
+  // The curve covers inputs from −1 to 1, so the mix is scaled into it.
+  into.gain.value = 1 / LIMIT_RANGE;
+  shaper.curve = limiterCurve();
+  monitor.connect(into);
+  into.connect(shaper);
+  shaper.connect(ctx.destination);
+  return [into, shaper];
+}
+
 interface Voice {
   emitter: Emitter;
   source: SourceLike;
@@ -149,6 +165,7 @@ export class Preview {
     private readonly monitor: GainLike,
     private readonly voices: Map<string, Voice>,
     public readonly mode: MonitorMode,
+    private readonly limiter: NodeLike[] = [],
   ) {}
 
   get isDisposed() {
@@ -206,6 +223,7 @@ export class Preview {
     });
     this.voices.clear();
     this.monitor.disconnect();
+    this.limiter.forEach((n) => n.disconnect());
     await this.ctx.close();
   }
 }
@@ -240,7 +258,7 @@ export async function startPreview(options: {
   }
   const monitor = ctx.createGain();
   monitor.gain.value = 1;
-  monitor.connect(ctx.destination);
+  const limiter = limit(ctx, monitor);
   setPose(ctx, options.listener, ctx.currentTime);
   const placed = new Map(options.placed.map((p) => [p.emitterId, p]));
   const voices = new Map<string, Voice>();
@@ -276,7 +294,7 @@ export async function startPreview(options: {
     } else gain.connect(monitor);
     voices.set(emitter.id, { emitter, source, gain, panner });
   }
-  const preview = new Preview(ctx, monitor, voices, options.mode);
+  const preview = new Preview(ctx, monitor, voices, options.mode, limiter);
   try {
     await ctx.resume();
   } catch {
