@@ -324,17 +324,28 @@ it("apply: a retry after a lost response reuses its operation id; a different se
   await answer(proposal);
   await screen.findByLabelText("Proposed operations");
   const operation = (n: number) => (calls[n].body as { guard: { operationId: string } }).guard.operationId;
-  const apply = async (n: number) => {
+  const apply = async (n: number, status = 502) => {
     fireEvent.click(screen.getByText("Apply selected"));
     await waitFor(() => expect(calls).toHaveLength(n + 1));
-    await answer({ error: "Bad gateway" }, 502);
+    await answer({ error: "Synthetic answer" }, status);
   };
   await apply(1);
   await apply(2);
   expect(operation(2)).toBe(operation(1));
-  fireEvent.click(screen.getByLabelText("regenerate Stepped platform A"));
-  await apply(3);
-  expect(operation(3)).not.toBe(operation(1));
+  // While the answer is not known the selection stays: another one could not tell what became of it.
+  const paid = screen.getByLabelText("regenerate Stepped platform A") as HTMLInputElement;
+  fireEvent.click(paid);
+  expect(paid.checked).toBe(true);
+  expect(screen.getByTestId("apply-state").textContent).toContain("this may already be applied");
+  // A rate limit comes before the server has looked for the request.
+  await apply(3, 429);
+  fireEvent.click(paid);
+  expect(paid.checked).toBe(true);
+  await apply(4, 422);
+  expect(operation(4)).toBe(operation(1));
+  fireEvent.click(paid);
+  await apply(5);
+  expect(operation(5)).not.toBe(operation(1));
 });
 
 it("apply: a stale preview says nothing was applied and Retry asks for a fresh one", async () => {
@@ -493,10 +504,12 @@ function openBar(memory: { current: RailMemory | null } = { current: null }) {
   };
   const ghosts: (ViewportExtras | undefined)[] = [], applied: Applied[] = [], outside: string[] = [];
   const client = new QueryClient();
+  let tell: (outcome: RailOutcome) => void = () => {};
   let set: (next: { scene?: Scene; saving?: boolean; variant?: "bar" | "overlay" }) => void = () => {};
   function Page() {
     const [state, setState] = useState<{ scene: Scene; saving: boolean; variant: "bar" | "overlay" }>({ scene, saving: false, variant: "bar" });
     const [outcome, setOutcome] = useState<RailOutcome | null>(null), kept = useRef(memory);
+    tell = setOutcome;
     set = (next) => act(() => setState((now) => ({ ...now, ...next })));
     // Another element type for each layout, as in Studio: the rail is mounted again.
     const Layout = state.variant === "bar" ? "main" : "div";
@@ -514,8 +527,9 @@ function openBar(memory: { current: RailMemory | null } = { current: null }) {
     fireEvent.submit(input().closest("form")!);
     await answer(reply);
   };
+  const said = () => screen.getByTestId("ask-status").textContent;
   const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
-  return { ...view, calls, answer, ghosts, applied, outside, input, ask, button, set: (next: Parameters<typeof set>[0]) => set(next), said: () => screen.getByTestId("ask-status").textContent };
+  return { ...view, calls, answer, ghosts, applied, outside, input, ask, button, set: (next: Parameters<typeof set>[0]) => set(next), said, say: (text: string) => act(() => tell({ text })) };
 }
 const drawn = (ghosts: (ViewportExtras | undefined)[]) => {
   const world = new THREE.Scene();
@@ -564,6 +578,7 @@ it("bar: when the scene moves on the preview is stale, its outlines go, and only
   // A hand edit on its way: what the preview was checked against is about to change.
   set({ saving: true });
   expect(button(/^Apply/).disabled).toBe(true);
+  expect(said()).toBe("Preview. Nothing has changed yet. Apply is off until your last edit is saved. Ring truss: height 9.0 m → 7.5 m");
   set({ saving: false, scene: { ...scene, revision: 4 } });
   expect(said()).toBe("The scene changed since this preview. Nothing was applied.");
   expect(ghosts.at(-1)).toBeUndefined();
@@ -655,4 +670,94 @@ it("bar: Escape closes the picker, then stops the request, then rejects the card
   expect(outside).toEqual([]);
   escape();
   expect(outside).toEqual(["Escape"]);
+});
+
+it("bar: after a lost answer the selection stays, so that Apply again can find out", async () => {
+  const two: Proposal = { ...proposal, rows: [proposal.rows[0], proposal.rows[1]] };
+  const { ask, button, said, answer, calls, applied, set } = openBar();
+  await ask("lower the truss", two);
+  fireEvent.click(button(/^Apply/));
+  await answer({ error: "Bad gateway" }, 502);
+  const paid = () => screen.getByLabelText("regenerate Stepped platform A") as HTMLInputElement;
+  fireEvent.click(paid());
+  expect(paid().checked).toBe(true);
+  set({ variant: "overlay" });
+  fireEvent.click(paid());
+  expect(paid().checked).toBe(true);
+  expect(screen.getByTestId("apply-state").textContent).toContain("this may already be applied");
+  expect(screen.queryByTestId("ghost-legend")).toBeNull();
+  set({ variant: "bar" });
+  expect(said()).toContain("this may already be applied");
+  fireEvent.click(button(/^Apply/));
+  await answer(applyReply);
+  expect(calls[2].body).toEqual(calls[1].body);
+  expect(applied).toHaveLength(1);
+});
+
+it("an answer to Apply that comes after a change of layout still ends it, in the layout shown then", async () => {
+  const { ask, button, said, answer, applied, input, set } = openBar();
+  await ask("lower the truss", one);
+  fireEvent.click(button(/^Apply/));
+  set({ variant: "overlay" });
+  expect(screen.getByTestId("apply-state").textContent).toBe("Applying…");
+  expect(button(/^Apply/).disabled).toBe(true);
+  await answer(applyReply);
+  expect(applied).toEqual([applyReply]);
+  expect(screen.queryByRole("region", { name: "Proposed operations" })).toBeNull();
+  expect(input().value).toBe("");
+  set({ variant: "bar" });
+  expect(said()).toBe("Applied.");
+});
+
+it("an answer to Apply that comes while no rail is shown is there when one is", async () => {
+  const memory = { current: null as RailMemory | null };
+  const first = openBar(memory);
+  await first.ask("lower the truss", one);
+  fireEvent.click(first.button(/^Apply/));
+  await waitFor(() => expect(first.calls).toHaveLength(2));
+  first.unmount();
+  // A real refusal: nothing was applied, and it is not called unanswered.
+  await first.answer({ error: "Ring truss is locked" }, 422);
+  const back = openBar(memory);
+  expect(screen.getByRole("alert").textContent).toContain("Ring truss is locked");
+  expect(back.said()).toBe("Preview. Nothing has changed yet. Ring truss: height 9.0 m → 7.5 m");
+  expect(back.button(/^Apply/).disabled).toBe(false);
+  fireEvent.click(back.button(/^Apply/));
+  await waitFor(() => expect(back.calls).toHaveLength(1));
+  back.unmount();
+  await back.answer({ error: "The scene changed since this preview.", details: { revision: 4 } }, 409);
+  openBar(memory).set({ variant: "overlay" });
+  expect(screen.getByRole("alert").textContent).toContain("The scene changed since this preview. Nothing was applied");
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+});
+
+it("bar: how an Undo ended is said beside an open preview", async () => {
+  const { ask, said, say } = openBar();
+  await ask("lower the truss", one);
+  say("Undo failed: SYNTHETIC-REASON");
+  expect(said()).toBe("Undo failed: SYNTHETIC-REASON Preview. Nothing has changed yet. Ring truss: height 9.0 m → 7.5 m");
+});
+
+it("bar: Show original hides the outlines and sends nothing, and a new preview is drawn again", async () => {
+  const { ask, button, ghosts, calls } = openBar();
+  await ask("lower the truss", one);
+  fireEvent.click(button("Show original"));
+  expect(ghosts.at(-1)).toBeUndefined();
+  fireEvent.click(button("Show the change"));
+  expect(drawn(ghosts)).toBe(1);
+  fireEvent.click(button("Show original"));
+  expect(calls).toHaveLength(1);
+  await ask("lower the truss", one);
+  expect(drawn(ghosts)).toBe(1);
+  fireEvent.click(button("Reject"));
+  expect(screen.queryByRole("button", { name: /^Show (original|the change)$/ })).toBeNull();
+});
+
+it("bar: choosing one of several objects keeps the focus in the bar", async () => {
+  const { ask, button, answer } = openBar();
+  await ask("raise the platform", { ...proposal, rows: [{ kind: "choice", phrase: "the platform", candidates: [{ id: "a", name: "Stepped platform A" }] }] });
+  button("Stepped platform A").focus();
+  fireEvent.click(button("Stepped platform A"));
+  await answer(one);
+  expect(document.activeElement).toBe(screen.getByTestId("ask-status"));
 });

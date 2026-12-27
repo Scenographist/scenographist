@@ -54,7 +54,7 @@ interface ProposeBody {
 }
 export interface Applied {
   /** batchRevision is null when only paid work was started: the scene itself did not change. */
-  command: { id: string; batchRevision?: number | null };
+  command: { id: string; batchRevision?: number | null; creditsCharged?: number };
   summary: string;
   /** Null when the server is answering a retry whose take was never saved. */
   takeId: string | null;
@@ -75,8 +75,16 @@ export interface RailMemory {
   proposal: Asked | null;
   checked: Set<number>;
   attempt?: { key: string; operationId: string };
+  /** An Apply is on its way, perhaps sent by the rail of the layout before. */
+  applying: boolean;
   /** An Apply was sent and no answer to it was seen: it may have been applied. */
   unanswered: boolean;
+  /** The server said the scene had moved on, before this page saw it move. */
+  outdated: boolean;
+  error: string | null;
+  failed: ProposeBody | null;
+  /** Shows what is kept here in the rail on screen, after an answer to the rail before it. */
+  show: (kept: RailMemory) => void;
 }
 /** What came of the last request, said in the bar's status line. */
 export interface RailOutcome {
@@ -172,11 +180,13 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     [mentions, setMentions] = useState<{ id: string; name: string }[]>(kept?.mentions ?? []),
     [proposal, setProposal] = useState<Asked | null>(kept?.proposal ?? null),
     [checked, setChecked] = useState<Set<number>>(kept?.checked ?? new Set()),
+    [applying, setApplying] = useState(kept?.applying ?? false),
     [unanswered, setUnanswered] = useState(kept?.unanswered ?? false),
-    // The server said the scene had moved on, before this page saw it move.
-    [outdated, setOutdated] = useState(false),
-    [error, setError] = useState<string | null>(null),
-    [failed, setFailed] = useState<ProposeBody | null>(null),
+    [outdated, setOutdated] = useState(kept?.outdated ?? false),
+    [error, setError] = useState(kept?.error ?? null),
+    [failed, setFailed] = useState(kept?.failed ?? null),
+    // Hides the outlines, and nothing else.
+    [original, setOriginal] = useState(false),
     [active, setActive] = useState(0),
     [pickerClosed, setPickerClosed] = useState(false),
     [focused, setFocused] = useState(false);
@@ -191,12 +201,36 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   // Esc, or overtaken) is ignored.
   const latest = useRef(0);
   const attempt = useRef<{ key: string; operationId: string } | undefined>(kept?.attempt);
-  // Requests outlive the rail: an answer for a scene left behind changes nothing here.
+  // Requests outlive the rail: an answer for a scene left behind changes nothing here, and one for
+  // a layout left behind goes to what the page keeps.
   const left = useRef(false);
   useEffect(() => {
     left.current = false;
     return () => { left.current = true; };
   }, []);
+  const show = (now: RailMemory) => {
+    attempt.current = now.attempt;
+    setText(now.text);
+    setMentions(now.mentions);
+    setProposal(now.proposal);
+    setChecked(now.checked);
+    setApplying(now.applying);
+    setUnanswered(now.unanswered);
+    setOutdated(now.outdated);
+    setError(now.error);
+    setFailed(now.failed);
+  };
+  /** The answer to an Apply sent from a layout that is gone. False when the page shows another scene. */
+  const answerKept = (operationId: string, change: (now: RailMemory) => Partial<RailMemory>) => {
+    const now = memory?.current;
+    if (now?.sceneId !== scene.id) return false;
+    // After a visit to another scene the rail starts afresh: what it holds now is not what was sent.
+    if (now.attempt?.operationId === operationId) {
+      memory!.current = { ...now, applying: false, ...change(now) };
+      now.show(memory!.current);
+    }
+    return true;
+  };
 
   const reset = () => {
     latest.current++;
@@ -231,12 +265,16 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     },
   });
   const planning = propose.isPending && propose.variables?.seq === latest.current;
+  const cleared = { proposal: null, checked: new Set<number>(), attempt: undefined, unanswered: false, outdated: false, error: null, failed: null };
   const apply = useMutation({
     mutationFn: async ({ body }: { body: ApplyBody; typed: string }) =>
       (await (await apiRequest("POST", `/api/scenes/${scene.id}/commands/apply`, body)).json()) as Applied,
-    onSuccess: (applied, { typed }) => {
-      if (!left.current) {
+    onSuccess: (applied, { typed, body }) => {
+      if (left.current) {
+        if (answerKept(body.guard.operationId, (now) => ({ ...cleared, ...(now.text === typed ? { text: "", mentions: [] } : {}) }))) onApplied(applied);
+      } else {
         attempt.current = undefined;
+        setApplying(false);
         onApplied(applied);
         reset();
         // What was typed while this was saving is the next command: keep it.
@@ -250,29 +288,28 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
         predicate: (q) => typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith(`/api/scenes`),
       });
     },
-    onError: (e: Error) => {
-      if (left.current) return;
+    onError: (e: Error, { body }) => {
       const reply = errorStatus(e);
-      // Without a real answer the batch may have been saved: only the same operation id can tell.
-      setUnanswered(reply === undefined || reply === 408 || reply >= 500);
-      if (bar && document.activeElement !== input.current) sayResult();
+      // Without a real answer the batch may have been saved: only the same operation id can tell, and
+      // only once the server has looked for it. A sign-in or a rate limit comes before that.
+      const unknown = (was: boolean) => reply === undefined || reply === 408 || reply >= 500 || (was && ![400, 409, 422].includes(reply));
       // Only a stale preview names the revision the scene is at now. Any other
       // 409 is a refusal with its own reason, such as resizing a CAD part.
-      if (!/^409:.*"revision":\d/.test(e.message)) return setError(serverReason(e.message));
-      if (bar) {
-        setOutdated(true);
-        void client.invalidateQueries({ queryKey: ["/api/scenes", scene.id], exact: true });
-        return;
-      }
-      // The scene moved on. Retry sends the request again for a fresh preview.
-      setError("The scene changed since this preview. Nothing was applied");
-      setFailed(proposal?.request ?? null);
+      const moved = /^409:.*"revision":\d/.test(e.message);
+      if (moved) void client.invalidateQueries({ queryKey: ["/api/scenes", scene.id], exact: true });
+      const said = { outdated: moved, error: moved ? null : serverReason(e.message) };
+      if (left.current) return void answerKept(body.guard.operationId, (now) => ({ ...said, unanswered: unknown(now.unanswered) }));
+      setApplying(false);
+      setUnanswered(unknown);
+      setOutdated(said.outdated);
+      setError(said.error);
+      if (bar && document.activeElement !== input.current) sayResult();
     },
   });
 
   const send = (body: ProposeBody) => {
     // One request at a time: a second submit while planning or applying is ignored.
-    if (planning || apply.isPending) return;
+    if (planning || applying) return;
     setError(null);
     onOutcome?.(null);
     propose.mutate({ body, seq: ++latest.current });
@@ -319,13 +356,16 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   const total = selected.reduce((s, r) => s + r.credits, 0);
   // The bar says that the scene moved on before anyone presses Apply. Not while an Apply is running
   // or unanswered: its own revision can arrive here first.
-  const stale = bar && !!proposal && !apply.isPending && !unanswered && (outdated || scene.revision > proposal.revision);
-  const canApply = !!proposal && !!selected.length && !apply.isPending && !(!!choice && !operations.length) && !stale && !(bar && waiting);
+  const stale = bar && !!proposal && !applying && !unanswered && (outdated || scene.revision > proposal.revision);
+  const canApply = !!proposal && !!selected.length && !applying && !(!!choice && !operations.length) && !stale && !(bar && waiting);
+  // What was sent may be applied: another selection would be another request, and could not tell.
+  const fixed = applying || unanswered;
   const applySelected = () => {
     if (!proposal || !canApply) return;
     const body = { instruction: proposal.request.instruction, calls: selected.map((r) => r.call) };
     const key = JSON.stringify([proposal.revision, body]);
     if (attempt.current?.key !== key) attempt.current = { key, operationId: crypto.randomUUID() };
+    setApplying(true);
     apply.mutate({ typed: text, body: { ...body, guard: { operationId: attempt.current.operationId, baseRevision: proposal.revision } } });
   };
   const applyRef = useRef(applySelected);
@@ -333,14 +373,16 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   const draw = useRef(onGhosts);
   draw.current = onGhosts;
   useEffect(() => {
-    draw.current(proposal && !stale ? railExtras(scene, operations.filter((r) => checked.has(r.index))) : undefined);
-  }, [proposal, checked, stale]);
+    draw.current(proposal && !stale && !original ? railExtras(scene, operations.filter((r) => checked.has(r.index))) : undefined);
+  }, [proposal, checked, stale, original]);
+  // Every new preview starts with its outlines drawn.
+  useEffect(() => { setOriginal(false); }, [proposal]);
   // The page outlives the rail: outlines left behind would have nothing to explain them.
   useEffect(() => () => draw.current(undefined), []);
   // Kept as it changes, not on the way out: the next layout's rail is drawn before this one is cleaned up.
   useEffect(() => {
-    if (memory) memory.current = { sceneId: scene.id, text, mentions, proposal, checked, attempt: attempt.current, unanswered: unanswered || apply.isPending };
-  }, [memory, scene.id, text, mentions, proposal, checked, unanswered, apply.isPending]);
+    if (memory) memory.current = { sceneId: scene.id, text, mentions, proposal, checked, attempt: attempt.current, applying, unanswered, outdated, error, failed, show };
+  }, [memory, scene.id, text, mentions, proposal, checked, applying, unanswered, outdated, error, failed]);
   // A palette entry while a card is open. ⌘/Ctrl+Enter is taken globally by
   // the New scene sheet, so the rail handles it on its own keydown (below).
   useEffect(() => {
@@ -362,7 +404,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
             <p>“{row.phrase}” matches more than one object. Choose one:</p>
             <div className="flex gap-2 flex-wrap">
               {row.candidates.map((c) => (
-                <Button key={c.id} size="sm" variant="outline" disabled={planning} onClick={() => run([c.id])}>
+                <Button key={c.id} size="sm" variant="outline" disabled={planning || applying} onClick={() => { run([c.id]); sayResult(); }}>
                   {c.name}
                 </Button>
               ))}
@@ -371,15 +413,19 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
         ) : (
           <li
             key={row.index}
-            className={`flex items-center gap-2 p-2 ${row.kind === "blocked" ? "opacity-60" : ""}`}
+            className="flex items-center gap-2 p-2"
             data-row-kind={row.kind}
           >
             <input
               type="checkbox"
               aria-label={`${row.tool} ${row.objectName}`}
               disabled={row.kind === "blocked"}
+              // Not disabled while it waits for an answer: that would drop the focus.
+              aria-disabled={fixed || undefined}
+              className={row.kind === "blocked" || fixed ? "opacity-60" : undefined}
               checked={row.kind === "operation" && checked.has(row.index)}
               onChange={(e) => {
+                if (fixed) return;
                 const next = new Set(checked);
                 if (e.target.checked) next.add(row.index);
                 else next.delete(row.index);
@@ -387,7 +433,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
               }}
             />
             <span className="flex-1">
-              <span className="font-semibold">{row.tool}</span> {row.objectName}
+              {/* Only the name is dimmed: the reason has to be readable. */}
+              <span className={row.kind === "blocked" ? "text-muted-foreground" : undefined}><span className="font-semibold">{row.tool}</span> {row.objectName}</span>
               {row.kind === "operation"
                 ? row.changes.map((c, j) => <span key={j}> · {changeText(c)}</span>)
                 : <span className="block text-destructive">{row.reason}</span>}
@@ -491,14 +538,17 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   };
   // One free change needs no list: the status line has all of it. An unchecked row keeps its checkbox.
   const single = bar && rows.length === 1 && selected.length === 1 && selected[0].free && !proposal?.discarded && !failed;
-  const said = planning ? `Working on “${propose.variables?.body.instruction}”. You can keep editing.`
-    : apply.isPending ? "Applying…"
-    : !proposal ? outcome?.text ?? ""
-    : unanswered ? "No answer came back, so this may already be applied. Press Apply again to find out: it is never applied twice."
+  const later = "Apply is off until your last edit is saved.";
+  const lost = `No answer came back, so this may already be applied. ${bar && waiting ? later : "Press Apply again to find out: it is never applied twice."}`;
+  const preview = planning ? `Working on “${propose.variables?.body.instruction}”. You can keep editing.`
+    : applying ? "Applying…"
+    : !proposal ? ""
+    : unanswered ? lost
     : stale ? "The scene changed since this preview. Nothing was applied."
     : !operations.length ? (choice ? "Which one? Nothing has changed yet." : "Nothing here can be applied. Nothing has changed.")
-    : single ? `Preview. Nothing has changed yet. ${selected[0].objectName}: ${selected[0].changes.map(changeText).join(", ")}`
-    : "Preview. Nothing has changed yet.";
+    : ["Preview. Nothing has changed yet.", waiting && later, single && `${selected[0].objectName}: ${selected[0].changes.map(changeText).join(", ")}`].filter(Boolean).join(" ");
+  // An Undo can end while another preview is open: that is said too.
+  const said = planning || applying ? preview : [outcome?.text, preview].filter(Boolean).join(" ");
   const reject = () => {
     reset();
     onOutcome?.({ text: unanswered ? "Closed. That request may already be applied: check the scene or Takes."
@@ -518,7 +568,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   const escapeBar = (e: KeyboardEvent) => {
     if (options > 0) setPickerClosed(true);
     else if (planning) stop();
-    else if (apply.isPending) { /* It cannot be taken back, so the card stays. */ }
+    else if (applying) { /* It cannot be taken back, so the card stays. */ }
     else if (proposal) reject();
     else if (error) reset();
     else return input.current?.blur();
@@ -526,9 +576,10 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     e.preventDefault();
   };
   const decide = proposal && (
-    <span className="ml-auto flex items-center gap-2">
+    <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
+      {selected.length > 0 && !stale && <Button size="sm" variant="ghost" onClick={() => setOriginal(!original)}>{original ? "Show the change" : "Show original"}</Button>}
       {stale && <Button size="sm" variant="outline" disabled={planning} onClick={() => askAgain(proposal.request)}>Ask again</Button>}
-      <Button size="sm" variant="outline" disabled={apply.isPending} onClick={reject}>{stale || unanswered || !operations.length ? "Close" : "Reject"}</Button>
+      <Button size="sm" variant="outline" disabled={applying} onClick={reject}>{stale || unanswered || !operations.length ? "Close" : "Reject"}</Button>
       {operations.length > 0 && (
         <Button size="sm" disabled={!canApply} onClick={applySelected} aria-keyshortcuts="Control+Enter Meta+Enter">
           {single ? "Apply" : `Apply selected · ${selected.length}`} <kbd className="opacity-70">⌘⏎</kbd>
@@ -590,7 +641,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
             <Button size="sm" variant="ghost" onClick={() => { onOutcome?.(null); input.current?.focus(); }}>Close</Button>
           </>)}
       </div>
-      <div className="relative flex items-center gap-2">
+      {/* At large text the words take a line of their own, so that nothing lies over Ask. */}
+      <div className="relative flex items-center gap-2 large-text:items-end">
         {/* Over the scene, not in the flow: each letter typed would resize the canvas. */}
         <div className="absolute inset-x-0 bottom-full z-30 max-h-[40dvh] overflow-y-auto">
           {options > 0 && optionList}
@@ -602,21 +654,27 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
           )}
         </div>
         <form
-          className="flex min-w-0 flex-1 items-center gap-2"
+          className="flex min-w-0 flex-1 items-center gap-2 large-text:flex-wrap large-text:gap-y-0"
           onSubmit={(e) => {
             e.preventDefault();
             submit();
           }}
         >
           <label id={`${ids}-label`} htmlFor={`${ids}-ask`} className="shrink-0 text-muted-foreground">Ask your AI scenographer</label>
-          <span className="flex min-w-24 flex-1 border bg-background px-2">{field}</span>
-          <Button type="submit" size="sm" variant="outline" disabled={!text.trim() || planning || apply.isPending}>Ask</Button>
+          <span className="flex min-w-0 flex-1 items-center gap-2 large-text:basis-[320px]">
+            <span className="flex min-w-24 flex-1 border bg-background px-2">{field}</span>
+            <Button type="submit" size="sm" variant="outline" disabled={!text.trim() || planning || applying}>Ask</Button>
+          </span>
         </form>
         <WorkspaceEditDialog key={scene.id} scene={scene} />
       </div>
     </section>
   );
 
+  // Here the card stays when the scene moves on, and Retry asks for a fresh preview.
+  const moved = outdated && !!proposal && !planning;
+  const complaint = error ?? (moved ? "The scene changed since this preview. Nothing was applied" : null);
+  const again = failed ?? (moved ? proposal.request : null);
   return (
     <div
       className="absolute inset-x-3 bottom-3 z-10 flex flex-col gap-1 font-mono text-xs"
@@ -632,7 +690,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     >
       {proposal && (
         <section aria-label="Proposed operations" className="border bg-background/95 shadow-sm">
-          {failed && (
+          {again && (
             <p className="px-2 pt-2 text-muted-foreground">Previous proposal · kept for “{proposal.request.instruction}”</p>
           )}
           {rowList}
@@ -645,7 +703,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
               regeneration
             </p>
           )}
-          {selected.length > 0 && (
+          {fixed ? <p role="status" className="px-2" data-testid="apply-state">{applying ? "Applying…" : lost}</p> : selected.length > 0 && (
             <p className="px-2 text-muted-foreground" data-testid="ghost-legend">
               Dashed outlines in the viewport are proposed, not applied.
             </p>
@@ -662,14 +720,14 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
           </div>
         </section>
       )}
-      {error && (
+      {complaint && (
         <div role="alert" className="flex flex-wrap items-center gap-2 bg-background/95 border border-destructive p-2 text-destructive">
           <span className="flex-1">
-            {error}
-            {failed ? ` · your text is kept${proposal ? " and the previous proposal is still above" : ""}.` : ""}
+            {complaint}
+            {again ? ` · your text is kept${proposal ? " and the previous proposal is still above" : ""}.` : ""}
           </span>
-          {failed && (
-            <Button size="sm" variant="outline" disabled={planning} onClick={() => send(failed)}>
+          {again && (
+            <Button size="sm" variant="outline" disabled={planning} onClick={() => send(again)}>
               Retry
             </Button>
           )}
@@ -707,7 +765,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
             @ object · / action · ↑ ↓ choose
           </span>
         )}
-        <Button type="submit" size="sm" variant="ghost" disabled={!text.trim() || planning || apply.isPending}>
+        <Button type="submit" size="sm" variant="ghost" disabled={!text.trim() || planning || applying}>
           Send <kbd className="ml-1 text-muted-foreground">⏎</kbd>
         </Button>
       </form>

@@ -28,7 +28,7 @@ import {
   type RailMemory,
   type RailOutcome,
 } from "@/components/studio/command-rail";
-import { useUndoSource } from "@/components/studio/undo-source";
+import { paidNote, useUndoSource } from "@/components/studio/undo-source";
 import { toast } from "@/hooks/use-toast";
 import { SceneBrief } from "@/components/studio/scene-brief";
 import { useBlankOpensInPlan } from "@/components/studio/blank-view";
@@ -357,7 +357,7 @@ export default function Studio() {
   }, [lastRail]);
   // Only paid work leaves the scene as it was: there is nothing for Undo to put back.
   const applied = [...railRows].reverse().find((r) => r.applied?.command.batchRevision != null)?.applied;
-  const lastCommand = applied && { id: applied.command.id, revision: applied.command.batchRevision!, summary: applied.summary, undone: undone.has(applied.command.id), takeId: applied.takeId };
+  const lastCommand = applied && { id: applied.command.id, revision: applied.command.batchRevision!, summary: applied.summary, undone: undone.has(applied.command.id), credits: applied.command.creditsCharged, takeId: applied.takeId };
   const history = { ...query, ...useUndoSource(query, { revision: query.data?.revision ?? 0, currentTakeId: query.data ? takesSettings(query.data).currentTakeId : null }, lastCommand ?? null, undoing, (commandId) => undoRail.current(commandId)) };
   const first = useFirstSteps(account?.id, query.data ? id : undefined, { revision: query.data?.revision ?? 0, canUndo: history.canUndo, canRedo: query.canRedo || !!lastCommand?.undone, exporting: exportOpen,
     guided: guided && !fieldMode, saving: !!query.pending || !!query.unsaved || !!query.conflict || !!query.refused });
@@ -757,10 +757,12 @@ export default function Studio() {
   const undo = async (commandId: string) => {
     setUndoing(true);
     await apiRequest("POST", `/api/commands/${commandId}/undo`, {})
-      .then(() => {
+      .then(async (reply) => {
+        // It is undone whether or not the rest of the answer can be read.
+        const body = await reply.json().catch(() => null) as { command?: { creditsCharged?: number } } | null;
         setUndone((set) => new Set(set).add(commandId));
         undoRow({ time: new Date().toISOString(), message: "Undid rail command", failed: false });
-        if (shownScene.current === scene.id) setRailOutcome({ text: "Undone. Only that request was reversed." });
+        if (shownScene.current === scene.id) setRailOutcome({ text: `Undone. ${paidNote(body?.command?.creditsCharged) || "Only that request was reversed."}` });
         void client.invalidateQueries({ queryKey: ["/api/scenes", scene.id] });
       })
       .catch((e: Error) => {
@@ -779,6 +781,8 @@ export default function Studio() {
     setTakesOpen(true);
   };
   const onApplied = (applied: Applied) => {
+    // An answer can come after the layout, or the scene, was changed.
+    if (shownScene.current !== scene.id) return;
     setRailOutcome(applied.takeId
       ? { text: `Applied. Saved as a take: “${applied.takeName}”.`, actions: [{ label: "Open", run: () => openTake(applied.takeId!) }, { label: "Share", run: openShare }] }
       : { text: "Applied." });

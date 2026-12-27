@@ -43,6 +43,9 @@ it("makes one Undo of both: edit, then the command, then off with the reason Red
   const { result, rerender } = renderHook((p: { edits: ReturnType<typeof edits>; revision: number; command: LastCommand; currentTakeId?: string }) =>
     useUndoSource(p.edits, { revision: p.revision, currentTakeId: p.currentTakeId ?? null }, p.command, false, undoCommand), { initialProps: { edits: edits(false, false), revision: 4, command } });
   expect(result.current).toMatchObject({ canUndo: true, undoNote: "Undo the applied request: move Bench", redoNote: undefined });
+  // Paid work goes on whatever is undone, so the tooltip says so before it is pressed.
+  rerender({ edits: edits(false, false), revision: 4, command: { ...command, credits: 30 } });
+  expect(result.current.undoNote).toBe("Undo the applied request: move Bench. The paid work it started goes on, and Undo does not give back its 30 credits.");
   rerender({ edits: edits(true, false), revision: 5, command });
   expect(result.current.undoNote).toBe("Undo your last hand edit");
   void result.current.undo();

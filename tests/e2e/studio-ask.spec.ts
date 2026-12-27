@@ -1,7 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Locator, type Page, type Route } from "@playwright/test";
 import { fixtureOwner } from "./fixture-auth";
 import type { Scene, SceneObjectInput } from "../../shared/scene";
+import { exhibitionBounds, exhibitionTitle, seedExhibition } from "../fixtures/experience/second-revision";
 
 /** Ask in the simple Studio. Proposals are recorded, so no model runs. Applying, undo and storing are real. */
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1440, height: 900 } });
@@ -11,6 +12,13 @@ const bench: SceneObjectInput = {
   position: { x: 0, y: 0.5, z: 0 }, size: { width: 2, height: 1, depth: 0.5 }, rotation: { x: 0, y: 0, z: 0 },
   status: "blockout", asset: null, material: null, notes: null, visible: true, locked: false,
 };
+
+const row = (index: number, tool: string, input: object, op: object, change: object) => ({ kind: "operation", index, call: { tool, input: { id: "bench", ...input } },
+  tool, objectId: "bench", objectName: "Bench", op: { type: tool, id: "bench", ...op }, changes: [change], credits: 0, free: true });
+const moved = { position: { x: 3, y: 0.5, z: 0 } }, turned = { rotation: { x: 0, y: 90, z: 0 } };
+const move = row(0, "move", moved, moved, { field: "x", before: 0, after: 3, unit: "m" });
+const turn = row(1, "rotate", turned, turned, { field: "rotation", before: 0, after: 90, unit: "°" });
+const blocked = { kind: "blocked", index: 2, call: { tool: "resize", input: { id: "bench" } }, tool: "resize", objectId: "bench", objectName: "Bench", reason: "Bench is locked: resize refused", violation: null };
 
 async function setup(page: Page, context: BrowserContext, name: string) {
   await fixtureOwner(context, `studio-ask-${name}`);
@@ -23,13 +31,8 @@ async function setup(page: Page, context: BrowserContext, name: string) {
   await write([{ type: "add", object: bench }]);
   const sent: string[] = [];
   page.on("request", (request) => { if (request.method() === "POST" && /\/commands\/|\/ops$/.test(request.url())) sent.push(request.url().split("/").pop()!); });
-  await page.route("**/commands/propose", async (route) => {
-    const { revision } = await read();
-    const position = { x: 3, y: 0.5, z: 0 };
-    await route.fulfill({ json: { revision, discarded: 0, rows: [{ kind: "operation", index: 0, call: { tool: "move", input: { id: "bench", position } },
-      tool: "move", objectId: "bench", objectName: "Bench", op: { type: "move", id: "bench", position },
-      changes: [{ field: "x", before: 0, after: 3, unit: "m" }], credits: 0, free: true }] } });
-  });
+  const plan: { rows: object[] } = { rows: [move] };
+  await page.route("**/commands/propose", async (route) => route.fulfill({ json: { revision: (await read()).revision, discarded: 0, rows: plan.rows } }));
   await page.goto(`/studio/${made.id}`);
   const bar = page.getByRole("region", { name: "Your AI scenographer" });
   const command = bar.getByRole("combobox", { name: "Command" });
@@ -40,7 +43,7 @@ async function setup(page: Page, context: BrowserContext, name: string) {
     await expect(bar.getByTestId("ask-status")).toHaveText("Preview. Nothing has changed yet. Bench: x 0.0 m → 3.0 m");
   };
   const undo = page.getByRole("button", { name: "Undo scene edit" });
-  return { bar, command, ask, undo, sent, write, said: bar.getByTestId("ask-status"), x: async () => (await read()).objects[0].position.x };
+  return { bar, command, ask, undo, sent, write, plan, said: bar.getByTestId("ask-status"), x: async () => (await read()).objects[0].position.x };
 }
 
 test("a preview is drawn, compared with the original and rejected without a change", async ({ page, context }, info) => {
@@ -155,4 +158,136 @@ test("at 1024 px the bar is one row beside a usable scene, with no sideways scro
   expect((await page.getByTestId("guided-scene").boundingBox())!.height).toBeGreaterThanOrEqual(280);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await info.attach("ask-1024", { body: await page.screenshot(), contentType: "image/png" });
+});
+
+test("after a lost answer the selection stays, and Apply again finds out that it was applied", async ({ page, context }) => {
+  const { bar, command, undo, plan, said, x } = await setup(page, context, "lost");
+  plan.rows = [move, turn];
+  await page.route("**/commands/apply", async (route) => { await route.fetch(); await route.abort(); }, { times: 1 });
+  await command.fill("move and turn the bench");
+  await command.press("Enter");
+  const apply = bar.getByRole("button", { name: /^Apply selected · 2/ });
+  await apply.click();
+  await expect(said).toContainText("this may already be applied");
+  expect(await x()).toBe(3);
+  const box = bar.getByRole("checkbox", { name: "rotate Bench" });
+  await box.click({ force: true });
+  await expect(box).toBeChecked();
+  await apply.click();
+  await expect(said).toHaveText(/^Applied\./);
+  await undo.click();
+  await expect.poll(x).toBe(0);
+});
+
+for (const [key, name] of [["Shift+G", "Advanced"], ["Shift+B", "Field"]]) test(`an answer to Apply that comes in ${name} ends it there, and Undo reaches it`, async ({ page, context }) => {
+  const { bar, ask, undo, said, x } = await setup(page, context, `late-${name}`);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/commands/apply", async (route) => { const response = await route.fetch(); await held; await route.fulfill({ response }); });
+  await ask();
+  await bar.getByRole("button", { name: /^Apply/ }).click();
+  await expect(said).toHaveText("Applying…");
+  await expect.poll(x).toBe(3);
+  await page.locator("body").press(key);
+  await expect(bar).toHaveCount(0);
+  await expect(undo).toBeDisabled();
+  release();
+  await expect(undo).toBeEnabled();
+  await expect(page.getByRole("region", { name: "Proposed operations" })).toHaveCount(0);
+  await page.locator("body").press(key);
+  await expect(said).toHaveText(/^Applied\./);
+  await undo.click();
+  await expect.poll(x).toBe(0);
+});
+
+test("an Undo says that paid work goes on, and a refused one says why beside an open preview", async ({ page, context }) => {
+  const { bar, ask, command, undo, said } = await setup(page, context, "undo-said");
+  // The commit is real. Only the price is recorded: no provider runs here.
+  const paid = async (route: Route) => { const response = await route.fetch(), body = await response.json(); await route.fulfill({ response, json: { ...body, command: { ...body.command, creditsCharged: 30 } } }); };
+  await page.route("**/commands/apply", paid);
+  await ask();
+  await bar.getByRole("button", { name: /^Apply/ }).click();
+  await expect(undo).toHaveAttribute("title", /The paid work it started goes on, and Undo does not give back its 30 credits\.$/);
+  await page.route("**/api/commands/*/undo", (route) => route.fulfill({ status: 409, json: { error: "SYNTHETIC-REASON" } }), { times: 1 });
+  await command.fill("move the bench to 3 m");
+  await command.press("Enter");
+  await expect(said).toContainText("Preview.");
+  await undo.click();
+  await expect(said).toHaveText(/^Undo failed: SYNTHETIC-REASON Preview\. Nothing has changed yet\./);
+  await bar.getByRole("button", { name: "Reject" }).click();
+  await page.route("**/api/commands/*/undo", paid);
+  await undo.click();
+  await expect(said).toHaveText("Undone. The paid work it started goes on, and Undo does not give back its 30 credits.");
+});
+
+test("a choice keeps the focus in the bar, and why a row is blocked can be read in both themes", async ({ page, context }) => {
+  const { bar, command, plan, said } = await setup(page, context, "blocked");
+  plan.rows = [{ kind: "choice", phrase: "it", candidates: [{ id: "bench", name: "Bench" }] }];
+  await command.fill("resize it");
+  await command.press("Enter");
+  plan.rows = [move, turn, blocked];
+  await bar.getByRole("button", { name: "Bench", exact: true }).press("Enter");
+  await expect(bar.getByText("Bench is locked: resize refused")).toBeVisible();
+  await expect(said).toBeFocused();
+  for (const dark of [true, false]) {
+    await page.evaluate((on) => document.documentElement.classList.toggle("dark", on), dark);
+    const axe = await new AxeBuilder({ page }).include('[aria-label="Proposed rows"]').withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    expect(axe.violations.map((v) => ({ id: v.id, nodes: v.nodes.map((n) => n.failureSummary) })), dark ? "dark" : "light").toEqual([]);
+  }
+});
+
+/** Every point of it that a pointer could press is its own. */
+const reachable = (target: Locator) => target.evaluate((el) => { const r = el.getBoundingClientRect(); return [0.05, 0.5, 0.95].every((x) => el.contains(document.elementFromPoint(r.x + r.width * x, r.y + r.height / 2))); });
+
+for (const size of [{ width: 1024, height: 768 }, { width: 1180, height: 820 }]) test(`text at 200% at ${size.width} px: the bar, the scene's controls and the object list are all in reach of a pointer`, async ({ page, context }, info) => {
+  await page.setViewportSize(size);
+  const { bar, command, plan, said } = await setup(page, context, `large-${size.width}`);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  await expect(page.locator("html")).toHaveAttribute("data-large-text");
+  const clear = async (state: string) => {
+    await info.attach(`ask-large-${state}-${size.width}`, { body: await page.screenshot(), contentType: "image/png" });
+    for (const button of await bar.getByRole("button").all()) expect(await reachable(button), `${state}: ${await button.textContent()}`).toBe(true);
+    for (const name of ["Advanced", "Scene tools"]) expect(await reachable(page.getByRole("button", { name, exact: true })), `${state}: ${name}`).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  };
+  // Typed first: a disabled Ask takes no pointer.
+  await command.fill("move and turn the bench");
+  await clear("idle");
+  plan.rows = [move, turn, blocked, { ...turn, index: 3 }];
+  await bar.getByRole("button", { name: "Ask", exact: true }).click();
+  await expect(said).toHaveText("Preview. Nothing has changed yet.");
+  await clear("rows");
+  const bench = page.getByRole("option", { name: "Bench", exact: true });
+  // Under the bar, the scene keeps enough height for the list: it scrolls into view.
+  await bench.evaluate((el) => el.scrollIntoView({ block: "nearest" }));
+  expect(await reachable(bench)).toBe(true);
+  await bench.click();
+  await expect(page.getByTestId("guided-selection-bar")).toContainText("Selected Bench");
+  // What the keyboard reaches is not left under the bar.
+  const next = page.getByRole("button", { name: "Walk the stage" });
+  await next.focus();
+  expect(await reachable(next)).toBe(true);
+});
+
+test("Show original is in reach while a step of the guided path is open", async ({ page, context }) => {
+  await fixtureOwner(context, "studio-ask-path");
+  const api = context.request;
+  const project = await (await api.post("/api/projects", { data: { title: exhibitionTitle, category: "stage-design", chatType: "concept" } })).json() as { id: string };
+  const made = await (await api.post(`/api/projects/${project.id}/scenes`, { data: { title: exhibitionTitle, bounds: exhibitionBounds } })).json() as Scene;
+  const path = `/api/scenes/${made.id}`, read = async () => await (await api.get(path)).json() as Scene;
+  const write = async (ops: unknown[]) => expect((await api.post(`${path}/ops`, { data: { baseRevision: (await read()).revision, ops } })).status()).toBe(200);
+  await write(seedExhibition());
+  expect((await api.post(`${path}/takes`, { data: { name: "A" } })).status()).toBe(201);
+  const opening = (await read()).objects.find((o) => o.id === "opening")!, position = { ...opening.position, y: opening.position.y + 0.2 };
+  await write([{ type: "resize", id: "opening", size: { ...opening.size, width: 2.2 } }]);
+  await page.route("**/commands/propose", async (route) => route.fulfill({ json: { revision: (await read()).revision, discarded: 0, rows: [{ ...move, objectId: "opening", objectName: opening.name,
+    call: { tool: "move", input: { id: "opening", position } }, op: { type: "move", id: "opening", position } }] } }));
+  await page.goto(`/studio/${made.id}`);
+  await page.getByRole("navigation", { name: "Guided path" }).getByRole("button", { name: /Compare/ }).click();
+  await expect(page.getByTestId("guided-path")).toBeVisible();
+  await page.getByRole("combobox", { name: "Command" }).fill("raise the opening");
+  await page.getByRole("combobox", { name: "Command" }).press("Enter");
+  await page.getByRole("button", { name: "Show original" }).click();
+  await expect(page.getByRole("button", { name: "Show the change" })).toBeVisible();
+  await expect(page.getByTestId("guided-path")).toBeVisible();
 });

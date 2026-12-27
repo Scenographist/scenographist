@@ -198,9 +198,6 @@ export function GuidedStudio({
     writePath(scene.id, { content, done, last: step }, pathStorage());
   };
   const [viewportNotice, setViewportNotice] = useState(false);
-  // Hides the outlines, and nothing else. Every new preview starts with them drawn.
-  const [original, setOriginal] = useState(false);
-  useEffect(() => { setOriginal(false); }, [extras]);
   // A phone held sideways: the scene is about 140 px high, with width to spare.
   const narrow = useMedia("(max-width: 639px)"), short = useMedia("(max-height: 500px)"), phone = mobile && (narrow || short);
   const tiny = useMedia("(max-height: 640px)");
@@ -210,6 +207,9 @@ export function GuidedStudio({
   const [noticeSlot, setNoticeSlot] = useState<HTMLElement | null>(null), [walkSlot, setWalkSlot] = useState<HTMLElement | null>(null);
   // On a low screen that is not enough: there Guided scrolls as a page does.
   const scrolls = large && tiny;
+  // An open preview at large text would leave no object list: there the scene keeps a height, goes
+  // under the ask bar, and scrolls.
+  const beside = !!ask && !mobile;
   const sideways = useMedia("(min-width: 560px) and (max-height: 500px)") && mobile && !large;
   const [toolsOpen, setToolsOpen] = useState(false);
   const [placing, setPlacing] = useState(false);
@@ -518,7 +518,8 @@ export function GuidedStudio({
     <section
       aria-label="Guided Studio"
       className={cn("relative flex min-h-0 flex-1 flex-col", // What the keyboard reaches stays clear of the actions at the bottom.
-        scrolls && "overflow-y-auto", scrolls && !short && !walking && "scroll-pb-[132px]")}
+        scrolls && "overflow-y-auto", scrolls && !short && !walking && "scroll-pb-[132px]",
+        beside && !walking && "large-text:overflow-y-auto large-text:scroll-pb-[330px]")}
       onKeyDown={(event) => {
         // A dialog opened from here keeps its own Escape.
         if (event.key !== "Escape" || !event.currentTarget.contains(event.target as Node) || !stepBack()) return;
@@ -557,7 +558,7 @@ export function GuidedStudio({
           {large && <div ref={setPathNav} className="contents" />}
         </header>
       ) : (
-        <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1.5">
+        <header className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1.5">
           <h1 className="min-w-0 truncate font-serif text-xl leading-tight">{scene.title}</h1>
           <span className="text-[11px] text-muted-foreground">{details}{written.caption && <span data-testid="canvas-caption"> · {written.caption}</span>}</span>
           <div ref={setPathNav} className="contents" />
@@ -576,7 +577,7 @@ export function GuidedStudio({
       {/* Not over the plan at large text: it would hide where to tap. */}
       {large && placing && object && <p ref={placingLine} role="status" className="shrink-0 border-b px-3 py-1.5 text-xs">Placing {object.name} · tap the plan where it goes</p>}
       {/* #156: a phone on its side has width to spare, not height: the list or an open sheet is beside the scene. */}
-      <div className={cn("flex", scrolls ? "shrink-0" : "min-h-0 flex-1", docked && sideways ? "flex-row" : "flex-col", mobile && !docked && !large && "[@media(max-height:499px)]:flex-row")}>
+      <div className={cn("flex", scrolls ? "shrink-0" : "min-h-0 flex-1", beside && !walking && "large-text:min-h-[290px]", docked && sideways ? "flex-row" : "flex-col", mobile && !docked && !large && "[@media(max-height:499px)]:flex-row")}>
       <div ref={sceneBox} className={cn("relative min-w-0 flex-1", docked && "overflow-hidden", !docked || sideways ? "min-h-0" : lost ? "min-h-[7.5rem]" : "min-h-[30%]", large && (lost || placing) && "min-h-[45%]",
         // It keeps its size, so 3D goes on: only out of sight, touch and speech.
         folded ? "invisible absolute inset-0 -z-10" : scrolls ? "h-[min(260px,45dvh)] flex-none" : large && !docked && !lost && "min-h-[40%]")} id={`${ids}-scene`} data-testid="guided-scene">
@@ -610,7 +611,7 @@ export function GuidedStudio({
             restartFocus={() => list.current?.focusRow() ?? false}
             minimalReadouts
             names={written.names}
-            extras={walking || original ? undefined : extras}
+            extras={walking ? undefined : extras}
             // On a wide screen the list lies over this corner: the title row has it there.
             caption={mobile ? written.caption : undefined}
             planZoom="controls"
@@ -638,13 +639,6 @@ export function GuidedStudio({
             </Button>
           )}
         </div>}
-        {extras && !walking && (
-          <div className="absolute right-2 top-2 z-20 rounded-md bg-background/90">
-            <Button size="sm" type="button" variant="outline" onClick={() => setOriginal((value) => !value)}>
-              {original ? "Show the change" : "Show original"}
-            </Button>
-          </div>
-        )}
         {!mobile && refusedBanner && <div className="absolute left-0 right-0 top-12 z-30">{refusedBanner}</div>}
         {/* On a phone it lies on the scene, and gives way to the sheet and to what the viewport itself has to say. */}
         {mobile && !panelOpen && !viewportNotice && !(large && walking) && notice && <InSlot slot={folded ? noticeSlot : null}>{notice}</InSlot>}
@@ -809,7 +803,7 @@ export function GuidedStudio({
         onSelect={selectFromList} onOpen={openFromList} onReveal={revealList} announce={announce} />}
       </div>
       {/* Kept during a walk, out of sight: what was typed or proposed is there afterwards. */}
-      {ask && <div hidden={walking}>{ask}</div>}
+      {ask && <div hidden={walking} className="large-text:sticky large-text:bottom-0 large-text:z-40 large-text:shrink-0">{ask}</div>}
       {mobile && !walking && (
         <nav aria-label="Guided actions" className={cn("shrink-0 gap-1 border-t p-1", scrolls && !short && "sticky bottom-0 z-30 bg-background", large ? "grid grid-cols-6 [&>*:nth-child(1)]:col-span-2 [&>*:nth-child(2)]:col-span-4 [&>*:nth-child(n+3)]:col-span-3 [&_button]:leading-tight" : "grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_minmax(0,1.2fr)]", "[&_button]:min-h-11 [&_button]:w-full [&_button]:min-w-11 [&_button]:whitespace-normal [&_button]:px-2")}>
           <Button ref={adjustButton} size="sm" variant="outline" type="button" disabled={!object} onClick={openPanel}>Adjust</Button>

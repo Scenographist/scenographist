@@ -480,20 +480,13 @@ it("has the ask bar under the scene, and keeps it mounted out of sight during a 
   expect(field.closest("[hidden]")).toBeNull();
 });
 
-it("draws a proposal's outlines, and Show original only hides them", () => {
+it("draws a proposal's outlines, and not during a walk", () => {
   const outlines: ViewportExtras = () => {};
-  const { edits, props, rerender } = renderGuided({ extras: outlines });
+  const { edits } = renderGuided({ extras: outlines });
   expect(viewports.at(-1)?.extras).toBe(outlines);
-  fireEvent.click(screen.getByRole("button", { name: "Show original" }));
+  fireEvent.click(screen.getByRole("button", { name: "Walk the stage" }));
   expect(viewports.at(-1)?.extras).toBeUndefined();
-  fireEvent.click(screen.getByRole("button", { name: "Show the change" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop walking" }));
   expect(viewports.at(-1)?.extras).toBe(outlines);
-  // A new preview is never hidden by what was chosen for the last one.
-  fireEvent.click(screen.getByRole("button", { name: "Show original" }));
-  const next: ViewportExtras = () => {};
-  rerender(<GuidedStudio {...props} extras={next} />);
-  expect(viewports.at(-1)?.extras).toBe(next);
-  rerender(<GuidedStudio {...props} extras={undefined} />);
-  expect(screen.queryByRole("button", { name: /^Show (original|the change)$/ })).toBeNull();
   expect(edits).toEqual([]);
 });

@@ -12,6 +12,8 @@ export interface LastCommand {
   revision: number;
   summary: string;
   undone: boolean;
+  /** What its regenerations cost: Undo reverses the scene, not those. */
+  credits?: number;
   /** The take saved with it. Making that take the current one is a revision of its own, right after the batch. */
   takeId: string | null;
 }
@@ -42,6 +44,9 @@ export function undoSource(now: { revision: number; canUndo: boolean; busy: bool
   return command && !now.busy && now.revision === now.tail ? "command" : null;
 }
 
+/** What Undo leaves as it is, for a request that also started paid work. */
+export const paidNote = (credits = 0) => credits > 0 ? `The paid work it started goes on, and Undo does not give back its ${credits} credits.` : "";
+
 interface Edits {
   canUndo: boolean;
   canRedo: boolean;
@@ -62,7 +67,7 @@ export function useUndoSource(edits: Edits, scene: { revision: number; currentTa
   return {
     canUndo: !!source,
     undo: source === "command" && command ? () => undoCommand(command.id) : edits.undo,
-    undoNote: source === "command" ? `Undo the applied request: ${command!.summary || "last request"}` : source === "edit" ? "Undo your last hand edit" : undefined,
+    undoNote: source === "command" ? [`Undo the applied request: ${command!.summary || "last request"}`, paidNote(command!.credits)].filter(Boolean).join(". ") : source === "edit" ? "Undo your last hand edit" : undefined,
     redoNote: command?.undone && !edits.canRedo && !edits.canUndo ? "An undone request cannot be redone. Ask for it again." : undefined,
   };
 }
