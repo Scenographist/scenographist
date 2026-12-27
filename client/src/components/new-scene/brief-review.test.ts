@@ -13,6 +13,14 @@ it("offers the first way that fits as the main one, and the others after it", ()
   expect(reviewActions({ ...offer, paid: true, longEnough: false })).toEqual(["manual", "paid"]);
 });
 
+it("holds the main place while it is not known whether the paid reading is offered, and only where that would be the main button", () => {
+  const checking = { ...offer, checking: true };
+  expect(reviewActions(checking)).toEqual(["checking", "manual"]);
+  expect(reviewActions({ ...checking, listed: true })).toEqual(["listed", "manual"]);
+  expect(reviewActions({ ...checking, longEnough: false })).toEqual(["manual"]);
+  expect(reviewActions({ ...checking, started: "same" })).toEqual(["open", "another"]);
+});
+
 it("a started list comes before anything that would take its place", () => {
   const all = { ...offer, listed: true, paid: true };
   expect(reviewActions({ ...all, started: "same" })).toEqual(["open", "another"]);

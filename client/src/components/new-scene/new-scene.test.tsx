@@ -647,3 +647,47 @@ it("a paid run already made from the same words is offered after reopening, neve
   expect(await screen.findByLabelText("Element 1")).toHaveProperty("value", "Ring truss");
   expect(creates).toHaveLength(1);
 });
+
+/** The review with a price that comes when it is let go. */
+async function latePrice(brief: string) {
+  const posts: string[] = [];
+  let answer = (_: Response) => {};
+  const pending = new Promise<Response>((resolve) => { answer = resolve; });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") posts.push(url);
+    if (url.includes("/price")) return pending;
+    return Response.json([]);
+  }));
+  renderSheet();
+  act(() => openNewScene({ projectId: "late-price", brief, startBreakdown: true }));
+  await screen.findByText("Estimate · calculating…");
+  return { posts, arrive: async () => { await act(async () => answer(Response.json(price))); await screen.findByTestId("breakdown-price"); } };
+}
+const labels = (testId: string) => within(screen.getByTestId(testId)).getAllByRole("button").map((one) => one.textContent);
+
+it("a price that comes late never puts the paid button where a free one was", async () => {
+  const { posts, arrive } = await latePrice(failed.brief);
+  // Held, not lent to another action; the free way is beside it.
+  expect(labels("review-actions")).toEqual(["Start blank · free", "Checking…"]);
+  expect(screen.getByRole("button", { name: "Checking…" })).toHaveProperty("disabled", true);
+  const manual = screen.getByRole("button", { name: "List the parts yourself · free" });
+  await waitFor(() => expect(manual).toHaveProperty("disabled", false));
+  await arrive();
+  expect(labels("review-actions")).toEqual(["Start blank · free", "Read the brief · 1 credits"]);
+  expect(screen.getByRole("button", { name: "List the parts yourself · free" })).toBe(manual);
+  expect(posts).toEqual([]);
+});
+
+it("where a free button is the main one already, a late paid button comes below them all, and the words name both readings", async () => {
+  const { posts, arrive } = await latePrice("Bench | prop | 2 | 1.8m x 0.4m x 0.4m | oak\nTall screen | set | 1 | 4m x 0.1m x 3m | painted canvas");
+  const free = () => screen.getByTestId("review-actions").parentElement!;
+  const before = within(free()).getAllByRole("button");
+  await arrive();
+  // The very same buttons in the same order, and the paid one after them.
+  expect(within(free()).getAllByRole("button")).toEqual(before);
+  const paid = screen.getByRole("button", { name: "Read the brief · 1 credits" });
+  expect(free().compareDocumentPosition(paid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByRole("rowheader", { name: "Your words" }).closest("tr")!.textContent)
+    .toContain("Read line by line, without AI, only if you press Read the listed sizes; by a model only if you press Read the brief.");
+  expect(posts).toEqual([]);
+});

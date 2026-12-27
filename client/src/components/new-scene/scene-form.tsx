@@ -17,7 +17,7 @@ import { ReferenceImages, type useReferenceImages } from "./reference-images";
 import { TEMPLATES, type SceneTemplate } from "./templates";
 import type { PartsDraft } from "./use-parts-draft";
 import { NEW_PROJECT, type useSceneCreation } from "./use-scene-creation";
-import { axes, type SceneForm } from "./new-scene-sheet";
+import { axes, type Axis, type SceneForm } from "./new-scene-sheet";
 
 export const touch = "h-11 sm:h-9 touch:min-h-11";
 const field = `block w-full border bg-background p-2 ${touch}`;
@@ -37,11 +37,15 @@ const NEXT = [
 ] as const;
 
 /** The three room sizes, each of which may stay empty: on the form, and in the review while one is missing. */
-export function RoomFields({ form: { units, sizes, setSize, setTyped, setTemplate } }: { form: SceneForm }) {
+export function RoomFields({ form: { units, sizes, setSize, setTyped, setTemplate }, filled = [] }: {
+  form: SceneForm;
+  /** The axes filled by a button, once for each press: a new field each time, or one would keep showing what was typed over it. */
+  filled?: readonly Axis[];
+}) {
   return (
     <div className="grid grid-cols-3 gap-3 sm:max-w-md">
       {axes.map((axis) => (
-        <label key={axis} className="text-muted-foreground">
+        <label key={`${axis}${filled.filter((one) => one === axis).length}`} className="text-muted-foreground">
           {capital(axis)} ({units === "imperial" ? "ft & in" : "m"})
           <LengthInput aria-label={`Scene ${axis}`} className={`${touch} text-foreground`} placeholder="Unknown" min={MIN_SCENE_SIZE} max={MAX_SCENE_SIZE} value={sizes[axis]}
             onDraft={(value) => { if (value !== sizes[axis]) setTemplate(null); setTyped((now) => ({ ...now, [axis]: value })); }}
@@ -74,7 +78,7 @@ export function SceneFormFields({ form, creation, parts, images, speech, helpId,
   const {
     units, brief, projects, projectsMoved, destination, destinationId, setProjectId, destinationTouched, destinationRestored, setDestinationPicks,
     newProjectTitle, setNewProjectTitle, setNewProjectCategory, discipline, setDiscipline, setSizes, setTyped, keepSizes, given, template, setTemplate,
-    emptySize, invalidSizes, busy, setError, setView,
+    emptySize, invalidSizes, droppedSizes, busy, setError, setView,
   } = form;
   const { sceneName, nameFor, typedName, setTypedName, nameNote, creationStart, canCreate, firstReplyDue, empty } = creation;
   const project = useRef<HTMLSelectElement>(null), blank = useRef<HTMLButtonElement>(null), sample = useRef<HTMLButtonElement>(null);
@@ -172,6 +176,9 @@ export function SceneFormFields({ form, creation, parts, images, speech, helpId,
           <p id={`${id}-size`} className="mt-1 text-xs text-muted-foreground" data-testid="size-note">
             {sizeNote}{discipline === "stage" && " For a stage, this is the playing area that scenery must fit in; seating and lighting may sit outside it."} Units change in Settings.
           </p>
+          {!!droppedSizes.length && <p role="alert" className="mt-1 text-xs text-destructive">
+            Not kept from the review: {droppedSizes.join(", ")}. A size must be from {formatLength(MIN_SCENE_SIZE, units)} to {formatLength(MAX_SCENE_SIZE, units)}.
+          </p>}
         </fieldset>
 
         <div className="space-y-2">

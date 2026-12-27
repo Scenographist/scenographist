@@ -77,7 +77,7 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
     || (start === "blank" ? brief.trim().replace(/\s+/g, " ").slice(0, 80).trim() || proposed() : proposed(FREE_SAMPLES[start].label));
   const sceneName = typedName ?? nameFor("blank");
   const nameNote = readingNames
-    ? `Reading the names in use… ${brief.trim() ? "The sample waits for them." : "Start blank waits for a name; type one under More options to go on."}`
+    ? `Reading the names in use… ${brief.trim() ? "The sample waits for them." : `Start blank waits for a name; ${view === "review" ? "go back to the brief and type one" : "type one"} under More options to go on.`}`
     : !named && !brief.trim() && scenesQuery.isError && !scenesQuery.data && destinationId !== NEW_PROJECT
       ? "The names in use could not be read, so this one may already be taken."
       : undefined;

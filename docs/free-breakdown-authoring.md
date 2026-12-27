@@ -20,6 +20,10 @@ first that fits:
    words turns it off; length stops nothing else.
 4. Otherwise **List the parts yourself · free**, which stays beside 2 and 3 too.
 
+While the model's availability or its price is still being read, the main place of 3
+is held with **Checking…**. The paid button never takes a place where the review
+has shown a free one: if it comes after them, it stands below them all.
+
 **Start blank** is always there. An empty size field can be filled in the review;
 **Use 12.0 m** takes the size an empty field would give. **Use three-room recipe** is under
 More options and fills an empty brief. A parts list needs all three room sizes or

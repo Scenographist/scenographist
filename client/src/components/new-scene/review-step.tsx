@@ -45,14 +45,22 @@ export function ReviewStep({ form, creation, parts, uploading, heading, blankNot
   const { listed, problem } = useMemo(() => readListed(brief), [brief]);
   const missing = missingWords(brief, listed || !!problem);
   const longEnough = briefLongEnough(brief), paid = assistanceAvailable && !!price && !priceQuery.isError;
+  const checking = !paid && (!assistanceRead || (assistanceAvailable && priceQuery.isPending && priceQuery.fetchStatus !== "paused"));
 
   // A list already started is offered alone, until the person asks for another one.
   const [another, setAnother] = useState(false);
   const started = another ? null : startedList;
-  const actions = reviewActions({ unanswered: !!freeRequest, started, listed, paid, longEnough });
+  // A paid button that comes after the free ones were on screen takes the place of none of them,
+  // or a press meant for a free one could pay. It then stands below them all.
+  const late = useRef(false);
+  const offers = reviewActions({ unanswered: !!freeRequest, started, listed, paid, checking: checking && !late.current, longEnough });
+  const paidBelow = late.current && offers.includes("paid");
+  const actions = paidBelow ? offers.filter((action) => action !== "paid") : offers;
+  useEffect(() => { if (!offers.includes("paid") && !offers.includes("checking")) late.current = true; });
 
   // Fields that were needed stay while they are filled in: they must not close under the person.
   const [askRoom] = useState(!roomSize), room = useRef<HTMLDivElement>(null);
+  const [filled, setFilled] = useState<Axis[]>([]);
   const left = axes.filter((axis) => given[axis] === undefined);
   const size = (bounds: Partial<Scene["bounds"]>) => axes.map((axis) => bounds[axis] ? formatLength(bounds[axis], units) : `${axis} not known`).join(" × ");
   const assumed = (which: readonly Axis[]) => which.map((axis) => {
@@ -61,9 +69,12 @@ export function ReviewStep({ form, creation, parts, uploading, heading, blankNot
   }).join(", ");
   const useSize = (axis: Axis) => {
     setSize(axis, emptySize(axis).value);
-    // The button goes with its press: the field it filled takes the focus.
-    room.current?.querySelector<HTMLElement>(`[aria-label="Scene ${axis}"]`)?.focus();
+    setFilled((all) => [...all, axis]);
   };
+  // The button goes with its press: the field it filled takes the focus.
+  useLayoutEffect(() => {
+    if (filled.length) room.current?.querySelector<HTMLElement>(`[aria-label="Scene ${filled[filled.length - 1]}"]`)?.focus();
+  }, [filled]);
 
   const pressed = useRef<HTMLButtonElement | null>(null), main = useRef<HTMLButtonElement>(null);
   const refusal = useRefusal(form.error, busy);
@@ -77,6 +88,7 @@ export function ReviewStep({ form, creation, parts, uploading, heading, blankNot
     another: { label: "Start another list", run: () => setAnother(true) },
     listed: { label: "Read the listed sizes · free", off: !!waits, why: waits ? `${id}-waits` : undefined, run: () => void parts.startFree("deterministic") },
     manual: { label: "List the parts yourself · free", off: !!waits, why: waits ? `${id}-waits` : undefined, run: () => void parts.startFree("manual") },
+    checking: { label: "Checking…", off: true, run: () => {} },
     paid: {
       label: `Read the brief · ${price?.credits} ${price?.unit}`, off: !!waits || uploading || !longEnough || !priceReady,
       why: waits ? `${id}-waits` : longEnough ? undefined : `${id}-short`, run: () => void parts.start(),
@@ -92,7 +104,7 @@ export function ReviewStep({ form, creation, parts, uploading, heading, blankNot
     const { label, off, why, run } = act[action];
     return (
       <Button key={action} ref={isMain ? main : undefined} type="button" variant={isMain ? "default" : "outline"} disabled={busy || off} aria-describedby={why}
-        className={`h-auto min-h-11 whitespace-normal leading-tight sm:min-h-9 touch:min-h-11 ${isMain ? "max-sm:min-w-0 max-sm:flex-[2]" : ""}`}
+        className={`h-auto min-h-11 whitespace-normal leading-tight sm:min-h-9 touch:min-h-11 ${isMain ? "max-sm:min-w-0 max-sm:flex-[2] sm:min-w-64" : ""}`}
         onClick={press(run)}>
         {label}
       </Button>
@@ -102,16 +114,19 @@ export function ReviewStep({ form, creation, parts, uploading, heading, blankNot
   const project = destination.state === "loading" || destination.state === "failed" ? "Not known yet"
     : destinationId === NEW_PROJECT ? `${newProjectTitle.trim() || "No name yet"} · new`
     : projects.find((p) => p.id === destinationId)?.title ?? "Not chosen";
-  const reads = actions[0] === "paid" || actions[1] === "paid";
+  const reads = offers.includes("paid") && longEnough;
+  const readers = [offers.includes("listed") && "line by line, without AI, only if you press Read the listed sizes", reads && "by a model only if you press Read the brief"].filter(Boolean);
+  // The list on offer is not made from this form, so what is said here is not about it.
+  const listRoom = started || freeRequest ? " The parts list already started keeps its own room size." : "";
   const gave: { name: string; what: ReactNode; fate: string }[] = [
     { name: "Project", what: `${project}, ${discipline}`, fate: destinationId === NEW_PROJECT ? "It is made with the scene or the parts list." : "The scene is made here." },
     { name: "Room", what: left.length === axes.length ? "Not given" : `${size(given)}${template ? `, from the ${template} template` : ""}`,
-      fate: roomSize ? "The scene gets this size."
-        : `Start blank uses ${assumed(left)}. ${left.length === axes.length ? "A parts list works out the room from its parts." : "A parts list needs all three sizes."}` },
+      fate: roomSize ? listRoom ? `Start blank gets this size.${listRoom}` : "The scene gets this size."
+        : `Start blank uses ${assumed(left)}.${listRoom || (left.length === axes.length ? " A parts list works out the room from its parts." : " A parts list needs all three sizes.")}` },
     { name: "Your words", what: brief.trim()
         ? <div role="region" aria-label="Your words" tabIndex={0} className="max-h-48 overflow-y-auto whitespace-pre-wrap">{brief}</div> : "Nothing yet",
       fate: !brief.trim() ? "There is nothing to keep with the scene."
-        : `${listed ? "Read line by line only if you press Read the listed sizes; no AI is used." : reads && longEnough ? "Read by a model only if you press Read the brief." : "Nothing reads them."} They are kept with the scene, for you only.` },
+        : `${readers.length ? `Read ${readers.join("; ")}.` : "Nothing reads them."} They are kept with the scene, for you only.` },
     ...references.map((key, i) => ({
       name: `Picture ${i + 1}`, what: <img alt={`Picture ${i + 1}`} className="h-12 w-12 object-cover" src={`/api/assets/${key}`} />,
       fate: reads && price?.readsImages ? "Read only if you press Read the brief. Not added to the scene." : "Not read, and not added to the scene.",
@@ -137,7 +152,7 @@ export function ReviewStep({ form, creation, parts, uploading, heading, blankNot
           {!askRoom && !problem && !missing.length && <p>Nothing that can be checked here.</p>}
           {askRoom && (
             <div ref={room} role="group" aria-label="Room size" aria-describedby={`${id}-room`} className="space-y-2">
-              <RoomFields form={form} />
+              <RoomFields form={form} filled={filled} />
               {left.length < axes.length && left.map((axis) => {
                 const { value, fromVenue } = emptySize(axis);
                 return <Button key={axis} type="button" variant="outline" className={`mr-2 ${touch}`} onClick={() => useSize(axis)}>
@@ -166,13 +181,13 @@ export function ReviewStep({ form, creation, parts, uploading, heading, blankNot
 
         {freeRequest ? <p role="status" className="border p-3">An earlier draft request has no acknowledgement. Recover its original inputs before starting another.</p>
           : started && <p className="border p-3" data-testid="review-started">
-            {started === "same" ? "You started a parts list from these same words." : "A parts list was started for this project."}
+            {started === "same" && brief.trim() ? "You started a parts list from these same words." : "A parts list was started for this project."}
             {" "}This tab keeps one list for each project: after you start another, this one cannot be opened again.
           </p>}
         {error && <div ref={refusal.alert} role="alert" className={refusalClass}>{error}</div>}
         {uploading && <p role="status">Uploading images…</p>}
         {waits && !started && !freeRequest && <p id={`${id}-waits`} role="status">{waits}</p>}
-        {actions.includes("paid") && !longEnough && <p id={`${id}-short`} className="text-muted-foreground">{briefLengthRefusal(brief)}</p>}
+        {offers.includes("paid") && !longEnough && <p id={`${id}-short`} className="text-muted-foreground">{briefLengthRefusal(brief)}</p>}
         {nameNote && <p role="status" className="text-xs text-muted-foreground">{nameNote}</p>}
         <p className="text-xs text-muted-foreground">{blankNote}</p>
         {/* On a phone the main button and Start blank stay in view, as on the form. The wrapper gives way there, or it would hold the row back. */}
@@ -189,6 +204,7 @@ export function ReviewStep({ form, creation, parts, uploading, heading, blankNot
             {button(actions[0], true)}
           </div>
         </div>
+        {paidBelow && <div className="flex sm:justify-end">{button("paid", false)}</div>}
       </div>
       <aside aria-label="What it costs" className="space-y-3 lg:border-l lg:pl-6">
         <h3 className="font-mono text-xs text-muted-foreground">What it costs</h3>

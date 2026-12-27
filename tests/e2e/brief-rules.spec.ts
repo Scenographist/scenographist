@@ -72,3 +72,33 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     expect(posts).toEqual([]);
   });
 }
+
+const listed = 'Bench | prop | 2 | 1.8m x 0.4m x 0.4m | oak\nTall screen | set | 1 | 4m x 0.1m x 3m | painted canvas';
+for (const [width, height] of [[1440, 900], [700, 900], [390, 844]] as const) {
+  test(`a price that arrives late turns no free button into the paid one at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await fixtureOwner(page.context(), 'late-price');
+    await page.context().request.post('/api/projects', { data: { title: 'Late price', category: 'stage-design', chatType: 'concept' } });
+    await recordedAssistance(page);
+    for (const text of [words(12), listed]) {
+      let release = () => {};
+      const held = new Promise<void>(resolve => { release = resolve; });
+      await page.route('**/api/breakdowns/price**', async route => { await held; await route.fallback(); });
+      await page.goto('/projects/new');
+      await (await briefInSheet(page)).fill(text);
+      await toReview(page);
+      const free = sheetOf(page).getByTestId('review-step').getByRole('button', { name: /· free$/ });
+      await expect(sheetOf(page).getByRole('button', { name: 'List the parts yourself · free' })).toBeEnabled();
+      await expect(sheetOf(page).getByText('Estimate · calculating…')).toBeAttached();
+      const points = await free.evaluateAll(all => all.map(one => { const { x, y, width: w, height: h } = one.getBoundingClientRect(); return { x, y, w, h }; }));
+      expect(points.length).toBeGreaterThan(1);
+      release();
+      await expect(readButton(page)).toBeEnabled();
+      // Every part of each free button, not only its middle.
+      const paid = await page.evaluate(rects => rects.flatMap(({ x, y, w, h }) => [.05, .5, .95].flatMap(a => [.1, .5, .9].map(b =>
+        document.elementFromPoint(x + a * w, y + b * h)?.closest('button')?.textContent ?? ''))).filter(text => text.startsWith('Read the brief')), points);
+      expect(paid).toEqual([]);
+      await page.unroute('**/api/breakdowns/price**');
+    }
+  });
+}

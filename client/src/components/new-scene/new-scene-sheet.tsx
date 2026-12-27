@@ -227,6 +227,7 @@ function useSceneForm(initial: NewSceneInput) {
   // Every route that uses them reads this, so a value still being typed (no
   // blur yet) is neither ignored nor replaced by the last valid one (#836).
   const [typed, setTyped] = useState<Partial<Record<Axis, number | null | undefined>>>({});
+  const [dropped, setDropped] = useState<Axis[]>([]);
   const sized = { ...sizes, ...typed };
   const invalidSizes = axes.filter((axis) => sized[axis] === null);
   const given = Object.fromEntries(axes.flatMap((axis) => sized[axis] ? [[axis, sized[axis]]] : [])) as Partial<Scene["bounds"]>;
@@ -260,7 +261,9 @@ function useSceneForm(initial: NewSceneInput) {
     setTyped((now) => ({ ...now, [axis]: value }));
   };
   /** The size fields close with their step: keep a size that was typed and never left. */
-  const keepSizes = () => { setSizes(given); setTyped({}); };
+  const keepSizes = () => { setSizes(given); setTyped({}); setDropped(invalidSizes); };
+  /** Sizes that could not be kept, until something takes their place. */
+  const droppedSizes = dropped.filter((axis) => sized[axis] === undefined);
   /** What an empty size field gives a scene in this project. */
   const emptySize = (axis: Axis, inProject = destinationId) => {
     const venue = projects.find((p) => p.id === inProject)?.spatialConstraints?.[axis];
@@ -321,7 +324,7 @@ function useSceneForm(initial: NewSceneInput) {
     projectsQuery, projects, setProjectsMoved, refreshProjects, projectId, setProjectId, ensureProject,
     destination, destinationId, destinationReady, destinationMissing, destinationTouched, destinationRestored, destinationPicks, setDestinationPicks,
     newProjectTitle, setNewProjectTitle, newProjectCategory, setNewProjectCategory, discipline, setDiscipline, references, setReferences,
-    sizes, setSizes, setSize, setTyped, keepSizes, given, roomSize, template, setTemplate, emptySize, invalidSizes, sizeRefusal, partsSizeRefusal, projectsMoved,
+    sizes, setSizes, setSize, setTyped, keepSizes, given, roomSize, template, setTemplate, emptySize, invalidSizes, droppedSizes, sizeRefusal, partsSizeRefusal, projectsMoved,
     busy, setBusy, error, setError,
   };
 }
