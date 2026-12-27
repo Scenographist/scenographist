@@ -127,7 +127,55 @@ describe("alternatives to a blocked edit", () => {
     const help = workspaceHelp(stair, { kind: "resize", axis: "height", mode: "absolute", target: "a", quantity: quantity("2 m") });
     expect(help).toMatchObject({ state: "other-checks", messages: [expect.stringContaining("steps at a")] });
   });
-  it("does not search a direction, or the height of a leaning object under requirements", () => {
+  describe("a move in a direction", () => {
+    type Offset = Extract<WorkspaceAction, { kind: "offset" }>;
+    const offset = (text: string, more: Partial<Offset> = {}): Offset =>
+      ({ kind: "offset", target: "a", anchor: null, direction: "left", observer: "performer", measure: null, quantity: quantity(text), ...more });
+    /** The object faces 30 degrees round, so its own left runs along two axes. */
+    const turned = (rules: unknown[]) => scene([{ ...box("a", -4), rotation: { x: 0, y: 30, z: 0 } }, box("b", 0, -2), box("c", 2, -5)], rules);
+    const own = (text: string) => offset(text, { observer: "object" });
+
+    it("offers the distance as it was asked for", () => {
+      // b's near edge is 3 m from the near edge of a, and its far edge 4 m plus the width of a.
+      expect(offered(scene([box("a", 0), box("b", 4)], []), offset("4 m"))).toEqual([3, 5]);
+      // A gap is measured from edges: b keeps 3 m between centres, which leaves 2 m between the boxes.
+      const near = scene([box("a", -6), box("b", 4)], [apart("clear", "a", "b", 3)]);
+      expect(workspaceHelp(near, offset("1 m", { anchor: "b", direction: "left", observer: "audience", measure: "clear-gap" })))
+        .toMatchObject({ state: "alternatives", requested: 1, alternatives: [{ after: 2, action: { measure: "clear-gap", quantity: { text: "2 m" } } }] });
+    });
+    it("agrees with trying every centimetre along two axes, past objects and requirements", () => {
+      for (const rules of [[], [apart("ab", "a", "b", 1.8)], [apart("ab", "a", "b", 2.2), apart("ac", "a", "c", 1.5)]]) {
+        const s = turned(rules), passes = (cm: number) => workspacePlan(s, own(`${cm} cm`)).state === "ready";
+        const passing = Array.from({ length: 1600 }, (_, i) => i + 1).filter(passes);
+        let compared = 0;
+        for (let asked = 25; asked <= 1600; asked += 75) {
+          if (passes(asked)) continue;
+          const want = [Math.max(...passing.filter(cm => cm < asked)), Math.min(...passing.filter(cm => cm > asked))].filter(Number.isFinite).map(cm => cm / 100);
+          const got = offered(s, own(`${asked} cm`)).sort((a, b) => a - b);
+          expect(got, `${asked} cm`).toHaveLength(want.length);
+          got.forEach((value, i) => expect(Math.abs(value - want[i]), `${asked} cm`).toBeLessThan(0.0101));
+          compared++;
+        }
+        expect(compared).toBeGreaterThan(3);
+      }
+    });
+    it("offers only actions that pass the full guard, and never the other side of an anchor", () => {
+      const s = turned([apart("ab", "a", "b", 2.2)]), help = workspaceHelp(s, own("4 m"));
+      if (help?.state !== "alternatives") throw new Error("expected alternatives");
+      for (const { action } of help.alternatives) expect(workspacePlan(s, action).state).toBe("ready");
+      const beside = scene([box("a", -6), box("b", 0)], [apart("clear", "a", "b", 3)]);
+      expect(offered(beside, offset("1 m", { anchor: "b", observer: "audience", measure: "centres" }))).toEqual([3]);
+    });
+    it("proves that no distance works, and names why", () => {
+      // 6 m wide: a may move 2.5 m from the middle, and b needs 4 m.
+      const tight = scene([box("a", 0), box("b", 0, 3)], [apart("clear", "a", "b", 4)], 6);
+      expect(workspaceHelp(tight, offset("1 m"))).toEqual({ state: "conflict", requested: 1, requirements: ["Keep a and b apart"] });
+      const wall = { ...box("b", 0), size: { width: 6, height: 1, depth: 1 } };
+      expect(workspaceHelp(scene([box("a", 0, 3), wall], [], 6), offset("1 m", { anchor: "b", direction: "above", observer: null, measure: "clear-gap" }))).toBeNull();
+      expect(workspaceHelp(scene([{ ...box("a", 0, 3), locked: true }, wall], [], 6), offset("5 m"))).toEqual({ state: "locked" });
+    });
+  });
+  it("does not search the height of a leaning object under requirements", () => {
     const leaning = scene([{ ...box("a", 0), position: { x: 0, y: 3, z: 0 }, rotation: { x: 0, y: 0, z: 30 } }, box("b", 4)], [apart("clear", "a", "b", 4.1)]);
     expect(workspaceHelp(leaning, { kind: "resize", axis: "height", mode: "absolute", target: "a", quantity: quantity("30 m") })).toEqual({ state: "not-searched" });
   });
