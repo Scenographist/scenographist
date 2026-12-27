@@ -150,6 +150,58 @@ test('changing the same object by hand sets the proposal aside and keeps the wor
   await expect(said).toContainText('Bench 2: x 4.1 m → 3.5 m');
 });
 
+test('what is typed while the proposal is being set aside stays, and an undone move by hand from before it counts for nothing', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  const scene = await gallery(context, 'typed'), id = await scene.start('Check the sightline');
+  await page.goto(scene.path(id));
+  const { said, halves, command } = parts(page), right = page.getByRole('button', { name: 'Move right 0.1 m' }), x = async () => (await scene.object('bench')).position.x;
+  await pickObject(page, 'Bench 2');
+  await right.click();
+  await expect.poll(x).toBeCloseTo(4.1);
+  await page.getByRole('button', { name: 'Undo scene edit' }).click();
+  await expect.poll(x).toBe(4);
+  await ask(page, 'move bench 2 0.6 m stage right', 'Bench 2: x 4.0 m → 3.4 m');
+  // The same move, made elsewhere.
+  await scene.write(move(4.1));
+  await expect(halves.getByRole('region', { name: 'A new proposal' })).toContainText('Bench 2: x 4.1 m → 3.5 m');
+  expect(await scene.outcomes(id)).toEqual([null]);
+
+  await command.fill('');
+  let letGo!: () => void;
+  const typed = new Promise<void>((resolve) => { letGo = resolve; });
+  await page.route('**/proposal/reject', async (route) => { await typed; await route.continue(); });
+  const leaving = page.waitForRequest('**/proposal/reject');
+  await right.click();
+  await leaving;
+  await command.fill('raise the opening');
+  letGo();
+  await expect(said).toHaveText('Bench 2 was changed by hand. The proposal was made for how it was before, so it was set aside. Your words are in the conversation.');
+  await expect(command).toHaveValue('raise the opening');
+  expect(await scene.outcomes(id)).toEqual(['set-aside']);
+});
+
+test('a question that fails while the proposal is checked again does not lose that check', async ({ page, context }) => {
+  const scene = await gallery(context, 'check'), id = await scene.start('Check the sightline');
+  await page.goto(scene.path(id));
+  const { halves, command, apply } = parts(page);
+  await ask(page, 'move bench 2 0.6 m stage right', 'Bench 2: x 4.0 m → 3.4 m');
+  let letGo!: () => void;
+  const failed = new Promise<void>((resolve) => { letGo = resolve; });
+  await page.route('**/proposal/recheck', async (route) => { await failed; await route.continue(); });
+  await page.route(/\/sessions\/[^/]+\/ask$/, (route) => route.abort());
+  const checking = page.waitForRequest('**/proposal/recheck');
+  await scene.write(move(5));
+  await checking;
+  const lost = page.waitForEvent('requestfailed', (request) => request.url().endsWith('/ask'));
+  await command.fill('widen the opening by 20 cm');
+  await command.press('Enter');
+  await lost;
+  letGo();
+  await expect(halves.getByRole('region', { name: 'A new proposal' })).toContainText('Bench 2: x 5.0 m → 4.4 m');
+  await expect(apply).toBeEnabled();
+  await expect(command).toHaveValue('widen the opening by 20 cm');
+});
+
 test('an Apply that loses the race applies nothing and says why, and a lost check is tried again', async ({ page, context }) => {
   test.setTimeout(120_000);
   const scene = await gallery(context, 'race'), id = await scene.start('Check the sightline');
@@ -157,11 +209,11 @@ test('an Apply that loses the race applies nothing and says why, and a lost chec
   const { said, halves, apply, button } = parts(page);
   await ask(page, 'move bench 2 0.6 m stage right', 'Bench 2: x 4.0 m → 3.4 m');
   // The other edit is saved while this Apply is on its way.
+  const now = await scene.revision() + 1;
   await page.route('**/proposal/apply', async (route) => { await scene.write(move(5)); await route.continue(); }, { times: 1 });
   await apply.click();
-  const now = await scene.revision();
-  await expect(said).toHaveText(`The scene changed just before, so nothing was applied. Checked on revision ${await scene.revision()}: it is a new proposal. Nothing is applied until you choose.`);
-  expect([await scene.revision() >= now, (await scene.object('bench')).position.x]).toEqual([true, 5]);
+  await expect(said).toHaveText(`The scene changed just before, so nothing was applied. Checked on revision ${now}: it is a new proposal. Nothing is applied until you choose.`);
+  expect([await scene.revision(), (await scene.object('bench')).position.x]).toEqual([now, 5]);
 
   let lost = 0;
   await page.route('**/proposal/recheck', async (route) => { lost++; await route.abort(); }, { times: 1 });

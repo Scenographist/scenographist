@@ -765,8 +765,7 @@ export default function Studio() {
     const ids = ops.flatMap((op) => op.type === "add" ? [op.object.id] : "id" in op ? [op.id] : []);
     if (ids.some((objectId) => !edited.has(objectId))) setEdited((current) => new Set(Array.from(current).concat(ids)));
     setRailOutcome(null);
-    desk?.edited(ops);
-    void query.edit(ops);
+    void query.edit(ops, (revision) => desk?.edited(ops, revision));
   };
   const objectJobs = sceneJobs.data?.jobs ?? [];
   // Record a loaded model's triangles and box once per job (#9).

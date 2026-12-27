@@ -161,7 +161,7 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
 - **Decide later** folds it away on this page. The proposal stays in the session: after a reload it is checked and shown again.
 - **A change by hand to the same object** on this page (its place, size, turn, shape or material, or removing it) sets the
   proposal aside once it is saved, and says so. The words stay in the conversation, and in the field if it was empty. An edit made
-  anywhere else, or an Undo, sets nothing aside: the two halves are shown.
+  anywhere else, one from before the proposal, or an Undo, sets nothing aside: the two halves are shown.
 - **An Apply that loses the race** applies nothing, says so, and the proposal is checked again.
 - The old place of each changed object is outlined in white. After a reload it comes from the scene's list of edits; an
   object that was added before that list begins has no outline. An older revision cannot be opened.
