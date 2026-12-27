@@ -729,3 +729,27 @@ it("puts the visit away, paused, while takes are compared", async () => {
   await waitFor(() => expect(visit.hidden).toBe(false));
   expect(caption()).toContain("Archive");
 });
+
+it("keeps a stop comment that is being written on its own stop while the visit plays on", async () => {
+  localStorage.setItem("reviewer-name", "Ada");
+  const asked = serveVisit(visitScene(), "comment");
+  render(<ReviewPage token="t" />);
+  await screen.findByTestId("review-visit");
+  const target = () => (screen.getByLabelText("Journey stop to comment on") as HTMLSelectElement).value;
+  const write = (value: string) => fireEvent.change(screen.getByLabelText("Comment on journey stop"), { target: { value } });
+  write("About arrival");
+  // The next two cues move the view, not the comment.
+  fireEvent.click(visitButton("Next cue caption"));
+  fireEvent.click(visitButton("Next cue caption"));
+  expect([atStop(), target()]).toEqual(["s-reveal", "s-arrival"]);
+  fireEvent.click(visitButton("Comment on stop"));
+  await waitFor(() => expect(asked.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true));
+  expect(JSON.parse(String(asked.mock.calls.find(([, init]) => init?.method === "POST")![1]!.body))).toMatchObject({ body: "About arrival", stopId: "s-arrival" });
+  // Once sent, the form follows the visit again; a stop the reviewer chooses still moves unsent text.
+  await waitFor(() => expect(target()).toBe("s-reveal"));
+  write("About reveal");
+  fireEvent.click(visitButton("Previous cue caption"));
+  expect([atStop(), target()]).toEqual(["s-archive", "s-reveal"]);
+  fireEvent.click(screen.getByRole("button", { name: /^1\. Arrival/ }));
+  expect(target()).toBe("s-arrival");
+});

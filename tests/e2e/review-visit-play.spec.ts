@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, test, type APIRequestContext } from '@playwright/test';
 import type { Scene } from '../../shared/scene';
 import { experienceOp } from '../../shared/lens/experience/saved';
 import { PLAYBACK_SETTINGS_KEY, type Score } from '../../shared/playback/score';
@@ -12,24 +12,30 @@ import { fixtureOwner } from './fixture-auth';
 const stops = ['stop-arrival', 'stop-immersive', 'stop-return'];
 const labels = ['Doors open', 'Light rises on the long table', 'Back to the hall'];
 
+/** A frozen take whose visit can play, and how to change its scene afterwards. */
+async function frozenVisit(api: APIRequestContext) {
+  const project = await (await api.post('/api/projects', { data: { title: 'Synthetic visit review', category: 'stage-design', chatType: 'concept' } })).json();
+  const scene = await (await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Synthetic harbour', bounds: { width: 20, depth: 20, height: 8 } } })).json() as Scene;
+  const objects = avObjects().map(({ provenance: _provenance, ...object }) => object);
+  const score = (names: string[]): Score => ({ version: 1, frameRate: { num: 25, den: 1 }, durationTicks: seconds(8), loop: null,
+    tracks: [{ id: 't', target: { kind: 'object', id: objects[0].id }, param: 'level', base: 0 }],
+    cues: stops.map((stopId, i) => ({ id: `cue-${i}`, label: names[i], order: i, stopId, trigger: { type: 'time', at: seconds(i * 3) }, changes: [{ trackId: 't', curve: 'step', points: [{ at: 0, value: 1 }] }] })) });
+  const save = async (ops: unknown[]) => {
+    const { revision } = await (await api.get(`/api/scenes/${scene.id}`)).json() as Scene;
+    const saved = await api.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: revision, ops } });
+    expect(saved.status(), await saved.text()).toBe(200);
+  };
+  await save([...objects.map((object) => ({ type: 'add', object })), experienceOp(savedPreset(scene)), { type: 'set scene setting', key: PLAYBACK_SETTINGS_KEY, value: score(labels) }]);
+  const take = await (await api.post(`/api/scenes/${scene.id}/takes`, { data: { name: 'Take for the client' } })).json();
+  return { scene, score, save, take };
+}
+
 for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]])
   test(`a client plays the visit of a frozen take at ${width}px`, async ({ browser, context, baseURL }, info) => {
     test.setTimeout(120_000);
     await fixtureOwner(context, `review-visit-${width}`);
     const api = context.request;
-    const project = await (await api.post('/api/projects', { data: { title: 'Synthetic visit review', category: 'stage-design', chatType: 'concept' } })).json();
-    const scene = await (await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Synthetic harbour', bounds: { width: 20, depth: 20, height: 8 } } })).json() as Scene;
-    const objects = avObjects().map(({ provenance: _provenance, ...object }) => object);
-    const score = (names: string[]): Score => ({ version: 1, frameRate: { num: 25, den: 1 }, durationTicks: seconds(8), loop: null,
-      tracks: [{ id: 't', target: { kind: 'object', id: objects[0].id }, param: 'level', base: 0 }],
-      cues: stops.map((stopId, i) => ({ id: `cue-${i}`, label: names[i], order: i, stopId, trigger: { type: 'time', at: seconds(i * 3) }, changes: [{ trackId: 't', curve: 'step', points: [{ at: 0, value: 1 }] }] })) });
-    const save = async (ops: unknown[]) => {
-      const { revision } = await (await api.get(`/api/scenes/${scene.id}`)).json() as Scene;
-      const saved = await api.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: revision, ops } });
-      expect(saved.status(), await saved.text()).toBe(200);
-    };
-    await save([...objects.map((object) => ({ type: 'add', object })), experienceOp(savedPreset(scene)), { type: 'set scene setting', key: PLAYBACK_SETTINGS_KEY, value: score(labels) }]);
-    const take = await (await api.post(`/api/scenes/${scene.id}/takes`, { data: { name: 'Take for the client' } })).json();
+    const { scene, score, save, take } = await frozenVisit(api);
     const link = await (await api.post(`/api/scenes/${scene.id}/review-links`, { data: { access: 'view', takeId: take.id } })).json();
     // Written after the take was frozen: the client must never see it.
     await save([{ type: 'set scene setting', key: PLAYBACK_SETTINGS_KEY, value: score(['Later one', 'Later two', 'Later three']) }]);
@@ -107,6 +113,44 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]])
         expect(last.y + last.height).toBeLessThanOrEqual(390.5);
         await settled('review-visit-sideways');
       }
+    } finally {
+      await reviewer.close();
+    }
+  });
+
+// A phone browser's own bars leave less height than its screen has.
+for (const [width, height] of [[390, 664], [360, 640]])
+  test(`an open visit leaves the scene and its own heading usable at ${width}x${height}`, async ({ browser, context, baseURL }, info) => {
+    test.setTimeout(120_000);
+    await fixtureOwner(context, `review-visit-short-${width}`);
+    const api = context.request;
+    const { scene, take } = await frozenVisit(api);
+    expect((await api.put(`/api/scenes/${scene.id}/viewpoints`, { data: { takeId: take.id, viewpoints: [{ name: 'From the house', position: { x: 0, y: 2, z: 9 }, target: { x: 0, y: 1, z: 0 } }] } })).status()).toBe(200);
+    const link = await (await api.post(`/api/scenes/${scene.id}/review-links`, { data: { access: 'comment', takeId: take.id } })).json();
+    const reviewer = await browser.newContext({ baseURL, viewport: { width, height }, hasTouch: true, reducedMotion: 'reduce' });
+    try {
+      const page = await reviewer.newPage();
+      await page.goto(link.path);
+      const visit = page.getByTestId('review-visit'), text = page.getByTestId('guided-caption-text');
+      const summary = visit.getByText('Play the visit as captions', { exact: true });
+      const canvas = page.getByLabel('Scene viewport', { exact: true }).locator('canvas');
+      await expect(canvas).toBeVisible();
+      await summary.tap();
+      await expect(text).toBeVisible();
+      // The scene is drawn whole above the journey stops, not under or over them.
+      const stopsAt = (await page.getByRole('navigation', { name: 'Journey walkthrough' }).boundingBox())!.y;
+      await expect.poll(async () => { const box = (await canvas.boundingBox())!; return box.y + box.height; }).toBeLessThanOrEqual(stopsAt + 0.5);
+      expect((await canvas.boundingBox())!.height).toBeGreaterThan(90);
+      expect((await visit.boundingBox())!.height).toBeGreaterThan(100);
+      for (const row of [page.locator(`[data-review-stop="${stops[0]}"]`), summary, page.locator('[data-review-viewpoint]')])
+        expect(await row.evaluate((e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + 10, r.y + r.height / 2)); })).toBe(true);
+      const last = (await page.getByRole('region', { name: 'Decision' }).boundingBox())!;
+      expect(last.y + last.height).toBeLessThanOrEqual(height + 0.5);
+      await info.attach(`review-visit-short-${width}`, { body: await page.screenshot({ path: info.outputPath(`review-visit-short-${width}.png`) }), contentType: 'image/png' });
+      await visit.getByRole('button', { name: 'Play visit' }).tap();
+      await expect(visit.getByRole('button', { name: 'Pause visit' })).toBeVisible();
+      await summary.tap();
+      await expect(text).toBeHidden();
     } finally {
       await reviewer.close();
     }

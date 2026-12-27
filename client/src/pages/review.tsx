@@ -227,11 +227,14 @@ function ReviewView({
   const sourceStopIds = useMemo(() => new Set(reviewStops(data.scene).map(s => s.id)), [data.scene]);
   const [sourceJourney, setSourceJourney] = useState(journeyId);
   const visit = useRef<VisitHandle>(null);
+  // While a stop comment is being written the visit moves the view only: the comment stays on this stop.
+  const writing = useRef(false), [writtenFor, setWrittenFor] = useState<string | null>(null);
+  const onWriting = useCallback((now: boolean) => { writing.current = now;if (!now) setWrittenFor(null); }, []);
   const showJourney = useCallback((id: string) => {
     setJourneyId(id);if (sourceStopIds.has(id)) setSourceJourney(id);setStop(-1);setFocusVersion(v => v + 1);
   }, [sourceStopIds]);
   // What the reviewer chooses to look at stops the visit, or its next cue would take the view away.
-  const selectJourney = useCallback((id: string) => { visit.current?.pause(CHOSE_VIEW);showJourney(id); }, [showJourney]);
+  const selectJourney = useCallback((id: string) => { visit.current?.pause(CHOSE_VIEW);setWrittenFor(null);showJourney(id); }, [showJourney]);
   const selectViewpoint = useCallback((next: number | ((i: number) => number)) => { visit.current?.pause(CHOSE_VIEW);setStop(next); }, []);
   const displayedStops = useMemo(() => reviewStops(displayed.scene), [displayed.scene]);
   const selectedJourney = displayedStops.find(s => s.id === journeyId);
@@ -542,14 +545,17 @@ function ReviewView({
     <JourneyWalkthrough scene={displayed.scene} selected={journeyId} onSelect={selectJourney} />
     {/* Two takes are two visits: the source take's keeps its place, stopped, while they are compared. */}
     <ReviewVisit ref={visit} scene={data.scene} mobile={mobile} off={comparing} covered={mobile && sheet}
-      onStop={(id) => { if (id !== journeyId || stop >= 0) showJourney(id); }} />
+      onStop={(id) => {
+        if (writing.current) setWrittenFor((held) => held ?? sourceJourney);
+        if (id !== journeyId || stop >= 0) showJourney(id);
+      }} />
     <ComparisonControls state={{...comparison, clear: returnToSource}} />
   </>;
 
   const stopsRow = stops.length > 0 && (
     <nav
       aria-label="Guided viewpoints"
-      className={`flex gap-2 p-2 border-t ${mobile ? "overflow-x-auto snap-x snap-mandatory" : "justify-center flex-wrap"}`}
+      className={`flex gap-2 p-2 border-t ${mobile ? "shrink-0 overflow-x-auto snap-x snap-mandatory" : "justify-center flex-wrap"}`}
     >
       {stops.map((s, i) => (
         <Button
@@ -629,7 +635,8 @@ function ReviewView({
       {canComment && (
         <StopComment
           stops={journeyStops}
-          selectedId={sourceJourney}
+          selectedId={writtenFor ?? sourceJourney}
+          onWriting={onWriting}
           onSelect={selectJourney}
           disabled={needName}
           author={name.trim()}
@@ -763,7 +770,8 @@ function ReviewView({
     return (
       <main ref={reviewRoot} className="fixed inset-0 flex flex-col bg-background" data-testid="review-phone">
         {header}
-        <div ref={viewportHost} className="relative flex-1 min-h-0">
+        {/* An open visit can take room from the view: it is drawn smaller, and never over the rows below. */}
+        <div ref={viewportHost} className="relative grow basis-40 min-h-0 overflow-hidden [&>[role=group]]:min-h-20">
           {viewport}
           <div className="absolute right-2 top-2 flex flex-col gap-2">
             <Button ref={commentsButton} size="sm" variant="secondary" aria-keyshortcuts="C" onClick={() => setSheet(true)}>

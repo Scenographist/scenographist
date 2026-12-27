@@ -29,8 +29,9 @@ export const ReviewVisit = forwardRef<VisitHandle, {
   const open = chosen ?? !(mobile || short);
   const [said, setSaid] = useState("");
   if (!playable) return null;
+  // Where the page runs out of height the open visit scrolls inside before the 3D view gets smaller, but its first caption stays.
   return (
-    <details hidden={off} open={open} onToggle={(event) => { if (event.currentTarget.open !== open) setChosen(event.currentTarget.open); }} className="max-h-[45dvh] min-h-11 overflow-y-auto border-t px-3 py-2 text-xs font-mono" data-testid="review-visit">
+    <details hidden={off} open={open} onToggle={(event) => { if (event.currentTarget.open !== open) setChosen(event.currentTarget.open); }} className={`max-h-[45dvh] ${mobile && open ? "min-h-[22dvh]" : "min-h-11"} shrink-[99] overflow-y-auto border-t px-3 py-2 text-xs font-mono`} data-testid="review-visit">
       <summary className={`cursor-pointer focus-visible:outline ${mobile ? "min-h-11 py-3" : ""}`}>Play the visit as captions</summary>
       <VisitPlayer ref={ref} scene={scene} captions={captions} onStop={onStop} announce={setSaid} mobile={mobile} hidden={off || covered || !open}
         commands={COMMANDS} note="Captions only. The light and sound do not change on this page." />
