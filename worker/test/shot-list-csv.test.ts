@@ -12,7 +12,8 @@ import { requestedOptions } from "../routes/exports";
 import { parseCsv } from "../services/export/csv";
 import { json, registerUser, requestAs, resetDatabase } from "./helpers";
 import { createScene, edit, getScene } from "./scene-fixtures";
-import type { SceneOp } from "../../shared/scene";
+import { shotBoard } from "../../shared/lens/film/shot-board";
+import type { Scene, SceneOp } from "../../shared/scene";
 
 const source = { revision: 4, take: { number: 2, name: "B" } };
 const table = (text: string) => {
@@ -42,8 +43,59 @@ describe("the table", () => {
     const { rows: [first, second] } = table(writeShotCsv(scene, source));
     expect(first).toMatchObject({ Notes: '\'=HYPERLINK("x"), "said"\nnew line', "Frames per second": "24000/1001", Marks: "performer: mark-a (not in this package)" });
     expect(second).toMatchObject({ "Camera ID": "cam-1", Camera: "not in this package", "Camera X (m)": "", "First frame": "", Frames: "", "Frames per second": "", "Focus distance (m)": "", "Focus from": "", "LED wall ID": "" });
+    // Every cell that comes from the scene, IDs included.
+    const formula = '=HYPERLINK("https://example.test","open")', hostile = filmContinuityScene();
+    const shot = (hostile.settings["lens-film"] as { shots: Record<string, unknown>[] }).shots[0];
+    Object.assign(shot, { id: formula, cameraId: formula, movement: formula, notes: formula });
+    Object.assign(shot.continuity as object, { ledWallId: formula, framingNotes: formula, marks: [{ objectId: formula, role: "prop" }] });
+    hostile.objects[0].id = hostile.objects[0].name = formula;
+    const [cells] = table(writeShotCsv(hostile, { revision: 4, take: { number: 2, name: formula } })).rows;
+    expect(Object.entries(cells).filter(([, v]) => v.includes("HYPERLINK")).map(([k]) => k)).toEqual(["Shot ID", "Movement", "Camera ID", "Camera", "Marks", "LED wall ID", "Framing notes", "Notes", "Source"]);
+    for (const [name, value] of Object.entries(cells)) expect([name, /^\s*[=+@-]/.test(value)]).toEqual([name, false]);
     expect(hasShots({ settings: {} })).toBe(false);
     expect(fileUnits("film-shots", SHOT_CSV, "imperial")).toBe("metres, millimetres (lens) and frames");
+  });
+});
+
+describe("take A after take B is approved (#563)", () => {
+  beforeEach(resetDatabase);
+  it("reopens as it was saved, with the shot's own focus and notes", async () => {
+    const user = await registerUser("reopen-a@example.test"), { id: sceneId } = await createScene(user), film = filmContinuityScene();
+    const change = async (ops: SceneOp[]) => expect((await edit(user, sceneId, ops)).status).toBe(200);
+    const ok = async (path: string, body?: object) => {
+      const response = await requestAs(user, path, body && json("POST", body));
+      expect(response.ok).toBe(true);
+      return response.json();
+    };
+    const save = async (name: string) => (await ok(`/api/scenes/${sceneId}/takes`, { name }) as { id: string }).id;
+    const snapshot = (id: string) => env.DB.prepare("SELECT snapshot FROM takes WHERE id = ?").bind(id).first<string>("snapshot");
+    const now = async () => { const { objects, settings } = await getScene(user, sceneId); return { objects, film: settings["lens-film"] }; };
+    const board = async (id: string) => (await shotBoard(JSON.parse((await snapshot(id))!) as Scene)).shots;
+
+    await change([...film.objects.map(({ provenance: _p, ...object }) => ({ type: "add", object }) as SceneOp), { type: "set scene setting", key: "lens-film", value: film.settings["lens-film"] }]);
+    const a = await save("A"), savedA = await snapshot(a), sceneA = await now();
+
+    // B moves the first shot's mark, and drops that shot's own focus and notes.
+    const next = structuredClone(film.settings["lens-film"]) as { shots: { continuity: { focusOverride_m: number | null; framingNotes: string } }[] };
+    await change([{ type: "move", id: "mark-a", position: { x: 1, y: 0.5, z: -3 } }]);
+    const moved = await save("Moved mark");
+    const [beforeMove, afterMove] = [await board(a), await board(moved)];
+    expect(afterMove.map((s, i) => s.dependencyDigest !== beforeMove[i].dependencyDigest)).toEqual([true, false]);
+    expect(afterMove[0].optics!.focusDistance).toBe(1.25);
+    Object.assign(next.shots[0].continuity, { focusOverride_m: null, framingNotes: "Changed for B" });
+    await change([{ type: "set scene setting", key: "lens-film", value: next }]);
+    const b = await save("B"), savedB = await snapshot(b);
+    await ok(`/api/takes/${b}/approve`, {});
+    expect(await snapshot(a)).toBe(savedA);
+    expect(await now()).not.toEqual(sceneA);
+
+    await ok(`/api/takes/${a}/restore`, {});
+    expect(await now()).toEqual(sceneA);
+    expect((sceneA.film as typeof next).shots[0].continuity).toMatchObject({ focusOverride_m: 1.25, framingNotes: "Pinned blocking" });
+    expect([await snapshot(a), await snapshot(b)]).toEqual([savedA, savedB]);
+    // Looking at A again does not withdraw B's approval.
+    const { settings } = await getScene(user, sceneId);
+    expect((settings.takes as { approvedTakeId: string }).approvedTakeId).toBe(b);
   });
 });
 
