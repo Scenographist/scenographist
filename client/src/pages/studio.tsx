@@ -19,6 +19,7 @@ import {
 import { Outliner } from "@/components/studio/outliner";
 import { Inspector } from "@/components/studio/inspector";
 import { Viewport, type ViewportTool } from "@/components/studio/viewport";
+import { EquipmentPalette } from "@/components/equipment/palette";
 import { modePanels, type StudioMode } from "@/components/studio/mode-panels";
 import { StudioConsole, type ConsoleRow } from "@/components/studio/console";
 import {
@@ -927,6 +928,7 @@ export default function Studio() {
             />
           ))
         : `No ${mode.toLowerCase()} panel registered for ${scene.discipline}.`}
+      {!isolated && <EquipmentPalette scene={scene} selected={selected} onSelect={choose} onEdit={edit} disabled={query.pending} />}
     </div>
   );
   return (
