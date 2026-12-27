@@ -227,8 +227,8 @@ export function GuidedStudio({
   ask?: ReactNode;
   /** While Ask is a sheet: opens it and goes to its field. */
   askRef?: MutableRefObject<(() => void) | null>;
-  /** A proposal is open, or an answer with nothing to apply. */
-  askWaiting?: boolean | "answer";
+  /** A proposal is open, or an answer with nothing to apply, or the scene changed under one. */
+  askWaiting?: boolean | "answer" | "changed";
   /** Why the last request failed, until the next one. */
   askFailed?: string | null;
   /** The open proposal's outlines. */
@@ -486,7 +486,7 @@ export function GuidedStudio({
     return () => { askRef.current = null; };
   });
   // The answer can come while the sheet is closed.
-  useEffect(() => { if (askWaiting && mobile && !askOpen) announce(`${askWaiting === "answer" ? "An answer" : "A proposal"} waits under Ask. Nothing has changed yet.`); }, [askWaiting]);
+  useEffect(() => { if (askWaiting && mobile && !askOpen) announce(askWaiting === "changed" ? "The scene changed. What your proposal means now is under Ask." : `${askWaiting === "answer" ? "An answer" : "A proposal"} waits under Ask. Nothing has changed yet.`); }, [askWaiting]);
   useEffect(() => { if (askFailed && mobile && !askOpen) announce(`Ask failed. ${askFailed} Your text is kept under Ask.`); }, [askFailed]);
   // What is typed in stays in view above the keyboard, with what else the page still shows, and above the buttons that
   // come with the first digit.

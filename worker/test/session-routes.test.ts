@@ -340,6 +340,18 @@ describe("the waiting proposal", () => {
     expect([await width(), await count("takes")]).toEqual([2, 0]);
   });
 
+  it("can be set aside instead of turned down, which the conversation tells apart, and never says applied that way", async () => {
+    const proposal = await propose(), aside = { proposalId: proposal.id, outcome: "set-aside" };
+    for (const outcome of ["applied", "later"]) expect((await call("POST", `/${id}/proposal/reject`, { ...aside, outcome })).status, outcome).toBe(400);
+    // Sent again after a lost answer, too.
+    for (let i = 0; i < 2; i++) expect((await made<{ session: Session }>("POST", `/${id}/proposal/reject`, aside)).session.waiting).toBe(false);
+    expect((await events()).at(-1)).toEqual({ kind: "proposal", proposalId: proposal.id, outcome: "set-aside" });
+    expect((await call("POST", `/${id}/proposal/reject`, { proposalId: proposal.id })).status).toBe(409);
+    expect((await apply(proposal.id, scene.revision)).status).toBe(409);
+    expect((await call("POST", `/${id}/proposal/reject`, aside, other)).status).toBe(404);
+    expect(await width()).toBe(2);
+  });
+
   it("still undoes when the session is archived, and leaves its conversation alone", async () => {
     const proposal = await propose(), { command } = (await apply(proposal.id, scene.revision)).body.applied;
     await made("PATCH", `/${id}`, { state: "archived" });

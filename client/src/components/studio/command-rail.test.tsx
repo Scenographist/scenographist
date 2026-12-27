@@ -1031,11 +1031,12 @@ const waits = (id = "p1") => ({ answer: { text: "Ring truss" }, waiting: { propo
 const noChange = { answer: { text: "I can't read that yet.\n\"make Ring truss 20 cm wider\"", event: null, refs: [] }, waiting: null };
 /** The rail as the page shows it for one session, with every request answered by the test. `read.now`: the proposal that the session has waiting. */
 function openSession(id = "s1", client = new QueryClient()) {
-  const calls: { path: string; body: any }[] = [], waiting: ((r: Response | Error) => void)[] = [], read: { now?: string | null } = {};
+  const calls: { path: string; body: any }[] = [], waiting: ((r: Response | Error) => void)[] = [], read: { now?: string | null; check?: () => object } = {};
   vi.stubGlobal("fetch", vi.fn((url: string, init: RequestInit) => {
     const path = url.replace(/^\/api\/sessions\/?/, "");
     // Reading and saving the text is tested with the desk (session-desk.test.ts).
     if (path === id && read.now !== undefined) return Promise.resolve(Response.json({ session: {}, proposal: read.now && { id: read.now } }));
+    if (path.endsWith("/recheck") && read.check) return Promise.resolve(Response.json(read.check()));
     if (init.method !== "POST" || path.endsWith("/recheck")) return Promise.resolve(Response.json({ error: "x" }, { status: 503 }));
     calls.push({ path, body: JSON.parse(String(init.body)) });
     return new Promise<Response>((resolve, fail) => waiting.push((r) => (r instanceof Error ? fail(r) : resolve(r))));
@@ -1045,12 +1046,12 @@ function openSession(id = "s1", client = new QueryClient()) {
     await act(async () => { waiting.shift()!(body instanceof Error ? body : new Response(JSON.stringify(body), { status })); });
   };
   const ghosts: (ViewportExtras | undefined)[] = [], applied: Applied[] = [];
-  let go: (next: { id?: string; variant?: "bar" | "overlay" }) => void = () => {};
+  let go: (next: { id?: string; variant?: "bar" | "overlay"; scene?: Scene }) => void = () => {};
   function Page() {
-    const [state, setState] = useState<{ id: string; variant: "bar" | "overlay" }>({ id, variant: "bar" });
-    const desk = sessionDesk(client, "u1", scene, state.id), { outcome } = useSyncExternalStore(desk.subscribe, desk.get);
+    const [state, setState] = useState<{ id: string; variant: "bar" | "overlay"; scene: Scene }>({ id, variant: "bar", scene });
+    const desk = sessionDesk(client, "u1", state.scene, state.id), { outcome } = useSyncExternalStore(desk.subscribe, desk.get);
     go = (next) => act(() => setState((now) => ({ ...now, ...next })));
-    return <CommandRail key={state.variant} scene={scene} variant={state.variant} memory={desk.memory} session={desk} outcome={outcome} onOutcome={desk.tell} onGhosts={(g) => ghosts.push(g)} onApplied={(a) => applied.push(a)} />;
+    return <CommandRail key={state.variant} scene={state.scene} variant={state.variant} memory={desk.memory} session={desk} outcome={outcome} onOutcome={desk.tell} onGhosts={(g) => ghosts.push(g)} onApplied={(a) => applied.push(a)} />;
   }
   const view = render(<QueryClientProvider client={client}><Page /></QueryClientProvider>);
   const input = () => screen.getByLabelText("Command") as HTMLInputElement;
@@ -1175,4 +1176,94 @@ it("session: after an Apply without an answer, the next answer says of that chan
     }
     unmount();
   }
+});
+
+/** What the server says of the waiting proposal at this revision. */
+const checkedAt = (revision: number, answer: string, change: object = {}) => () => ({
+  proposal: { id: "p1", words: "lower the truss", mentions: [], selection: [], baseRevision: 3, calls: [{ tool: "move", input: { id: "truss" } }] },
+  check: { answer, revision, message: null, rows: one.rows, edits: { list: [] }, ...change },
+});
+const at = (revision: number, objects = scene.objects) => ({ scene: { ...scene, revision, objects } });
+async function waitingInSession() {
+  const rail = openSession(), first = waits();
+  rail.ask("lower the truss");
+  await rail.answer({ ...first, waiting: { proposal: { ...first.waiting.proposal, baseRevision: 3 }, check: { ...first.waiting.check, answer: "same" } } });
+  return rail;
+}
+
+it("session: a proposal is checked again by itself when the scene moves on, and Apply names the revision that was checked", async () => {
+  const { go, said, button, read, calls, answer, ghosts } = await waitingInSession();
+  read.check = checkedAt(4, "same");
+  button(/^Apply/).focus();
+  go(at(4, scene.objects.map((o) => (o.id === "a" ? { ...o, position: { x: 2, y: 0.5, z: 0 } } : o))));
+  expect(button(/^Apply/).disabled).toBe(true);
+  fireEvent.keyDown(screen.getByLabelText("Command"), { key: "Enter", ctrlKey: true });
+  await waitFor(() => expect(said()).toBe("Checked on revision 4: it still fits. Nothing is applied until you choose."));
+  // The button that had the focus was off for a moment.
+  expect(document.activeElement === screen.getByTestId("ask-status") || document.activeElement === button(/^Apply/)).toBe(true);
+  expect(screen.getByRole("region", { name: "Your proposal, checked again" }).textContent).toContain("Ring truss: height 9.0 m → 7.5 m");
+  expect(screen.getByRole("region", { name: "What changed since revision 3" })).toBeTruthy();
+  // The change, and the old place of the platform that somebody moved.
+  expect(drawn(ghosts)).toBe(2);
+  expect(calls).toHaveLength(1);
+  fireEvent.click(button(/^Apply to revision 4/));
+  await answer({ applied: applyReply });
+  expect(calls[1].body).toEqual({ proposalId: "p1", revision: 4 });
+});
+
+it("session: a new result says so; one that is lost or cannot be judged gives the reason, Ask again and Reject", async () => {
+  const { go, read, button, said } = await waitingInSession();
+  read.check = checkedAt(4, "new");
+  go(at(4));
+  expect((await screen.findByRole("region", { name: "A new proposal" })).textContent).toContain("Your words now give another change.");
+  expect([!!button("Decide later"), !!button("Reject"), screen.queryByRole("button", { name: "Ask again" })]).toEqual([true, true, null]);
+  read.check = checkedAt(5, "lost", { message: "Ring truss is locked: move refused", rows: [] });
+  go(at(5));
+  expect((await screen.findByRole("region", { name: "Your proposal no longer fits" })).textContent).toContain("Ring truss is locked: move refused");
+  expect([!!button("Ask again"), !!button("Reject"), screen.queryByRole("button", { name: /^Apply|Decide later/ })]).toEqual([true, true, null]);
+  read.check = checkedAt(6, "lost", { message: "Object not found: truss", rows: [] });
+  go(at(6, scene.objects.slice(1)));
+  await waitFor(() => expect(screen.getByRole("region", { name: "Your proposal no longer fits" }).textContent).toContain("Ring truss is not in the scene any more."));
+  read.check = checkedAt(7, "ask-again", { message: "More than one object fits these words now. Ask again and pick one.", rows: [] });
+  go(at(7));
+  expect((await screen.findByRole("region", { name: "Your proposal has to be asked again" })).textContent).toContain("More than one object fits");
+  expect(said()).toBe("Checked on revision 7: it cannot be applied. Your conversation is kept.");
+});
+
+it("session: Decide later folds it away until it is shown again, and Escape or the Apply keys do nothing to it meanwhile", async () => {
+  const { go, read, button, said, calls, ghosts, input } = await waitingInSession();
+  read.check = checkedAt(4, "same");
+  go(at(4));
+  fireEvent.click(await screen.findByRole("button", { name: "Decide later" }));
+  expect(said()).toBe("The proposal waits in this session, and is checked again when you come back.");
+  expect(document.activeElement).toBe(screen.getByTestId("ask-status"));
+  expect([drawn(ghosts), screen.queryByTestId("stale-proposal")]).toEqual([0, null]);
+  fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true });
+  fireEvent.keyDown(input(), { key: "Escape" });
+  expect(calls).toHaveLength(1);
+  fireEvent.click(button("Show it again"));
+  expect(button(/^Apply to revision 4/).disabled).toBe(false);
+});
+
+it("session: an Apply that loses the race says why, and one checked on a revision that is not shown yet stays off", async () => {
+  const { go, read, button, said, answer } = await waitingInSession();
+  read.check = checkedAt(4, "new");
+  fireEvent.click(button(/^Apply/));
+  await answer({ error: "The scene changed since this was checked.", details: { revision: 4 } }, 409);
+  await waitFor(() => expect(said()).toBe("The scene changed just before, so nothing was applied. Reading the scene as it is now. Apply is off until it is here."));
+  expect(button(/^Apply/).disabled).toBe(true);
+  go(at(4));
+  expect(said()).toBe("The scene changed just before, so nothing was applied. Checked on revision 4: it is a new proposal. Nothing is applied until you choose.");
+  expect(button(/^Apply to revision 4/).disabled).toBe(false);
+});
+
+it("session: a check without an answer says so and can be repeated, in both layouts", async () => {
+  const { go, read, button } = await waitingInSession();
+  go(at(4));
+  expect((await screen.findByRole("region", { name: "Your proposal could not be checked" })).textContent).toContain("x");
+  expect(button(/^Apply/).disabled).toBe(true);
+  read.check = checkedAt(4, "same");
+  go({ variant: "overlay" });
+  await waitFor(() => expect(button(/^Apply to revision 4/).disabled).toBe(false));
+  expect(within(screen.getByRole("region", { name: "Proposed operations" })).getByText(/It still fits/)).toBeTruthy();
 });

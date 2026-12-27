@@ -162,7 +162,7 @@ export async function applyInSession(env: Env, userId: string, sessionId: string
   return { session: await settleApplied(store, userId, sessionId, proposalId, applied), applied };
 }
 
-export async function rejectInSession(env: Env, userId: string, sessionId: string, proposalId: string): Promise<Session> {
+export async function rejectInSession(env: Env, userId: string, sessionId: string, proposalId: string, outcome: "rejected" | "set-aside"): Promise<Session> {
   const store = new WorkSessions(env), { sceneId } = await store.get(userId, sessionId);
   // A proposal can be turned down after its scene was deleted; nothing is applied to that scene any more.
   if (sceneId !== null) {
@@ -174,7 +174,7 @@ export async function rejectInSession(env: Env, userId: string, sessionId: strin
       throw new ApiError(409, ALREADY_APPLIED);
     }
   }
-  return store.settleProposal(userId, sessionId, proposalId, "rejected");
+  return store.settleProposal(userId, sessionId, proposalId, outcome);
 }
 
 /** Adds "Undone" to the conversation. The undo itself is done, so nothing here can fail it. */

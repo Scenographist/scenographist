@@ -1,6 +1,6 @@
 /** What the session routes take and answer (#1368, #1389). docs/sessions.md lists the routes. */
 import { z } from "zod";
-import { objectIds, sessionRef, sessionSchema, type Session, type SessionMessage, type SessionProposal, type SessionSummary } from "./sessions";
+import { objectIds, proposalOutcome, sessionRef, sessionSchema, type Session, type SessionMessage, type SessionProposal, type SessionSummary } from "./sessions";
 
 const id = z.string().min(1).max(100);
 const title = z.string().trim().min(1, "A session needs a name").max(200);
@@ -45,6 +45,8 @@ export const askInput = z.object({
 }).strict();
 export type AskInput = z.infer<typeof askInput>;
 export const proposalInput = z.object({ proposalId: z.string().uuid() }).strict();
+/** `set-aside`: the person changed the object by hand instead, and turned nothing down. */
+export const rejectProposalInput = proposalInput.extend({ outcome: proposalOutcome.exclude(["applied"]).default("rejected") }).strict();
 /** `revision` is the one the person saw the change for: the proposal's own, or that of the last check. */
 export const applyProposalInput = proposalInput.extend({ revision: count }).strict();
 

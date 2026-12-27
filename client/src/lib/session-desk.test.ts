@@ -333,3 +333,85 @@ it("does not call a change that was asked for here one of another window", async
   await desk.sync();
   expect([desk.memory.current?.proposal?.saved, desk.state.outcome?.text]).toEqual(["p3", "The answer to your last question came: the change waits here now."]);
 });
+
+/** A proposal about Bench that waits, shown on revision 3 and then checked on a scene at 5 with these edits. */
+const checkedAt5 = (change: { answer?: string; edits?: object[]; message?: string }) => ({ proposal: { ...proposal("p1"), calls: [{ tool: "resize", input: { id: "bench" } }] },
+  check: { answer: "same", revision: 5, message: null, rows, ...change, edits: { list: [{ changes: (change.edits ?? []).map((op) => ({ op })) }] } } });
+const wide = { type: "resize" as const, id: "bench", size: { width: 3, height: 1, depth: 1 } };
+async function moved(change: Parameters<typeof checkedAt5>[0]) {
+  server.proposal = proposal("p1");
+  server.session.lastActiveAt = later;
+  special = (_, path) => (path.endsWith("/recheck") ? { json: { proposal: proposal("p1"), check: { answer: "same", revision: 3, message: null, rows } } } : undefined);
+  const desk = open();
+  await desk.sync();
+  type(desk, "");
+  special = (_, path) => (path.endsWith("/recheck") ? { json: checkedAt5(change) } : undefined);
+  desk.scene = { ...scene(), revision: 5 };
+  return desk;
+}
+const outcomes = () => calls.filter((c) => c.path.endsWith("/reject")).map((c) => c.body);
+
+it("checks what waits on the scene as it is now, and remembers the scene that it was made for", async () => {
+  const desk = await moved({ answer: "new", edits: [wide] }), before = desk.memory.current?.proposal;
+  expect(before).toMatchObject({ saved: "p1", revision: 3, since: 3, verdict: "same" });
+  await Promise.all([desk.recheck(), desk.recheck()]);
+  // An edit that was not made here sets nothing aside.
+  expect(outcomes()).toEqual([]);
+  expect(calls.filter((c) => c.path.endsWith("/recheck"))).toHaveLength(2);
+  expect(desk.memory.current?.proposal).toMatchObject({ saved: "p1", revision: 5, since: 3, verdict: "new", then: before!.then, objects: before!.objects });
+});
+
+it("sets what waits aside after an edit by hand of the same object, once that is saved, and gives the words back", async () => {
+  const desk = await moved({ answer: "new", edits: [wide] });
+  desk.edited([{ type: "set locked", id: "bench", locked: true }, wide]);
+  await desk.recheck();
+  expect(outcomes()).toEqual([{ proposalId: "p1", outcome: "set-aside" }]);
+  expect([desk.memory.current?.proposal, text(desk)]).toEqual([null, "widen the bench"]);
+  expect(desk.state.outcome?.text).toBe("Bench was changed by hand. The proposal was made for how it was before, so it was set aside. Your words are in the field, to ask again.");
+
+  // Another object, a lock, or an edit that the server never took: it still waits.
+  for (const edits of [[{ ...wide, id: "b2" }], [{ type: "set locked", id: "bench", locked: true }], []]) {
+    calls = [];
+    const other = sessionDesk(new QueryClient(), "u1", scene(), "s1");
+    server.proposal = proposal("p1");
+    special = () => undefined;
+    await other.sync();
+    special = (_, path) => (path.endsWith("/recheck") ? { json: checkedAt5({ edits }) } : undefined);
+    other.edited([...(edits as (typeof wide)[]), wide]);
+    await other.recheck();
+    expect([outcomes(), other.memory.current?.proposal?.saved]).toEqual([[], "p1"]);
+  }
+});
+
+it("keeps what waits when it could not be set aside or checked, and says so", async () => {
+  const desk = await moved({ answer: "new", edits: [wide] }), check = special;
+  desk.edited([wide]);
+  type(desk, "something else");
+  special = (method, path, body) => (path.endsWith("/reject") ? { status: 500, json: { error: "x" } } : check(method, path, body));
+  await desk.recheck();
+  expect([desk.memory.current?.proposal?.verdict, desk.state.outcome, text(desk)]).toEqual(["new", null, "something else"]);
+  special = (_, path) => (path.endsWith("/recheck") ? { status: 409, json: { error: "The scene of this session is in Recently deleted. Restore it first." } } : undefined);
+  await desk.recheck();
+  expect([desk.memory.current?.proposal?.saved, desk.state.unchecked]).toEqual(["p1", "The scene of this session is in Recently deleted. Restore it first."]);
+  // Another account in this browser: nothing of the first one stays to be applied.
+  special = () => ({ status: 404, json: { error: "Not found" } });
+  await desk.recheck();
+  expect([desk.memory.current?.proposal, desk.state.problem, desk.state.unchecked]).toEqual([null, "missing", null]);
+});
+
+it("says that it was set aside when only the answer to that was lost", async () => {
+  const desk = await moved({ answer: "new", edits: [wide] }), check = special;
+  desk.edited([wide]);
+  special = (method, path, body) => {
+    if (!path.endsWith("/reject")) return check(method, path, body);
+    server.proposal = null;
+    server.session.lastActiveAt = "2026-12-27T12:00:00.000Z";
+    return { lost: true };
+  };
+  await desk.recheck();
+  expect(desk.memory.current?.proposal?.saved).toBe("p1");
+  special = (_, path) => (path.endsWith("/recheck") ? { status: 409, json: { error: "This proposal no longer waits for a decision." } } : undefined);
+  await desk.recheck();
+  expect([desk.memory.current?.proposal, text(desk)]).toEqual([null, "widen the bench"]);
+  expect(desk.state.outcome?.text).toContain("Bench was changed by hand.");
+});

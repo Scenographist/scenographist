@@ -194,7 +194,7 @@ test('daylight for an interior is a preview: it goes from the scene with its row
   expect(sent).toEqual([]);
 });
 
-for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`a stale preview at ${width} × ${height} says what changed, with Ask again and Reject`, async ({ page, context }) => {
+for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`a stale preview at ${width} × ${height} says what changed, is checked again by itself, and can be rejected`, async ({ page, context }) => {
   await page.setViewportSize({ width, height });
   const { read, write, sent } = await open(page, context, `stale-${width}`, pieces), command = page.getByRole('combobox', { name: 'Command' }), phone = width < 768;
   await page.locator('body').press('c');
@@ -206,7 +206,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`a stale 
   // Somebody else's edits: the object that goes is still named.
   await write([{ type: 'resize', id: 'bench-2', size: { width: 2.2, height: 0.5, depth: 0.8 } }]);
   await write([{ type: 'remove', id: 'plinth' }]);
-  await expect(said).toHaveText('The scene changed since this preview. Nothing was applied.');
+  await expect(said).toHaveText(`Checked on revision ${(await read()).revision}: it still fits. Nothing is applied until you choose.`);
   await expect(changed.getByRole('listitem')).toHaveCount(2);
   await expect(changed.getByRole('listitem').first()).toContainText('Remove Plinth');
   await expect(changed.getByRole('listitem').last()).toContainText('Resize Bench 2 to 2.2 m × 0.8 m × 0.5 m');
@@ -214,20 +214,17 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`a stale 
   await fits(page);
   await axe(page, '[data-testid="ask-bar"]');
   await shot(page, `studio-stale-${width}`);
-  // Nothing has asked again or applied by itself.
-  expect(sent).toEqual(['ask']);
+  // It was only checked again, once or for each edit: nothing has asked again or applied by itself.
+  expect(sent.filter((path) => path !== 'recheck')).toEqual(['ask']);
   if (!phone) {
     expect(await unobstructedScene(page), 'with what changed').toBeGreaterThanOrEqual(0.6);
     await select(page, 'Bench 2');
     expect(await unobstructedScene(page), 'and the object bar').toBeGreaterThanOrEqual(0.6);
   }
-  await bar.getByRole('button', { name: 'Ask again' }).click();
-  await expect(said).toContainText('Preview. Nothing has changed yet.');
-  await expect(changed).toHaveCount(0);
   await write([{ type: 'move', id: 'bench-2', position: { x: 3, y: 0.25, z: 1 } }]);
-  await expect(changed.getByRole('listitem')).toHaveCount(1);
+  await expect(changed.getByRole('listitem')).toHaveCount(3);
   await bar.getByRole('button', { name: 'Reject' }).click();
   await expect(said).toHaveText('Rejected. Nothing was applied.');
-  expect(sent).toEqual(['ask', 'ask', 'reject']);
+  expect(sent.filter((path) => path !== 'recheck')).toEqual(['ask', 'reject']);
   expect((await read()).objects.find((o) => o.id === 'bench-1')!.position.x).toBe(-2.5);
 });

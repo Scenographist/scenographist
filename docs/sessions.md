@@ -94,7 +94,7 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
 | `POST /api/sessions/:id/ask` | Saves the question, reads it by the fixed rules, saves the answer |
 | `POST /api/sessions/:id/proposal/recheck` | Checks the waiting proposal on the scene as it is now ([how](takes-and-command-rail.md)) |
 | `POST /api/sessions/:id/proposal/apply` | Applies it, for the `revision` the person saw it for |
-| `POST /api/sessions/:id/proposal/reject` | Turns it down |
+| `POST /api/sessions/:id/proposal/reject` | Turns it down. With `outcome: "set-aside"` it ends as set aside: the person changed the object by hand instead |
 
 - **Ask runs no model and costs nothing.** What the rules cannot read is answered with what can be asked. When several
   objects fit, the answer names them in its `refs`, and the pick comes back in `mentions` of a new question.
@@ -148,7 +148,23 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
   in the simple Studio, and closing it goes back; the workspace that the browser keeps stays as it was chosen.
 - What is on the page is in memory, per account. The browser stores none of it.
 
-Not here yet: what changed in the scene while a proposal waited, and by which session. The bar lists the edits, as before.
+#### When the scene changed
+
+`client/src/components/sessions/stale-proposal.tsx` shows both halves, in the bar, the Ask sheet and the full workspace.
+
+- **What changed**: the scene's own list of edits since the proposal, newest first. An edit is "from" a session only when the
+  scene's log names the command and the command names one of the person's sessions. Otherwise only the time and the edit are given.
+  A revision that only noted a take is left out.
+- **What the proposal means now**: the check runs by itself when the scene moves on, and when the session is opened. The result is still the
+  same change, a new proposal, or a reason with Ask again and Reject. Apply names the revision that was checked, and is off
+  while a check runs or the page does not show that revision yet.
+- **Decide later** folds it away on this page. The proposal stays in the session: after a reload it is checked and shown again.
+- **A change by hand to the same object** on this page (its place, size, turn, shape or material, or removing it) sets the
+  proposal aside once it is saved, and says so. The words stay in the conversation, and in the field if it was empty. An edit made
+  anywhere else, or an Undo, sets nothing aside: the two halves are shown.
+- **An Apply that loses the race** applies nothing, says so, and the proposal is checked again.
+- The old place of each changed object is outlined in white. After a reload it comes from the scene's list of edits; an
+  object that was added before that list begins has no outline. An older revision cannot be opened.
 
 ## Four different things
 

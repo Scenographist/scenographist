@@ -371,7 +371,7 @@ export default function Studio() {
     undoRail = useRef<(commandId: string) => Promise<void>>(async () => {}),
     // A prompt, a daylight setting and a cue that are not saved stay when the layout changes.
     [drafts] = useState(() => new Drafts()),
-    [railWaiting, setRailWaiting] = useState<boolean | "answer">(false),
+    [railWaiting, setRailWaiting] = useState<boolean | "answer" | "changed">(false),
     [railFailed, setRailFailed] = useState<string | null>(null),
     // Opens Ask where it is a phone's sheet.
     askSheet = useRef<(() => void) | null>(null),
@@ -765,6 +765,7 @@ export default function Studio() {
     const ids = ops.flatMap((op) => op.type === "add" ? [op.object.id] : "id" in op ? [op.id] : []);
     if (ids.some((objectId) => !edited.has(objectId))) setEdited((current) => new Set(Array.from(current).concat(ids)));
     setRailOutcome(null);
+    desk?.edited(ops);
     void query.edit(ops);
   };
   const objectJobs = sceneJobs.data?.jobs ?? [];

@@ -12,7 +12,7 @@ import { parseBody } from "./projects";
 import { WorkSessions, workSessionId } from "../services/sessions";
 import { applyInSession, askInSession, recheckInSession, rejectInSession } from "../services/sessionRequests";
 import {
-  applyProposalInput, askInput, changeSessionInput, createSessionInput, listMessagesQuery, listSessionsQuery, proposalInput, saveDraftInput, sessionCursor,
+  applyProposalInput, askInput, changeSessionInput, createSessionInput, listMessagesQuery, listSessionsQuery, proposalInput, rejectProposalInput, saveDraftInput, sessionCursor,
   type MessageList, type OpenSession, type SessionList,
 } from "../../shared/session-api";
 import { SessionError } from "../../shared/sessions";
@@ -82,8 +82,8 @@ sessions.post("/api/sessions/:id/proposal/apply", async (c) => {
   return c.json(result, result.applied.replayed ? 200 : 201);
 });
 sessions.post("/api/sessions/:id/proposal/reject", async (c) => {
-  const { proposalId } = await parseBody(await body(c), proposalInput);
-  return c.json({ session: await rejectInSession(c.env, c.get("userId"), c.req.param("id"), proposalId) });
+  const { proposalId, outcome } = await parseBody(await body(c), rejectProposalInput);
+  return c.json({ session: await rejectInSession(c.env, c.get("userId"), c.req.param("id"), proposalId, outcome) });
 });
 
 export default sessions;
