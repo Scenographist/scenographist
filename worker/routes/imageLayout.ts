@@ -32,8 +32,7 @@ import {
   proposeLayout,
   type LayoutJob,
 } from "../services/imageLayout";
-import { confirmedRun } from "../services/job-credits";
-import { insertJob, jobsById, pricedJob } from "../services/jobs";
+import { insertJob } from "../services/jobs";
 import { adapterProblem, adaptersForKind } from "../services/adapters";
 import { executionRefused, HOSTED_OFF } from "../services/executionPolicy";
 import { priceTable } from "../services/pricing";
@@ -203,7 +202,11 @@ export function createImageLayoutRoutes() {
           "price_missing",
         );
       const scene = await ownedScene(c.env.DB, sceneId, userId);
-      const layoutRequest = {
+      const job = await insertJob(c.env, {
+        userId,
+        projectId: scene.project_id,
+        sceneId,
+        request: {
           kind: "image_layout",
           provider: adapter.provider,
           userId,
@@ -213,11 +216,8 @@ export function createImageLayoutRoutes() {
           referenceKey: input.assetKey,
           // A priced host records its cost on the row (#31).
           ...(imageLayoutPrice(adapter.provider) ? { quality: "draft" as const } : {}),
-        } satisfies Omit<ImageLayoutMessage, "jobId"> as unknown as GenerationRequest;
-      const { confirm, ...asked } = input;
-      const job = await confirmedRun(c.env, userId, confirm, { layout: sceneId, ...asked }, [pricedJob(c.env, layoutRequest)],
-        (run) => insertJob(c.env, { userId, projectId: scene.project_id, sceneId, run, request: layoutRequest }),
-        async (ids) => (await jobsById(c.env, userId, ids))[0]);
+        } satisfies Omit<ImageLayoutMessage, "jobId"> as unknown as GenerationRequest,
+      });
       return c.json(
         { jobId: job.id, costCredits: job.costCredits, notice: IMAGE_LAYOUT_NOTICE },
         202,

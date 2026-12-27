@@ -374,7 +374,7 @@ describe("a counted limit", () => {
     set("concept", "jobs.open", 3);
     const price = priceTable.find((p) => p.kind === "object" && p.provider === "tripo" && p.quality === "draft")!.credits;
     const run = () => requestAs(user, `/api/scenes/${scene}/dress-all`, json("POST", {
-      objects: ["deck", "statue"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo", prompt: "Oak" })), confirm: confirm(2 * price) }));
+      objects: ["deck", "statue"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo", prompt: "Oak" })) }));
     const all = await Promise.all([run(), run(), run()]);
     expect(all.map((r) => r.status).sort()).toEqual([202, 429, 429]);
     const { jobs } = (await all.find((r) => r.status === 202)!.json()) as { jobs: { id: string; objectId: string }[] };
@@ -443,7 +443,7 @@ describe("the plan as it is now", () => {
     studioJobs.charge = true;
     await fundWallet(user.id, 50_000_000);
     const price = priceTable.find((p) => p.kind === "object" && p.provider === "tripo" && p.quality === "draft")!.credits;
-    const res = await requestAs(user, `/api/scenes/${scene}/dress`, json("POST", { objectId: "deck", quality: "draft", provider: "tripo", prompt: "Oak", confirm: confirm(price) }));
+    const res = await requestAs(user, `/api/scenes/${scene}/dress`, json("POST", { objectId: "deck", quality: "draft", provider: "tripo", prompt: "Oak" }));
     expect(res.status, await res.clone().text()).toBe(202);
     return price * 1_000_000;
   };
@@ -486,8 +486,7 @@ describe("the plan as it is now", () => {
   it("names the plan before the empty wallet, and reserves nothing", async () => {
     studioJobs.charge = true;
     set("concept", "generation.kinds", ["image"]);
-    const price = priceTable.find((p) => p.kind === "object" && p.provider === "tripo" && p.quality === "draft")!.credits;
-    const dress = () => requestAs(user, `/api/scenes/${scene}/dress`, json("POST", { objectId: "deck", quality: "draft", provider: "tripo", prompt: "Oak", confirm: confirm(price) }));
+    const dress = () => requestAs(user, `/api/scenes/${scene}/dress`, json("POST", { objectId: "deck", quality: "draft", provider: "tripo", prompt: "Oak" }));
     expect(await refusal(await dress())).toMatchObject({ status: 403, reason: "not_included", entitlement: "generation.kinds" });
     await fundWallet(user.id, 50_000_000);
     expect(await refusal(await dress())).toMatchObject({ status: 403, entitlement: "generation.kinds" });
@@ -543,7 +542,7 @@ describe("the plan as it is now", () => {
     studioJobs.charge = true;
     await fundWallet(user.id, 50_000_000);
     const price = priceTable.find((p) => p.kind === "object" && p.provider === "tripo" && p.quality === "draft")!.credits;
-    const dress = () => requestAs(user, `/api/scenes/${scene}/dress`, json("POST", { objectId: "deck", quality: "draft", provider: "tripo", prompt: "Oak", confirm: confirm(price) }));
+    const dress = () => requestAs(user, `/api/scenes/${scene}/dress`, json("POST", { objectId: "deck", quality: "draft", provider: "tripo", prompt: "Oak" }));
     set("concept", "spending.credits", price);
     expect((await dress()).status).toBe(202);
     expect(await refusal(await dress())).toMatchObject({ status: 429, reason: "spend_ceiling" });

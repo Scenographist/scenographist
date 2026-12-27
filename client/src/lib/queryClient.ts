@@ -6,14 +6,6 @@ export class ApiResponseError extends Error {
   }
 }
 
-/**
- * Whether paid work may have started although the request failed: no answer
- * reached the page, the server broke off, or it says that it already has this
- * press. Any other refusal is final, and the next press is a new one.
- */
-export const mayHaveStarted = (error: unknown) =>
-  !(error instanceof ApiResponseError) || error.status >= 500 || (error.status === 409 && error.message.includes('"already_submitted"'));
-
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
     const text = (await res.text()) || res.statusText;
