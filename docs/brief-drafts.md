@@ -145,8 +145,12 @@ which loads when the first PDF opens. Everything it needs comes from the app's
 own address. A page is a flat picture of at most 5 million pixels: its scripts,
 form fields and links do nothing, and notes drawn on it are shown. The area is
 measured on the page as it is seen, after the turn and crop the file asks for.
-A locked or damaged file, or a page that cannot be drawn whole, is not shown,
-and the view says so. Damage inside a compressed picture can still pass unseen.
+A locked file, a file too damaged to open, or a page that pdf.js reports as
+broken is not shown, and the view says so. A picture it cannot read counts as
+broken on every page that uses it. Damage inside compressed data, both page
+content and pictures, is not always reported. Such a page can be shown with
+parts missing and no warning, so a page that is shown is not proof that the file
+is whole.
 
 The area is also given in words, as distances from the left and top edges. When
 the brief changed after an excerpt was read, its place is not shown.

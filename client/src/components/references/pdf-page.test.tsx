@@ -8,12 +8,16 @@ vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({ version: "1", GlobalWorkerOp
 
 const region = { left: 0.1, top: 0.2, right: 0.6, bottom: 0.5 };
 const destroy = vi.fn(async () => {}), cancel = vi.fn(), release = vi.fn();
-/** A PDF of blank A4 pages; `draw` settles the drawing of a page, and `pictures` is what the library read of its pictures. */
-const pdf = (numPages: number, draw: (page: number) => Promise<void> = async () => {}, size: Size = { width: 595, height: 842 }, pictures: unknown[] = [{}]) => ({
+/** A PDF of blank A4 pages; `draw` settles the drawing of a page, and `pictures` is what the library read of its pictures.
+ * `shared` pictures are kept for the whole file, and `uses` names those a page draws. */
+const pdf = (numPages: number, draw: (page: number) => Promise<void> = async () => {}, size: Size = { width: 595, height: 842 }, pictures: unknown[] = [{}],
+  shared: [string, unknown][] = [], uses: (page: number) => string[] = () => []) => ({
   numPages,
   getPage: async (page: number) => ({
     rotate: 0,
     objs: pictures.map((data, i) => [`img_${i}`, data]),
+    commonObjs: shared,
+    getOperatorList: async () => ({ argsArray: [null, ...uses(page).map(id => [id])] }),
     cleanup: release,
     getViewport: ({ scale }: { scale: number }) => ({ width: size.width * scale, height: size.height * scale }),
     render: () => ({ promise: draw(page), cancel }),
@@ -45,7 +49,11 @@ it("marks the place only on its own page", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
   expect(screen.queryByTestId("source-mark")).toBeNull();
   await screen.findByText("Page 3 of 3. The marked place is on page 2.");
-  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Next page" }).disabled).toBe(true);
+  // The end is said without `disabled`, which would drop keyboard focus.
+  const next = screen.getByRole<HTMLButtonElement>("button", { name: "Next page" });
+  expect([next.getAttribute("aria-disabled"), next.disabled]).toEqual(["true", false]);
+  fireEvent.click(next);
+  expect(screen.getByText("Page 3 of 3. The marked place is on page 2.")).toBeTruthy();
   expect(screen.getByRole("link", { name: "Open page 3" }).getAttribute("href")).toBe("/api/projects/p/files/f#page=3");
 });
 
@@ -89,6 +97,15 @@ it("refuses a page that cannot be drawn whole, and the others still open", async
 it("does not pass off a page with an unreadable scan as an empty one", async () => {
   show(Promise.resolve(pdf(1, undefined, undefined, [{}, null])));
   expect((await screen.findByRole("alert")).textContent).toBe("Page 1 could not be drawn whole, so it is not shown.");
+});
+
+it("refuses every page that shares an unreadable picture, and only those", async () => {
+  show(Promise.resolve(pdf(3, undefined, undefined, undefined, [["g_bad", null], ["g_good", {}]], page => page === 2 ? ["g_good"] : ["g_good", "g_bad"])));
+  expect((await screen.findByRole("alert")).textContent).toBe("Page 1 could not be drawn whole, so it is not shown.");
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  await screen.findByText("Page 2 of 3. The marked place is on page 1.");
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("Page 3 could not be drawn whole, so it is not shown.");
 });
 
 it("stops reading and drawing when it closes", async () => {

@@ -13,10 +13,10 @@ const save = async (pdf: PDFDocument) => Buffer.from(await pdf.save({ useObjectS
 const draw = (pdf: PDFDocument, page: PDFPage, operators: string) =>
   page.node.addContentStream(pdf.context.register(pdf.context.stream(operators)));
 
-/** 1 portrait, 2 landscape with the fonts, map and colours the app must supply itself, 3 turned, 4 a scan, 5 a scan that cannot be read, 6 a broken page. */
+/** 1 portrait, 2 landscape with the fonts, map and colours the app must supply itself, 3 turned, 4 a scan, 5 and 6 the same scan that cannot be read, 7 a broken page. */
 async function plan() {
   const pdf = await PDFDocument.create(), sans = await pdf.embedFont(StandardFonts.Helvetica);
-  const [cover, sheet, turned, scan, unread, broken] = [[595, 842], [842, 595], [842, 595], [595, 842], [595, 842], [595, 842]].map(size => pdf.addPage(size as [number, number]));
+  const [cover, sheet, turned, scan, unread, again, broken] = [[595, 842], [842, 595], [842, 595], [595, 842], [595, 842], [595, 842], [595, 842]].map(size => pdf.addPage(size as [number, number]));
   cover.drawText("A-101 Gallery A", { x: 60, y: 760, size: 24, font: sans });
   // A link, a field with a script and a script on opening: none may act.
   const act = pdf.context.obj({ S: "JavaScript", JS: PDFString.of("app.launchURL('https://outside.example.test/script')") });
@@ -48,9 +48,12 @@ async function plan() {
     ${text(90, 120, 13, "A-101 - Gallery A - rev 3 - metres")}`);
 
   scan.drawImage(await pdf.embedPng(readFileSync("client/public/favicon.png")), { x: 40, y: 200, width: 500, height: 500 });
-  unread.node.set(PDFName.of("Resources"), pdf.context.obj({ XObject: { P: pdf.context.register(pdf.context.stream(new Uint8Array(400).fill(7),
-    { Type: "XObject", Subtype: "Image", Width: 100, Height: 100, ColorSpace: "DeviceRGB", BitsPerComponent: 8, Filter: "DCTDecode" })) } }));
-  draw(pdf, unread, "400 0 0 400 100 200 cm /P Do");
+  const picture = pdf.context.register(pdf.context.stream(new Uint8Array(400).fill(7),
+    { Type: "XObject", Subtype: "Image", Width: 100, Height: 100, ColorSpace: "DeviceRGB", BitsPerComponent: 8, Filter: "DCTDecode" }));
+  for (const page of [unread, again]) {
+    page.node.set(PDFName.of("Resources"), pdf.context.obj({ XObject: { P: picture } }));
+    draw(pdf, page, "400 0 0 400 100 200 cm /P Do");
+  }
   draw(pdf, broken, "10 10 100 100 re f /Missing Do");
   // As heavy as a real drawing set, so the file is read in parts.
   pdf.context.register(pdf.context.stream(randomBytes(3_000_000)));
@@ -119,7 +122,7 @@ for (const [width, height, deviceScaleFactor] of [[1440, 900, 1], [390, 844, 3]]
       const open = list.getByRole("button", { name: "View page 3 here" });
       await open.press("Enter");
       const dialog = page.getByRole("dialog", { name: "The original PDF" }), status = dialog.getByRole("status");
-      await expect(status).toHaveText("Page 3 of 6, turned 90° as the file asks.");
+      await expect(status).toHaveText("Page 3 of 7, turned 90° as the file asks.");
       const sheet = dialog.getByRole("img", { name: "Page 3 of the reference PDF" });
       const covers = async () => {
         const [box, mark] = [(await sheet.boundingBox())!, (await dialog.getByTestId("source-mark").boundingBox())!];
@@ -149,22 +152,24 @@ for (const [width, height, deviceScaleFactor] of [[1440, 900, 1], [390, 844, 3]]
       // A scan, a page that cannot be drawn whole, and back through a landscape page to the first.
       const next = dialog.getByRole("button", { name: "Next page" }), previous = dialog.getByRole("button", { name: "Previous page" });
       await next.press("Enter");
-      await expect(status).toHaveText("Page 4 of 6. It holds no text that can be read, so it may be a scan. The marked place is on page 3.");
+      await expect(status).toHaveText("Page 4 of 7. It holds no text that can be read, so it may be a scan. The marked place is on page 3.");
       await expect(dialog.getByTestId("source-mark")).toHaveCount(0);
-      for (const broken of [5, 6]) {
+      for (const broken of [5, 6, 7]) {
         await next.press("Enter");
         await expect(dialog.getByRole("alert")).toHaveText(`Page ${broken} could not be drawn whole, so it is not shown.`);
         await expect(dialog.locator("canvas")).toHaveCount(0);
         await expect(dialog.getByRole("link", { name: `Open page ${broken}` })).toHaveAttribute("href", new RegExp(`#page=${broken}$`));
       }
       await expect(next).toBeDisabled();
-      for (let i = 0; i < 4; i++) await previous.press("Enter");
-      await expect(status).toHaveText("Page 2 of 6, landscape. The marked place is on page 3.");
+      await expect(next).toBeFocused();
+      for (let i = 0; i < 5; i++) await previous.press("Enter");
+      await expect(status).toHaveText("Page 2 of 7, landscape. The marked place is on page 3.");
       const landscape = (await dialog.getByRole("img", { name: "Page 2 of the reference PDF" }).boundingBox())!;
       expect(landscape.width).toBeGreaterThan(landscape.height);
       await previous.press("Enter");
-      await expect(status).toHaveText("Page 1 of 6. The marked place is on page 3.");
+      await expect(status).toHaveText("Page 1 of 7. The marked place is on page 3.");
       await expect(previous).toBeDisabled();
+      await expect(previous).toBeFocused();
       // The file's link, field and script stay inert.
       await expect(dialog.getByRole("link")).toHaveCount(1);
       await expect(dialog.locator("input, textarea, iframe, object, embed")).toHaveCount(0);
@@ -186,7 +191,7 @@ test("a locked or damaged PDF, or a page it does not have, says so and keeps the
   for (const [source, marked, words] of [
     [2, 1, "This PDF is locked with a password, so its pages cannot be shown here."],
     [3, 1, "This PDF is damaged, so its pages cannot be shown here."],
-    [4, 9, "This PDF has 6 pages, so page 9 is not in it."],
+    [4, 9, "This PDF has 7 pages, so page 9 is not in it."],
   ] as const) {
     await list.getByRole("button", { name: `Show source ${source},` }).press("Enter");
     await list.getByRole("button", { name: `View page ${marked} here` }).press("Enter");

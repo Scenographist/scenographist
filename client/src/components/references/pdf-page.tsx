@@ -7,6 +7,8 @@ import { Sheet, sheetSize, type Region } from "./sheet";
 export const MAX_PIXELS = 5_000_000;
 /** Longest side of a canvas that every browser can draw. */
 const MAX_SIDE = 8192;
+/** A focused button that became `disabled` would drop keyboard focus, so at either end it only looks and says so. */
+const endClass = "aria-disabled:cursor-default aria-disabled:opacity-50";
 
 /** What went wrong, in words. The library names its errors. */
 const reason = (error: unknown) => {
@@ -31,7 +33,8 @@ async function openPdf(url: string) {
     iccUrl: `${files}iccs/`,
     standardFontDataUrl: `${files}standard_fonts/`,
     wasmUrl: `${files}wasm/`,
-    // A page that cannot be drawn whole is refused: a missing line or size must not pass for the original.
+    // Refuse a page the library reports as broken: a missing line or size must not pass for the original.
+    // It does not report damage inside compressed data (docs/brief-drafts.md).
     stopAtErrors: true,
     // A larger scan is made smaller as it is read.
     canvasMaxAreaInBytes: MAX_PIXELS * 4,
@@ -81,7 +84,10 @@ export function PdfPage({ url, page, region }: { url: string; page: number; regi
       stop = () => { drawing.cancel(); sheet.cleanup(); };
       await drawing.promise;
       // The library leaves out a picture it cannot read, and only warns the console.
-      if (Array.from(sheet.objs).some(([, data]) => data === null)) throw new Error("A picture on the page cannot be read");
+      // One that several pages share is kept for the whole file, so look only for those this page draws.
+      const unread = Array.from(sheet.commonObjs).filter(([, data]) => data === null).map(([id]) => id);
+      const used = unread.length ? (await sheet.getOperatorList()).argsArray.flat() : [];
+      if (Array.from(sheet.objs).some(([, data]) => data === null) || unread.some(id => used.includes(id))) throw new Error("A picture on the page cannot be read");
       const words = (await sheet.getTextContent()).items.some(item => "str" in item && item.str.trim());
       if (live) setDrawn({ number, note: [
         size.width > size.height && ", landscape",
@@ -98,8 +104,8 @@ export function PdfPage({ url, page, region }: { url: string; page: number; regi
     <>
       <div className="flex flex-wrap items-center gap-2">
         {pdf && <>
-          <Button type="button" size="sm" variant="outline" disabled={number === 1} onClick={() => go(number - 1)}>Previous page</Button>
-          <Button type="button" size="sm" variant="outline" disabled={number === pdf.numPages} onClick={() => go(number + 1)}>Next page</Button>
+          <Button type="button" size="sm" variant="outline" className={endClass} aria-disabled={number === 1} onClick={() => { if (number > 1) go(number - 1); }}>Previous page</Button>
+          <Button type="button" size="sm" variant="outline" className={endClass} aria-disabled={number === pdf.numPages} onClick={() => { if (number < pdf.numPages) go(number + 1); }}>Next page</Button>
           {!failed && <Button type="button" size="sm" variant="outline" onClick={() => setNear(on => !on)}>{near ? "Fit the page" : "Enlarge"}</Button>}
         </>}
         <a className="underline" href={`${url}#page=${number}`} target="_blank" rel="noreferrer">Open page {number}</a>
