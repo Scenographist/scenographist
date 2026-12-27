@@ -2,6 +2,8 @@ import {test,expect} from '@playwright/test';
 import {build} from 'esbuild';
 import type {browserRampFixture} from '../fixtures/sound/browser-ramps';
 type Receipt=Awaited<ReturnType<typeof browserRampFixture>>;
+// The page only holds the test's own code, which is written into it: the app's content policy forbids that (#1266).
+test.use({ bypassCSP: true });
 test('native gain ramps fade in and reverse mid-mute continuously without an instantaneous target assignment',async({page,browser},info)=>{
   const bundle=await build({entryPoints:['tests/fixtures/sound/browser-ramps.ts'],bundle:true,write:false,format:'iife',globalName:'NativeRampFixture',platform:'browser'});
   await page.goto('/');await page.setContent('<button type="button">Render synthetic gain ramps</button>');await page.addScriptTag({content:bundle.outputFiles[0].text});

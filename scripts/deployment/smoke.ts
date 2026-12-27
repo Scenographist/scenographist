@@ -39,6 +39,8 @@ export const SMOKE_MESSAGES = {
   SMOKE_ANONYMOUS_API: "The anonymous API request was not denied with 401.",
   SMOKE_SHELL:
     "The root is not the application shell (a maintenance or placeholder page, or no mount element and module script).",
+  SMOKE_PAGE_HEADERS:
+    "The application shell came without its security headers, or with a policy that lets other sites frame it (client/public/_headers was not deployed or is overridden).",
   SMOKE_BUILD_ID: "The deployment does not report the expected build id.",
   SMOKE_STALE_BUNDLE:
     "The shell or its entry script belongs to a different build (stale bundle): the entry or its SHA-256 does not match the expected build.",
@@ -121,6 +123,9 @@ const utf8 = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).de
 const isHtml = (response: Response) =>
   response.status === 200 && !!response.headers.get("Content-Type")?.includes("text/html");
 
+/** The security headers the app's page must carry; set in client/public/_headers. */
+export const PAGE_HEADERS = ["Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy", "Strict-Transport-Security"] as const;
+
 export async function smoke(
   origin: string,
   expectedEnvironment = "production",
@@ -160,6 +165,8 @@ export async function smoke(
     health: false,
     unauthorized: false,
     spa: false,
+    /** What the host sent with the app's page. */
+    pageHeaders: {} as Partial<Record<(typeof PAGE_HEADERS)[number], string | null>>,
     buildId: false,
     asset: false,
     deepLink: false,
@@ -206,6 +213,18 @@ export async function smoke(
   const shell = describeShell(utf8(await readBounded(page, HTML_LIMIT)));
   if (!shell.mount || !shell.entry) throw new SmokeError("SMOKE_SHELL");
   result.spa = true;
+
+  // The page's own security headers (#1266): the host must really send them, not only the repository hold them.
+  for (const name of PAGE_HEADERS) result.pageHeaders[name] = page.headers.get(name);
+  const policy = result.pageHeaders["Content-Security-Policy"] ?? "";
+  if (
+    !/(^|;)\s*frame-ancestors '(none|self)'\s*(;|$)/.test(policy) ||
+    !/(^|;)\s*script-src 'self'/.test(policy) ||
+    result.pageHeaders["X-Content-Type-Options"] !== "nosniff" ||
+    !result.pageHeaders["Referrer-Policy"] ||
+    !result.pageHeaders["Strict-Transport-Security"]
+  )
+    throw new SmokeError("SMOKE_PAGE_HEADERS");
 
   // The deployed build id: the static manifest and the shell must both name it.
   const manifestResponse = await get("/build.json");
@@ -376,7 +395,7 @@ if (
       build, ...pins,
       hydrate: args.staticOnly ? null : browserHydration,
     });
-    console.log(JSON.stringify({releasePair:result.releasePair}));
+    console.log(JSON.stringify({releasePair:result.releasePair,pageHeaders:result.pageHeaders}));
     if (result.releasePair?.state !== "compatible") {
       console.error("ERROR RELEASE_ATTRIBUTION_UNKNOWN: source attribution is incomplete; deployment acceptance is not established.");
       process.exitCode = 1;

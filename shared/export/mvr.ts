@@ -159,8 +159,11 @@ ${dmxModes}
 </GDTF>
 `;
 }
+/** Fixed, so the same rig always gives the same bytes. The recorded default
+ * files were written on this date, so they stay valid. */
+const ARCHIVE_DATE = new Date(2026, 11, 8);
 export function gdtfFile(type: FixtureParams["type"], modes: string[], beamAngle: number, id: string, custom?: FixtureParams["authoredDmx"]) {
-  return zipSync({ "description.xml": strToU8(gdtfDescription(type, modes, beamAngle, id, custom)) }, custom ? { mtime: new Date(2000, 0, 1) } : {});
+  return zipSync({ "description.xml": strToU8(gdtfDescription(type, modes, beamAngle, id, custom)) }, { mtime: custom ? new Date(2000, 0, 1) : ARCHIVE_DATE });
 }
 function addressesFor(p: FixtureParams) {
   return [{ break: 1, universe: p.universe, address: p.address }, ...(p.authoredDmx?.additionalBreaks ?? [])]
@@ -382,7 +385,7 @@ export function rigMvr(scene: Scene, options: MvrOptions = {}) {
     const modes = Array.from(new Set(fixtures.filter((o) => fixtureProfileName(o.params as FixtureParams) === name).map((o) => (o.params as FixtureParams).mode))).sort();
     files[name] = gdtfFile(p.type, modes, p.beamAngle, stableId(`${name}/${JSON.stringify(modes)}`), p.authoredDmx);
   }
-  return zipSync(files, { level: 6 });
+  return zipSync(files, { level: 6, mtime: ARCHIVE_DATE });
 }
 /** "{u}{v}{w}{o}" → four triples, or null. */
 export function parseMatrix(text: string) {

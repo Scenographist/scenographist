@@ -6,10 +6,12 @@ This parser never follows a remote reference or authorizes downstream release.
 import argparse
 import csv
 from hashlib import sha256
+from fractions import Fraction
 from importlib import metadata
 import io
 import json
 from pathlib import Path, PurePosixPath
+import struct
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 from xml.etree import ElementTree
@@ -82,15 +84,48 @@ def check_ifc(root):
             "scheduleMetres": 2.2, "disposition": "exact-wall" if exact else "hold-opening-geometry"}
 
 
+def glb_nodes(path):
+    raw = path.read_bytes()
+    assert raw[:4] == b"glTF"
+    return json.loads(raw[20:20 + struct.unpack_from("<I", raw, 12)[0]])["nodes"]
+
+
+def check_timing(roots, seconds):
+    """The held cue and the sound source, from the two sheets, against the speaker measured in scene.glb."""
+    files = {name: {(root / "timing" / name).read_bytes() for root in roots.values()}
+             for name in ("timing.json", "cue-sheet.csv", "sound-sources.csv")}
+    assert all(len(copies) == 1 for copies in files.values()), "the four packages differ"
+    data = json.loads(files["timing.json"].copy().pop())
+    cue, = csv.DictReader(io.StringIO(files["cue-sheet.csv"].copy().pop().decode(), newline=""))
+    source, = csv.DictReader(io.StringIO(files["sound-sources.csv"].copy().pop().decode(), newline=""))
+    ticks, rate = int(cue["Ticks (705600000 per second)"]), Fraction(cue["Frames per second"])
+    at = Fraction(ticks, 705_600_000)
+    assert at == Fraction(seconds) == Fraction(cue["Time (s)"])
+    assert at * rate == int(cue["Frame"]) and at * 48_000 == int(cue["Sample at 48 kHz"])
+    saved, = data["score"]["cues"]
+    assert saved["id"] == cue["Cue ID"] and saved["trigger"] == {"type": "manual", "at": ticks}
+    emitter, = data["sound"]["emitters"]
+    assert emitter["id"] == source["Source ID"] and emitter["stem"]["sha256"] == source["Recording SHA-256"]
+    speaker, = [node for node in glb_nodes(roots["engine"] / "engine/scene.glb")
+                if node.get("extras", {}).get("id") == source["Follows object ID"]]
+    # The fixture's speaker is not turned, so the emitter's offset adds straight on.
+    expected = [a + emitter["position"][axis] for a, axis in zip(speaker["translation"], "xyz", strict=True)]
+    position = [float(source[key]) for key in ("World X (m)", "World Y (m, up)", "World Z (m)")]
+    assert all(abs(a - b) < 1e-6 for a, b in zip(position, expected, strict=True))
+    return {"receiver": "Python csv + json", "cue": cue["Cue ID"], "seconds": float(at), "frame": int(cue["Frame"]),
+            "sample48k": int(cue["Sample at 48 kHz"]), "source": source["Source ID"], "sourceM": position,
+            "disposition": "cue-and-source-readback; nothing was played"}
+
+
 STOPS = ["visit-arrival", "visit-gallery-first", "visit-dwell", "visit-gallery-return"]
 ZONES = dict(zip(STOPS, ["zone-0", "zone-1", "zone-2", "zone-1"], strict=True))
 
 
-def read_exact(paths, stops=STOPS):
-    out, routes = {}, []
+def read_exact(paths, stops=STOPS, cue_seconds=None):
+    out, routes, roots = {}, [], {}
     with TemporaryDirectory() as tmp:
         for kind, path in zip(("engine", "previs", "stage", "bim"), paths, strict=True):
-            root = Path(tmp) / kind
+            root = roots[kind] = Path(tmp) / kind
             with ZipFile(path) as archive:
                 entries = safe_entries(archive)
                 archive.extractall(root, members=entries)
@@ -109,6 +144,8 @@ def read_exact(paths, stops=STOPS):
                 record.update({"glbSha256": sha256((root / "engine/scene.glb").read_bytes()).hexdigest(),
                                "disposition": "run-engine-receiver"})
             out[kind] = record
+        if cue_seconds is not None:
+            out["timing"] = check_timing(roots, cue_seconds)
     assert routes.count(routes[0]) == 4
     return out
 
@@ -152,8 +189,9 @@ if __name__ == "__main__":
     parser.add_argument("--godot", help="optional readback from godot_readback.gd for the extracted engine GLBs")
     parser.add_argument("--blenderdmx", help="optional readback from blenderdmx_modes.py for the extracted MVR")
     parser.add_argument("--stops", nargs=4, choices=STOPS, default=STOPS, help="expected visit order, when the revision reorders the route")
+    parser.add_argument("--cue-seconds", help="also check the cue and sound files, with the held cue at this time")
     args = parser.parse_args()
-    result = read_exact(args.archives, args.stops)
+    result = read_exact(args.archives, args.stops, args.cue_seconds)
     if args.godot:
         add_godot(result, args.godot)
     if args.blenderdmx:
