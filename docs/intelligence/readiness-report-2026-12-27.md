@@ -18,12 +18,14 @@ The current state of each requirement is in the [programme register](programme-r
 | Local model | Admits one exact model and runtime, starts it, measures it | [model-admission](model-admission.md), [runtime-verification](runtime-verification.md) |
 | Evaluation | Sealed tasks, task sets fixed in advance, hidden journey suite, pilot records | [sealed-eval](sealed-eval.md), [real-task-sets](real-task-sets.md), [blind journeys](../blind-journey-suite.md), [pilot](../pilot-study-procedure.md) |
 
-## 2. Waiting for integration
+## 2. Integrated on 27 December
+
+Only the changes this report was written with. Other open pull requests are not listed here.
 
 | Change | What it adds |
 | --- | --- |
-| [#1561](https://github.com/Scenographist/scenographist/pull/1561) | An agent may run only the model and runtime that were measured. On `main` without it, a session accepts any registered model |
-| The pull request with this page | [Resource register](resource-register.md), [domain cases and sealing](sealed-cases.md), acceptance manifest |
+| [#1561](https://github.com/Scenographist/scenographist/pull/1561) | An agent may run only the model and runtime that were measured |
+| [#1562](https://github.com/Scenographist/scenographist/pull/1562) | [Resource register](resource-register.md), [domain cases and sealing](sealed-cases.md), acceptance manifest |
 
 ## 3. Evidence from made-up data only
 
