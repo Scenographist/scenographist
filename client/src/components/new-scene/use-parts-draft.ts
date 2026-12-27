@@ -18,6 +18,7 @@ import type { Scene } from "@shared/scene";
 import type { User } from "@shared/schema";
 import { NEW_PROJECT, refusal } from "./use-scene-creation";
 import { assumedAxes, type PartRow } from "./size-source";
+import type { AskFirst } from "./leave-question";
 import type { SceneForm } from "./new-scene-sheet";
 const breakdownTypes = ["set", "prop", "light", "people"] as const;
 /** GET /api/breakdowns/price: one model call, priced from the #9 table. */
@@ -70,13 +71,14 @@ export function useFreeRequest(user: User | null | undefined) {
 export type StartedList = "same" | "other" | "reading";
 export type PartsDraft = ReturnType<typeof usePartsDraft>;
 /** The parts draft: its price, its start (assisted or free), its edits and saves, and its confirmation. */
-export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose }: {
+export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose, askFirst }: {
   onClose: () => void;
   isCurrent: () => boolean;
   beforeClose: MutableRefObject<(() => Promise<boolean>) | null>;
+  askFirst: MutableRefObject<AskFirst>;
 }) {
   const {
-    mounted, user, navigate, freeRequest, keepFreeRequest, dropFreeRequest, brief, setBrief, keptText, sendBrief, keepWords,
+    mounted, user, navigate, freeRequest, keepFreeRequest, dropFreeRequest, brief, setBrief, keptText, sendBrief, keepWords, lostWords,
     projectId, setProjectId, destinationId, destinationReady, destinationTouched, destinationRestored, destinationPicks, ensureProject, refreshProjects,
     discipline, setDiscipline, references, setReferences, roomSize, partsSizeRefusal, setTyped,
     typedName, view, setView, busy, setBusy, setError,
@@ -298,7 +300,11 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
       dropFreeRequest();
       remember(runKey(draft.projectId),draft.id);
       if (!mounted.current || !isCurrent()) return;
-      if (draft.status === "confirmed" && draft.sceneId) { navigate(`/studio/${draft.sceneId}`); onClose(); return; }
+      if (draft.status === "confirmed" && draft.sceneId) {
+        const open = () => { navigate(`/studio/${draft.sceneId}`); onClose(); };
+        if (!askFirst.current("open", open)) open();
+        return;
+      }
       openDraft(draft); setProjectId(draft.projectId);
     } catch (error) {
       if (error instanceof FreeDraftError && !error.uncertain) dropFreeRequest();
@@ -381,11 +387,12 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
     setBusy(false);
     if (saved) go();
   };
-  const confirm = useCallback(async () => {
+  const openScene = useCallback(async (agreed: boolean) => {
     if (!latest.current || busy || opening.current || !takeSizes()) return;
     // Words this list was not made from stay as this device's draft.
     const lost = brief.trim() === written(latest.current.brief).trim() ? "" : keepWords();
-    if (lost) { setError(lost); return; }
+    if (lost) { setError(lostWords(lost)); return; }
+    if (!agreed && askFirst.current("open", () => void openScene(true))) return;
     opening.current = true;
     // From here the list cannot be edited, so that nothing typed over it is left behind.
     setBusy(true);
@@ -420,6 +427,7 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
       setBusy(false);
     }
   }, [busy, takeSizes, saveNow, brief, keepWords, typedName, navigate, onClose, isCurrent, user?.id]);
+  const confirm = useCallback(() => openScene(false), [openScene]);
   useShortcut({
     id: "breakdown-confirm",
     label: "Open the scene",

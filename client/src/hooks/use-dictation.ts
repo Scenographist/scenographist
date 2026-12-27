@@ -94,7 +94,8 @@ export function useDictation(onText: (said: string) => void, onProblem?: () => v
       if (again.current) { again.current = false; begin(); return; }
       if (!accepting.current) return;
       accepting.current = false;
-      live.current.onText(finals.current.trim());
+      // Words the browser had not settled when it ended were heard as well.
+      live.current.onText(said.current.trim());
       setRecording(false);
       setStopped(true);
     };

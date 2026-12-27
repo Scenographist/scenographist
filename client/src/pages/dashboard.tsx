@@ -234,6 +234,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
       brief,
       discipline,
       referenceKeys: scopedReferences.flatMap(r => r.key ? [r.key] : []),
+      referenceNames: Object.fromEntries(scopedReferences.flatMap(r => r.key ? [[r.key, r.name]] : [])),
       ...(fixedDimensions ? { fixedDimensions } : {}),
       startBreakdown: true,
     });
