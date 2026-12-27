@@ -5,6 +5,7 @@ on:
       - client/src/pages/draw.tsx
       - client/src/components/new-scene/new-scene-sheet.tsx
       - client/src/components/new-scene/brief-field.tsx
+      - client/src/components/new-scene/parts-step.tsx
       - client/src/components/new-scene/parts-table.tsx
       - client/src/components/new-scene/reference-images.tsx
       - client/src/components/new-scene/scene-form.tsx
@@ -67,6 +68,7 @@ on:
       - client/src/pages/draw.tsx
       - client/src/components/new-scene/new-scene-sheet.tsx
       - client/src/components/new-scene/brief-field.tsx
+      - client/src/components/new-scene/parts-step.tsx
       - client/src/components/new-scene/parts-table.tsx
       - client/src/components/new-scene/reference-images.tsx
       - client/src/components/new-scene/scene-form.tsx

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { fixtureOwner } from "./fixture-auth";
-import { brief, byEnter, chooseProject, listParts, reviewParts, sheet as sheetOf, toReview } from "./new-scene";
+import { brief, byEnter, chooseProject, listParts, openSceneButton, sheet as sheetOf, toReview } from "./new-scene";
 import { briefDestinationKnown } from "./brief-destination";
 import type { Breakdown } from "../../shared/breakdown";
 import type { Scene } from "../../shared/scene";
@@ -95,7 +95,7 @@ test("one brief goes through a conflict, a missing scale, a cancel and two lost 
     confirmed = await (await route.fetch()).text();
     await route.abort("failed");
   });
-  const draft = await reviewParts(page, byEnter);
+  const draft = openSceneButton(page);
   await draft.press("Enter");
   await expect.poll(() => confirmed).not.toBe("");
   await expect(draft).toBeEnabled();

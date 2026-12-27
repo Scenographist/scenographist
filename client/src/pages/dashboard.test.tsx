@@ -592,7 +592,7 @@ it("registers N, B, F, X and R with labels and opens the New scene sheet without
   fireEvent.click(screen.getByTestId("button-start-breakdown"));
   expect(await screen.findByRole("dialog")).toBeTruthy();
   const after = Array.from(document.querySelectorAll('[aria-label="Registered"] li')).map((li) => li.textContent);
-  expect(after).toContain("mod+enter|Draft blockout");
+  expect(after).toContain("mod+enter|Open the scene");
   // Letter keys are off while the sheet is open over the dashboard.
   key("f");
   expect(document.activeElement).not.toBe(screen.getByTestId("input-brief"));

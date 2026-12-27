@@ -34,7 +34,7 @@ export function WorkspaceHelpContent({onLeave}:{onLeave?:()=>void}){
         </section>
         <section className="space-y-2" aria-label="Three-room recipe">
           <h2 className="font-serif text-xl">Three-room recipe · explicit dimensions</h2>
-          <p className="text-sm">Open the recipe, choose its project, press Review brief, then Read the listed sizes. Review every row and room, Preview and Draft blockout. The boxes are proxies; their supplied sizes are not surveyed geometry. Optional photos are references, not extracted measurements. Free · 0 credits.</p>
+          <p className="text-sm">Open the recipe, choose its project, press Review brief, then Read the listed sizes. Check every part and size, then press Open the scene. The boxes are proxies; their supplied sizes are not surveyed geometry. Optional photos are references, not extracted measurements. Free · 0 credits.</p>
           <Button variant="outline" onClick={()=>{onLeave?.();openNewScene({newProject:{title:'Three-room exhibition',category:'stage-design'},brief:THREE_ROOM_BRIEF});}}>Open the three-room recipe</Button>
         </section>
         <dl className="text-sm space-y-4">{WORKSPACE_TOOLS.map(([name,inputs,outputs,availability])=><div key={name}>

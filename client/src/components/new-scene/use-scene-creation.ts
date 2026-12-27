@@ -41,7 +41,7 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
   const {
     mounted, user, navigate, projectsQuery, brief, setBrief, sendBrief, keepWords, view, setView, setProjectsMoved, refreshProjects,
     destinationId, destinationReady, setProjectId, destinationTouched, destinationRestored, newProjectTitle, setNewProjectTitle, newProjectCategory, setNewProjectCategory,
-    discipline, setDiscipline, given, setSizes, setTyped, setTemplate, emptySize, invalidSizes, sizeRefusal, busy, setBusy, setError,
+    discipline, setDiscipline, given, setSizes, setTyped, setTemplate, emptySize, invalidSizes, sizeRefusal, busy, setBusy, setError, typedName, setTypedName,
   } = form;
   const {pendingCreation,setPendingCreation,isCreationPending,clearCreation,isCreationOwner,settleCreation,recoveredCreation,refusedCreations,refuseCreation,openedCreation,beginAttempt,attemptsOf}=recovery;
   // #543: a request found unconfirmed when the sheet opens is looked up once;
@@ -53,9 +53,6 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
   const holds = (requestId?: string) => !!requestId && held.current === requestId;
   // The start the form was opened for, or was last pressed or refused.
   const [creationStart, setCreationStart] = useState<CreationStart>(initial.start ?? "blank");
-  // Null until the person names the scene: until then the sheet proposes a
-  // name the destination does not already hold.
-  const [typedName, setTypedName] = useState<string | null>(null);
   // What this sheet's own attempts of one request came to. It is read only
   // while that request is the stored one, so whatever settles the request,
   // here or behind the sheet, also ends what was said about it (#543).
@@ -292,7 +289,7 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
   // The first reply of a creation this sheet just sent is still due: the brief stays on screen meanwhile.
   const firstReplyDue = busy && !attempt && holds(pendingCreation?.requestId);
   return {
-    pendingCreation, attempt, creationCheck, firstReplyDue, sceneName, nameFor, typedName, setTypedName, nameNote,
+    pendingCreation, attempt, creationCheck, firstReplyDue, sceneName, nameFor, nameNote,
     creationStart, canCreate, empty, startOver,
   };
 }

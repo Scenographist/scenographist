@@ -32,8 +32,8 @@ const NEXT = [
   ["Start blank", "An empty scene opens in Studio, in the room size given or assumed. Your brief is kept with it, for you only."],
   ["Or review the brief", "Free, and it sends none of your words. You see what you gave and what is missing."],
   ["List the parts", "By hand, or read from a brief that lists each part with its size. Both are free and use no AI."],
-  ["Check the parts", "Every part and size can be changed. A part added by hand starts as an assumed 1 m box."],
-  ["Confirm", "Each part becomes a plain box in a new scene. No AI is used."],
+  ["Check the parts and sizes", "Each can be changed. A part added by hand starts as an assumed 1 m box."],
+  ["Open the scene", "Each part becomes a plain box in a new scene. No AI is used."],
 ] as const;
 
 /** The three room sizes, each of which may stay empty: on the form, and in the review while one is missing. */
@@ -78,9 +78,9 @@ export function SceneFormFields({ form, creation, parts, images, speech, helpId,
   const {
     units, brief, projects, projectsMoved, destination, destinationId, setProjectId, destinationTouched, destinationRestored, setDestinationPicks,
     newProjectTitle, setNewProjectTitle, setNewProjectCategory, discipline, setDiscipline, setSizes, setTyped, keepSizes, given, template, setTemplate,
-    emptySize, invalidSizes, droppedSizes, busy, setError, setView,
+    emptySize, invalidSizes, droppedSizes, busy, setError, setView, typedName, setTypedName,
   } = form;
-  const { sceneName, nameFor, typedName, setTypedName, nameNote, creationStart, canCreate, firstReplyDue, empty } = creation;
+  const { sceneName, nameFor, nameNote, creationStart, canCreate, firstReplyDue, empty } = creation;
   const project = useRef<HTMLSelectElement>(null), blank = useRef<HTMLButtonElement>(null), sample = useRef<HTMLButtonElement>(null);
   const refusal = useRefusal(form.error, busy);
   useLayoutEffect(() => { refusal.action.current = creationStart === "blank" ? blank.current : sample.current; });

@@ -1,18 +1,31 @@
+import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LengthInput } from "@/components/ui/length-input";
-import { formatLength, type DisplayUnits } from "@/lib/units";
+import type { DisplayUnits } from "@/lib/units";
 import type { Breakdown, BreakdownRow } from "@shared/breakdown";
+import { lengthInput } from "@shared/units";
+import { capital, touch } from "./scene-form";
+import { assumedAxes, sizeSources, type PartRow } from "./size-source";
 import type { PartsDraft } from "./use-parts-draft";
-/** The parts draft as an editable table, beside the brief its phrases come from. */
-export function PartsTable({ parts, breakdown, brief, units, onReview }: {
+import { axes } from "./new-scene-sheet";
+
+const headings = ["#", "Element", "Type", "Qty", "", "Where the size comes from", "Material", "In your words", ""];
+/** A cell of the table; below `xl` a part of its card, under its own caption. */
+const cell = "p-2 align-top max-xl:block max-xl:p-0";
+const wide = "max-xl:col-span-2 sm:max-xl:col-span-4";
+const Caption = ({ children }: { children: ReactNode }) => <span aria-hidden className="mb-1 block text-muted-foreground xl:hidden">{children}</span>;
+
+/** The parts of the draft, each with its sizes and where they come from, beside the brief its phrases come from. */
+export function PartsTable({ parts, breakdown, brief, units, disabled }: {
   parts: PartsDraft;
   breakdown: Breakdown;
   brief: string;
   units: DisplayUnits;
-  onReview: () => void;
+  disabled: boolean;
 }) {
-  const { saving, hover, setHover, summary, change, addRow, deleteRow, editRow, saveNow } = parts;
+  const { hover, setHover, table, addRow, deleteRow, editRow } = parts;
+  const sizeHeading = units === "imperial" ? "Size (ft & in)" : "Size (metres)";
   const active = hover === null ? null : breakdown.rows[hover]?.source;
   // Every attributed phrase, numbered like its row; the active row wins overlaps.
   const sourceMarks = (() => {
@@ -26,80 +39,10 @@ export function PartsTable({ parts, breakdown, brief, units, onReview }: {
     return kept.sort((a, b) => a.source.start - b.source.start);
   })();
   return (
-    <>
-      <div className="flex items-center justify-between">
-        <span>
-          {saving
-            ? "Saving edits…"
-            : "Draft breakdown · every cell is editable"}
-        </span>
-        <span>{summary?.elementCount ?? 0} elements</span>
-      </div>
-      <div className="grid sm:grid-cols-4 gap-3">
-        {(["period", "mood"] as const).map((key) => (
-          <label key={key}>
-            {key}
-            <Input
-              value={breakdown.header[key]}
-              onChange={(e) =>
-                change({
-                  ...breakdown,
-                  header: {
-                    ...breakdown.header,
-                    [key]: e.target.value,
-                  },
-                })
-              }
-            />
-          </label>
-        ))}
-        <label>
-          Palette
-          <Input
-            value={breakdown.header.palette.join(", ")}
-            onChange={(e) =>
-              change({
-                ...breakdown,
-                header: {
-                  ...breakdown.header,
-                  palette: e.target.value
-                    .split(",")
-                    .map((v) => v.trim())
-                    .filter(Boolean),
-                },
-              })
-            }
-          />
-          <div className="flex gap-1 mt-1">
-            {breakdown.header.palette.map((colour, i) => (
-              <span
-                key={i}
-                className="h-3 w-3 border"
-                style={{ backgroundColor: colour }}
-              />
-            ))}
-          </div>
-        </label>
-        <label>
-          Performers
-          <Input
-            type="number"
-            min="0"
-            value={breakdown.header.performerCount}
-            onChange={(e) =>
-              change({
-                ...breakdown,
-                header: {
-                  ...breakdown.header,
-                  performerCount: e.target.valueAsNumber,
-                },
-              })
-            }
-          />
-        </label>
-      </div>
-      <div className="grid lg:grid-cols-[1fr_3fr] gap-4">
-        <div role="region" aria-label="Brief source" className="border p-3 whitespace-pre-wrap leading-6">
+    <fieldset disabled={disabled} className="min-w-0 space-y-3">
+      <legend className="sr-only">Parts</legend>
+      <div className={brief ? "grid gap-4 min-[1400px]:grid-cols-[15rem_minmax(0,1fr)] min-[1400px]:items-start" : ""}>
+        {brief && <div role="region" aria-label="Brief source" tabIndex={0} className="max-h-40 overflow-y-auto border p-3 whitespace-pre-wrap break-words leading-6 min-[1400px]:max-h-[60vh]">
           {sourceMarks.length
             ? sourceMarks.map((m, k) => {
                 const from = k === 0 ? 0 : sourceMarks[k - 1].source.end;
@@ -119,52 +62,46 @@ export function PartsTable({ parts, breakdown, brief, units, onReview }: {
                 );
               })
             : brief}
-        </div>
-        <div role="region" aria-label="Breakdown elements" tabIndex={0} className="overflow-x-auto">
-          <table className="w-full min-w-[56rem] border-collapse text-left">
-            <thead>
+        </div>}
+        <div ref={table} role="region" aria-label="Breakdown elements" className="min-w-0 xl:overflow-x-auto">
+          <table className="w-full border-collapse text-left max-xl:block xl:min-w-[64rem]">
+            <thead className="max-xl:hidden">
               <tr>
-                {[
-                  "#",
-                  "Element",
-                  "Type",
-                  "Qty",
-                  units === "imperial" ? "Size (ft & in)" : "Size (metres)",
-                  "Material",
-                  "Source",
-                  "",
-                ].map((h, k) => (
-                  <th className="border-b p-2" key={k}>
-                    {h || <span className="sr-only">Actions</span>}
+                {headings.map((h, k) => (
+                  <th className="border-b p-2 font-normal text-muted-foreground" key={k}>
+                    {k === 4 ? sizeHeading : h || <span className="sr-only">Actions</span>}
                   </th>
                 ))}
               </tr>
             </thead>
-            <tbody>
+            <tbody className="max-xl:block max-xl:space-y-3">
               {breakdown.rows.map((row, i) => (
                 <tr
                   key={i}
-                  className="border-b"
+                  data-testid="part"
+                  className="border-b max-xl:grid max-xl:grid-cols-2 max-xl:gap-3 max-xl:rounded-md max-xl:border max-xl:p-3 sm:max-xl:grid-cols-4"
                   onMouseEnter={() => setHover(i)}
                   onMouseLeave={(event) => { if (!event.currentTarget.contains(document.activeElement)) setHover(null); }}
                   onFocus={() => setHover(i)}
                   onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setHover(null); }}
                 >
-                  <td className="p-2 text-muted-foreground">{i + 1}</td>
-                  <td>
+                  <td className={`${cell} text-muted-foreground max-xl:hidden`}>{i + 1}</td>
+                  <td className={`${cell} max-xl:col-span-2`}>
+                    <Caption>{i + 1} · Element</Caption>
                     <Input
                       aria-label={`Element ${i + 1}`}
-                      className="min-w-32"
+                      className={`min-w-28 ${touch}`}
                       value={row.element}
                       onChange={(e) =>
                         editRow(i, { element: e.target.value })
                       }
                     />
                   </td>
-                  <td>
+                  <td className={cell}>
+                    <Caption>Type</Caption>
                     <select
                       aria-label={`Type ${i + 1}`}
-                      className="bg-background border p-1"
+                      className={`w-full min-w-20 rounded-md border bg-background p-1 ${touch}`}
                       value={row.type}
                       onChange={(e) =>
                         editRow(i, {
@@ -177,10 +114,11 @@ export function PartsTable({ parts, breakdown, brief, units, onReview }: {
                       ))}
                     </select>
                   </td>
-                  <td>
+                  <td className={cell}>
+                    <Caption>Quantity</Caption>
                     <Input
                       aria-label={`Quantity ${i + 1}`}
-                      className="w-16"
+                      className={`xl:w-16 ${touch}`}
                       type="number"
                       min="1"
                       value={row.quantity}
@@ -189,36 +127,37 @@ export function PartsTable({ parts, breakdown, brief, units, onReview }: {
                       }
                     />
                   </td>
-                  <td>
-                    {(["width", "depth", "height"] as const).map(
-                      (axis) => (
-                        <label
-                          key={axis}
-                          className="inline-flex items-center"
-                        >
-                          <span className="sr-only">{axis}</span>
-                          <LengthInput aria-label={`${axis} ${i + 1}`} className="w-32" min={0.01} value={row.size[axis]} onCommit={v => editRow(i, {size:{...row.size,[axis]:v}})} />
-                          <span className="text-muted-foreground mr-1 whitespace-nowrap">
-                            {formatLength(row.size[axis])}
-                          </span>
+                  <td className={`${cell} ${wide}`}>
+                    <Caption>{sizeHeading}</Caption>
+                    <div className="grid grid-cols-3 gap-2 xl:min-w-56">
+                      {axes.map((axis) => (
+                        <label key={axis} className="min-w-0 text-muted-foreground">
+                          <span aria-hidden>{capital(axis)}</span>
+                          <LengthInput aria-label={`${axis} ${i + 1}`} className={`px-2 text-foreground ${touch}`} min={0.01} value={row.size[axis]} onCommit={v => editRow(i, {size:{...row.size,[axis]:v}})} />
                         </label>
-                      ),
-                    )}
+                      ))}
+                    </div>
                   </td>
-                  <td>
+                  <td className={`${cell} ${wide} outline-none xl:min-w-44`} tabIndex={-1} data-testid="size-source">
+                    <Caption>Where the size comes from</Caption>
+                    <SizeSourceCell row={row} number={i + 1} brief={brief} units={units} onKeep={(assumedSize) => editRow(i, { assumedSize })} />
+                  </td>
+                  <td className={`${cell} max-xl:col-span-2`}>
+                    <Caption>Material</Caption>
                     <Input
                       aria-label={`Material ${i + 1}`}
-                      className="min-w-28"
+                      className={`min-w-28 ${touch}`}
                       value={row.material}
                       onChange={(e) =>
                         editRow(i, { material: e.target.value })
                       }
                     />
                   </td>
-                  <td>
+                  <td className={`${cell} max-xl:col-span-2`}>
+                    <Caption>In your words</Caption>
                     <Input
                       aria-label={`Source ${i + 1}`}
-                      className="min-w-40"
+                      className={`min-w-32 ${touch}`}
                       value={row.sourcePhrase ?? ""}
                       onChange={(e) =>
                         editRow(i, {
@@ -227,20 +166,21 @@ export function PartsTable({ parts, breakdown, brief, units, onReview }: {
                       }
                     />
                     {row.assumed && (
-                      <span className="text-amber-500">assumed</span>
+                      <span className="text-muted-foreground">Not in your words</span>
                     )}
                   </td>
-                  <td>
+                  <td className={`${cell} ${wide}`}>
                     <Button
                       type="button"
-                      variant="ghost"
+                      variant="outline"
                       size="sm"
+                      className="touch:min-h-11 xl:border-0"
                       aria-label={`Delete element ${i + 1}`}
                       title={breakdown.rows.length <= 1 ? "A breakdown needs at least one element" : undefined}
-                      disabled={saving || breakdown.rows.length <= 1}
+                      disabled={breakdown.rows.length <= 1}
                       onClick={() => deleteRow(i)}
                     >
-                      ×
+                      <span aria-hidden className="max-xl:hidden">×</span><span className="xl:hidden">Delete</span>
                     </Button>
                   </td>
                 </tr>
@@ -249,19 +189,40 @@ export function PartsTable({ parts, breakdown, brief, units, onReview }: {
           </table>
         </div>
       </div>
-      <div className="flex flex-col sm:flex-row gap-3">
-        <Button type="button" variant="outline" disabled={saving} onClick={addRow}>
-          + Add element
+      <Button type="button" variant="outline" className={touch} onClick={addRow}>
+        + Add element
+      </Button>
+    </fieldset>
+  );
+}
+
+/** Where a part's three sizes come from: one line when they agree, else a line for each source. */
+function SizeSourceCell({ row, number, brief, units, onKeep }: {
+  row: PartRow;
+  number: number;
+  brief: string;
+  units: DisplayUnits;
+  onKeep: (assumedSize: PartRow["assumedSize"]) => void;
+}) {
+  const sources = sizeSources(row, brief), assumed = assumedAxes(row);
+  const kinds = Array.from(new Set(axes.map((axis) => sources[axis])));
+  // As the size fields show them, never rounded: this is what is being kept.
+  const lengths = assumed.map((axis) => lengthInput(row.size[axis], units));
+  const keep = `${new Set(lengths).size > 1 ? lengths.join(" × ") : lengths[0]}${units === "metric" ? " m" : ""}`;
+  return (
+    <>
+      {kinds.map((kind) => (
+        <p key={kind} className={kind === "Assumed" ? "text-amber-700 dark:text-amber-400" : kind === "Not recorded" ? "text-muted-foreground" : undefined}>
+          {kinds.length > 1 && `${capital(axes.filter((axis) => sources[axis] === kind).join(", "))}: `}{kind}
+        </p>
+      ))}
+      {!!assumed.length && (
+        // The button goes with its press: the cell it was in takes the focus, and says what the sizes are now.
+        <Button type="button" variant="outline" size="sm" className="mt-1 h-auto whitespace-normal px-2 touch:min-h-11" aria-label={`Keep ${keep}, element ${number}`}
+          onClick={(e) => { e.currentTarget.closest("td")?.focus(); onKeep({}); }}>
+          Keep {keep}
         </Button>
-        <Button
-          disabled={saving}
-          onClick={async () => {
-            if (await saveNow()) onReview();
-          }}
-        >
-          Review confirmation
-        </Button>
-      </div>
+      )}
     </>
   );
 }

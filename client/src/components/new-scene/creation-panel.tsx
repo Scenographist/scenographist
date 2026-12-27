@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { Button } from "@/components/ui/button";
 import { CURRENT_SAMPLE, FREE_SAMPLES, type FreeSample, type SceneCreation } from "@shared/scene-creation";
 import type { Project } from "@shared/schema";
@@ -31,14 +31,15 @@ const clock = (at: Date) => at.toLocaleTimeString([], { hour: "2-digit", minute:
  * A refusal on a phone could land outside the scrolled sheet, with focus lost
  * to the dialog with the button that was busy (#543 F10). Its alert speaks
  * once by itself; bring it into view and give lost focus back to the action.
+ * While a field in `typing` has the focus, the page stays where it is.
  */
-export function useRefusal(error: string, busy: boolean) {
+export function useRefusal(error: string, busy: boolean, typing?: RefObject<HTMLElement>) {
   const alert = useRef<HTMLDivElement>(null), action = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (!error || busy) return;
     const at = document.activeElement;
     if (!at || at === document.body || at.getAttribute("role") === "dialog") action.current?.focus({ preventScroll: true });
-    alert.current?.scrollIntoView?.({ block: "nearest" });
+    if (!typing?.current?.contains(at)) alert.current?.scrollIntoView?.({ block: "nearest" });
   }, [error, busy]);
   return { alert, action };
 }

@@ -1,0 +1,95 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { fixtureOwner } from './fixture-auth';
+import { chooseProject, listParts, openForm, openSceneButton, sheet } from './new-scene';
+
+// One step from the parts to the scene (#353): what each size says about itself, and
+// that a size typed and never left is saved or stops the way on, at a desk and on a phone.
+type Size = { width: number; depth: number; height: number };
+type Row = { element: string; size: Size; assumedSize?: Partial<Size>; source?: unknown; assumed?: unknown };
+const VIEWS = [[1440, 900], [390, 844]] as const;
+const newProject = async (page: Page, title: string) => await (await page.request.post('/api/projects', { data: { title, category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
+const scenes = async (page: Page, id: string) => await (await page.request.get(`/api/projects/${id}/scenes`)).json() as { id: string }[];
+async function sound(page: Page) {
+  expect(await sheet(page).evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+  const { violations } = await new AxeBuilder({ page }).include('[role=dialog]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+  expect(violations.map((v) => ({ id: v.id, nodes: v.nodes.map((n) => n.target) }))).toEqual([]);
+}
+
+for (const [width, height] of VIEWS) test(`a size still being typed is saved by ⌘/Ctrl+Enter, and one that cannot be read opens nothing, at ${width}px`, async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width, height });
+  await fixtureOwner(context, `parts-typed-${width}`);
+  const { id } = await newProject(page, 'Synthetic gallery study');
+  await openForm(page);
+  await chooseProject(page, id);
+  await listParts(page, 'manual');
+  const wide = sheet(page).getByLabel('width 1', { exact: true });
+  await expect(wide).toHaveValue('1');
+  // This version's server records nothing about a size, so nothing is said.
+  await expect(page.getByTestId('size-source')).toHaveText(/Not recorded$/);
+  await sound(page);
+  const confirms: string[] = [];
+  page.on('request', (r) => { if (r.url().endsWith('/confirm')) confirms.push(r.url()); });
+
+  await wide.fill('wide');
+  await wide.press('ControlOrMeta+Enter');
+  await expect(wide).toBeFocused();
+  await expect(sheet(page).getByRole('alert')).toContainText('Enter a valid length');
+  await openSceneButton(page).click();
+  await expect(wide).toBeFocused();
+  await expect(wide).toHaveValue('wide');
+  expect(confirms).toEqual([]);
+  expect(await scenes(page, id)).toEqual([]);
+
+  await wide.fill('2.4');
+  await wide.press('ControlOrMeta+Enter');
+  await expect(page).toHaveURL(/\/studio\//);
+  const made = await scenes(page, id);
+  expect(made).toHaveLength(1);
+  expect(confirms).toHaveLength(1);
+  const scene = await (await page.request.get(`/api/scenes/${made[0].id}`)).json() as { objects: { size: Size }[] };
+  expect(scene.objects.map((o) => o.size)).toEqual([{ width: 2.4, depth: 1, height: 1 }]);
+});
+
+for (const [width, height] of VIEWS) test(`recorded marks fill the column, hold nothing up, and the typed name is kept, at ${width}px`, async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width, height });
+  await fixtureOwner(context, `parts-marks-${width}`);
+  const { id } = await newProject(page, 'Synthetic gallery study');
+  const brief = 'A gallery with two oak benches, each 1.8 m wide, and a tall lamp by the way in.';
+  const one = { type: 'prop', quantity: 1, material: 'oak' }, box = { width: 1, depth: 1, height: 1 };
+  const made = await page.request.post('/api/breakdowns/manual', { data: { projectId: id, brief, discipline: 'stage', rows: [
+    { ...one, element: 'Bench', quantity: 2, size: { width: 1.8, depth: 0.45, height: 1 }, sourcePhrase: 'two oak benches' },
+    { ...one, element: 'Lamp', size: box, sourcePhrase: 'a tall lamp' }] } });
+  const draft = await made.json() as { id: string };
+  // A recording of a server that keeps `assumedSize`: the marks are laid over this Worker's own answers, and never reach it.
+  let marks: (Partial<Size> | undefined)[] = [{ height: 1 }, box];
+  await page.route(`**/api/breakdowns/${draft.id}`, async (route) => {
+    const body = route.request().postDataJSON() as { rows?: Row[] } | null;
+    if (body?.rows) marks = body.rows.map((row) => row.assumedSize);
+    const response = await route.fetch(body?.rows ? { postData: { ...body, rows: body.rows.map(({ assumedSize: _mark, ...row }) => row) } } : {});
+    const json = await response.json() as { rows: Row[] };
+    await route.fulfill({ response, json: { ...json, rows: json.rows.map((row, i) => ({ ...row, assumedSize: marks[i] })) } });
+  });
+  await openForm(page);
+  await page.evaluate(([project, list]) => sessionStorage.setItem(`breakdown-draft:${project}`, list), [id, draft.id]);
+  await chooseProject(page, id);
+  const from = page.getByTestId('size-source');
+  await expect(from.nth(0).locator('p')).toHaveText(['Width: From your words', 'Depth: Set by you', 'Height: Assumed']);
+  await expect(from.nth(1).locator('p')).toHaveText(['Assumed']);
+  await expect(page.getByTestId('size-count')).toHaveText('2 parts · 2 with assumed sizes');
+  await sound(page);
+
+  await from.nth(0).getByRole('button', { name: 'Keep 1 m, element 1' }).click();
+  await expect(from.nth(0)).toBeFocused();
+  await expect(from.nth(0).locator('p')).toHaveText(['Width: From your words', 'Depth, height: Set by you']);
+  await expect(page.getByTestId('size-count')).toHaveText('2 parts · 1 with assumed sizes');
+  await sheet(page).getByLabel('Scene name', { exact: true }).fill('Bench study');
+  await openSceneButton(page).click();
+  await expect(page).toHaveURL(/\/studio\//);
+  expect(marks).toEqual([{}, box]);
+  const all = await scenes(page, id);
+  expect(all).toHaveLength(1);
+  expect(await (await page.request.get(`/api/scenes/${all[0].id}`)).json()).toMatchObject({ title: 'Bench study', objects: [{ name: 'Bench 1' }, { name: 'Bench 2' }, { name: 'Lamp' }] });
+});
