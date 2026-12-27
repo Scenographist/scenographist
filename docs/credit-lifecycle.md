@@ -65,7 +65,8 @@ monthly credits are granted and nothing is sold until those values exist.
 
 Every paid Studio action (dress, dress all, world, split, layout, retry, regenerate) takes
 `confirm: { credits, operationId }`: the price the person saw and a new id for that press.
-Images already did. A command sends `credits` in its `guard`.
+Images already did. A command sends `credits` in its `guard`. A scene's retry-failed takes one
+`confirm` per job id; a job without one is skipped while charging is on.
 
 | Answer | Reason | Meaning |
 | --- | --- | --- |

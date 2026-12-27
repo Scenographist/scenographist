@@ -10,8 +10,10 @@ import type { JobDetail, JobTree, JobSceneGroup } from "../../shared/schema";
 // Stand-in for #9's retryJob with the contract that issue defines: a new row
 // from the stored request, superseded_by on the old row, one queue message.
 const sent: string[] = [];
+const agreed: unknown[] = [];
 const app = createApp(undefined, {
-  retry: async (e, userId, jobId) => {
+  retry: async (e, userId, jobId, confirm) => {
+    agreed.push(confirm);
     const id = `retry-${jobId}`;
     const old = await e.DB.prepare("SELECT * FROM generation_jobs WHERE id=? AND user_id=?").bind(jobId, userId).first<{ scene_id: string; object_id: string; kind: string }>();
     await insertJobRow({ id, userId, sceneId: old!.scene_id, objectId: old!.object_id, kind: old!.kind, status: "queued" });
@@ -33,6 +35,7 @@ beforeEach(async () => {
   await resetDatabase();
   await ensureDressColumns();
   sent.length = 0;
+  agreed.length = 0;
   a = await sceneFor("jobs-a@example.test", "stage");
   b = await sceneFor("jobs-b@example.test", "stage");
   await ops(a.user, a.scene, [
@@ -117,6 +120,16 @@ describe("retry failed", () => {
     const tree = (await (await call(a.user, "/api/jobs/tree")).json()) as JobTree;
     expect(tree.scenes[0].summary.objectsTotal).toBe(3);
     expect(tree.active).toBe(true);
+  });
+  it("passes on the price confirmed for each job, and none for a job that was not shown", async () => {
+    await insertJobRow({ id: "j-unseen", userId: a.user.id, sceneId: a.scene.id, objectId: "lamp", status: "failed", createdAt: new Date(Date.UTC(2026, 11, 6)).toISOString() });
+    const confirm = { credits: 3, operationId: crypto.randomUUID() };
+    const retry = (body: unknown) => call(a.user, `/api/scenes/${a.scene.id}/jobs/retry-failed`, json("POST", body));
+    expect((await retry({ confirm: { "j-table": { credits: 0, operationId: "short" } } })).status).toBe(400);
+    expect(sent).toEqual([]);
+    expect((await retry({ confirm: { "j-table": confirm } })).status).toBe(200);
+    expect(sent).toEqual(["retry-j-table", "retry-j-unseen"]);
+    expect(agreed).toEqual([confirm, undefined]);
   });
   it("another user's scene returns 404, and without a retry service the route answers 503", async () => {
     expect((await call(b.user, `/api/scenes/${a.scene.id}/jobs/retry-failed`, { method: "POST" })).status).toBe(404);
