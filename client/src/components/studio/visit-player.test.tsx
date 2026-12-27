@@ -108,6 +108,16 @@ it("waits at a manual cue until Go, and passes the ones it is moved beyond", () 
   expect([v.time(), screen.getByRole("status").textContent]).toEqual(["00:05", "Waiting at Bell. Go starts it."]);
 });
 
+it("calls a cue without a name by its place among the cues that play", () => {
+  const bare = (c: Score["cues"][number]) => ({ ...c, label: undefined });
+  const v = show(scene([bare(cue("room", 0, { trigger: { type: "zone-entry", zoneId: "z", after: 0, rearm: "once" } } as never)), bare(cue("one", 1)), bare(go("two", 2))]));
+  expect(v.text()).toEqual(["Before the first cue · Cue 1 at 00:01"]);
+  press("Play visit"); v.run(3);
+  expect([v.text(), screen.getByRole("status").textContent]).toEqual([["Cue 1 of 2"], "Waiting at Cue 2. Go starts it."]);
+  press("Go");
+  expect([v.text(), v.said]).toEqual([["Cue 2 of 2"], ["Cue 1 of 2: Bench.", "Cue 2 of 2: Bench."]]);
+});
+
 it("pauses instead of jumping when the page was away, and says so until it moves", () => {
   const v = show(scene(three()));
   press("Play visit"); v.run(1); v.jump(60_000);

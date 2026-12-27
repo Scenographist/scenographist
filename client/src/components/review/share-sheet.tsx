@@ -263,7 +263,7 @@ export function ShareSheet({
               {takes.data && takeList.length === 0 && (
                 <p className="text-xs text-muted-foreground">{commentObjectId ? "No takes yet. Close this sheet and save a take with T before commenting." : "No takes yet. Creating a link saves one from the scene as it is now."}</p>
               )}
-              {(stopNotes || (commentTake.error && !commentObjectId)) && <p className="text-xs text-muted-foreground" data-testid="share-stop-notes">{commentTake.error ? "Could not check this take for stop notes. Clients will see any it has." : "Clients will see the notes written for the stops in this take."}</p>}
+              {(stopNotes || (pickedTake && (commentTake.isPending || commentTake.error) && !commentObjectId)) && <p className="text-xs text-muted-foreground" data-testid="share-stop-notes">{commentTake.error ? "Could not check this take for stop notes. Clients will see any it has." : stopNotes ? "Clients will see the notes written for the stops in this take." : "Checking this take for stop notes. Clients will see any it has."}</p>}
             </div>
           )}
           <div className="grid grid-cols-2 gap-3">

@@ -123,9 +123,11 @@ export const VisitPlayer = forwardRef<VisitHandle, {
   };
   const caption = (id: string) => captions.find((c) => c.id === id);
   const number = (id: string) => cues.findIndex((c) => c.id === id) + 1;
+  /** A cue that plays, by name or else by the number it is shown with. */
+  const name = (id: string) => caption(id)?.label ?? `Cue ${number(id)}`;
   const speak = (id: string) => {
     const c = caption(id);
-    return c ? `Cue ${number(id)} of ${cues.length}, ${c.label}${c.line ? `. ${c.line}` : ""}${c.objects.length ? `: ${c.objects.map((o) => o.name).join(", ")}` : ""}.` : "";
+    return c ? `Cue ${number(id)} of ${cues.length}${c.label ? `, ${c.label}` : ""}${c.line ? `. ${c.line}` : ""}${c.objects.length ? `: ${c.objects.map((o) => o.name).join(", ")}` : ""}.` : "";
   };
   /** Moving there passes the holds on the way, as somebody pressing Go at each would have. */
   const move = (to: number, hold = false) => {
@@ -199,7 +201,7 @@ export const VisitPlayer = forwardRef<VisitHandle, {
   if (!visit) return null;
 
   const touch = mobile ? "min-h-11" : undefined;
-  const held = shown.held ? caption(shown.held)?.label : null;
+  const held = shown.held ? name(shown.held) : null;
   const now = shown.ids.map(caption).filter((c): c is CueCaption => !!c);
   const objects = Array.from(new Map(now.flatMap((c) => c.objects).map((o) => [o.id, o])).values());
   const first = steps[0];
@@ -209,13 +211,13 @@ export const VisitPlayer = forwardRef<VisitHandle, {
         const again = i > 0 && now[i - 1].stop === c.stop && now[i - 1].line === c.line;
         return (
           <div key={c.id} className="space-y-0.5 [overflow-wrap:anywhere]" data-testid="guided-caption-text">
-            <p>Cue {number(c.id)} of {cues.length} · {c.label}</p>
+            <p>Cue {number(c.id)} of {cues.length}{c.label && ` · ${c.label}`}</p>
             {!again && c.stop && <p className="text-muted-foreground">{c.stop}</p>}
             {!again && c.line && <p className="text-sm text-foreground">{c.line}</p>}
             {!again && c.viewpoint && <p>{c.viewpoint}</p>}
           </div>
         );
-      }) : first && <p data-testid="guided-caption-text">Before the first cue · {caption(first.ids[0])?.label} at {minutes(first.at)}</p>}
+      }) : first && <p data-testid="guided-caption-text">Before the first cue · {name(first.ids[0])} at {minutes(first.at)}</p>}
       {/* The desktop list is narrow: the slider takes a row of its own there. */}
       <div className={cn("flex items-center gap-x-2", !mobile && "flex-wrap gap-y-1")} data-testid="guided-visit">
         <Button size="sm" variant="outline" type="button" className={cn("shrink-0", touch)} disabled={!ready} onClick={toggle}>
@@ -249,7 +251,7 @@ export const VisitPlayer = forwardRef<VisitHandle, {
       {visit.skipped.length > 0 && (
         <details className="text-muted-foreground" data-testid="guided-visit-skipped">
           <summary className={cn("cursor-pointer", mobile && "flex min-h-11 items-center")}>{visit.skipped.length} {visit.skipped.length === 1 ? "cue does" : "cues do"} not play here</summary>
-          <ul className="[overflow-wrap:anywhere]">{visit.skipped.map((s) => <li key={s.id}>{caption(s.id)?.label ?? s.id}: {s.why}</li>)}</ul>
+          <ul className="[overflow-wrap:anywhere]">{visit.skipped.map((s) => <li key={s.id}>{caption(s.id)?.label ?? "One cue"}: {s.why}</li>)}</ul>
         </details>
       )}
     </div>

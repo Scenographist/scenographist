@@ -276,6 +276,22 @@ it("shares the newest take when another screen kept an older list", async () => 
   expect(posts[0].takeId).toBe("take-2");
 });
 
+it("says that clients will see any stop notes while the take is still being checked", async () => {
+  const snapshot = harbourLight({ width: 40, depth: 20, height: 4 });
+  delete snapshot.settings[PLAYBACK_SETTINGS_KEY];
+  let answer = () => {};
+  const wait = new Promise<void>((done) => { answer = done; });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/api/takes/take-2")) { await wait; return respond(200, { ...take(2), snapshot }); }
+    return respond(200, url.endsWith("/takes") ? { takes: [take(2)] } : []);
+  }));
+  render(<QueryClientProvider client={queryClient}><ShareSheet open onOpenChange={() => {}} sceneId="s1" /></QueryClientProvider>);
+  await waitFor(() => expect(screen.getByTestId("share-create")).toHaveProperty("disabled", false));
+  expect(screen.getByTestId("share-stop-notes").textContent).toBe("Checking this take for stop notes. Clients will see any it has.");
+  answer();
+  await waitFor(() => expect(screen.queryByTestId("share-stop-notes")).toBeNull());
+});
+
 it("says that clients will see stop notes only when the chosen take's visit shows some", async () => {
   const visit = harbourLight({ width: 40, depth: 20, height: 4 });
   const bare = structuredClone(visit);

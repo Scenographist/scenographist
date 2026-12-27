@@ -85,8 +85,8 @@ export const roomLine = (group: RoomGroup | undefined) => (group?.id ? [group.la
 
 export interface CueCaption {
   id: string;
-  /** The cue's label, or "Cue n" when it has none. */
-  label: string;
+  /** The cue's written name. Only the player knows its number: not every cue plays. */
+  label?: string;
   /** Where the visitor is: "Stop 2 · Archive", and that stop's own id. */
   stop?: string;
   stopId?: string;
@@ -115,7 +115,7 @@ export function cueCaptions(scene: Pick<Scene, "settings" | "objects">): CueCapt
   const at = (cue: (typeof score.cues)[number]) => ("at" in cue.trigger ? cue.trigger.at : cue.trigger.after);
   return [...score.cues]
     .sort((a, b) => at(a) - at(b) || a.order - b.order || a.id.localeCompare(b.id))
-    .map((cue, index) => {
+    .map((cue) => {
       const targets = new Set(cue.changes.flatMap((change) => {
         const track = tracks.get(change.trackId);
         // A light or a camera is a scene object too; zones, stops and media are not.
@@ -129,7 +129,7 @@ export function cueCaptions(scene: Pick<Scene, "settings" | "objects">): CueCapt
         ...(stop ? { stop: `Stop ${stop.number} · ${stop.zoneName}`, stopId: stop.id } : {}),
         ...(beat?.intent.trim() ? { line: beat.intent.trim() } : {}),
         ...(beat?.viewpoint.trim() ? { viewpoint: beat.viewpoint.trim() } : {}),
-        label: cue.label?.trim() || `Cue ${index + 1}`,
+        ...(cue.label?.trim() ? { label: cue.label.trim() } : {}),
         objects: scene.objects.filter((object) => targets.has(object.id)).map((object) => ({ id: object.id, name: object.name })),
       };
     });

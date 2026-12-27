@@ -185,7 +185,7 @@ test('links sent before the release play the visit without stop notes; new links
       else await expect(text).toContainText(notes[1]);
       // A comment link named its cues before, in the form for a cue comment.
       const named = !old || access === 'comment';
-      await expect(text).toContainText(named ? labels[1] : 'Cue 2 of 3 · Cue 2');
+      await expect(text).toContainText(named ? `Cue 2 of 3 · ${labels[1]}` : 'Cue 2 of 3Stop 2');
       expect(body.includes(labels[1])).toBe(named);
       if (access === 'comment') await expect(page.getByLabel('Cue to comment on').locator('option')).toContainText(['Choose a cue', ...labels]);
       const name = `review-visit-${old ? 'old' : 'new'}-${access}`;
