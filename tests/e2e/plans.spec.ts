@@ -21,6 +21,12 @@ for (const [width, height] of [[1440, 900], [1024, 768], [390, 844], [320, 844]]
     await expect(page.getByText('Everything else still works')).toBeVisible();
     await expect(page.getByTestId('button-plan-studio')).toBeDisabled();
     await page.screenshot({ path: info.outputPath(`plans-unavailable-${width}.png`), fullPage: true });
+    // A second failure leaves the keyboard on the button.
+    const again = page.waitForResponse('**/api/stripe/products');
+    await page.getByTestId('button-retry-prices').press('Enter');
+    await again;
+    await expect(page.getByTestId('button-retry-prices')).toHaveText('Try loading prices again');
+    await expect(page.getByTestId('button-retry-prices')).toBeFocused();
     listed = true;
     await page.getByTestId('button-retry-prices').click();
     await expect(page.getByRole('button', { name: /^Choose Studio · \$12 a month/ })).toBeEnabled();

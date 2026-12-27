@@ -17,7 +17,8 @@ export const PLANS: ReadonlyArray<{ id: PlanTier; name: string; description: str
   {
     id: "studio",
     name: "Studio",
-    // No route or tool asks for a paid plan yet, so a buyer must be able to read that first.
+    // A project's level is checked against the plan (POST /api/projects), but no level changes
+    // a tool yet, so a buyer must be able to read that first.
     description: "For regular work. Today it has the same tools as Concept.",
     includes: ["Everything in Concept", "No monthly tokens yet"],
     open: true,

@@ -161,7 +161,8 @@ export async function runPlanAction(action: PlanAction, go: (url: string) => voi
  * environment). That is not a passing error: say payment is unavailable
  * rather than asking the user to try again.
  */
-export const BILLING_UNAVAILABLE_MESSAGE = "Payment is unavailable: billing is not set up yet. Nothing was charged.";
+export const BILLING_NOT_SET_UP = "Payment is unavailable: billing is not set up yet.";
+export const BILLING_UNAVAILABLE_MESSAGE = `${BILLING_NOT_SET_UP} Nothing was charged.`;
 
 export function isBillingUnavailable(error: unknown): boolean {
   return error instanceof Error && error.message.startsWith("503:");

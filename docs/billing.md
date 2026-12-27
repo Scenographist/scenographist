@@ -15,10 +15,21 @@ Two ways to Production are outside this code. The owner closes them in Stripe:
 - Take Production out of the plans a customer may switch to in the billing portal's settings.
 - Expire open Production checkout pages, or wait: a page already open can be paid for up to an hour.
 
+Right after the release, also look for checkouts it left unfinished. The app allows one unresolved checkout
+per account, so a Production one also blocks Studio (409):
+
+1. In the R2 bucket, list `billing-checkouts/` and open the records whose `priceId` is the Production price.
+2. If `session` is filled in, expire that session in Stripe, unless it is already paid. After that the
+   account can buy Studio once the record's `expiresAt` has passed.
+3. If `session` is null, Stripe's reply was lost and the record never clears by itself. Find the account's
+   Checkout session in Stripe by its `userId` metadata and expire it if it is open. Delete the record only
+   when Stripe shows no open or paid session for that account; otherwise a second payment is possible.
+
 **Owner's decision, 26 December 2026:** trial price for Studio is $29 a month with 500 tokens. Extra tokens:
 100 for $6, 500 for $30, 1,000 for $60. Production waits until teams exist. Nothing charges until payments
 are fully tested in Stripe test mode. What each paid action costs, the spending limit and tax are not decided.
-No plan gives tokens yet, so no screen shows these amounts, and no route asks for a paid plan's tools yet.
+No plan gives tokens yet, so no screen shows these amounts. `POST /api/projects` refuses a project level
+above the account's plan, but the level changes no tool yet.
 
 ## Webhook replay and ordering (#132)
 
