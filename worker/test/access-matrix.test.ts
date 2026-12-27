@@ -108,6 +108,8 @@ const ACCESS: Record<string, Access> = {
   "GET /api/admin/credits/held": "admin",
   "POST /api/admin/credits/settle": "admin",
   "POST /api/admin/users/:userId/end-access": "admin",
+  "GET /api/admin/world-copies": "admin",
+  "POST /api/admin/world-copies": "admin",
   "GET /api/admin/fleet": "admin",
 
   "POST /api/logout": "session",

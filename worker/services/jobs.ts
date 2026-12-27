@@ -11,7 +11,7 @@ import { toJob, type JobRow } from "../db/rows";
 import { id, now } from "../lib/ids";
 import { ApiError, notFound } from "../lib/errors";
 import { requiresReconciliation } from "../lib/job-reconciliation";
-import { assertProvider, isProviderId, type ProviderId } from "./providers";
+import { assertProvider, assertProviderOpen, isProviderId, type ProviderId } from "./providers";
 import { findAdapter, requireAdapter } from "./adapters";
 import { priceFor } from "./pricing";
 import { releaseUnwrittenJob, requireStudioPrice, reserveJobCredits, settleJobCredits } from "./job-credits";
@@ -40,6 +40,7 @@ export function quoteJob(env: Env, request: GenerationRequest) {
   if (!provider) throw new ApiError(400, "Generation requires an explicit provider");
   if (!isProviderId(provider))
     throw new ApiError(400, `Unknown provider ${provider}`);
+  assertProviderOpen(provider, kind);
   assertProvider(provider, undefined, kind);
   requireAdapter(env, kind, provider);
   const q = quality(request);
