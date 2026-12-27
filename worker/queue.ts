@@ -402,6 +402,8 @@ export async function startJob(
       input.imageUrl = await referenceImage(env, job.userId, job.referenceKey);
     if ("modelKey" in job && job.modelKey)
       input.file = await modelFile(env, job.userId, job.modelKey);
+    // Again after the read: a check withdrawn meanwhile still stops it.
+    await requireUsableFiles(env, job.userId, filesNamed(job));
     await assertJobSource(env, { ...job, kind });
   } catch (error) {
     // Input preparation made no provider call, so retry is safe.

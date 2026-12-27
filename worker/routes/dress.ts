@@ -154,7 +154,7 @@ dress.post("/api/scenes/:id/dress-all", async (c) => {
   );
   // Refuse the whole run before any row when a provider is not configured or a file is withdrawn.
   for (const p of planned) quoteJob(c.env, p.request);
-  await requireUsableFiles(c.env, userId, planned.flatMap((p) => filesNamed(p.request)));
+  for (const p of planned) await requireUsableFiles(c.env, userId, filesNamed(p.request), sceneObject(scene, p.objectId));
   const batchId = id("batch");
   const jobs = [];
   for (const p of planned)

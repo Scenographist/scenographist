@@ -14,6 +14,7 @@ import { objectId as newObjectId } from "../lib/ids";
 import { ownedScene, writeScene } from "../services/scene";
 import { readScene } from "../services/takes";
 import { insertJob, objectJobs, quoteJob } from "../services/jobs";
+import { filesNamed, requireUsableFiles } from "../services/file-scan";
 import { requireAdapter, updateWorldNode } from "../services/adapters";
 import { CREDIT, estimate } from "../services/pricing";
 import { blockoutLayout, layoutPrompt } from "../services/worldLayout";
@@ -147,6 +148,8 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
     request: { source: input.source, textPrompt, name },
   };
   quoteJob(c.env, request as GenerationRequest);
+  // Before the scene is changed: a refusal must not leave a world in it.
+  await requireUsableFiles(c.env, userId, filesNamed(request));
   const generationTag = crypto.randomUUID();
   const node = await putWorld(c.env, userId, scene, input.worldId, name, {
     source: input.source,

@@ -117,11 +117,12 @@ export async function storedFileRevoked(env: Pick<Env, "DB">, userId: string, ke
   return !!file && projectFileRevoked(env, userId, file[1], file[2]);
 }
 
-/** Refuse work that would send a withdrawn file to a provider. */
-export async function requireUsableFiles(env: Pick<Env, "DB">, userId: string, keys: string[]): Promise<void> {
+/** Refuse work that would send a withdrawn file to a provider. `object` says which of several objects it is for. */
+export async function requireUsableFiles(env: Pick<Env, "DB">, userId: string, keys: string[], object?: { id: string; name: string }): Promise<void> {
   for (const key of new Set(keys))
     if (await storedFileRevoked(env, userId, key))
-      throw new ApiError(422, "The safety check of this file was withdrawn, so it cannot be used. Choose another file.", { reason: "file_rejected" });
+      throw new ApiError(422, `The safety check of ${object ? `the file for "${object.name}"` : "this file"} was withdrawn, so it cannot be used. Choose another file.`,
+        { reason: "file_rejected", ...(object ? { objectId: object.id } : {}) });
 }
 
 /** Withdraw every passed or pending check of one project file. Internal: no route calls it yet. */

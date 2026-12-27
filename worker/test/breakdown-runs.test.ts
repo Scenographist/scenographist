@@ -9,6 +9,7 @@ import { createApp } from "../index";
 import { registerUser, requestAs, json, resetDatabase, type TestUser } from "./helpers";
 import type { Breakdown } from "../../shared/breakdown";
 import type { Scene } from "../../shared/scene";
+import { revokeProjectFile } from "../services/file-scan";
 import { overrideProvider } from "../services/providers";
 import { priceTable } from "../services/pricing";
 import {
@@ -117,6 +118,24 @@ it("sends readable reference images to the vision model once its row is confirme
   expect(runs[0].images).toEqual([`data:image/png;base64,${btoa(String.fromCharCode(...pngBytes))}`]);
   // Rows from images still carry the assumed tag unless the brief has the phrase.
   expect(b.rows[0].assumed).toBe(false);
+});
+
+it("does not send an image whose safety check is withdrawn while it is read (#363)", async () => {
+  restore.push(overrideProvider("workersai-vision", { termsStatus: "confirmed", checkedOn: "2026-12-07", doc: "vision" }));
+  const digest = "a".repeat(64), key = `users/${user.id}/projects/${projectId}/files/${digest}`;
+  await env.BUCKET.put(key, pngBytes, { httpMetadata: { contentType: "image/png" } });
+  await env.DB.prepare(`INSERT INTO project_media_versions (project_id,tenant_id,source_id,revision,digest,byte_length,policy_version,verifier,media_type,state,attempts,created_at,updated_at)
+    VALUES (?,?,'project-file:synthetic:image/png',?,?,3,'v','synthetic','image/png','released',1,1,1)`).bind(projectId, user.id, digest, digest).run();
+  const get = env.BUCKET.get.bind(env.BUCKET) as (name: string, options?: unknown) => Promise<unknown>;
+  // The first read only looks at the header; the second reads the whole image.
+  const spy = vi.spyOn(env.BUCKET, "get").mockImplementation((async (name: string, options?: unknown) => {
+    const object = await get(name, options);
+    if (name === key && !options) await revokeProjectFile(env, user.id, projectId, digest);
+    return object;
+  }) as never);
+  const res = await call("/api/breakdowns", json("POST", input([key])));
+  spy.mockRestore();
+  expect([res.status, runs]).toEqual([422, []]);
 });
 
 it("retries a failed run once, with its stored brief", async () => {
