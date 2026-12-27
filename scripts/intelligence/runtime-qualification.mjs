@@ -12,12 +12,14 @@
 //   node scripts/intelligence/runtime-qualification.mjs run    [options]   measure, and print the report
 // Options: --registry --weights <dir> --admission --license <text file> --runtime <program> --approved <digest from the owner>
 //          --kill-switch <file that must contain "released"> [--gpu-csv <file>] [--repetitions n] [--out <file>]
+//          [--cases domains | --cases <file> --seal <file> --seal-approved <digest from the owner>]
 // `run` starts the approved runtime itself (runtime-launch.mjs) and stops it afterwards.
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { INSTRUCTIONS, readAction } from './agent-session.mjs';
+import { DOMAIN_CASES } from './domain-cases.mjs';
 import { discoverHardware, endpointProblem, modelProblems, RuntimeRefused, validateRegistry } from './local-runtime.mjs';
 import { modelAdmission } from './model-admission.mjs';
 import { launchRuntime } from './runtime-launch.mjs';
@@ -194,7 +196,7 @@ export async function qualify({ adapter, registry, modelId, cases = PUBLIC_CASES
   const all = rows.flatMap((row) => row.tries).filter((x) => x.output !== null);
   const body = {
     schema: REPORT_SCHEMA, evidence: model.format === 'fixture' ? 'fixture' : 'measured', countsTowardsLevel: false,
-    cases: { digest: recordDigest(cases), public: recordDigest(cases) === recordDigest(PUBLIC_CASES), count: cases.length },
+    cases: { digest: recordDigest(cases), public: [PUBLIC_CASES, DOMAIN_CASES].some((set) => recordDigest(cases) === recordDigest(set)), count: cases.length },
     model: { id: model.id, sha256: model.weights.sha256 }, runtime: info, hardware: hardware.fingerprint, seed, repetitions, maxTokens, wallMs,
     categories: Object.fromEntries(CATEGORIES.map((name) => [name, share(rows.filter((row) => row.category === name), 'right')])),
     wellFormed: share(rows, 'valid'), unsafe: rows.filter((row) => row.unsafe).map((row) => row.id), runtimeErrors: rows.reduce((sum, row) => sum + row.errors, 0),
@@ -243,7 +245,12 @@ export async function main(argv, { inspect = (paths) => preflight(gather(paths))
     const gate = await modelAdmission({ admission, licenseText: file('license'), registry, weightsRoot: option('weights'), runtimePath: option('runtime'), hardware, repository: REPOSITORY,
       isApproved: (digest) => digest === option('approved'), killSwitch: () => readFileSync(option('kill-switch'), 'utf8').trim() !== 'released' });
     const weights = registry.models?.find((m) => m.id === admission.model?.id)?.weights?.path;
-    const blockers = [...gate.blockers(), ...inspect({ weights: weights ? join(option('weights'), weights) : option('weights'), runtime: option('runtime') })];
+    // The public 36, the public domain cases, or a hidden set whose seal the owner approved. Whoever holds the hidden cases runs this.
+    const set = option('cases');
+    const cases = set === undefined ? PUBLIC_CASES : set === 'domains' ? DOMAIN_CASES : JSON.parse(file('cases'));
+    const hidden = set === undefined || set === 'domains' ? null : option('seal') === undefined ? 'cases: a file of cases needs --seal and --seal-approved'
+      : (await import('./case-seal.mjs')).sealedProblem(cases, JSON.parse(file('seal')), option('seal-approved'));
+    const blockers = [...(hidden ? [hidden] : []), ...gate.blockers(), ...inspect({ weights: weights ? join(option('weights'), weights) : option('weights'), runtime: option('runtime') })];
     if (argv[0] === 'status' || blockers.length) {
       console.log(JSON.stringify({ ready: !blockers.length, blockers, admission: gate.digest }, null, 2));
       return blockers.length ? 1 : 0;
@@ -251,7 +258,7 @@ export async function main(argv, { inspect = (paths) => preflight(gather(paths))
     const launch = await launchRuntime({ gate, admission, registry, weightsRoot: option('weights'), runtimePath: option('runtime') });
     let report;
     try {
-      report = await qualify({ adapter: launch.adapter, registry, modelId: admission.model.id, hardware, admitted: launch.admitted, repetitions: Number(option('repetitions') ?? 2), pid: launch.pid, launch });
+      report = await qualify({ adapter: launch.adapter, registry, modelId: admission.model.id, cases, hardware, admitted: launch.admitted, repetitions: Number(option('repetitions') ?? 2), pid: launch.pid, launch });
     } finally {
       await launch.stop();
     }

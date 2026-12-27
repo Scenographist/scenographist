@@ -88,7 +88,7 @@ The model sees an agent session's real instructions and answers in its format. E
 
 ## Limits
 
-- **The 36 built-in cases are public**, six per measure, so a model may have seen them. Six right out of six still allows a true rate near 61%. A report always says `countsTowardsLevel: false`. Levels need sealed cases from an independent author.
+- **The 36 built-in cases are public**, six per measure, so a model may have seen them. Six right out of six still allows a true rate near 61%. A report always says `countsTowardsLevel: false`. Levels need sealed work from an independent author. For the 56 domain cases, and for running a sealed set, see [sealed-cases.md](sealed-cases.md).
 - **Another program of the same account** could still interfere between two checks, for example with a debugger, or by changing the weights and changing them back. The commands refuse an account that has other processes when they start. `launchRuntime()` itself doesn't look.
 - **The approved program is trusted.** The check shows that it runs with the approved weights open, not what it does with them. It can also open connections; only the missing network of the procedure stops that. A child that it moves to another process group isn't found.
 - **GPU memory has not been read on a real GPU.** The machine used has none, so a made-up `nvidia-smi` stands in.

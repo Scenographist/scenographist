@@ -195,6 +195,33 @@ def reconcile(directory, ids=None):
     return {**body, "digest": sha(canonical(body))}
 
 
+def access_request(directory):
+    """Which of the seven archives still have to be asked for. Names and digests only; no row is read."""
+    out = []
+    for wave, members in SOURCES.items():
+        name = f"SCENO-CHATGPT2-LOCAL-INTEL-Wave{wave:02d}-Bundle.zip"
+        needed = [member for member, _ in members]
+        item = {"archive": name, "state": "missing", "sha256": None, "membersMissing": needed}
+        try:
+            data = read_regular(directory / name, ARCHIVE_LIMIT)
+        except FileNotFoundError:
+            out.append(item)
+            continue
+        except (OSError, Refused):
+            out.append({**item, "state": "unreadable"})
+            continue
+        item["sha256"] = sha(data)
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as zipped:
+                names = zipped.namelist()
+        except zipfile.BadZipFile:
+            out.append({**item, "state": "unreadable"})
+            continue
+        absent = [member for member in needed if names.count(member) != 1]
+        out.append({**item, "state": "incomplete" if absent else "present", "membersMissing": absent})
+    return out
+
+
 def store_once(path, data):
     if len(data) > REPORT_LIMIT:
         raise Refused("report exceeds local readback limit")
@@ -223,8 +250,13 @@ def main():
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--out", type=Path, help="new private staging report")
     target.add_argument("--verify", type=Path, help="compare a report with a fresh reconciliation")
+    target.add_argument("--request", action="store_true", help="list the archives that are missing, and read no row")
     parser.add_argument("--ids", type=int, help="refuse any other number of original catalogue IDs")
     opts = parser.parse_args()
+    if opts.request:
+        wanted = access_request(opts.source)
+        print(canonical({"schema": "sceno.intelligence.research-access-request/v1", "archives": wanted}).decode("utf-8"))
+        return 0 if all(item["state"] == "present" for item in wanted) else 1
     try:
         report = reconcile(opts.source, opts.ids)
         canonical_bytes = canonical(report) + b"\n"
