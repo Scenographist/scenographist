@@ -353,6 +353,22 @@ it("leaves a job finished by an earlier version as it is", async () => {
   expect(await balance()).toEqual(FREE);
 });
 
+it.each([["arrives", true], ["cannot be delivered", false]])("after a rollback, charges a result the earlier version left behind only if it %s", async (_, arrives) => {
+  const finish = vi.fn<NonNullable<ProviderAdapter["finish"]>>(async () => { if (!arrives) throw new Error("Synthetic refusal"); });
+  undo.push(registerAdapter({ kind: "object", provider: "tripo", secret: "TRIPO_API_KEY", start, poll, finish, cancel: async () => {} }));
+  // Reserved by this version, then finished by the earlier one, which stopped before delivery and left no record of it.
+  const job = await running();
+  const key = `users/${user.id}/models/${job.id}.glb`;
+  await env.BUCKET.put(key, providerGlb());
+  await env.DB.prepare("UPDATE generation_jobs SET status = 'succeeded', r2_key = ?1, output_keys = json_array(?1), finished_at = '2026-12-01T00:00:00.000Z' WHERE id = ?2").bind(key, job.id).run();
+  expect(await sweepJobCredits(env, Date.now() + 24 * HOUR)).toEqual({ checked: 1, settled: 0 });
+  expect(await balance()).toEqual(HELD);
+  for (let i = 0; i < 6; i++) await alarm(job.id);
+  await sweepJobCredits(env, Date.now() + 24 * HOUR);
+  expect([finish.mock.calls.length, await balance()]).toEqual(arrives ? [1, PAID] : [5, HELD]); // MAX_REDELIVERIES
+  expect(await env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ?").bind(job.id).first("status")).toBe("succeeded");
+});
+
 it("never sends work without a price, even when it was queued before prices were required", async () => {
   const send = vi.fn(async () => started);
   undo.push(registerAdapter({ kind: "prompt", provider: "tripo", secret: "TRIPO_API_KEY", start: send, poll, cancel: async () => {} }));
