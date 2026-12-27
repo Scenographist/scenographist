@@ -1,7 +1,8 @@
-import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { json, registerUser, request, requestAs, type TestUser, resetDatabase } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
+import { registerAdapter, tripoSegmentation } from "../services/adapters";
 import { handleGenerationBatch, type GenerationMessage } from "../queue";
 import { priceTable } from "../services/pricing";
 import { glbJson, glbParts } from "../../shared/glb-parts";
@@ -144,6 +145,55 @@ describe("GLB part reader", () => {
     expect(() => splitOps(scene.objects, chair, [], "k", String)).toThrow(/no parts/);
     const many = Array.from({ length: MAX_PARTS + 1 }, (_, i) => ({ meshIndex: i, name: `P${i}`, parentName: null, min: [0, 0, 0] as [number, number, number], max: [1, 1, 1] as [number, number, number] }));
     expect(() => splitOps(scene.objects, chair, many, "k", String)).toThrow(/more than/);
+  });
+});
+
+/** Leave a finished job as the release before #943 does when it stops there: still held, with no delivery record. */
+async function heldByEarlierRelease(jobId: string, finish: () => Promise<unknown>) {
+  const stub = env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(jobId));
+  const held = await runInDurableObject(stub, (_i, state) => state.storage.get("job"));
+  await finish();
+  await runInDurableObject(stub, async (_i, state) => {
+    await state.storage.put("job", held);
+    await state.storage.setAlarm(Date.now() + 60_000);
+  });
+  return () => runInDurableObject(stub, async (_i, state) => ({ job: await state.storage.get("job"), alarm: await state.storage.getAlarm() }));
+}
+
+describe("a split the release before #943 left held after it succeeded", () => {
+  const start = async (deliver: boolean) => {
+    configure();
+    const { job } = (await (await split()).json()) as { job: { id: string } };
+    await run(sent[0]);
+    await poll(job.id);
+    const undo = deliver ? () => {} : registerAdapter({ ...tripoSegmentation, finish: async () => {} });
+    const state = await heldByEarlierRelease(job.id, () => poll(job.id));
+    undo();
+    expect(await row(job.id)).toMatchObject({ status: "succeeded" });
+    return { job, state, saved: await row(job.id) };
+  };
+
+  it("puts the parts in the scene from the stored file, and the job stays succeeded", async () => {
+    const { job, state, saved } = await start(false);
+    expect(partsOf(await getScene(user, scene.id))).toHaveLength(0);
+    await poll(job.id);
+    const after = await getScene(user, scene.id);
+    expect(after.objects.find((o) => o.id === "chair")!.asset).toBe(`users/${user.id}/models/${job.id}.glb`);
+    expect(partsOf(after).map((p) => p.name)).toEqual(["Seat", "Back", "Legs"]);
+    expect([await row(job.id), await state()]).toEqual([saved, { job: undefined, alarm: null }]);
+  });
+
+  it.each(["moved a part", "went back to the unsplit model"])("changes nothing when it had arrived and the person %s", async (what) => {
+    const { job, state, saved } = await start(true);
+    const [seat] = partsOf(await getScene(user, scene.id));
+    const change = what === "moved a part"
+      ? { type: "move" as const, id: seat.id, position: { ...seat.position, y: seat.position.y + 0.2 } }
+      : { type: "set asset" as const, id: "chair", asset: ASSET() };
+    expect((await edit(user, scene.id, [change])).status).toBe(200);
+    const before = await getScene(user, scene.id);
+    await poll(job.id);
+    expect(await getScene(user, scene.id)).toEqual(before);
+    expect([await row(job.id), await state()]).toEqual([saved, { job: undefined, alarm: null }]);
   });
 });
 

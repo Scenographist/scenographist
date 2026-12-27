@@ -29,7 +29,9 @@ import { executionRefused, HOSTED_OFF_RUNNING } from "../services/executionPolic
 import { priceFor } from "../services/pricing";
 import { copyProviderAsset } from "../lib/providerAsset";
 import { assertJobSource } from "../services/jobSource";
-import { settleJobCredits } from "../services/job-credits";
+import { sendRefusal, settleJobCredits } from "../services/job-credits";
+import { refuseQueuedJob } from "../services/jobs";
+import { sceneRequest } from "../services/scene";
 import { userRoot } from "../lib/storage-keys";
 import {
   abandonExportPackage,
@@ -60,8 +62,11 @@ export interface JobState extends TaskState {
    * scene. An interruption in between is finished from here, and the job is not
    * charged while it is set (services/job-credits.ts).
    */
-  finishing?: { stored: StoredOutputs; result: PollResult };
+  finishing?: Delivery;
+  /** Failed tries to deliver a result that an earlier release left without `finishing`. */
+  redeliveries?: number;
 }
+interface Delivery { stored: StoredOutputs; result: PollResult }
 
 const STATE_KEY = "job";
 const ENQUEUE_KEY = "enqueue";
@@ -100,6 +105,9 @@ const POLL_SCHEDULE = [
 
 /** Stop polling after 40 attempts (about 36 minutes on this schedule). */
 const MAX_ATTEMPTS = 40;
+/** Tries to deliver a result an earlier release left, one ENQUEUE_DELAY apart. */
+const MAX_REDELIVERIES = 5;
+const NOT_PLACED = "This was made, but it could not be put in the scene.";
 
 export interface StoredOutputs {
   /** Every stored key, in the order the provider returned the files. */
@@ -501,6 +509,14 @@ export class GenerationJob implements DurableObject {
       taskId: "",
       stage: "submitting",
     };
+    const refusal = await sendRefusal(this.env, pending.userId, pending.jobId, row);
+    if (refusal) {
+      const ended = await refuseQueuedJob(this.env, context, refusal);
+      await this.endJob();
+      if (ended) await this.notify(context, "failed", 0, refusal);
+      await settleJobCredits(this.env, pending.userId, pending.jobId);
+      return;
+    }
     if (++pending.attempts > MAX_ENQUEUE_ATTEMPTS) {
       await this.fail(
         context,
@@ -777,13 +793,19 @@ export class GenerationJob implements DurableObject {
   /**
    * The row says "succeeded" and this object still holds the job, so putting the
    * result in the scene was interrupted. Doing it twice changes nothing.
+   *
+   * A release before `finishing` existed can leave a job without it. That job
+   * did succeed, so it is never failed here: a kind with nothing to deliver is
+   * over, and any other is delivered from its stored files.
    */
   private async finishDelivery(job: JobState): Promise<void> {
+    const adapter = findAdapter(job.kind, job.provider);
     try {
-      if (!job.finishing) throw new Error("Nothing to deliver");
-      await findAdapter(job.kind, job.provider)?.finish?.(this.env, job, job.finishing.stored, job.finishing.result);
+      const delivery = job.finishing ?? (adapter?.finish ? await this.earlierDelivery(job) : null);
+      if (delivery) await adapter?.finish?.(this.env, job, delivery.stored, delivery.result);
     } catch {
       console.error(`Job ${job.jobId} delivery failed after an interruption`);
+      if (!job.finishing) return this.redeliverLater(job);
       // With the database away this throws too. The job is kept, and is tried again.
       await this.fail(job, "Could not store the generated files", { settledHere: true });
       return;
@@ -792,6 +814,52 @@ export class GenerationJob implements DurableObject {
     await this.state.storage.deleteAll();
     await this.notify(job, "succeeded", 100);
     await settleJobCredits(this.env, job.userId, job.jobId, { delivered: true });
+  }
+
+  /**
+   * What an earlier release stored but did not record as undelivered. Null when
+   * the scene or its history already names the file: it was delivered, and doing
+   * it again would overwrite what the person changed or undid since.
+   */
+  private async earlierDelivery(job: JobState): Promise<Delivery | null> {
+    if (!job.sceneId || !job.objectId) return null;
+    const row = await this.env.DB.prepare(
+      "SELECT g.r2_key, g.output_keys, g.thumbnail_key FROM generation_jobs g JOIN scenes s ON s.id = g.scene_id AND s.user_id = g.user_id WHERE g.id = ? AND g.user_id = ?",
+    )
+      .bind(job.jobId, job.userId)
+      .first<{ r2_key: string | null; output_keys: string; thumbnail_key: string | null }>();
+    // Its scene is gone, or it stored nothing.
+    if (!row?.r2_key) return null;
+    for (const path of ["/snapshot", `/log?objectId=${encodeURIComponent(job.objectId)}`]) {
+      const read = await sceneRequest(this.env, job.userId, job.sceneId, path);
+      if (!read.ok) throw new Error("The scene did not answer");
+      if ((await read.text()).includes(JSON.stringify(row.r2_key))) return null;
+    }
+    const stored: StoredOutputs = { keys: JSON.parse(row.output_keys), byRole: {}, primary: row.r2_key, thumbnail: row.thumbnail_key, bytes: {} };
+    for (const key of stored.keys) {
+      const file = await this.env.BUCKET.head(key);
+      if (!file) throw new Error("A stored file is missing");
+      stored.bytes[key] = file.size;
+      // succeed() names files {role or format}.{format}, some behind the job's id.
+      stored.byRole[key.split("/").pop()!.replace(`${job.jobId}.`, "").split(".")[0]] = key;
+    }
+    // The provider's own scale and ground height were not stored.
+    return { stored, result: { status: "succeeded" } };
+  }
+
+  /** Try again, or keep the record (readable on /status) and say so. The row stays succeeded. */
+  private async redeliverLater(job: JobState): Promise<void> {
+    const redeliveries = (job.redeliveries ?? 0) + 1;
+    await this.state.storage.put(STATE_KEY, { ...job, redeliveries });
+    if (redeliveries < MAX_REDELIVERIES) {
+      await this.state.storage.setAlarm(Date.now() + ENQUEUE_DELAY);
+      return;
+    }
+    console.error(`Job ${job.jobId} succeeded, but its result is not in the scene; its files are kept`);
+    // A world would show as generating for ever.
+    await findAdapter(job.kind, job.provider)
+      ?.failed?.(this.env, job, NOT_PLACED)
+      .catch(() => console.error(`Job ${job.jobId} scene update failed`));
   }
 
   private async fail(
