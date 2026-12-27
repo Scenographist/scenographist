@@ -4,6 +4,8 @@
 
 [`policy/security-controls.json`](../policy/security-controls.json) maps each security control to the code that enforces it, the tests that prove it and its known gaps. `scripts/ci/security-controls.test.mjs` fails if a listed file or test disappears, or if a listed test is skipped.
 
+An outage, a stuck queue or failing payments: see [service-incidents.md](service-incidents.md).
+
 ## Who responds
 
 The map gives every control one of four response roles. **No person is assigned to any of them yet; the owner has to name them**, with a second person for `identity` so that losing one operator does not lock everyone out.
