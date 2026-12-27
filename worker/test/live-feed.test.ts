@@ -69,11 +69,11 @@ describe("who may listen", () => {
 
 it("spends its own requests, not the ones the page needs", async () => {
   const keys: string[] = [];
-  const limited = { ...env, RL_DEFAULT: { limit: async ({ key }: { key: string }) => { keys.push(key); return { success: !key.startsWith("feed:") }; } } } as typeof env;
+  const limited = { ...env, RL_DEFAULT: { limit: async ({ key }: { key: string }) => { keys.push(key); return { success: !key.startsWith("RL_DEFAULT:feed:") }; } } } as typeof env;
   const ask = (path: string) => app.fetch(new Request(`${TEST_ORIGIN}${path}`, { headers: { Upgrade: "websocket", Cookie: owner.cookie } }), limited);
   expect((await ask("/api/feed")).status).toBe(429);
   expect((await ask("/api/projects")).status).toBe(200);
-  expect(keys).toEqual([`feed:user:${owner.id}`, `RL_DEFAULT:user:${owner.id}`]);
+  expect(keys).toEqual([`RL_DEFAULT:feed:user:${owner.id}`, `RL_DEFAULT:user:${owner.id}`]);
 });
 
 describe("order and recovery", () => {
