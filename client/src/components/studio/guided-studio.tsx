@@ -21,7 +21,9 @@ import { useShortcut } from "@/lib/shortcuts";
 import { focusFirstOf, nothingFocused, onceFocusReturned } from "@/lib/return-focus";
 import { cn } from "@/lib/utils";
 import { useLargeText } from "@/hooks/use-large-text";
+import { AskShown } from "./ask-voice";
 import { drawToOp } from "./blockout";
+import { canDuplicate, duplicateOp } from "./duplicate";
 import { savedDetail, useToday } from "./saved-time";
 import { GrabHandle, useSwipeDown } from "./swipe-down";
 import { SceneHistoryControls } from "./scene-history-controls";
@@ -47,7 +49,8 @@ import { GuidedName } from "./guided-name";
 import { ConversationPanel } from "@/components/sessions/conversation";
 import { GuidedObjectList, InSlot, type ObjectListHandle } from "./guided-object-list";
 
-export type GuidedView = "perspective" | "plan";
+export type GuidedView = "perspective" | "plan" | "front";
+export const VIEW_NAMES: Record<GuidedView, string> = { plan: "Plan", perspective: "3D", front: "Front" };
 
 interface History { refused?: unknown; conflict?: unknown; pending: boolean; canUndo: boolean; canRedo: boolean; undo: () => Promise<void>; redo: () => Promise<void>; unsaved?: string | null; undoNote?: string; redoNote?: string }
 
@@ -252,7 +255,7 @@ export function GuidedStudio({
   // Read by the shortcuts of controls that are away during a walk.
   const walkingNow = useRef(false);
   walkingNow.current = walking;
-  const walkFromPlan = useRef(false);
+  const walkFrom = useRef<GuidedView>("perspective");
   // The guided path (#543): its open step, and what was gone through for this content.
   const routed = useMemo(() => hasRoute(scene), [scene.settings]);
   const content = useMemo(() => (routed ? contentKey(scene) : ""), [routed, scene.objects, scene.bounds, scene.settings]);
@@ -651,7 +654,7 @@ export function GuidedStudio({
     setToolsOpen(false);
     setAskOpen(false);
     setPlacing(false);
-    walkFromPlan.current = view === "plan";
+    walkFrom.current = view;
     if (view !== "perspective") onViewChange("perspective");
     setWalking(true);
   };
@@ -661,22 +664,52 @@ export function GuidedStudio({
   };
   const stopWalking = () => {
     setWalking(false);
-    if (walkFromPlan.current) onViewChange("plan");
-    announce(`Stopped walking. ${walkFromPlan.current ? "Plan" : "The view"} is as you left it.`);
+    if (walkFrom.current !== "perspective") onViewChange(walkFrom.current);
+    announce(`Stopped walking. ${walkFrom.current === "front" ? "Front is open." : `${walkFrom.current === "plan" ? "Plan" : "The view"} is as you left it.`}`);
     // On a phone the next action is in Scene tools.
     requestAnimationFrame(() => nothingFocused() && focusFirstOf([nextButton.current, toolsButton.current]));
   };
-  // Losing the 3D view, or going from it to Plan, ends the walk; arriving from Plan does not.
+  // Losing the 3D view, or going from it to Plan or Front, ends the walk; arriving from there does not.
   const viewBefore = useRef(view);
   useEffect(() => {
-    if (lost || (view === "plan" && viewBefore.current !== "plan")) {
-      if (walkingNow.current) announce(lost ? "Stopped walking: the 3D view was lost." : "Stopped walking. Plan is open.");
+    if (lost || (view !== "perspective" && viewBefore.current === "perspective")) {
+      if (walkingNow.current) announce(lost ? "Stopped walking: the 3D view was lost." : `Stopped walking. ${VIEW_NAMES[view]} is open.`);
       setWalking(false);
     }
     viewBefore.current = view;
   }, [lost, view]);
   useEffect(() => { setWalking(false); setWalked(walkedScenes.has(scene.id)); }, [scene.id]);
   useEffect(() => { if (walking) stopButton.current?.focus({ preventScroll: true }); }, [walking]);
+  // A copy is selected once it is in the scene. If it is refused, or undone while selected, the original is again.
+  const copied = useRef<{ id: string; of: string; there: boolean } | null>(null);
+  const duplicable = useMemo(() => !!object && canDuplicate(scene, object), [scene, object]);
+  const duplicate = () => {
+    if (!object || !duplicable || held) return;
+    const op = duplicateOp(scene, object);
+    copied.current = { id: op.object.id, of: object.id, there: false };
+    onEdit([op]);
+    sayWhenSaved(op.object.id, () => true, () => announce(`${op.object.name} added beside ${object.name}, and selected.`));
+  };
+  useEffect(() => {
+    const copy = copied.current, there = !!copy && scene.objects.some((o) => o.id === copy.id);
+    if (!copy || there === copy.there) return;
+    if (there) { copy.there = true; return setSelected([copy.id]); }
+    copied.current = null;
+    if (!(selected.length === 1 && selected[0] === copy.id)) return;
+    if (!panelOpen) quietId.current = copy.of;
+    setSelected([copy.of]);
+  }, [scene.objects]);
+  // Only what is selected is drawn, on this screen alone: hide and show in the object list are saved edits.
+  const [alone, setAlone] = useState(false);
+  const aloneIds = useMemo(() => objects.filter((o) => o.visible && selected.includes(o.id)).map((o) => o.id), [objects, selected]);
+  const onlyShown = alone && !walking && !parts?.isolated && aloneIds.length > 0;
+  useEffect(() => { if (!aloneIds.length) setAlone(false); }, [aloneIds.length]);
+  useEffect(() => { setAlone(false); }, [scene.id]);
+  const aloneName = aloneIds.length === 1 ? objects.find((o) => o.id === aloneIds[0])!.name : `${aloneIds.length} objects`;
+  const showAlone = (on: boolean) => {
+    setAlone(on);
+    announce(on ? `Only ${aloneName} shown. The scene itself is as it was.` : "The whole scene is drawn again.");
+  };
   const next = guidedNextAction(scene, { walked, canWalk });
   const nextRun = useRef(() => {});
   nextRun.current = () => {
@@ -714,6 +747,12 @@ export function GuidedStudio({
     else if (!precision) { quietly.current = true; onPrecision({ at: "top" }); }
     setRenaming(true);
   }, [object, mobile, precision, onPrecision]);
+  const liveDuplicate = useRef(duplicate), liveAlone = useRef(() => {});
+  liveDuplicate.current = duplicate;
+  liveAlone.current = () => showAlone(!alone);
+  useShortcut({ id: "studio-guided-duplicate", label: "Studio: duplicate the selected object", key: "", run: useCallback(() => liveDuplicate.current(), []), enabled: useCallback(() => duplicable && !walkingNow.current, [duplicable]) });
+  const canBeAlone = aloneIds.length > 0 && !parts?.isolated;
+  useShortcut({ id: "studio-guided-alone", label: `Studio: ${alone ? "show the whole scene again" : "show only the selection"}`, key: "", run: useCallback(() => liveAlone.current(), []), enabled: useCallback(() => canBeAlone && !walkingNow.current, [canBeAlone]) });
   const canPlace = useCallback(() => !!object && !fixed && !disabled && !walkingNow.current, [object, fixed, disabled]);
   const placeable = useCallback(() => !!object && !fixed && !held && !walkingNow.current, [object, fixed, held]);
   useShortcut({ id: "studio-guided-view", label: "Studio: switch Plan / 3D", key: "shift+x", run: switchView });
@@ -735,6 +774,7 @@ export function GuidedStudio({
     requestAnimationFrame(() => nothingFocused() && (toolsButton.current ?? nextButton.current)?.focus({ preventScroll: true }));
   }} />;
   const written = useCanvasNames(scene, selected, view, { active: !walking, few: phone, measured });
+  const names = useMemo(() => onlyShown ? written.names?.filter((name) => !name.objectId || aloneIds.includes(name.objectId)) : written.names, [onlyShown, written.names, aloneIds]);
   const hasVisit = useMemo(() => routed && cueCaptions(scene).length > 0, [routed, scene.settings, scene.objects]);
   const details = `${scene.discipline} · ${objects.length} ${objects.length === 1 ? "object" : "objects"} · revision ${scene.revision}${edited.size ? ` · ${edited.size} edited this visit` : ""}`;
   const partView = parts?.isolated && (
@@ -743,12 +783,25 @@ export function GuidedStudio({
       <Button size="sm" type="button" variant="outline" className="min-h-11" onClick={() => { parts.onIsolate(null); handOn(() => moreButton.current, () => toolsButton.current); }}>Exit part view</Button>
     </div>
   );
+  const aloneNote = onlyShown && (
+    <div role="group" aria-label="Only the selection is drawn" className="flex max-w-full items-center gap-3 self-center rounded-md border border-primary bg-background/90 px-3 py-1 text-xs">
+      <p className="min-w-0 truncate">Only {aloneName} shown</p>
+      <Button size="sm" type="button" variant="outline" className="min-h-11" onClick={() => { showAlone(false); handOn(() => moreButton.current, () => toolsButton.current); }}>Show all</Button>
+    </div>
+  );
+  const aloneButton = canBeAlone && <Button size="sm" type="button" variant={alone ? "secondary" : "ghost"} className="min-h-11" aria-pressed={alone} onClick={() => showAlone(!alone)}>Show only {selected.length > 1 ? "these" : "this"}</Button>;
+  // In Precision and at the top of a phone's Scene tools: its size sheet has no height to spare.
+  const objectActions = <>
+    {duplicable && <Button size="sm" type="button" variant="ghost" className="min-h-11 px-2" aria-disabled={held || undefined} onClick={duplicate}>Duplicate</Button>}
+    {aloneButton}
+  </>;
   const viewSwitch = (
     <div role="group" aria-label="View" className="inline-flex shrink-0 rounded-md border bg-background/90">
-      {(["plan", "perspective"] as const).map((value) => (
+      {/* A phone's header has room for two beside the state of the scene. Front is in Scene tools there, and here while it is open. */}
+      {(mobile && view !== "front" ? ["plan", "perspective"] as const : ["plan", "perspective", "front"] as const).map((value) => (
         <Button key={value} size="sm" type="button" variant={view === value ? "secondary" : "ghost"} aria-pressed={view === value}
-          aria-keyshortcuts="Shift+X" className="min-h-11 min-w-11" onClick={() => onViewChange(value)}>
-          {value === "plan" ? "Plan" : "3D"}
+          aria-keyshortcuts={value === "front" ? undefined : "Shift+X"} className={cn("min-h-11 min-w-11", mobile && "px-2")} onClick={() => onViewChange(value)}>
+          {VIEW_NAMES[value]}
         </Button>
       ))}
       {!mobile && <Button size="sm" type="button" variant="ghost" className="min-h-11" disabled={!canWalk} title={canWalk ? "Look at the scene from inside at eye height. It changes nothing; Esc stops." : undefined}
@@ -869,7 +922,8 @@ export function GuidedStudio({
             <h1 className={cn("font-serif text-lg leading-6", enlarged ? "line-clamp-2 break-words" : "truncate")} title={scene.title}>{scene.title}</h1>
             <span className="sr-only">{details}{talk?.name && ` · session ${talk.name}`}</span>
             <div className={cn("flex min-w-0 items-center gap-x-1.5 text-[11px] leading-4", enlarged ? "flex-wrap" : "h-4")}>
-              <GuidedSaveState inline savedAt={savedAt} take={take} pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} />
+              {/* Three views leave the selection no room beside the time. */}
+              <GuidedSaveState inline savedAt={view === "front" ? undefined : savedAt} take={take} pending={history.pending} connection={connection} refused={refusedMessage} unsaved={history.unsaved} />
               <p role="status" data-testid="guided-selection-bar" className={cn("relative min-w-0 truncate", panelOpen && object && !keyboard.up && "hidden")}>
                 {!enlarged && <span aria-hidden className="text-muted-foreground">· </span>}
                 {object ? (<>
@@ -926,6 +980,7 @@ export function GuidedStudio({
             // On a phone, picking what is selected already, as after a reload, opens its sheet too.
             onSelect={walking ? undefined : (id, extend) => { if (mobile && !extend && !askOpen && object?.id === id) setPanelOpen(true); onSelect(id, extend); }}
             isolatedId={walking ? undefined : parts?.isolated}
+            focusIds={onlyShown ? aloneIds : undefined}
             hoveredId={parts?.hovered}
             explode={parts?.explode}
             // On a phone part view opens from Scene tools, not from two quick taps on the scene.
@@ -937,8 +992,8 @@ export function GuidedStudio({
             disabled={disabled}
             assetUrl={assetUrl}
             transformLocked={blockoutSettings(scene).structureLocked}
-            // Plan is a fixed north-up orthographic view: a perspective pose
-            // would tilt it (Field does the same).
+            // Plan and Front are fixed orthographic views: a perspective pose
+            // would tilt them (Field does the same for its Plan).
             goTo={view === "perspective" ? goTo : undefined}
             onCamera={view === "perspective" ? onCamera : undefined}
             onPlanPoint={placing && object ? (point) => {
@@ -949,7 +1004,7 @@ export function GuidedStudio({
             contextLostHint="Scene objects stay in the object list and the size panel still edits. Your scene is safe."
             restartFocus={() => list.current?.focusRow() ?? false}
             minimalReadouts
-            names={parts?.isolated ? undefined : written.names}
+            names={parts?.isolated ? undefined : names}
             extras={walking ? undefined : extras}
             // On a wide screen the title row has it.
             caption={mobile ? written.caption : undefined}
@@ -974,11 +1029,12 @@ export function GuidedStudio({
                 <ObjectBar object={object} name={nameOf(object)} note={sizeNote} noteId={`${ids}-size`} applied={appliedLine} finished={finished} placing={placing} placeKey={placeKeyAvailable} fixed={fixed} held={held}
                   fields={sizable && <SizeFields ref={sizeFields} inline noteId={`${ids}-size`} object={object} axes={standsUpright(object) ? ["width", "height", "floor"] : ["width", "height"]} fixed={fixed} saving={disabled}
                     onSet={setSize(object.id)} draft={typed} onDraft={setDraft} onIn={(axis) => { inField.current = axis; }} />}
-                  placeButton={placeButton} moreButton={moreButton} onPlace={startPlacing} onLock={setLocked} onMore={() => openMore(sizable ? "top" : "fields")} />
+                  placeButton={placeButton} moreButton={moreButton} onPlace={startPlacing} onLock={setLocked} more={objectActions} onMore={() => openMore(sizable ? "top" : "fields")} />
               )}
-              {!precise && selected.length > 1 && <SeveralBar count={selected.length} moreButton={moreButton} onClear={() => { setSelected([]); handOn(() => toolsButton.current); }} onMore={() => openMore("fields")} />}
+              {!precise && selected.length > 1 && <SeveralBar count={selected.length} moreButton={moreButton} onClear={() => { setSelected([]); handOn(() => toolsButton.current); }} more={aloneButton} onMore={() => openMore("fields")} />}
             </div>
             {partView}
+            {aloneNote}
             {placing && object && (
               <p role="status" className="self-center rounded-md border bg-background/95 px-3 py-1.5 text-xs">Placing {object.name} · click the plan where it goes · Esc cancels</p>
             )}
@@ -987,6 +1043,7 @@ export function GuidedStudio({
         {mobile && !walking && <div role="toolbar" aria-label="Scene controls" className="absolute left-2 top-2 z-20 flex flex-wrap items-center gap-1">
           {!large && <div ref={setPathNav} className="contents" />}
           {partView}
+          {aloneNote}
         </div>}
         {/* On a phone it lies on the scene, and gives way to the sheet and to what the viewport itself has to say. */}
         {mobile && !panelOpen && !askOpen && !viewportNotice && !(large && walking) && notice && <InSlot slot={folded ? noticeSlot : null}>{notice}</InSlot>}
@@ -1085,7 +1142,7 @@ export function GuidedStudio({
         onSelect={selectFromList} onOpen={openFromList} onReveal={revealList} announce={announce} />}
       </div>
       {/* Kept during a walk, out of sight: what was typed or proposed is there afterwards. */}
-      {ask && <div hidden={walking && !mobile} className="large-text:sticky large-text:bottom-0 large-text:z-40 large-text:shrink-0"><InSlot slot={mobile ? askSlot : null}>{ask}</InSlot></div>}
+      {ask && <div hidden={walking && !mobile} className="large-text:sticky large-text:bottom-0 large-text:z-40 large-text:shrink-0"><InSlot slot={mobile ? askSlot : null}><AskShown.Provider value={!walking && (!mobile || (askOpen && !talking))}>{ask}</AskShown.Provider></InSlot></div>}
       </div>
       {!mobile && <PrecisionPanel ref={aside} id={`${ids}-precision`} open={precise} onClose={closePrecision} body={setPrecisionBody} last={fullWorkspace} moved={moved} />}
       {talkBeside && <ConversationPanel ref={talkPanel} id={`${ids}-talk`} name={talk!.name} onClose={closeTalk}>{talk!.content}</ConversationPanel>}
@@ -1093,7 +1150,7 @@ export function GuidedStudio({
       {/* One set of rows, drawn into Precision or into a phone's Scene tools, so that a draft in them survives a turn. */}
       {rowsDrawn.current && (!mobile || toolsOpen || rowMoves || panels.keepFields || rowsKept.current) && <InSlot slot={rowsSlot}><PrecisionRows id={`${ids}-row`} open={mobile ? toolsOpen || rowMoves : precise} placed={!!rowsSlot} at={rowAt}
         onAt={(at) => { if (mobile) return setToolsAt(at); quietly.current = true; onPrecision({ at }); }}
-        selection={precise && (object ? (
+        selection={!precise ? mobile && (duplicable || canBeAlone) && <div role="group" aria-label={object ? nameOf(object) : `${selected.length} selected`} className="-mx-2 flex flex-wrap gap-1">{objectActions}</div> : object ? (
           <section ref={region} aria-label={`${object.name} size and position`} className="space-y-3">
             <div>
               {renameRow}
@@ -1120,10 +1177,11 @@ export function GuidedStudio({
                 {!sizeNote && appliedLine}
               </div>
               {moveGroup}
+              <div className="-mx-2 flex flex-wrap gap-1 empty:hidden">{objectActions}</div>
             </>) : <p>Its own fields are under All fields.</p>}
             <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="h-[18px] w-[18px] accent-primary" checked={object.locked} aria-disabled={held || undefined} onChange={setLocked} />Lock size and position</label>
           </section>
-        ) : <p>{selected.length > 1 ? `${selected.length} selected. All fields changes them together.` : "Nothing selected. Pick an object in the scene, or in Objects and layers."}</p>)}
+        ) : <><p>{selected.length > 1 ? `${selected.length} selected. All fields changes them together.` : "Nothing selected. Pick an object in the scene, or in Objects and layers."}</p>{aloneButton}</>}
         problem={problem && { text: problem.text, show: selected.length === 1 && selected[0] === problem.id ? undefined : () => { setSelected([problem.id]); handOn(() => aside.current?.querySelector("h2")); if (mobile) setToolsOpen(false); } }}
         rows={[
           { id: "site", name: "From the site", note: panels.siteCount ? `${panels.siteCount}` : "none yet", content: (open) => open && (panels.siteCount ? fieldDrafts?.() : <p className="text-muted-foreground">Nothing measured or noted in Field mode yet.</p>) },
@@ -1150,7 +1208,8 @@ export function GuidedStudio({
         ]}
         units={panels.units}
         links={[
-          ...(mobile ? [{ name: "Measure", note: "in Field mode", run: tools.onMeasure },
+          ...(mobile ? [{ name: "Front view", run: () => { setSceneShown(true); onViewChange("front"); closeTools(); } },
+            { name: "Measure", note: "in Field mode", run: tools.onMeasure },
             { name: "Note", note: tools.onNote ? "in Field mode" : "pick one object first", disabled: !tools.onNote, run: () => tools.onNote?.() },
             { name: "Share", note: "⌘⇧S", run: tools.onShare },
             ...(talk ? [{ name: "Conversation", note: "in Ask", run: () => talk.onOpen(true) }] : [])] : []),
