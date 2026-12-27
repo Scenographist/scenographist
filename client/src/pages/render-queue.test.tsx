@@ -67,7 +67,6 @@ const job = (over: Partial<JobChild>): JobChild => ({
   progress: null,
   durationMs: null,
   cost: 2,
-  charge: { state: "none", credits: null, reason: null },
   retryCost: 2,
   superseded: false,
   supersededBy: null,
@@ -92,7 +91,6 @@ const tree = (scenes: JobSceneGroup[], over: Partial<JobTree> = {}): JobTree => 
 const press = (key: string, opts: KeyboardEventInit = {}) => act(() => void fireEvent.keyDown(window, { key, ...opts }));
 const detail = (over: Partial<JobDetail> = {}): JobDetail => ({
   id: "fail-0001",
-  charge: { state: "none", credits: null, reason: null },
   request: { prompt: "a sofa", quality: "draft" },
   timeline: [{ label: "Queued", at: "2026-12-04T12:00:00Z" }, { label: "Failed", at: "2026-12-04T12:01:00Z", detail: "rejected" }],
   outputs: [],
@@ -293,7 +291,7 @@ it("job detail shows status, reason, facts with unavailable billing, tabs on 1/2
   expect(fact("Duration")).toBe("1m 5s");
   expect(fact("Retry est.")).toBe("4 credits");
   expect(fact("Provider USD")).toBe("unavailable");
-  expect(fact("Settled")).toBe("—");
+  expect(fact("Settled")).toBe("unavailable");
   expect(await within(panel).findByTestId("job-json")).toBeTruthy();
   expect(within(panel).getByTestId("job-json").textContent).toContain('"prompt": "a sofa"');
   press("2");
@@ -408,17 +406,11 @@ it("R retries the selected failed job through the same cost confirmation", async
   expect(within(confirm).getByText("Estimate · 2 credits")).toBeTruthy();
 });
 
-it("shows what each job was charged, and labels the price before it as an estimate", async () => {
-  serve({ "/api/jobs/tree": tree([group("s1", "Lobby", [
-    job({ id: "paid-0001", charge: { state: "settled", credits: 5, reason: null } }),
-    job({ id: "held-0001", charge: { state: "reserved", credits: 7, reason: null } }),
-    job({ id: "free-0001", status: "failed", charge: { state: "released", credits: 0, reason: "There was no usable result. Not charged." } }),
-  ])]) });
+it("marks settled billing unavailable and labels credits as estimates", async () => {
+  serve({ "/api/jobs/tree": tree([group("s1", "Lobby", [job({ id: "fail-0001", status: "failed" })])]) });
   withClient(<RenderQueue />);
-  const cell = async (id: string) => (await screen.findByText(id)).closest("tr")!;
-  expect(within(await cell("paid-000")).getByText("5")).toBeTruthy();
-  expect(within(await cell("held-000")).getByText("7 reserved")).toBeTruthy();
-  expect(within(await cell("free-000")).getByText("0").title).toBe("There was no usable result. Not charged.");
+  const row = (await screen.findByText("fail-000")).closest("tr")!;
+  expect(within(row).getByText("unavailable")).toBeTruthy();
   expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toContain("Credits est.");
   expect(screen.getByTestId("provider-gates").textContent).toMatch(/Provider gates · unavailable/);
   expect(screen.getByTestId("scene-summary").textContent).toMatch(/credits est\./);
