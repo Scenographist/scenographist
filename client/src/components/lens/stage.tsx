@@ -1,7 +1,7 @@
 import { formatLength, useDisplayUnits } from "@/lib/units";
 // Stage lens (#16): sightlines and a light plot, in Light mode.
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ComponentProps } from "react";
-import type { SceneObject } from "@shared/scene";
+import type { Scene, SceneObject } from "@shared/scene";
 import {
   PATCH_LIMITS,
   fixtureTypes,
@@ -74,6 +74,48 @@ export function hangFixture(bar: SceneObject, offset: number, type: FixtureParam
     params,
     position: { x: at.x, y: at.y - HANG_DROP, z: at.z },
     size: { width: 0.3, depth: 0.3, height: 0.4 },
+  });
+}
+
+/** A light at the next free place along a bar, or at `offset`, with the next free patch. */
+export function hangNext(scene: Pick<Scene, "objects">, bar: SceneObject, type: FixtureParams["type"], offset?: number) {
+  const fixtures = scene.objects.filter((o) => o.kind === "fixture"), params = fixtures.map((f) => f.params as FixtureParams);
+  const { length } = bar.params as LightingPositionParams, onBar = params.filter((f) => f.positionId === bar.id).length;
+  return hangFixture(bar, offset ?? Math.max(0, Math.min(length - 0.15, 0.5 + onBar * 0.75)), type, params, fixtures.length + 1);
+}
+export function barOp(scene: Scene) {
+  const count = scene.objects.filter((o) => o.kind === "lighting_position").length, { width, height, z } = defaultBar(scene, count);
+  return addObject({
+    kind: "lighting_position",
+    group: "lights",
+    name: `LX ${count + 1}`,
+    params: { type: "bar", label: `LX${count + 1}`, length: width, height } satisfies LightingPositionParams,
+    position: { x: 0, y: height, z },
+    size: { width, depth: 0.1, height: 0.1 },
+  });
+}
+export function seatingOp(scene: Scene) {
+  const count = scene.objects.filter((o) => o.kind === "seating_block").length;
+  const p: SeatingBlockParams = {
+    section: count < 26 ? String.fromCharCode(65 + count) : String(count + 1),
+    rows: 8,
+    seatsPerRow: 12,
+    rowSpacing: 0.9,
+    seatSpacing: 0.55,
+    floorLevel: 0,
+    risePerRow: 0.2,
+    eyeHeight: 1.15,
+    firstRow: "A",
+    firstSeat: 1,
+  };
+  const size = seatingBlockSize(p);
+  return addObject({
+    kind: "seating_block",
+    group: "set",
+    name: `Seating ${p.section}`,
+    params: p,
+    position: { x: 0, y: size.height / 2, z: scene.bounds.depth / 2 + 1 + size.depth / 2 },
+    size,
   });
 }
 
@@ -253,24 +295,8 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
     },
     [fixtures, selected],
   );
-  const addBar = () => {
-    const { width, height, z } = defaultBar(scene, bars.length);
-    onEdit([
-      addObject({
-        kind: "lighting_position",
-        group: "lights",
-        name: `LX ${bars.length + 1}`,
-        params: { type: "bar", label: `LX${bars.length + 1}`, length: width, height } satisfies LightingPositionParams,
-        position: { x: 0, y: height, z },
-        size: { width, depth: 0.1, height: 0.1 },
-      }),
-    ]);
-  };
-  const hang = (bar: SceneObject, type: FixtureParams["type"], offset?: number) => {
-    const length = (bar.params as LightingPositionParams).length;
-    const onBar = params.filter((f) => f.positionId === bar.id).length;
-    onEdit([hangFixture(bar, offset ?? Math.max(0, Math.min(length - 0.15, 0.5 + onBar * 0.75)), type, params, fixtures.length + 1)]);
-  };
+  const addBar = () => onEdit([barOp(scene)]);
+  const hang = (bar: SceneObject, type: FixtureParams["type"], offset?: number) => onEdit([hangNext(scene, bar, type, offset)]);
   const dropOnBar = (bar: SceneObject, e: React.DragEvent<SVGElement>) => {
     const type = e.dataTransfer.getData("application/x-fixture-type") as FixtureParams["type"];
     if (!fixtureTypes.includes(type)) return;
@@ -499,31 +525,7 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
     return () => job.cancel();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scene.revision]);
-  const addBlock = () => {
-    const p: SeatingBlockParams = {
-      section: String.fromCharCode(65 + blocks.length),
-      rows: 8,
-      seatsPerRow: 12,
-      rowSpacing: 0.9,
-      seatSpacing: 0.55,
-      floorLevel: 0,
-      risePerRow: 0.2,
-      eyeHeight: 1.15,
-      firstRow: "A",
-      firstSeat: 1,
-    };
-    const size = seatingBlockSize(p);
-    onEdit([
-      addObject({
-        kind: "seating_block",
-        group: "set",
-        name: `Seating ${p.section}`,
-        params: p,
-        position: { x: 0, y: size.height / 2, z: scene.bounds.depth / 2 + 1 + size.depth / 2 },
-        size,
-      }),
-    ]);
-  };
+  const addBlock = () => onEdit([seatingOp(scene)]);
   const addMasking = (type: MaskingParams["type"]) => {
     const p: MaskingParams = type === "border" ? { type, width: scene.bounds.width, height: Math.min(1.5, scene.bounds.height) } : { type, width: Math.min(1.5, scene.bounds.width), height: Math.min(scene.bounds.height, 6) };
     onEdit([
