@@ -30,6 +30,7 @@ import {
   type SceneViolation,
 } from "../../shared/scene";
 import {
+  callRefs,
   callTarget,
   parseToolCall,
   sceneListing,
@@ -135,6 +136,12 @@ function changesOf(op: SceneOp, before: SceneObject | undefined, after: SceneObj
   }
 }
 
+const PLACE = "place equipment";
+/** The planned operations in the order they were checked: placed equipment after everything it may depend on. */
+const orderedOps = (rows: PlanRow[]) => {
+  const ops = rows.filter((r): r is OperationRow & { op: SceneOp } => r.kind === "operation" && !!r.op);
+  return [...ops.filter((r) => r.tool !== PLACE), ...ops.filter((r) => r.tool === PLACE)].map((r) => r.op);
+};
 const violationKey = (v: SceneViolation) => `${v.code}:${v.message}`;
 
 /**
@@ -143,8 +150,8 @@ const violationKey = (v: SceneViolation) => `${v.code}:${v.message}`;
  * result the shared validator refuses, become blocked rows carrying the typed
  * violation. Each call is checked on its own against the scene, so unchecking
  * one row never changes another. Placed equipment is the exception: a piece may
- * belong to one placed earlier in the request, such as a light on a new bar, so
- * it is checked after those. Where it goes is then written into the call, so
+ * belong to one the request changes or places before it, such as a light on a bar
+ * it also moves, so it is checked last, on the scene those leave. Where it goes is then written into the call, so
  * unchecking a row moves nothing, and a light whose bar was unchecked is refused.
  */
 export function planCommands(
@@ -155,7 +162,7 @@ export function planCommands(
 ): { rows: PlanRow[]; discarded: number } {
   const rows: PlanRow[] = [];
   let discarded = 0;
-  const existing = new Set(validateScene(scene).map(violationKey));
+  let existing = new Set(validateScene(scene).map(violationKey));
   const byId = new Map(scene.objects.map((o) => [o.id, o]));
   const ambiguous = new Set<string>();
   if (ambiguity) {
@@ -172,8 +179,8 @@ export function planCommands(
   const newId = context.newId ?? newObjectId;
   let placed = scene;
 
-  rawCalls.forEach((raw, index) => {
-    const parsed = parseToolCall(raw);
+  const calls = rawCalls.map(parseToolCall);
+  const plan = (parsed: ReturnType<typeof parseToolCall>, index: number) => {
     if (!parsed) {
       discarded++;
       return;
@@ -181,8 +188,8 @@ export function planCommands(
     const { tool, input } = parsed;
     const call: ToolCall = { tool: tool.name as ToolCall["tool"], input };
     const target = callTarget(input);
-    const place = tool.name === "place equipment" ? (input as PlaceInput) : null, base = place ? placed : scene;
-    if ([target, place?.on, place?.to].some((ref) => ref && ambiguous.has(ref))) {
+    const place = tool.name === PLACE ? (input as PlaceInput) : null, base = place ? placed : scene;
+    if (callRefs(input).some((ref) => ambiguous.has(ref))) {
       discarded++;
       return;
     }
@@ -288,7 +295,20 @@ export function planCommands(
       free: true,
       summary: rowSummary({ tool: tool.name, objectName: along ? `${objectName} with ${along} fixture${along === 1 ? "" : "s"}` : objectName, changes, credits: 0 }),
     });
-  });
+  };
+  const places = (parsed: ReturnType<typeof parseToolCall>) => parsed?.tool.name === PLACE;
+  calls.forEach((c, i) => { if (!places(c)) plan(c, i); });
+  if (calls.some(places)) {
+    try {
+      placed = applyOps(scene, carryMounted(scene, orderedOps(rows)));
+    } catch {
+      // These changes cannot be made together, so applying them is refused whole.
+    }
+    existing = new Set(validateScene(placed).map(violationKey));
+    calls.forEach((c, i) => { if (places(c)) plan(c, i); });
+    const at = (r: PlanRow) => (r.kind === "choice" ? -1 : r.index);
+    rows.sort((a, b) => at(a) - at(b));
+  }
   return { rows, discarded };
 }
 
@@ -573,7 +593,7 @@ export async function applyCommand(
       blocked.map((b) => b.violation ?? { code: "invalid-operation", message: b.reason, objectIds: [b.objectId] }),
     );
   const operations = rows.filter((r): r is OperationRow => r.kind === "operation");
-  const ops = carryMounted(scene, operations.flatMap((r) => (r.op ? [r.op] : [])));
+  const ops = carryMounted(scene, orderedOps(rows));
   const regenerate = operations.filter((r) => !r.op);
   // Refuse before any write when a provider is not configured.
   for (const r of regenerate) {

@@ -557,6 +557,26 @@ describe("placing equipment (#1154)", () => {
     expect((await getScene(user, scene.id)).objects.find((o) => o.id === "f2")!.params).toMatchObject({ offset: 1.25 });
   });
 
+  it("hangs a light on a bar the same request moves, in either order", async () => {
+    reply = { calls: rig.slice(0, 1) };
+    expect((await apply(rowCalls((await propose("a bar")).body.rows))).status).toBe(201);
+    const bar = (await getScene(user, scene.id)).objects.find((o) => o.id === "bar")!;
+    const move = { tool: "move", input: { id: "bar", position: { ...bar.position, y: bar.position.y - 2 } } }, light = rig[1];
+    for (const calls of [[move, light], [light, move]]) {
+      reply = { calls };
+      const { body } = await propose("lower the bar and add a light");
+      // The rows keep the order of the request.
+      expect(body.rows.map((r) => r.kind === "operation" && r.tool)).toEqual(calls.map((c) => c.tool));
+      const done = await apply(rowCalls(body.rows));
+      expect(done.status).toBe(201);
+      const after = await getScene(user, scene.id), at = (id: string) => after.objects.find((o) => o.id === id)!.position;
+      expect(at("bar").y).toBeCloseTo(bar.position.y - 2, 9);
+      expect(at("f1").y).toBeCloseTo(at("bar").y - 0.25, 9);
+      const { command } = (await done.json()) as { command: { id: string } };
+      expect((await call(`/api/commands/${command.id}/undo`, json("POST", {}))).status).toBe(200);
+    }
+  });
+
   it("shows why a piece cannot be placed, and waits when it names an unclear object", () => {
     const plan = (input: object, ambiguity: { phrase: string; candidates: string[] } | null = null) =>
       planCommands(scene, [{ tool: "place equipment", input }], ambiguity, { regenerateCredits: () => 0 });
