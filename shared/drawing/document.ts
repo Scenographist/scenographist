@@ -64,6 +64,13 @@ function chunksOf(png: Uint8Array): Chunk[] | null {
 const HEAD = Uint8Array.from(Array.from(KEYWORD, (c) => c.charCodeAt(0)).concat(0, 0, 0, 0, 0));
 const ours = (c: Chunk) => c.type === "iTXt" && c.data.length > KEYWORD.length && c.data[KEYWORD.length] === 0 && Array.from(KEYWORD).every((k, i) => c.data[i] === k.charCodeAt(0));
 
+const NAME = Array.from(KEYWORD, (c) => c.charCodeAt(0));
+const holdsKeyword = (bytes: Uint8Array) => {
+  if (SIGNATURE.some((b, i) => bytes[i] !== b)) return false;
+  for (let at = bytes.indexOf(NAME[0]); at >= 0; at = bytes.indexOf(NAME[0], at + 1)) if (NAME.every((b, i) => bytes[at + i] === b)) return true;
+  return false;
+};
+
 /** The PNG with this drawing in it, in place of one it already had. Null when it cannot hold them: too many strokes, or no PNG. */
 export function withDrawing(png: Uint8Array, drawing: DrawingDocument): Uint8Array<ArrayBuffer> | null {
   const chunks = chunksOf(png);
@@ -83,10 +90,16 @@ export function withDrawing(png: Uint8Array, drawing: DrawingDocument): Uint8Arr
   return out;
 }
 
-/** The same picture without any drawing in it. Bytes that are no whole PNG come back as they are. */
-export function withoutDrawing(png: Uint8Array): Uint8Array {
+/**
+ * The same picture without any drawing in it, for a model. Every place that
+ * sends stored picture bytes to one uses this. Null when the bytes hold a
+ * drawing but are damaged or have too many chunks, so it cannot be taken out:
+ * then they must not be sent. Any other file comes back as it is.
+ */
+export function withoutDrawing(png: Uint8Array): Uint8Array | null {
   const chunks = chunksOf(png);
-  if (!chunks?.some(ours)) return png;
+  if (!chunks) return holdsKeyword(png) ? null : png;
+  if (!chunks.some(ours)) return png;
   const parts = [png.subarray(0, 8), ...chunks.filter((c) => !ours(c)).map((c) => png.subarray(c.start, c.end))];
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let at = 0;

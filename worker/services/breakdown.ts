@@ -238,6 +238,7 @@ async function referenceImages(env: Env, keys: string[]) {
     const type = object.httpMetadata?.contentType ?? "";
     // A sketch's PNG also holds its strokes, erased ones too. The model gets only the picture.
     const bytes = withoutDrawing(new Uint8Array(await object.arrayBuffer()));
+    if (!bytes) throw new ApiError(400, "This drawing's file is damaged, so its picture cannot be sent. Save the drawing again.");
     let binary = "";
     for (let i = 0; i < bytes.length; i += 0x8000)
       binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

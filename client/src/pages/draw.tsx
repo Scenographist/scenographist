@@ -218,10 +218,11 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
 
   useEffect(() => {
     if (!source) return;
-    if (projectsQuery.isError || filesQuery.isError) { setPhotoState("unavailable"); return; }
+    // A failed refresh does not take the open file away: Save and the leave warning stay.
+    if (projectsQuery.isError || filesQuery.isError) { if (!opened.current) setPhotoState("unavailable"); return; }
     if (!projectsQuery.isSuccess || !filesQuery.isSuccess) return;
     if (!project || !photo) { setPhotoState("unavailable"); return; }
-    // The lists can fail to refresh and recover; the open file is still there.
+    // It can be missing from one answer and back in the next.
     if (opened.current === photo.id) { setPhotoState("ready"); return; }
     let live = true;
     const show = (base: ProjectFile | null, ready: () => void) => {

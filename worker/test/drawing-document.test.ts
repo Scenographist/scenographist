@@ -46,6 +46,9 @@ describe("a drawing in its PNG", () => {
   it("comes out again, leaving the picture as it was", () => {
     expect(withoutDrawing(withDrawing(RED, drawingDocument([line], over))!)).toEqual(RED);
     expect(withoutDrawing(RED)).toBe(RED);
+    // Damaged with strokes inside: they cannot be taken out, so there is nothing to send.
+    expect(withoutDrawing(withDrawing(RED, drawingDocument([line], over))!.slice(0, -12))).toBeNull();
+    expect(withoutDrawing(RED.slice(0, -12))).toEqual(RED.slice(0, -12));
     const jpeg = new Uint8Array([0xff, 0xd8, 0xff]);
     expect(withoutDrawing(jpeg)).toBe(jpeg);
   });

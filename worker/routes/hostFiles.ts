@@ -75,7 +75,9 @@ hostFiles.get("/api/host-files/:token", async (c) => {
   const picture =
     type === "image/png"
       ? withoutDrawing(new Uint8Array(await object.arrayBuffer()))
-      : null;
+      : undefined;
+  if (picture === null)
+    throw new ApiError(422, "This drawing's file is damaged, so its picture cannot be sent. Save the drawing again.");
   return new Response(picture ?? object.body, {
     headers: {
       "Content-Type": type,
