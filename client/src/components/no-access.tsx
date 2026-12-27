@@ -13,6 +13,10 @@ export const noAccess = (error: Error | null) => [403, 404].includes(errorStatus
 export function NotOpened({ title, children }: { title: string; children: ReactNode }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
+  // Another kind of failure brings other buttons, so the focused one may be gone.
+  useEffect(() => {
+    if (document.activeElement === document.body) heading.current?.focus();
+  }, [title]);
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto p-6 sm:p-11" role="alert">
       <div className="my-auto space-y-4">
@@ -58,7 +62,7 @@ export function LoadFailed({ thing, error, onRetry, retrying = false, kept, othe
           {errorStatus(error) === 401 && (
             <a href="/login" target="_blank" rel="noopener" className="inline-flex items-center underline touch:min-h-11">Sign in in a new tab</a>
           )}
-          <p className="text-muted-foreground">Nothing was changed. Retrying usually works.</p>
+          {kept || <p className="text-muted-foreground">Nothing was changed. Retrying usually works.</p>}
           <div className="flex flex-wrap items-center gap-3">{retry}{others}</div>
         </>
       )}

@@ -38,7 +38,8 @@ export function SceneLoadFailed({
       retrying={retrying}
       kept={unsaved && (
         <p className="max-w-prose">
-          Your changes that are not saved yet are kept on this page. Sign back in to the account that made them to see and save them.
+          Your changes that are not saved yet are kept on this page.{" "}
+          {sceneGone(error) ? "Sign back in to the account that made them to see and save them." : "Retrying usually works."}
         </p>
       )}
       others={

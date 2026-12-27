@@ -75,6 +75,35 @@ it("says that held edits are kept when the scene is not open to this account", (
   expect(screen.getByText(/not saved yet are kept on this page\. Sign back in/)).toBeTruthy();
 });
 
+it.each([
+  ["with no connection", null],
+  ["after a server failure", new Error("503: Storage unavailable")],
+])("says that held edits are kept %s, not that nothing was changed", (_, error) => {
+  render(<SceneLoadFailed error={error} onRetry={vi.fn()} onNewScene={vi.fn()} unsaved />);
+  expect(screen.getByRole("heading", { name: "Scene could not be opened" })).toBeTruthy();
+  expect(screen.getByText("Your changes that are not saved yet are kept on this page. Retrying usually works.")).toBeTruthy();
+  expect(screen.queryByText(/Nothing was changed|Sign back in/)).toBeNull();
+});
+
+it("keeps keyboard focus on the page when one kind of failure becomes the other", () => {
+  const page = (error: string) => <><input aria-label="Elsewhere" /><SceneLoadFailed error={new Error(error)} onRetry={vi.fn()} onNewScene={vi.fn()} /></>;
+  const { rerender } = render(page("503: Storage unavailable"));
+  const other = screen.getByRole("button", { name: "New empty scene" });
+  other.focus();
+  rerender(page("502: Bad gateway"));
+  expect(document.activeElement).toBe(other);
+  rerender(page("404: Not found"));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "You cannot open this scene" }));
+  screen.getByRole("button", { name: "Retry" }).focus();
+  rerender(page("503: Storage unavailable"));
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Scene could not be opened" }));
+  // Someone typing outside this page is not pulled into it.
+  const elsewhere = screen.getByRole("textbox", { name: "Elsewhere" });
+  elsewhere.focus();
+  rerender(page("404: Not found"));
+  expect(document.activeElement).toBe(elsewhere);
+});
+
 it("shows a rolled-back edit over the viewport with the server reason", () => {
   const onConsole = vi.fn(), onDismiss = vi.fn();
   const s = scene([object("box", { name: "Platform" })]);
