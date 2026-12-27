@@ -21,3 +21,8 @@ test('a new route is noticed', () => {
 test('each named test scans a page', () => {
   for (const file of new Set([SWEEP, ...record.pages.map((p) => p.test).filter(Boolean)])) assert.match(read(file), /new AxeBuilder\(/, file);
 });
+
+test('each scanned page names the heading that proves it opened', () => {
+  for (const p of record.pages) assert.equal(Boolean(p.heading), !p.test, p.route);
+  for (const p of record.pages.filter((x) => x.who === 'owner')) assert.notEqual(p.heading, 'Sign in to continue', p.route);
+});
