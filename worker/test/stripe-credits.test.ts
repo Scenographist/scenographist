@@ -266,6 +266,16 @@ describe("refunds and disputes", () => {
     expect(await account()).toMatchObject({ available: 0, reserved: 10 * M, debt: 0, lots: [] });
   });
 
+  it("records a refund and a lost dispute of an account that was deleted meanwhile", async () => {
+    await send(paid()); await spend(4);
+    await env.DB.prepare("DELETE FROM sessions").run();
+    await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(user.id).run();
+    expect(await send(refund("re_1", 500))).toBe(200);
+    expect(await send(dispute("lost", { amount: 500 }))).toBe(200);
+    expect(await rows()).toEqual([["top_up", 10], ["settlement", -4], ["refund", -5], ["dispute_lost", -5]]);
+    expect(await account()).toMatchObject({ available: 0, debt: 4 * M });
+  });
+
   it("does not take expired credits back a second time", async () => {
     await link("cus_1");
     await send(invoice("in_1", {}, { period: { end: NOW - 1 } }));

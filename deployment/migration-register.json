@@ -48,11 +48,14 @@
       "name": "0049_credit_ledger.sql",
       "pr": 1465,
       "summary": "Adds the append-only credit ledger with its lots, and triggers that keep them in step with the balance.",
-      "workerFirst": "Credit history, adjustments and the hourly credit sweep fail. No credit can be granted.",
-      "workerRollback": "Safe for the schema. The triggers keep recording what the older Worker reserves and settles, but it reports each settlement as already done, because the triggers add to the change count it reads.",
+      "workerFirst": "The credit balance, history and adjustments, every reservation and the hourly credit sweep fail. No paid request starts and no credit can be granted.",
+      "workerRollback": "Safe for the schema: the older Worker's balance, reservation and settlement queries give the same amounts, and are tested. It knows nothing of expiry, debt or disputes, so stop paid work first. The triggers keep recording what the older Worker reserves and settles, but it reports each settlement as already done, because the triggers add to the change count it reads.",
       "breaksPrevious": [
+        "workspace_credit_reservations has a new or changed trigger, credit_reservation_agreed",
         "workspace_credit_reservations has a new or changed trigger, credit_reservation_final",
+        "workspace_credit_reservations has a new or changed trigger, credit_reservation_once",
         "workspace_credit_reservations has a new or changed trigger, credit_reservation_settled",
+        "workspace_credit_reservations has a new or changed trigger, credit_reservation_starts_open",
         "workspace_credit_reservations has a new or changed trigger, credit_reservations_no_delete"
       ]
     }

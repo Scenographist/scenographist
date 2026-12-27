@@ -77,6 +77,18 @@ describe("lots", () => {
     expect(await differences()).toEqual([]);
   });
 
+  it("keeps a job's credits when others expired before it was reserved", async () => {
+    await credit(10, { sourceId: "january", expiresAt: NOW - 300 });
+    await credit(5, { sourceId: "february", expiresAt: NOW - 60 });
+    // Reserved between the two dates, so only February's can pay for it.
+    await env.DB.prepare("INSERT INTO workspace_credit_reservations (user_id, job_id, quote_id, quote_version, cap_microcredits, created_at) VALUES (?, 'between', 'q', 'v', 5, ?)")
+      .bind(user.id, NOW - 120).run();
+    expect(await account()).toMatchObject({ available: 0, reserved: 5 });
+    expect(await left()).toEqual({ january: 0, february: 5 });
+    expect(await settle("between", 5)).toBe("settled");
+    expect(await account()).toMatchObject({ available: 0, debt: 0, spent: 5 });
+  });
+
   it("records spent credits that are taken back as debt, refuses new work, and lets new credits pay it", async () => {
     await credit(10, { sourceId: "paid" });
     await reserve("job", 8); await settle("job", 8);
@@ -117,6 +129,42 @@ describe("the record", () => {
       "UPDATE workspace_credit_reservations SET settled_microcredits = 0", "DELETE FROM workspace_credit_reservations",
     ]) await expect(env.DB.prepare(sql).run(), sql).rejects.toThrow(/append-only|permanent|cannot change/);
     expect(await account()).toMatchObject({ available: 5, spent: 5 });
+  });
+
+  it("refuses a replacement under any of its names, and keeps a settled reservation settled", async () => {
+    await credit(10); await reserve("free", 5); await settle("free", 0); await reserve("open", 5);
+    const release = `job:${user.id}:free`;
+    const before = await env.DB.batch(["credit_ledger", "credit_postings", "workspace_credit_reservations", "workspace_credit_wallets"].map((t) => env.DB.prepare(`SELECT * FROM ${t}`)));
+    const RESERVATION = "workspace_credit_reservations (user_id, job_id, quote_id, quote_version, cap_microcredits, settlement_event_id, settled_microcredits)";
+    for (const [sql, ...args] of [
+      ["INSERT OR REPLACE INTO credit_ledger (user_id, kind, microcredits, source_id, job_id, created_at) VALUES (?, 'settlement', -5, ?, 'free', 1)", user.id, release],
+      ["INSERT OR REPLACE INTO credit_postings (id, ledger_seq, user_id, microcredits) SELECT id, ledger_seq, user_id, 1 FROM credit_postings LIMIT 1"],
+      // Settles a new or an open reservation under an event that another one has.
+      [`INSERT OR REPLACE INTO ${RESERVATION} VALUES (?, 'new', 'q', 'v', 5, 'free:end', 5)`, user.id],
+      ["UPDATE OR REPLACE workspace_credit_reservations SET settlement_event_id = 'free:end', settled_microcredits = 5 WHERE job_id = 'open'"],
+      ["UPDATE OR REPLACE workspace_credit_reservations SET job_id = 'free' WHERE job_id = 'open'"],
+      ["UPDATE workspace_credit_reservations SET cap_microcredits = 1 WHERE job_id = 'open'"],
+    ] as [string, ...string[]][]) await expect(env.DB.prepare(sql).bind(...args).run(), sql).rejects.toThrow(/append-only|cannot/);
+    // A repeat of a reservation is not an error; it changes nothing.
+    await env.DB.prepare(`INSERT OR REPLACE INTO ${RESERVATION} VALUES (?, 'free', 'q', 'v', 5, NULL, NULL)`).bind(user.id).run();
+    const after = await env.DB.batch(["credit_ledger", "credit_postings", "workspace_credit_reservations", "workspace_credit_wallets"].map((t) => env.DB.prepare(`SELECT * FROM ${t}`)));
+    expect(after.map((r) => r.results)).toEqual(before.map((r) => r.results));
+    expect(await reserve("free", 5)).toBe("finalized");
+  });
+
+  it("lets a dispute be decided once, and changes nothing else about it", async () => {
+    await credit(10);
+    const open = "INSERT INTO credit_disputes (id, user_id, payment_ref, status, opened_at) VALUES ('dp_1', ?, 'pi_1', 'open', 1)";
+    await env.DB.prepare(open).bind(user.id).run();
+    const refused = async (sql: string) => expect(env.DB.prepare(sql).run(), sql).rejects.toThrow(/dispute/);
+    await refused("DELETE FROM credit_disputes");
+    await refused("UPDATE credit_disputes SET user_id = 'someone-else'");
+    await refused("UPDATE credit_disputes SET user_id = 'someone-else', status = 'won', closed_at = 2");
+    await refused("INSERT OR REPLACE INTO credit_disputes SELECT id, user_id, payment_ref, 'won', opened_at, 2 FROM credit_disputes");
+    expect(await reserve("job", 1)).toBe("frozen");
+    await env.DB.prepare("UPDATE credit_disputes SET status = 'lost', closed_at = 2").run();
+    await refused("UPDATE credit_disputes SET status = 'won'");
+    await refused("UPDATE credit_disputes SET status = 'open', closed_at = NULL");
   });
 
   it("outlives the account, under its opaque id only", async () => {
@@ -206,6 +254,69 @@ it.each([1, 2, 3, 4])("keeps every total true through a random sequence (seed %i
   expect([sum, posted]).toEqual([balance, balance]);
 }, 20_000);
 
+/**
+ * Expiry dates pass while jobs are open. The expected lots come from a plain
+ * model: lot by lot, keep what the jobs made before that lot expired still need.
+ */
+it.each([1, 2, 3, 4, 5, 6])("never expires what an open job was promised, and expires the rest (seed %i)", async (seed) => {
+  const next = random(1000 + seed), pick = (max: number) => 1 + Math.floor(next() * max);
+  let now = NOW;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now * 1000);
+  try {
+    const lots: { id: string; left: number; expires: number; made: number }[] = [];
+    const open: { id: string; cap: number; at: number }[] = [];
+    let held = 0;
+    const order = () => lots.sort((a, b) => a.expires - b.expires || a.made - b.made || (a.id < b.id ? -1 : 1));
+    const expire = () => {
+      let kept = 0;
+      for (const lot of order()) {
+        if (lot.expires > now) break;
+        const promised = open.filter((job) => job.at <= lot.expires).reduce((sum, job) => sum + job.cap, 0);
+        lot.left = Math.min(lot.left, promised - kept);
+        kept += lot.left;
+      }
+      held += kept > 0 ? 1 : 0;
+    };
+    for (let step = 0; step < 70; step++) {
+      now += pick(20);
+      const at = `seed ${seed} step ${step}`;
+      switch (pick(5)) {
+        case 1: case 2: {
+          const amount = pick(20), id = `lot:${String(step).padStart(3, "0")}`, expires = now + pick(150);
+          await env.DB.prepare(`INSERT INTO credit_ledger (user_id, kind, microcredits, source_id, expires_at, created_at) VALUES (?, 'monthly_grant', ?, ?, ?, ?)`)
+            .bind(user.id, amount, id, expires, now).run();
+          lots.push({ id, left: amount, expires, made: now });
+          break;
+        }
+        case 3: case 4: {
+          const cap = pick(12), id = `job:${step}`;
+          expire();
+          const free = lots.reduce((sum, lot) => sum + lot.left, 0) - open.reduce((sum, job) => sum + job.cap, 0);
+          expect(await reserve(id, cap), at).toBe(!lots.length ? "unfunded" : free >= cap ? "reserved" : "insufficient");
+          if (lots.length && free >= cap) open.push({ id, cap, at: now });
+          break;
+        }
+        default: {
+          const job = open.splice(Math.floor(next() * open.length), 1)[0];
+          if (!job) break;
+          const amount = next() < 0.5 ? job.cap : Math.floor(next() * (job.cap + 1));
+          expect(await settle(job.id, amount), at).toBe("settled");
+          let owed = amount;
+          for (const lot of order()) { const take = Math.min(owed, lot.left); lot.left -= take; owed -= take; }
+          expect(owed, `${at}: the job's credits were gone`).toBe(0);
+        }
+      }
+      expire();
+      const state = await creditAccount(env.DB, user.id);
+      if (!state) continue;
+      expect(await left(), at).toEqual(Object.fromEntries(lots.map((lot) => [lot.id, lot.left])));
+      expect(state.debt, at).toBe(0);
+      expect(await differences(), at).toEqual([]);
+    }
+    expect(held, "no credits were kept past their date, so this proved nothing").toBeGreaterThan(0);
+  } finally { clock.mockRestore(); }
+}, 30_000);
+
 it("never spends the same credits twice in a race of top-up, reserve, refund and expiry", async () => {
   await credit(10, { sourceId: "base" });
   await credit(5, { sourceId: "old", expiresAt: NOW - 1 });
@@ -218,7 +329,7 @@ it("never spends the same credits twice in a race of top-up, reserve, refund and
   const now = await account();
   expect(now.reserved).toBe(reserved * 4);
   expect(reserved).toBeLessThanOrEqual(3);
-  expect(await env.DB.prepare("SELECT funded_microcredits - settled_microcredits AS n FROM workspace_credit_wallets").first("n")).toBe(4);
+  expect(await env.DB.prepare("SELECT funded_microcredits - spent_microcredits AS n FROM workspace_credit_wallets").first("n")).toBe(4);
   expect(await differences()).toEqual([]);
 });
 
@@ -241,6 +352,19 @@ describe("reconciliation", () => {
       { check: "reserved-for-over-a-day", count: 1, sample: [`${user.id} never-settled`] },
     ]);
     expect(await differences()).toEqual(found);
+  });
+
+  it("names a lost dispute and its ledger row when one is without the other", async () => {
+    await credit(10, { sourceId: "payment:pi_1" });
+    const dispute = (id: string, status: string) => env.DB.prepare("INSERT INTO credit_disputes (id, user_id, payment_ref, status, opened_at, closed_at) VALUES (?, ?, 'pi_1', ?, 1, 2)").bind(id, user.id, status).run();
+    await dispute("both", "lost"); await credit(-1, { kind: "dispute_lost", sourceId: "dispute:both" });
+    expect(await differences()).toEqual([]);
+    await dispute("alone", "lost");
+    await dispute("won", "won"); await credit(-1, { kind: "dispute_lost", sourceId: "dispute:won" });
+    expect(await differences()).toEqual([
+      { check: "lost-dispute-without-ledger-row", count: 1, sample: ["alone"] },
+      { check: "ledger-row-without-lost-dispute", count: 1, sample: ["dispute:won"] },
+    ]);
   });
 
   it("runs once a day and logs names and counts, never an account", async () => {
