@@ -41,7 +41,7 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
   askFirst: MutableRefObject<AskFirst>;
 }) {
   const {
-    mounted, user, navigate, projectsQuery, brief, setBrief, sendBrief, keepWords, lostWords, view, setView, setProjectsMoved, refreshProjects,
+    mounted, user, navigate, projectsQuery, brief, setBrief, refilled, keepWords, lostWords, view, setView, setProjectsMoved, refreshProjects,
     destinationId, destinationReady, setProjectId, destinationTouched, destinationRestored, newProjectTitle, setNewProjectTitle, newProjectCategory, setNewProjectCategory,
     discipline, setDiscipline, given, setSizes, setTyped, setTemplate, emptySize, invalidSizes, sizeRefusal, busy, setBusy, setError, typedName, setTypedName,
   } = form;
@@ -90,6 +90,7 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
       const otherBrief = !!request.brief && !!brief.trim() && request.brief !== brief;
       held.current = otherBrief ? undefined : request.requestId;
       if (request.brief && !brief.trim()) setBrief(request.brief);
+      refilled(brief.trim() ? brief : request.brief ?? "");
       setView("write");
       destinationRestored.current = true;
       // The form offers one sample: an earlier one starts from it instead, under its name and at a size it fits.
@@ -174,7 +175,6 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
       // Persist before dispatch. Closing the sheet or losing its acknowledgement
       // must retry the same operation, including its original inputs.
       if (!pendingCreation) {
-        if (start === "blank") sendBrief(brief);
         setPendingCreation(request, held.current);
         held.current = request.requestId;
       }

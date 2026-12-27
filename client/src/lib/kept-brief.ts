@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { briefFieldsSchema, draftReferenceSchema, hasFields } from "@shared/brief-draft";
+import { briefFieldsSchema, draftReferenceSchema, hasFields, normalizeFields } from "@shared/brief-draft";
 import { boundsSchema, disciplineSchema } from "@shared/scene";
 
-// #514: the brief typed on Scenes, kept in this browser until it is used or
+const metres = z.number().positive().max(10000).optional();
+// #514: the brief typed on Scenes or in New scene, kept in this browser until it is used or
 // cleared. One per account, under that account's own key, so another account
 // on this device never reads it. It is not sent anywhere: the draft saved with
 // a project (docs/brief-drafts.md) stays the way to reach other devices.
@@ -19,6 +20,8 @@ const keptBriefSchema = z.object({
   projectId: z.string(),
   newName: z.string().nullable(),
   dimensions: z.object({ projectId: z.string(), dimensions: boundsSchema.optional() }).optional(),
+  /** The room size typed in New scene, any axis of which may be unknown. One that cannot be read costs no words. */
+  size: z.object({ width: metres, depth: metres, height: metres }).optional().catch(undefined),
   /** The experience details typed with the text (#134). */
   fields: briefFieldsSchema.optional(),
   /** The saved draft this text belongs to: the version it continues (0 before one is known) and what that said. */
@@ -28,17 +31,20 @@ const keptBriefSchema = z.object({
   savedAt: z.string(),
 });
 export type KeptBrief = z.infer<typeof keptBriefSchema>;
+/** What a form says in it: all but whether Scenes shows it and when it was kept. */
+export type BriefContent = Omit<KeptBrief, "open" | "savedAt">;
 
 const keyFor = (accountId: string) => `scenographist:brief:kept:${accountId}`;
-const CHANGED = "scenographist:kept-brief-changed";
-interface KeptBriefChange {
-  /** The text it was. */
-  from: string;
-  /** The text it is now; empty once a scene holds it. */
-  to: string;
-  /** The reference images that went with it. */
-  referenceKeys: string[];
-}
+const USED = "scenographist:kept-brief-used";
+const WRITTEN = "scenographist:kept-brief-written";
+
+/** Whether there is anything to keep. */
+export const holdsWork = (one: BriefContent) => !!one.brief.trim() || one.references.length > 0 || hasFields(one.fields ?? {});
+/** Everything it says, so two forms can tell whether they hold the same one. */
+export const says = (one: BriefContent) => JSON.stringify([one.brief, one.discipline, one.references.map(({ ref }) => ref),
+  one.projectId, one.newName, one.dimensions, one.size, Object.entries(normalizeFields(one.fields ?? {})).sort()]);
+/** The project it stays with, if it has one; else it follows the most recent. */
+export const ownProject = (one: BriefContent | null | undefined) => one?.projectId || one?.base?.projectId || "";
 
 export function readKeptBrief(accountId: string | null | undefined): KeptBrief | null {
   if (!accountId) return null;
@@ -53,7 +59,7 @@ export function readKeptBrief(accountId: string | null | undefined): KeptBrief |
 export function keepBrief(accountId: string | null | undefined, kept: KeptBrief): boolean {
   if (!accountId) return false;
   try {
-    if (kept.brief.trim() || kept.references.length || hasFields(kept.fields ?? {})) localStorage.setItem(keyFor(accountId), JSON.stringify(kept));
+    if (holdsWork(kept)) localStorage.setItem(keyFor(accountId), JSON.stringify(kept));
     else localStorage.removeItem(keyFor(accountId));
     return true;
   } catch {
@@ -61,45 +67,45 @@ export function keepBrief(accountId: string | null | undefined, kept: KeptBrief)
   }
 }
 
-/** Words typed in the New scene sheet, kept where there was no draft. An empty composer under the sheet shows them. */
-export function keepTypedBrief(accountId: string | null | undefined, kept: KeptBrief): boolean {
-  if (!accountId || !keepBrief(accountId, kept)) return false;
-  window.dispatchEvent(new CustomEvent(CHANGED, { detail: { accountId, change: { from: "", to: kept.brief, referenceKeys: [] } } }));
-  return true;
+export interface WrittenBrief { kept: KeptBrief; was: BriefContent | null; ok: boolean }
+/** Keep it and tell the other form on this page, also when this browser refused: Scenes under the New scene sheet shows the same brief. */
+export function keepTypedBrief(accountId: string | null | undefined, kept: KeptBrief, was: BriefContent | null = null): boolean {
+  if (!accountId) return false;
+  const ok = keepBrief(accountId, kept);
+  window.dispatchEvent(new CustomEvent(WRITTEN, { detail: { accountId, written: { kept, was, ok } } }));
+  return ok;
+}
+export function onKeptBriefWritten(accountId: string | null | undefined, run: (written: WrittenBrief) => void) {
+  const listener = (event: Event) => {
+    const { detail } = event as CustomEvent<{ accountId: string; written: WrittenBrief }>;
+    if (detail.accountId === accountId) run(detail.written);
+  };
+  window.addEventListener(WRITTEN, listener);
+  return () => window.removeEventListener(WRITTEN, listener);
 }
 
-/** The references a change leaves behind: an image no scene received is not dropped with the text. */
-const left = <T extends { key: string | null }>(references: T[], change: KeptBriefChange) =>
-  change.to ? references : references.filter(({ key }) => key && !change.referenceKeys.includes(key));
-
-function changeKept(accountId: string | null | undefined, change: KeptBriefChange) {
-  if (!accountId || !change.from.trim()) return;
-  const kept = readKeptBrief(accountId);
-  // The details, the size and the saved draft belong to the text: they go with it.
-  if (kept && kept.brief === change.from) keepBrief(accountId, { ...kept, brief: change.to, references: left(kept.references, change),
-    ...(change.to ? {} : { fields: undefined, dimensions: undefined, base: undefined }) });
-  window.dispatchEvent(new CustomEvent(CHANGED, { detail: { accountId, change } }));
-}
-
-/** The sheet sends an edited text: the kept brief follows it, so both name one
- * text also after a reload, and a refusal does not lose the edit. */
-export function keptBriefSent(accountId: string | null | undefined, from: string | undefined, to: string) {
-  if (from !== undefined && to.trim() && from !== to) changeKept(accountId, { from, to, referenceKeys: [] });
-}
+/** What is left of it once a scene holds the text: an image no scene received. The details, the size and the saved draft belong to the text and go with it. */
+const leftOf = <T extends BriefContent>(one: T, referenceKeys: string[]): T => ({
+  ...one, brief: "", references: one.references.filter(({ key }) => key && !referenceKeys.includes(key)),
+  fields: undefined, dimensions: undefined, size: undefined, base: undefined,
+});
 
 /** A scene now holds this text, and these references: a kept brief of that text is done with; any other stays. */
 export function keptBriefUsed(accountId: string | null | undefined, text: string | undefined, referenceKeys: string[] = []) {
-  changeKept(accountId, { from: text ?? "", to: "", referenceKeys });
+  if (!accountId || !text?.trim()) return;
+  const kept = readKeptBrief(accountId);
+  if (kept?.brief === text) keepBrief(accountId, leftOf(kept, referenceKeys));
+  window.dispatchEvent(new CustomEvent(USED, { detail: { accountId, text, referenceKeys } }));
 }
 
-/** The composer still on the page follows what became of its text. */
-export function onKeptBriefChanged(accountId: string | null | undefined, run: (matches: (text: string) => boolean, to: string, left: <T extends { key: string | null }>(references: T[]) => T[]) => void) {
+/** A form still on the page follows what became of its text. */
+export function onKeptBriefUsed(accountId: string | null | undefined, run: (text: string, left: (one: BriefContent) => BriefContent) => void) {
   const listener = (event: Event) => {
-    const detail = (event as CustomEvent<{ accountId: string; change: KeptBriefChange }>).detail;
-    if (detail.accountId === accountId) run((text) => text === detail.change.from, detail.change.to, (references) => left(references, detail.change));
+    const { detail } = event as CustomEvent<{ accountId: string; text: string; referenceKeys: string[] }>;
+    if (detail.accountId === accountId) run(detail.text, (one) => leftOf(one, detail.referenceKeys));
   };
-  window.addEventListener(CHANGED, listener);
-  return () => window.removeEventListener(CHANGED, listener);
+  window.addEventListener(USED, listener);
+  return () => window.removeEventListener(USED, listener);
 }
 
 /** Another tab of this browser wrote or dropped this account's draft. */

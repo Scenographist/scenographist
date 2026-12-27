@@ -21,7 +21,8 @@ import { useWholeSceneParameters } from "@/components/studio/whole-scene-paramet
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useCreationSheetOpen, useFreeSceneRecovery } from "@/lib/free-scene-recovery";
-import { keepTypedBrief, keptBriefSent, readKeptBrief } from "@/lib/kept-brief";
+import { holdsWork, ownProject, readKeptBrief, type BriefContent } from "@/lib/kept-brief";
+import { useKeptBrief } from "@/hooks/use-kept-brief";
 import { categoryFor } from "@/lib/project-category";
 import { RecoveredCreationRow } from "./creation-notice";
 import type { Discipline, Scene } from "@shared/scene";
@@ -179,6 +180,11 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
   );
 }
 export type SceneForm = ReturnType<typeof useSceneForm>;
+/** The pictures of a draft that this form shows. A missing one, and another project's own file, stay in the draft unseen. */
+const picturesOf = (draft: BriefContent, projectId: string) => draft.references.flatMap(({ key, ref, projectId: of }) =>
+  key && (ref.kind === "asset" || !of || of === projectId) ? [key] : []);
+const namesOf = (draft: BriefContent) => Object.fromEntries(draft.references.flatMap(({ key, name }) => key ? [[key, name]] : []));
+const sizeOf = (draft: BriefContent | null, projectId: string) => (draft?.dimensions?.projectId === projectId && draft.dimensions.dimensions) || draft?.size || {};
 /** What every way of making a scene shares: the brief, the destination, the kind and size, and the sheet's own state. */
 function useSceneForm(initial: NewSceneInput) {
   const mounted = useRef(true);
@@ -186,15 +192,29 @@ function useSceneForm(initial: NewSceneInput) {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+  const { user } = useAuth();
+  // The draft kept on this device: this form goes on with it when it was opened with the
+  // draft's own words, or with none. Any other opening leaves the draft as it is.
+  const [opening] = useState(() => {
+    const kept = readKeptBrief(user?.id), given = !!initial.brief?.trim();
+    const apart = !!initial.refusedRequestId || (given && (kept ? kept.brief !== initial.brief : !initial.startBreakdown));
+    const draft = apart ? null : kept, own = ownProject(draft);
+    // The draft names a new project: it was chosen in this form, or typed where there was none.
+    const newName = initial.projectId || initial.newProject || own ? null : draft?.newName ?? null;
+    return { apart, draft, projectId: initial.projectId ?? (initial.newProject ? "" : own), newName };
+  });
+  const { draft } = opening;
+  /** The draft as it was taken up, and which of its pictures this form shows. */
+  const [held, setHeld] = useState(() => draft && { draft: draft as BriefContent, shown: picturesOf(draft, opening.projectId) });
   // Null until the person names the scene. The parts list shows the same name.
   const [typedName, setTypedName] = useState<string | null>(null);
-  const [newProjectTitle, setNewProjectTitle] = useState(initial.newProject?.title ?? "My first project");
-  const [newProjectCategory, setNewProjectCategory] = useState(initial.newProject?.category ?? categoryFor[initial.discipline ?? "stage"]);
+  const [newProjectTitle, setNewProjectTitle] = useState(initial.newProject?.title ?? draft?.newName ?? "My first project");
+  const [newProjectCategory, setNewProjectCategory] = useState(initial.newProject?.category ?? categoryFor[initial.discipline ?? draft?.discipline ?? "stage"]);
+  const [openingTitle] = useState(newProjectTitle);
   const units = useDisplayUnits();
-  const { user } = useAuth();
   const free = useFreeRequest(user);
   const [, navigate] = useLocation(),
-    parameters = useWholeSceneParameters(initial.brief ?? "");
+    parameters = useWholeSceneParameters(initial.brief?.trim() ? initial.brief : draft?.brief ?? "");
   const { message: brief, setMessage: setBrief } = parameters;
   const projectsQuery = useQuery<Project[]>({
     queryKey: ["/api/projects"],
@@ -204,21 +224,14 @@ function useSceneForm(initial: NewSceneInput) {
   // Scenes page, or an unacknowledged free draft, opens past the form.
   const [view, setView] = useState<"write" | "review" | "parts">(() =>
     initial.startBreakdown || (free.freeRequest && !initial.speak && !initial.sketch) ? "review" : "write");
-  // The brief kept on this device that this sheet was opened with; it follows
-  // an edit made here once that text is sent (#514).
-  const keptText = useRef(initial.brief);
-  const sendBrief = (text: string) => {
-    keptBriefSent(user?.id, keptText.current, text);
-    if (keptText.current !== undefined && text.trim()) keptText.current = text;
-  };
   // Set once a creation may have added or lost a project: the destination then
   // waits for the fresh list, so a second project is never proposed by mistake.
   const [projectsMoved, setProjectsMoved] = useState(false);
   const [projectId, setProjectId] = useState(
-      initial.projectId ?? NEW_PROJECT,
+      opening.projectId || NEW_PROJECT,
     ),
     // Chosen by the opener or the person, not by the default below.
-    destinationTouched = useRef(!!initial.projectId || !!initial.newProject),
+    destinationTouched = useRef(!!opening.projectId || !!initial.newProject || opening.newName !== null),
     // The destination came back with a refused request, so its saved brief run
     // must not take the place of the choices beside the refusal (#543).
     destinationRestored = useRef(!!initial.refusedRequestId),
@@ -226,13 +239,15 @@ function useSceneForm(initial: NewSceneInput) {
     // is already the default still restores its saved brief run.
     [destinationPicks, setDestinationPicks] = useState(0),
     [discipline, setDiscipline] = useState<Discipline>(
-      initial.discipline ?? "stage",
+      initial.discipline ?? draft?.discipline ?? "stage",
     ),
-    [references, setReferences] = useState(initial.referenceKeys ?? []),
+    [references, setReferences] = useState(initial.referenceKeys ?? held?.shown ?? []),
     // What the person wrote that a picture shows. On this device only.
-    [pictureNames, setPictureNames] = useState(initial.referenceNames ?? {}),
+    [pictureNames, setPictureNames] = useState<Record<string, string>>(() => initial.referenceNames ?? (draft ? namesOf(draft) : {})),
     // Each may stay empty: what is not known is not asked for.
-    [sizes, setSizes] = useState<Partial<Scene["bounds"]>>(initial.fixedDimensions ?? {}),
+    [sizes, setSizes] = useState<Partial<Scene["bounds"]>>(() => initial.fixedDimensions ?? sizeOf(draft, opening.projectId)),
+    // The size the draft came with, so only a changed one is written back.
+    [heldSizes, setHeldSizes] = useState(sizes),
     // The template the size came from, until a size is typed.
     [template, setTemplate] = useState<string | null>(null);
   // The sizes as typed: null while a field does not hold a length in bounds.
@@ -283,26 +298,54 @@ function useSceneForm(initial: NewSceneInput) {
   };
   /** Its name and its alt text. */
   const pictureName = (key: string) => pictureNames[key] || `Reference ${references.indexOf(key) + 1}`;
+  const sameSize = axes.every((axis) => given[axis] === heldSizes[axis]);
+  const newName = destinationId === NEW_PROJECT && (destinationPicks > 0 || newProjectTitle !== openingTitle || (!held && !!initial.newProject));
+  // In the order they are shown, with those it does not show where they were.
+  const pictures = references.map((key) => ({ ...(held?.draft.references.find((one) => one.key === key) ?? { key, ref: { kind: "asset" as const, key } }), name: pictureName(key) }));
+  /** The draft with what was changed here, and all that this form does not show as it was. */
+  const content: BriefContent = {
+    ...held?.draft, brief, discipline,
+    references: [...(held?.draft.references ?? []).flatMap((one) => one.key && held!.shown.includes(one.key) ? pictures.splice(0, 1) : [one]), ...pictures],
+    // Only a project picked here is the draft's own; the one this form was opened for is not.
+    projectId: destinationPicks > 0 || newName || !held ? destinationId === NEW_PROJECT ? "" : destinationId : held.draft.projectId,
+    newName: newName ? newProjectTitle : held?.draft.newName ?? null,
+    size: sameSize ? held?.draft.size : axes.some((axis) => given[axis]) ? given : undefined,
+    dimensions: sameSize || held?.draft.dimensions?.projectId !== destinationId ? held?.draft.dimensions : undefined,
+  };
+  // New size fields each time the draft is shown again: one that keeps its value would keep showing what was typed over it.
+  const [showings, setShowings] = useState(0);
+  const take = (next: BriefContent, another: boolean) => {
+    const id = ownProject(next) || (projectId === NEW_PROJECT ? "" : projectId), shown = picturesOf(next, id), size = sizeOf(next, id);
+    setHeld(holdsWork(next) ? { draft: next, shown } : null);
+    // A draft saved with a project, by the page under this form or by another tab: nothing shown here changes.
+    if (!another && next.brief === brief && shown.join() === references.join()) return;
+    setBrief(next.brief); setDiscipline(next.discipline);
+    setReferences(shown); setPictureNames((names) => ({ ...names, ...namesOf(next) }));
+    setSizes(size); setHeldSizes(size); setTyped({}); setShowings((n) => n + 1);
+    if (axes.some((axis) => size[axis] !== given[axis])) setTemplate(null);
+    if (ownProject(next)) { destinationTouched.current = true; setProjectId(ownProject(next)); }
+    else if (next.newName !== null) { destinationTouched.current = true; setProjectId(NEW_PROJECT); setNewProjectTitle(next.newName); }
+  };
+  const kept = useKeptBrief(user?.id, draft, { content, apart: opening.apart, take });
+  /** The words alone: pictures, size and project stay. */
+  const clearBrief = () => kept.clear({ ...content, brief: "" });
+  /** A refused request or an old parts list has filled the form, and these are its words now. */
+  const refilled = (words: string) => {
+    const there = kept.refilled(words);
+    if (there === undefined) return;
+    const shown = there ? picturesOf(there, opening.projectId) : [];
+    setHeld(there && { draft: there, shown });
+    if (there) { setReferences(shown); setPictureNames(namesOf(there)); }
+  };
   /**
    * The sheet closes, or another scene opens: words no scene holds stay as
-   * this device's draft. Returns why they cannot, or nothing.
+   * this device's draft, where there is room for them. Returns why they cannot, or nothing.
    */
   const keepWords = (): string => {
     if (!brief.trim()) return "";
-    const kept = readKeptBrief(user?.id);
-    if (kept?.brief === brief) return "";
-    // The draft this sheet was opened with follows its edit.
-    if (kept?.brief.trim() && kept.brief === keptText.current) {
-      sendBrief(brief);
-      if (readKeptBrief(user?.id)?.brief === brief) return "";
-      return "This browser keeps no drafts";
-    }
-    if (!kept && keepTypedBrief(user?.id, {
-      brief, discipline, references: references.map((key) => ({ key, name: pictureName(key), ref: { kind: "asset", key } })),
-      projectId: destinationId === NEW_PROJECT ? "" : destinationId, newName: destinationId === NEW_PROJECT ? newProjectTitle : null,
-      open: true, savedAt: new Date().toISOString(),
-    })) { keptText.current = brief; return ""; }
-    return kept ? "Another draft is kept on this device" : "This browser keeps no drafts";
+    const there = readKeptBrief(user?.id);
+    if (there?.brief === brief || (!there && kept.keep())) return "";
+    return there && kept.another ? "Another draft is kept on this device" : "This browser keeps no drafts";
   };
   const lostWords = (why: string) => `${why}, so the brief you typed here would be lost. Start blank keeps it with a scene; or clear it first. Nothing was created.`;
   const creating = useRef<Promise<string> | null>(null);
@@ -339,7 +382,8 @@ function useSceneForm(initial: NewSceneInput) {
     void queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
   };
   return {
-    ...free, mounted, user, units, navigate, parameters, brief, setBrief, keptText, sendBrief, keepWords, lostWords, view, setView,
+    ...free, mounted, user, units, navigate, parameters, brief, setBrief, keepWords, lostWords, view, setView,
+    kept, clearBrief, showings, refilled, openedWith: { project: !!initial.projectId || !!initial.newProject, words: !!initial.brief?.trim(), input: !!initial.speak || !!initial.sketch },
     projectsQuery, projects, setProjectsMoved, refreshProjects, projectId, setProjectId, ensureProject,
     typedName, setTypedName, destination, destinationId, destinationReady, destinationMissing, destinationTouched, destinationRestored, destinationPicks, setDestinationPicks,
     newProjectTitle, setNewProjectTitle, newProjectCategory, setNewProjectCategory, discipline, setDiscipline, references, setReferences, pictureName, setPictureNames,

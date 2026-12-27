@@ -277,6 +277,42 @@ recent project; from then on it stays with its own. It belongs to one draft at a
 time: saved in another project, it no longer continues the first one. An uploaded
 picture goes with the text to another project; a project's own file does not.
 
+### One draft on this device, for Scenes and New scene
+
+Scenes and the New scene form write the same draft, under the same key, through
+one hook (`client/src/hooks/use-kept-brief.ts`). A change is kept as it is typed.
+While New scene is open over Scenes, Scenes follows it.
+
+New scene **goes on with the draft** when it is opened with no words (New scene,
+Voice, Draw, a start) or with the draft's own words (Review brief). It writes back
+unchanged what it does not show: the experience details, the saved draft it
+belongs to, a missing picture and another project's own file. The project it was
+opened for is shown and not written; one picked in the form is. The room size may
+be known in part (`size`, optional, so an older draft still opens). Scenes uses
+it once it has all three sizes.
+
+It **leaves the draft alone** when it shows other words: a project's message, a recipe, a
+refused request or an old parts list. It then says "Another draft is kept on this
+device". Closing asks before edited words would be lost; where no draft is kept, they
+become the draft. A parts list made from the draft's own words comes back when its
+project is opened or picked; one made from other words is offered.
+
+| What happens | What the form does |
+| --- | --- |
+| Clear draft | Drops words, pictures, size and details. **Undo clear** brings them back until something new is written |
+| Another tab changes the draft | "Draft not kept · changed in another tab". The words stay on screen. An edit here takes the place back; a clear does not touch the other text |
+| Another tab begins a draft while this form is empty | Scenes shows it. New scene says that another draft is kept, and does not write over it |
+| Another tab clears the draft | The words stay here, not kept, until the next edit |
+| Storage is blocked or full | It says so, and closing New scene asks |
+| A scene is made from the words | They go from the draft. A picture that no scene received stays |
+
+The scene's name and words heard but not added are not part of the draft.
+
+Both pickers take PNG, JPEG and WebP (`client/src/lib/picture-rule.ts`), as the
+breakdown does.
+
+### Saving it with a project
+
 **Save draft** sends the form as it is at the press. The version decides: the
 server refuses it when there is a draft this form is not on, and the dashboard
 asks, unless that draft already says the same. Resuming does not ask when

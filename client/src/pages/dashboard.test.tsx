@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getQueryFn } from "@/lib/queryClient";
+import { Toaster } from "@/components/ui/toaster";
 import { keepTypedBrief, readKeptBrief } from "@/lib/kept-brief";
 import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
 import { NewSceneSheet } from "@/components/new-scene/new-scene-sheet";
@@ -358,6 +359,18 @@ it("an empty brief takes up the words kept from the New scene sheet, with their 
   expect(screen.getByRole("list", { name: "References" }).textContent).toContain("Reference 1");
   expect(readKeptBrief("account-a")).toMatchObject({ brief: "Typed in the sheet.", references: [{ key }] });
   localStorage.clear();
+});
+
+it("offers PNG, JPEG and WebP only, and says so for another file without sending it", async () => {
+  localStorage.clear();
+  const calls = serve([]);
+  renderDashboard(<Toaster />);
+  await openBrief();
+  const field = screen.getByTestId<HTMLInputElement>("input-reference");
+  expect(field.accept).toBe("image/png,image/jpeg,image/webp");
+  fireEvent.change(field, { target: { files: [new File(["x"], "loop.gif", { type: "image/gif" })] } });
+  expect(await screen.findByText("“loop.gif” cannot be a reference image. Use PNG, JPEG or WebP images")).toBeTruthy();
+  expect(calls).not.toContain("/api/assets");
 });
 
 it("keeps a resumed draft's details, size and project while the person works elsewhere", async () => {

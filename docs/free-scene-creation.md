@@ -87,7 +87,8 @@ project can stay empty.
   empty brief only. A refused request, or an old parts list, never takes the place
   of typed words. An unfinished parts list is offered first in the review
   too: another one takes its place only after **Start another list**, which says
-  so. Closing the sheet still drops words typed only in it.
+  so. Closing the sheet keeps typed words as this device's draft
+  (`docs/brief-drafts.md`).
 
 ### The free sample
 

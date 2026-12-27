@@ -139,7 +139,9 @@ it("the draft the form was opened with stays through the free sample, with its e
   cleanup();
   sessionStorage.clear();
   const second = setup(projects, created);
-  await opened();
+  // A message from a project is not the draft.
+  await opened({ projectId: "recent", brief: "A message." });
+  expect(screen.getByTestId("form-kept").textContent).toBe("Another draft is kept on this device · this one is not");
   fireEvent.change(brief(), { target: { value: "Other words." } });
   fireEvent.click(sample());
   expect((await screen.findByRole("alert")).textContent).toContain("Another draft is kept on this device");
@@ -240,9 +242,12 @@ it("a project with an old parts list keeps the typed words and offers the list; 
   await waitFor(() => expect(brief().value).toBe("New words."));
   expect(document.activeElement).toBe(brief());
   expect(writes).toEqual([]);
-  // With nothing typed, the person's choice opens it at once.
+  // The form goes on with those words and their project. With nothing typed, the person's choice opens the list at once.
   act(() => openNewScene());
-  await waitFor(() => expect(destination()).toBe("Mirror pavilion"));
+  await waitFor(() => expect(destination()).toBe("Harbour light exhibition"));
+  expect(brief().value).toBe("New words.");
+  fireEvent.click(button("Clear draft"));
+  fireEvent.change(picker(), { target: { value: "recent" } });
   fireEvent.change(picker(), { target: { value: "older" } });
   expect(await screen.findByLabelText("Element 1")).toHaveProperty("value", "Old bench");
 });
@@ -612,4 +617,101 @@ it("a size out of bounds is never left on screen beside the one that is used, an
   expect(document.activeElement).toBe(height());
   fireEvent.click(inSheet("Start blank · free")!);
   await waitFor(() => expect(bodies[0]?.bounds).toEqual({ width: 12, depth: 8, height: 12 }));
+});
+
+it("goes on with the draft, and writes back all it does not show", async () => {
+  setup(projects, created);
+  const picture = { key: "users/creator/a.png", name: "Plan of the hall", ref: { kind: "asset" as const, key: "users/creator/a.png" } };
+  const gone = { key: null, name: "Saved reference 2 · unavailable", ref: { kind: "file" as const, fileId: "a".repeat(64) }, projectId: "older" };
+  const file = { key: "users/creator/projects/recent/b.png", name: "Door", ref: { kind: "file" as const, fileId: "b".repeat(64) }, projectId: "recent" };
+  const kept = { brief: "Kept words.", discipline: "film" as const, references: [picture, gone, file], projectId: "older", newName: "Spare name", open: false, savedAt: "2026-01-01T10:00:00.000Z",
+    dimensions: { projectId: "recent", dimensions: { width: 9, depth: 8, height: 4 } }, fields: { audience: "Families" }, base: { projectId: "older", version: 4, parts: ["as saved"] } };
+  keepBrief("creator", kept);
+  await opened({ brief: "", speak: true }, "Harbour light exhibition");
+  expect([brief().value, screen.getByLabelText<HTMLSelectElement>("Kind of scene").value]).toEqual(["Kept words.", "film"]);
+  expect(screen.getAllByRole("img").map((one) => one.getAttribute("alt"))).toEqual(["Plan of the hall"]);
+  // Opening it writes nothing, and its time is the draft's.
+  expect(readKeptBrief("creator")).toEqual(kept);
+  expect(screen.getByTestId("form-kept").textContent).toContain("2026");
+  fireEvent.change(brief(), { target: { value: "Kept words, and more." } });
+  expect(readKeptBrief("creator")).toEqual({ ...kept, brief: "Kept words, and more.", savedAt: expect.any(String) });
+  // A part of a size stays, as typed.
+  const width = screen.getByLabelText<HTMLInputElement>("Scene width");
+  fireEvent.change(width, { target: { value: "12" } });
+  expect(readKeptBrief("creator")).toMatchObject({ size: { width: 12 }, dimensions: kept.dimensions });
+  fireEvent.click(button("Remove"));
+  expect(readKeptBrief("creator")?.references).toEqual([gone, file]);
+
+  // Clear takes the words alone.
+  fireEvent.click(button("Clear"));
+  expect(readKeptBrief("creator")).toMatchObject({ brief: "", base: kept.base, fields: kept.fields, references: [gone, file], size: { width: 12 } });
+  fireEvent.click(button("Undo clear"));
+  fireEvent.click(button("Clear draft"));
+  expect([brief().value, width.isConnected, readKeptBrief("creator")]).toEqual(["", false, null]);
+  expect(document.activeElement).toBe(brief());
+  fireEvent.click(button("Undo clear"));
+  expect(readKeptBrief("creator")).toMatchObject({ brief: "Kept words, and more.", references: [gone, file], size: { width: 12 }, base: kept.base, fields: kept.fields });
+  expect(screen.getByLabelText<HTMLInputElement>("Scene width").value).toMatch(/^12/);
+});
+
+it("a project the form was opened for is not written to the draft; one picked here is", async () => {
+  setup(projects, created);
+  const kept = { brief: "Kept words.", discipline: "stage" as const, references: [], projectId: "", newName: null, open: true, savedAt: "2026-01-01T10:00:00.000Z" };
+  keepBrief("creator", kept);
+  await opened({ projectId: "older" }, "Harbour light exhibition");
+  fireEvent.change(brief(), { target: { value: "Kept words, edited." } });
+  expect(readKeptBrief("creator")?.projectId).toBe("");
+  fireEvent.change(picker(), { target: { value: "recent" } });
+  expect(readKeptBrief("creator")?.projectId).toBe("recent");
+  fireEvent.change(picker(), { target: { value: picker().options[picker().options.length - 1].value } });
+  fireEvent.change(screen.getByLabelText("Name of the new project"), { target: { value: "Harbour gala" } });
+  expect(readKeptBrief("creator")).toMatchObject({ projectId: "", newName: "Harbour gala" });
+  cleanup();
+  setup(projects, created);
+  await opened(undefined, "New project…");
+  expect(screen.getByLabelText("Name of the new project")).toHaveProperty("value", "Harbour gala");
+});
+
+it("a recipe opened over a draft leaves it alone, and Clear gives the words back", async () => {
+  setup(projects, created);
+  const kept = { brief: "Kept words.", discipline: "film" as const, references: [], projectId: "", newName: null, open: true, savedAt: "2026-01-01T10:00:00.000Z" };
+  keepBrief("creator", kept);
+  await opened({ newProject: { title: "Three-room exhibition", category: "stage-design" }, brief: "A recipe." }, "New project…");
+  expect(screen.getByTestId("form-kept").textContent).toBe("Another draft is kept on this device · this one is not");
+  fireEvent.click(button("Clear"));
+  expect(brief().value).toBe("");
+  fireEvent.click(button("Undo clear"));
+  expect(brief().value).toBe("A recipe.");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(readKeptBrief("creator")).toEqual(kept);
+});
+
+it("pictures the blank scene does not receive stay in the draft, without a question", async () => {
+  setup(projects, created);
+  const picture = { key: "users/creator/a.png", name: "Plan", ref: { kind: "asset" as const, key: "users/creator/a.png" } };
+  keepBrief("creator", { brief: "Kept words.", discipline: "stage", references: [picture], projectId: "", newName: null, open: true, savedAt: "2026-01-01T10:00:00.000Z" });
+  await opened();
+  fireEvent.click(blank());
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith("/studio/scene-1"));
+  expect(readKeptBrief("creator")).toMatchObject({ brief: "", references: [picture] });
+});
+
+it("opened again, the list made from the draft's own words comes back; one made from other words is offered", async () => {
+  sessionStorage.setItem("breakdown-draft:recent", "run-1");
+  const kept = { brief: "Forty careful parts", discipline: "stage" as const, references: [], projectId: "recent", newName: null, open: true, savedAt: "2026-01-01T10:00:00.000Z" };
+  keepBrief("creator", kept);
+  const run = manualRun(1, "Flats");
+  setup(projects, created, undefined, { "/api/breakdowns/run-1": { ...run, brief: kept.brief } });
+  act(() => openNewScene({ projectId: "recent" }));
+  expect(await screen.findByLabelText("Element 1")).toBeTruthy();
+  fireEvent.click(inSheet("Back to the brief")!);
+  await waitFor(() => expect(brief().value).toBe(kept.brief));
+  expect(readKeptBrief("creator")).toEqual(kept);
+  cleanup();
+  setup(projects, created, undefined, { "/api/breakdowns/run-1": { ...run, brief: "Other words" } });
+  await opened({ projectId: "recent" });
+  await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+  expect(brief().value).toBe(kept.brief);
+  expect(button("Open the unfinished parts list")).toBeTruthy();
 });
