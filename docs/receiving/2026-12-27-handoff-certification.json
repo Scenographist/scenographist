@@ -208,13 +208,21 @@
   },
   "tests": {
     "worker": {
-      "passed": 643,
+      "passed": 716,
       "failed": 0
     },
     "browser": {
-      "passed": 56,
+      "passed": 80,
       "failed": 0,
       "flaky": 0
+    },
+    "client": {
+      "passed": 86,
+      "failed": 0
+    },
+    "mvrReceipts": {
+      "passed": 43,
+      "failed": 0
     }
   },
   "fabricationPlate": {

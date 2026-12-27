@@ -1,16 +1,16 @@
 # Handoff evidence by requirement, 27 December 2026
 
-This table maps each acceptance requirement to evidence that was run on one commit of main, `0db85178`. The [receipt](receiving/2026-12-27-handoff-certification.json) holds versions, commands, digests and counts.
+These tables map the acceptance requirements to evidence that was run on one commit of main, `0db85178`. The [receipt](receiving/2026-12-27-handoff-certification.json) holds versions, commands, digests and counts.
 
-**Result.** Everything that software here can check passed. Unity, Unreal, desktop BIM, CAD and editing programs, lighting consoles, physical devices and venues have not been tried. A library that reads a file does not show that an application accepts it.
+**Result.** Every check that ran passed. Some software requirements have no check or are not built, and are marked Open. Unity, Unreal, desktop BIM, CAD and editing programs, lighting consoles, physical devices and venues have not been tried. A library that reads a file does not show that an application accepts it.
 
 | Mark | Meaning |
 | --- | --- |
 | Checked | Ran on this commit and passed. |
 | Part | Some of the requirement ran. The rest is named. |
-| Open | Not run here. What it needs is named. |
+| Open | Not run or not built. What it needs is named. |
 
-Every issue from #559 to #575, and #552, also asks for redacted results with fixture, revision and unrun cases marked. This page and its receipt are that record. Tests are in `worker/test/` unless a path is given.
+Every issue from #559 to #575, and #552, also asks for redacted results with fixture, revision and unrun cases marked. This page and its receipt are that record. Tests are in `worker/test/` unless a path is given. The design prompts in the issues were not checked against the screens.
 
 ## The A and B revision (#543, #150)
 
@@ -38,15 +38,22 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #32 | Lost mapping after an imported asset is replaced | Open | Not rerun in this pass. |
 | #41 | Create, save, edit and reopen a native part | Checked | `cad-planar-sketch.spec.ts`, `cad-recipe-history.spec.ts`, `cad-bore-editor.spec.ts` |
 | #41 | Hosted CAD provider items in the checklist | Open | The owner's 22 December direction replaces them. The issue text needs the owner's edit. |
-| #373 | Starter kit made and frozen without a hosted provider | Checked | `native-starter-edit.spec.ts`, `native-starter` |
-| #374 | Takes hold full inputs and regenerate the same bytes | Checked | `native-frozen-take` |
+| #373 | Starter parts made, edited and frozen without a hosted provider | Checked | `native-starter-edit.spec.ts`, `native-starter`, `client/src/lib/native-geometry.test.ts` |
+| #373 | Bounds, normals, UVs, materials, hashes, bad input | Checked | `client/src/lib/native-geometry.test.ts`, `native-cad-glb.test.ts` beside it |
+| #373 | An exhibition entrance, a game corridor and a film flat built from the kit | Open | Panel, frame and platform exist. I found no corridor or film flat. |
+| #374 | Takes hold full inputs, A and B keep their own bytes, owner only | Checked | `native-frozen-take` |
+| #374 | Publishing twice, or after a lost reply, gives one receipt | Checked | `take-publish`, `take-publication-retry` |
 | #377 | Walk through a hosted door in Godot | Checked | `run_godot.sh`: passed from both sides, stopped at the jamb and the solid wall. 17 planted faults refused. |
 | #377 | Level of detail attached by itself in Godot | Open | Files are separate. No automatic hookup was tested. |
-| #378 | Planar profiles, holes, pockets, bad outlines | Checked | Kit: 800 valid parts exact, 8 invalid refused. `planar-corpus`: 37 cases, including self-crossing and far from the origin. |
-| #379 | Copies, groups and shared size edits | Checked | `native-linked-copies.spec.ts` at two sizes |
-| #380 | Versioned score and playback | Checked | `playback-score`, `playback-engine`, `playback-replay`, `playback-continuity` |
+| #378 | Volume, bounds, closed boundary, bad outlines refused | Checked | Kit: 800 valid parts exact, 8 invalid refused. `planar-corpus`: 37 cases, including self-crossing and far from the origin. |
+| #378 | Feature IDs stay after an edit, old recipes still work | Checked | `cad-persistence`, `cad-parts` |
+| #379 | Copies, groups, shared edits, overrides, stale or locked edits | Checked | `native-linked-copies.spec.ts` at two sizes, `client/src/lib/native-composition.test.ts` |
+| #379 | Old world files keep their placement | Checked | `world-placement`, `world-export-placement` |
+| #379 | Exhibition, corridor and film set layouts to start from | Open | Not built. |
+| #380 | 60 second replay at 30 and 90 updates, pause, seek, loop | Checked | `playback-score48`, `playback-replay`, `playback-engine`, `playback-continuity`, `playback-score` |
 | #381 | Compatible scheduling and expired leases | Part | `fleet-leases`, `fleet-fairness`, `fleet-recovery` against a local fixture. No machine was used. |
-| #382 | Round holes and cylinders | Checked | Kit: 512 valid round parts match the circle formulas, 12 invalid refused. |
+| #382 | Volume, diameter, tangent and size refusals, mesh budget | Checked | Kit: 512 valid round parts match the circle formulas, 12 invalid refused. `native-cad-kernel`, `cad-bore-editor.spec.ts` |
+| #382 | A material-only edit reuses the shape | Open | I found no test that shows it for a round part. |
 | #383 | Large scene cells, loss and recovery | Part | `frozen-cell-preview.spec.ts`, `native-world-cells`. Needs measurements on a physical device. |
 | #389 | Assemblies and STEP | Part | OpenCascade reads three occurrences of two parts and refuses six changed files. No CAD application opened them in this pass. |
 | #445 | Compiled take: fields, IDs, repeat build, corners | Checked | `native-q1-opening`, `native-frozen-take` |
@@ -63,6 +70,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #552 | Two points, 3 m minimum, either order | Checked | `workspace-edit` |
 | #552 | Duplicate delivery, two tabs, reconnect | Checked | `workspace-edit`, `studio-conflict-recovery.spec.ts` |
 | #552 | Undo makes a new revision, frozen bytes stay | Checked | `workspace-edit`, `workspace-edit.spec.ts` |
+| #552 | Undo and redo from the page, found in Studio (23 December report) | Checked | `free-first-scene.spec.ts`, `keyboard-focus-return.spec.ts`, `use-scene.test.tsx`. Open on the served build. |
 | #559 | Rename, replay, same-size substitution, tied times | Checked | `export-receipts`, `export-take-identity` |
 | #559 | A claim covers its own aspect only | Checked | `export-receipts` |
 | #559 | A required omission blocks completion | Checked | `export-receipts`, `export-target-status` |
@@ -127,7 +135,8 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | --- | --- | --- | --- |
 | #839 | Units never change geometry, exports or old takes | Checked | `display-units`, `units-exports`, `units.spec.ts` |
 | #839 | Whether units belong to a person or a scene | Open | An owner decision. Today they belong to the scene. |
-| #840 | Readable values, no write on Tab, exact conversion | Checked | `units`, `units.spec.ts` |
+| #840 | Readable values, no write on Tab, exact conversion, tiny values not shown as zero | Checked | `units`, `units.spec.ts` |
+| #840 | A readable message for a value below the minimum | Checked | `client/src/components/studio/units.test.tsx` |
 | #842 | Each target included or omitted, with the reason | Checked | `export-target-status`, `export-sheet.spec.ts` |
 | #847 | A bar moves with its fixtures or is refused | Checked | `lighting-bar-moves`, `lighting-bar-moves.spec.ts` |
 | #848 | Bad addresses refused, the same rule on export | Checked | `mvr-sparse-stage`. The issue is closed. |
@@ -136,9 +145,13 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 
 ## Closing issues
 
-No issue was closed by this pass. These have no open software requirement above, and can close after an independent review: #373, #374, #378, #379, #380, #382, #552, #559, #560, #563 and #572. #840, #842, #847 and #849 also need one look at the served build. #592, #619 and #620 need #1570 merged and an independent review.
+No issue was closed by this pass.
 
-The rest stay open for the reason in their row.
+- **After an independent review:** #374, #378, #380, #559, #560, #563 and #572.
+- **After a review and a look at the served build:** #552, #840, #842, #847 and #849.
+- **After [#1570](https://github.com/Scenographist/scenographist/pull/1570) merges and an independent review:** #592, #619 and #620.
+
+The rest stay open for the reason in their row. #373, #379 and #382 each have one software requirement left.
 
 ## Run the open receivers
 
