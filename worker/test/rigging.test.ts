@@ -4,6 +4,7 @@ import "../../shared/registrations";
 import { cableWarning, placeCable, placeEquipment, placeHoist } from "../../shared/equipment/catalogue";
 import { cableScheduleCsv } from "../../shared/equipment/cable-schedule";
 import { cableRuns, cableTotals, hoistLines, trussTubes, tubeRadius } from "../../shared/equipment/rigging";
+import { MARK_EQUIPMENT } from "../../shared/equipment/kinds";
 import type { CableParams, HoistParams } from "../../shared/equipment/schema";
 import { colliders } from "../../shared/lens/games/collision";
 import { carryMounted } from "../../shared/lens/stage/mounting";
@@ -122,5 +123,7 @@ describe("cables (#1151)", () => {
     expect(withCable.warnings).toContain(cableWarning(s));
     expect(drawnObjects(s).map((o) => o.id)).toEqual(["a", "b"]);
     expect(colliders(scene(cable("c", "a", "b"), point("p", 0, 0, 0)).objects)).toEqual([]);
+    // Written out in collision.ts, so a new marking kind has to be added there too.
+    for (const kind of MARK_EQUIPMENT) expect(colliders([{ ...a, kind } as SceneObject]), kind).toEqual([]);
   });
 });
