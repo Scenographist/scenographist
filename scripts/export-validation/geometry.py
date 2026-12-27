@@ -42,7 +42,7 @@ def glb(path, scene, collision=False):
         require(all(math.isfinite(x) for p in values for x in p), "nonfinite vertex")
         return values
     expected = {o["id"]: o for o in scene["objects"] if o["visible"] and o["kind"] not in
-                (["camera","fixture","lighting_position","opening","figure","seating_block"] if collision else ["part","world"])}
+                (["camera","fixture","lighting_position","opening","figure","seating_block","rigging_point","cable"] if collision else ["part","world"])}
     require(len(doc.nodes) == len(expected) and doc.scenes[doc.scene].nodes == list(range(len(doc.nodes))), "flat world-pose root membership")
     triangles = 0
     for node in doc.nodes:
