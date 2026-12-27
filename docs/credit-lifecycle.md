@@ -8,7 +8,7 @@ what the code does once the owner approves those, and what they must still decid
 ## The ledger
 
 Every movement of credits is one row in `credit_ledger` (migration 0049). Rows are
-never changed or deleted; the database refuses it. Writing the row is all the code
+never changed, replaced or deleted; the database refuses it. Writing the row is all the code
 does. Triggers in the same transaction update the rest:
 
 | Table | Holds |
@@ -22,15 +22,17 @@ does. Triggers in the same transaction update the rest:
   takes from its own payment first.
 - **Expiry:** checked before every reservation and balance, and hourly. Credits that a
   reservation made before the expiry may still need stay until that job is settled,
-  then expire. A job that runs past the end of the month keeps its credits.
+  then expire. Credits that had already expired when it was made do not count for it. A job that runs past the end of the month keeps its credits.
 - **Debt:** credits that were already spent when their payment is taken back. New paid
   work is refused (402 `debt`) until new credits have covered it.
 - **Disputes:** while one is open in `credit_disputes`, new paid work is refused (402 `frozen`).
+  A dispute changes once, when it is decided; the database refuses anything else.
 - **Deleted accounts:** wallets, reservations and the ledger do not go with the user.
   They keep the account's opaque id and no name, address or content.
 - **Comparison:** `GET /api/admin/credits/reconciliation`, and once a day in the hourly
   timer, compares the ledger with the totals, the reservations and the jobs. It
-  reports, and never corrects. `GET /api/admin/credits/stripe-comparison`
+  reports, and never corrects. An open dispute marked as won by hand is not found here:
+  only Stripe knows the bank's answer. `GET /api/admin/credits/stripe-comparison`
   does the same for Stripe, over the last 1 to 29 days, and once a day over the last two. It finds a payment whose
   webhook never arrived, a ledger row Stripe does not know, and another amount. It is off until
   credits are granted for money. It reads Stripe's event list, so a restricted key needs read access to events.
@@ -178,8 +180,8 @@ Owner decisions:
 3. Whether one or two people settle held credits ([settlement-approval.md](settlement-approval.md)). Worlds cost up to 124 credits, so the reason given there for one person, one small fixed price, no longer holds once worlds are sold.
 4. Whether hosted providers are allowed at all (D1 in #439).
 
-**Going back past the ledger.** The release before migration 0049 reads the same columns
-and computes the same balance, but it knows nothing of expiry, debt or disputes. Stop
+**Going back past the ledger.** The release before migration 0049 still gets the right
+balance, reserves and settles, but it knows nothing of expiry, debt or disputes. Stop
 paid work first (`studioJobs.approved = false`, no image price).
 
 **Going back.** Set `studioJobs.approved` to `false`: new jobs stop, and jobs already
