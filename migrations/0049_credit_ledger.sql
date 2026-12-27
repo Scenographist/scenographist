@@ -7,7 +7,7 @@
 --   credit_postings  which lot each event added to or took from (no lot = debt)
 --   wallets          running totals, so a balance never re-reads the history
 --
--- Always true: funded - settled = sum(ledger) = sum(lots left) - debt.
+-- Always true: funded - spent = sum(ledger) = sum(lots left) - debt.
 --
 -- Wallets and reservations no longer reference users: deleting an account keeps
 -- its accounting under the account's opaque id and nothing else (#1117).
@@ -42,13 +42,15 @@ CREATE TABLE credit_wallets_next (
   -- Everything received, less what expired, was refunded or was taken back.
   funded_microcredits INTEGER NOT NULL
     CHECK (typeof(funded_microcredits) = 'integer' AND funded_microcredits BETWEEN 0 AND 9007199254740991),
-  settled_microcredits INTEGER NOT NULL DEFAULT 0
-    CHECK (typeof(settled_microcredits) = 'integer' AND settled_microcredits BETWEEN 0 AND 9007199254740991),
+  -- Not named like the reservations' column: the Worker before this one joins both
+  -- tables without naming them, and its balance would fail as ambiguous.
+  spent_microcredits INTEGER NOT NULL DEFAULT 0
+    CHECK (typeof(spent_microcredits) = 'integer' AND spent_microcredits BETWEEN 0 AND 9007199254740991),
   -- Credits that were already spent when their payment was refunded.
   debt_microcredits INTEGER NOT NULL DEFAULT 0
     CHECK (typeof(debt_microcredits) = 'integer' AND debt_microcredits BETWEEN 0 AND 9007199254740991)
 );
-INSERT INTO credit_wallets_next (user_id, funded_microcredits, settled_microcredits)
+INSERT INTO credit_wallets_next (user_id, funded_microcredits, spent_microcredits)
   SELECT w.user_id, w.funded_microcredits,
     COALESCE((SELECT SUM(r.settled_microcredits) FROM workspace_credit_reservations r WHERE r.user_id = w.user_id), 0)
   FROM workspace_credit_wallets w;
@@ -133,11 +135,12 @@ CREATE INDEX idx_credit_disputes_open ON credit_disputes (user_id) WHERE status 
 
 -- Wallets that exist already get an opening row, and their past charges.
 -- The triggers below do not exist yet, so the totals above are not counted twice.
+-- A wallet with less than was charged to it stops the migration, and nothing changes.
 INSERT INTO credit_ledger (user_id, kind, microcredits, source_id, created_at)
   SELECT user_id, 'opening', funded_microcredits, 'opening:' || user_id, unixepoch()
   FROM workspace_credit_wallets WHERE funded_microcredits > 0;
 INSERT INTO credit_lots (id, user_id, origin, granted_microcredits, remaining_microcredits, created_at)
-  SELECT 'opening:' || user_id, user_id, 'opening', funded_microcredits, funded_microcredits - settled_microcredits, unixepoch()
+  SELECT 'opening:' || user_id, user_id, 'opening', funded_microcredits, funded_microcredits - spent_microcredits, unixepoch()
   FROM workspace_credit_wallets WHERE funded_microcredits > 0;
 INSERT INTO credit_ledger (user_id, kind, microcredits, source_id, job_id, created_at)
   SELECT user_id, IIF(settled_microcredits = 0, 'release', 'settlement'), -settled_microcredits,
@@ -159,7 +162,7 @@ BEGIN
     SELECT NEW.user_id, 0 WHERE NOT EXISTS (SELECT 1 FROM workspace_credit_wallets WHERE user_id = NEW.user_id);
   UPDATE workspace_credit_wallets SET
       funded_microcredits = funded_microcredits + IIF(NEW.kind = 'settlement', 0, NEW.microcredits),
-      settled_microcredits = settled_microcredits - IIF(NEW.kind = 'settlement', NEW.microcredits, 0)
+      spent_microcredits = spent_microcredits - IIF(NEW.kind = 'settlement', NEW.microcredits, 0)
     WHERE user_id = NEW.user_id;
 
   -- A credit pays any debt first; the rest is a new lot.
@@ -200,11 +203,32 @@ BEGIN
 END;
 
 -- The record cannot be rewritten. REPLACE deletes without firing a delete
--- trigger, so an insert that would need it is refused as well.
+-- trigger, so a write that would need it is refused as well.
 CREATE TRIGGER credit_reservation_final BEFORE UPDATE ON workspace_credit_reservations
 WHEN OLD.settlement_event_id IS NOT NULL
 BEGIN
   SELECT RAISE(ABORT, 'a settled reservation cannot change');
+END;
+-- What was agreed stays as it was, and one settlement belongs to one reservation.
+CREATE TRIGGER credit_reservation_agreed BEFORE UPDATE ON workspace_credit_reservations
+WHEN NEW.user_id <> OLD.user_id OR NEW.job_id <> OLD.job_id OR NEW.quote_id <> OLD.quote_id
+  OR NEW.quote_version <> OLD.quote_version OR NEW.cap_microcredits <> OLD.cap_microcredits
+  OR EXISTS (SELECT 1 FROM workspace_credit_reservations
+    WHERE user_id = NEW.user_id AND settlement_event_id = NEW.settlement_event_id AND job_id <> OLD.job_id)
+BEGIN
+  SELECT RAISE(ABORT, 'the terms of a reservation cannot change');
+END;
+-- A new reservation is open, so that its settlement writes a ledger row.
+CREATE TRIGGER credit_reservation_starts_open BEFORE INSERT ON workspace_credit_reservations
+WHEN NEW.settlement_event_id IS NOT NULL
+BEGIN
+  SELECT RAISE(ABORT, 'a reservation cannot start settled');
+END;
+-- This fires before ON CONFLICT DO NOTHING is considered, so a repeat is skipped, not an error.
+CREATE TRIGGER credit_reservation_once BEFORE INSERT ON workspace_credit_reservations
+WHEN EXISTS (SELECT 1 FROM workspace_credit_reservations WHERE user_id = NEW.user_id AND job_id = NEW.job_id)
+BEGIN
+  SELECT RAISE(IGNORE);
 END;
 CREATE TRIGGER credit_reservations_no_delete BEFORE DELETE ON workspace_credit_reservations
 BEGIN
@@ -219,7 +243,7 @@ BEGIN
   SELECT RAISE(ABORT, 'the credit ledger is append-only');
 END;
 CREATE TRIGGER credit_ledger_no_replace BEFORE INSERT ON credit_ledger
-WHEN EXISTS (SELECT 1 FROM credit_ledger WHERE seq = NEW.seq)
+WHEN EXISTS (SELECT 1 FROM credit_ledger WHERE seq = NEW.seq OR source_id = NEW.source_id)
 BEGIN
   SELECT RAISE(ABORT, 'the credit ledger is append-only');
 END;
@@ -230,4 +254,27 @@ END;
 CREATE TRIGGER credit_postings_no_delete BEFORE DELETE ON credit_postings
 BEGIN
   SELECT RAISE(ABORT, 'the credit ledger is append-only');
+END;
+CREATE TRIGGER credit_postings_no_replace BEFORE INSERT ON credit_postings
+WHEN EXISTS (SELECT 1 FROM credit_postings WHERE id = NEW.id)
+BEGIN
+  SELECT RAISE(ABORT, 'the credit ledger is append-only');
+END;
+
+-- A dispute is decided once. Nothing else about it changes, because an open one
+-- is what stops new paid work.
+CREATE TRIGGER credit_disputes_decided_once BEFORE UPDATE ON credit_disputes
+WHEN OLD.status <> 'open' OR NEW.status = 'open' OR NEW.id <> OLD.id OR NEW.user_id <> OLD.user_id
+  OR NEW.payment_ref <> OLD.payment_ref OR NEW.opened_at <> OLD.opened_at
+BEGIN
+  SELECT RAISE(ABORT, 'a dispute only changes when it is decided');
+END;
+CREATE TRIGGER credit_disputes_no_delete BEFORE DELETE ON credit_disputes
+BEGIN
+  SELECT RAISE(ABORT, 'disputes are permanent');
+END;
+CREATE TRIGGER credit_disputes_no_replace BEFORE INSERT ON credit_disputes
+WHEN EXISTS (SELECT 1 FROM credit_disputes WHERE id = NEW.id)
+BEGIN
+  SELECT RAISE(ABORT, 'disputes are permanent');
 END;
