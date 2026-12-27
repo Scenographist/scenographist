@@ -11,6 +11,7 @@ import { ownedProject } from "./projects";
 import { projectFilePrefix, putProjectFile, toProjectFile, cleanFileName } from "../services/projectFiles";
 import type { ProjectFile } from "../../shared/files";
 import { readProjectFileBody } from "../lib/projectFileBody";
+import { projectFileRevoked, refuseUnscannedUpload, requireCleanUpload } from "../services/file-scan";
 import { requireStorageRoom } from "../services/storage-limit";
 import { UPLOAD_TYPES, requireUploadType } from "../lib/uploadContent";
 import { userRoot } from "../lib/storage-keys";
@@ -34,6 +35,7 @@ assets.post("/api/assets", async (c) => {
   const body = await readProjectFileBody(c.req.raw);
   requireUploadType(body, contentType);
   await requireStorageRoom(c.env, c.get("userId"), body.byteLength);
+  await requireCleanUpload(c.env, body, contentType);
   const asset = await storeAsset(c, body, contentType, extension);
   return c.json({ key: asset.key, url: asset.url, size: body.byteLength }, 201);
 });
@@ -57,6 +59,7 @@ assets.put("/api/worlds/scans/upload", async (c) => {
   const body = c.req.raw.body;
   if (!body) throw badRequest("Empty upload");
   const userId = c.get("userId");
+  refuseUnscannedUpload(c.env);
   await requireStorageRoom(c.env, userId, length);
   const key = `${userRoot(userId)}worlds/scans/${id("scan")}.${extension}`;
   // A FixedLengthStream gives R2 the known length it needs and fails the put
@@ -212,6 +215,7 @@ assets.get("/api/projects/:id/files/:fileId", async (c) => {
   const userId = c.get("userId"), projectId = c.req.param("id"), fileId = c.req.param("fileId");
   await ownedProject(c.env.DB, projectId, userId);
   if (!FILE_ID.test(fileId)) throw notFound("File not found");
+  if (await projectFileRevoked(c.env, userId, projectId, fileId)) throw notFound("File not found");
   const media = await readMedia(c.env.BUCKET, filePrefix(userId, projectId) + fileId, c.req.raw, "File not found");
   if (media instanceof Response) return media;
   const { object, range } = media;
