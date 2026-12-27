@@ -377,8 +377,11 @@ export async function verifyRemote(
   const origin = new URL(intent.publicOrigin);
   if (intent.pagesProject) {
     const pages = `${account}/pages/projects/${encodeURIComponent(intent.pagesProject)}`;
-    const project = (await get(pages, "pagesProject"))?.result;
-    if (project && (project.name !== intent.pagesProject || !Array.isArray(project.domains)))
+    const answer = await get(pages, "pagesProject");
+    const project = answer?.result;
+    // For a first deploy the Worker comes before Pages has anything to pass on.
+    const first = intent.newWorker && !settings;
+    if (answer && (project?.name !== intent.pagesProject || !Array.isArray(project.domains)))
       add("CF_SHAPE", "pagesProject", "Unexpected Pages project metadata shape.");
     else if (project) {
       if (!project.domains.includes(origin.hostname))
@@ -408,7 +411,14 @@ export async function verifyRemote(
           "The production branch of the Pages project is not main, so a deploy would not reach the live site.",
         );
       const live = project.canonical_deployment;
-      if (live?.environment !== "production" || (live.uses_functions ?? project.uses_functions) !== true)
+      if (first && !live)
+        add(
+          "PAGES_INITIAL",
+          "pagesProject",
+          "The Pages project has no deployment yet. Deploy it after the Worker, then run this check again without newWorker.",
+          "warning",
+        );
+      else if (live?.environment !== "production" || (live.uses_functions ?? project.uses_functions) !== true)
         add(
           "PAGES_DEPLOYMENT",
           "pagesProject",
@@ -417,9 +427,10 @@ export async function verifyRemote(
       // The binding that cloudflare-pages/functions/api passes requests to.
       const api = project.deployment_configs?.production?.services?.SCENOGRAPHIST_API;
       if (
-        api?.service !== intent.workerName ||
+        !(first && !live && !api) &&
+        (api?.service !== intent.workerName ||
         (api.environment ?? "production") !== "production" ||
-        api.entrypoint
+        api.entrypoint)
       )
         add(
           "LIVE_BINDING",
@@ -431,11 +442,10 @@ export async function verifyRemote(
     const domains = await get(`${account}/workers/domains`, "origin", {
       hostname: origin.hostname,
     });
-    if (
-      domains &&
-      (!Array.isArray(domains.result) ||
-        domains.result.some((x: any) => x.hostname === origin.hostname))
-    )
+    const host = (name: unknown) => String(name).toLowerCase().replace(/\.$/, "");
+    if (domains && !Array.isArray(domains.result))
+      add("CF_SHAPE", "origin", "Unexpected Worker domain metadata shape.");
+    else if (domains?.result.some((x: any) => host(x?.hostname) === host(origin.hostname)))
       add(
         "PAGES_ROUTE",
         "routes",

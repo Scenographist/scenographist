@@ -977,7 +977,7 @@ test("the named Pages project must serve the origin and pass /api to this Worker
     canonical_deployment: { environment: "production", uses_functions: true },
     deployment_configs: bound(worker),
   };
-  const run = async (project: Record<string, any>, domain: unknown = { name: "app.owner.com", status: "active" }, workers: unknown = []) => {
+  const run = async (project: unknown, domain: unknown = { name: "app.owner.com", status: "active" }, workers: unknown = []) => {
     const api = fakeApi(f, (url) => {
       const answer = (result: unknown) => (result instanceof Response ? result : Response.json({ success: true, result }));
       if (url.pathname.endsWith(base)) return answer(project);
@@ -1014,9 +1014,15 @@ test("the named Pages project must serve the origin and pass /api to this Worker
   ]) assert.deepEqual(await run({ ...good, deployment_configs }), ["LIVE_BINDING SCENOGRAPHIST_API"]);
   // Whichever Worker has the address, Pages does not get its visitors.
   for (const service of [f.intent.workerName, "another-worker"])
-    assert.deepEqual(await run(good, undefined, [{ hostname: "app.owner.com", service }]), ["PAGES_ROUTE routes"]);
+    for (const hostname of ["app.owner.com", "App.Owner.com."])
+      assert.deepEqual(await run(good, undefined, [null, { hostname, service }]), ["PAGES_ROUTE routes"]);
+  assert.deepEqual(await run(good, undefined, [null, { hostname: "other.owner.com" }]), []);
+  for (const workers of [null, {}, "app.owner.com"])
+    assert.deepEqual(await run(good, undefined, workers), ["CF_SHAPE origin"]);
+  for (const domain of [null, { name: "other.owner.com", status: "active" }])
+    assert.deepEqual(await run(good, domain), ["LIVE_ROUTE pagesProject"]);
 
-  for (const project of [{}, { ...good, name: "other" }, { ...good, domains: "app.owner.com" }])
+  for (const project of [null, [], "scenographist", {}, { ...good, name: "other" }, { ...good, domains: "app.owner.com" }])
     assert.deepEqual(await run(project), ["CF_SHAPE pagesProject"]);
   for (const [status, code] of [[403, "CF_PERMISSION"], [404, "RESOURCE_MISSING"], [503, "CF_READ"]] as const) {
     const refused = () => new Response("private", { status });
@@ -1041,6 +1047,36 @@ test("a Pages project on its own pages.dev address has no separate domain to che
       } })
     : undefined);
   assert.equal((await verifyRemote(inspect(f.options), "token", api.request)).ok, true);
+});
+test("a first deploy behind Pages passes with a warning, and only until the Worker exists", async () => {
+  const f = behindPages();
+  f.env.vars.PUBLIC_ORIGIN = f.intent.publicOrigin = "https://scenographist-staging.pages.dev";
+  f.intent.pagesProject = "scenographist-staging";
+  f.save();
+  const empty: Record<string, any> = {
+    name: "scenographist-staging", subdomain: "scenographist-staging.pages.dev", domains: ["scenographist-staging.pages.dev"],
+    production_branch: "main", uses_functions: null, canonical_deployment: null, deployment_configs: { production: {} },
+  };
+  const run = async (project: unknown, exists: boolean) => {
+    const api = fakeApi(f, (url) =>
+      url.pathname.endsWith("/settings") && !exists ? new Response(null, { status: 404 })
+      : url.pathname.endsWith("/workers/domains") ? Response.json({ success: true, result: [] })
+      : url.pathname.endsWith("/pages/projects/scenographist-staging") ? Response.json({ success: true, result: project })
+      : undefined);
+    const report = await verifyRemote(inspect(f.options), "token", api.request);
+    return report.findings.filter((x) => x.level === "error" || x.code === "PAGES_INITIAL").map((x) => x.code);
+  };
+  const notReady = ["PAGES_DEPLOYMENT", "LIVE_BINDING"];
+  assert.deepEqual(await run(empty, true), notReady);
+  assert.deepEqual(await run(empty, false), ["RESOURCE_MISSING", ...notReady]);
+  f.intent.newWorker = true;
+  assert.deepEqual(await run(empty, false), ["PAGES_INITIAL"]);
+  // The word alone is not enough once the Worker exists.
+  assert.deepEqual(await run(empty, true), notReady);
+  // Neither does it excuse a project that already passes /api to another Worker, or the wrong branch.
+  const other = { production: { services: { SCENOGRAPHIST_API: { service: "another-worker" } } } };
+  assert.deepEqual(await run({ ...empty, deployment_configs: other }, false), ["PAGES_INITIAL", "LIVE_BINDING"]);
+  assert.deepEqual(await run({ ...empty, production_branch: "master" }, false), ["PAGES_BRANCH", "PAGES_INITIAL"]);
 });
 test("an inherited singular route cannot silently override the explicitly selected routing policy", () => {
   const f = fixture();
