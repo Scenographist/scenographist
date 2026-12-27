@@ -33,8 +33,8 @@ export const AXIS_MAP = [[1, 0, 0], [0, 0, -1], [0, 1, 0]];
 export const det3 = (m) =>
   m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
 
-/** Pan of a source for a listener at the origin facing -Z with +Y up (scene frame): x / hypot(x, z). */
-export const refPan = (p, at = { x: 0, y: 0, z: 0 }) => { const x = p.x - at.x, f = -(p.z - at.z), h = Math.hypot(x, f); return h > 1e-9 ? x / h : 0; };
+/** Pan of a source for a listener at the origin facing -Z with +Y up (scene frame): its angle to the side over 90 degrees, a source behind counting as its mirror ahead (Web Audio, "equalpower" panning). */
+export const refPan = (p, at = { x: 0, y: 0, z: 0 }) => { const x = p.x - at.x, f = -(p.z - at.z), h = Math.hypot(x, f); return h > 1e-9 ? Math.atan2(x, Math.abs(f)) / (Math.PI / 2) : 0; };
 
 /** Everything a listener at `at`, facing -Z, hears of a source: inverse distance (ref 1 m, max 50 m, rolloff 1) and equal-power pan. */
 export function refHeard(p, at) {

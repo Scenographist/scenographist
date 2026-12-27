@@ -1,0 +1,30 @@
+{
+  "provisioner": {
+    "Version": "2012-10-17",
+    "Statement": [
+      { "Sid": "LaunchApprovedTypesWithTheFarmTag", "Effect": "Allow", "Action": "ec2:RunInstances", "Resource": ["arn:aws:ec2:REGION:ACCOUNT:instance/*", "arn:aws:ec2:REGION:ACCOUNT:volume/*"],
+        "Condition": { "StringEquals": { "aws:RequestTag/scenographist-farm": "FARM_TAG" }, "StringEqualsIfExists": { "ec2:InstanceType": ["APPROVED_TYPE"] } } },
+      { "Sid": "LaunchIntoTheApprovedNetworkAndImage", "Effect": "Allow", "Action": "ec2:RunInstances",
+        "Resource": ["arn:aws:ec2:REGION::image/APPROVED_IMAGE", "arn:aws:ec2:REGION:ACCOUNT:subnet/APPROVED_SUBNET", "arn:aws:ec2:REGION:ACCOUNT:security-group/APPROVED_GROUP", "arn:aws:ec2:REGION:ACCOUNT:network-interface/*"] },
+      { "Sid": "TagOnlyWhileLaunching", "Effect": "Allow", "Action": "ec2:CreateTags", "Resource": ["arn:aws:ec2:REGION:ACCOUNT:instance/*", "arn:aws:ec2:REGION:ACCOUNT:volume/*"],
+        "Condition": { "StringEquals": { "ec2:CreateAction": "RunInstances" } } },
+      { "Sid": "RemoveOnlyTheFarm", "Effect": "Allow", "Action": ["ec2:TerminateInstances", "ec2:DeleteVolume"], "Resource": ["arn:aws:ec2:REGION:ACCOUNT:instance/*", "arn:aws:ec2:REGION:ACCOUNT:volume/*"],
+        "Condition": { "StringEquals": { "aws:ResourceTag/scenographist-farm": "FARM_TAG" } } },
+      { "Sid": "ReadLists", "Effect": "Allow", "Action": ["ec2:DescribeInstances", "ec2:DescribeVolumes"], "Resource": "*", "Condition": { "StringEquals": { "aws:RequestedRegion": "REGION" } } },
+      { "Sid": "StopTimes", "Effect": "Allow", "Action": ["scheduler:CreateSchedule", "scheduler:GetSchedule", "scheduler:DeleteSchedule"], "Resource": "arn:aws:scheduler:REGION:ACCOUNT:schedule/SCHEDULE_GROUP/*" },
+      { "Sid": "HandOverOnlyTheStopRole", "Effect": "Allow", "Action": "iam:PassRole", "Resource": "arn:aws:iam::ACCOUNT:role/STOP_ROLE", "Condition": { "StringEquals": { "iam:PassedToService": "scheduler.amazonaws.com" } } }
+    ]
+  },
+  "stopRole": {
+    "Version": "2012-10-17",
+    "Statement": [
+      { "Sid": "StopOnlyTheFarm", "Effect": "Allow", "Action": "ec2:TerminateInstances", "Resource": "arn:aws:ec2:REGION:ACCOUNT:instance/*", "Condition": { "StringEquals": { "aws:ResourceTag/scenographist-farm": "FARM_TAG" } } }
+    ]
+  },
+  "reader": {
+    "Version": "2012-10-17",
+    "Statement": [
+      { "Sid": "ReadLists", "Effect": "Allow", "Action": ["ec2:DescribeInstances", "ec2:DescribeVolumes", "ec2:DescribeAddresses", "ec2:DescribeSnapshots"], "Resource": "*", "Condition": { "StringEquals": { "aws:RequestedRegion": "REGION" } } }
+    ]
+  }
+}

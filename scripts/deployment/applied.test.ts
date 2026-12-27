@@ -11,7 +11,7 @@ import { compareApplied, readApplied, type AppliedState } from "./applied";
 import { verifyApplied } from "./cli";
 import { localEnvironment } from "./local";
 import { backupFolder, migrate, MigrateError, type MigrateOptions } from "./migrate";
-import { breaksPrevious, databaseAfter, migrationsIn, SCHEMA_QUERY, type SchemaRow } from "./schema";
+import { breaksPrevious, databaseAfter, migrationsIn, plainSql, SCHEMA_QUERY, type SchemaRow } from "./schema";
 import { readRegister } from "./migration-register";
 import { wranglerIn, type Wrangler } from "./wrangler";
 
@@ -36,6 +36,14 @@ test("a database fits when its names and schema are those of the recorded files"
   assert.deepEqual([behind.findings, behind.pending], [[], names.slice(-2)]);
   const empty = compareApplied(files, { names: null, schema: [] });
   assert.deepEqual([empty.findings, empty.pending, empty.applied], [[], names, 0]);
+});
+
+test("layout is ignored, and quoted text is not", () => {
+  const same = "CREATE TABLE t (a TEXT DEFAULT 'p, q', CHECK (a IN ('x','y')))";
+  assert.equal(plainSql(same), plainSql("CREATE TABLE t(\n  a TEXT DEFAULT 'p, q', -- it's a note\n  CHECK ( a IN ( 'x' , 'y' ) ) /* \"done\" */\n)"));
+  for (const [from, to] of [["'p, q'", "'p,q'"], ["'p, q'", "'p,  q'"], ["'x'", "'x '"], ["'y'", "'y -- z'"]])
+    assert.notEqual(plainSql(same), plainSql(same.replace(from, to)), to);
+  assert.notEqual(plainSql("SELECT [a  b], [a--b]"), plainSql("SELECT [a b], [a--b]"));
 });
 
 test("each way of not fitting has its own finding", () => {
@@ -95,19 +103,23 @@ database_id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
   assert.equal((await real(["d1", "migrations", "apply", "DB", ...where])).code, 0);
   await sql("INSERT INTO users (id, email, google_id) VALUES ('u1', 'person@example.test', 'g1')");
   cpSync(join(root, "migrations"), join(home, "migrations"), { recursive: true });
+  // The commands name a remote environment, as an operator's do. Only the stand-in turns that into the local one.
+  const remote = ["--config", config, "--env", "preview", "--remote"], seen: string[][] = [];
   const ran: string[] = [];
   let bookmark = JSON.stringify({ bookmark: "00000001-00000002-00000003-0123456789abcdef0123456789abcdef" });
   const wrangler: Wrangler = args => {
     ran.push(args.slice(0, args[1] === "migrations" ? 3 : 2).join(" "));
-    return args[1] === "time-travel" ? Promise.resolve({ code: 0, stdout: bookmark }) : real(args);
+    seen.push(args);
+    return args[1] === "time-travel" ? Promise.resolve({ code: 0, stdout: bookmark })
+      : real(args.filter((a, i) => a !== "--env" && args[i - 1] !== "--env").map(a => a === "--remote" ? "--local" : a));
   };
   const backupDir = folder();
-  const options: MigrateOptions = { root, target: "preview", databaseId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", backupDir, where, wrangler };
-  return { options, ran, sql, backupDir, where, real, setBookmark: (v: string) => { bookmark = v; } };
+  const options: MigrateOptions = { root, target: "preview", databaseId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", backupDir, where: remote, wrangler };
+  return { options, ran, seen, sql, backupDir, where, real, setBookmark: (v: string) => { bookmark = v; } };
 }
 const refusal = (code: string) => (e: unknown) => e instanceof MigrateError && e.code === code;
 
-test("local D1 fits the recorded history, and a migration leaves an export and a restore point first", { timeout: 180_000 }, async () => {
+test("local D1 fits the recorded history, and a migration leaves an export and a restore point first", { timeout: 600_000 }, async () => {
   const db = await database(2);
   const before = compareApplied(files, await readApplied(db.real, db.where));
   assert.deepEqual([before.findings, before.pending], [[], names.slice(-2)]);
@@ -127,6 +139,11 @@ test("local D1 fits the recorded history, and a migration leaves an export and a
   assert.deepEqual(done?.applied, names.slice(-2));
   const order = db.ran.filter(c => c !== "d1 execute");
   assert.deepEqual(order, ["d1 export", "d1 time-travel", "d1 migrations apply"]);
+  // Every command goes to the chosen environment, and all but the bookmark, which is always remote, say so.
+  for (const args of db.seen) {
+    assert.equal(args[args.indexOf("--env") + 1], "preview", args.join(" "));
+    assert.equal(args.includes("--remote"), args[1] !== "time-travel", args.join(" "));
+  }
   const after = compareApplied(files, await readApplied(db.real, db.where));
   assert.deepEqual([after.findings, after.pending], [[], []]);
   assert.deepEqual(await db.sql("SELECT id, email FROM users"), [{ id: "u1", email: "person@example.test" }]);
@@ -142,16 +159,26 @@ test("local D1 fits the recorded history, and a migration leaves an export and a
   assert.equal(await migrate(db.options), null, "nothing left to apply");
 });
 
-test("a failed export, a failed dry run or a database that moved stops before anything is applied", { timeout: 180_000 }, async () => {
+test("a failed export, a failed dry run or a database that moved stops before anything is applied", { timeout: 600_000 }, async () => {
   const db = await database(1), wrangler = db.options.wrangler;
   const attempt = (change: Wrangler) => migrate({ ...db.options, wrangler: change });
-  await assert.rejects(attempt(async args => args[1] === "export" ? { code: 0, stdout: "" } : wrangler(args)), refusal("BACKUP_EXPORT"));
+  await assert.rejects(attempt(async args => args[1] === "export" ? { code: 0, stdout: "" } : wrangler(args)), e => refusal("BACKUP_EXPORT")(e) && (e as MigrateError).kept.length === 1);
   // An export that cannot be restored is no way back.
   await assert.rejects(attempt(async args => {
     if (args[1] !== "export") return wrangler(args);
     writeFileSync(args.at(-1)!, "CREATE TABLE half (");
     return { code: 0, stdout: "" };
   }), refusal("DRY_RUN"));
+  // A migration from another checkout that changes only data: same schema, same files pending.
+  let failed: unknown;
+  await assert.rejects(attempt(async args => {
+    if (args[1] === "time-travel") await db.sql("INSERT INTO d1_migrations (name) VALUES ('0099_from_another_checkout.sql')");
+    return wrangler(args);
+  }), e => { failed = e; return refusal("APPLIED_MOVED")(e); });
+  // The refusal names what is left behind, and both files are there.
+  assert.equal((failed as MigrateError).kept.length, 2);
+  for (const file of (failed as MigrateError).kept) assert(existsSync(file) && (failed as Error).message.includes(file));
+  await db.sql("DELETE FROM d1_migrations WHERE name = '0099_from_another_checkout.sql'");
   // Someone else migrates between the first look and the bookmark.
   await assert.rejects(attempt(async args => {
     if (args[1] === "time-travel") assert.equal((await db.real(["d1", "migrations", "apply", "DB", ...db.where])).code, 0);
@@ -170,17 +197,24 @@ test("the export goes only to a private folder outside the repository", () => {
 
 // ---- The previous Worker keeps working ----
 const SAMPLE = `CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT NOT NULL, note TEXT, size INTEGER DEFAULT 1, CHECK (size > 0));
-CREATE TABLE visits (id TEXT PRIMARY KEY, place_id TEXT);`;
+CREATE TABLE visits (id TEXT PRIMARY KEY, place_id TEXT, day TEXT, owner TEXT REFERENCES places(id) ON DELETE CASCADE);
+CREATE UNIQUE INDEX visits_day ON visits (place_id, day);
+CREATE UNIQUE INDEX visits_lower ON visits (lower(day));
+CREATE VIEW names AS SELECT id, name FROM places;
+CREATE TRIGGER keep_visits BEFORE DELETE ON visits BEGIN SELECT RAISE(ABORT, 'kept'); END;`;
 const breaks = (sql: string) => {
   const before = databaseAfter([{ name: "a", sql: SAMPLE }]), then = databaseAfter([{ name: "a", sql: SAMPLE }, { name: "b", sql }]);
   try { return breaksPrevious(before, then); } finally { before.close(); then.close(); }
 };
-const rebuilt = (columns: string) => `CREATE TABLE next (${columns}); DROP TABLE places; ALTER TABLE next RENAME TO places;`;
+const rebuilt = (columns: string) => `DROP VIEW names; CREATE TABLE next (${columns}); DROP TABLE places; ALTER TABLE next RENAME TO places;
+  CREATE VIEW names AS SELECT id, name FROM places;`;
 
 test("adding is compatible with the previous Worker", () => {
   assert.deepEqual(breaks(`ALTER TABLE places ADD COLUMN floor INTEGER NOT NULL DEFAULT 0 CHECK (floor >= 0);
-    CREATE TABLE doors (id TEXT PRIMARY KEY, place_id TEXT NOT NULL REFERENCES places(id));
+    CREATE TABLE doors (id TEXT PRIMARY KEY, place_id TEXT NOT NULL REFERENCES places(id) ON DELETE CASCADE);
     CREATE INDEX places_name ON places (name);
+    ALTER TABLE places ADD COLUMN code TEXT CHECK (code IN ('by-name', 'other'));
+    CREATE UNIQUE INDEX places_code ON places (name, code);
     CREATE UNIQUE INDEX doors_place ON doors (place_id);`), []);
 });
 
@@ -197,6 +231,17 @@ test("each change that breaks the previous Worker is named", () => {
     [rebuilt("id TEXT PRIMARY KEY, name TEXT NOT NULL, note TEXT, size INTEGER DEFAULT 1, owner TEXT NOT NULL, CHECK (size > 0)"), /^places\.owner is required/],
     [rebuilt("id TEXT PRIMARY KEY, name TEXT NOT NULL, note TEXT, size INTEGER DEFAULT 1, CHECK (size > 5)"), /^places checks more than before: size > 5$/],
     [rebuilt("id TEXT PRIMARY KEY, name TEXT NOT NULL, note TEXT REFERENCES visits(id), size INTEGER DEFAULT 1, CHECK (size > 0)"), /^places\.note has a new or changed reference$/],
+    ["DROP INDEX visits_day", /^visits no longer has its unique rule on place_id, day$/],
+    ["DROP INDEX visits_day; CREATE UNIQUE INDEX visits_day ON visits (place_id COLLATE NOCASE, day)", /^visits refuses repeated values of place_id, day$/],
+    ["CREATE UNIQUE INDEX visits_upper ON visits (upper(place_id))", /^visits refuses repeated values of \(expression\)$/],
+    ["DROP VIEW names; CREATE VIEW names AS SELECT id FROM places", /^view names changes$/],
+    ["DROP TRIGGER keep_visits", /^visits loses its trigger keep_visits$/],
+    ["CREATE TABLE doors (id TEXT PRIMARY KEY, place_id TEXT REFERENCES places(id))", /^doors\.place_id can stop the previous Worker deleting from places$/],
+    ["CREATE TABLE doors (id TEXT PRIMARY KEY, place_id TEXT NOT NULL REFERENCES Places(id) ON DELETE SET NULL)", /^doors\.place_id can stop the previous Worker deleting from places$/],
+    ["ALTER TABLE visits ADD COLUMN code TEXT NOT NULL DEFAULT 'x'; CREATE UNIQUE INDEX visits_code ON visits (code)", /^visits refuses repeated values of code$/],
+    ["CREATE TABLE next (id TEXT PRIMARY KEY, place_id TEXT, day TEXT, owner TEXT); DROP TABLE visits; ALTER TABLE next RENAME TO visits", /^visits\.owner loses its reference$/],
+    ["ALTER TABLE visits ADD COLUMN door TEXT REFERENCES places(id) ON DELETE RESTRICT", /^visits\.door can stop the previous Worker deleting from places$/],
+    [rebuilt("id TEXT PRIMARY KEY, name TEXT NOT NULL, note TEXT GENERATED ALWAYS AS (name), size INTEGER DEFAULT 1, CHECK (size > 0)"), /^places\.note becomes computed/],
   ];
   for (const [sql, expected] of cases) {
     const found = breaks(sql);
