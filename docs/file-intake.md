@@ -4,6 +4,9 @@
 
 `scripts/ci/storage-writes.test.mjs` compares the list with the source. Adding, moving or removing a write without changing the list fails CI, and so does changing a size limit in only one place. The test finds writes by reading the code, so it needs the bucket's variable name to contain "bucket".
 
+Uploads have their own limits. Any other request to the API is refused above 2 MB: 413,
+`request_too_large` (`worker/middleware/bodyLimit.ts`). A new upload route has to be named there.
+
 ## What an upload must pass
 
 `POST /api/assets` and `POST /api/projects/:id/files`:
