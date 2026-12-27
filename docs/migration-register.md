@@ -53,7 +53,7 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0050 | #1323, schedule and notices | Hourly jobs run but log that their record failed; `/api/ready` fails; no notices show | Safe |
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. They were never used and stay
-empty. The next free number is 0051.
+empty. `npm run migrations:plan` prints the numbers taken since and the next free one.
 
 ## Applying and undoing
 

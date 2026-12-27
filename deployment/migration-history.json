@@ -168,6 +168,10 @@
     {
       "name": "0051_service_switches.sql",
       "sha256": "8a4d511795d814c19a822f0119ac418878aa9fa95051c8551d3b9bd07f8f8323"
+    },
+    {
+      "name": "0068_dead_letters.sql",
+      "sha256": "57d6c2f61dfbf67cfb8890850b590eed77f0ae80bb7e76923691ba2ac90bfaad"
     }
   ],
   "durableObjects": [

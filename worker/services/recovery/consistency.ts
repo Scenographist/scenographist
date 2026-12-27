@@ -4,9 +4,8 @@
  *
  * - Retries: continuation jobs (retry_of) created in the last 24 hours, and
  *   jobs that failed in that window.
- * - Dead letters: not observable from the Worker. The dead-letter queue has
- *   no consumer, so its depth is read in the Cloudflare dashboard. The report
- *   says so instead of returning 0.
+ * - Dead letters: messages recorded in the last 24 hours (#1325). One that could
+ *   not be recorded yet is still in its queue and not in this number.
  * - D1 to R2: rows that name an object R2 no longer holds ("missing"), and
  *   objects under a job or package prefix whose row is gone ("orphaned").
  *
@@ -16,6 +15,7 @@
  */
 import { ALL_USERS } from "../../lib/storage-keys";
 import type { Env } from "../../env";
+import { deadLettersSince } from "../dead-letters";
 
 export interface ConsistencyOptions {
   /** Newest succeeded rows per source whose objects are checked. */
@@ -38,7 +38,7 @@ export interface MissingSource {
 export interface RecoveryReport {
   generatedAt: string;
   retries: { continuationsLast24h: number; failedLast24h: number };
-  deadLetters: { observable: false; reason: string };
+  deadLetters: { observable: true; last24h: number; reason: string };
   missing: MissingSource[];
   orphans: { objectsListed: number; orphanedObjects: number; orphanedOwners: string[]; truncated: boolean };
 }
@@ -201,12 +201,14 @@ export async function recoveryReport(env: Env, options: ConsistencyOptions = {})
     orphanOwners.add(owner.table === "projects" ? owner.id.split("/")[1] : owner.id);
   }
 
+  const lost = await deadLettersSince(env, new Date(nowMs - 24 * 60 * 60 * 1000).toISOString());
   return {
     generatedAt: new Date(nowMs).toISOString(),
     retries: { continuationsLast24h: retries?.continuations ?? 0, failedLast24h: retries?.failed ?? 0 },
     deadLetters: {
-      observable: false,
-      reason: "The dead-letter queue has no consumer; read its depth in the Cloudflare dashboard.",
+      observable: true,
+      last24h: lost,
+      reason: `${lost} message(s) failed every delivery in the last 24 hours.`,
     },
     missing,
     orphans: {

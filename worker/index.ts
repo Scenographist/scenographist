@@ -55,6 +55,7 @@ import hostFileRoutes from "./routes/hostFiles";
 import clientErrorRoutes from "./routes/clientErrors";
 import type { CommandModel } from "./services/sceneCommands";
 import { handleQueueBatch, type QueueBody } from "./queue";
+import { handleDeadLetters, isDeadLetterQueue } from "./services/dead-letters";
 import type { Env } from "./env";
 import { apiRelease, servingApiBuild } from "./lib/release";
 import { currentNotices } from "./services/admin/notices";
@@ -287,5 +288,5 @@ export default {
     ctx.waitUntil(watched(env,"sweepRevocations",() => sweepRevocations(env,controller.scheduledTime)).catch(cronFailure("Withdrawal sweep failed","sweepRevocations",run)));
   },
   /** Queue consumer: 3D generation, and one file per message for exports (#20). */
-  queue: (batch: MessageBatch<QueueBody>, env: Env) => handleQueueBatch(batch, env),
+  queue: (batch: MessageBatch<QueueBody>, env: Env) => (isDeadLetterQueue(batch.queue) ? handleDeadLetters(batch, env) : handleQueueBatch(batch, env)),
 };

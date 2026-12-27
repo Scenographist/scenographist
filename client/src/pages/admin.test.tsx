@@ -281,7 +281,7 @@ describe("overview", () => {
       data: {
         generatedAt: ago(),
         retries: { continuationsLast24h: 2, failedLast24h: 5 },
-        deadLetters: { observable: false, reason: "The dead-letter queue has no consumer; read its depth in the Cloudflare dashboard." },
+        deadLetters: { observable: true, last24h: 6, reason: "6 message(s) failed every delivery in the last 24 hours." },
         missing: [
           { source: "generation_jobs", rowsChecked: 200, rowsWithMissingObjects: 1, sample: ["job-lost"], truncated: false },
           { source: "export_files", rowsChecked: 3, rowsWithMissingObjects: 0, sample: [], truncated: false },
@@ -300,7 +300,7 @@ describe("overview", () => {
     const figures = figuresText(panel);
     expect(figures).toContain("Generation outputs missing1 of 200 checked");
     expect(figures).toContain("Objects with no row0 of 5,000 listed, partial");
-    expect(figures).toContain("Dead lettersnot observable here");
+    expect(figures).toContain("Dead letters, 24 h6");
     expect(text(within(panel).getByTestId("recovery-reason"))).toContain("partial check");
     expect(text(within(panel).getByTestId("recovery-sample"))).toContain("job-lost");
   });

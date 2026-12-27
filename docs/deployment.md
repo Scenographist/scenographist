@@ -265,6 +265,10 @@ npx wrangler queues pause-delivery OWNER_REVIEWED_QUEUE --env production --confi
 npx wrangler queues resume-delivery OWNER_REVIEWED_QUEUE --env production --config wrangler.toml
 ```
 
+**What a dead letter is here (#1325).** The Worker also reads the dead-letter queue. A message gets there when even its failure could not be written, usually because the database was down. The Worker then ends the job that never started, or hands the export to its repair, and records the message's id in `dead_letters`. It runs nothing again. The operations console counts these for the last 24 hours and marks the queue section degraded. While the database stays away it keeps trying, up to 100 times and at most an hour apart, which is about four days; after that Cloudflare drops the message.
+
+**Before going back to a Worker without this reader,** remove its consumer, or that Worker will treat the dead letters as new work: `npx wrangler queues consumer remove DEAD_LETTER_QUEUE WORKER_NAME`.
+
 Pause/resume are owner write operations, not audit commands. They do not cancel accepted provider tasks. DLQ messages expire; use the current account retention policy and alerts rather than treating a DLQ as a backup. Inspect messages through an owner-authorized dashboard/pull consumer without publishing prompts, signed URLs or assets. Do not bulk replay or purge. Cancelled, deleted, stale, completed and unknown-paid-outcome jobs must not be re-submitted. After the relevant security changes are integrated, use the application's owner-scoped retry path for a reconciled failed job; queue at-least-once delivery still does not establish provider exactly-once billing. Record the cause, outcome and intentional retry separately.
 
 ## SAM 3D GPU deployment

@@ -374,6 +374,13 @@ export function inspect(options: Options): Inspection {
       "queues",
       "A distinct dead-letter queue is required.",
     );
+  else if (!effective.queues.consumers.some((x: any) => x.queue === consumer.dead_letter_queue))
+    add(
+      "QUEUE_DLQ_READER",
+      "error",
+      "queues",
+      "Nothing reads the dead-letter queue, so lost messages would go unnoticed.",
+    );
   if (
     consumer?.max_retries !== 3 ||
     consumer?.max_batch_size !== 5 ||

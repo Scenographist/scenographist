@@ -170,6 +170,11 @@ for (const [name, mutate, expected] of [
     "QUEUE_DLQ",
   ],
   [
+    "nothing reads the DLQ",
+    (f: any) => f.env.queues.consumers.pop(),
+    "QUEUE_DLQ_READER",
+  ],
+  [
     "wrong queue retries",
     (f: any) => (f.env.queues.consumers[0].max_retries = 100),
     "QUEUE_POLICY",

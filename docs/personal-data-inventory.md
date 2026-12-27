@@ -154,7 +154,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `workspace_credit_reservations` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `workspace_credit_wallets` | `user_id` | links the row to an account or names a person | retention to be decided |
 
-## Every table (59)
+## Every table (60)
 
 | Table | Created in | Flagged columns | Columns not flagged |
 | --- | --- | --- | --- |
@@ -168,6 +168,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `build_pieces` | `migrations/0010_build_sheet.sql` | 4 | `id`, `scene_id`, `object_id`, `template`, `source_kind`, `fidelity`, `job_id`, `status`, `created_at`, `updated_at` |
 | `cad_operations` | `migrations/0030_cad_operations.sql` | 0 | `scene_id`, `operation_id`, `object_id`, `scene_revision`, `request_digest`, `receipt` |
 | `chat_messages` | `migrations/0001_initial_schema.sql` | 4 | `id`, `chat_id`, `project_id`, `role`, `created_at` |
+| `dead_letters` | `migrations/0068_dead_letters.sql` | 0 | `message_id`, `kind`, `target_id`, `recorded_at` |
 | `export_dispatches` | `migrations/0025_export_dispatch.sql` | 2 | `package_id`, `request_id`, `state`, `total`, `sent`, `attempts`, `created_at`, `updated_at` |
 | `export_files` | `migrations/0008_exports.sql` | 3 | `id`, `package_id`, `writer`, `size_bytes`, `fidelity`, `status` |
 | `export_packages` | `migrations/0008_exports.sql` | 5 | `id`, `scene_id`, `kind`, `status`, `created_at`, `updated_at`, `cancelled_at`, `take_source` |

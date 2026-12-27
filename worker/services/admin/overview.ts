@@ -19,6 +19,7 @@
  * default and ISO strings written by the Worker), so time windows compare
  * unixepoch(column) rather than the text.
  */
+import { deadLettersSince } from "../dead-letters";
 import type { Env } from "../../env";
 import { ADMIN_CONTRACT_VERSION } from "../../../shared/admin";
 import { adminCapabilitySection } from "../capabilities";
@@ -351,7 +352,11 @@ const stale = (w: Workload) =>
   w.oldestQueuedSeconds !== null && w.oldestQueuedSeconds > STALE_QUEUE_SECONDS;
 
 async function queueSection(env: Env, nowMs: number): Promise<Loaded<{ workloads: Workload[] }>> {
-  const loaded = await Promise.all([generationWorkload(env, nowMs), exportWorkload(env, nowMs)]);
+  const [lost, ...loaded] = await Promise.all([
+    deadLettersSince(env, new Date(nowMs - 24 * 60 * 60 * 1000).toISOString()),
+    generationWorkload(env, nowMs),
+    exportWorkload(env, nowMs),
+  ]);
   const workloads = loaded.map((l) => l.workload);
   const lagging = workloads.filter(stale).map((w) => w.workload);
   const interrupted = workloads.filter((w) => (w.interruptedLast24h ?? 0) > 0);
@@ -359,6 +364,7 @@ async function queueSection(env: Env, nowMs: number): Promise<Loaded<{ workloads
     lagging.length
       ? `oldest queued ${lagging.join(" and ")} work has waited over ${STALE_QUEUE_SECONDS / 60} minutes`
       : null,
+    lost ? `${lost} queue message(s) failed every delivery in the last 24 hours` : null,
     ...interrupted.map((w) => `${w.interruptedLast24h} ${w.workload} job(s) interrupted in the last 24 hours`),
   ].filter((r): r is string => r !== null);
   return {

@@ -53,6 +53,7 @@ export async function resetDatabase(): Promise<void> {
   const tables = [
     "service_notices",
     "service_switches",
+    "dead_letters",
     "request_rollups",
     "request_errors",
     "auth_events",
