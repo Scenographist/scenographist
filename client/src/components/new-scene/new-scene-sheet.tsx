@@ -144,7 +144,7 @@ export interface NewSceneInput {
   startBreakdown?: boolean;
   /** #362: the start the Scenes page chose (Try a sample or Start blank). */
   start?: CreationStart;
-  /** Open on the brief with Speak ready, or with the sketch board up. */
+  /** Open on the brief with Voice ready, or with the sketch board up. */
   speak?: boolean;
   sketch?: boolean;
   /** #543: the refused request to continue. */
@@ -1185,15 +1185,15 @@ function BreakdownFlow({
             <label htmlFor={`${briefHelpId}-brief`}>Design brief or script page</label>
             <span className="flex flex-wrap justify-end gap-2" data-testid="brief-tools">
               {/* Speaking and sketching were pages of their own (Voice, Draw). The name is the
-                  next action, Speak or Stop, so the button carries no pressed state beside it. */}
+                  next action, Voice or Stop, so the button carries no pressed state beside it. */}
               <Button type="button" variant={dictation.recording ? "secondary" : "outline"} size="sm" className="min-h-11 gap-1.5 sm:min-h-8"
                 aria-describedby={`${briefHelpId}-speech`} data-testid="button-brief-speak" onClick={speak}>
                 {dictation.recording ? <Square className="h-3.5 w-3.5" aria-hidden /> : <AudioLines className="h-3.5 w-3.5" aria-hidden />}
-                {dictation.recording ? "Stop" : "Speak"}
+                {dictation.recording ? "Stop" : "Voice"}
               </Button>
               <Button type="button" variant="outline" size="sm" className="min-h-11 gap-1.5 sm:min-h-8" disabled={uploading || references.length >= 6}
                 aria-haspopup="dialog" data-testid="button-brief-sketch" onClick={() => { setError(""); setSketching(true); }}>
-                <PenTool className="h-3.5 w-3.5" aria-hidden />Sketch
+                <PenTool className="h-3.5 w-3.5" aria-hidden />Draw
               </Button>
               <Button type="button" variant="outline" size="sm" onClick={() => writeBrief(SAMPLE_BRIEF)}>
                 Use sample
@@ -1322,7 +1322,7 @@ function BreakdownFlow({
       {/* The board fills the window, as its own page did; the brief waits underneath. */}
       <Dialog open={sketching} onOpenChange={(next) => !next && leaveBoard()}>
         <DialogContent className="flex h-dvh max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 p-0 left-0 top-0 sm:rounded-none [&>button]:hidden" data-testid="brief-sketch">
-          <DialogTitle className="sr-only">Sketch a reference</DialogTitle>
+          <DialogTitle className="sr-only">Draw a reference</DialogTitle>
           <DialogDescription className="sr-only">Draw a plan or an idea. Add to brief puts it with the reference images; nothing is generated here.</DialogDescription>
           {error && <p role="alert" className="border-b border-destructive px-4 py-2 text-xs text-destructive">{error}</p>}
           <div className="min-h-0 flex-1">

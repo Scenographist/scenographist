@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 import { hasNativeGeometry } from "@/components/studio/native-starters";
 import { useIsMobile, useWindowUnder } from "@/hooks/use-mobile";
+import { useLowWindow } from "@/hooks/use-screen-keyboard";
 import { useAuth } from "@/hooks/use-auth";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useRoute, useSearch } from "wouter";
@@ -25,11 +26,16 @@ import {
   CommandRail,
   type Applied,
   type CommandRailHandle,
+  type RailMemory,
+  type RailOutcome,
 } from "@/components/studio/command-rail";
+import { paidNote, useUndoSource } from "@/components/studio/undo-source";
+import { toast } from "@/hooks/use-toast";
 import { SceneBrief } from "@/components/studio/scene-brief";
 import { useBlankOpensInPlan } from "@/components/studio/blank-view";
 import type { ViewportExtras } from "@/components/studio/viewport";
 import { newWorldObject } from "@shared/world";
+import { takesSettings } from "@shared/takes";
 import { StudioOutputs, type OutputRow } from "@/components/studio/outputs";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { registerShortcut } from "@/lib/shortcuts";
@@ -96,7 +102,9 @@ import { closeSheetEntry } from "@/lib/sheet-history";
 import { useFirstSteps } from "@/components/studio/first-steps";
 import { useStudioGuidanceCommand } from "@/components/studio/studio-guide";
 import { GuidedStudio, WorkspaceSwitch, type GuidedView } from "@/components/studio/guided-studio";
-import { readStudioWorkspace, requestedStudioWorkspace, storeStudioWorkspace, STUDIO_WORKSPACE_PARAM, type StudioWorkspace } from "@/components/studio/guided-model";
+import type { PrecisionAt } from "@/components/studio/precision-panel";
+import { useRailFold } from "@/components/app-sidebar";
+import { movedToSimple, readStudioWorkspace, requestedStudioWorkspace, storeStudioWorkspace, STUDIO_WORKSPACE_PARAM, type StudioWorkspace } from "@/components/studio/guided-model";
 import "@/components/lens";
 import type { Project } from "@shared/schema";
 // #22: the From image entry point lives in Blockout mode.
@@ -105,6 +113,8 @@ const modes: StudioMode[] = ["Blockout", "Dress", "Light", "Shoot"];
 const tools: ViewportTool[] = ["select", "move", "rotate", "scale", "measure"];
 const resolveAsset = (key: string) =>
   `/api/assets/${key.split("/").map(encodeURIComponent).join("/")}`;
+/** Once for each load of the page: closed again, Precision stays closed from scene to scene. */
+let shownTheWay = false;
 export default function Studio() {
   const [, navigate] = useLocation();
   const [, params] = useRoute("/studio/:id"),
@@ -121,6 +131,8 @@ export default function Studio() {
   const mobile = useIsMobile(1024),
     // #156: a phone on its side has no height for stacked toolbars.
     short = useWindowUnder("height", 500) && mobile,
+    // The simple Studio has its sheets on a phone, either way up. A tablet has the scene, the ask bar and Precision.
+    lowWindow = useLowWindow(500), phone = useWindowUnder("width", 768) || (lowWindow && mobile),
     [mobilePanel, setMobilePanel] = useState("Viewport");
   const [selected, setSelected] = useState<string[]>([]),
     [mode, setMode] = useState<StudioMode>("Blockout"),
@@ -151,6 +163,11 @@ export default function Studio() {
   useEffect(()=>{ if(requestedWorkspace) setWorkspace(requestedWorkspace); },[requestedWorkspace, id]);
   const guided=workspace==='guided';
   const [guidedView,setGuidedView]=useState<GuidedView>("perspective");
+  // Somebody who had only the full workspace finds it at once: Precision, which has the way there, is open the first time.
+  const [moved,setMoved]=useState(()=>workspace==='guided'&&movedToSimple(account?.createdAt));
+  // What is open in the simple Studio's Precision: kept through a visit to another layout, and not stored.
+  const [precision,setPrecision]=useState<PrecisionAt|null>(()=>moved&&!shownTheWay?{at:"top"}:null);
+  useEffect(()=>{ if(moved) shownTheWay=true; },[]);
   // Kept here so a trip through Field mode returns to the same Blockout view.
   const [blockoutView,setBlockoutView]=useState<GuidedView>("plan");
   const guidedButton=useRef<HTMLButtonElement>(null);
@@ -166,6 +183,7 @@ export default function Studio() {
   const applyWorkspace=useCallback((next:StudioWorkspace,focus?:(()=>void)|null)=>{
     storeStudioWorkspace(next);
     setWorkspace(next);
+    setMoved(false);
     // The person chose: a reload follows that choice, not the link's.
     if(requestedWorkspace&&id){
       const params=new URLSearchParams(search);
@@ -237,9 +255,10 @@ export default function Studio() {
     cameraPending.current=false;
     if(pose.current)setGoTo({...pose.current,key:`layout-${cameraLayout}-${Date.now()}`});
   },[cameraLayout]);
+  const simple = guided && !fieldMode;
+  // Precision takes the width of the app's rail, and gives it back.
+  const railFolded = useRailFold(simple && !phone && !!precision && !!query.data);
   useStudioGuidanceCommand(guided,changeGuidance,!fieldMode && !!id && !!query.data);
-  const first = useFirstSteps(account?.id, query.data ? id : undefined, { revision: query.data?.revision ?? 0, canUndo: query.canUndo, canRedo: query.canRedo, exporting: exportOpen,
-    guided: guided && !fieldMode, saving: !!query.pending || !!query.unsaved || !!query.conflict || !!query.refused });
   const [fieldPanel, setFieldPanel] = useState<FieldPanel>(null);
   const [commentObjectId, setCommentObjectId] = useState<string>();
   // #156: Field's measurement and drafts live here, so closing a sheet,
@@ -331,13 +350,21 @@ export default function Studio() {
   // Command rail (#11): ghosts for checked rows and Console lines with undo.
   const rail = useRef<CommandRailHandle>(null),
     [ghosts, setGhosts] = useState<ViewportExtras | undefined>(undefined),
-    [railRows, setRailRows] = useState<(ConsoleRow & { commandId?: string })[]>([]),
+    [railRows, setRailRows] = useState<(ConsoleRow & { commandId?: string; applied?: Applied })[]>([]),
     [undone, setUndone] = useState<Set<string>>(new Set()),
-    undoRail = useRef<(commandId: string) => void>(() => {}),
+    [undoing, setUndoing] = useState(false),
+    undoRail = useRef<(commandId: string) => Promise<void>>(async () => {}),
+    // Typed text and the open proposal stay when the layout changes.
+    railMemory = useRef<RailMemory | null>(null),
+    [railOutcome, setRailOutcome] = useState<RailOutcome | null>(null),
+    [railWaiting, setRailWaiting] = useState(false),
+    [railFailed, setRailFailed] = useState<string | null>(null),
+    // Opens Ask where it is a phone's sheet.
+    askSheet = useRef<(() => void) | null>(null),
     shownScene = useRef(id);
   shownScene.current = id;
-  // Targeted undo of the last rail command, from the palette (palette-only:
-  // ⌘Z is left free for the editor's own undo).
+  // Targeted undo of the last rail command, from the palette. ⌘Z reverses it
+  // too, while it is the last change made here (undo-source.ts).
   const lastRail = [...railRows].reverse().find((r) => r.commandId && !undone.has(r.commandId))?.commandId;
   useEffect(() => {
     if (!lastRail) return;
@@ -345,13 +372,20 @@ export default function Studio() {
       id: "command-rail-undo",
       label: "Command rail: undo last command only",
       key: "",
-      run: () => undoRail.current(lastRail),
+      run: () => void undoRail.current(lastRail),
     });
   }, [lastRail]);
+  // Only paid work leaves the scene as it was: there is nothing for Undo to put back.
+  const applied = [...railRows].reverse().find((r) => r.applied?.command.batchRevision != null)?.applied;
+  const lastCommand = applied && { id: applied.command.id, revision: applied.command.batchRevision!, summary: applied.summary, undone: undone.has(applied.command.id), credits: applied.command.creditsCharged, takeId: applied.takeId };
+  const history = { ...query, ...useUndoSource(query, { revision: query.data?.revision ?? 0, currentTakeId: query.data ? takesSettings(query.data).currentTakeId : null }, lastCommand ?? null, undoing, (commandId) => undoRail.current(commandId)) };
+  const first = useFirstSteps(account?.id, query.data ? id : undefined, { revision: query.data?.revision ?? 0, canUndo: history.canUndo, canRedo: query.canRedo || !!lastCommand?.undone, exporting: exportOpen,
+    guided: guided && !fieldMode, saving: !!query.pending || !!query.unsaved || !!query.conflict || !!query.refused });
   useEffect(() => {
     setRailRows([]);
     setRailTake(null);
     setGhosts(undefined);
+    setRailOutcome(null);
   }, [id]);
   useEffect(
     () =>
@@ -359,7 +393,9 @@ export default function Studio() {
         id: "command-rail",
         label: "Command rail",
         key: "c",
-        run: () => rail.current?.focus(),
+        run: () => askSheet.current ? askSheet.current() : rail.current?.focus(),
+        // Field and a walk have no rail to go to.
+        enabled: () => !!askSheet.current || !!rail.current?.reachable(),
       }),
     [],
   );
@@ -455,8 +491,7 @@ export default function Studio() {
             }
             else {
               setMobilePanel(name);
-              // Outliner and Inspector are Advanced panels (#5).
-              if (guided && name !== "Viewport") applyWorkspace("advanced", name === "Inspector" ? focusInspector : undefined);
+              if (simple && name !== "Viewport") setPrecision({ at: name === "Outliner" ? "objects" : "fields" });
               else if (name === "Inspector") requestAnimationFrame(focusInspector);
             }
           },
@@ -469,7 +504,7 @@ export default function Studio() {
           key: String(i + 1),
           run: () => {
             if (fieldMode) setFieldMode(false);
-            // Modes are Advanced controls: the key opens Advanced in that mode.
+            // Modes are the full workspace's controls: the key opens it in that mode.
             if (guided) { setMode(value); applyWorkspace("advanced"); }
             else changeMode(value);
           },
@@ -516,7 +551,7 @@ export default function Studio() {
       }),
     ];
     return () => unregister.forEach((fn) => fn());
-  }, [scene?.id, scene?.title, scene?.projectId, projectId, changeMode, fieldMode, setFieldMode, guided, applyWorkspace, changeGuidedView]);
+  }, [scene?.id, scene?.title, scene?.projectId, projectId, changeMode, fieldMode, setFieldMode, guided, simple, applyWorkspace, changeGuidedView]);
   useStudioShortcuts({
     scene,
     selected,
@@ -532,11 +567,19 @@ export default function Studio() {
       <Button ref={fieldEntry} size="sm" variant="outline" aria-keyshortcuts="Shift+B" onClick={() => setFieldMode(true)}>
         Field mode
       </Button>
-      {/* #5: Guided/Advanced sits with Field mode, the other layout
+      {/* #5: Simple/Full workspace sits with Field mode, the other layout
           switch. In the mode toolbar it wrapped that row to two lines at
           1280 px and left the Plan view no height. */}
       <WorkspaceSwitch value="advanced" onChange={(value) => changeGuidance(value === "guided")} />
     </>
+  );
+  const displayUnits = scene && (
+    <label className="text-xs">Display units
+      <select aria-label="Display units" className="ml-1 rounded border bg-background p-1" value={sceneUnits} disabled={query.pending}
+        onChange={e => void query.edit([{ type: 'set scene setting', key: 'lens-arch', value: { ...archSettings(scene), units: e.target.value } }])}>
+        <option value="metric">Metres</option><option value="imperial">Feet &amp; inches</option>
+      </select>
+    </label>
   );
   const header = (
     <header className={`flex shrink-0 items-center justify-between border-b ${short ? "gap-3 border-l px-3 py-1" : `flex-wrap ${mobile ? "gap-1.5 px-3 py-2" : "gap-3 p-3"}`}`}>
@@ -559,12 +602,7 @@ export default function Studio() {
           <>
             {/* The two layouts made for a phone come first in its scrolling row. */}
             {mobile && layouts}
-            <label className="text-xs">Display units
-              <select aria-label="Display units" className="ml-1 rounded border bg-background p-1" value={sceneUnits} disabled={query.pending}
-                onChange={e => void query.edit([{ type: 'set scene setting', key: 'lens-arch', value: { ...archSettings(scene), units: e.target.value } }])}>
-                <option value="metric">Metres</option><option value="imperial">Feet &amp; inches</option>
-              </select>
-            </label>
+            {displayUnits}
             <Button size="sm" variant="outline" onClick={openShare}>
               Share
             </Button>
@@ -681,6 +719,7 @@ export default function Studio() {
     // #137: the Guided list marks what this visit changed.
     const ids = ops.flatMap((op) => op.type === "add" ? [op.object.id] : "id" in op ? [op.id] : []);
     if (ids.some((objectId) => !edited.has(objectId))) setEdited((current) => new Set(Array.from(current).concat(ids)));
+    setRailOutcome(null);
     void query.edit(ops);
   };
   const objectJobs = sceneJobs.data?.jobs ?? [];
@@ -735,18 +774,38 @@ export default function Studio() {
   const undoRow = (row: ConsoleRow) => {
     if (shownScene.current === scene.id) setRailRows((rows) => [...rows, row]);
   };
-  const undo = (commandId: string) =>
-    void apiRequest("POST", `/api/commands/${commandId}/undo`, {})
-      .then(() => {
+  const undo = async (commandId: string) => {
+    setUndoing(true);
+    await apiRequest("POST", `/api/commands/${commandId}/undo`, {})
+      .then(async (reply) => {
+        // It is undone whether or not the rest of the answer can be read.
+        const body = await reply.json().catch(() => null) as { command?: { creditsCharged?: number } } | null;
         setUndone((set) => new Set(set).add(commandId));
         undoRow({ time: new Date().toISOString(), message: "Undid rail command", failed: false });
+        if (shownScene.current === scene.id) setRailOutcome({ text: `Undone. ${paidNote(body?.command?.creditsCharged) || "Only that request was reversed."}` });
         void client.invalidateQueries({ queryKey: ["/api/scenes", scene.id] });
       })
-      .catch((e: Error) =>
-        undoRow({ time: new Date().toISOString(), message: `Undo failed: ${serverReason(e.message)}`, failed: true }),
-      );
+      .catch((e: Error) => {
+        const message = `Undo failed: ${serverReason(e.message)}`;
+        undoRow({ time: new Date().toISOString(), message, failed: true });
+        if (shownScene.current !== scene.id) return;
+        setRailOutcome({ text: message });
+        // Without the ask bar in view only the Console would say it, and that is often closed or not there.
+        if (!simple || phone) toast({ title: "Undo failed", description: serverReason(e.message), variant: "destructive" });
+      })
+      .finally(() => setUndoing(false));
+  };
   undoRail.current = undo;
-  const onApplied = (applied: Applied) =>
+  const openTake = (takeId: string) => {
+    setRailTake(takeId);
+    setTakesOpen(true);
+  };
+  const onApplied = (applied: Applied) => {
+    // An answer can come after the layout, or the scene, was changed.
+    if (shownScene.current !== scene.id) return;
+    setRailOutcome(applied.takeId
+      ? { text: `Applied. Saved as a take: “${applied.takeName}”.`, actions: [{ label: "Open", run: () => openTake(applied.takeId!) }, { label: "Share", run: openShare }] }
+      : { text: "Applied." });
     setRailRows((rows) => [
       ...rows.slice(-49),
       {
@@ -754,27 +813,26 @@ export default function Studio() {
         message: ["rail", applied.summary || "applied", applied.takeName].filter(Boolean).join(" · "),
         failed: false,
         commandId: applied.command.id,
+        applied,
         action: {
           label: "undo",
-          run: () => undo(applied.command.id),
+          run: () => void undo(applied.command.id),
           note: "reverts only this command's operations",
         },
         more: applied.takeId
           ? [
               {
                 label: `open ${applied.takeName}`,
-                run: () => {
-                  setRailTake(applied.takeId!);
-                  setTakesOpen(true);
-                },
+                run: () => openTake(applied.takeId!),
               },
             ]
           : [],
       },
     ]);
+  };
   const consoleRows = [
     ...query.entries,
-    ...railRows.map(({ commandId, ...r }) =>
+    ...railRows.map(({ commandId, applied: _, ...r }) =>
       r.action && commandId && undone.has(commandId)
         ? { ...r, action: { ...r.action, label: "undone", disabled: true } }
         : r,
@@ -797,6 +855,7 @@ export default function Studio() {
         </Button>
       </div>
     ) : undefined;
+  const project = projects.data?.find((p) => p.id === scene.projectId);
   const panelTabs = ["Outliner", "Viewport", "Inspector"].map((name) => (
     <Button
       size="sm"
@@ -889,6 +948,7 @@ export default function Studio() {
       <CommandRail
         ref={rail}
         scene={scene}
+        memory={railMemory}
         onGhosts={(g) => setGhosts(() => g)}
         onApplied={onApplied}
       />
@@ -926,7 +986,7 @@ export default function Studio() {
               disabled={query.pending}
             />
           ))
-        : `No ${mode.toLowerCase()} panel registered for ${scene.discipline}.`}
+        : `There are no extra ${mode} tools for ${scene.discipline} scenes.`}
     </div>
   );
   return (
@@ -936,16 +996,16 @@ export default function Studio() {
         onComment={id => { setCommentObjectId(id); setShareOpen(true); }}
         onTakes={() => setTakesOpen(true)} onShare={openShare} onExport={openExport}
         jobs={objectJobs} disabled={query.pending} assetUrl={resolveAsset}
-        history={query} connection={query.connection} refused={query.refused?.message} savedAt={savedAt} take={sourceTake}
+        history={history} connection={query.connection} refused={query.refused?.message} savedAt={savedAt} take={sourceTake}
         view={guidedView} onViewChange={changeGuidedView} measurement={fieldMeasurement} onMeasurement={setFieldMeasurement}
         notes={fieldNotes} onNote={setFieldNote} goTo={goTo} onCamera={(p) => (pose.current = p)}
         inspector={<Inspector scene={scene} object={selectedObject} selection={selection} mode={mode} onSelect={setSelected} onEdit={edit} disabled={query.pending} />}
       /> : <>{fieldReturn && <FieldReturnNotice scene={scene} selected={selected} view={guided ? guidedView : undefined}
         measurement={fieldMeasurement} drafts={Object.keys(fieldNotes).length} onDismiss={() => { setFieldReturn(false); focusFirstOf([fieldEntry.current, guidedButton.current]); }} />}
       {guided ? <GuidedStudio
-        scene={scene} selected={selected} tool={tool} mobile={mobile}
+        scene={scene} selected={selected} tool={tool} mobile={phone}
         onSelect={choose} setSelected={setSelected} onEdit={edit} disabled={query.pending} assetUrl={resolveAsset}
-        history={query} connection={query.connection} refusedMessage={query.refused?.message} savedAt={savedAt} take={sourceTake}
+        history={history} connection={query.connection} refusedMessage={query.refused?.message} savedAt={savedAt} take={sourceTake}
         refusedBanner={query.refused ? <RefusedEditBanner scene={scene} refused={query.refused}
           onConsole={() => { applyWorkspace("advanced", null); openConsole(); }} onDismiss={query.dismissRefused} /> : undefined}
         view={guidedView} onViewChange={changeGuidedView} goTo={goTo} onCamera={(p) => (pose.current = p)}
@@ -959,9 +1019,27 @@ export default function Studio() {
           onShare: openShare,
           onTakes: () => setTakesOpen(true),
           onField: () => setFieldMode(true),
+          onMeasure: () => { setTool("measure"); openInField("measure"); },
+          onNote: fieldNoteTarget.current ? () => openInField("note") : undefined,
           onNewScene: () => openNewScene({ projectId: scene.projectId }),
           onDraw: () => { setMode("Blockout"); setMobilePanel("Viewport"); applyWorkspace("advanced"); },
+          onBuildSheet: () => setBuildSheetFor({ objectId: buildSheetCandidate }),
+          onMode: (next) => { setMode(next); applyWorkspace("advanced"); },
+          onDock: (name) => { applyWorkspace("advanced"); setDock(name); showDock(); },
         }}
+        project={project} precision={precision} onPrecision={setPrecision}
+        onMenu={railFolded ? () => { setPrecision(null); requestAnimationFrame(() => guidedButton.current?.focus({ preventScroll: true })); } : undefined}
+        panels={{
+          groups: <Outliner scene={scene} onAddWorld={addWorld} selected={selected} onSelect={choose} onEdit={edit} disabled={query.pending}
+            isolated={isolated} onIsolate={setIsolated} hovered={hovered} onHover={setHovered} jobs={objectJobs}
+            onOpenMaterials={() => { applyWorkspace("advanced", null); openMaterials(); }} onDressMode={() => { if (isolated) setSelected([isolated]); setIsolated(null); setMode("Dress"); applyWorkspace("advanced"); }} />,
+          fields: (active) => <Inspector active={active} scene={scene} object={selectedObject} selection={selection} onSelect={setSelected}
+            onIsolate={canIsolate ? setIsolated : undefined} onEdit={edit} disabled={query.pending} />,
+          keepFields: selectedObject?.kind === CAD_KIND, units: displayUnits,
+          siteCount: Object.keys(fieldNotes).length + (fieldMeasurement ? 1 : 0),
+        }}
+        parts={{ isolated, hovered, explode, onIsolate: setIsolated, onExplode: setExplode }}
+        moved={moved && "Studio opens in this simpler view now. Nothing is gone: open the full workspace, and this browser keeps opening it."}
         placeKeyAvailable={!buildSheetFor}
         guidedRef={guidedButton}
         restored={restored}
@@ -969,10 +1047,19 @@ export default function Studio() {
         fieldDrafts={fieldDrafts}
         measured={fieldMeasurement}
         onMeasured={setFieldMeasurement}
-        notice={guidedReturn && <GuidedReturnNotice scene={scene} selected={selected} tool={tool} back={guidedReturn} canUndo={query.canUndo}
+        notice={guidedReturn && <GuidedReturnNotice scene={scene} selected={selected} tool={tool} back={guidedReturn} canUndo={history.canUndo} phone={phone}
           onDismiss={() => { setGuidedReturn(null); guidedButton.current?.focus({ preventScroll: true }); }} />}
         edited={edited}
         first={first}
+        extras={ghosts}
+        askRef={askSheet}
+        askWaiting={railWaiting}
+        askFailed={railFailed}
+        ask={<CommandRail
+          ref={rail} variant="bar" sheet={phone} onProposal={setRailWaiting} onFailed={setRailFailed} memory={railMemory} scene={scene}
+          waiting={query.pending || !!query.unsaved} outcome={railOutcome} onOutcome={setRailOutcome}
+          onGhosts={(g) => setGhosts(() => g)} onApplied={onApplied}
+        />}
       /> : <>
       {!short && header}
       <div className={`flex shrink-0 items-center gap-1 border-b ${mobile ? "overflow-x-auto p-1 [&>*]:shrink-0" : "flex-wrap p-2"}`} data-testid="studio-toolbar">
@@ -1004,7 +1091,7 @@ export default function Studio() {
             </kbd>
           </Button>
         ))}
-        <SceneHistoryControls history={query} />
+        <SceneHistoryControls history={history} />
         {id && (query.unsaved || query.connection !== "live") && (
           <span role="status" className="ml-auto text-xs text-muted-foreground">
             {query.unsaved ? "Not saved yet" : query.connection === "connecting" ? "Connecting…" : "Reconnecting · checking for saved changes…"}

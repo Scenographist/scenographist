@@ -138,6 +138,6 @@ it("offers Speak and Sketch in Commands opened from More, the way in at large te
   fireEvent.click(await screen.findByRole("button", { name: /^More: / }));
   fireEvent.click(await screen.findByTestId("menu-commands"));
   const commands = await screen.findByRole("dialog", { name: "Commands" });
-  for (const label of ["Speak a brief (New scene)", "Sketch a reference (New scene)"])
+  for (const label of ["Voice: speak a brief (New scene)", "Draw: sketch a reference (New scene)"])
     expect(within(commands).getByText(label).closest("[cmdk-item]")?.getAttribute("aria-disabled")).toBe("false");
 }, 30_000);

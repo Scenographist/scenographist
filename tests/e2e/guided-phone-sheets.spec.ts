@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Scene } from '../../shared/scene';
 import { exhibitionBounds, exhibitionTitle, seedExhibition } from '../fixtures/experience/second-revision';
 import { fixtureOwner } from './fixture-auth';
+import { openObjects, sizePanel, studioActions } from './simple-studio';
 
 // Guided's sheets on a phone (#5, #137, #543): over the object list, with the
 // scene whole above them, and closed with a swipe. Synthetic scene, Chromium's touch.
@@ -32,8 +33,8 @@ test('on a phone the size panel, Scene tools and the revision path leave the sce
     const page = await context.newPage();
     const shot = (name: string) => page.screenshot().then(body => info.attach(name, { body, contentType: 'image/png' }));
     await page.goto(`/studio/${scene.id}?workspace=guided`);
-    const area = page.getByTestId('guided-scene'), dock = page.getByTestId('guided-sheet'), list = page.getByTestId('guided-object-list'), nav = page.getByRole('navigation', { name: 'Guided actions' });
-    const panel = page.getByRole('complementary', { name: 'Arrival graphic size and position' }), tools = page.getByRole('region', { name: 'Scene tools' }), path = page.getByTestId('guided-path');
+    const area = page.getByTestId('guided-scene'), dock = page.getByTestId('guided-sheet'), list = page.getByTestId('guided-object-list'), nav = studioActions(page);
+    const panel = sizePanel(page, 'Arrival graphic'), tools = page.getByRole('region', { name: 'Scene tools' }), path = page.getByTestId('guided-path');
     /** The scene is above the sheet, not under it, and what is beside the sheet still answers. */
     const whole = async (sheet: Locator, share: number) => {
       await expect(sheet).toBeVisible();await expect(list).toBeHidden();
@@ -51,7 +52,7 @@ test('on a phone the size panel, Scene tools and the revision path leave the sce
     expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()).violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => n.html) }))).toEqual([]);
     // A short drag springs back; a longer one closes, and keeps what was typed.
     await swipe(page, panel, 30);await expect(panel).toBeVisible();
-    await panel.getByLabel('Length', { exact: true }).fill('3');
+    await panel.getByLabel('Width', { exact: true }).fill('3');
     await swipe(page, panel, 150);
     await expect(panel).toHaveCount(0);await expect(list).toBeVisible();
     await expect.poll(async () => (await read()).objects.find(o => o.id === 'graphic')!.size.width).toBe(3);
@@ -69,7 +70,7 @@ test('on a phone the size panel, Scene tools and the revision path leave the sce
     await nav.getByRole('button', { name: 'Adjust' }).tap();
     await page.setViewportSize({ width: 844, height: 390 });await whole(panel, 0);await shot('phone-side');
     await page.setViewportSize({ width: 320, height: 568 });await whole(panel, 0.15);await shot('phone-small');
-    await expect(panel.getByLabel('Length', { exact: true })).toBeFocused();
+    await expect(panel.getByLabel('Width', { exact: true })).toBeFocused();
   } finally { await context.close(); }
 });
 
@@ -85,7 +86,7 @@ test('what is typed, said and focused survives a sheet: refusal, 3D restart, tur
     expect((await api.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: seedExhibition() } })).status()).toBe(200);
     const page = await context.newPage();
     await page.goto(`/studio/${scene.id}?workspace=guided`);
-    const panel = page.getByRole('complementary', { name: /size and position$/ }), length = panel.getByLabel('Length', { exact: true });
+    const panel = page.getByRole('complementary', { name: /size and position$/ }), length = page.getByLabel('Width', { exact: true });
 
     // Renaming leaves the grab handle clear, and a swipe on it keeps the name.
     await page.getByRole('option', { name: 'Arrival graphic', exact: true }).tap();
@@ -96,12 +97,13 @@ test('what is typed, said and focused survives a sheet: refusal, 3D restart, tur
     await swipe(page, panel, 150);
     await expect(panel).toHaveCount(0);await expect.poll(async () => (await read()).objects.find(o => o.id === 'graphic')!.name).toBe('Welcome graphic');
 
-    // A tablet turned while a size is typed: still typing, nothing saved.
+    // A tablet turned while a size is typed: still typing, in the sheet or in the bar on the scene, nothing saved.
     await page.setViewportSize({ width: 900, height: 1200 });
+    await openObjects(page);
     await page.getByRole('option', { name: 'Welcome graphic', exact: true }).tap();
     const revision = (await read()).revision;
     await length.fill('3.7');
-    for (const size of [{ width: 1200, height: 900 }, { width: 900, height: 1200 }]) { await page.setViewportSize(size); await expect(page.getByTestId('guided-sheet')).toBeVisible({ visible: size.width < 1024 }); await expect(length).toBeFocused(); await expect(length).toHaveValue('3.7'); }
+    for (const size of [{ width: 1200, height: 900 }, { width: 700, height: 1100 }, { width: 900, height: 1200 }]) { await page.setViewportSize(size); await expect(page.getByTestId('guided-sheet')).toBeVisible({ visible: size.width < 768 }); await expect(length).toBeFocused(); await expect(length).toHaveValue('3.7'); }
     expect((await read()).revision).toBe(revision);
 
     // A refused size on a small phone: the whole message and its buttons are in reach over the sheet.
