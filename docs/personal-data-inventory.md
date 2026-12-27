@@ -11,7 +11,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 - Files in object storage, logs, analytics and data held by outside services are not in this file.
 - No retention period has been set for any column.
 
-## Columns that can hold personal data (133)
+## Columns that can hold personal data (134)
 
 | Table | Column | Why it is personal | Retention |
 | --- | --- | --- | --- |
@@ -110,6 +110,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `review_viewpoints` | `name` | free text typed by a person | retention to be decided |
 | `scene_commands` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `scene_commands` | `instruction` | free text typed by a person | retention to be decided |
+| `scene_commands` | `session_id` | links the row to a work session | retention to be decided |
 | `scene_creations` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `scene_creations` | `request` | structured data that can contain text a person typed | retention to be decided |
 | `scene_links` | `user_id` | links the row to an account or names a person | retention to be decided |
@@ -184,7 +185,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `oauth_codes` | `migrations/0019_mcp_oauth.sql` | 5 | `client_id`, `resource`, `access`, `project_id`, `expires_at`, `used_at`, `token_id` |
 | `oauth_refresh_tokens` | `migrations/0019_mcp_oauth.sql` | 1 | `token_id`, `expires_at`, `used_at`, `created_at` |
 | `password_resets` | `migrations/0037_password_resets.sql` | 2 | `created_at`, `expires_at`, `used_at` |
-| `project_chats` | `migrations/0001_initial_schema.sql` | 2 | `id`, `project_id`, `created_at`, `updated_at` |
+| `project_chats` | `migrations/0001_initial_schema.sql` | 2 | `id`, `project_id`, `created_at`, `updated_at`, `scene_id`, `origin`, `state`, `parent_id`, `waiting` |
 | `project_media_versions` | `migrations/0047_project_media_versions.sql` | 1 | `project_id`, `tenant_id`, `source_id`, `revision`, `digest`, `byte_length`, `policy_version`, `media_type`, `state`, `attempts`, `lease_until`, `created_at`, `updated_at` |
 | `project_versions` | `migrations/0001_initial_schema.sql` | 2 | `id`, `project_id`, `version`, `model_version`, `timestamp` |
 | `projects` | `migrations/0001_initial_schema.sql` | 6 | `id`, `category`, `chat_type`, `status`, `created_at`, `updated_at`, `deleted_at` |
@@ -194,7 +195,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `review_decisions` | `migrations/0007_review.sql` | 3 | `id`, `link_id`, `scene_id`, `take_id`, `decision`, `created_at` |
 | `review_links` | `migrations/0007_review.sql` | 4 | `id`, `scene_id`, `take_id`, `scene_revision`, `access`, `expires_at`, `visit_count`, `last_opened_at`, `revoked_at`, `created_at` |
 | `review_viewpoints` | `migrations/0007_review.sql` | 2 | `id`, `scene_id`, `take_id`, `position_x`, `position_y`, `position_z`, `target_x`, `target_y`, `target_z`, `fov`, `sort_order`, `created_at` |
-| `scene_commands` | `migrations/0006_scene_commands.sql` | 2 | `id`, `scene_id`, `batch_revision`, `undo_revision`, `credits_charged`, `take_id`, `created_at`, `undone_at` |
+| `scene_commands` | `migrations/0006_scene_commands.sql` | 3 | `id`, `scene_id`, `batch_revision`, `undo_revision`, `credits_charged`, `take_id`, `created_at`, `undone_at` |
 | `scene_creations` | `migrations/0027_scene_creations.sql` | 2 | `request_id`, `project_id`, `scene_id`, `take_id`, `completed`, `created_at` |
 | `scene_links` | `migrations/0009_mcp.sql` | 1 | `id`, `scene_id`, `token_id`, `client_kind`, `last_seen_at`, `last_revision`, `conflicts` |
 | `scene_operations` | `migrations/0002_scenes.sql` | 1 | `scene_id`, `revision` |

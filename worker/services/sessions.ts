@@ -53,8 +53,8 @@ export class WorkSessions implements SessionStore {
     const { session, value } = reply;
     if (row.updated_at < session.lastActiveAt) {
       // The change is saved. If only the list cannot follow, that is no reason to report a failure.
-      await this.env.DB.prepare("UPDATE project_chats SET state = ?1, waiting = ?2, updated_at = ?3 WHERE id = ?4 AND updated_at < ?3")
-        .bind(session.state, Number(session.waiting), session.lastActiveAt, id).run()
+      await this.env.DB.prepare("UPDATE project_chats SET state = ?1, waiting = ?2, updated_at = ?3 WHERE id = ?4 AND user_id = ?5 AND updated_at < ?3")
+        .bind(session.state, Number(session.waiting), session.lastActiveAt, id, owner).run()
         .catch(() => console.error("A work session's row was not updated"));
     }
     // The database clears the scene of a session when the scene is deleted for good.
@@ -78,13 +78,13 @@ export class WorkSessions implements SessionStore {
     if (!mine) throw new SessionError("conflict");
     const reply = await this.object(owner, id).make(owner, session, messages) as Reply<Session>;
     if ("problem" in reply) {
-      if (added.meta.changes) await DB.prepare("DELETE FROM project_chats WHERE id = ? AND state = 'starting'").bind(id).run();
+      if (added.meta.changes) await DB.prepare("DELETE FROM project_chats WHERE id = ? AND user_id = ? AND state = 'starting'").bind(id, owner).run();
       throw new SessionError(reply.problem);
     }
     // From the object, because a repeat after a database restore finds a session that has moved on.
     const { state, waiting, createdAt, lastActiveAt } = reply.session;
-    await DB.prepare("UPDATE project_chats SET state = ?, waiting = ?, created_at = ?, updated_at = ? WHERE id = ? AND state = 'starting'")
-      .bind(state, Number(waiting), createdAt, lastActiveAt, id).run();
+    await DB.prepare("UPDATE project_chats SET state = ?, waiting = ?, created_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND state = 'starting'")
+      .bind(state, Number(waiting), createdAt, lastActiveAt, id, owner).run();
     return reply.value;
   }
 

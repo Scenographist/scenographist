@@ -166,6 +166,8 @@ export const RULES = [
  * table.column. Each was checked against the code that writes it.
  */
 export const KNOWN = {
+  // A private conversation (docs/sessions.md), not a sign-in.
+  'scene_commands.session_id': 'links the row to a work session',
   // worker/auth/session.ts stores the hash of the session cookie's token as the row id.
   'sessions.id': SECRET,
   // worker/services/password-recovery.ts stores the hash of the recovery link's token as the row id.
