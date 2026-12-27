@@ -3,7 +3,7 @@ import { NO_BRIEF_TEXT, sampleContent, type CreationOutcome, type SceneBrief, ty
 import { sceneAssetKeys, sceneSchema, SceneValidationError, validateScene, type Scene } from '../../shared/scene';
 import { defaultTakeCamera, takesSettings } from '../../shared/takes';
 import { isOwnerSceneMedia } from '../lib/scene-media-access';
-import { ownedScene } from './scene';
+import { ownedScene, repairProvenance } from './scene';
 import { deriveStage } from './stage';
 import { ownedProject } from '../routes/projects';
 import { projectId, sceneId, takeId, now } from '../lib/ids';
@@ -44,6 +44,12 @@ function sceneStatements(env: Env, userId: string, requestId: string, receipt: R
     env.DB.prepare('UPDATE scene_creations SET completed=1, request=? WHERE user_id=? AND request_id=? AND completed=0').bind(encoded,userId,requestId),
   ];
 }
+/** Run the batch. If its project was deleted meanwhile the scene is not inserted and
+ * its take then fails, so ask again whether the target is still there: 404, not 500. */
+async function commit(env: Env, statements: D1PreparedStatement[], stillThere: () => Promise<unknown>) {
+  try { await env.DB.batch(statements); }
+  catch (e) { await stillThere(); throw e; }
+}
 async function createdScene(env: Env, userId: string, receipt: Receipt): Promise<Scene> {
   const row = await env.DB.prepare(`SELECT * FROM scenes WHERE id=? AND user_id=? AND ${liveScene('scenes.id')}`).bind(receipt.scene_id,userId).first<SceneRow>();
   if (!row) throw new ApiError(409, 'This creation completed, but its scene was deleted; start a new scene');
@@ -57,7 +63,8 @@ export async function createFreeScene(env: Env, userId: string, input: SceneCrea
   const encoded = JSON.stringify(input), asked = withoutBrief(encoded);
   let receipt = await readReceipt(env, userId, input.requestId);
   if (receipt && withoutBrief(receipt.request).rest !== asked.rest) throw changed();
-  if (input.project.kind === 'existing') await ownedProject(env.DB, input.project.id, userId);
+  const target = async () => { if (input.project.kind === 'existing') await ownedProject(env.DB, input.project.id, userId); };
+  await target();
   // A sample is laid out before anything is written, so one that does not fit
   // the requested bounds is refused with no receipt, project or scene.
   let content: Pick<Scene, 'objects' | 'settings'> = { objects: [], settings: {} };
@@ -76,7 +83,7 @@ export async function createFreeScene(env: Env, userId: string, input: SceneCrea
       .bind(receipt.project_id, userId, input.project.title, input.project.category,
         JSON.stringify({styles:[],mood:'',colorPalette:'',budgetLevel:'medium'}), '{}', receipt.created_at, receipt.created_at, userId, input.requestId));
     statements.push(...sceneStatements(env, userId, input.requestId, receipt, scene, encoded));
-    await env.DB.batch(statements);
+    await commit(env, statements, target);
   }
   const scene = await createdScene(env, userId, receipt);
   // Checked last: a deleted scene took its brief along, so there is nothing to
@@ -94,6 +101,7 @@ function sceneOfTake(userId: string, snapshot: Scene, receipt: Pick<Receipt, 'pr
     objects: snapshot.objects.map(o => o.kind === 'world' && ['queued', 'running'].includes(o.params.state as string)
       ? { ...o, params: { ...o.params, state: o.params.splatKey ? 'succeeded' : 'empty', generationTag: null } } : o),
     settings: { ...snapshot.settings, takes: { ...takesSettings(snapshot), currentTakeId: receipt.take_id, approvedTakeId: null } } };
+  repairProvenance(scene.objects);
   // The checks every scene write makes (durable/SceneGraph.ts), which this one does not go through.
   if (!sceneSchema.safeParse(scene).success) throw new ApiError(422, 'This take was saved in a form that can no longer be edited');
   const violations = validateScene(scene);
@@ -105,12 +113,21 @@ function sceneOfTake(userId: string, snapshot: Scene, receipt: Pick<Receipt, 'pr
   return scene;
 }
 
+const askedOfTake = (takeId: string, input: SceneFromTake) => JSON.stringify({ takeId, ...input });
+
+/** The scene this exact request already made for this account, or null. Needs no
+ * take, so a repeat is answered after the first scene is deleted. */
+export async function repeatedSceneFromTake(env: Env, userId: string, takeId: string, input: SceneFromTake): Promise<Scene | null> {
+  const receipt = await readReceipt(env, userId, input.requestId);
+  return receipt?.completed && receipt.request === askedOfTake(takeId, input) ? createdScene(env, userId, receipt) : null;
+}
+
 /** Start another scene from a take the caller owns. The take and its scene are
  * only read. Same receipt as a free creation, so a retry returns the same scene
  * and creationOutcome answers for a lost reply; no credits, R2 or jobs. */
 export async function createSceneFromTake(env: Env, userId: string, take: { id: string; scene_id: string; snapshot: string }, input: SceneFromTake): Promise<Scene> {
   const { project_id } = await ownedScene(env.DB, take.scene_id, userId);
-  const snapshot = JSON.parse(take.snapshot) as Scene, asked = JSON.stringify({ takeId: take.id, ...input });
+  const snapshot = JSON.parse(take.snapshot) as Scene, asked = askedOfTake(take.id, input);
   // Laid out before anything is written, so a refused take leaves no receipt.
   // A retry is not checked again: its scene may already exist.
   if (!await readReceipt(env, userId, input.requestId))
@@ -118,7 +135,8 @@ export async function createSceneFromTake(env: Env, userId: string, take: { id: 
   const receipt = await reserve(env, userId, input.requestId, asked, project_id);
   if (!receipt.completed) {
     const scene = sceneOfTake(userId, snapshot, receipt, input.title);
-    await env.DB.batch(sceneStatements(env, userId, input.requestId, receipt, scene, asked, deriveStage(scene, { handedOff: false })));
+    await commit(env, sceneStatements(env, userId, input.requestId, receipt, scene, asked, deriveStage(scene, { handedOff: false })),
+      () => ownedScene(env.DB, take.scene_id, userId));
   }
   return createdScene(env, userId, receipt);
 }

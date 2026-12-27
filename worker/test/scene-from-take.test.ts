@@ -215,3 +215,56 @@ it("refuses a deleted scene or project, and deleting either scene leaves the oth
   await expireDeleted();
   expect([await count("scenes"), await count("takes")]).toEqual([0, 0]);
 });
+
+it("labels a mesh, its parts and a world visual only, as an edit or a restore does, when an older take calls them exact", async () => {
+  const { take } = await fixture();
+  const region = (meshRef: number) => ({ name: "Seat", meshRef, source: "manual" as const, confidence: null, hidden: false, materialId: null });
+  await setSnapshot(take.id, (s) => {
+    const deck = { ...s.objects[0], provenance: "exact" as const };
+    s.objects = [
+      { ...deck, id: "inner", kind: "part", asset: null, parentId: "region", params: region(1) },
+      { ...deck, id: "region", kind: "part", asset: null, parentId: "deck", params: region(0) },
+      deck,
+      { ...deck, id: "drawn", asset: null, parentId: "deck" },
+      { ...deck, id: "world", kind: "world", group: "world", asset: null, params: defaultWorldParams({}) as unknown as Scene["objects"][number]["params"] },
+    ];
+  });
+  const made = await started(take.id);
+  const labels = (s: Scene) => Object.fromEntries(s.objects.map((o) => [o.id, o.provenance]));
+  const expected = { inner: "visual only", region: "visual only", deck: "visual only", drawn: "exact", world: "visual only" };
+  expect(labels(made)).toEqual(expected);
+  const [first] = await takesOf(made.id);
+  expect(labels(((await (await requestAs(user, `/api/takes/${first.id}`)).json()) as Take).snapshot!)).toEqual(expected);
+  const restored = await requestAs(user, `/api/takes/${take.id}/restore`, json("POST", {}));
+  expect(restored.status).toBe(200);
+  expect(labels((await restored.json()) as Scene)).toEqual(expected);
+});
+
+it("answers a repeat with its scene after the first scene is deleted, for good too, and only for the account that sent it", async () => {
+  const { scene, take } = await fixture();
+  const other = await registerUser("separate-design-repeat@example.test");
+  const input = body(), made = await started(take.id, input);
+  expect((await requestAs(user, `/api/scenes/${scene.id}`, { method: "DELETE" })).status).toBe(204);
+  for (const removed of [async () => {}, expireDeleted]) {
+    await removed();
+    expect(await started(take.id, input)).toEqual(made);
+    expect((await start(take.id, input, other)).status).toBe(404);
+    for (const sent of [body(), { ...input, title: "Option C" }, {}]) expect((await start(take.id, sent)).status).toBe(404);
+  }
+  expect(await count("scenes")).toBe(1);
+});
+
+it("answers 404 when the project is deleted while the scene is being started, and writes no scene", async () => {
+  const { scene, take } = await fixture();
+  const scenes = await count("scenes");
+  // The deletion lands between reserving the ids and writing the scene.
+  await env.DB.prepare(`CREATE TRIGGER delete_meanwhile AFTER INSERT ON scene_creations BEGIN
+    UPDATE projects SET deleted_at = '2026-01-01T00:00:00.000Z'; UPDATE scenes SET deleted_at = '2026-01-01T00:00:00.000Z', deleted_with_project = 1; END`).run();
+  try {
+    expect((await start(take.id, body())).status).toBe(404);
+    await env.DB.prepare("UPDATE projects SET deleted_at = NULL").run();
+    // A free scene in an existing project is written by the same statements.
+    expect((await requestAs(user, "/api/scenes/create", json("POST", { ...body(), project: { kind: "existing", id: scene.projectId }, discipline: "stage" }))).status).toBe(404);
+  } finally { await env.DB.prepare("DROP TRIGGER delete_meanwhile").run(); }
+  expect(await count("scenes")).toBe(scenes);
+});

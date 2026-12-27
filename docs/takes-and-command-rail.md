@@ -28,7 +28,7 @@ referenced, not copied. It does not get review links, comments, the approval,
 saved viewpoints, jobs, export or CAD history, or the brief. A world that was
 still being generated when the take was saved is not shown as generating in the
 new scene. The request uses the receipt of `docs/free-scene-creation.md`: the same
-`requestId` returns the same scene, a changed request is refused (409), and
+`requestId` returns the same scene, even after the take's own scene is deleted, a changed request is refused (409), and
 `GET /api/scene-creations/:requestId` answers after a lost reply. A take that
 breaks today's scene rules or limits is refused (422) and nothing is written.
 No screen offers this yet.
