@@ -34,6 +34,7 @@
     {"name": "oauth_refresh_tokens", "holds": "Refresh tokens as hashes", "readers": ["the Worker only"], "goesWith": ["api_tokens"], "deletedIn": [], "note": "An expired one keeps its row."},
     {"name": "password_resets", "holds": "Password reset links as hashes", "readers": ["the Worker only"], "goesWith": ["users"], "deletedIn": ["worker/services/password-recovery.ts"], "limit": {"file": "worker/services/password-recovery.ts", "constant": "HOUR", "hours": 1}, "note": "Old ones are removed when the next reset is asked for."},
     {"name": "project_chats", "holds": "Conversations: title and dates", "readers": ["owner"], "goesWith": ["projects", "users"], "deletedIn": ["worker/routes/projects.ts"]},
+    {"name": "project_media_versions", "holds": "Uploads waiting for a check, and the result", "readers": ["the Worker only"], "goesWith": ["projects", "users"], "deletedIn": ["worker/services/quarantine-sweep.ts"], "note": "The sweep removes an undecided upload after QUARANTINE_RETENTION_DAYS. While that is not set, it stays until its project goes."},
     {"name": "project_versions", "holds": "Named project versions", "readers": ["owner"], "goesWith": ["projects", "users"], "deletedIn": []},
     {"name": "projects", "holds": "Projects, with instructions and the latest message", "readers": ["owner"], "goesWith": ["users"], "deletedIn": ["worker/routes/projects.ts"], "limit": {"file": "shared/schema.ts", "constant": "DELETED_DAYS", "days": 30}, "note": "The period starts when a person deletes it."},
     {"name": "request_errors", "holds": "Failed requests: route, status and error name", "readers": ["super admin"], "goesWith": [], "deletedIn": ["worker/middleware/telemetry.ts"], "limit": {"file": "worker/middleware/telemetry.ts", "constant": "ROLLUP_RETENTION_DAYS", "days": 14}},
@@ -72,7 +73,7 @@
     {"name": "users/worlds", "holds": "Generated worlds and uploaded scans", "readers": ["owner", "reviewer link (its own take)"], "note": "Not removed when its scene, project or account goes (#1373, #1117)."},
     {"name": "project-estimates", "holds": "Cost estimates of a project", "readers": ["owner"], "removedIn": ["worker/services/project-estimate-files.ts"]},
     {"name": "billing-checkouts", "holds": "Checkout attempts", "readers": ["the Worker only"], "note": "Never removed."},
-    {"name": "quarantine", "holds": "Uploads held for a check; no route uses it yet", "readers": ["the Worker only"], "note": "Never removed."},
+    {"name": "quarantine", "holds": "Uploads held for a check", "readers": ["the Worker only"], "removedIn": ["worker/services/quarantine-sweep.ts"], "note": "Hourly: a clean copy after an hour, a refused or unchecked one after QUARANTINE_RETENTION_DAYS. While that is not set, those stay until their project goes for good."},
     {"name": "fleet-fixture", "holds": "Files and logs of test jobs", "readers": ["the Worker only"], "removedIn": ["worker/services/fleet/attempt-log.ts"], "note": "Logs only, and only when a person runs the clean-up."}
   ],
   "objects": [
