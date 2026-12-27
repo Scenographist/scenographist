@@ -12,12 +12,14 @@
  *
  * Only what a person uploads is refused: a generated file the account already
  * paid for is still kept, and counts. Uploads at the same moment see each other
- * through `storage_holds`.
+ * through `storage_holds`. Private copies of uploads that wait for a safety check, or
+ * were refused by one, take room too (#363).
  */
 import type { PlanRefusal } from "../../shared/plans";
 import type { Env } from "../env";
 import { ApiError, serviceUnavailable } from "../lib/errors";
 import { userRoot, estimateRoot } from "../lib/storage-keys";
+import { quarantinePrefix } from "./project-quarantine";
 import { accountPlan, limitOf, limitRefusal } from "./entitlements";
 
 /** What a file is, by its folder. `images` holds both uploaded and generated chat images. */
@@ -30,9 +32,8 @@ function categoryOf(path: string): StorageCategory {
   return "other";
 }
 
-/** Every file of an account, a page at a time. */
-export async function* accountFiles(env: Pick<Env, "BUCKET">, userId: string): AsyncGenerator<R2Object> {
-  for (const prefix of [userRoot(userId), estimateRoot(userId)]) {
+async function* filesUnder(env: Pick<Env, "BUCKET">, prefixes: string[]): AsyncGenerator<R2Object> {
+  for (const prefix of prefixes) {
     let cursor: string | undefined;
     do {
       const page = await env.BUCKET.list({ prefix, cursor });
@@ -42,13 +43,22 @@ export async function* accountFiles(env: Pick<Env, "BUCKET">, userId: string): A
   }
 }
 
-export async function measureStorage(env: Pick<Env, "BUCKET">, userId: string) {
+/** Every file of an account that its owner can use, a page at a time. Private copies of uploads are not among them. */
+export const accountFiles = (env: Pick<Env, "BUCKET">, userId: string) => filesUnder(env, [userRoot(userId), estimateRoot(userId)]);
+
+/** `replaces` is the key of an earlier private copy of the same upload, which is not counted twice. */
+export async function measureStorage(env: Pick<Env, "BUCKET">, userId: string, replaces?: string) {
   const byCategory: Record<StorageCategory, number> = { uploads: 0, images: 0, generated: 0, exports: 0, estimates: 0, other: 0 };
   let usedBytes = 0;
   const root = userRoot(userId);
   for await (const { key, size } of accountFiles(env, userId)) {
     usedBytes += size;
     byCategory[key.startsWith(root) ? categoryOf(key.slice(root.length)) : "estimates"] += size;
+  }
+  for await (const { key, size } of filesUnder(env, [await quarantinePrefix(userId)])) {
+    if (key === replaces) continue;
+    usedBytes += size;
+    byCategory.uploads += size;
   }
   return { usedBytes, byCategory };
 }
@@ -90,6 +100,7 @@ export async function withStorageRoom<T>(
   userId: string,
   incoming: number,
   write: () => Promise<T>,
+  replaces?: string,
 ): Promise<T> {
   const { everyone, account, limit } = await limits(env, userId);
   if (limit === null) return write();
@@ -101,7 +112,7 @@ export async function withStorageRoom<T>(
   const { id } = held.results[0];
   try {
     const writing = (await env.DB.prepare("SELECT SUM(bytes) AS n FROM storage_holds WHERE user_id = ? AND id < ?").bind(userId, id).first<number>("n")) ?? 0;
-    const used = (await measureStorage(env, userId)).usedBytes + writing;
+    const used = (await measureStorage(env, userId, replaces)).usedBytes + writing;
     if (used + incoming > limit) {
       const refusal = limitRefusal(account, "storage.bytes", used, incoming)?.details as PlanRefusal | undefined;
       throw new ApiError(413, "This file does not fit in your account's storage. Delete files you no longer need, then try again.", {
