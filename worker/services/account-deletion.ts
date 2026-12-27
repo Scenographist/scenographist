@@ -16,6 +16,7 @@ import { ApiError, capabilityRefused, notFound } from "../lib/errors";
 import { checkoutRoot, estimateRoot, userRoot } from "../lib/storage-keys";
 import { endAccessStatements } from "./access-end";
 import { deleteForGood, disconnect, stopWork } from "./deletions";
+import { quarantinePrefix } from "./project-quarantine";
 import { cancelSubscriptionNow, listCustomerSubscriptions, setSubscriptionRenewal, usableStripeKey } from "./stripe";
 import { withdraw } from "./withdrawals";
 
@@ -185,10 +186,10 @@ async function openSubscriptions(env: Env, customer: string) {
 }
 
 
-/** True when no file is left under any of the account's folders. */
+/** True when no file is left under any of the account's folders, private copies of uploads included (#363). */
 async function deleteFiles(env: Env, userId: string): Promise<boolean> {
   await env.BUCKET.delete(checkoutRoot(userId));
-  for (const prefix of [userRoot(userId), estimateRoot(userId)]) {
+  for (const prefix of [userRoot(userId), estimateRoot(userId), await quarantinePrefix(userId)]) {
     for (let page = 0; ; page += 1) {
       // No cursor: what was listed before is gone.
       const { objects } = await env.BUCKET.list({ prefix });
