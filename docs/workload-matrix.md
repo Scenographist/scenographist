@@ -71,6 +71,41 @@ The new bound counts queued and running exports. It is checked again inside the 
 
 Each export file is its own queue message, and archives are streamed from storage one file at a time.
 
+## Every limit, and what a person sees
+
+Values are read from the code and `wrangler.toml`. A crowded place stays usable for the people already in it: a limit refuses the newcomer, not the work in progress.
+
+| Limit | Value | When it is reached |
+| --- | --- | --- |
+| Requests per person | 100 a minute (`RL_DEFAULT`) | 429 |
+| Sign-in, sign-up and password requests per address | 10 a minute (`RL_AUTH`) | 429. **An office or school behind one address shares this.** |
+| Requests that start generation, a breakdown, an export or a chat message, per person | 30 a minute (`RL_GENERATION`) | 429 |
+| Connected-assistant (MCP) requests per person | 120 a minute (`RL_MCP`) | 429 |
+| Review link, per link and address: reads / files / password tries and comments | 120 / 600 / 10 a minute | 429 |
+| Live connections to one scene, editors and reviewers together | 100 (`worker/durable/SceneGraph.ts`) | 503. The person can still open the saved scene. |
+| Live reviewers on one link | 12 (`MAX_REVIEWERS_PER_LINK`) | 503, asking them to try when someone leaves |
+| Generation jobs running at once, per person | 4 (`RUNNING_CAP` in `worker/queue.ts`) | The next job stays queued and starts later |
+| Size of one uploaded project file | 25 MB | Refused before storage |
+| Storage per account | None until `ACCOUNT_STORAGE_LIMIT_BYTES` is set. The size is an owner decision. | 413 for an upload. A generated file is still kept. |
+
+Cloudflare counts these request limits separately in each of its locations, so they are approximate.
+
+### Where the platform would give way first
+
+From Cloudflare's own pages, read 2026-12-27:
+
+| Part | Platform figure | What it means here |
+| --- | --- | --- |
+| The one D1 database, shared by everyone | One query at a time. A 1 ms average gives at most about 1,000 queries a second; too many waiting gives an "overloaded" error ([limits](https://developers.cloudflare.com/d1/platform/limits/)). | The first shared limit to watch. Query time decides the ceiling, and it has not been measured on an account. |
+| One scene's Durable Object | About 1,000 requests a second, a soft limit and not a promise ([limits](https://developers.cloudflare.com/durable-objects/platform/limits/)) | Each scene has its own object, so a busy scene slows only itself. |
+| One queue | 5,000 messages a second, 250 consumers at once ([limits](https://developers.cloudflare.com/queues/platform/limits/)) | Unlikely to be reached before the database is. |
+
+## Many people at once
+
+`scripts/capacity/crowd.mjs` starts a throwaway local Worker, signs up made-up people, and gives each a project, two open tabs and a review link with several reviewers. They edit once a second for the time given, export, and ask for generation, which is off and refused. It fails if an accepted edit is missing or appears twice, if an editor misses a live update, if an answer is an unexplained 5xx, or if a 429 does not say when to try again.
+
+On 2026-12-27, on one 4-CPU machine shared with other work: 8 people, 26 live connections, 25 seconds, 162 accepted edits, no fault. An edit took 124 ms at the median and 183 ms at the 95th percentile. That is one short local run, **not a capacity figure**. Several people editing the same scene are not covered yet. The run on an account, and the 24-hour soak, need the staging environment (#1317) and an approved budget.
+
 ## Cost
 
 List prices from Cloudflare's public pages, read 2026-12-22, tariff `cloudflare-list-2026-12-22`. Included monthly allowances are ignored and rates are rounded up. Every D1 row is priced as a written row and every R2 operation as Class A, so the known part is an upper bound. Storage assumes 30 days.
@@ -128,7 +163,11 @@ node scripts/capacity/browser.mjs --out /tmp/browser.json
 node scripts/capacity/collect.mjs --browser /tmp/browser.json --out docs/measurements/<date>-workload-matrix-local.json
 ```
 
-Run the browser step on its own; other load changes the frame times. Commit first, so the revision in the file is the code that ran. Neither script is part of CI. The matrix test is, with no network use or paid call.
+```bash
+node scripts/capacity/crowd.mjs --people 8 --reviewers 3 --seconds 25 --out /tmp/crowd.json
+```
+
+Run the browser step on its own; other load changes the frame times. Commit first, so the revision in the file is the code that ran. None of these scripts is part of CI. The matrix test is, with no network use or paid call.
 
 ## Rollback
 
