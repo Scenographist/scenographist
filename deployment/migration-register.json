@@ -69,7 +69,7 @@
     {
       "number": 53,
       "name": "0053_usage_events.sql",
-      "pr": 0,
+      "pr": 1507,
       "summary": "Adds measured use per attempt, and the price version, priced units and project of each credit reservation.",
       "workerFirst": "Every credit reservation fails, so no paid request starts.",
       "workerRollback": "Safe. The older Worker does not read the new table or columns. Its reservations carry no price version.",
