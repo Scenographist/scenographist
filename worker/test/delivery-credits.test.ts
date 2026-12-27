@@ -5,16 +5,19 @@
  */
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { expireDeleted, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 import { providerGlb, providerSpz } from "./fixtures/provider-assets";
 import { makeGlb } from "./fixtures/parts-glb";
+import { proposeCadPart } from "../../shared/cad-part";
+import type { CadApplyReceipt } from "../../shared/native-cad/saved";
 import { handleGenerationBatch, type GenerationMessage } from "../queue";
 import { sweepJobCredits } from "../services/job-credits";
 import { priceTable, spendCeiling, studioJobs, type PriceRow } from "../services/pricing";
+import { writeScene } from "../services/scene";
 import { overrideProvider } from "../services/providers";
 import { workspaceCreditBalance } from "../services/workspace-credits";
-import type { Scene, SceneObject } from "../../shared/scene";
+import { MAX_SCENE_LOG, type Scene, type SceneObject } from "../../shared/scene";
 
 const WORLD = 13_000_000, SPLIT = 3_000_000, FUNDED = 100_000_000, HOUR = 3_600_000;
 const NOT_PLACED = "This was made, but it could not be put in the scene.";
@@ -222,6 +225,25 @@ describe("a refused World request", () => {
     expect([(await object(worldId)).params.state, await balance()]).toEqual(["succeeded", paid(WORLD)]);
   });
 
+  it("puts the scene back when other edits land at the same moment", async () => {
+    const { id, worldId } = await world(), before = (await object(worldId)).params;
+    let writes = 0, busy = false;
+    const again = sceneAnswers(async (path, real) => {
+      // The first write is the request itself; the next two take it back.
+      if (path !== "/ops" || busy || ++writes === 1 || writes > 3) return real();
+      busy = true;
+      await change({ type: "move", id: "chair", position: { x: 2 + writes, y: 0.6, z: 0 } });
+      busy = false;
+      return real();
+    });
+    await env.DB.prepare("CREATE TRIGGER refuse_job BEFORE INSERT ON generation_jobs BEGIN SELECT RAISE(ABORT, 'synthetic'); END").run();
+    try { expect((await ask({ worldId, prompt: "a harbour" })).status).toBe(500); }
+    finally { await env.DB.prepare("DROP TRIGGER refuse_job").run(); again(); }
+    expect([writes, (await object(worldId)).params, (await object("chair")).position.x]).toEqual([4, before, 5]);
+    await alarm(id);
+    expect([(await object(worldId)).params.state, await balance()]).toEqual(["succeeded", paid(WORLD)]);
+  });
+
   it("holds credits only for the requests that were accepted, when several arrive at once", async () => {
     const answers = await Promise.all(Array.from({ length: 4 }, (_, i) => ask({ prompt: `City ${i}` })));
     const accepted = answers.filter((r) => r.status === 202).length;
@@ -285,10 +307,17 @@ describe("a scene that does not take the result at once", () => {
   });
 });
 
-describe("a repeated delivery", () => {
-  /** The scene saves the result, and its answer is lost. */
-  const answerLost = () => sceneAnswers(async (path, real) => { const res = await real(); return path === "/ops" ? silent() : res; });
+/** The scene saves the result, and its answer is lost. */
+const answerLost = () => sceneAnswers(async (path, real) => { const res = await real(); return path === "/ops" ? silent() : res; });
+/** More edits than the scene's history keeps, none of them to a World or a part. */
+async function manyEdits() {
+  // Straight to the scene: the route allows fewer edits a minute.
+  let { revision } = await scene();
+  for (let i = 0; i <= MAX_SCENE_LOG; i++)
+    expect((await writeScene(env, user.id, sceneId, { baseRevision: revision++, ops: [{ type: "move", id: "chair", position: { x: 2, y: 0.6, z: i % 2 } }] }, "client", "drawn")).status).toBe(200);
+}
 
+describe("a repeated delivery", () => {
   it("leaves a World as the person changed it after it had arrived, and charges once", async () => {
     const { id, worldId } = await world(), again = answerLost();
     await alarm(id);
@@ -331,6 +360,110 @@ describe("a repeated delivery", () => {
     await alarm(id);
     expect([(await object(seat.id)).position, (await object(legs.id)).position]).toEqual([position, legs.position]);
     expect([(await object("chair")).asset, await balance()]).toEqual([(await row(id))!.r2_key, paid(SPLIT * 2)]);
+  });
+});
+
+describe("a repeated delivery after more edits than the history keeps", () => {
+  it("keeps the placement a person set for a World, and fills in what nobody set", async () => {
+    const { id, worldId } = await world(), again = sceneAnswers((path, real) => generated(real, path));
+    await alarm(id);
+    again();
+    await setParams(worldId, { groundOffset: 0.5 });
+    await manyEdits();
+    await alarm(id);
+    expect((await object(worldId)).params).toMatchObject({ state: "succeeded", groundOffset: 0.5, metricScale: 1.25, providerGroundOffset: -0.3 });
+    expect(await balance()).toEqual(paid(WORLD));
+  }, 60_000);
+
+  it("keeps a part where the person put it", async () => {
+    await alarm(await split());
+    const [seat] = partsOf(await scene());
+    const id = await split(), again = sceneAnswers((path, real) => generated(real, path));
+    await alarm(id);
+    again();
+    const position = { ...seat.position, x: 5 };
+    await change({ type: "move", id: seat.id, position });
+    await manyEdits();
+    await alarm(id);
+    expect([(await object(seat.id)).position, (await object("chair")).asset, await balance()]).toEqual([position, (await row(id))!.r2_key, paid(SPLIT * 2)]);
+  }, 60_000);
+
+  it("keeps the files of a World that had arrived and is only in a take", async () => {
+    const { id, worldId } = await world(), again = answerLost();
+    await alarm(id);
+    again();
+    expect((await requestAs(user, `/api/scenes/${sceneId}/takes`, json("POST", { name: "With the city" }))).status).toBe(201);
+    await change({ type: "remove", id: worldId });
+    await manyEdits();
+    await alarm(id);
+    expect([await env.BUCKET.head((await row(id))!.r2_key!), await balance()]).toEqual([expect.anything(), paid(WORLD)]);
+  }, 60_000);
+});
+
+describe("a scene that is deleted before its result is settled", () => {
+  const remove = async () => expect((await requestAs(user, `/api/scenes/${sceneId}`, { method: "DELETE" })).status).toBe(204);
+  const restore = async () => expect((await requestAs(user, `/api/deleted/scenes/${sceneId}/restore`, { method: "POST" })).status).toBe(204);
+  /** The scene does not take the result, and is deleted before the next try. */
+  const missed = async (id: string) => {
+    const again = sceneAnswers((path, real) => generated(real, path));
+    await alarm(id);
+    again();
+    await remove();
+  };
+  const made = async (kind: string) => (kind === "World" ? (await world()).id : split());
+  const price = (kind: string) => (kind === "World" ? WORLD : SPLIT);
+
+  it.each(["World", "split"])("keeps the files of a %s that had arrived, and charges it once", async (kind) => {
+    const id = await made(kind), again = answerLost();
+    await alarm(id);
+    again();
+    await remove();
+    await alarm(id); await alarm(id);
+    await restore();
+    const { status, r2_key } = (await row(id))!;
+    expect(JSON.stringify(await scene())).toContain(r2_key);
+    expect([status, await env.BUCKET.head(r2_key!), await balance()]).toEqual(["succeeded", expect.anything(), paid(price(kind))]);
+  });
+
+  it.each(["World", "split"])("puts a %s that had not arrived in the scene once it is restored", async (kind) => {
+    const id = await made(kind);
+    await missed(id);
+    for (let i = 0; i < 8; i++) await alarm(id);
+    expect([await row(id), await balance()]).toEqual([expect.objectContaining({ status: "succeeded", error: null }), held(price(kind))]);
+    await restore();
+    await alarm(id);
+    expect(JSON.stringify(await scene())).toContain((await row(id))!.r2_key);
+    expect(await balance()).toEqual(paid(price(kind)));
+  });
+
+  it("charges nothing and keeps no file when the scene is deleted for good", async () => {
+    const { id } = await world();
+    await missed(id);
+    await alarm(id);
+    await expireDeleted();
+    await alarm(id);
+    expect([await row(id), await files(id), await balance(), await incurred(id)]).toEqual([expect.objectContaining({ status: "failed", r2_key: null }), [], free, WORLD]);
+  });
+});
+
+describe("a split the scene can never take", () => {
+  it("is refused for a CAD part before anything is reserved", async () => {
+    const { revision } = await scene();
+    const applied = await requestAs(user, `/api/scenes/${sceneId}/cad-parts/apply`, json("POST", { operationId: "panel", baseRevision: revision, spec: proposeCadPart("panel width 2000mm depth 10cm height 1m") }));
+    expect(applied.status).toBe(200);
+    const { objectId } = (await applied.json()) as CadApplyReceipt;
+    const route = `/api/scenes/${sceneId}/objects/${objectId}/split`;
+    expect((await requestAs(user, route, json("POST", {}))).status).toBe(400);
+    expect(await (await requestAs(user, `${route}/estimate`)).json()).toMatchObject({ unavailable: expect.stringContaining("CAD part") });
+    expect([await count("generation_jobs"), await balance()]).toEqual([0, free]);
+  });
+
+  it("ends without a charge or a file when the scene refuses it and nobody edited", async () => {
+    const id = await split();
+    const again = sceneAnswers(async (path, real) => (path === "/ops" ? Response.json({ error: "Not this object" }, { status: 409 }) : real()));
+    await alarm(id);
+    again();
+    expect([await row(id), await files(id), await balance(), await incurred(id)]).toEqual([expect.objectContaining({ status: "failed", r2_key: null }), [], free, SPLIT]);
   });
 });
 

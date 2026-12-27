@@ -89,17 +89,24 @@ async function putWorld(
   return next.objects.find((o) => o.id === objectId)!;
 }
 
-/** Take back what putWorld wrote, unless the world has since become someone else's. */
+/**
+ * Take back what putWorld wrote, unless the world has since become someone else's.
+ * An edit at the same moment means another try: a world left "queued" has no job.
+ */
 async function undoWorld(env: Env, userId: string, before: Scene, objectId: string, written: Partial<WorldParams>) {
-  const scene = await readScene(env, userId, before.id);
-  const node = scene.objects.find((o) => o.id === objectId);
-  if (node?.kind !== "world" || node.params.generationTag !== written.generationTag) return;
   const previous = before.objects.find((o) => o.id === objectId);
-  const params: Record<string, unknown> = { ...node.params };
-  for (const field of Object.keys(written)) params[field] = previous?.params[field];
-  const op = previous ? { type: "set params" as const, id: objectId, params } : { type: "remove" as const, id: objectId };
-  const response = await writeScene(env, userId, scene.id, { baseRevision: scene.revision, ops: [op as SceneOp] }, "worlds", "drawn");
-  if (!response.ok) throw new Error(`World undo refused: ${response.status}`);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const scene = await readScene(env, userId, before.id);
+    const node = scene.objects.find((o) => o.id === objectId);
+    if (node?.kind !== "world" || node.params.generationTag !== written.generationTag) return;
+    const params: Record<string, unknown> = { ...node.params };
+    for (const field of Object.keys(written)) params[field] = previous?.params[field];
+    const op = previous ? { type: "set params" as const, id: objectId, params } : { type: "remove" as const, id: objectId };
+    const response = await writeScene(env, userId, scene.id, { baseRevision: scene.revision, ops: [op as SceneOp] }, "worlds", "drawn");
+    if (response.ok) return;
+    if (response.status !== 409) throw new Error(`World undo refused: ${response.status}`);
+  }
+  throw new Error("World undo: the scene kept changing");
 }
 
 const worlds = new Hono<AppEnv>();

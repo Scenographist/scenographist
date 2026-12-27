@@ -31,7 +31,7 @@ import { copyProviderAsset } from "../lib/providerAsset";
 import { assertJobSource } from "../services/jobSource";
 import { sendRefusal, settleJobCredits } from "../services/job-credits";
 import { refuseQueuedJob } from "../services/jobs";
-import { ResultUnwanted, sceneAnswer, sceneRequest, SceneUnavailable } from "../services/scene";
+import { ResultUnwanted, SceneRemoved, SceneUnavailable } from "../services/scene";
 import { ApiError } from "../lib/errors";
 import { userRoot } from "../lib/storage-keys";
 import {
@@ -113,6 +113,8 @@ const POLL_SCHEDULE = [
 const MAX_ATTEMPTS = 40;
 /** Tries to deliver a finished result, one ENQUEUE_DELAY apart. */
 const MAX_REDELIVERIES = 5;
+/** Between looks at a scene in Recently deleted, which can be restored for 30 days. */
+const DELETED_SCENE_DELAY = 60 * 60_000;
 const NOT_PLACED = "This was made, but it could not be put in the scene.";
 
 export interface StoredOutputs {
@@ -801,7 +803,8 @@ export class GenerationJob implements DurableObject {
   /**
    * The row says "succeeded"; put the result in the scene, then charge. After an
    * interruption this runs again, and a result that had arrived is left as it is.
-   * A scene that does not answer means another try. A result that cannot be
+   * A scene that does not answer means another try, and one in Recently deleted
+   * is waited for until it is restored or gone. A result that cannot be
    * placed fails the job, and its files go: nobody pays for it or keeps it. But
    * once the person was told, the job and its files stay as they were told.
    *
@@ -820,6 +823,10 @@ export class GenerationJob implements DurableObject {
       if (told) await this.setNotPlaced(job, null);
     } catch (error) {
       console.error(`Job ${job.jobId} delivery failed`);
+      if (!told && error instanceof SceneRemoved && (await this.sceneExists(job))) {
+        await this.state.storage.setAlarm(Date.now() + DELETED_SCENE_DELAY);
+        return;
+      }
       if (!job.finishing || told || error instanceof SceneUnavailable) return this.redeliverLater(job);
       // With the database away this throws too. The job is kept, and is tried again.
       const reason = error instanceof ResultUnwanted ? error.message : "Could not store the generated files";
@@ -833,17 +840,24 @@ export class GenerationJob implements DurableObject {
   }
 
   /**
-   * Whether the scene or its history already names the file. It was delivered
-   * then, and doing it again would overwrite what the person changed or undid since.
+   * Whether the scene, its history or a take already names the file. It was
+   * delivered then, and doing it again would overwrite what the person changed or
+   * undid since. Asked of the database, which also knows a scene in Recently deleted.
    */
   private async arrived(job: JobState, key: string | null): Promise<boolean> {
     if (!job.sceneId || !job.objectId || !key) return false;
-    for (const path of ["/snapshot", `/log?objectId=${encodeURIComponent(job.objectId)}`]) {
-      const read = await sceneAnswer(sceneRequest(this.env, job.userId, job.sceneId, path));
-      if (!read.ok) throw new SceneUnavailable("The scene did not answer");
-      if ((await read.text()).includes(JSON.stringify(key))) return true;
-    }
-    return false;
+    return !!(await this.env.DB.prepare(
+      `SELECT 1 FROM scenes s WHERE s.id = ?1 AND s.user_id = ?2 AND (instr(s.graph, ?3)
+         OR EXISTS (SELECT 1 FROM scene_operations o WHERE o.scene_id = s.id AND instr(o.entry, ?3))
+         OR EXISTS (SELECT 1 FROM takes t WHERE t.scene_id = s.id AND instr(t.snapshot, ?3)))`,
+    )
+      .bind(job.sceneId, job.userId, JSON.stringify(key))
+      .first());
+  }
+
+  /** True for a scene in Recently deleted too, until it is deleted for good. */
+  private async sceneExists(job: JobState): Promise<boolean> {
+    return !!(await this.env.DB.prepare("SELECT 1 FROM scenes WHERE id = ? AND user_id = ?").bind(job.sceneId, job.userId).first());
   }
 
   /** What an earlier release stored but did not record as undelivered. Null when it was delivered. */

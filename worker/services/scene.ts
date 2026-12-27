@@ -55,6 +55,8 @@ export async function sceneRequest(
 export class SceneUnavailable extends Error {}
 /** Nothing in the scene waits for this result any more. */
 export class ResultUnwanted extends Error {}
+/** The scene cannot be read: it is gone, or in Recently deleted and may come back. */
+export class SceneRemoved extends ResultUnwanted {}
 
 /** An answer from the scene, so that silence is never read as "done" or as "gone". */
 export async function sceneAnswer(request: Promise<Response>): Promise<Response> {
@@ -62,7 +64,7 @@ export async function sceneAnswer(request: Promise<Response>): Promise<Response>
     if (error instanceof ApiError && error.status === 404) return new Response(null, { status: 404 });
     throw new SceneUnavailable("The scene did not answer");
   });
-  if (response.status === 404) throw new ResultUnwanted("The scene was removed before this was finished");
+  if (response.status === 404) throw new SceneRemoved("The scene was removed before this was finished");
   if (response.status >= 500) throw new SceneUnavailable("The scene did not answer");
   return response;
 }

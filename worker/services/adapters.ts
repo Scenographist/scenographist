@@ -380,10 +380,14 @@ function throughLocks(scene: Scene, ops: SceneOp[]): SceneOp[] {
   return [...open, ...ops, ...locks];
 }
 
-/** The scene's saved changes, oldest first; those of one object with `objectId`. */
-async function sceneLog(env: Env, userId: string, sceneId: string, objectId?: string) {
-  const read = await sceneAnswer(sceneRequest(env, userId, sceneId, `/log${objectId ? `?objectId=${encodeURIComponent(objectId)}` : ""}`));
-  return (await read.json()) as SceneLog[];
+/**
+ * The scene's saved changes, oldest first. Only the latest are kept: `cut` when
+ * they do not reach back before `since`, so an edit after it may be missing.
+ */
+async function sceneLog(env: Env, userId: string, sceneId: string, since: string) {
+  const read = await sceneAnswer(sceneRequest(env, userId, sceneId, "/log"));
+  const log = (await read.json()) as SceneLog[];
+  return { log, cut: log.length > 0 && log[0].time >= since };
 }
 
 /**
@@ -391,7 +395,8 @@ async function sceneLog(env: Env, userId: string, sceneId: string, objectId?: st
  * object's asset and each mesh becomes a part. Refused when the object is gone
  * or its asset changed while the job ran. Tries once more on a revision race.
  * A part that is locked, or that a person moved since the split finished
- * (`since`), keeps its place.
+ * (`since`), keeps its place. When the history no longer shows who moved what,
+ * every part that is there keeps its place.
  */
 export async function applySegmentation(
   env: Env,
@@ -408,17 +413,21 @@ export async function applySegmentation(
   if (!object) throw new Error("Segmented model is missing");
   if (object.size > MAX_SEGMENTED_BYTES) throw new Error("Segmented model is too large to read");
   const parts = glbParts(glbJson(new Uint8Array(await object.arrayBuffer())));
+  let refused: number | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     const read = await sceneAnswer(sceneRequest(env, job.userId, job.sceneId, "/snapshot"));
     const scene = (await read.json()) as Scene;
+    // Nobody edited in between, so the scene refuses the split itself, every time.
+    if (scene.revision === refused) throw new ResultUnwanted("The scene does not take these parts");
     const target = scene.objects.find((o) => o.id === job.objectId);
     if (!target) throw new ResultUnwanted("The object was removed before the split was finished");
     if (request && target.asset !== request.assetKey && target.asset !== key)
       throw new ResultUnwanted("The model was replaced before the split was finished");
     const places = (op: SceneOp) => op.type === "move" || op.type === "resize" || op.type === "rotate" || op.type === "reparent";
-    const edits = since ? (await sceneLog(env, job.userId, job.sceneId)).filter((e) => e.time >= since).flatMap((e) => e.ops) : [];
-    const kept = new Set(edits.flatMap((op) => (places(op) && "id" in op ? [op.id] : [])));
-    for (const o of scene.objects) if (o.locked || blockoutSettings(scene).structureLocked) kept.add(o.id);
+    const { log, cut } = since ? await sceneLog(env, job.userId, job.sceneId, since) : { log: [], cut: false };
+    const edits = log.filter((e) => e.time >= since!).flatMap((e) => e.ops);
+    const kept = new Set(edits.flatMap((op) => (op.type === "add" ? [op.object.id] : places(op) && "id" in op ? [op.id] : [])));
+    for (const o of scene.objects) if (cut || o.locked || blockoutSettings(scene).structureLocked) kept.add(o.id);
     const ops = splitOps(scene.objects, target, parts, key, () => newId("part")).filter((op) => !(places(op) && "id" in op && kept.has(op.id)));
     const response = await sceneAnswer(writeScene(
       env,
@@ -430,6 +439,7 @@ export async function applySegmentation(
     ));
     if (response.ok) return;
     if (response.status !== 409) throw new Error(`Segmentation write refused: ${response.status}`);
+    refused = scene.revision;
   }
   throw new SceneUnavailable("The scene kept changing");
 }
@@ -526,13 +536,16 @@ export async function updateWorldNode(
   throw new SceneUnavailable("The scene kept changing");
 }
 
-/** The world's placement that differs from what it was at `since`, as it is now. */
+/**
+ * The world's placement that differs from what it was at `since`, as it is now.
+ * When the history no longer tells what it was, all that is set is kept.
+ */
 async function placedSince(env: Env, userId: string, sceneId: string, node: Scene["objects"][number], since: string) {
-  const log = await sceneLog(env, userId, sceneId, node.id);
-  if (!log.some((entry) => entry.time >= since)) return {};
-  const before = log.filter((entry) => entry.time < since).flatMap((entry) => entry.ops)
-    .flatMap((op) => (op.type === "add" && op.object.id === node.id ? [op.object.params] : op.type === "set params" && op.id === node.id ? [op.params] : []))
-    .at(-1) as Partial<WorldParams> | undefined;
+  const { log, cut } = await sceneLog(env, userId, sceneId, since);
+  const params = (entries: SceneLog[]) => entries.flatMap((entry) => entry.ops)
+    .flatMap((op) => (op.type === "add" && op.object.id === node.id ? [op.object.params] : op.type === "set params" && op.id === node.id ? [op.params] : []));
+  if (!cut && !params(log.filter((entry) => entry.time >= since)).length) return {};
+  const before = params(log.filter((entry) => entry.time < since)).at(-1) as Partial<WorldParams> | undefined;
   const now = node.params as Partial<WorldParams>;
   return Object.fromEntries((["metricScale", "groundOffset", "flipY"] as const)
     .filter((field) => (now[field] ?? null) !== (before?.[field] ?? null))
