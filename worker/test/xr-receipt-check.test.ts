@@ -16,7 +16,7 @@ const headset = () => structuredClone({
 const ar = () => structuredClone({
   ...common, kind: "ar", declared: { at: "2027-01-11T08:00:00Z", driftM: 0.03, orientationDeg: 1 },
   receipt: { ...new ArCalibrationFlow("take-7", []).receipt(), kind: "device", calibrationId: "cal-1", references: [{ id: "A", method: "Total station", unit: "m", accuracyM: 0.002 }, { id: "B", method: "Total station", unit: "m", accuracyM: 0.002 }],
-    use: "review", toleranceM: 0.05, declaredAt: "2027-01-11T08:00:00Z", floorTiltDeg: 0.4, initialCheckpointM: 0.02, afterWalkCheckpointM: 0.03, marks: { distanceErrorM: 0.01, heightErrorM: 0 }, initialHeightErrorM: 0.01, afterWalkHeightErrorM: 0.02, driftM: 0.01, orientationErrorDeg: -0.5, uncertaintyM: 0.01, verdict: "pass",
+    use: "layout-check", toleranceM: 0.05, declaredAt: "2027-01-11T08:00:00Z", floorTiltDeg: 0.4, initialCheckpointM: 0.02, afterWalkCheckpointM: 0.03, marks: { distanceErrorM: 0.01, heightErrorM: 0, pointingM: 0.005 }, surveyFit: { distanceErrorM: 0.004, heightErrorM: 0.002 }, initialSurveyErrorM: 0.02, afterWalkSurveyErrorM: 0.03, initialHeightErrorM: 0.01, afterWalkHeightErrorM: 0.02, driftM: 0.028, orientationErrorDeg: -0.5, uncertaintyM: 0.01, verdict: "pass",
     trackingLossEvents: 1, realignments: 1, device: "Vendor Phone 12", browser: "Browser 141", operator: "Site surveyor", observedAt: "2027-01-11T10:00:00Z", captureRef: "run-0002" },
 });
 type Edit<T> = (run: T) => void;
@@ -57,6 +57,13 @@ describe("headset and AR run checks", () => {
   it.each<[string, Edit<ReturnType<typeof ar>>]>([
     ["after the walk", r => { r.receipt.afterWalkCheckpointM = 0.045; }], ["first checkpoint", r => { r.receipt.initialCheckpointM = 0.045; }], ["Drift", r => { r.receipt.driftM = 0.04; }],
     ["Heading", r => { r.receipt.orientationErrorDeg = -1.2; }], ["inconclusive", r => { r.receipt.verdict = "inconclusive"; }],
+    ["first checkpoint", r => { r.receipt.initialHeightErrorM = 0.041; }], ["after the walk", r => { r.receipt.afterWalkHeightErrorM = 0.0405; r.receipt.initialHeightErrorM = 0.02; }],
+    ["first checkpoint", r => { r.receipt.initialSurveyErrorM = 0.045; }], ["after the walk", r => { r.receipt.afterWalkSurveyErrorM = 0.045; }],
+    ["contradicts the two checks", r => { r.receipt.driftM = 0; }],
+    ["contradicts the two checks", r => { Object.assign(r.receipt, { initialCheckpointM: 0, afterWalkCheckpointM: 0, initialHeightErrorM: 0, afterWalkHeightErrorM: 0 }); }],
+    ["pointed marks", r => { r.receipt.marks.distanceErrorM = 5; }], ["pointed marks", r => { r.receipt.marks.heightErrorM = 5; }],
+    ["agree with the take", r => { r.receipt.surveyFit.distanceErrorM = 0.4; }], ["agree with the take", r => { r.receipt.surveyFit.heightErrorM = 0.4; }],
+    ["larger than the uncertainty", r => { r.receipt.marks.pointingM = 3; }], ["tolerance for setting-out", r => { (r.receipt as { use: string }).use = "setting-out"; }],
   ])("reports a complete AR run outside its limits, whatever verdict it carries: %s", (message, edit) => {
     const check = after(ar, edit);
     expect(check).toMatchObject({ complete: true, withinLimits: false });

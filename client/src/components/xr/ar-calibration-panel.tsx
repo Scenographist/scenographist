@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { enterAr } from "@shared/xr/ar-session";
 import { ArCalibrationFlow, basisIssues, type Candidate } from "@shared/xr/ar-flow";
-import { TOLERANCES, type Use } from "@shared/xr/calibration";
+import { surveyFit, TOLERANCES, type Use } from "@shared/xr/calibration";
 import type { Vec3 } from "@shared/xr/space";
 import { deviceToSite, levelFloor, registerSite, takeToDevice, type Registration } from "@shared/xr/ar-register";
 import type { SessionLike, XrSystemLike } from "@shared/xr/vr-session";
@@ -177,6 +177,7 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
   const saved = archive?.takeId === takeId ? archive.records : undefined;
   const label = (id: string) => candidates.find((c) => c.id === id)?.label ?? id;
   const committed = status.kind === "aligned" ? flow.committedCalibration : null;
+  const fit = committed && surveyFit(committed);
   const checks = committed ? candidates.filter((c) => !committed.references.some((r) => r.id === c.id) && basisIssues(c).length === 0) : [];
   const point = () => {
     const found = device.current?.point() ?? null;
@@ -194,6 +195,8 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
       if (r.error !== undefined) setError(r.error); else setHeading(`Heading is off by ${r.deg.toFixed(2)}°`);
       return;
     }
+    const misfit = flow.surveyProblem();
+    if (misfit) { forget(); setError(misfit); return; }
     const tolerance = flow.declaration?.toleranceM ?? TOLERANCES["visual-review"];
     const r = registerSite(committed, [points[0], points[1]], tolerance + 2 * (pointingM ?? 0));
     if (!r.ok) { forget(); setError(r.error); return; }
@@ -204,13 +207,13 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
     const found = placed && point();
     if (!found) return;
     const phase = flow.confidence().kind === "unknown" ? "initial" as const : "after-walk" as const;
-    const r = flow.measure({ id: c.id, take: c.take, site: deviceToSite(placed, found), unit: "m", accuracy: pointingM }, phase, sensors.now());
+    const r = flow.measure({ id: c.id, take: c.take, site: deviceToSite(placed, found), unit: "m", accuracy: pointingM, survey: c.site && c.unit ? { site: c.site, unit: c.unit } : undefined }, phase, sensors.now());
     if ("error" in r) setError(r.error);
     refresh();
   };
   const receipt = () => {
     const body = JSON.stringify(flow.receipt({ device: who.device.trim() || null, operator: who.operator.trim() || null, browser: navigator.userAgent, observedAt: sensors.now(),
-      marks: placed && { distanceErrorM: placed.mismatchM, heightErrorM: placed.heightMismatchM } }), null, 2);
+      marks: placed && pointingM !== null ? { distanceErrorM: placed.mismatchM, heightErrorM: placed.heightMismatchM, pointingM } : null }), null, 2);
     const url = URL.createObjectURL(new Blob([body], { type: "application/json" })), link = document.createElement("a");
     link.href = url; link.download = `ar-receipt-${takeId}.json`; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1_000);
@@ -283,9 +286,9 @@ export function ArCalibrationPanel({ takeId, candidates, extent = NONE, sensors,
             </>
           ) : (
             <>
-              <p role="status">{`The take is placed. The marks agree with the survey to ${Math.round(placed.mismatchM * 1000)} mm, and to ${Math.round(placed.heightMismatchM * 1000)} mm in height.`}</p>
+              <p role="status">{`The take is placed. The marks agree with the survey to ${Math.round(placed.mismatchM * 1000)} mm, and to ${Math.round(placed.heightMismatchM * 1000)} mm in height. Between them the survey and the take differ by ${Math.round(fit!.distanceErrorM * 1000)} mm, and by ${Math.round(fit!.heightErrorM * 1000)} mm in height.`}</p>
               <div className="flex flex-wrap gap-2">
-                {checks.map((c) => <button key={c.id} type="button" className="h-11 rounded border px-3" onClick={() => measure(c)}>Check {c.label}{flow.confidence().kind === "measured" && " after walking"}</button>)}
+                {checks.map((c) => flow.checkProblem(c.id) ? <p key={c.id} role="note" data-testid="ar-check-problem">{flow.checkProblem(c.id)}</p> : <button key={c.id} type="button" className="h-11 rounded border px-3" onClick={() => measure(c)}>Check {c.label}{flow.confidence().kind === "measured" && " after walking"}</button>)}
                 <button type="button" className="h-11 rounded border px-3" onClick={() => setCheckingHeading(true)}>Check heading</button>
                 <button type="button" className="h-11 rounded border px-3" onClick={() => { flow.forgetChecks(); forget(); }}>Mark both again</button>
               </div>

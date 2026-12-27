@@ -146,13 +146,13 @@ describe("#385 AR calibration panel (mocked XR and tracking; no camera)", () => 
   describe("placed over the camera", () => {
     const SITE = { A: vec(2, 0, 3), B: vec(8, 0, 3), N: vec(3, 0, 3) };
     /** The session's space is the site here, so a pointed position is a site position. */
-    const open = async (overlay = true) => {
+    const open = async (overlay = true, candidates = CANDS) => {
       const at = { point: SITE.A as Vec3, normal: vec(0, 1, 0) as Vec3 }, shown: unknown[] = [], xr = new MockXr();
       const session = new MockSession(["local-floor"]);
       if (overlay) Object.assign(session, { domOverlayState: { type: "screen" } });
       xr.requestSession = async () => session;
       const openDevice = vi.fn(async () => ({ point: () => at.point, floorNormal: () => at.normal, show: (_: Vec3[], take: unknown) => { shown.push(take); } }));
-      render(<ArCalibrationPanel takeId="take-a" candidates={CANDS} sensors={sensors()} xr={xr} openDevice={openDevice} pointingM={0.002} />);
+      render(<ArCalibrationPanel takeId="take-a" candidates={candidates} sensors={sensors()} xr={xr} openDevice={openDevice} pointingM={0.002} />);
       await act(async () => { fireEvent.click(button("Open AR")); });
       return { at, session, openDevice, shown };
     };
@@ -192,6 +192,27 @@ describe("#385 AR calibration panel (mocked XR and tracking; no camera)", () => 
       expect(text("ar-confidence")).toContain("outside the 0.01 m tolerance");
     });
 
+    const typed = (id: string, site: Vec3) => CANDS.map((c) => c.id === id ? { ...c, site } : c);
+    it.each([["further apart", vec(8.5, 0, 3), "6.500 m apart in the survey"], ["higher", vec(8, 0.4, 3), "0.400 m in the survey"]])("refuses a survey whose marks are %s than in the take", async (_, site, said) => {
+      await open(true, typed("B", site));
+      pick("Stage-left pin"); pick("Stage-right pin"); use("visual-review"); fireEvent.click(button("Calibrate"));
+      expect(text("ar-error")).toContain(said);
+      expect(screen.queryByRole("button", { name: "Use this alignment" })).toBeNull();
+    });
+    it("won't check with a mark surveyed away from its place in the take", async () => {
+      const { at } = await open(true, typed("N", vec(4, 0, 3)));
+      align(); mark(at, SITE.A, SITE.B);
+      expect(text("ar-check-problem")).toContain("Centre pin is surveyed 1.000 m from its place");
+      expect(screen.queryByRole("button", { name: "Check Centre pin" })).toBeNull();
+    });
+    it("shows a small difference between survey and take, and asks again for a tighter use", async () => {
+      const { at } = await open(true, typed("B", vec(8, 0.05, 3)));
+      align(); mark(at, SITE.A, vec(8, 0.05, 3));
+      expect(text("ar-place")).toContain("0 mm in height. Between them the survey and the take differ by 0 mm, and by 50 mm in height");
+      use("setting-out"); mark(at, SITE.A, vec(8, 0.05, 3));
+      expect(text("ar-error")).toContain("0.050 m in the survey");
+    });
+
     it("refuses a mark at the wrong height, and records height and floor tilt as read", async () => {
       const { at } = await open();
       at.normal = vec(Math.sin(8 * Math.PI / 180), Math.cos(8 * Math.PI / 180), 0);
@@ -204,6 +225,8 @@ describe("#385 AR calibration panel (mocked XR and tracking; no camera)", () => 
       const saved = await record();
       expect(saved.floorTiltDeg).toBeCloseTo(8, 6);
       expect(saved.marks.heightErrorM).toBeCloseTo(0.04, 9);
+      expect(saved).toMatchObject({ marks: { pointingM: 0.002 }, surveyFit: { distanceErrorM: 0, heightErrorM: 0 } });
+      expect(saved.initialSurveyErrorM).toBeCloseTo(0.02, 9);
       expect(saved.initialHeightErrorM).toBeCloseTo(0.02, 9);
     });
   });

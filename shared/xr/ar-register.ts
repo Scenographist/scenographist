@@ -4,10 +4,12 @@
  * A calibration maps the take onto surveyed site coordinates. The device knows
  * neither: its space starts wherever the session did. Holding the marker on the
  * same two marks gives the third side, a turn about the vertical and a shift.
+ * The pointed marks are compared with the survey as it was typed; how well the
+ * survey fits the take is the calibration's question, and is judged there.
  * Those pointed positions are kept apart from the survey. They place the picture;
  * they are never stored as references, and how well they agree is shown.
  */
-import { place, type Calibration } from "./calibration";
+import { surveyed, type Calibration } from "./calibration";
 import { add, horizontal, length, rotateY, sub, vec, wrapAngle, yawOf, type Vec3 } from "./space";
 
 export interface Turn { yaw: number; translation: Vec3 }
@@ -17,7 +19,7 @@ const MIN_APART_M = 0.5;
 
 /** `points` are the two calibration marks, in the calibration's order, in the session's level space. */
 export function registerSite(cal: Calibration, points: readonly [Vec3, Vec3], limitM: number): { ok: true; registration: Registration } | { ok: false; error: string } {
-  const [a, b] = points, [sa, sb] = cal.references.map((r) => place(cal, r.take));
+  const [a, b] = points, [sa, sb] = cal.references.map((r) => surveyed(cal, r));
   if (![a, b].every((p) => [p.x, p.y, p.z].every(Number.isFinite))) return { ok: false, error: "The marker had no position. Point at the floor and mark again." };
   if (horizontal(a, b) < MIN_APART_M) return { ok: false, error: `Both marks were pointed at the same place. Mark ${cal.references[0].id} first, then walk to ${cal.references[1].id}.` };
   const mismatchM = Math.abs(horizontal(a, b) - horizontal(sa, sb));

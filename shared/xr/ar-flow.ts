@@ -8,8 +8,8 @@
  * support. Pure state and maths: no camera, location or device access.
  */
 import {
-  baselineOrientationErrorDeg, checkpoint, confidenceText, declareTolerance, finitePoint, onTracking, realign as markRealigned, solveCalibration, toMetres,
-  type Alignment, type Calibration, type CheckpointResult, type Confidence, type Declared, type SurveyedReference, type Unit, type Use,
+  baselineOrientationErrorDeg, checkpoint, confidenceText, declareTolerance, finitePoint, onTracking, realign as markRealigned, solveCalibration, surveyFit, surveyed, toMetres,
+  TOLERANCES, type Alignment, type Calibration, type CheckpointResult, type Confidence, type Declared, type SurveyedReference, type Unit, type Use,
 } from "./calibration";
 import { horizontal, length, vec, type Vec3 } from "./space";
 
@@ -53,7 +53,7 @@ export function placementBoundM(a: Vec3, b: Vec3, sigmaM: number, p: Vec3) {
 }
 
 export type Verdict = "pass" | "fail" | "inconclusive";
-export interface CheckpointView extends CheckpointResult { phase: "initial" | "after-walk"; uncertaintyM: number; verdict: Verdict; text: string }
+export interface CheckpointView extends CheckpointResult { phase: "initial" | "after-walk"; uncertaintyM: number; verdict: Verdict; text: string; /** From the mark's own surveyed position, the worse of floor and height. Null without one. */ surveyM: number | null }
 
 export type FloorCheck = { ok: true; tiltDeg: number; text: string } | { ok: false; tiltDeg: number | null; text: string };
 export function floorCheck(normal: Vec3 | null | undefined, unit: Unit | null): FloorCheck {
@@ -75,7 +75,7 @@ export type Status =
   | { kind: "stale"; lastCalibrationId: string; reason: string; tracking: "lost" | "restored" };
 
 export interface ArReceipt {
-  format: "scenographist.ar-receipt/1";
+  format: "scenographist.ar-receipt/2";
   kind: "fixture" | "device";
   takeId: string;
   calibrationId: string | null;
@@ -84,10 +84,14 @@ export interface ArReceipt {
   use: Use | null; toleranceM: number | null; declaredAt: string | null;
   floorTiltDeg: number | null;
   /** How well the two pointed marks agree with the survey, or null when they were not pointed at. */
-  marks: { distanceErrorM: number; heightErrorM: number } | null;
+  marks: { distanceErrorM: number; heightErrorM: number; /** How closely the ring could be held on a mark. */ pointingM: number } | null;
+  /** How far the survey and the take disagree about those two marks. */
+  surveyFit: { distanceErrorM: number; heightErrorM: number } | null;
   /** Translation error at the independent checkpoint, before and after the walk. */
   initialCheckpointM: number | null; afterWalkCheckpointM: number | null;
   initialHeightErrorM: number | null; afterWalkHeightErrorM: number | null;
+  /** From the check mark's own surveyed position. */
+  initialSurveyErrorM: number | null; afterWalkSurveyErrorM: number | null;
   /** How far the checkpoint moved between the two checks, in any direction. */
   driftM: number | null;
   /** Heading error of the re-measured baseline, recorded separately from translation. */
@@ -179,8 +183,34 @@ export class ArCalibrationFlow {
     if (!floor.ok) return { ok: false, error: floor.text };
     const refs = this.picked.map((id) => { const c = this.candidate(id); return { id: c.id, take: c.take, site: c.site!, unit: c.unit!, provenance: c.provenance!, verified: true }; });
     const r = solveCalibration({ takeId: this.take, references: refs, floorNormal: input.floorNormal, observedAt: input.observedAt, id: input.id, supersedes: this.committed?.id ?? null });
+    const misfit = r.ok ? this.surveyProblem(r.calibration) : null;
+    if (misfit) return { ok: false, error: misfit };
     if (r.ok) { this.cal = r.calibration; this.draftTilt = floor.tiltDeg; }
     return r;
+  }
+
+  /**
+   * Why the survey does not fit the take, or null. Without this a wrong number in the
+   * survey would place the take as if it were right. A tighter use can bring one up later.
+   */
+  surveyProblem(cal: Calibration | null = this.committed): string | null {
+    if (!cal) return null;
+    const { between, rise, distanceErrorM, heightErrorM } = surveyFit(cal), m = (v: number) => `${v.toFixed(3)} m`;
+    const limit = (this.declared?.toleranceM ?? TOLERANCES["visual-review"]) + 2 * (this.sigmaM(cal.references.map((r) => r.id)) ?? 0) + 1e-9;
+    if (distanceErrorM > limit) return `The marks are ${m(between.surveyM)} apart in the survey and ${m(between.takeM)} apart in the take. Check the numbers, or the marks on site.`;
+    if (heightErrorM > limit) return `The marks differ in height by ${m(rise.surveyM)} in the survey and ${m(rise.takeM)} in the take. Check the numbers, or the marks on site.`;
+    return null;
+  }
+  /** The same question for a check mark: its surveyed position against its place in the aligned take. */
+  checkProblem(id: string): string | null {
+    const cal = this.committed, c = this.candidate(id);
+    if (!cal || !c.site || !c.unit) return null;
+    const r = checkpoint(cal, { id, take: c.take, site: c.site, unit: c.unit });
+    if ("error" in r) return r.error;
+    const sigma = this.sigmaM([...cal.references.map((x) => x.id), id]) ?? 0, [a, b] = cal.references;
+    const limit = (this.declared?.toleranceM ?? TOLERANCES["visual-review"]) + Math.hypot(placementBoundM(a.take, b.take, sigma, c.take), sigma) + 1e-9;
+    const off = Math.max(r.horizontalM, r.verticalM);
+    return off > limit ? `${c.label} is surveyed ${off.toFixed(3)} m from its place in the take, so it can't check the placement. Check its numbers, or the mark on site.` : null;
   }
 
   /** Use the draft. An earlier calibration stays on record through `supersedes`. */
@@ -232,13 +262,17 @@ export class ArCalibrationFlow {
   }
 
   /** Measure the independent checkpoint and judge it against the declared tolerance with its uncertainty. */
-  measure(point: { id: string; take: Vec3; site: Vec3; unit: Unit; accuracy: number | null }, phase: "initial" | "after-walk", at: string): CheckpointView | { error: string } {
+  measure(point: { id: string; take: Vec3; site: Vec3; unit: Unit; accuracy: number | null; /** The mark's own survey, when it has one. */ survey?: { site: Vec3; unit: Unit } }, phase: "initial" | "after-walk", at: string): CheckpointView | { error: string } {
     const cal = this.committed;
     if (!cal || this.status().kind !== "aligned") return { error: "Align before measuring a checkpoint" };
     if (!this.declared) return { error: "Declare the intended use and tolerance before measuring" };
     if (!(Date.parse(at) > Date.parse(this.declared.declaredAt))) return { error: "Declare the tolerance before measuring" };
+    const misfit = this.surveyProblem();
+    if (misfit) return { error: misfit };
     const r = checkpoint(cal, point);
     if ("error" in r) return r;
+    const typed = point.survey ? surveyed(cal, point.survey) : null, pointed = surveyed(cal, point);
+    const surveyM = typed ? Math.max(horizontal(pointed, typed), Math.abs(pointed.y - typed.y)) : null;
     const sigma = this.sigmaM(cal.references.map(reference => reference.id));
     const own = point.accuracy != null && point.accuracy > 0 ? inMetres(point.accuracy, point.unit) : null;
     if (sigma == null || own == null || !Number.isFinite(own)) return { error: "The checkpoint or a reference has no declared accuracy, so its result cannot be judged" };
@@ -246,11 +280,11 @@ export class ArCalibrationFlow {
     const u = Math.hypot(placementBoundM(a, b, sigma, point.take), own);
     const tol = this.declared.toleranceM;
     // Height counts as much as the floor position: a take floating above its marks is not in tolerance.
-    const worst = Math.max(r.horizontalM, r.verticalM);
+    const worst = Math.max(r.horizontalM, r.verticalM, surveyM ?? 0);
     const verdict: Verdict = worst + u <= tol ? "pass" : worst - u > tol ? "fail" : "inconclusive";
     const said = verdict === "pass" ? "within" : verdict === "fail" ? "outside" : "too close to call against";
-    const text = `${phase === "initial" ? "Checkpoint" : "After walking"}: ${formatM(r.horizontalM, u)}, height ${formatM(r.verticalM, u)} — ${said} the ${tol} m tolerance${verdict === "inconclusive" ? "; measure more accurately to decide" : ""}`;
-    const view: CheckpointView = { ...r, phase, uncertaintyM: u, verdict, text };
+    const text = `${phase === "initial" ? "Checkpoint" : "After walking"}: ${formatM(r.horizontalM, u)}, height ${formatM(r.verticalM, u)}${surveyM === null ? "" : `, from its surveyed position ${formatM(surveyM, u)}`} — ${said} the ${tol} m tolerance${verdict === "inconclusive" ? "; measure more accurately to decide" : ""}`;
+    const view: CheckpointView = { ...r, phase, uncertaintyM: u, verdict, text, surveyM };
     this.checkpoints[phase] = view;
     this.at[phase] = toMetres(point.site, point.unit);
     return view;
@@ -289,15 +323,17 @@ export class ArCalibrationFlow {
     const last = this.checkpoints["after-walk"] ?? this.checkpoints.initial ?? null;
     const observed = device.device != null && device.operator != null && device.observedAt != null;
     return {
-      format: "scenographist.ar-receipt/1", kind: observed ? "device" : "fixture",
+      format: "scenographist.ar-receipt/2", kind: observed ? "device" : "fixture",
       takeId: this.take, calibrationId: cal?.id ?? null, supersedes: cal?.supersedes ?? null,
       references: (cal?.references.map(reference => reference.id) ?? this.picked).map((id) => {
         const c = this.candidate(id); return { id, method: c.provenance?.method ?? null, unit: c.unit ?? null, accuracyM: accuracyM(c) };
       }),
       use: this.declared?.use ?? null, toleranceM: this.declared?.toleranceM ?? null, declaredAt: this.declared?.declaredAt ?? null,
       floorTiltDeg: this.floorTilt, marks: device.marks ?? null,
+      surveyFit: cal && (({ distanceErrorM, heightErrorM }) => ({ distanceErrorM, heightErrorM }))(surveyFit(cal)),
       initialCheckpointM: this.checkpoints.initial?.horizontalM ?? null, afterWalkCheckpointM: this.checkpoints["after-walk"]?.horizontalM ?? null,
       initialHeightErrorM: this.checkpoints.initial?.verticalM ?? null, afterWalkHeightErrorM: this.checkpoints["after-walk"]?.verticalM ?? null,
+      initialSurveyErrorM: this.checkpoints.initial?.surveyM ?? null, afterWalkSurveyErrorM: this.checkpoints["after-walk"]?.surveyM ?? null,
       driftM: this.drift()?.driftM ?? null, orientationErrorDeg: this.orientationDeg,
       uncertaintyM: last?.uncertaintyM ?? null, verdict: this.status().kind === "aligned" ? last?.verdict ?? null : null,
       trackingLossEvents: this.losses, realignments: this.realignments,

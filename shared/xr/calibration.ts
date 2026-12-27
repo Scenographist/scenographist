@@ -124,6 +124,16 @@ function levelFrame(n: Vec3) {
   };
 }
 
+/** A surveyed site point in the calibration's frame (metres, level floor frame). */
+export const surveyed = (cal: Calibration, point: { site: Vec3; unit: Unit }): Vec3 => levelFrame(cal.floorNormal)(toMetres(point.site, point.unit));
+
+/** How far the survey and the take disagree about the two references, in distance and in height. */
+export function surveyFit(cal: Calibration) {
+  const [a, b] = cal.references, [sa, sb] = cal.references.map((r) => surveyed(cal, r));
+  const between = { surveyM: horizontal(sa, sb), takeM: horizontal(a.take, b.take) }, rise = { surveyM: sb.y - sa.y, takeM: b.take.y - a.take.y };
+  return { between, rise, distanceErrorM: Math.abs(between.surveyM - between.takeM), heightErrorM: Math.abs(rise.surveyM - rise.takeM) };
+}
+
 /** A take point placed on site by the calibration (metres, level floor frame). */
 export function place(cal: Calibration, take: Vec3): Vec3 {
   const r = rotateY(take, cal.transform.yaw);

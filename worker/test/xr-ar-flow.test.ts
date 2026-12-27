@@ -3,7 +3,7 @@ import { enterAr } from '../../shared/xr/ar-session';
 import { ArCalibrationFlow, basisIssues, floorCheck, formatM, placementBoundM, type Candidate } from '../../shared/xr/ar-flow';
 import { CALIBRATION_FORMAT } from '../../shared/xr/calibration';
 import { canonicalJson, sha256 } from '../../shared/playback/targets';
-import { round, vec } from '../../shared/xr/space';
+import { type Vec3, round, vec } from '../../shared/xr/space';
 import { deepFreeze, scoredSnapshot } from '../../tests/fixtures/playback/three-room';
 import { MockXr } from '../../tests/fixtures/xr/mock-xr';
 
@@ -179,6 +179,32 @@ describe('#385 re-alignment (tasks 71–80; fixtures, mocked tracking)', () => {
     expect(f.receipt()).toMatchObject({ initialHeightErrorM: 0.375, verdict: 'fail' });
   });
 
+  it('refuses a survey that does not fit the take, in distance or height, and again under a tighter use', () => {
+    const typed = (by: Vec3) => {
+      const b = { ...B, site: vec(B.site!.x + by.x, B.site!.y + by.y, B.site!.z + by.z) };
+      const f = flow([A, b]);
+      f.select(['A', 'B']);
+      f.declare('visual-review', '2026-12-11T09:01:00Z');
+      return { f, r: f.solve({ floorNormal: UP, observedAt: '2026-12-11T09:05:00Z', id: 'cal-1' }) };
+    };
+    expect(typed(vec(0.5, 0, 0)).r).toEqual({ ok: false, error: expect.stringContaining('6.500 m apart in the survey and 6.000 m apart in the take') });
+    expect(typed(vec(0, 0.4, 0)).r).toEqual({ ok: false, error: expect.stringContaining('0.400 m in the survey and 0.000 m in the take') });
+    const { f, r } = typed(vec(0, 0.05, 0));
+    expect(r.ok).toBe(true);
+    f.commit();
+    expect(f.receipt().surveyFit).toEqual({ distanceErrorM: 0, heightErrorM: expect.closeTo(0.05, 9) });
+    f.declare('setting-out', '2026-12-11T09:06:00Z');
+    expect(f.surveyProblem()).toContain('0.050 m in the survey');
+    expect(f.measure(C(0), 'initial', '2026-12-11T09:07:00Z')).toEqual({ error: f.surveyProblem() });
+  });
+
+  it('judges a check mark from its own surveyed position too', () => {
+    const f = aligned(), p = C(0);
+    const v = f.measure({ ...p, survey: { site: vec(p.site.x, p.site.y, p.site.z + 0.05), unit: 'm' } }, 'initial', '2026-12-11T09:06:00Z');
+    expect(v).toMatchObject({ verdict: 'fail', surveyM: expect.closeTo(0.05, 9), text: expect.stringContaining('from its surveyed position 0.05') });
+    expect(f.receipt()).toMatchObject({ initialCheckpointM: expect.closeTo(0, 9), initialSurveyErrorM: expect.closeTo(0.05, 9), verdict: 'fail' });
+  });
+
   it('drift is how far the check moved, also to the other side of the mark and in height', () => {
     const f = aligned(), side = C(-0.04);
     f.measure(C(0.04), 'initial', '2026-12-11T09:06:00Z');
@@ -262,10 +288,10 @@ describe('#385 re-alignment (tasks 71–80; fixtures, mocked tracking)', () => {
     const r = f.receipt();
     expect(Object.keys(r)).toEqual([
       'format', 'kind', 'takeId', 'calibrationId', 'supersedes', 'references', 'use', 'toleranceM', 'declaredAt', 'floorTiltDeg',
-      'marks', 'initialCheckpointM', 'afterWalkCheckpointM', 'initialHeightErrorM', 'afterWalkHeightErrorM', 'driftM', 'orientationErrorDeg', 'uncertaintyM', 'verdict',
+      'marks', 'surveyFit', 'initialCheckpointM', 'afterWalkCheckpointM', 'initialHeightErrorM', 'afterWalkHeightErrorM', 'initialSurveyErrorM', 'afterWalkSurveyErrorM', 'driftM', 'orientationErrorDeg', 'uncertaintyM', 'verdict',
       'trackingLossEvents', 'realignments', 'device', 'browser', 'operator', 'observedAt', 'captureRef',
     ]);
-    expect(r).toMatchObject({ format: 'scenographist.ar-receipt/1', kind: 'fixture', use: 'setting-out', toleranceM: 0.01, floorTiltDeg: 0, verdict: 'pass', device: null, operator: null, observedAt: null, captureRef: null });
+    expect(r).toMatchObject({ format: 'scenographist.ar-receipt/2', kind: 'fixture', use: 'setting-out', toleranceM: 0.01, floorTiltDeg: 0, verdict: 'pass', device: null, operator: null, observedAt: null, captureRef: null });
     expect(r.references).toEqual([{ id: 'A', method: 'total-station', unit: 'm', accuracyM: 0.002 }, { id: 'B', method: 'total-station', unit: 'm', accuracyM: 0.002 }]);
     // A device name alone is not an observation; operator and time are required too.
     expect(f.receipt({ device: 'named headset' }).kind).toBe('fixture');

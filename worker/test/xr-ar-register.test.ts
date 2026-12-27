@@ -34,6 +34,16 @@ describe("tying an AR session to the survey (#385)", () => {
     expect(r.registration.mismatchM).toBeCloseTo(Math.hypot(6.06, 2.02) - Math.hypot(6, 2), 9);
     expect(Math.hypot(...Object.values(deviceToSite(r.registration, long)).map((v, i) => v - Object.values(site(B))[i]))).toBeCloseTo(r.registration.mismatchM / 2, 9);
   });
+  it("compares with the survey as typed, not with the take", () => {
+    const high = { ...ref("B", B), site: add(site(B), vec(0, 0.4, 0)) };
+    const typed = solveCalibration({ takeId: "take", references: [ref("A", A), high], floorNormal: vec(0, 1, 0), observedAt: provenance.at, id: "typed" });
+    if (!typed.ok) throw new Error(typed.error);
+    const r = registerSite(typed.calibration, [device(site(A)), device(high.site)], 0.1);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.registration.heightMismatchM).toBeLessThan(1e-9);
+    near(deviceToSite(r.registration, device(high.site)), high.site);
+    expect(registerSite(typed.calibration, [device(site(A)), device(site(B))], 0.1)).toMatchObject({ ok: false, error: expect.stringContaining("0.00 m here and 0.40 m in the survey") });
+  });
   it("refuses marks at the wrong height, and reports a small difference", () => {
     const raised = (by: number) => add(device(site(B)), vec(0, by, 0));
     expect(registerSite(cal, [device(site(A)), raised(0.75)], 0.1)).toMatchObject({ ok: false, error: expect.stringContaining("differ in height by 0.75 m here and 0.00 m in the survey") });
