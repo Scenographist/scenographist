@@ -965,23 +965,82 @@ test("a Worker behind Pages needs no route, only when the intent names the Pages
 test("the named Pages project must serve the origin and pass /api to this Worker", async () => {
   const f = behindPages();
   f.intent.pagesProject = "scenographist";
-  const good = {
+  const base = "/pages/projects/scenographist";
+  const bound = (service: unknown) => ({ production: { services: { SCENOGRAPHIST_API: service } } });
+  const worker = { service: f.intent.workerName, environment: "production" };
+  const good: Record<string, any> = {
+    name: "scenographist",
+    subdomain: "scenographist.pages.dev",
     domains: ["scenographist.pages.dev", "app.owner.com"],
-    deployment_configs: { production: { services: { SCENOGRAPHIST_API: { service: f.intent.workerName } } } },
+    production_branch: "main",
+    uses_functions: true,
+    canonical_deployment: { environment: "production", uses_functions: true },
+    deployment_configs: bound(worker),
   };
-  const run = async (result: unknown, status = 200) => {
-    const api = fakeApi(f, (url) =>
-      url.pathname.endsWith("/pages/projects/scenographist") ? Response.json({ success: true, result }, { status }) : undefined,
-    );
+  const run = async (project: Record<string, any>, domain: unknown = { name: "app.owner.com", status: "active" }, workers: unknown = []) => {
+    const api = fakeApi(f, (url) => {
+      const answer = (result: unknown) => (result instanceof Response ? result : Response.json({ success: true, result }));
+      if (url.pathname.endsWith(base)) return answer(project);
+      if (url.pathname.endsWith(`${base}/domains/app.owner.com`)) return answer(domain);
+      if (url.pathname.endsWith("/workers/domains")) return answer(workers);
+      return undefined;
+    });
     const report = await verifyRemote(inspect(f.options), "token", api.request);
-    assert(!api.calls.some((call) => call.url.pathname.endsWith("/workers/domains")));
-    return { ok: report.ok, errors: report.findings.filter((x) => x.level === "error").map((x) => x.code) };
+    const errors = report.findings.filter((x) => x.level === "error").map((x) => `${x.code} ${x.field}`);
+    assert.equal(report.ok, errors.length === 0);
+    return errors;
   };
-  assert.deepEqual(await run(good), { ok: true, errors: [] });
-  assert.deepEqual((await run({ ...good, domains: ["scenographist.pages.dev"] })).errors, ["LIVE_ROUTE"]);
-  for (const services of [undefined, {}, { SCENOGRAPHIST_API: { service: "another-worker" } }, { OTHER: { service: f.intent.workerName } }])
-    assert.deepEqual((await run({ ...good, deployment_configs: { production: { services } } })).errors, ["LIVE_BINDING"]);
-  assert.deepEqual(await run({}, 404), { ok: false, errors: ["RESOURCE_MISSING"] });
+  assert.deepEqual(await run(good), []);
+  // Older answers leave out the environment; it is then the production one.
+  assert.deepEqual(await run({ ...good, deployment_configs: bound({ service: f.intent.workerName, entrypoint: null }) }), []);
+
+  assert.deepEqual(await run({ ...good, domains: ["scenographist.pages.dev"] }), ["LIVE_ROUTE pagesProject"]);
+  for (const status of ["initializing", "pending", "deactivated", "blocked", "error", undefined])
+    assert.deepEqual(await run(good, { name: "app.owner.com", status }), ["LIVE_ROUTE pagesProject"], String(status));
+  for (const production_branch of ["master", undefined])
+    assert.deepEqual(await run({ ...good, production_branch }), ["PAGES_BRANCH pagesProject"]);
+  for (const change of [
+    { canonical_deployment: null },
+    { canonical_deployment: { environment: "preview", uses_functions: true } },
+    { canonical_deployment: { environment: "production", uses_functions: false } },
+    { canonical_deployment: { environment: "production" }, uses_functions: null },
+  ]) assert.deepEqual(await run({ ...good, ...change }), ["PAGES_DEPLOYMENT pagesProject"]);
+  for (const deployment_configs of [
+    undefined, {}, bound(undefined), bound({ ...worker, service: "another-worker" }),
+    bound({ ...worker, environment: "staging" }), bound({ ...worker, entrypoint: "Admin" }),
+    // Right only for previews: production passes nothing on.
+    { preview: bound(worker).production, production: { services: {} } },
+    { preview: bound(worker).production },
+  ]) assert.deepEqual(await run({ ...good, deployment_configs }), ["LIVE_BINDING SCENOGRAPHIST_API"]);
+  // Whichever Worker has the address, Pages does not get its visitors.
+  for (const service of [f.intent.workerName, "another-worker"])
+    assert.deepEqual(await run(good, undefined, [{ hostname: "app.owner.com", service }]), ["PAGES_ROUTE routes"]);
+
+  for (const project of [{}, { ...good, name: "other" }, { ...good, domains: "app.owner.com" }])
+    assert.deepEqual(await run(project), ["CF_SHAPE pagesProject"]);
+  for (const [status, code] of [[403, "CF_PERMISSION"], [404, "RESOURCE_MISSING"], [503, "CF_READ"]] as const) {
+    const refused = () => new Response("private", { status });
+    assert.deepEqual(await run(refused()), [`${code} pagesProject`]);
+    assert.deepEqual(await run(good, refused()), [`${code} pagesProject`]);
+    assert.deepEqual(await run(good, undefined, refused()), [`${code} origin`]);
+  }
+  assert.deepEqual(await run(new Response("<html>")), ["CF_READ pagesProject"]);
+});
+test("a Pages project on its own pages.dev address has no separate domain to check", async () => {
+  const f = behindPages();
+  f.env.vars.PUBLIC_ORIGIN = "https://scenographist-staging.pages.dev";
+  f.intent.publicOrigin = f.env.vars.PUBLIC_ORIGIN;
+  f.intent.pagesProject = "scenographist-staging";
+  f.save();
+  const api = fakeApi(f, (url) =>
+    url.pathname.endsWith("/workers/domains") ? Response.json({ success: true, result: [] })
+    : url.pathname.endsWith("/pages/projects/scenographist-staging") ? Response.json({ success: true, result: {
+        name: "scenographist-staging", subdomain: "scenographist-staging.pages.dev", domains: ["scenographist-staging.pages.dev"],
+        production_branch: "main", canonical_deployment: { environment: "production", uses_functions: true },
+        deployment_configs: { production: { services: { SCENOGRAPHIST_API: { service: f.intent.workerName, environment: "production" } } } },
+      } })
+    : undefined);
+  assert.equal((await verifyRemote(inspect(f.options), "token", api.request)).ok, true);
 });
 test("an inherited singular route cannot silently override the explicitly selected routing policy", () => {
   const f = fixture();

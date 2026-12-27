@@ -376,27 +376,70 @@ export async function verifyRemote(
   // Verifying domain assignment is metadata-only; do not create DNS/routes.
   const origin = new URL(intent.publicOrigin);
   if (intent.pagesProject) {
-    const project = await get(
-      `${account}/pages/projects/${encodeURIComponent(intent.pagesProject)}`,
-      "origin",
-    );
-    const services = project?.result?.deployment_configs?.production?.services;
+    const pages = `${account}/pages/projects/${encodeURIComponent(intent.pagesProject)}`;
+    const project = (await get(pages, "pagesProject"))?.result;
+    if (project && (project.name !== intent.pagesProject || !Array.isArray(project.domains)))
+      add("CF_SHAPE", "pagesProject", "Unexpected Pages project metadata shape.");
+    else if (project) {
+      if (!project.domains.includes(origin.hostname))
+        add(
+          "LIVE_ROUTE",
+          "pagesProject",
+          "The Pages project does not serve the reviewed public origin.",
+        );
+      // The project's own pages.dev address has no separate status.
+      else if (origin.hostname !== project.subdomain) {
+        const domain = await get(
+          `${pages}/domains/${encodeURIComponent(origin.hostname)}`,
+          "pagesProject",
+        );
+        if (domain && (domain.result?.name !== origin.hostname || domain.result?.status !== "active"))
+          add(
+            "LIVE_ROUTE",
+            "pagesProject",
+            "The reviewed public origin is attached to the Pages project but is not active.",
+          );
+      }
+      // The deploy steps use `--branch main`; on another production branch that makes a preview.
+      if (project.production_branch !== "main")
+        add(
+          "PAGES_BRANCH",
+          "pagesProject",
+          "The production branch of the Pages project is not main, so a deploy would not reach the live site.",
+        );
+      const live = project.canonical_deployment;
+      if (live?.environment !== "production" || (live.uses_functions ?? project.uses_functions) !== true)
+        add(
+          "PAGES_DEPLOYMENT",
+          "pagesProject",
+          "The Pages project has no production deployment with Functions, so nothing passes /api on.",
+        );
+      // The binding that cloudflare-pages/functions/api passes requests to.
+      const api = project.deployment_configs?.production?.services?.SCENOGRAPHIST_API;
+      if (
+        api?.service !== intent.workerName ||
+        (api.environment ?? "production") !== "production" ||
+        api.entrypoint
+      )
+        add(
+          "LIVE_BINDING",
+          "SCENOGRAPHIST_API",
+          "The Pages project does not pass /api to the reviewed Worker.",
+        );
+    }
+    // A Worker on the same address would answer instead of Pages.
+    const domains = await get(`${account}/workers/domains`, "origin", {
+      hostname: origin.hostname,
+    });
     if (
-      project &&
-      (!Array.isArray(project.result?.domains) ||
-        !project.result.domains.includes(origin.hostname))
+      domains &&
+      (!Array.isArray(domains.result) ||
+        domains.result.some((x: any) => x.hostname === origin.hostname))
     )
       add(
-        "LIVE_ROUTE",
+        "PAGES_ROUTE",
         "routes",
-        "The Pages project does not serve the reviewed public origin.",
-      );
-    // The binding that cloudflare-pages/functions/api passes requests to.
-    if (project && services?.SCENOGRAPHIST_API?.service !== intent.workerName)
-      add(
-        "LIVE_BINDING",
-        "SCENOGRAPHIST_API",
-        "The Pages project does not pass /api to the reviewed Worker.",
+        "A Worker has the reviewed public origin as its own domain, so Pages does not serve it.",
       );
   } else if (c.workers_dev && origin.hostname.endsWith(".workers.dev")) {
     const sub = await get(`${account}/workers/subdomain`, "origin");
