@@ -903,6 +903,55 @@ test("a reviewed origin must actually be covered by the selected configured rout
   f.save();
   assert.equal(inspect(f.options).report.ok, true);
 });
+function behindPages() {
+  const f = fixture();
+  f.env.vars.PUBLIC_ORIGIN = "https://app.owner.com";
+  f.intent.publicOrigin = f.env.vars.PUBLIC_ORIGIN;
+  f.env.workers_dev = false;
+  f.env.routes = [];
+  f.save();
+  return f;
+}
+test("a Worker behind Pages needs no route, only when the intent names the Pages project", () => {
+  const f = behindPages();
+  assert(codes(f.options).includes("ORIGIN_ROUTE"));
+  assert(codes(f.options).includes("PUBLIC_ROUTE"));
+  for (const wrong of ["", "../other", "Name", 5, true]) {
+    (f.intent as any).pagesProject = wrong;
+    assert(codes(f.options).includes("INTENT_SCHEMA"));
+  }
+  f.intent.pagesProject = "scenographist";
+  assert.equal(inspect(f.options).report.ok, true);
+  // A route would take the site's traffic away from Pages.
+  f.env.routes = [{ pattern: "app.owner.com", custom_domain: true }];
+  f.save();
+  assert(codes(f.options).includes("PAGES_ROUTE"));
+  f.env.routes = [];
+  f.env.workers_dev = true;
+  f.save();
+  assert(codes(f.options).includes("PAGES_ROUTE"));
+});
+test("the named Pages project must serve the origin and pass /api to this Worker", async () => {
+  const f = behindPages();
+  f.intent.pagesProject = "scenographist";
+  const good = {
+    domains: ["scenographist.pages.dev", "app.owner.com"],
+    deployment_configs: { production: { services: { SCENOGRAPHIST_API: { service: f.intent.workerName } } } },
+  };
+  const run = async (result: unknown, status = 200) => {
+    const api = fakeApi(f, (url) =>
+      url.pathname.endsWith("/pages/projects/scenographist") ? Response.json({ success: true, result }, { status }) : undefined,
+    );
+    const report = await verifyRemote(inspect(f.options), "token", api.request);
+    assert(!api.calls.some((call) => call.url.pathname.endsWith("/workers/domains")));
+    return { ok: report.ok, errors: report.findings.filter((x) => x.level === "error").map((x) => x.code) };
+  };
+  assert.deepEqual(await run(good), { ok: true, errors: [] });
+  assert.deepEqual((await run({ ...good, domains: ["scenographist.pages.dev"] })).errors, ["LIVE_ROUTE"]);
+  for (const services of [undefined, {}, { SCENOGRAPHIST_API: { service: "another-worker" } }, { OTHER: { service: f.intent.workerName } }])
+    assert.deepEqual((await run({ ...good, deployment_configs: { production: { services } } })).errors, ["LIVE_BINDING"]);
+  assert.deepEqual(await run({}, 404), { ok: false, errors: ["RESOURCE_MISSING"] });
+});
 test("an inherited singular route cannot silently override the explicitly selected routing policy", () => {
   const f = fixture();
   f.config.route = "production.owner.com/*";
