@@ -303,7 +303,7 @@ it("has no control without an effect: real destinations are links, the rest is s
   fireEvent.click(screen.getByTestId("tab-data"));
   expect(screen.getByTestId("link-manage-files").getAttribute("href")).toBe("/files");
   expect(screen.getByTestId("link-manage-links").getAttribute("href")).toBe("/dashboard");
-  expect(screen.getByTestId("link-manage-conversations").getAttribute("href")).toBe("/projects");
+  expect(screen.getByTestId("link-manage-conversations").getAttribute("href")).toBe("/dashboard?show=projects");
   expect(modal.textContent).toContain("Deleting your account is not available in the app yet");
   expect(modal.textContent).toContain("Exporting your whole account is not available in the app yet");
   expect(within(modal).queryByRole("button", { name: /Delete|Export|Clear/ })).toBeNull();

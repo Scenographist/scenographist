@@ -72,6 +72,7 @@ it.each([
   ["/login?next=checkout&tier=studio", { next: "checkout", tier: "studio" }],
   ["/login?next=page&path=%2Fstudio%2Fscene-1", { next: "page", path: "/studio/scene-1" }],
   ["/studio/scene-1", { next: "page", path: "/studio/scene-1" }],
+  ["/dashboard?show=projects", { next: "page", path: "/projects" }],
 ])("sends the return destination of %s", async (path, returnTo) => {
   open(path);
   await toRecovery();

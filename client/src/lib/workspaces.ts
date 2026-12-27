@@ -83,6 +83,9 @@ export function locationLabel(location: string, search = ""): string {
   return ROUTE_LABELS[location.split("/")[1]] ?? "Workspace";
 }
 
+/** The Studio home on all projects, or on all scenes. */
+export const PROJECTS_HREF = "/dashboard?show=projects", SCENES_HREF = "/dashboard?show=scenes";
+
 export function onScenes(location: string): boolean {
   return location === "/dashboard";
 }

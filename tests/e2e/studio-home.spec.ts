@@ -97,7 +97,85 @@ test('a returning person resumes, describes a new scene or opens a project, at e
   await expect(page).toHaveURL(new RegExp(`/projects/${id}$`));
   await page.goBack();
   await page.getByRole('link', { name: 'All projects' }).click();
-  await expect(page).toHaveURL(/\/projects$/);
+  await expect(page).toHaveURL(/\/dashboard\?show=projects$/);
+  await expect(page.getByRole('heading', { name: 'Projects · 3' })).toBeFocused();
+});
+
+/** The heading is at the top of the part that scrolls, or as near as the page's length lets it be. */
+const atTop = (page: Page, name: string) => expect.poll(() => page.getByRole('heading', { name }).evaluate((heading) => {
+  const scroller = heading.closest('.overflow-auto')!;
+  const from = heading.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  return from >= 0 && (from < 40 || scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1);
+}), name).toBe(true);
+
+test('all projects have search, filters and both layouts at every size, by keyboard, and hand over to all scenes', async ({ page, context }) => {
+  test.setTimeout(240_000);
+  await fixtureOwner(context, 'studio-home-gallery');
+  for (const [title, category] of [['Depot retrospective', 'architecture-concept'], ['River pavilion', 'architecture-concept'], ['Winter arcade', 'set-design'], ['Harbour film', 'film-scenography'], ['Night market', 'set-design'], ['Foyer rework', 'interior-design']] as const) await made(context, title, [], category);
+  await made(context, 'Stage left', [['Main stage', 14, 10]]);
+  await made(context, `Gallery study ${'with a long name '.repeat(5)}`.trim(), [['Gallery B', 8, 12], ['Gallery A', 12, 8]], 'interior-design');
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    await page.goto('/dashboard?show=projects');
+    const projects = page.getByRole('region', { name: 'Projects · 8' }), items = projects.getByRole('listitem');
+    await expect(items).toHaveCount(8);
+    await expect(projects.getByRole('heading', { name: 'Projects · 8' })).toBeFocused();
+    await atTop(page, 'Projects · 8');
+    if (width === 1440 || width === 390) await picture(page, `gallery-${width}`);
+    await sound(page, `gallery ${width}x${height}`);
+    // From the heading the keyboard goes on to the ways out of the list, then its search.
+    for (const name of ['All scenes', 'Show fewer projects']) { await page.keyboard.press('Tab'); await expect(projects.getByRole('link', { name })).toBeFocused(); }
+    await page.keyboard.press('Tab');
+    await expect(projects.getByRole('searchbox', { name: 'Search projects' })).toBeFocused();
+    const before = (await projects.getByRole('searchbox').boundingBox())!.y;
+    await page.keyboard.type('harbour');
+    await expect(items).toHaveCount(1);
+    expect(Math.abs((await projects.getByRole('searchbox').boundingBox())!.y - before), `the field moved at ${width}`).toBeLessThan(2);
+    await sound(page, `found ${width}x${height}`);
+    await page.keyboard.press('Tab');
+    await expect(projects.getByLabel('Filter by category')).toBeFocused();
+    await projects.getByRole('button', { name: /^Clear/ }).click();
+    await expect(items).toHaveCount(8);
+    await projects.getByRole('button', { name: 'List view' }).press('Enter');
+    await sound(page, `rows ${width}x${height}`);
+    if (width === 1440) await picture(page, 'gallery-rows-1440');
+    await projects.getByRole('link', { name: 'All scenes' }).click();
+    const scenes = page.getByTestId('all-scenes');
+    await expect(scenes).toHaveJSProperty('open', true);
+    await expect(scenes.locator('summary')).toBeFocused();
+    await expect(scenes.locator('summary')).toBeInViewport({ ratio: 1 });
+    await expect(items).toHaveCount(6);
+    await page.goBack();
+    await expect(items).toHaveCount(8);
+    await expect(scenes).toHaveJSProperty('open', false);
+    await projects.getByRole('link', { name: 'Show fewer projects' }).press('Enter');
+    await expect(items).toHaveCount(6);
+    await expect(projects.getByRole('heading', { name: 'Projects · 8' })).toBeFocused();
+    await expect(projects.getByRole('heading', { name: 'Projects · 8' })).toBeInViewport();
+  }
+});
+
+test('hundreds of projects and scenes stay quick to search', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await fixtureOwner(context, 'studio-home-many');
+  await made(context, 'Gallery study', [['Gallery A', 12, 8]]);
+  const [project] = await (await context.request.get('/api/projects')).json() as { id: string }[];
+  const [scene] = await (await context.request.get('/api/dashboard/scenes')).json() as DashboardScene[];
+  const many = <T extends { id: string }>(one: T, word: string) => Array.from({ length: 400 }, (_, i) => ({ ...one, id: `${one.id}-${i}`, title: `${word} ${i}` }));
+  const asked: string[] = [];
+  await page.route('**/api/projects', (route) => { asked.push('projects'); return route.fulfill({ json: many(project, 'Hall') }); });
+  await page.route('**/api/dashboard/scenes', (route) => route.fulfill({ json: many(scene, 'Room') }));
+  await page.goto('/dashboard?show=projects');
+  const projects = page.getByRole('region', { name: 'Projects · 400' });
+  await expect(projects.getByRole('listitem')).toHaveCount(400);
+  await atTop(page, 'Projects · 400');
+  await projects.getByRole('searchbox').focus();
+  const started = Date.now();
+  await page.keyboard.type('hall 399');
+  await expect(projects.getByRole('listitem')).toHaveCount(1);
+  expect(Date.now() - started).toBeLessThan(8000);
+  await expect(projects.getByTestId('projects-total')).toHaveText(/^1 of 400 projects · /);
+  expect(asked).toHaveLength(1);
 });
 
 test('a first visit asks what to make, and its answer opens the free review, at every size', async ({ page, context }) => {

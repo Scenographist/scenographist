@@ -50,6 +50,7 @@ import type { ProjectFile } from "@shared/files";
 import { uploadProjectFile, ProjectFileUploadError, PROJECT_FILE_PICKER_ACCEPT } from "@/lib/project-file-upload";
 export { uploadContentType } from "@/lib/project-file-upload";
 import { readLastProject, writeLastProject } from "@/lib/last-project";
+import { PROJECTS_HREF } from "@/lib/workspaces";
 import { readUnconfirmed, writeUnconfirmed, type UnconfirmedUpload } from "@/lib/unconfirmed-uploads";
 
 type FileKind = "image" | "document" | "cad";
@@ -412,7 +413,7 @@ export default function FilesPage() {
             <p className="font-medium">Files belong to a project</p>
             <p className="text-sm text-muted-foreground">Create a project, then add its photographs and plans here.</p>
             <Button asChild variant="outline" className="min-h-11 sm:min-h-9 rounded-full">
-              <Link href="/projects">Go to projects</Link>
+              <Link href={PROJECTS_HREF}>Go to projects</Link>
             </Button>
           </div>
         ) : (

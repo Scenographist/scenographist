@@ -44,6 +44,7 @@ import type { DashboardScene } from "@shared/schema";
 import type { Scene } from "@shared/scene";
 import type { SessionList } from "@shared/session-api";
 import {
+  PROJECTS_HREF,
   WORKSPACES,
   currentWorkspace,
   forgetScene,
@@ -692,7 +693,7 @@ export function MoreMenu() {
 }
 
 /**
- * Workspace commands (#149): G then F, R or C, Go to Scenes and Projects. Studio keeps
+ * Workspace commands (#149): G then F, R or C, Go to Studio and to Projects. Studio keeps
  * its existing S; Operations keeps its operator-only palette command.
  */
 export function ShellCommands() {
@@ -715,8 +716,8 @@ export function ShellCommands() {
   }, [client, navigate]);
   useEffect(() => {
     const offs = [
-      registerShortcut({ id: "shell-scenes", label: "Go to Scenes", key: "", run: () => navigate("/dashboard"), group: "Shell" }),
-      registerShortcut({ id: "shell-projects", label: "Go to Projects", key: "", run: () => navigate("/projects"), group: "Shell" }),
+      registerShortcut({ id: "shell-scenes", label: "Go to Studio (Scenes and Projects)", key: "", run: () => navigate("/dashboard"), group: "Shell" }),
+      registerShortcut({ id: "shell-projects", label: "Go to Projects", key: "", run: () => { navigate(PROJECTS_HREF); focusWhenReady("#home-projects"); }, group: "Shell" }),
       registerShortcut({ id: "shell-new-session", label: "New session about a scene", key: "", run: () => navigate(newSessionHref(sceneId)), group: "Shell" }),
       registerShortcut({ id: "shell-deleted", label: "Go to Recently deleted", key: "", run: () => navigate("/recently-deleted"), group: "Shell" }),
       ...(["first-project", "review", "connect"] as const).map((id) =>

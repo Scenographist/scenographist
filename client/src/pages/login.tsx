@@ -168,7 +168,9 @@ function PolygonBackground() {
 /** The page to open after signing in; a deep link shows this form at its own address. */
 function currentReturn(plan: "studio" | "production" | null): SignInReturn | null {
   const { pathname, search } = window.location;
-  if (pathname !== "/login") return isAppPage(pathname) ? { next: "page", path: pathname } : null;
+  // Only a path is carried, and /projects is the one that leads to all projects on the Studio home.
+  const page = pathname === "/dashboard" && new URLSearchParams(search).get("show") === "projects" ? "/projects" : pathname;
+  if (page !== "/login") return isAppPage(page) ? { next: "page", path: page } : null;
   const to = signInReturn(search);
   // The visitor can drop a plan, so the kept choice decides, not the link.
   if (to && to.next !== "checkout") return to;

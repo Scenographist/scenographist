@@ -162,7 +162,7 @@ for (const { width, height, motion } of [{ width: 1440, height: 900, motion: 'no
       await page.route('**/api/dashboard/scenes', async route => { await listed; await route.continue(); });
       await page.goto('/files');
       await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
-      await run(page, 'Go to Scenes');
+      await run(page, 'Go to Studio');
       await expect(page).toHaveURL(/\/dashboard$/);
       await expect(page.locator('main')).toBeFocused();
       arrive();

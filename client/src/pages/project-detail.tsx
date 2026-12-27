@@ -144,6 +144,7 @@ const chatTypeIcons: Record<ChatType, React.ComponentType<{ className?: string }
 import { useAppContext } from "@/App";
 import { openNewScene } from "@/components/new-scene/new-scene-sheet";
 import { useSpeechNote } from "@/components/speech-note";
+import { PROJECTS_HREF } from "@/lib/workspaces";
 import { OutputChoice, OutputConfirm, OutputStatus, outputLabel, isComposerOutput, useOutputGate, type ComposerOutput } from "@/components/project/composer-output";
 
 export default function ProjectDetail() {
@@ -786,7 +787,7 @@ export default function ProjectDetail() {
         thing="project"
         error={projectError}
         onRetry={() => void readProject()}
-        others={<Link href="/projects" className="inline-flex items-center underline touch:min-h-11">All projects</Link>}
+        others={<Link href={PROJECTS_HREF} className="inline-flex items-center underline touch:min-h-11">All projects</Link>}
       />
     );
   }

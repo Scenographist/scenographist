@@ -45,7 +45,7 @@ it.each([403, 404])("says a project cannot be opened after a %i, with ways on", 
   const title = await heading("You cannot open this project");
   expect(document.activeElement).toBe(title);
   expect(screen.getByText("It was deleted, or it belongs to another account.")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "All projects" }).getAttribute("href")).toBe("/projects");
+  expect(screen.getByRole("link", { name: "All projects" }).getAttribute("href")).toBe("/dashboard?show=projects");
   expect(screen.getByRole("link", { name: "Recently deleted" }).getAttribute("href")).toBe("/recently-deleted");
   expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
 });
@@ -91,6 +91,6 @@ it("says there is no page at an unknown address, not that something was deleted"
   act(() => window.history.pushState(null, "", "/no-such-page"));
   await heading("You cannot open this page");
   expect(screen.getByText(/^There is no page at this address/)).toBeTruthy();
-  expect(screen.getByRole("link", { name: "All projects" }).getAttribute("href")).toBe("/projects");
+  expect(screen.getByRole("link", { name: "All projects" }).getAttribute("href")).toBe("/dashboard?show=projects");
   expect(screen.queryByText(/deleted/)).toBeNull();
 });

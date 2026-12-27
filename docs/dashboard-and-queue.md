@@ -37,10 +37,16 @@ other. The page has, in this order:
   below and holds no text of its own, so there is still one kept draft.
 - Needs you, only while something waits. With nothing waiting it is under Scene
   options.
-- Projects (`components/dashboard/project-cards.tsx`): the six used last, with the
-  last scene's floor to scale, Rename and Delete, and a link to all of them.
-- Recent scenes, then All scenes with its search and three filters, Scene options
-  (cost per scene) and Recently deleted.
+- Projects (`components/dashboard/project-gallery.tsx`): the six used last, with the
+  last scene's floor to scale, Rename and Delete. "All projects"
+  (`?show=projects`) opens all of them in the same place, the newest change first,
+  with a search by name, category and status filters, a grid and a list layout,
+  and New project.
+- Recent scenes, then All scenes (`?show=scenes`) with its search and three
+  filters, Scene options (cost per scene) and Recently deleted. "All projects" and
+  "All scenes" change between the two long lists.
+- `?show=` also brings that list's heading to the top and gives it the focus, until
+  the person does something.
 - With no scene, Try a sample, Start blank and From brief take the place of
   Resume. With no project either, the row asks "What do you want to make?" above
   them and its button opens the free review. An earlier empty answer is read again

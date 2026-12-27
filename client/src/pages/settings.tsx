@@ -42,6 +42,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useCheckoutConfirming } from "@/hooks/use-checkout-confirming";
 import { PlanPricesNotice, usePlanPrices } from "@/components/billing/plan-prices";
 import { useShortcut } from "@/lib/shortcuts";
+import { PROJECTS_HREF } from "@/lib/workspaces";
 import {
   BILLING_UNAVAILABLE_MESSAGE,
   currentTier,
@@ -472,7 +473,7 @@ export default function SettingsPage() {
               Each scene keeps its own review links. Open the scene and choose Share to see or revoke them.
             </Destination>
 
-            <Destination title="Conversations" href="/projects" action="Open Projects" testId="link-manage-conversations">
+            <Destination title="Conversations" href={PROJECTS_HREF} action="Open Projects" testId="link-manage-conversations">
               From a project, choose Open conversations. Delete conversation is there, under Project options. It is deleted at once and cannot be restored.
             </Destination>
 

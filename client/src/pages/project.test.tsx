@@ -88,7 +88,7 @@ it("says a project has no scenes only once the list is read, and where the other
   const empty = within(await screen.findByTestId("project-empty"));
   expect(empty.getByText("Your 2 scenes are in other projects.")).toBeTruthy();
   expect(empty.getByRole("button", { name: "+ New scene here" })).toBeTruthy();
-  expect(href("All projects", empty)).toBe("/projects");
+  expect(href("All projects", empty)).toBe("/dashboard?show=projects");
   expect(href("Resume Scene b", empty)).toBe("/studio/b");
 });
 

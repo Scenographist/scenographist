@@ -3,9 +3,10 @@
 // scene, Try a sample, Start blank and From brief take the place of Resume.
 // Every start opens the one New scene sheet (#353). Each part is read alone, so
 // one that fails hides no other. This page creates no scene itself.
+// ?show=projects or ?show=scenes opens all of them and brings their heading up.
 import { markFirstRun } from "@/components/studio/first-steps-model";
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
-import { Link } from "wouter";
+import { Link, useSearch } from "wouter";
 import { useId } from "react";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Check, Paperclip, X } from "lucide-react";
@@ -17,7 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { CostLine } from "@/components/ui/cost-line";
 import { SavedBrief, type DraftBase } from "@/components/dashboard/saved-brief";
 import type { BriefDraft, BriefFields } from "@shared/brief-draft";
-import { ProjectCards } from "@/components/dashboard/project-cards";
+import { ProjectGallery } from "@/components/dashboard/project-gallery";
 import { SceneCard, takeLabel } from "@/components/dashboard/scene-card";
 import { StartRow } from "@/components/dashboard/start-row";
 import { PartState, partTitle } from "@/components/project/project-scenes";
@@ -1033,6 +1034,8 @@ export default function Dashboard() {
     set(v);
     setAllOpen(true); // the list a filter narrows comes into view
   };
+  // The projects' own filters, held where their list is.
+  const clearProjects = useRef<(() => void) | null>(null);
   const clearFilters = useCallback(() => {
     setSearch("");
     setDiscipline("all");
@@ -1062,6 +1065,34 @@ export default function Dashboard() {
   failedRef.current = { scenes: !!scenes.error, projects: !!projects.error && !projects.data };
   const latestRef = useRef(latest);
   latestRef.current = latest;
+  const show = new URLSearchParams(useSearch()).get("show");
+  useEffect(() => { if (show === "projects" || show === "scenes") setAllOpen(show === "scenes"); }, [show]);
+  const shown = show === "projects" ? "home-projects" : show === "scenes" && latest && !scenes.error ? "home-scenes" : null;
+  const parts = useRef<HTMLDivElement>(null), brought = useRef<string | null>(null);
+  useEffect(() => {
+    if (!show) brought.current = null;
+    const heading = shown && document.getElementById(shown);
+    // Once for each visit: a scene list that fails and comes back does not take the focus again.
+    if (!heading || brought.current === shown) return;
+    // Until the person does something, the heading stays up while the parts above it and the list below it are read.
+    let still = true;
+    const act = () => { still = false; };
+    const bring = () => { if (still) heading.scrollIntoView?.({ block: "start" }); };
+    const acts = ["wheel", "touchmove", "pointerdown", "keydown"];
+    for (const name of acts) window.addEventListener(name, act, { capture: true, passive: true });
+    const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(bring);
+    const cancel = onceFocusReturned(() => {
+      brought.current = shown;
+      if (still) heading.focus({ preventScroll: true });
+      bring();
+      if (parts.current) sizes?.observe(parts.current);
+    });
+    return () => {
+      cancel();
+      sizes?.disconnect();
+      for (const name of acts) window.removeEventListener(name, act, { capture: true });
+    };
+  }, [show, shown]);
   const refetchScenes = scenes.refetch,
     refetchProjects = projects.refetch;
   // Every start opens the one sheet with the most recent project (as Scenes
@@ -1133,8 +1164,8 @@ export default function Dashboard() {
     id: "dashboard-clear-filters",
     label: "Dashboard: clear filters",
     key: "x",
-    run: clearFilters,
-    enabled: useCallback(() => filtersOnRef.current && noDialogOpen(), []),
+    run: useCallback(() => { clearFilters(); clearProjects.current?.(); }, [clearFilters]),
+    enabled: useCallback(() => (filtersOnRef.current || !!clearProjects.current) && noDialogOpen(), []),
   });
   useShortcut({
     id: "dashboard-retry-scenes",
@@ -1169,7 +1200,7 @@ export default function Dashboard() {
         : `${scenes.data?.length ?? 0} ${scenes.data?.length === 1 ? "scene" : "scenes"}${latest ? ` · last ${savedLabel(latest.updatedAt).toLowerCase()}` : ""}`;
   return (
     <div className="flex-1 overflow-auto">
-      <div className="max-w-6xl mx-auto p-4 md:p-8 space-y-6 md:[@media(max-height:499px)]:p-4 md:[@media(max-height:499px)]:space-y-3">
+      <div ref={parts} className="max-w-6xl mx-auto p-4 md:p-8 space-y-6 md:[@media(max-height:499px)]:p-4 md:[@media(max-height:499px)]:space-y-3">
         <header className="flex flex-wrap items-baseline justify-between gap-2">
           <h1 className="font-serif text-4xl leading-none sm:text-[2.75rem]">Studio</h1>
           <p className="text-xs font-mono text-muted-foreground" data-testid="scenes-status">{status}</p>
@@ -1227,7 +1258,7 @@ export default function Dashboard() {
             {firstRun && <FirstScene briefToggle={briefToggle} primaryRef={primaryButton} onStart={startScene} />}
             {/* Zero activity folds into Scene options; anything waiting stays in view, and so does a failed read. */}
             {needsInView && <NeedsYouStrip data={needs.data} error={null} query={needs} />}
-            <ProjectCards query={projects} list={projectList} />
+            <ProjectGallery query={projects} list={projectList} all={show === "projects"} scenes={!!latest && !scenes.error} clearFilters={clearProjects} />
             {latest && !scenes.error && (
               <>
                 <RecentRows scenes={sorted.slice(1, 1 + RECENT)} />
@@ -1237,7 +1268,7 @@ export default function Dashboard() {
                   className="border rounded-md"
                   data-testid="all-scenes"
                 >
-                  <summary className="cursor-pointer p-3 min-h-11 flex items-center font-mono text-sm">
+                  <summary id="home-scenes" className="scroll-mt-4 cursor-pointer p-3 min-h-11 flex items-center font-mono text-sm">
                     All scenes ({scenes.data?.length ?? 0})
                     {filtersOn && <span className="ml-2 text-xs text-muted-foreground">· filtered, {visible.length} shown</span>}
                   </summary>

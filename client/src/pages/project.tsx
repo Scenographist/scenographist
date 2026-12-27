@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { sortFiles } from "@/lib/file-sort";
 import { relativeTime } from "@/lib/relative-time";
+import { PROJECTS_HREF } from "@/lib/workspaces";
 import { bySavedTime } from "@/pages/dashboard";
 import { formatBytes } from "@/pages/files";
 import type { ProjectFile } from "@shared/files";
@@ -78,7 +79,7 @@ function ProjectPage({ id }: { id: string }) {
         thing="project"
         error={project.error}
         onRetry={() => void project.refetch()}
-        others={<Link href="/projects" className="inline-flex items-center underline touch:min-h-11">All projects</Link>}
+        others={<Link href={PROJECTS_HREF} className="inline-flex items-center underline touch:min-h-11">All projects</Link>}
       />
     );
 
@@ -90,7 +91,7 @@ function ProjectPage({ id }: { id: string }) {
       <div className="space-y-6 px-4 pb-8 pt-2 text-sm sm:px-8 lg:px-11">
         <header className="flex flex-wrap items-end gap-3">
           <div className="min-w-0 flex-1 basis-80">
-            <Link href="/projects" className={`${link} text-xs text-muted-foreground`}>Projects</Link>
+            <Link href={PROJECTS_HREF} className={`${link} text-xs text-muted-foreground`}>Projects</Link>
             <h1 tabIndex={-1} className="font-serif text-4xl leading-none focus:outline-none sm:text-[2.75rem] [overflow-wrap:anywhere]">{project.data.title}</h1>
           </div>
           {/* An empty project offers these where its scenes would be. */}

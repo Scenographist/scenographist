@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NewSceneSheet, type NewSceneInput } from "@/components/new-scene/new-scene-sheet";
 import { readKeptBrief } from "@/lib/kept-brief";
 import { getQueryFn } from "@/lib/queryClient";
+import { handleShortcut } from "@/lib/shortcuts";
 import type { ListedSession } from "@shared/session-api";
 import type { DashboardScene, NeedsYou, ProjectListItem } from "@shared/schema";
 import Dashboard from "./dashboard";
@@ -32,6 +33,7 @@ let answers: Record<string, () => Response | Promise<Response>>, asked: string[]
 const onOpen = (e: Event) => opened.push((e as CustomEvent<NewSceneInput>).detail);
 beforeEach(() => {
   localStorage.clear();
+  window.history.replaceState(null, "", "/dashboard");
   asked = []; opened = [];
   answers = {
     "/api/auth/user": () => Response.json({ id: "account-home", email: "home@example.test" }),
@@ -160,7 +162,7 @@ it("shows the newest projects with their scenes, last change, kind and last scen
   show();
   const projects = within(await screen.findByRole("region", { name: "Projects · 8" }));
   expect(projects.getAllByRole("listitem")).toHaveLength(6);
-  expect(projects.getByRole("link", { name: "All projects" }).getAttribute("href")).toBe("/projects");
+  expect(projects.getByRole("link", { name: "All projects" }).getAttribute("href")).toBe("/dashboard?show=projects");
   const card = within(projects.getByTestId("home-project-p1"));
   expect(card.getByRole("link", { name: "Gallery study" }).getAttribute("href")).toBe("/projects/p1");
   expect(card.getByText("2 scenes · changed just now")).toBeTruthy();
@@ -170,6 +172,115 @@ it("shows the newest projects with their scenes, last change, kind and last scen
   const empty = within(projects.getByTestId("home-project-p2"));
   expect(empty.getByText(/^No scenes yet · changed/)).toBeTruthy();
   expect(empty.queryByRole("img")).toBeNull();
+});
+
+const many = () => [
+  project("p1", "Gallery study", { sceneCount: 2 }), project("p2", "Depot retrospective", { category: "architecture-concept", status: "draft", sceneCount: 0, lastScene: null }),
+  ...Array.from({ length: 6 }, (_, i) => project(`q${i}`, `Project ${i}`, { status: "completed" })),
+];
+const gallery = async (heading = "Projects · 8") => within(await screen.findByRole("region", { name: heading }));
+
+it("All projects opens every project in the same place, in the order it was read, and Show fewer brings the six back", async () => {
+  answers["/api/projects"] = () => Response.json(many());
+  show();
+  const projects = await gallery();
+  expect(projects.queryByRole("searchbox")).toBeNull();
+  fireEvent.click(projects.getByRole("link", { name: "All projects" }));
+  expect(window.location.search).toBe("?show=projects");
+  expect(projects.getAllByRole("listitem").map((item) => within(item).getByRole("heading").textContent)).toEqual(many().map((p) => p.title));
+  expect(document.activeElement).toBe(projects.getByRole("heading", { name: "Projects · 8" }));
+  expect(projects.getByTestId("projects-total").textContent).toBe("8 projects · 8 scenes");
+  // The fuller card also says the status, the kind of project and the size.
+  const card = projects.getByTestId("home-project-p1");
+  expect(card.textContent).toContain("Stage Design · Active · Concept");
+  expect(card.textContent).toContain("Last scene: Gallery A, 12.0 m × 8.0 m");
+  expect(asked.filter((url) => url === "/api/projects")).toHaveLength(1);
+  fireEvent.click(projects.getByRole("link", { name: "Show fewer projects" }));
+  expect(window.location.search).toBe("");
+  expect(projects.getAllByRole("listitem")).toHaveLength(6);
+  expect(document.activeElement).toBe(projects.getByRole("heading", { name: "Projects · 8" }));
+});
+
+it("?show=projects opens on the Projects heading, with search, both filters, both layouts and X", async () => {
+  answers["/api/projects"] = () => Response.json(many());
+  window.history.replaceState(null, "", "/dashboard?show=projects");
+  show();
+  await settled();
+  const projects = await gallery();
+  // Not on Resume, which has the focus otherwise.
+  expect(document.activeElement).toBe(projects.getByRole("heading", { name: "Projects · 8" }));
+  const names = () => projects.queryAllByRole("listitem").map((item) => within(item).getByRole("heading").textContent);
+  const search = projects.getByRole("searchbox", { name: "Search projects" });
+  fireEvent.change(search, { target: { value: " GALLERY " } });
+  expect(names()).toEqual(["Gallery study"]);
+  expect(projects.getByTestId("projects-total").textContent).toBe("1 of 8 projects · 2 scenes");
+  fireEvent.change(projects.getByLabelText("Filter by status"), { target: { value: "draft" } });
+  expect(names()).toEqual([]);
+  expect(projects.getByText("No projects match “GALLERY” and these filters.")).toBeTruthy();
+  act(() => handleShortcut(new KeyboardEvent("keydown", { key: "x" })));
+  expect(names()).toHaveLength(8);
+  expect(search).toHaveProperty("value", "");
+  fireEvent.change(projects.getByLabelText("Filter by category"), { target: { value: "architecture-concept" } });
+  expect(names()).toEqual(["Depot retrospective"]);
+  fireEvent.click(projects.getByRole("button", { name: /^Clear/ }));
+  expect(names()).toHaveLength(8);
+  expect(document.activeElement).toBe(projects.getByRole("heading", { name: "Projects · 8" }));
+  fireEvent.click(projects.getByRole("button", { name: "List view" }));
+  expect(projects.getByRole("button", { name: "List view" }).getAttribute("aria-pressed")).toBe("true");
+  expect(projects.queryByRole("img")).toBeNull();
+  expect(names()).toHaveLength(8);
+  expect(projects.getByRole("button", { name: "Actions for Gallery study" })).toBeTruthy();
+  fireEvent.click(projects.getByRole("button", { name: "New project · free" }));
+  expect(opened).toEqual([{ newProject: { title: "New project", category: "stage-design" } }]);
+});
+
+it("changes between all projects and all scenes, with one of the long lists open at a time", async () => {
+  answers["/api/projects"] = () => Response.json(many());
+  window.history.replaceState(null, "", "/dashboard?show=projects");
+  show();
+  await settled();
+  const projects = await gallery();
+  const scenes = screen.getByTestId("all-scenes") as HTMLDetailsElement;
+  expect(scenes.open).toBe(false);
+  fireEvent.click(projects.getByRole("link", { name: "All scenes" }));
+  expect(window.location.search).toBe("?show=scenes");
+  expect(scenes.open).toBe(true);
+  expect(document.activeElement).toBe(scenes.querySelector("summary"));
+  expect(projects.getAllByRole("listitem")).toHaveLength(6);
+  fireEvent.click(projects.getByRole("link", { name: "All projects" }));
+  expect(scenes.open).toBe(false);
+  expect(projects.getAllByRole("listitem")).toHaveLength(8);
+});
+
+it("a scene list that fails and comes back does not take the focus from where the person went on", async () => {
+  window.history.replaceState(null, "", "/dashboard?show=scenes");
+  const queries = client();
+  show(null, queries);
+  await settled();
+  expect(document.activeElement).toBe(screen.getByTestId("all-scenes").querySelector("summary"));
+  const box = (await row()).getByRole("textbox");
+  box.focus();
+  answers["/api/dashboard/scenes"] = down;
+  await act(() => queries.refetchQueries({ queryKey: ["/api/dashboard/scenes"] }));
+  expect(await screen.findByTestId("scenes-failed")).toBeTruthy();
+  answers["/api/dashboard/scenes"] = () => Response.json([scene]);
+  await act(() => queries.refetchQueries({ queryKey: ["/api/dashboard/scenes"] }));
+  await settled();
+  expect(document.activeElement).toBe(box);
+});
+
+it("?show=projects says so when there is no project, or when they could not be read", async () => {
+  window.history.replaceState(null, "", "/dashboard?show=projects");
+  answers["/api/projects"] = down;
+  show();
+  const projects = await gallery("Projects");
+  expect((await projects.findByRole("alert")).textContent).toContain("Your projects could not be read. Synthetic outage");
+  expect(screen.getByTestId("all-scenes")).toBeTruthy();
+  answers["/api/projects"] = () => Response.json([]);
+  fireEvent.click(projects.getByRole("button", { name: "Retry reading projects" }));
+  expect(await projects.findByText(/^No projects yet\./)).toBeTruthy();
+  fireEvent.click(projects.getByRole("button", { name: "New scene · free" }));
+  expect(opened).toEqual([{}]);
 });
 
 it("a first visit asks what to make, above the sample, blank and brief, and reviews the answer", async () => {

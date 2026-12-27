@@ -637,7 +637,7 @@ describe("More", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^Open commands/ }));
     const palette = await screen.findByRole("dialog", { name: "Commands" });
-    for (const label of ["Go to Scenes", "Open Apps", "Voice: speak a brief (New scene)", "Draw: sketch a reference (New scene)", "Open Renders (jobs, render queue)", "Open Files", "Open Tasks", "Open Settings", "Open More: renders, files, apps, account", "Switch workspace", "Workspace: First project", "Workspace: Connect"])
+    for (const label of ["Go to Studio (Scenes and Projects)", "Go to Projects", "Open Apps", "Voice: speak a brief (New scene)", "Draw: sketch a reference (New scene)", "Open Renders (jobs, render queue)", "Open Files", "Open Tasks", "Open Settings", "Open More: renders, files, apps, account", "Switch workspace", "Workspace: First project", "Workspace: Connect"])
       expect(within(palette).getByText(label)).toBeTruthy();
     expect(within(palette).getByText("Workspace: Connect").parentElement?.textContent).toContain("g then c");
   });

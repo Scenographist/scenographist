@@ -14,7 +14,7 @@ import { toast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { errorStatus, serverReason } from "@/lib/request-reason";
 import { sceneOutboxes, type SceneOutbox } from "@/lib/scene-outbox";
-import { forgetScene } from "@/lib/workspaces";
+import { PROJECTS_HREF, forgetScene } from "@/lib/workspaces";
 import type { Scene } from "@shared/scene";
 import { DELETED_DAYS } from "@shared/schema";
 
@@ -194,7 +194,7 @@ function Delete({ item, onClose, returnFocus, onDeleted }: Props & { onDeleted: 
     if (item.kind === "scene" && user) forgetScene(user.id, item.id);
     // Leave the page of what is gone before its data is dropped, so it never shows "not found".
     if (item.kind === "scene" && path === `/studio/${item.id}`) navigate("/dashboard");
-    if (item.kind === "project" && path.startsWith(`/projects/${item.id}`)) navigate("/projects");
+    if (item.kind === "project" && path.startsWith(`/projects/${item.id}`)) navigate(PROJECTS_HREF);
     // The control that opened this goes with its item.
     onDeleted();
     const boxes = unsaved();

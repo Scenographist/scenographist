@@ -57,7 +57,7 @@ it.each([403, 404])("says the scene cannot be opened after a %i and disables Ret
   render(<SceneLoadFailed error={new Error(`${status}: Not found`)} onRetry={vi.fn()} onNewScene={vi.fn()} retrying />);
   expect(screen.getByRole("heading", { name: "You cannot open this scene" })).toBeTruthy();
   expect(screen.getByText("It was deleted, or it belongs to another account.")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "All projects" }).getAttribute("href")).toBe("/projects");
+  expect(screen.getByRole("link", { name: "All projects" }).getAttribute("href")).toBe("/dashboard?show=projects");
   expect(screen.getByRole("link", { name: "Recently deleted" }).getAttribute("href")).toBe("/recently-deleted");
   expect(screen.queryByText(/not saved yet/)).toBeNull();
   expect((screen.getByRole("button", { name: "Retrying…" }) as HTMLButtonElement).disabled).toBe(true);
