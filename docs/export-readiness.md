@@ -130,7 +130,8 @@ The default view then shows these lines:
 **Export** writes the live scene without saving a take. Beside it, **Save as
 Take N and export it** saves the scene first and exports that take, so the
 package can have a receipt. When the scene still matches its current take the
-button reads **Export as Take N** and saves nothing. Before saving, the sheet
+button reads **Export as Take N** and saves nothing; a new scene title counts as a
+change, because the package carries it. Before saving, the sheet
 reads the current and the newest take again and uses one that already holds the
 scene, so trying again after a lost reply does not save a second take
 (`client/src/components/takes/working-take.ts`). It saves nothing while the last

@@ -16,7 +16,7 @@ import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { fileUnits } from "@shared/export/file-units";
 import { omittedObjects } from "@shared/export/omitted";
 import { SupportSummary } from "@/components/support-summary";
-import { saveWorkingTake, useWorkingTake } from "@/components/takes/working-take";
+import { TakeMaybeSavedError, saveWorkingTake, useWorkingTake } from "@/components/takes/working-take";
 import { ApiResponseError, apiRequest } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import { LiveLinkTab } from "./live-link-tab";
@@ -160,6 +160,20 @@ export function ExportDialog(props: ExportDialogProps) {
   return <ExportSession key={JSON.stringify([props.scene.id, props.open])} {...props} />;
 }
 
+const postExport = async (sceneId: string, request: unknown) =>
+  (await apiRequest("POST", `/api/scenes/${sceneId}/exports`, request)).json() as Promise<{ id: string }>;
+
+/** Exports of a just-saved take in flight. A take never changes, so the same request is the same package. */
+const exporting = new Map<string, Promise<{ id: string }>>();
+
+/** Closing and reopening the sheet starts a new session; pressing again there joins the first request. */
+function exportOnce(sceneId: string, request: unknown) {
+  const key = JSON.stringify([sceneId, request]);
+  const running = exporting.get(key) ?? postExport(sceneId, request).finally(() => exporting.delete(key));
+  exporting.set(key, running);
+  return running;
+}
+
 type LastValid = { id: string; kind: PackKind };
 
 function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
@@ -214,19 +228,21 @@ function ExportSession({ scene, open, onOpenChange }: ExportDialogProps) {
   const create = useMutation({
     // "as a take" saves the open scene first and exports that take, so the package can have a receipt.
     mutationFn: async (from: "as a take" | void) => {
-      let request: unknown = body;
       if (from) {
-        const take = await saveWorkingTake(queryClient, scene).catch((error: Error) => {
-          const reason = `Nothing was exported. ${serverReason(error.message)} If the take was saved, trying again exports that one.`;
+        const take = await saveWorkingTake(queryClient, scene).catch((failure: Error) => {
+          const unknown = failure instanceof TakeMaybeSavedError;
+          const error = unknown ? failure.cause : failure;
+          const reason = `Nothing was exported. ${serverReason(error.message)}${unknown ? " If the take was saved, trying again exports that one." : ""}`;
           throw error instanceof ApiResponseError ? new ApiResponseError(reason, error.status, error.correlationId) : new Error(reason);
         });
-        request = { ...body, options: { ...body.options, takeId: take.id } };
+        const request = { ...body, options: { ...body.options, takeId: take.id } };
         // From here the sheet is on that take: if the export fails, trying again exports it, not a new one.
         setTakeId(take.id);
         // The same objects, so an exclusion already confirmed still covers them.
         if (exclusionConfirmed) setConfirmedExclusion(exclusionKeyFor(take.id));
+        return exportOnce(scene.id, request);
       }
-      return (await apiRequest("POST", `/api/scenes/${scene.id}/exports`, request)).json() as Promise<{ id: string }>;
+      return postExport(scene.id, body);
     },
     onSuccess: (r) => {
       setPackageId(r.id);

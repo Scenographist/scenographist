@@ -80,3 +80,15 @@ it("passes on the server's refusal, and does not hand over a take made from anot
   });
   await expect(save(scene(10))).rejects.toThrow("The scene changed while it was being saved. Take 2 holds the changed scene");
 });
+
+it("joins a save in flight, and looks again when the scene changed meanwhile", async () => {
+  const first = save(scene(10));
+  const again = save(scene(10));
+  const changed = save(scene(11));
+  await Promise.all([first.then((t) => expect(t.number).toBe(2)), again.then((t) => expect(t.number).toBe(2)), first.then(() => { stored = scene(11, 10); })]);
+  expect((await changed).number).toBe(3);
+  expect(posts).toBe(2);
+  // Nothing is remembered once the saves have answered.
+  expect((await save(scene(11))).number).toBe(3);
+  expect(posts).toBe(2);
+});
