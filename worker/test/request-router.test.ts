@@ -47,6 +47,10 @@ describe("what a request asks for", () => {
     ["Don't make a video", "say-only-what-to-make", []],
     ["Make an image unless it is dark", "say-only-what-to-make", []],
     ["Make a picture instead of a video", "say-only-what-to-make", []],
+    ["Remove all images", "say-only-what-to-make", []],
+    ["Cancel the video 5 s", "say-only-what-to-make", []],
+    ["Get rid of the soundscape", "say-only-what-to-make", []],
+    ["A stage 12 x 8 m, skipping the lighting", "say-only-what-to-make", []],
   ])("asks and does not guess: %s", async (text, code, choices) => {
     const routed = await route(text);
     expect(routed.questions[0]).toEqual({ code, choices });
@@ -56,6 +60,10 @@ describe("what a request asks for", () => {
   it.each([
     ["Design a stage", "missing-size"],
     ["Design a stage 12 x 8", "missing-unit"],
+    ["Design a stage 12 x 8 m and 5 high", "missing-unit"],
+    ["Design a stage 12 x 8 m with a wall 5 m high", "missing-size"],
+    ["Design a 5 m high stage 12 x 8 m", "missing-size"],
+    ["Design a stage 12 x 8 m and five metres tall", "missing-size"],
     ["Design a stage 12 ft x 8", "missing-unit"],
     ["Design a stage 1,200 x 800 cm", "ambiguous-number"],
     ["Generate a 3D model", "missing-subject"],
@@ -65,6 +73,23 @@ describe("what a request asks for", () => {
     const { questions, plan } = await route(text);
     expect(questions.map((q) => q.code)).toEqual([code]);
     expect(plan!.steps.some((s) => s.slots.some((x) => x.source === "unresolved"))).toBe(true);
+  });
+
+  it.each([
+    ["Design a stage 12 x 8 m and 5 m high", 5, "supplied"],
+    ["Design a stage 12 x 8 m, 5 m tall, and a picture", 5, "supplied"],
+    ["Design a stage 12 x 8 m with a height of 450 cm", 4.5, "supplied"],
+    ["Design a stage 12 x 8 x 5 m", 5, "supplied"],
+    ["Design a stage 12 x 8 m", 6, "assumed"],
+  ])("takes the height that was given: %s", async (text, value, source) => {
+    const { questions, plan } = await route(text);
+    expect(questions).toEqual([]);
+    expect(plan!.steps[0].slots.find((s) => s.name === "height")).toEqual({ name: "height", value, source });
+  });
+
+  it("asks for the height alone when it cannot tell what is that high", async () => {
+    const { plan } = await route("Design a stage 12 x 8 m with a wall 5 m high");
+    expect(plan!.steps[0].slots.map((s) => [s.name, s.value])).toEqual([["width", 12], ["depth", 8], ["height", null]]);
   });
 
   it("asks for a scene only when something is made from one and none is open or asked for", async () => {

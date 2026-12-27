@@ -18,7 +18,7 @@ export const ROUTE_QUESTIONS = [
   "which-output",
   /** Another output is mentioned as part of the first: also make it, or only describe it? */
   "also-make",
-  /** "not", "unless", "instead of": the rules do not read conditions. */
+  /** "not", "unless", "instead of", "remove": the rules only read what to make. */
   "say-only-what-to-make",
   /** It is made from a scene, and none is open. */
   "which-scene",
@@ -57,7 +57,7 @@ const UNCLEAR: Record<string, Output[]> = {
 /** What follows these describes the subject: "an image of a stage" asks for an image. */
 const SUBJECT = /(?<![\p{L}\p{N}])(?:of|showing|depicting|about|for|from|in|on|at|inside|like|based on|where|that|which)(?![\p{L}\p{N}])/iu;
 const WITH = /(?<![\p{L}\p{N}])(?:with|including|featuring)(?![\p{L}\p{N}])/iu;
-const CONDITION = /(?<![\p{L}\p{N}])(?:not|never|don['\u2019]?t|do not|doesn['\u2019]?t|unless|instead|rather than|except|avoid|if|maybe)(?![\p{L}\p{N}])/iu;
+const CONDITION = /(?<![\p{L}\p{N}])(?:not|never|don['\u2019]?t|do not|doesn['\u2019]?t|unless|instead|rather than|except|avoid|if|maybe|(?:delet|remov|eras)(?:es?|ed|ing)|cancel(?:s|l?ed|l?ing)?|discard(?:s|ed|ing)?|omit(?:s|ted|ting)?|exclud(?:es?|ed|ing)|skip(?:s|ped|ping)?|undo|hide|get rid of|(?:take|leave) (?:out|away))(?![\p{L}\p{N}])/iu;
 const EXCLUDE = /(?<![\p{L}\p{N}])(?:no|without(?: any)?)\s+(?:\p{L}+\s+)?$/iu;
 const STYLE = new RegExp(
   `(?<![\\p{L}\\p{N}])(${"art deco|art nouveau|baroque|brutalist|classical|futuristic|gothic|industrial|minimal|minimalist|modern|neon|noir|photorealistic|realistic|romantic|rustic|surreal|vintage|watercolou?r|victorian|warm|cold|dark|bright|moody|pastel|monochrome"})(?![\\p{L}\\p{N}])`, "giu");
@@ -94,7 +94,11 @@ function readOutputs(text: string): Found {
 
 const NUMBER = String.raw`\d+(?:[.,]\d+)?`, UNIT = String.raw`(?:mm|cm|m|metres?|meters?|ft|feet|in|inches)`;
 const SIZE = new RegExp(String.raw`(${NUMBER})\s*(${UNIT})?\s*(?:x|\u00d7|by)\s*(${NUMBER})\s*(${UNIT})?(?:\s*(?:x|\u00d7|by)\s*(${NUMBER})\s*(${UNIT})?)?(?![\p{L}\p{N}])`, "iu");
-type Size = { width: number; depth: number; height: number | null };
+/** A height said right after the size belongs to it: "12 x 8 m and 5 m high". Anywhere else it may be a wall's. */
+const THEN_HIGH = new RegExp(String.raw`^\s*,?\s*(?:and\s+|with\s+)?(?:(${NUMBER})[\s-]*(${UNIT})?[\s-]*(?:high|tall|in height)|(?:a\s+)?height\s+(?:of\s+)?(${NUMBER})\s*(${UNIT})?)(?=\s*(?:$|[.;,]|(?:and|with|then|plus)\s))`, "iu");
+const HEIGHT = new RegExp(String.raw`(?:\d|(?<![\p{L}\p{N}])${UNIT})[\s-]*(?:high|tall)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])height(?![\p{L}\p{N}])`, "iu");
+/** The height is null when none was given, and "unclear" when one was but not what it is the height of. */
+type Size = { width: number; depth: number; height: number | "unclear" | null };
 function readSize(text: string): Size | "missing-unit" | "ambiguous-number" | "unsupported-notation" | null {
   const m = SIZE.exec(text);
   if (!m) return null;
@@ -107,7 +111,16 @@ function readSize(text: string): Size | "missing-unit" | "ambiguous-number" | "u
     if (!length.ok) return length.reason === "ambiguous-number" || length.reason === "missing-unit" ? length.reason : "unsupported-notation";
     read.push(length.metres);
   }
-  return read.every((v) => v > 0) ? { width: read[0], depth: read[1], height: read[2] ?? null } : "unsupported-notation";
+  let height: Size["height"] = read[2] ?? null;
+  if (height === null) {
+    const high = THEN_HIGH.exec(text.slice(m.index + m[0].length));
+    if (high) {
+      const length = readLength({ text: `${high[1] ?? high[3]} ${high[2] ?? high[4] ?? ""}`.trim(), locale: "en" });
+      if (!length.ok) return length.reason === "ambiguous-number" || length.reason === "missing-unit" ? length.reason : "unsupported-notation";
+      read.push(height = length.metres);
+    } else if (HEIGHT.test(text)) height = "unclear";
+  }
+  return read.every((v) => v > 0) ? { width: read[0], depth: read[1], height } : "unsupported-notation";
 }
 function readSeconds(text: string): number | null {
   const all = [...text.matchAll(/(?<![\p{L}\p{N}.,])(\d+(?:\.\d+)?)[\s-]*(seconds?|secs?|s|minutes?|mins?)(?![\p{L}\p{N}])/giu)];
@@ -152,10 +165,10 @@ export async function routeRequest(input: RoutingInput): Promise<Routing> {
   if (makesScene) {
     const size = readSize(text);
     if (typeof size === "string") ask(size);
-    else if (!size) ask("missing-size");
+    else if (!size || size.height === "unclear") ask("missing-size");
     const known = size && typeof size !== "string" ? size : null;
     add("layout", known
-      ? [given("width", known.width), given("depth", known.depth), known.height ? given("height", known.height) : { name: "height", value: DEFAULT_HEIGHT, source: "assumed" }]
+      ? [given("width", known.width), given("depth", known.depth), known.height === "unclear" ? open("height") : known.height ? given("height", known.height) : { name: "height", value: DEFAULT_HEIGHT, source: "assumed" }]
       : [open("width"), open("depth"), open("height")], []);
     // The layout is only a proposal; the scene is what the person accepts from it.
     add("scene", [], ["layout"]);
