@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as THREE from "three";
 import type { NativeCells } from "@shared/native-cells/manifest";
-import { NATIVE_COMPOSITION_KEY } from "@shared/native/composition";
+import { NATIVE_COMPOSITION_KEY, type NativeComposition } from "@shared/native/composition";
+import { takeContents } from "@shared/native/frozen-scene";
 import type { FrozenNativeManifest } from "@shared/native/frozen-take";
+import { PLAYBACK_SETTINGS_KEY } from "@shared/playback/score";
 import type { Scene } from "@shared/scene";
 import { takesSettings, type Take } from "@shared/takes";
 import { Button } from "@/components/ui/button";
@@ -14,7 +16,8 @@ type Summary = NativeCells["objects"][number];
 
 export function FrozenCells({ take }: { take: Take }) {
   const [open, setOpen] = useState(false);
-  const native = !!take.snapshot?.settings[NATIVE_COMPOSITION_KEY];
+  const composition = take.snapshot?.settings[NATIVE_COMPOSITION_KEY] as Partial<NativeComposition> | undefined;
+  const native = !!composition?.instances?.some(instance => instance.definitionId !== null);
   if (!take.snapshot || (!native && !take.snapshot.objects.length)) return null;
   return (
     <details open={open} onToggle={event => setOpen(event.currentTarget.open)} className="rounded border p-2">
@@ -27,6 +30,7 @@ export function FrozenCells({ take }: { take: Take }) {
 interface UnusableFile { objectId: string; name: string; reason: string }
 const REASONS: Record<string, string> = {
   missing: "file is missing", unreadable: "file is damaged", "outside-texture": "needs a texture that is not in its file",
+  unmade: "world has no finished file",
 };
 class FilesRefused extends Error {
   constructor(readonly objects: UnusableFile[]) { super("Some files cannot be frozen"); }
@@ -69,7 +73,7 @@ function LoadManifest({ take, snapshot }: { take: Take; snapshot: Scene }) {
     </div>;
   }
   return <div className="space-y-2">
-    <TakeContents manifest={manifest.data} />
+    <TakeContents manifest={manifest.data} snapshot={snapshot} />
     {manifest.data.definitions.length > 0 && <CellViewport take={take} snapshot={snapshot} manifest={manifest.data} />}
   </div>;
 }
@@ -78,14 +82,15 @@ const MOST_NAMES = 6;
 const named = (names: string[]) =>
   names.length > MOST_NAMES ? `${names.slice(0, MOST_NAMES).join(", ")} and ${names.length - MOST_NAMES} more` : names.join(", ");
 
-/** Says in words what is stored with the take, what is only described, and what was left out. */
-function TakeContents({ manifest }: { manifest: FrozenNativeManifest }) {
-  const objects = manifest.scene?.objects ?? [], rig = manifest.cameraLighting;
-  const names = (fidelity: string) => objects.filter(object => object.fidelity === fidelity).map(object => object.name);
+/** Says in words what is stored with the take, what is only recorded, and what is not in it. */
+function TakeContents({ manifest, snapshot }: { manifest: FrozenNativeManifest; snapshot: Scene }) {
+  const kept = takeContents(manifest.scene, manifest.cameraLighting, snapshot), score = ["Playback score"];
   const rows = [
-    ["Files kept", [...manifest.composition.definitions.map(recipe => recipe.name), ...names("file"), ...(manifest.score ? ["Playback score"] : [])]],
-    ["Sizes and settings kept, no file needed", [...names("authored"), ...[rig?.cameras, rig?.fixtures, rig?.positions].flatMap(list => list?.map(item => item.name) ?? [])]],
-    ["Frozen as boxes, without their files", names("proxy")],
+    ["Files kept", [...manifest.composition.definitions.map(recipe => recipe.name), ...kept.files, ...(manifest.score ? score : [])]],
+    ["Sizes and settings kept, no file needed", kept.described],
+    ["Only a record kept, the source is in another program", kept.recorded],
+    ["Frozen as boxes, without their files", kept.boxes],
+    ["Not in this frozen take", [...kept.absent, ...(!manifest.score && snapshot.settings[PLAYBACK_SETTINGS_KEY] ? score : [])]],
   ] as const;
   return <>
     <p>This take cannot change. Looking at it does not change your scene.</p>

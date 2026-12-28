@@ -50,8 +50,8 @@ export async function buildFrozenNativeTake(
 ) {
   const score = options.score == null ? undefined : parseFrozenScore(options.score);
   const { world } = composeNativeWorld(raw);
-  const scene = normalizeFrozenScene(options.scene);
-  if (!scene?.objects.length && !world.instances.some(instance => instance.definitionId !== null)) throw new Error('The frozen composition has no native geometry');
+  const scene = normalizeFrozenScene(options.scene), cameraLighting = normalizeFrozenCameraLighting(options.cameraLighting);
+  if (!scene?.objects.length && !cameraLighting && !world.instances.some(instance => instance.definitionId !== null)) throw new Error('This take has no objects to freeze');
   const composition: NativeComposition = { ...world, definitions: ordered(world.definitions), instances: ordered(world.instances) };
   const files = new Map<string, Uint8Array>();
   const definitions = await Promise.all(composition.definitions.map(async recipe => {
@@ -85,7 +85,6 @@ export async function buildFrozenNativeTake(
       sha256, byteLength: bytes.byteLength, mediaType: 'application/json',
     };
   }
-  const cameraLighting = normalizeFrozenCameraLighting(options.cameraLighting);
   const manifest = {
     contract: NATIVE_TAKE_CONTRACT,
     scope: 'native-composition' as const,

@@ -66,14 +66,12 @@ export async function sealNativeTake(env: Env, userId: string, takeId: string, p
   }
   const raw = context.snapshot.settings[NATIVE_COMPOSITION_KEY];
   const files = await freezeSceneFiles(env, userId, context.snapshot, chosen);
-  const scene = freezeScene(context.snapshot, files, chosen);
-  if (raw === undefined && !scene) throw new ApiError(422, 'This take has no objects to freeze');
   let result: Awaited<ReturnType<typeof buildFrozenNativeTake>>;
   try {
     result = await buildFrozenNativeTake(context.source, raw ?? NO_NATIVE_PARTS, paletteOf(context.snapshot)?.materials ?? [], {
       cameraLighting: snapshotCameraLighting(context.snapshot.objects),
       score: context.snapshot.settings[PLAYBACK_SETTINGS_KEY],
-      scene,
+      scene: freezeScene(context.snapshot, files, chosen),
     });
     if (result.score) {
       const { targets } = snapshotTargets(context.snapshot);
