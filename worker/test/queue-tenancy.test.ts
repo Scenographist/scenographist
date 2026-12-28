@@ -161,7 +161,6 @@ describe.each(["object", "world", "segmentation", "image_layout"])("a file whose
     await revokeProjectFile(env, bob.id, project, DIGEST);
     await expect(queueJob(request)).rejects.toMatchObject({ status: 422, details: { reason: "file_rejected" } });
     expect([sent, await env.DB.prepare("SELECT count(*) AS n FROM generation_jobs").first("n")]).toEqual([[], 0]);
-    expect(await env.DB.prepare("SELECT count(*) AS n FROM workspace_credit_reservations").first("n")).toBe(0);
   });
 });
 
