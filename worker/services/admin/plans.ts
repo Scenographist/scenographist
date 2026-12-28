@@ -12,7 +12,7 @@ import { ApiError, badRequest, notFound } from "../../lib/errors";
 import { id } from "../../lib/ids";
 import { accountEntitlements } from "../entitlements";
 import { conditionalAuditStatement, writeAudit } from "./audit";
-import { ACTOR_AUTHORIZED, actorAuthorized, actorRevoked, type Actor } from "./grants";
+import { ACTOR_AUTHORIZED, actorAuthorized, actorBinds, actorRevoked, type Actor } from "./grants";
 
 export interface OverrideInput {
   userId: string;
@@ -56,7 +56,7 @@ export async function giveOverride(env: Env, actor: Actor, input: OverrideInput)
     env.DB.prepare(
       `INSERT INTO plan_overrides (id, user_id, plan, entitlement, value, reason, granted_by, created_at, expires_at)
        SELECT ?, id, ?, ?, ?, ?, ?, ?, ? FROM users WHERE id = ? AND id <> ? AND ${ACTOR_AUTHORIZED}`,
-    ).bind(key, given.plan, given.entitlement, given.value, input.reason, actor.userId, at, expires, input.userId, actor.userId, actor.userId, actor.googleSub),
+    ).bind(key, given.plan, given.entitlement, given.value, input.reason, actor.userId, at, expires, input.userId, actor.userId, ...actorBinds(actor)),
     conditionalAuditStatement(env.DB, { ...audit, outcome: "success" }, "changes() > 0"),
   ]);
   if (written.meta.changes > 0) return { id: key, userId: input.userId, expiresAt: new Date(expires * 1000).toISOString() };
@@ -80,7 +80,7 @@ export async function removeOverride(env: Env, actor: Actor, input: { userId: st
   const [written] = await env.DB.batch([
     env.DB.prepare(
       `UPDATE plan_overrides SET removed_at = ? WHERE id = ? AND user_id = ? AND removed_at IS NULL AND expires_at > ? AND ${ACTOR_AUTHORIZED}`,
-    ).bind(at, input.overrideId, input.userId, at, actor.userId, actor.googleSub),
+    ).bind(at, input.overrideId, input.userId, at, ...actorBinds(actor)),
     conditionalAuditStatement(env.DB, { ...audit, outcome: "success" }, "changes() > 0"),
   ]);
   if (written.meta.changes > 0) return { id: input.overrideId, userId: input.userId };

@@ -2,12 +2,13 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { createRef } from "react";
 import * as THREE from "three";
 import { afterEach, expect, it, vi } from "vitest";
-import type { Scene } from "@shared/scene";
+import type { Scene, SceneObject } from "@shared/scene";
 import { cueState, type ObjectCueState } from "@shared/playback/scene-state";
 import { PLAYBACK_SETTINGS_KEY, type Score } from "@shared/playback/score";
 import { seconds } from "@shared/playback/ticks";
 import { threeRoomScene } from "../../../../tests/fixtures/playback/three-room";
 import { cueStage } from "./cue-stage";
+import { fixture, stageLights } from "@/components/lens/fixture-light";
 import { viewportBridge } from "./viewport-bridge";
 import { WalkCues, type WalkCuesHandle } from "./walk-cues";
 
@@ -129,4 +130,18 @@ it("changes only what a cue has a say in on the drawn objects, and puts it back"
   expect(roots.get("cam-1")!.visible).toBe(false);
   show(null);
   expect([lamp.intensity, bar.emissive.getHex(), bar.emissiveIntensity, wall.emissiveIntensity, roots.get("screen-c")!.position.x, roots.get("cam-1")!.visible]).toEqual([40, 0, 1, 0.6, 9, true]);
+});
+
+it("dims a stage light, which sets its own strength every frame", () => {
+  const lamp = { ...threeRoomScene().objects.find((o) => o.id === "light-c")!, id: "lamp", kind: "fixture", params: { type: "profile", colour: "#ffffff", focus: { x: 0, y: 0, z: 0 }, beamAngle: 30, positionId: "bar" } } as SceneObject;
+  const world = new THREE.Scene(), root = fixture(lamp), levels = new Map([["bar", 0.5]]);
+  world.add(root);
+  const stage = stageLights(world, 16), show = cueStage(new Map([[lamp.id, root]]), [lamp]);
+  const strength = (value: number | null) => {
+    show(value === null ? null : cueState([lamp], [{ trackId: "t", target: { kind: "light", id: lamp.id }, param: "intensity", value }]));
+    stage.update(new THREE.Vector3(), levels, 0);
+    return stage.spots[0].intensity;
+  };
+  // Dark at once, half when the cue says so, and the rehearsal's own level again when the walk ends.
+  expect([strength(0), strength(0.25), strength(null)]).toEqual([0, 10, 20]);
 });
