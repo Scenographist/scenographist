@@ -33,9 +33,12 @@ const patchSchema = z
   })
   .strict()
   .refine((v) => v.name !== undefined || v.thumbnailKey !== undefined, "Nothing to change");
-const branchSchema = z.object({ name: z.string().min(1).max(200).optional() }).strict();
+const branchSchema = z
+  .object({ name: z.string().min(1).max(200).optional(), baseRevision: z.number().int().nonnegative().optional() })
+  .strict();
 const restoreSchema = z.object({ baseRevision: z.number().int().nonnegative().optional() }).strict();
 const empty = z.object({}).strict();
+const sealSchema = z.object({ proxies: z.array(z.string().min(1).max(100)).max(1000).optional() }).strict();
 const body = async (c: { req: { json: () => Promise<unknown> } }) =>
   (await c.req.json().catch(() => ({}))) ?? {};
 
@@ -57,8 +60,8 @@ takes.get("/api/takes/:id", async (c) =>
 );
 
 takes.post("/api/takes/:id/native-world/v1", async (c) => {
-  await parseBody(await body(c), empty);
-  return c.json(await sealNativeTake(c.env, c.get("userId"), c.req.param("id")));
+  const { proxies } = await parseBody(await body(c), sealSchema);
+  return c.json(await sealNativeTake(c.env, c.get("userId"), c.req.param("id"), proxies));
 });
 
 takes.get("/api/takes/:id/native-world/v1", async (c) =>
@@ -87,8 +90,8 @@ takes.get("/api/takes/:id/native-world/v1/cells", async (c) => {
 
 takes.get("/api/takes/:id/native-world/v1/files/:digest", async (c) => {
   const file = await readNativeTakeFile(c.env, c.get("userId"), c.req.param("id"), c.req.param("digest"));
-  return new Response(Uint8Array.from(file.bytes), {
-    headers: { "Content-Type": file.mediaType, "Cache-Control": "private, no-store" },
+  return new Response(file.bytes instanceof ReadableStream ? file.bytes : Uint8Array.from(file.bytes), {
+    headers: { "Content-Type": file.mediaType, "Content-Disposition": "attachment", "Cache-Control": "private, no-store" },
   });
 });
 
@@ -116,7 +119,7 @@ takes.post("/api/takes/:id/restore", async (c) => {
 
 takes.post("/api/takes/:id/branch", async (c) => {
   const input = await parseBody(await body(c), branchSchema);
-  return c.json(await branchTake(c.env, c.get("userId"), c.req.param("id"), input.name), 201);
+  return c.json(await branchTake(c.env, c.get("userId"), c.req.param("id"), input), 201);
 });
 
 takes.post("/api/takes/:id/approve", async (c) => {

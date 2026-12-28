@@ -131,7 +131,7 @@ export function viewerInWorld(rig: Rig, head: Vec3, headYaw: number) {
 }
 
 /** Zones whose floor contains the viewer's feet: the presence input T1 consumes. */
-export function presence(world: XrWorld, worldPos: Vec3): string[] {
+export function presence(world: Pick<XrWorld, "zones">, worldPos: Vec3): string[] {
   return world.zones.filter((z) => insideZone(z, worldPos)).map((z) => z.id).sort();
 }
 

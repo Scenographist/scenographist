@@ -52,6 +52,27 @@ describe("projected image (#1149)", () => {
     expect(i.pixelMm!.min).toBeLessThan(mean);
     expect(i.pixelMm!.max).toBeGreaterThan(mean);
   });
+  it("misses nothing in the way, near the lens, beside it or turned, when only part of the scene is tested for each ray", () => {
+    let seed = 11;
+    const next = (lo: number, hi: number) => { seed = (seed * 48271) % 2147483647; return lo + (seed / 2147483647) * (hi - lo); };
+    const boxes = Array.from({ length: 120 }, (_, i) => obj(`b${i}`, { kind: "prop", position: { x: next(-4, 4), y: next(1, 5), z: next(-4, 7) }, size: { width: next(0.05, 1), height: next(0.05, 1), depth: next(0.05, 1) }, rotation: { x: next(-90, 90), y: next(-180, 180), z: next(-90, 90) } }));
+    const s = scene(projector("p", 6, { throwRatio: 0.8, shiftX: 0.2, shiftY: -0.1 }), ...boxes), solids = solidsOf(s), { patches, buried } = throwImage(s, s.objects[0])!;
+    expect(buried).toEqual([]);
+    expect(new Set(patches.map((q) => q.id)).size).toBeGreaterThan(30);
+    for (const { id, at } of patches) {
+      const mid = { x: (at[0].x + at[2].x) / 2, y: (at[0].y + at[2].y) / 2, z: (at[0].z + at[2].z) / 2 };
+      // Worked backwards from the lit point, against every solid.
+      expect(reaches(s.objects[0], solids, mid, id), id).toBe(true);
+    }
+  });
+  it("keeps an image until something in its beam changes", () => {
+    const far = (x: number) => obj("far", { kind: "prop", position: { x, y: 1, z: 12 }, size: { width: 1, height: 1, depth: 1 } }), beside = (x: number) => obj("near", { kind: "prop", position: { x, y: 3, z: 3 }, size: { width: 0.5, height: 0.5, depth: 0.5 } });
+    const image = (...more: SceneObject[]) => sceneThrows(structuredClone(scene(projector("p", 6), screen("screen"), ...more))).get("p")!;
+    expect(image(far(1))).toBe(image(far(5)));
+    expect(image(beside(0)).shares.get("near")).toBeGreaterThan(0.01);
+    expect(image(beside(0.5)).shares.get("screen")).not.toBe(image(beside(0)).shares.get("screen"));
+    expect(sceneThrows(scene(projector("p", 6, { lumens: 1 }), screen("screen"))).get("p")).not.toBe(image());
+  });
   it("counts what misses: half on a half-width screen, the rest on the wall behind", () => {
     // The wall's face is 3 m further, where the image is 6 m wide; the screen shades 2 of 4 m.
     const s = scene(projector("p", 6), screen("screen", { size: { width: 2, height: 2.25, depth: 0.02 } }), obj("wall", { kind: "wall", size: { width: 12, height: 8, depth: 0.2 }, position: { x: 0, y: 4, z: -3.1 } }));

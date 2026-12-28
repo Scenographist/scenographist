@@ -3,6 +3,7 @@
  * register, retry of a failed run, and recovery of an interrupted run or
  * confirmation. The model is injected; Workers AI is not used.
  */
+import { drawingDocument, withDrawing } from "../../shared/drawing/document";
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createApp } from "../index";
@@ -71,6 +72,7 @@ afterEach(() => {
   while (restore.length) restore.pop()!();
 });
 
+const PIXEL = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQkAAAAASUVORK5CYII="), (c) => c.charCodeAt(0));
 it("prices a breakdown from the price table before any model call", async () => {
   const text = (await (await call("/api/breakdowns/price")).json()) as any;
   expect(text).toMatchObject({ state: "known", credits: 1, unit: "credits", usd: 0.02, model: BREAKDOWN_MODEL, readsImages: false });
@@ -96,7 +98,7 @@ it("records the quoted credits and the text model when references are stored onl
   const b = (await res.json()) as Breakdown & { price: any };
   expect(b.quotedCredits).toBe(1);
   expect(b.modelId).toBe(BREAKDOWN_MODEL);
-  expect(runs[0]).toEqual({ model: BREAKDOWN_MODEL, images: [] });
+  expect(runs[0]).toEqual({ model: BREAKDOWN_MODEL, images: [], accountId: user.id });
   expect(b.price.imagesNote).toContain("not read");
 });
 
@@ -115,6 +117,11 @@ it("sends readable reference images to the vision model once its row is confirme
   expect((await call("/api/breakdowns", json("POST", input([gif])))).status).toBe(400);
   expect(runs).toHaveLength(1);
   expect(runs[0].images).toEqual([`data:image/png;base64,${btoa(String.fromCharCode(...pngBytes))}`]);
+  // A sketch goes as its picture: its strokes, erased ones too, stay here (#1231).
+  const sketch = withDrawing(PIXEL, drawingDocument([{ type: "line", points: [{ x: 1, y: 1 }], endPoint: { x: 9, y: 9 }, color: "#000000", strokeWidth: 3, erase: true }], null))!;
+  await env.BUCKET.put(png, sketch, { httpMetadata: { contentType: "image/png" } });
+  expect((await call("/api/breakdowns", json("POST", input([png])))).status).toBe(201);
+  expect(runs[1].images).toEqual([`data:image/png;base64,${btoa(String.fromCharCode(...PIXEL))}`]);
   // Rows from images still carry the assumed tag unless the brief has the phrase.
   expect(b.rows[0].assumed).toBe(false);
 });

@@ -5,6 +5,8 @@
  * final message (resumed by services/export/dispatch.ts after a fault). Packages and files are
  * readable only by their owner (404 otherwise).
  */
+import { hasShots } from "../../shared/export/shot-list-csv";
+import { publishExport } from "../services/feed";
 import { hasTiming } from "../../shared/export/timing-files";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -84,7 +86,8 @@ async function plan(env: Env, userId: string, sceneId: string, body: z.infer<typ
   // Capture the writer profile with the request so a queued legacy package cannot mix revisions after a rollout.
   const profiled = body.kind === "engine" && body.options.target ? { ...body.options, engineWriterProfile: 3 }
     : body.kind === "engine" ? body.options
-    : { ...body.options, openingWriterProfile: 1, ...(body.kind === "bim" ? { ifcWriterProfile: 2 } : {}) };
+    : { ...body.options, openingWriterProfile: 1, ...(body.kind === "bim" ? { ifcWriterProfile: 2 } : {}),
+      ...(body.kind === "previs" && hasShots(exported) ? { shotListWriterProfile: 1 } : {}) };
   // An engine request without a target keeps the files it always had.
   const options = body.kind === "engine" && !body.options.target ? profiled
     : { ...profiled, ...(hasTiming(exported) ? { timingWriterProfile: 1 } : {}), packageInfoProfile: 1 };
@@ -332,6 +335,7 @@ exportsApp.post("/api/exports/:id/cancel", async (c) => {
     const again = await ownedPackage(c.env.DB, pkg.id, c.get("userId"));
     if (!again.cancelled_at) throw new ApiError(409, `The package has already ${again.status}`);
   }
+  await publishExport(c.env, pkg.id);
   return c.json({ id: pkg.id, status: "cancelled" });
 });
 
