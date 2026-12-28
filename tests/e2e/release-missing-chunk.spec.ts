@@ -85,3 +85,28 @@ test("a missing page file leaves the other pages usable without a reload", async
   await expect(page.getByRole("button", { name: "Reload page" })).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { sameTab?: boolean }).sameTab)).toBe(true);
 });
+
+test("missing parts of a page say so in their place, and the app stays", async ({ context, page }) => {
+  await fixtureOwner(context, "release-chunk-parts");
+  await page.route(/\/assets\/(draw|workflow-search)-[^/]+\.js$/i, (route) => route.abort("failed"));
+  await page.goto("/dashboard");
+  await page.getByRole("button", { name: /Open commands/ }).press("Enter");
+  await page.getByRole("dialog", { name: "Commands" }).getByRole("combobox").fill("Find a task");
+  await page.keyboard.press("Enter");
+  const search = page.getByRole("dialog", { name: "Find a task" });
+  await expect(search.getByRole("alert")).toContainText("Task search could not load");
+  await search.getByRole("button", { name: "Close" }).first().click();
+  await expect(search).toHaveCount(0);
+
+  // This address opens New scene on the brief.
+  await page.goto("/voice");
+  const brief = page.getByRole("textbox", { name: "Design brief or script page" });
+  await brief.fill("A bare black-box stage.");
+  await page.getByTestId("button-brief-sketch").click();
+  const board = page.getByTestId("brief-sketch");
+  await expect(board.getByRole("alert")).toContainText("Copy your brief before you reload");
+  await expect(board.getByRole("button", { name: "Reload page" })).toBeVisible();
+  await board.getByRole("button", { name: "Back to the brief" }).click();
+  await expect(board).toHaveCount(0);
+  await expect(brief).toHaveValue("A bare black-box stage.");
+});

@@ -399,10 +399,14 @@ function AppContent() {
 }
 
 function App() {
+  const [location] = useLocation();
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
-        <AppContent />
+        {/* The last net: whatever no closer boundary caught says so, instead of leaving a blank window. */}
+        <ErrorBoundary resetKey={location}>
+          <AppContent />
+        </ErrorBoundary>
       </ThemeProvider>
     </QueryClientProvider>
   );

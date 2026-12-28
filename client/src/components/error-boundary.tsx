@@ -95,6 +95,19 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 }
 
+/** For a part of a page that opens on demand: says so in its place, with a way back to the rest. */
+export function PartUnavailable({ part, reload = "Reload the page to try again. Unsaved changes in this tab may be lost.", back, onBack }: { part: string; /** What a reload does here. */ reload?: string; back: string; onBack: () => void }) {
+  return (
+    <div role="alert" className="space-y-4 p-4 text-sm">
+      <p>{`${part} could not load. ${reload}`}</p>
+      <div className="flex flex-wrap gap-2">
+        <Button className="min-h-11" onClick={onBack}>{back}</Button>
+        <Button className="min-h-11" variant="outline" onClick={() => window.location.reload()}>Reload page</Button>
+      </div>
+    </div>
+  );
+}
+
 export function withErrorBoundary<P extends object>(
   WrappedComponent: React.ComponentType<P>,
   fallback?: ReactNode
