@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
 
@@ -48,6 +49,24 @@ test('places and freezes the native starter kit without hosted geometry', async 
   await expect.poll(async () => (await readNative()).definitions.length).toBe(2);
   await panel.getByRole('button', { name: 'Add platform' }).click();
   await expect.poll(async () => (await readNative()).definitions.map((item: { kind: string }) => item.kind)).toEqual(['frame', 'panel', 'platform']);
+  // One written sentence makes the same kind of recipe (#373).
+  const written = panel.getByLabel('Or write one piece with its sizes');
+  await written.fill('3 m wide frame');
+  await written.press('Enter');
+  await expect(panel.getByRole('alert')).toHaveText('Say how high and how deep the frame is.');
+  await written.fill('3 m wide, 2 m high, 10 cm deep frame with a 2.2 x 1.5 m opening');
+  await written.press('Enter');
+  await expect.poll(async () => (await readNative()).definitions.length).toBe(4);
+  expect((await readNative()).definitions[3]).toMatchObject({ kind: 'frame', width: 3, height: 2, depth: 0.1, openingWidth: 2.2, openingHeight: 1.5 });
+  await expect(panel.getByLabel('Opening width (m)')).toHaveValue('2.2');
+  await expect(written).toHaveValue('');
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  const axe = await new AxeBuilder({ page }).include('[role=dialog]').analyze();
+  expect(axe.violations.map(v => v.id)).toEqual([]);
+  await written.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath('written-piece.png') });
+  await page.setViewportSize({ width: 1280, height: 720 });
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'Native assets' })).toBeFocused();
 
