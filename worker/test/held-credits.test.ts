@@ -4,14 +4,13 @@
  */
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { adminActor, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { settleHeldCredits } from "../services/admin/credits";
 import { recoverySection } from "../services/recovery/consistency";
 import { reserveWorkspaceCredits, settleWorkspaceCredits, workspaceCreditBalance } from "../services/workspace-credits";
 
 const CAP = 3_000_000, JOB = "image:synthetic-operation-1", EVIDENCE = "Checked the provider log for that hour";
 let admin: TestUser, second: TestUser, person: TestUser;
-const actor = () => ({ userId: admin.id, googleSub: "sub-admin" });
 const HOUR = 3600;
 
 const hold = async (user = person, job = JOB, quoteId = "generation.image", age = HOUR) => {
@@ -83,7 +82,7 @@ it("refuses the person, a recent request, a missing one, one without a fixed pri
 
 it("does nothing for an admin who lost access after the request was let in", async () => {
   await hold();
-  await expect(settleHeldCredits(env, { ...actor(), googleSub: "another" }, { userId: person.id, jobId: JOB, outcome: "not-run", evidence: EVIDENCE }))
+  await expect(settleHeldCredits(env, await adminActor(admin, "another"), { userId: person.id, jobId: JOB, outcome: "not-run", evidence: EVIDENCE }))
     .rejects.toMatchObject({ status: 403 });
   expect(await row()).toEqual(OPEN);
 });
