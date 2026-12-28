@@ -32,6 +32,7 @@ import { isOwnerSceneMedia } from "../lib/scene-media-access";
  * routes read provenance from the snapshot; they never compute or accept it.
  * Nothing here creates a generation job or calls a model.
  */
+import { reviewScene } from "../../shared/review-scene";
 import { carryStop, reviewStops, type TakeRef } from "../../shared/review-stops";
 import type { ReviewCueAnchor } from "../../shared/playback/review-pin";
 import { scoreOf } from "../../shared/playback/score";
@@ -382,7 +383,8 @@ async function reviewMedia(env: Env, ownerId: string, take: { id: string; scene:
   return { ar, byKey };
 }
 
-function reviewSnapshot(scene: Scene, byKey: Map<string, string>): Scene {
+function reviewSnapshot(take: Scene, byKey: Map<string, string>): Scene {
+  const scene = reviewScene(take);
   // Stored and earlier take snapshots keep their original data. The review
   // response uses only references admitted for this take, including nested data.
   return JSON.parse(JSON.stringify(scene, (_field, value: unknown) =>

@@ -1,5 +1,7 @@
 # Platform decisions for the owner
 
+The six jobs to do first, with commands: [owner-execution-packet.md](owner-execution-packet.md).
+
 Security, recovery and billing decisions that software work cannot settle, in one
 list (25 December 2026). Everything here is off or refused until decided. Fill in the
 last column, or answer on the issue. Rented GPUs, models and the infrastructure
