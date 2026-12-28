@@ -58,6 +58,8 @@ export const publishedObjectSchema = z
     layoutNode: z.number().int().nonnegative(),
     /** Stored asset key of a generated mesh. Not delivered in v1: the object stays a proxy. */
     assetRef: z.string().max(1024).nullable(),
+    /** Kind and settings of a piece of equipment (#1156); absent for everything else. */
+    equipment: z.object({ schema: z.literal("scenographist.equipment/v1"), kind: z.string().min(1).max(100), params: z.record(z.string(), z.unknown()) }).strict().optional(),
   })
   .strict();
 

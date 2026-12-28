@@ -12,11 +12,15 @@ reports success only after the clipboard write resolves and otherwise leaves a
 selectable link. Tree rows are keyboard-focusable (↑ ↓ move the focused take),
 the first take of a branch names its parent, and Approve on the approved take is
 off with a visible reason. Current names the take last saved or restored, not the
-state of the working scene: when the two differ, the row says what changed and
-Restore asks before replacing it, with the choice to save the working scene as a
-take first (#846). Restore on the current take is off only while they match. The
-confirmed restore carries the scene revision the question was asked about, and the
-server refuses it (409) if the scene has changed since. The contact sheet
+state of the working scene: when the two differ, or cannot be compared, the
+current row says so, and Restore and Branch on any take ask before replacing the
+scene, with the choice to save the working scene as a take first (#846). Restore
+on the current take is off only while they match. Every restore and branch from
+the panel carries the scene revision it was chosen for, and the server refuses it
+(409) if the scene has changed since. Both are off, with the reason, while an
+edit made here is not saved. Afterwards the panel names the take the scene now is
+and offers Go back to the take that was current, or to the one just saved; that
+is a restore like any other. The contact sheet
 shows Current/Approved on tiles, a selected count, Clear and an explicit Compare
 selected that explains why it is off; Compare has compact A/B pickers, a
 difference count, an overlay colour legend and Home/End on the wipe.
