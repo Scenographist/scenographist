@@ -7,7 +7,9 @@
  * consumer invocation open for minutes; the DO's alarm loop is the right place
  * for that.
  */
+import { publishJob } from "./services/feed";
 import { glbJson, glbParts } from "../shared/glb-parts";
+import { withoutDrawing } from "../shared/drawing/document";
 import type { Env } from "./env";
 import type { Quality } from "../shared/dress";
 import { executionRefused, HOSTED_OFF } from "./services/executionPolicy";
@@ -186,6 +188,7 @@ export async function handleGenerationBatch(
           .bind(reason, new Date().toISOString(), new Date().toISOString(), message.body.jobId, message.body.userId)
           .run();
         await settleJobCredits(env, message.body.userId, message.body.jobId);
+        await publishJob(env, message.body.userId, message.body.jobId);
         message.ack();
       } else {
         // A busy provider (429/5xx) gets a longer back-off than other errors.
@@ -242,7 +245,9 @@ async function referenceImage(env: Env, userId: string, key: string) {
   if (!object) throw new ApiError(400, "Reference image not found");
   if (object.size > MAX_REFERENCE_BYTES)
     throw new ApiError(400, "Reference image is larger than 10 MB");
-  const bytes = new Uint8Array(await object.arrayBuffer());
+  // A drawing's PNG also holds its strokes, erased ones too. The provider gets only the picture.
+  const bytes = withoutDrawing(new Uint8Array(await object.arrayBuffer()));
+  if (!bytes) throw new ApiError(400, "This drawing's file is damaged, so its picture cannot be sent. Save the drawing again.");
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000)
     binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -311,6 +316,7 @@ export async function startJob(
     : await sendRefusal(env, job.userId, job.jobId, { kind, provider, quality: row.quality });
   if (refusal) {
     await refuseQueuedJob(env, { jobId: job.jobId, userId: job.userId, kind, provider, sceneId: row.scene_id, objectId: row.object_id }, refusal);
+    await publishJob(env, job.userId, job.jobId);
     return "skipped";
   }
 
@@ -418,6 +424,7 @@ export async function startJob(
       .bind(job.jobId, job.userId)
       .run();
     await recordUnbilledCancellation(env, job, "before-dispatch");
+    await publishJob(env, job.userId, job.jobId);
     throw error;
   }
   const stillActive = await env.DB.prepare(
@@ -467,6 +474,7 @@ export async function startJob(
           job.userId,
         )
         .run();
+      await publishJob(env, job.userId, job.jobId);
       throw failure;
     }
     await env.DB.prepare(
@@ -477,6 +485,7 @@ export async function startJob(
     // The provider explicitly refused the submission: a job cancelled
     // meanwhile never started.
     await recordUnbilledCancellation(env, job, "provider-refused");
+    await publishJob(env, job.userId, job.jobId);
     throw error;
   }
 
@@ -519,6 +528,8 @@ export async function startJob(
     }),
   });
   if (coordinated.status === 409) return "skipped";
+  // After the poller has the job, so that telling the pages cannot hold it up.
+  await publishJob(env, job.userId, job.jobId);
   if (!coordinated.ok)
     throw new ApiError(503, "Could not coordinate the submitted job");
   return "started";
