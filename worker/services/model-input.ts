@@ -14,10 +14,21 @@ export const inputTooLarge = (message: string) => new ApiError(422, message, { r
 export interface SceneInput {
   /** Everything the model needs to change these objects. */
   objects: ReturnType<typeof sceneListing>;
-  /** The rest, by id, name and role only. Absent when `objects` is the whole scene. */
-  others?: [id: string, name: string, role: string][];
+  /** The rest, by role, each with its id and name only. Absent when `objects` is the whole scene. */
+  others?: [role: string, objects: [id: string, name: string][]][];
   /** How many objects are not shown at all, because even their names did not fit. */
   notShown?: number;
+}
+
+/** A role is written once and not with every object, which matters for hundreds of them. */
+function byRole(objects: SceneObject[]) {
+  const roles = new Map<string, [string, string][]>();
+  for (const o of objects) {
+    const same = roles.get(o.role);
+    if (same) same.push([o.id, o.name]);
+    else roles.set(o.role, [[o.id, o.name]]);
+  }
+  return [...roles];
 }
 
 /**
@@ -28,7 +39,7 @@ export function sceneInput(objects: SceneObject[], full: ReadonlySet<string>, ro
   const everything: SceneInput = { objects: sceneListing(objects) };
   if (inputBytes(everything) <= room) return everything;
   const chosen = sceneListing(objects.filter((o) => full.has(o.id))), rest = objects.filter((o) => !full.has(o.id));
-  const indexed: SceneInput = { objects: chosen, others: rest.map((o) => [o.id, o.name, o.role]) };
+  const indexed: SceneInput = { objects: chosen, others: byRole(rest) };
   if (inputBytes(indexed) <= room) return indexed;
   if (!chosen.length) throw inputTooLarge('This scene is too large to send whole. Pick the objects to change with "@", then ask again.');
   const alone: SceneInput = { objects: chosen, notShown: rest.length };

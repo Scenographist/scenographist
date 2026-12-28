@@ -391,7 +391,7 @@ Use "place equipment" for sound, projection, lighting, screens, rigging, audienc
 cameras, one call each and what others hang on first; use "add" for plain shapes.
 If a phrase could mean more than one object, return no call for it and set
 "ambiguity" to {"phrase":the words,"candidates":[the matching ids]}.
-In a large scene "others" lists more objects as [id, name, role] only. Never guess their
+In a large scene "others" lists more objects by role, as [role, [[id, name], ...]]. Never guess their
 position or size: reply {"calls":[],"read":[their ids]} and you get them in full.`;
 
 export const defaultCommandModel: CommandModel = async (env, request) => {
@@ -474,8 +474,9 @@ export async function proposeCommand(
     // A command never falls back to a guess.
     if (!output.success) throw serviceUnavailable("The command model returned no usable plan; try again");
     // Changes are absolute, so one for an object the model saw only by name would be a guess.
+    // So would a place on or beside one.
     const seen = new Set(shown.objects.map((o) => o.id));
-    const targets = output.data.calls.flatMap((call) => callTarget(parseToolCall(call)?.input ?? {}) ?? []);
+    const targets = output.data.calls.flatMap((call) => callRefs(parseToolCall(call)?.input ?? {}));
     const unseen = [...(output.data.read ?? []), ...targets].filter((id) => !seen.has(id) && scene.objects.some((o) => o.id === id));
     return { ...output.data, unseen };
   };

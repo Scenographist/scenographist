@@ -53,8 +53,8 @@ describe("the command rail", () => {
     expect(await propose([ids[7]])).toMatchObject({ status: 200, body: { rows: [{ kind: "operation" }] } });
     expect(sent).toHaveLength(1);
     expect(sent[0].scene.objects.map((o) => [o.id, o.position.x])).toEqual([[ids[7], 1 + 7 / 3]]);
-    expect(sent[0].scene.others).toHaveLength(MAX_SCENE_OBJECTS - 1);
-    expect(sent[0].scene.others![0]).toEqual([ids[0], "Audience riser 0", scene.objects[0].role]);
+    const [[role, names], ...more] = sent[0].scene.others!;
+    expect([role, names.length, names[0], more]).toEqual([scene.objects[0].role, MAX_SCENE_OBJECTS - 1, [ids[0], "Audience riser 0"], []]);
     expect(inputBytes(sent[0]) + inputBytes(COMMAND_JSON_SCHEMA)).toBeLessThan(MODEL_INPUT_BYTES);
   });
 
@@ -71,6 +71,20 @@ describe("the command rail", () => {
     replies = [{ calls: [lower(ids[9])] }, { calls: [lower(ids[10])] }];
     expect(await propose()).toMatchObject({ status: 422, body: { error: expect.stringContaining('"@"'), details: { reason: "input_too_large" } } });
     expect(sent).toHaveLength(2);
+  });
+
+  it("shows what a new piece hangs on in full before it is placed", async () => {
+    await fill(MAX_SCENE_OBJECTS);
+    const place = { tool: "place equipment", input: { type: "seating", on: ids[9] } };
+    replies = [{ calls: [place] }, { calls: [] }];
+    expect((await propose([ids[7]])).status).toBe(200);
+    expect(sent.map((r) => r.scene.objects.map((o) => o.id))).toEqual([[ids[7]], [ids[7], ids[9]]]);
+  });
+
+  it("lists the names by role", () => {
+    const all = (objects(300) as Scene["objects"]).map((o, i) => ({ ...o, role: i % 2 ? "audience" : "set" }));
+    const { others } = sceneInput(all, new Set([ids[0]]), 30_000);
+    expect(others!.map(([role, names]) => [role, names.length, names[0][0]])).toEqual([["audience", 150, ids[1]], ["set", 149, ids[2]]]);
   });
 
   it("refuses by name, without a call, when even the names do not fit", async () => {
