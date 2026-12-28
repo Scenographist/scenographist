@@ -1,3 +1,4 @@
+import { lightLevels } from "@/lib/light-levels";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi, describe } from "vitest";
 import { RehearsalPanel, type Clock, type ReviewBoundary } from "./rehearsal-panel";
@@ -212,6 +213,22 @@ describe("#386 review continuity", () => {
     expect(screen.queryByText(/Fired|No cue is waiting/)).toBeNull();
   });
 
+  it("gives the 3D view the light levels at the playhead, and lets go at the start and on closing", () => {
+    panel({ score: scored() });
+    openDetails();
+    expect(lightLevels.get()).toBeNull();
+    const scrub = (frame: number) => fireEvent.change(screen.getByRole("slider", { name: "Scrub playhead" }), { target: { value: String(frame) } });
+    scrub(25 * 6);
+    const said = screen.getByTestId("rehearsal-levels").textContent!, [id, value] = Array.from(lightLevels.get()!)[0];
+    expect(said).toContain(`${id} intensity ${value.toFixed(2)}`);
+    scrub(0);
+    expect(lightLevels.get()).toBeNull();
+    scrub(25);
+    expect(lightLevels.get()).not.toBeNull();
+    cleanup();
+    expect(lightLevels.get()).toBeNull();
+  });
+
   it("pins a review comment to take, cue and tick through the review boundary", async () => {
     const pins: PlaybackPin[] = [];
     const review: ReviewBoundary = { pin: async (p) => { pins.push(p); } };
@@ -250,5 +267,32 @@ describe("#386 review continuity", () => {
     cleanup();
     panel({ score: takeA, takeId: "take-b", openAt: { takeId: "take-a", cueId: "cue-stop-b-1", tick: seconds(6) } });
     expect(screen.getByRole("alert").textContent).toBe("Take take-a is not available, so this comment's position cannot be shown");
+  });
+});
+
+describe("#1224 cues that change an object", () => {
+  const number = (name: string) => screen.getByRole("spinbutton", { name }) as HTMLInputElement;
+  it("adds a move on entering the stop's room, and each of its changes is edited by itself", () => {
+    const { changes } = panel({ initialStopId: "stop-c" });
+    openDetails();
+    fireEvent.change(screen.getByRole("combobox", { name: "Object" }), { target: { value: "screen-c" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "What it does" }), { target: { value: "move" } });
+    fireEvent.click(button("Add object cue"));
+    expect(screen.getByTestId("rehearsal-message").textContent).toBe("Say how far it moves or turns");
+    fireEvent.change(number("Up (m)"), { target: { value: "1.5" } });
+    fireEvent.change(number("Turn left (°)"), { target: { value: "90" } });
+    fireEvent.change(number("Seconds"), { target: { value: "" } });
+    fireEvent.click(button("Add object cue"));
+    expect(screen.getByTestId("rehearsal-message").textContent).toBe("Distances, turn and seconds are numbers");
+    fireEvent.change(number("Seconds"), { target: { value: "4" } });
+    fireEvent.click(button("Add object cue"));
+    expect(changes).toHaveLength(1);
+    expect(changes[0].cues[0]).toMatchObject({ label: "Screen C moves", stopId: "stop-c", trigger: { type: "zone-entry", zoneId: "room-c", after: 0, rearm: "once" },
+      changes: [{ curve: "linear", points: [{ at: seconds(4), value: 1.5 }] }, { points: [{ at: seconds(4), value: 90 }] }] });
+    fireEvent.click(button(/^Screen C moves/));
+    const turn = number("degrees");
+    fireEvent.change(turn, { target: { value: "-45" } }); fireEvent.blur(turn);
+    expect(changes[1].cues[0].changes.map((c) => c.points[0].value)).toEqual([1.5, -45]);
+    expect(number("Move up Point 1 frame").value).toBe("100");
   });
 });

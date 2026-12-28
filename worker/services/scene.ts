@@ -1,5 +1,5 @@
 import type { Env } from "../env";
-import type { SceneBatch, SceneOrigin } from "../../shared/scene";
+import type { SceneBatch, SceneObject, SceneOrigin } from "../../shared/scene";
 import { notFound } from "../lib/errors";
 import { liveScene, seesDeleted } from "../db/deleted";
 import { type SceneRow } from "../db/rows";
@@ -11,6 +11,41 @@ export async function ownedScene(db: D1Database, id: string, userId: string) {
     .first<SceneRow>();
   if (!row) throw notFound("Scene not found");
   return row;
+}
+/**
+ * An object with a mesh or a world is never "exact", whatever an older document
+ * says. A part is a region of its parent's mesh (#23), so it can never be more
+ * exact than the parent: parts of a generated object are visual only, however
+ * they were drawn. Changes the objects in place and returns the ids it changed.
+ */
+export function repairProvenance(objects: SceneObject[]): string[] {
+  const repaired: string[] = [];
+  const repair = (object: SceneObject) => {
+    object.provenance = "visual only";
+    repaired.push(object.id);
+  };
+  // Parents before deriving their mesh parts' labels.
+  for (const object of objects)
+    if ((object.asset || object.kind === "world") && object.provenance !== "visual only") repair(object);
+  const objectsById = new Map(objects.map((object) => [object.id, object]));
+  for (const part of objects) {
+    if (part.kind !== "part" || part.provenance === "visual only") continue;
+    let parent = objectsById.get(part.parentId!);
+    const seen = new Set([part.id]);
+    // A document need not list parents before descendants. Follow only
+    // mesh-region ancestry: an independently authored object under a
+    // generated object remains exact, since ordinary parents just organize.
+    while (parent && !seen.has(parent.id)) {
+      if (parent.provenance === "visual only") {
+        repair(part);
+        break;
+      }
+      if (parent.kind !== "part") break;
+      seen.add(parent.id);
+      parent = objectsById.get(parent.parentId!);
+    }
+  }
+  return repaired;
 }
 export async function sceneRequest(
   env: Env,

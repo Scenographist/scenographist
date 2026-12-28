@@ -12,10 +12,11 @@ export type Mat3 = [Vec3, Vec3, Vec3]; // rows
 
 /**
  * Objects drawn in geometry files: visible, not a part of another mesh, and
- * not a world (#12), which is a splat copied as its own file, never a box.
+ * not a world (#12), which is a splat copied as its own file, never a box. A
+ * cable (#1151) is a line between two objects: its box is only a handle.
  */
 export function drawnObjects(scene: Scene): SceneObject[] {
-  return scene.objects.filter((o) => o.visible && o.kind !== "part" && o.kind !== "world");
+  return scene.objects.filter((o) => o.visible && o.kind !== "part" && o.kind !== "world" && o.kind !== "cable");
 }
 
 export function fidelityOf(objects: Pick<SceneObject, "provenance">[]): Fidelity {
@@ -99,9 +100,13 @@ export const BOX_FACES: [number, number, number, number][] = [
   [1, 5, 7, 3], // +z
 ];
 
+/** Grid cells above which a wall is written in strips: the grid grows with the square of the openings. */
+const MAX_GRID_CELLS = 4096;
+
 /**
  * The faces of a wall box with its openings cut out, in the unit cube's frame,
- * wound outwards. Neighbouring faces share whole edges, so the wall is closed.
+ * wound outwards, each with three or four corners. Neighbouring faces share
+ * whole edges, so the wall is closed.
  */
 export function cutWallFaces({ along, s, y, solid }: WallCut): { corners: Vec3[]; normal: Vec3 }[] {
   const S = s.length - 1, Y = y.length - 1;
@@ -112,6 +117,39 @@ export function cutWallFaces({ along, s, y, solid }: WallCut): { corners: Vec3[]
   const place = ([a, h, c]: number[]): Vec3 => (along === "x" ? [a, h, c] : [c, h, a]);
   const face = (corners: number[][], n: number[]) =>
     faces.push({ corners: (along === "x" ? corners : [...corners].reverse()).map(place), normal: place(n) });
+  if (S * Y > MAX_GRID_CELLS) {
+    // Neighbouring columns that are the same become one, and each is cut into the runs that are still wall.
+    const columns: { from: number; to: number; runs: [number, number][] }[] = [];
+    for (let i = 0; i < S; i++) {
+      const last = columns[columns.length - 1];
+      if (last && solid[i].every((c, j) => c === solid[last.from][j])) { last.to = i + 1; continue; }
+      const runs: [number, number][] = [];
+      solid[i].forEach((c, j) => { if (c) { if (j && solid[i][j - 1]) runs[runs.length - 1][1] = j + 1; else runs.push([j, j + 1]); } });
+      columns.push({ from: i, to: i + 1, runs });
+    }
+    // Both sides of the line between two columns get the same points on it, or the wall would have cracks.
+    const lines = [...columns, null].map((c, k) => Array.from(new Set([...(columns[k - 1]?.runs ?? []), ...(c?.runs ?? [])].flat())).sort((a, b) => a - b));
+    const h = 0.5;
+    columns.forEach(({ from, to, runs }, k) => {
+      const a = u[from], b = u[to];
+      for (const [low, high] of runs) {
+        const left = lines[k].filter((j) => j >= low && j <= high), right = lines[k + 1].filter((j) => j >= low && j <= high);
+        for (let l = 0, r = 0; l + 1 < left.length || r + 1 < right.length; ) {
+          const nl = left[l + 1] ?? Infinity, nr = right[r + 1] ?? Infinity;
+          const ring = [[a, v[left[l]]], [b, v[right[r]]]];
+          if (nr <= nl) ring.push([b, v[nr]]), r++;
+          if (nl <= nr) ring.push([a, v[nl]]), l++;
+          face(ring.map(([x, z]) => [x, z, h]), [0, 0, 1]);
+          face([...ring].reverse().map(([x, z]) => [x, z, -h]), [0, 0, -1]);
+        }
+        right.slice(1).forEach((j, n) => { if (!filled(to, right[n])) face([[b, v[right[n]], h], [b, v[right[n]], -h], [b, v[j], -h], [b, v[j], h]], [1, 0, 0]); });
+        left.slice(1).forEach((j, n) => { if (!filled(from - 1, left[n])) face([[a, v[left[n]], -h], [a, v[left[n]], h], [a, v[j], h], [a, v[j], -h]], [-1, 0, 0]); });
+        face([[a, v[high], h], [b, v[high], h], [b, v[high], -h], [a, v[high], -h]], [0, 1, 0]);
+        face([[a, v[low], -h], [b, v[low], -h], [b, v[low], h], [a, v[low], h]], [0, -1, 0]);
+      }
+    });
+    return faces;
+  }
   for (let i = 0; i < S; i++) for (let j = 0; j < Y; j++) {
     if (!solid[i][j]) continue;
     const [a, b, d, e] = [u[i], u[i + 1], v[j], v[j + 1]], h = 0.5;

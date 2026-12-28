@@ -39,10 +39,15 @@ export interface RestoreRun {
    */
   creditsCheckedBy?: Readonly<Record<string, string>>;
   /**
-   * Only when the replaced database cannot be read: who settled what each account had
-   * in Recently deleted, by user id. Nothing else kept that.
+   * Only when the replaced database cannot be read, or shows nothing later than the backup:
+   * who settled what each account had in Recently deleted, by user id. Nothing else kept that.
    */
   recentlyDeletedCheckedBy?: Readonly<Record<string, string>>;
+  /**
+   * Who confirmed that the database read as the replaced one is that database, never put
+   * back by Time Travel. Its answers cannot show this: once anyone edits it, it looks used.
+   */
+  replacedDatabaseCheckedBy?: string;
 }
 export interface RestoreStores {
   /** Every project in the restored copy, and what works or can still run outside all of them. */
@@ -83,8 +88,13 @@ export async function runRestore(run: RestoreRun, stores: RestoreStores): Promis
       const { userId, manifest } = backup, hold = (items: string[]) => missing.push(...items.map(m => `${manifest.projectId}: ${m}`));
       const restored = await stores.observe(userId, manifest.projectId);
       const records = await stores.records(userId, restored.scenes.map(s => s.id));
-      if (!records.recentlyDeleted && !run.recentlyDeletedCheckedBy?.[userId]?.trim())
-        hold([`a person who settled what account ${userId} had in Recently deleted: the replaced database could not be read`]);
+      // A database put back in place by Time Travel answers too, with nothing deleted. One that shows
+      // nothing later than the backup may be that one, or simply unused since: a person must say.
+      const unsettled = !records.recentlyDeleted ? "could not be read"
+        : !run.replacedDatabaseCheckedBy?.trim() ? "has nobody who confirmed that it was never put back in time"
+        : !(Date.parse(records.liveNewest ?? "") > Date.parse(run.takenAt)) ? "shows nothing later than the backup, so it may have been put back in time" : null;
+      if (unsettled && !run.recentlyDeletedCheckedBy?.[userId]?.trim())
+        hold([`a person who settled what account ${userId} had in Recently deleted: the replaced database ${unsettled}`]);
       // Marked again in the copy, it is closed to everyone and its owner can still undo the deletion.
       const back = [`project ${manifest.projectId}`, ...restored.scenes.map(s => `scene ${s.id}`)]
         .filter(item => records.recentlyDeleted?.includes(item) && !restored.recentlyDeleted.includes(item));

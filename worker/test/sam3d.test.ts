@@ -1,4 +1,5 @@
 import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { drawingDocument, withDrawing } from "../../shared/drawing/document";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   json,
@@ -220,6 +221,7 @@ async function accessForJob() {
   };
 }
 
+const PIXEL = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQkAAAAASUVORK5CYII="), (c) => c.charCodeAt(0));
 describe("host poses to layout", () => {
   it("turns camera-space poses into a floor-standing, centred layout with mesh keys", () => {
     const layout = hostToLayout(
@@ -315,6 +317,12 @@ describe("signed host file URLs", () => {
     expect(new Uint8Array(await got.arrayBuffer())).toEqual(
       new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 9, 9]),
     );
+    // A sketch goes out as its picture, without the strokes kept inside it (#1231).
+    const { k: key } = JSON.parse(atob(new URL(access.imageUrl).pathname.split("/").at(-1)!.split(".")[0].replace(/-/g, "+").replace(/_/g, "/"))) as { k: string };
+    await env.BUCKET.put(key, withDrawing(PIXEL, drawingDocument([], null))!, { httpMetadata: { contentType: "image/png" } });
+    const sketch = await request(new URL(access.imageUrl).pathname);
+    expect(sketch.headers.get("Content-Length")).toBe(String(PIXEL.length));
+    expect(new Uint8Array(await sketch.arrayBuffer())).toEqual(PIXEL);
     // The upload token cannot read, the read token cannot upload.
     expect((await request(new URL(access.uploadUrl).pathname)).status).toBe(
       403,

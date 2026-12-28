@@ -1,9 +1,10 @@
-import { lazy, Suspense, useCallback, useRef, useState, type MutableRefObject } from "react";
+import { Suspense, useCallback, useRef, useState, type MutableRefObject } from "react";
+import { ErrorBoundary, lazyRoute, PartUnavailable } from "@/components/error-boundary";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-const SketchBoard = lazy(() => import("@/pages/draw"));
+const SketchBoard = lazyRoute(() => import("@/pages/draw"));
 /** The sketch board over the brief. `drawn` is the sheet's own mark that the board holds a drawing. */
 export function useSketchBoard({ open, drawn, mounted, upload }: {
   open: boolean;
@@ -35,9 +36,11 @@ export function SketchDialog({ board, error }: { board: ReturnType<typeof useSke
         <DialogDescription className="sr-only">Draw a plan or an idea. Add to brief puts it with the reference images; nothing is generated here.</DialogDescription>
         {error && <p role="alert" className="border-b border-destructive px-4 py-2 text-xs text-destructive">{error}</p>}
         <div className="min-h-0 flex-1">
-          <Suspense fallback={<p role="status" className="p-4 text-sm">Opening the board…</p>}>
-            <SketchBoard sketch={{ onDrawn: setDrawn, onCancel: leaveBoard, onUse: addSketch }} />
-          </Suspense>
+          <ErrorBoundary fallback={<PartUnavailable part="The sketch board" reload="What you wrote is still in the brief, but reloading the page clears it. Copy your brief before you reload to try again." back="Back to the brief" onBack={closeBoard} />}>
+            <Suspense fallback={<p role="status" className="p-4 text-sm">Opening the board…</p>}>
+              <SketchBoard sketch={{ onDrawn: setDrawn, onCancel: leaveBoard, onUse: addSketch }} />
+            </Suspense>
+          </ErrorBoundary>
         </div>
         <AlertDialog open={discarding} onOpenChange={setDiscarding}>
           <AlertDialogContent>
