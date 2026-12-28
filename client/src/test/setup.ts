@@ -1,10 +1,10 @@
 import { afterAll, beforeEach, vi } from "vitest";
 
-// A closing dialog gives focus back in a zero-delay timer. After the last test
-// of a file that timer can fire once jsdom is gone, and fail the whole run with
-// "parameter 1 is not of type 'Event'". Timers fire in order, so wait for one more.
-const realSetTimeout = setTimeout;
-afterAll(() => new Promise<void>((done) => { realSetTimeout(done, 0); }));
+// A dialog that closes sends its last event from a zero-delay timer (Radix FocusScope).
+// Let that timer run before jsdom is taken away: afterwards it throws, and fails the whole run
+// though every test passed. Kept here because a test may replace setTimeout.
+const later = globalThis.setTimeout;
+afterAll(() => new Promise<void>((done) => { later(done, 0); }));
 
 // Node 26 exposes an unconfigured localStorage global that shadows jsdom's.
 // Give each DOM test its own browser Storage contract, with no host file.
