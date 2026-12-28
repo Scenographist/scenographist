@@ -7,6 +7,7 @@
  * consumer invocation open for minutes; the DO's alarm loop is the right place
  * for that.
  */
+import { publishJob } from "./services/feed";
 import { glbJson, glbParts } from "../shared/glb-parts";
 import type { Env } from "./env";
 import type { Quality } from "../shared/dress";
@@ -14,7 +15,7 @@ import { executionRefused, HOSTED_OFF } from "./services/executionPolicy";
 import { adapterConfig, adapterProblem, findAdapter, type StartInput } from "./services/adapters";
 import { hostAccess } from "./lib/hostUrls";
 import type { ProviderId } from "./services/providers";
-import { quoteJob } from "./services/jobs";
+import { quoteJob, SCENE_GONE } from "./services/jobs";
 import { SubmissionBusy, SubmissionUnknown } from "./lib/providerHttp";
 import { PROVIDER_OUTCOME_UNKNOWN } from "./lib/job-reconciliation";
 import { assertJobSource } from "./services/jobSource";
@@ -186,6 +187,7 @@ export async function handleGenerationBatch(
           .bind(reason, new Date().toISOString(), new Date().toISOString(), message.body.jobId, message.body.userId)
           .run();
         await settleJobCredits(env, message.body.userId, message.body.jobId);
+        await publishJob(env, message.body.userId, message.body.jobId);
         message.ack();
       } else {
         // A busy provider (429/5xx) gets a longer back-off than other errors.
@@ -291,12 +293,16 @@ export async function startJob(
   // The same for what it reads and where the result goes (#1372): only the
   // stored job's own scene, object and the owner's files, before any write.
   const named = job as { sceneId?: string | null; objectId?: string | null };
+  const stored = JSON.parse(row.request_json ?? "{}");
+  // The scene was deleted for good while the job waited. Dropping the message
+  // would leave the job queued, and the recovery alarm resending it.
+  if (named.sceneId && !row.scene_id && named.sceneId === stored.sceneId) throw new ApiError(409, SCENE_GONE);
   if ((named.sceneId ?? null) !== row.scene_id || (named.objectId ?? null) !== row.object_id) return "skipped";
   const foreign = filesNamed(job as object).filter((key) => !ownsKey(job.userId, key));
   if (foreign.length) {
     // The stored request itself is wrong: end the job. Otherwise only the message is.
-    const stored = filesNamed(JSON.parse(row.request_json ?? "{}"));
-    if (foreign.every((key) => stored.includes(key))) throw new ApiError(400, "Every file must belong to the job owner");
+    const own = filesNamed(stored);
+    if (foreign.every((key) => own.includes(key))) throw new ApiError(400, "Every file must belong to the job owner");
     return "skipped";
   }
 
@@ -311,6 +317,7 @@ export async function startJob(
     )
       .bind(HOSTED_OFF, time, time, job.jobId, job.userId)
       .run();
+    await publishJob(env, job.userId, job.jobId);
     return "skipped";
   }
 
@@ -420,6 +427,7 @@ export async function startJob(
       .bind(job.jobId, job.userId)
       .run();
     await recordUnbilledCancellation(env, job, "before-dispatch");
+    await publishJob(env, job.userId, job.jobId);
     throw error;
   }
   const stillActive = await env.DB.prepare(
@@ -469,6 +477,7 @@ export async function startJob(
           job.userId,
         )
         .run();
+      await publishJob(env, job.userId, job.jobId);
       throw failure;
     }
     await env.DB.prepare(
@@ -479,6 +488,7 @@ export async function startJob(
     // The provider explicitly refused the submission: a job cancelled
     // meanwhile never started.
     await recordUnbilledCancellation(env, job, "provider-refused");
+    await publishJob(env, job.userId, job.jobId);
     throw error;
   }
 
@@ -521,6 +531,8 @@ export async function startJob(
     }),
   });
   if (coordinated.status === 409) return "skipped";
+  // After the poller has the job, so that telling the pages cannot hold it up.
+  await publishJob(env, job.userId, job.jobId);
   if (!coordinated.ok)
     throw new ApiError(503, "Could not coordinate the submitted job");
   return "started";
