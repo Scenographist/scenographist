@@ -42,6 +42,13 @@ export const workspaceApproval = z.object({
   quotedCredits: z.literal(0),
 }).strict();
 
+/** Where a move in a direction ends, or the question to ask first. */
+export function offsetMeaning(scene: Scene, action: Extract<WorkspaceAction, { kind: "offset" }>) {
+  const { target, quantity: { text, locale }, anchor, direction, observer, measure } = action;
+  return resolveMeaning(scene, { kind: "offset", original: { text, locale }, subject: target, basis: "stated", plusMinus: null,
+    distance: { text, locale }, direction, observer, anchor, measure });
+}
+
 export function workspacePlan(scene: Scene, action: WorkspaceAction) {
   const clarify = (reason: string) => ({ state: "clarify" as const, reason });
   const target = scene.objects.find(object => object.id === action.target);
@@ -57,9 +64,7 @@ export function workspacePlan(scene: Scene, action: WorkspaceAction) {
   let before: number;
   let after: number;
   if (action.kind === "offset") {
-    const { quantity: { text, locale }, anchor, direction, observer, measure } = action;
-    const meaning = resolveMeaning(scene, { kind: "offset", original: { text, locale }, subject: target.id, basis: "stated", plusMinus: null,
-      distance: { text, locale }, direction, observer, anchor, measure });
+    const { anchor } = action, meaning = offsetMeaning(scene, action);
     if (meaning.state === "clarify")
       return clarify(directionQuestions[meaning.questions[0].about] ?? "Check the direction and distance");
     if (metres === 0 && anchor === null) return clarify("Enter a distance greater than zero");

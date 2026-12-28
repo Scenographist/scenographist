@@ -29,6 +29,7 @@ import { executionRefused, HOSTED_OFF_RUNNING } from "../services/executionPolic
 import { priceFor } from "../services/pricing";
 import { copyProviderAsset } from "../lib/providerAsset";
 import { assertJobSource } from "../services/jobSource";
+import { settleJobCredits } from "../services/job-credits";
 import { userRoot } from "../lib/storage-keys";
 import {
   abandonExportPackage,
@@ -54,6 +55,12 @@ export interface JobState extends TaskState {
   attempts: number;
   progress?: number;
   pollInFlight?: boolean;
+  /**
+   * Written before the row says "succeeded" and gone once the result is in the
+   * scene. An interruption in between is finished from here, and the job is not
+   * charged while it is set (services/job-credits.ts).
+   */
+  finishing?: { stored: StoredOutputs; result: PollResult };
 }
 
 const STATE_KEY = "job";
@@ -215,6 +222,15 @@ export class GenerationJob implements DurableObject {
       return Response.json({ ok: true });
     }
 
+    // Asked before a finished job is charged. True while its result may not be
+    // in the scene yet; then the alarm that finishes it is armed again.
+    if (url.pathname === "/undelivered" && request.method === "POST") {
+      const undelivered = !!(await this.state.storage.get(STATE_KEY));
+      if (undelivered && (await this.state.storage.getAlarm()) === null)
+        await this.state.storage.setAlarm(Date.now() + ENQUEUE_DELAY);
+      return Response.json({ undelivered });
+    }
+
     if (url.pathname === "/status") {
       const job = await this.state.storage.get<JobState>(STATE_KEY);
       const unadmitted = await this.state.storage.get<UnadmittedOutputs>(UNADMITTED_KEY);
@@ -224,7 +240,24 @@ export class GenerationJob implements DurableObject {
     return new Response("Not found", { status: 404 });
   }
 
+  /**
+   * The platform tries a failed alarm again only a few times, for minutes. A
+   * longer database outage would then leave the job queued or running for good,
+   * so while this object still holds work it arms the next alarm itself.
+   */
   async alarm(): Promise<void> {
+    try {
+      await this.advance();
+    } catch (error) {
+      const { storage } = this.state;
+      const held = await storage.get([STATE_KEY, ENQUEUE_KEY, UNADMITTED_KEY]);
+      if (!held.size) throw error;
+      console.error(`Job recovery deferred: ${error instanceof Error ? error.name : "unknown"}`);
+      if ((await storage.getAlarm()) === null) await storage.setAlarm(Date.now() + ENQUEUE_DELAY);
+    }
+  }
+
+  private async advance(): Promise<void> {
     const pendingExport =
       await this.state.storage.get<PendingExport>(EXPORT_KEY);
     if (pendingExport) return this.recoverExport(pendingExport);
@@ -241,6 +274,7 @@ export class GenerationJob implements DurableObject {
     )
       .bind(job.jobId, job.userId)
       .first<{ status: string; cost_credits: number | null }>();
+    if (live?.status === "succeeded") return this.finishDelivery(job);
     if (!live || (live.status !== "queued" && live.status !== "running")) {
       await this.stopRemote(job);
       await this.endJob();
@@ -720,6 +754,9 @@ export class GenerationJob implements DurableObject {
           console.error(`Job ${job.jobId} thumbnail copy failed`);
         }
       }
+      // Outputs are left out: they can be large, and their files are stored now.
+      job.finishing = { stored, result: { status: result.status, meta: result.meta } };
+      await this.state.storage.put(STATE_KEY, { ...job, pollInFlight: true });
       const time = new Date().toISOString();
       const settled = await this.env.DB.prepare(
         "UPDATE generation_jobs SET status = 'succeeded', r2_key = ?, output_keys = ?, thumbnail_key = ?, progress = 100, finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('queued','running')",
@@ -746,16 +783,43 @@ export class GenerationJob implements DurableObject {
       await this.notify(job, "succeeded", 100);
     } catch (error) {
       console.error(`Job ${job.jobId} store failed`);
-      await this.fail(job, "Could not store the generated files", { settledHere });
-      await this.discardUnadmitted();
+      if (await this.fail(job, "Could not store the generated files", { settledHere })) await this.discardUnadmitted();
+      return;
     }
+    // Only once the result is in the scene: until then the job can still fail.
+    await settleJobCredits(this.env, job.userId, job.jobId, { delivered: true });
   }
 
+  /**
+   * The row says "succeeded" and this object still holds the job, so putting the
+   * result in the scene was interrupted. Doing it twice changes nothing.
+   *
+   * No `finishing` record means an earlier version of this Worker saved the row
+   * and stopped. It kept no note of how far it got and reserved no credits, so
+   * the finished job stays as it is.
+   */
+  private async finishDelivery(job: JobState): Promise<void> {
+    if (!job.finishing) return this.endJob();
+    try {
+      await findAdapter(job.kind, job.provider)?.finish?.(this.env, job, job.finishing.stored, job.finishing.result);
+    } catch {
+      console.error(`Job ${job.jobId} delivery failed after an interruption`);
+      // With the database away this throws too. The job is kept, and is tried again.
+      await this.fail(job, "Could not store the generated files", { settledHere: true });
+      return;
+    }
+    await this.state.storage.deleteAlarm();
+    await this.state.storage.deleteAll();
+    await this.notify(job, "succeeded", 100);
+    await settleJobCredits(this.env, job.userId, job.jobId, { delivered: true });
+  }
+
+  /** Returns false when the job turned out to have succeeded, and is kept to finish its delivery. */
   private async fail(
     job: JobState,
     message: string,
     { settledHere = false, reconciliation = false } = {},
-  ): Promise<void> {
+  ): Promise<boolean> {
     const time = new Date().toISOString();
     const failed = await this.env.DB.prepare(
       "UPDATE generation_jobs SET status = 'failed', status_reason = ?, error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN " +
@@ -765,13 +829,26 @@ export class GenerationJob implements DurableObject {
     )
       .bind(reconciliation ? PROVIDER_OUTCOME_UNKNOWN : null, message, time, time, job.jobId, job.userId)
       .run();
+    if (!failed.meta.changes && job.finishing) {
+      // The row may have been saved as "succeeded" with the answer lost. The
+      // alarm then finishes the delivery; forgetting it would charge for nothing.
+      const row = await this.env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ? AND user_id = ?")
+        .bind(job.jobId, job.userId)
+        .first<{ status: string }>();
+      if (row?.status === "succeeded") {
+        await this.state.storage.setAlarm(Date.now() + ENQUEUE_DELAY);
+        return false;
+      }
+    }
     await this.endJob();
-    if (!failed.meta.changes) return;
+    if (!failed.meta.changes) return true;
     await this.notify(job, "failed", job.progress ?? 0, message);
     const adapter = findAdapter(job.kind, job.provider);
     await adapter
       ?.failed?.(this.env, job, message)
       .catch((e) => console.error(`Job ${job.jobId} failure hook failed:`, e));
+    await settleJobCredits(this.env, job.userId, job.jobId);
+    return true;
   }
 
   /** Tell open editors of the job's scene; never fails the job. */

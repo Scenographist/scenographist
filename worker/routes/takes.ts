@@ -33,7 +33,9 @@ const patchSchema = z
   })
   .strict()
   .refine((v) => v.name !== undefined || v.thumbnailKey !== undefined, "Nothing to change");
-const branchSchema = z.object({ name: z.string().min(1).max(200).optional() }).strict();
+const branchSchema = z
+  .object({ name: z.string().min(1).max(200).optional(), baseRevision: z.number().int().nonnegative().optional() })
+  .strict();
 const restoreSchema = z.object({ baseRevision: z.number().int().nonnegative().optional() }).strict();
 const empty = z.object({}).strict();
 const body = async (c: { req: { json: () => Promise<unknown> } }) =>
@@ -116,7 +118,7 @@ takes.post("/api/takes/:id/restore", async (c) => {
 
 takes.post("/api/takes/:id/branch", async (c) => {
   const input = await parseBody(await body(c), branchSchema);
-  return c.json(await branchTake(c.env, c.get("userId"), c.req.param("id"), input.name), 201);
+  return c.json(await branchTake(c.env, c.get("userId"), c.req.param("id"), input), 201);
 });
 
 takes.post("/api/takes/:id/approve", async (c) => {
