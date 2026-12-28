@@ -98,6 +98,30 @@ See `FILM-RECEIVING.md`.
   another plan or build (kept in `journal.excluded.jsonl`) and renders those
   frames again. The default still refuses.
 
+## Geometry passes and the layout check (#1164, #1167)
+
+Only the finish recipe below uses these. Stills and shots are unchanged.
+
+- `passes.ts` gives depth, normal, base colour, object, kind and motion for one view, one sample at each pixel's centre. The object pass equals the renderer's own id buffer.
+- `exr-layers.ts` writes the picture and its passes to one ZIP-compressed OpenEXR file, and reads it back. The labels are in the header. The #392 masters keep their own writer and bytes.
+- A take may now record each object's `kind`. Older takes read as before and their objects are labelled `unlabelled`. The product does not write the field yet.
+- `layout-check.ts` looks for each object's outline in a finished picture and says `kept`, `changed` (with what moved, and how far) or `undecided`.
+
+Limits of the layout check: it sees outlines only, not depth, added objects or quality. Its limits were set on two views of one authored scene. There it found every shifted, mirrored and empty picture, but 3 of 8 cases in which one object had moved 15 cm went unseen (in two of them the object moved mostly along the view). **It is not qualified on generated pictures, as there are none.**
+
+## Generative finish `finish.image@1` (#1166)
+
+An image model redraws the reference still at low strength, held to the scene by its depth, normals and object kinds. **No image model is installed, and none has been run.** The recipe is therefore not in the agent's list: an agent does not offer it and refuses it. The tests register it with a fake model.
+
+1. The job names a take, a camera, the model and its adapters (id, revision, digest), the prompt, seed, steps, guidance, strength (at most 0.5) and how strongly each pass holds the picture. Any other field is refused.
+2. The model on the machine must be the one the job names, by digest.
+3. The recipe renders the still and its passes. If the layout check cannot judge that view, it stops before the model runs.
+4. A blank picture, one of another size, or one that does not keep the layout is refused, and nothing is uploaded.
+
+**Outputs.** `finish` (PNG) and `finish-meta` (JSON). Both say "Generative finish, not a physical render". The record holds the digests of the model, adapters, prompt, still and passes, the settings, the layout result, times and memory, and a `binding` digest. The prompt's text stays with the job. `verifyFinish` checks a file against its record. The still's release gate refuses a finish.
+
+**Still needed for a real run:** approved weights (#1188), a GPU, a `FinishBackend` that loads them, and an entry in `RECIPES` with `device: 'gpu'` and `enforcedLimits`. The strength limit and the layout limits have to be set again on real pictures.
+
 ## Tolerances used by the tests
 
 | Check | Tolerance |

@@ -96,7 +96,7 @@ it("records the quoted credits and the text model when references are stored onl
   const b = (await res.json()) as Breakdown & { price: any };
   expect(b.quotedCredits).toBe(1);
   expect(b.modelId).toBe(BREAKDOWN_MODEL);
-  expect(runs[0]).toEqual({ model: BREAKDOWN_MODEL, images: [] });
+  expect(runs[0]).toEqual({ model: BREAKDOWN_MODEL, images: [], accountId: user.id });
   expect(b.price.imagesNote).toContain("not read");
 });
 

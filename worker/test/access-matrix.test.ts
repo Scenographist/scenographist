@@ -106,6 +106,8 @@ const ACCESS: Record<string, Access> = {
   "POST /api/admin/grants": "admin",
   "POST /api/admin/grants/:userId/revoke": "admin",
   "POST /api/admin/users/:userId/end-access": "admin",
+  "GET /api/admin/world-copies": "admin",
+  "POST /api/admin/world-copies": "admin",
   "GET /api/admin/fleet": "admin",
 
   "POST /api/logout": "session",
@@ -129,10 +131,13 @@ const ACCESS: Record<string, Access> = {
   "POST /api/stripe/portal": "session",
   "GET /api/dress/options": "session",
   "GET /api/breakdowns/price": "session",
+  // Browser crash report: logged only; names no record and answers nothing.
+  "POST /api/client-errors": "session",
   "POST /api/breakdowns": "session",
   "POST /api/breakdowns/manual": "session",
   "POST /api/breakdowns/deterministic": "session",
   "GET /api/dashboard/scenes": "session",
+  "GET /api/dashboard/scene-titles": "session",
   "GET /api/dashboard/needs-you": "session",
   "GET /api/usage/scenes": "session",
   "POST /api/generate": "session",
