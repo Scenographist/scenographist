@@ -32,6 +32,7 @@ import { workspaceHelp } from "../../shared/workspace-repairs";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { CAD_KIND, cadApplySchema, type CadApplyReceipt } from "../../shared/native-cad/saved";
 import { prepareCadApply } from "../services/cad-design";
+import { repairProvenance } from "../services/scene";
 import { deriveStage, handoffSucceeded } from "../services/stage";
 import { noteSceneEdited } from "../services/withdrawals";
 import { liveScene } from "../db/deleted";
@@ -521,36 +522,8 @@ export class SceneGraph implements DurableObject {
       // Editing a generated mesh's size never silently certifies its geometry.
       provenance[target.id] = target.provenance;
     }
-    // A part is a region of its parent's mesh (#23), so it can never be more
-    // exact than the parent: parts of a generated object are visual only,
-    // however they were drawn, and follow the parent when it is regenerated.
-    // Repair older asset-backed "exact" labels on the next committed revision,
-    // including untouched parents before deriving their mesh parts' labels.
-    for (const object of next.objects) {
-      if (object.asset && object.provenance !== "visual only") {
-        object.provenance = "visual only";
-        provenance[object.id] = "visual only";
-      }
-    }
-    const objectsById = new Map(next.objects.map((object) => [object.id, object]));
-    for (const part of next.objects) {
-      if (part.kind !== "part" || part.provenance === "visual only") continue;
-      let parent = objectsById.get(part.parentId!);
-      const seen = new Set([part.id]);
-      // A document need not list parents before descendants. Follow only
-      // mesh-region ancestry: an independently authored object under a
-      // generated object remains exact, since ordinary parents just organize.
-      while (parent && !seen.has(parent.id)) {
-        if (parent.provenance === "visual only") {
-          part.provenance = "visual only";
-          provenance[part.id] = part.provenance;
-          break;
-        }
-        if (parent.kind !== "part") break;
-        seen.add(parent.id);
-        parent = objectsById.get(parent.parentId!);
-      }
-    }
+    // Repair older labels on the next committed revision, untouched objects included.
+    for (const id of repairProvenance(next.objects)) provenance[id] = "visual only";
     if (metadata) Object.assign(next,metadata);
     // Lens settings may hold R2 keys (shot thumbnails, LOD files).
     for (const key of sceneAssetKeys(next))
