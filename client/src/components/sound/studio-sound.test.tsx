@@ -34,6 +34,12 @@ it("opens the sound panel in Studio and saves a mute through a scene edit", () =
   const saved = soundLayoutOf(accept(scene, edits.at(-1)!));
   expect(saved.state === "present" && saved.layout.emitters[0].muted).toBe(true);
 });
+it("follows the click itself, so a quick second click leaves it closed", () => {
+  render(<Host scene={sounding(speaker())} />);
+  const row = screen.getByTestId("studio-sound") as HTMLDetailsElement, summary = screen.getByText("Sound");
+  // Nothing here waits for the late `toggle` event.
+  for (const open of [false, true, false]) { fireEvent.click(summary); expect(row.open).toBe(open); expect(!!screen.queryByTestId("sound-panel")).toBe(open); }
+});
 it("says a scene without sound has none, and edits nothing by opening", () => {
   render(<Host scene={base("film")} />);
   expect(screen.getByText(/no sound source yet/)).toBeTruthy();
