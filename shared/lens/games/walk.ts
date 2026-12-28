@@ -10,6 +10,7 @@
 import { composeNativeWorld, NATIVE_COMPOSITION_KEY } from "../../native/composition";
 import { compileNativeRecipe } from "../../native/recipe";
 import { partVisible } from "../../part-tree";
+import { SEATED_EYE_HEIGHT_M } from "../../xr/navigation";
 import { stairSteps, type Scene, type SceneObject } from "../../scene";
 import { experienceOf } from "../experience/saved";
 import { openingType, rotate, unrotate, type Vec3 } from "../geometry";
@@ -212,20 +213,28 @@ export function walkStep(p: Vec3, move: { x: number; z: number }, list: WalkSoli
 }
 
 export interface WalkStart extends Vec3 { yaw: number }
+/** A chosen place to stand: a point in plan, and for a saved view its eye height and what it looks at. */
+export interface WalkPlace { x: number; z: number; eye?: number; toward?: { x: number; z: number } }
 const facing = (from: { x: number; z: number }, to: { x: number; z: number }) => (Math.atan2(from.x - to.x, from.z - to.z) * 180) / Math.PI;
 /**
  * Where a walk begins: at the start of the visitor route, looking along it;
  * without a route at the middle of the front edge, looking in. On the floor,
  * or on the deck that covers it. When something stands there, the nearest free
- * place; null when there is none.
+ * place; null when there is none. A chosen `place` takes the route's part.
  */
-export function walkStart(scene: Pick<Scene, "objects" | "bounds" | "settings">, list: WalkSolid[], who: Walker): WalkStart | null {
+export function walkStart(scene: Pick<Scene, "objects" | "bounds" | "settings">, list: WalkSolid[], who: Walker, place?: WalkPlace): WalkStart | null {
   const { bounds } = scene;
-  const route = (() => { try { return experienceOf(scene)?.routes.find((r) => r.points.length > 1)?.points; } catch { return undefined; } })();
-  const first = within(bounds, route?.[0] ?? { x: 0, z: Math.max(0, bounds.depth / 2 - 1) });
-  const ahead = route?.find((q) => Math.hypot(q.x - first.x, q.z - first.z) > 0.01) ?? { x: first.x, z: first.z - 1 };
+  const route = place ? undefined : (() => { try { return experienceOf(scene)?.routes.find((r) => r.points.length > 1)?.points; } catch { return undefined; } })();
+  const first = within(bounds, place ?? route?.[0] ?? { x: 0, z: Math.max(0, bounds.depth / 2 - 1) });
+  const ahead = place?.toward ?? route?.find((q) => Math.hypot(q.x - first.x, q.z - first.z) > 0.01) ?? { x: first.x, z: first.z - 1 };
   const reach = Math.hypot(bounds.width, bounds.depth), ring = Math.max(0.5, reach / 60);
+  // Where the feet were when a view was saved from here, standing or seated: on a stair or an upper floor too.
+  const feet = place?.eye === undefined ? [] : [place.eye - who.eyeHeight, place.eye - SEATED_EYE_HEIGHT_M];
   const standing = (x: number, z: number): Vec3 | null => {
+    for (const y of feet) {
+      const ground = stand(x, y, z, list, who);
+      if ("y" in ground && Math.abs(ground.y - y) < 0.05) return { x, y: ground.y, z };
+    }
     const decks = list.flatMap((s) => { const at = nearest(s, x, z); return s.deck && !tooSteep(s, who) && at.away < 0 ? [at.top] : []; });
     for (const y of [0, ...decks.sort((a, b) => a - b)]) {
       const ground = stand(x, y, z, list, who);
