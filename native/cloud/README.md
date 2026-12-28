@@ -55,3 +55,15 @@ Nothing calls it. No account, region, machine type, call list or cap is approved
 - **AWS also sells hosted models.** No such call is in the list, and only the hosts `ec2` and `scheduler` in one region can be reached.
 
 Still open: the #443 record and D3, prices and spend (the cost reader), the network and its allow-list, the account runbook, and one real machine created, used and removed.
+
+## Google Cloud adapter (#1443, not connected)
+
+As for AWS: nothing calls it, nothing is approved, and it was tested only against a stand-in (`testing/fake-google.ts`). `google-api.ts` sends the listed calls and exchanges a service account's key for short tokens. `google.ts` creates, checks, removes and lists machines.
+
+- **The stop time is in the launch request.** Google deletes the machine and its disk at that time, so there is no moment without a stop.
+- **Accepted is not made.** The adapter waits for Google's result and passes on its short reason, for example `ZONE_RESOURCE_POOL_EXHAUSTED` when no such machine is free.
+- **A lost answer is safe.** The name is fixed by the machine's id, and an existing machine counts only if its label and end time match.
+- **A list with a silent zone is an error,** never a short list.
+- The machine gets no outside address and no Google identity, so it needs a NAT to reach the Worker.
+
+Permissions for the two service accounts: `compute.instances.create`, `.get`, `.delete`, `.setLabels`, `compute.disks.create`, `.delete`, `.list`, `.setLabels`, `compute.images.useReadOnly`, `compute.subnetworks.use` and `compute.zoneOperations.get` for the first, and `compute.instances.list`, `compute.disks.list`, `compute.addresses.list` and `compute.snapshots.list` for the reader. This list comes from reading, and Google has not checked it. **Google cannot limit a role by label**, so use a project that holds only the farm.

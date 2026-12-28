@@ -509,7 +509,16 @@ Waits varied with load, not with the change. Heads created between 15:00 and
 18:00 UTC mostly waited more than 20 minutes for their first job; those created
 after 18:00 waited under two.
 
-**Decision, 25 December 2026: three shards, still 35 minutes each.** Owner
+**Decision, 27 December 2026: four shards, still 35 minutes each.** Owner
+approved. On eight pull requests of 26 December the first two of the three shards
+took 27 to 34 minutes and the third 23 to 28, and one shard was cancelled at 35
+with no failed test, 241 of its 249 cases passed. Replayed from the test times of
+nine complete runs (721 to 724 cases), 28:19:25:28 puts the slowest shard at 23
+minutes of tests; an even split gives 28. The cost is one more runner for each
+full run and its set-up, in the same queue. Not yet measured: the effect on gate
+time.
+
+**Earlier decision, 25 December 2026: three shards, 35 minutes each.** Owner
 approved. The reason is the limit, not the time a pull request waits. By then
 both shards took 31 to 34 minutes, evenly split, and several runs were cancelled
 at 35 with no failed test. Replayed from measured times, 34:34:32 puts the

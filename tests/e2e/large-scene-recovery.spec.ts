@@ -299,3 +299,26 @@ for (const flow of ['small-dress', 'dress', 'loss-restart-in-flight', 'loss-rest
     }
   });
 }
+
+test('changing the view during a model download keeps the download', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  const { scene, key } = await seed(context, false);
+  let requests = 0, release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route(`**/api/assets/${key}`, async (route) => {
+    requests++;
+    const response = await route.fetch();
+    await gate;
+    await route.fulfill({ response }).catch(() => {}); // The page may have cancelled it.
+  });
+  await page.goto(`/studio/${scene.id}`);
+  await expect.poll(() => requests).toBe(1);
+  await page.getByRole('button', { name: /^Dress \d/ }).click();
+  await expect(page.getByLabel('Scene viewport')).toBeVisible();
+  // Time for the new view to ask for the model again, if it was going to.
+  await page.waitForTimeout(1_500);
+  release();
+  await expect.poll(() => tris(page), { timeout: 30_000 }).toBeGreaterThan(0);
+  await expect(page.getByText(/loading 1|1 model loading/i)).toHaveCount(0);
+  expect(requests).toBe(1);
+});

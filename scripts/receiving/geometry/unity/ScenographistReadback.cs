@@ -23,7 +23,8 @@ public static class ScenographistReadback
             return;
         }
         var json = new StringBuilder("{\"engine\":\"Unity\",\"version\":\"" + Application.unityVersion + "\",\"importer\":\"glTFast " + ImporterVersion() + "\",\"files\":{");
-        var files = Directory.GetFiles(Path.Combine(folder, "engine"));
+        // Unity adds a .meta beside each file when the folder is inside Assets. Those are not part of the package.
+        var files = System.Array.FindAll(Directory.GetFiles(Path.Combine(folder, "engine")), f => !f.EndsWith(".meta"));
         System.Array.Sort(files, System.StringComparer.Ordinal);
         for (int i = 0; i < files.Length; i++)
             json.Append(i > 0 ? "," : "").Append("\"engine/" + Path.GetFileName(files[i]) + "\":\"" + Digest(files[i]) + "\"");
@@ -39,7 +40,7 @@ public static class ScenographistReadback
                 min = Vector3.Min(min, p);
                 max = Vector3.Max(max, p);
             }
-            json.Append(first ? "" : ",").Append("{\"node\":\"" + filter.name + "\",\"min\":" + Row(min) + ",\"max\":" + Row(max) + "}");
+            json.Append(first ? "" : ",").Append("{\"node\":\"" + filter.name.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\",\"min\":" + Row(min) + ",\"max\":" + Row(max) + "}");
             first = false;
         }
         var added = new List<MeshCollider>();
@@ -66,7 +67,7 @@ public static class ScenographistReadback
 
     static string ImporterVersion()
     {
-        var info = UnityEditor.PackageManager.PackageInfo.FindForPackageName("com.unity.cloud.gltfast");
+        var info = UnityEditor.PackageManager.PackageInfo.FindForAssetPath("Packages/com.unity.cloud.gltfast");
         return info == null ? "unknown" : info.version;
     }
 
