@@ -18,6 +18,7 @@ export type AuditAction =
   | "admin.remove-plan"
   | "admin.end-access"
   | "admin.denied"
+  | "world.copy"
   | `fleet.${FleetAction}`;
 
 export interface AuditInput {

@@ -12,8 +12,14 @@ export interface EmulatedHeadset {
   hand: { x: number; y: number; z: number; yaw: number; pitch: number };
   stick: number;
   refuse: boolean;
+  /** The kind of session this device offers. */
+  mode: "immersive-vr" | "immersive-ar";
+  /** AR: the floor point under the middle of the screen, in the session's space, or null for no floor. */
+  floor: { x: number; y: number; z: number } | null;
   frames: number;
   select(): void;
+  /** The device moves the origin of its spaces, as after it finds itself again. */
+  resetSpace(): void;
   /** Average RGB of a grid over each eye, from the last frame. */
   eyes(): { left: number[]; right: number[] };
   /** The last frame as a PNG, left eye first. */
@@ -66,7 +72,9 @@ export function installEmulatedHeadset() {
       setTimeout(() => this.dispatchEvent(Object.assign(new Event("inputsourceschange"), { added: [this.source], removed: [], session: this })), 0);
     }
     updateRenderState(state: object) { Object.assign(this.renderState, state); }
-    async requestReferenceSpace(type: string) { return { type }; }
+    spaces: EventTarget[] = [];
+    async requestReferenceSpace(type: string) { const space = Object.assign(new EventTarget(), { type }); this.spaces.push(space); return space; }
+    async requestHitTestSource() { return { cancel() {} }; }
     requestAnimationFrame(cb: (time: number, frame: unknown) => void) { this.queue.set(this.next, cb); return this.next++; }
     cancelAnimationFrame(id: number) { this.queue.delete(id); }
     async end() {
@@ -86,6 +94,7 @@ export function installEmulatedHeadset() {
           transform: { position: { x: head.x, y: head.y, z: head.z }, orientation: { x: 0, y: Math.sin(head.yaw / 2), z: 0, w: Math.cos(head.yaw / 2) } },
           views: [eye("left"), eye("right")],
         },
+        getHitTestResults: () => headset.floor ? [{ getPose: () => ({ transform: { position: headset.floor!, matrix: matrix(headset.floor!.x, headset.floor!.y, headset.floor!.z, 0) } }) }] : [],
         getPose: () => ({ transform: { matrix: matrix(hand.x, hand.y, hand.z, hand.yaw, -hand.pitch) } }),
       };
     }
@@ -104,7 +113,8 @@ export function installEmulatedHeadset() {
   }
 
   const headset: EmulatedHeadset = {
-    sessions: 0, ended: 0, head: { x: 0, y: 1.6, z: 0, yaw: 0 }, hand: { x: 0.2, y: 1.2, z: -0.2, yaw: 0, pitch: 0 }, stick: 0, refuse: false, frames: 0,
+    sessions: 0, ended: 0, head: { x: 0, y: 1.6, z: 0, yaw: 0 }, hand: { x: 0.2, y: 1.2, z: -0.2, yaw: 0, pitch: 0 }, stick: 0, refuse: false, frames: 0, mode: "immersive-vr", floor: { x: 0, y: 0, z: -1 },
+    resetSpace() { current?.spaces.forEach((space) => space.dispatchEvent(new Event("reset"))); },
     select() { current?.dispatchEvent(Object.assign(new Event("select"), { inputSource: current.source, frame: current.frame() })); },
     eyes() {
       const read = (from: number) => {
@@ -128,11 +138,13 @@ export function installEmulatedHeadset() {
     },
   };
   Object.defineProperty(navigator, "xr", { configurable: true, value: {
-    isSessionSupported: async (mode: string) => mode === "immersive-vr",
-    async requestSession() {
+    isSessionSupported: async (mode: string) => mode === headset.mode,
+    async requestSession(_mode: string, init?: { domOverlay?: { root: unknown } }) {
       if (headset.refuse) throw new DOMException("Cancelled", "NotAllowedError");
       headset.sessions++;
-      return (current = new Session());
+      current = new Session();
+      if (headset.mode === "immersive-ar") Object.assign(current, { environmentBlendMode: "alpha-blend", ...(init?.domOverlay ? { domOverlayState: { type: "screen" } } : {}) });
+      return current;
     },
   } });
   Object.defineProperty(window, "XRWebGLLayer", { configurable: true, value: Layer });

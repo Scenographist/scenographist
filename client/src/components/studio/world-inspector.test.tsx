@@ -26,11 +26,13 @@ const world = (params: Partial<WorldParams>): SceneObject => ({
 });
 const sceneWith = (objects: SceneObject[]): Scene =>
   ({ id: "s1", projectId: "p1", title: "Lounge", discipline: "interior", revision: 3, settings: {}, bounds, objects }) as Scene;
-function mount(object: SceneObject, calls: string[] = [], priceFailure = false, unresolved = false) {
+function mount(object: SceneObject, calls: string[] = [], priceFailure = false, unresolved = false, capability?: object) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       calls.push(`${init?.method ?? "GET"} ${url}`);
+      if (url === "/api/capabilities" && capability)
+        return Response.json({ contract: "scenographist.capabilities/v1", capabilities: [{ id: "generation.world.worldlabs", ...capability }] });
       if (url.endsWith("/worlds/estimate")) return priceFailure
         ? new Response(JSON.stringify({ error: "price unavailable" }), { status: 503 })
         : Response.json(estimate);
@@ -521,4 +523,31 @@ it("edits yaw by field and quarter-turn buttons without adding a shortcut key (#
   fireEvent.click(right);
   expect(lastParams(ops).yaw).toBe(-90);
   expect(commands.filter((c) => c.id.startsWith("world-")).map((c) => c.key).sort()).toEqual([",", ".", "k", "shift+l"]);
+});
+
+describe("after the World API has ended", () => {
+  const ended = { state: "disabled", reason: "provider_ended", message: "World generation has ended. You can still add a scan of your own." };
+  it("offers only a scan, and says so, even with a verified price", async () => {
+    WORLD_PRICING.verified = true;
+    onTestFinished(() => { WORLD_PRICING.verified = false; });
+    const calls: string[] = [];
+    mount(world({ state: "failed", error: "Prompt was refused" }), calls, false, false, ended);
+    expect((await screen.findByTestId("world-ended")).textContent).toBe(ended.message);
+    expect(screen.getAllByRole("radio").map((r) => r.textContent)).toEqual(["Scan upload"]);
+    expect(screen.getByLabelText("Splat file")).toBeTruthy();
+    await waitFor(() => expect(calls.some((c) => c.endsWith("/w1/jobs"))).toBe(true));
+    expect(screen.queryByRole("button", { name: /Generate|Retry/ })).toBeNull();
+  });
+  it("keeps showing a finished world, and warns that a scan replaces it", async () => {
+    mount(world({ state: "succeeded", splatKey: "users/u/w.spz" }), [], false, false, ended);
+    expect((await screen.findByTestId("world-ended")).textContent).toContain("Adding a scan here replaces this world.");
+    expect(screen.getByLabelText("Scale")).toBeTruthy();
+  });
+  it("changes nothing while generation is merely not set up", async () => {
+    const calls: string[] = [];
+    mount(world({}), calls, false, false, { state: "unconfigured", reason: "setting_missing", message: "World generation is not set up here yet." });
+    await waitFor(() => expect(calls).toContain("GET /api/capabilities"));
+    expect(screen.queryByTestId("world-ended")).toBeNull();
+    expect(screen.getByLabelText("World prompt")).toBeTruthy();
+  });
 });

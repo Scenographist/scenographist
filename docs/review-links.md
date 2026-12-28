@@ -46,6 +46,21 @@ the web app's. Limits (wrangler.toml): strict 10/60 s, reads 120/60 s, assets
 600/60 s. The assets floor is set by the acceptance case of a 60-mesh take opened
 by three reviewers behind one address (180 reads plus snapshots).
 
+## What the reviewer is told
+
+- **After an answer** the page names who answered and says the answer is for that
+  take only. A request for changes also shows the words that were sent.
+- **Changing an answer.** Every decision is stored and the newest counts. The person
+  whose name is on the newest answer gets **Change my answer**; anyone else on the
+  link still gets both choices.
+- **Notes.** Only a request for changes carries a note. Cancel clears the typed
+  words, and the page sends no note with an approval.
+- **End date.** `link.expiresAt` is shown as "This link works until 1 Jan", with the
+  year when it is another year and the time when it is today. A link without an end
+  date says nothing.
+- **Ended link.** A revoked or expired link says that comments and answers already
+  given are kept. A link that was not found does not.
+
 ## Passwords
 
 The password is checked once, by `unlock`, with bcrypt (cost 10, roughly
@@ -189,6 +204,17 @@ at read time: the camera's position, looking down its axis to its focus
 distance, with its vertical field of view, named "<camera>, <focal length> mm".
 Studio edits stops with `ViewpointEditor`
 (`client/src/components/review/viewpoint-editor.tsx`).
+
+A walk in Guided can stand at the usual start, in the middle of each room, or at
+each scene-wide stop, standing or seated with the eyes at 1.20 m. The
+walk looks level and stands on the nearest floor, and says when that is
+not where the view was saved. "Save this view for reviewers"
+(`client/src/components/studio/scene-walk.tsx`) adds one scene-wide stop through
+the same `PUT`. Scene-wide stops are read when a link is opened, so links already
+sent, and links to older takes, show it too; the form says so before saving. The
+`PUT` replaces the whole list and has no revision check. The walk reads the list
+just before and again just after, and says when its own view is missing, but two
+tabs saving at the same moment can still lose a stop the other added.
 
 ## Presence
 
