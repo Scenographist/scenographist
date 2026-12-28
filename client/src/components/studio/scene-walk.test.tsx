@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Scene, SceneObject } from "@shared/scene";
 import { EXPERIENCE_KEY, newExperience } from "@shared/lens/experience/saved";
+import { PLAYBACK_SETTINGS_KEY } from "@shared/playback/score";
+import { seconds } from "@shared/playback/ticks";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient } from "@/lib/queryClient";
 import { SceneWalk } from "./scene-walk";
@@ -315,6 +317,22 @@ it("names what is ahead with F or its button, until the next step", async () => 
   expect(screen.queryByTestId("scene-walk-ahead")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "What is ahead?" }));
   expect(screen.getByTestId("scene-walk-ahead").textContent).toMatch(/Nothing is within reach|Ticket desk/);
+});
+
+it("walks where a cue has put things, not where the scene has them", async () => {
+  // The screen stands right in front, and the score begins with it 5 m to the side.
+  const score = { version: 1, frameRate: { num: 25, den: 1 }, durationTicks: seconds(60), loop: null,
+    tracks: [{ id: "aside", target: { kind: "object", id: "Screen" }, param: "move-x", base: 5 }],
+    cues: [{ id: "end", label: "End", order: 0, trigger: { type: "time", at: seconds(50) }, changes: [] }] };
+  walk({ scene: { ...scene, settings: { [PLAYBACK_SETTINGS_KEY]: score }, objects: [box("Screen", { position: { x: 0, y: 1, z: 4 }, size: { width: 4, height: 2, depth: 0.2 } })] } });
+  const start = view().position.z;
+  fireEvent.keyDown(window, { key: "w" });
+  await new Promise((r) => setTimeout(r, 900));
+  expect(view().position.z).toBeGreaterThan(4.3);
+  fireEvent.click(screen.getByRole("button", { name: "Play cues" }));
+  await waitFor(() => expect(view().position.z).toBeLessThan(3.8), { timeout: 3000 });
+  expect(start).toBe(5);
+  fireEvent.keyUp(window, { key: "w" });
 });
 
 it("jumps with J, Space off a button, and the Jump button, only in a game scene", async () => {
