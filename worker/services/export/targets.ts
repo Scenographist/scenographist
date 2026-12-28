@@ -16,6 +16,8 @@ export interface ExportTarget {
   reason?: string;
   /** Optional preset files must not change existing package manifests. */
   requiresExperience?: boolean;
+  /** Listed only for a scene with cables, for the same reason. */
+  requiresCables?: boolean;
 }
 
 export const EXPORT_TARGETS: ExportTarget[] = [
@@ -25,6 +27,7 @@ export const EXPORT_TARGETS: ExportTarget[] = [
   ...(["previs","stage","bim","engine"] as const).map(pack=>({id:`${pack}-materials`,pack,label:"Scene material assignments (JSON)",status:"Built in" as const,writers:["scene-materials"],reason:"Palette IDs, owner names and inherited part assignments. Provider texture files are unchanged."})),
   ...(["previs","stage","bim","engine"] as const).map(pack=>({id:`${pack}-timing`,pack,label:"Cues and sound sources (JSON, CSV)",status:"Built in" as const,writers:["timing"],reason:"The saved score and sound layout, with each source's position (#543). Recordings are not copied, and nothing here plays a cue in the receiving application."})),
   ...(["previs","stage","bim","engine"] as const).map(pack=>({id:`${pack}-package-info`,pack,label:"Package details (JSON)",status:"Built in" as const,writers:["package-info"],reason:"The source scene, take and revision, the release that wrote the files, each file's units and axes, every object's ID and origin, and what is left out (#543)."})),
+  ...(["previs","stage","bim","engine"] as const).map(pack=>({id:`${pack}-cables`,pack,label:"Cable schedule (CSV)",status:"Built in" as const,writers:["cable-schedule"],requiresCables:true,reason:"One row per cable with its ends and length, then totals by type (#1151). For planning only."})),
   { id: "previs-usd", pack: "previs", label: "USD scene (layout and asset layers)", status: "Built in", writers: ["usd-previs"], reason: "Written with the shared USD writer (#15): centimetres, Y up." },
   { id: "previs-models", pack: "previs", label: "Generated meshes (GLB)", status: "Built in", writers: ["models"] },
   { id: "previs-cameras", pack: "previs", label: "Cameras and lights as USD layers", status: "Built in", writers: ["usd-cameras-lights"], reason: "Film lens cameras (#15) and Stage lens fixtures (#16); each layer is written only when the scene has them." },

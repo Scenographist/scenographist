@@ -15,7 +15,9 @@ export interface Collider {
 }
 // Openings are holes (a door also cuts its wall, see doorways.ts), figures are scale references, lens objects
 // (cameras, fixtures, seats, bars) are not level geometry, and a world (#12)
-// is a visual-only splat whose box is the scene footprint, not a solid.
+// is a visual-only splat whose box is the scene footprint, not a solid. Equipment
+// that only marks a place (MARK_EQUIPMENT) has no body. Written out: the Blender
+// check (scripts/receiving/check_blender.py) has the same list and reads this one.
 const nonSolid = new Set([
   "world",
   "opening",
@@ -24,6 +26,8 @@ const nonSolid = new Set([
   "fixture",
   "lighting_position",
   "seating_block",
+  "rigging_point",
+  "cable",
 ]);
 /**
  * One collider per solid primitive, from kind and size. A ramp is a wedge

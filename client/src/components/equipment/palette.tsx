@@ -1,7 +1,7 @@
 // The production equipment palette (#1147): the same list in every scene type and mode.
 import type { SceneObject, SceneOp } from "@shared/scene";
 import type { LightingPositionParams } from "@shared/lens/stage/schema";
-import { EQUIPMENT, placeEquipment } from "@shared/equipment/catalogue";
+import { EQUIPMENT, placeCable, placeEquipment, placeHoist } from "@shared/equipment/catalogue";
 import { Button } from "@/components/ui/button";
 import type { PanelProps } from "@/components/studio/mode-panels";
 import { newId } from "@/components/lens/common";
@@ -23,12 +23,18 @@ const truss = (props: Pick<PanelProps, "scene" | "selected">): SceneOp[] => {
   return [{ ...op, object: { ...op.object, size, position: { ...op.object.position, y }, params: { ...(op.object.params as LightingPositionParams), type: "truss", height: y } } }];
 };
 const typed = (category: string): Item[] => EQUIPMENT.filter((e) => e.category === category)
-  .map((e) => ({ label: e.label, ops: ({ scene }) => [{ type: "add", object: placeEquipment(scene, e.key, newId(e.key)) }] }));
+  .map((e) => ({ label: e.label, ops: ({ scene, selected }) => (
+    e.kind === "hoist" ? placeHoist(scene, selected[0] ?? null, newId(e.key), newId("rigging-point"))
+    : [e.kind === "cable" ? placeCable(scene, e.key, newId(e.key), selected) : placeEquipment(scene, e.key, newId(e.key))]
+  ).map((object) => ({ type: "add", object })) }));
 const GROUPS: { title: string; items: Item[] }[] = [
   { title: "Sound", items: typed("Sound") },
   { title: "Projection", items: typed("Projection") },
   { title: "Screens", items: [...typed("Screens"), { label: "LED wall (curved)", ops: ({ scene }) => [ledWallOp(scene)] }] },
   { title: "Lighting", items: [{ label: "Lighting bar", ops: ({ scene }) => [barOp(scene)] }, { label: "Truss", ops: truss }, { label: "Hung light", ops: hungLight }] },
+  { title: "Rigging", items: typed("Rigging") },
+  { title: "Power and control", items: typed("Power and control") },
+  { title: "Cables", items: typed("Cables") },
   { title: "Camera and audience", items: [{ label: "Camera", ops: ({ scene }) => [cameraOp(scene)] }, { label: "Seating block", ops: ({ scene }) => [seatingOp(scene)] }] },
 ];
 export function EquipmentPalette({ scene, selected, onSelect, onEdit, disabled }: Omit<PanelProps, "onSelect"> & { onSelect: (id: string, extend: boolean) => void }) {
@@ -52,7 +58,7 @@ export function EquipmentPalette({ scene, selected, onSelect, onEdit, disabled }
             </div>
           </div>
         ))}
-        <p>Shapes and starting sizes are generic, not a maker's product. Set the real figures in the Inspector.</p>
+        <p>Shapes and starting sizes are generic, not a maker's product. Set the real figures in the Inspector. A hoist goes over the selected object, and a cable joins the first two selected.</p>
       </div>
     </details>
   );

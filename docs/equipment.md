@@ -10,8 +10,13 @@ Equipment is what a production hires or buys: loudspeakers, projectors, screens,
 | `projector` | Shortest, longest and set throw ratio, image shift, pixels, lumens (may be unknown) | Image size at 10 m |
 | `projection_surface` | Screen, gauze or scenery; projected from the front, behind or either side | |
 | `led_screen` | Cabinet size and cabinet pixels (pixels may be unknown) | Cabinet count, total pixels, pitch |
+| `truss` | Tower or corner; square, triangle or flat section | |
+| `rigging_point` | None | |
+| `hoist` | Type, one to four rigging points, what it lifts | Line lengths, lean, angle between legs |
+| `distribution` | Power distro, dimmer, network node or console; power outlets (may be unknown) | Cables in and out |
+| `cable` | Type, start, end, route height, allowance | Length, faults, total for its type |
 
-The palette also places the older kinds: camera, curved LED wall, lighting bar, truss, hung light and seating. Their settings did not change.
+The palette also places the older kinds: camera, curved LED wall, lighting bar, truss, hung light and seating. Their settings did not change. A straight truss is still a lighting position, because lights hang on that and move with it.
 
 ## Rules
 
@@ -21,8 +26,8 @@ The palette also places the older kinds: camera, curved LED wall, lighting bar, 
 - **Settings carry `version: 1`** and are flat, so the comparison of two takes can name what changed.
 - **Figures have a source.** They start as `generic` placeholders. `supplied` and `measured` need a reference.
 - **Shapes are made by our code.** No maker's model, name or figure is used.
-- **Playing area:** loudspeakers and projectors may stand outside it. Screens must fit inside.
-- **Dress this blockout** skips these four kinds, so no credits are spent on them.
+- **Playing area:** everything except screens may stand outside it. Screens must fit inside.
+- **Dress this blockout** skips these kinds, so no credits are spent on them.
 
 ## Projected image (#1149)
 
@@ -63,13 +68,26 @@ The angles are nominal and the lines are straight. Level, frequency, reflections
 
 The code is `shared/equipment/coverage.ts` and `client/src/components/sound/studio-sound.tsx`.
 
+## Truss, rigging and cables (#1151)
+
+Everything here is for planning only. It is not a rigging, structural or electrical check. No load, strength or current is worked out: that waits for [#1190](https://github.com/Scenographist/scenographist/issues/1190).
+
+- **Truss** is drawn as tubes inside the object's own size. A straight truss drawn at 0.1 m used to look 0.3 m deep; now it shows its real size.
+- **Hoist:** added with an object selected, it goes 0.5 m above that object with a point over it. Two to four points make a bridle. Lines are straight, and moving the load does not move the hoist.
+- **Cable:** added with two objects selected, it joins them in that order. It goes from the first object's centre to its route height, along, and up to the second. It can also pass through its own position. Length is that line plus the allowance.
+- **Faults a cable reports:** an end that is not chosen or no longer in the scene, both ends on one object, a loop of power cables, and more power cables from a unit than its outlets.
+
+A package for a scene with visible cables holds `rigging/cable-schedule.csv`: one row per cable, then a total for each type. A cable without both ends has no length and is counted as unmeasured. It is a separate file from the Power/AV schedule, which lists devices of an experience plan and needs one.
+
+The code is `shared/equipment/rigging.ts` and `cable-schedule.ts`.
+
 ## Tags
 
 An experience plan can tag a box as equipment. A box tagged projection, audio, LED screen, or audio and video offers the typed kinds it may stand for. The change keeps the object's ID, size, place and tag, and is one undo. A box with a generated model, parts or a lock gets no offer.
 
 ## Exports
 
-Every format writes these kinds as plain boxes at their real size and place, with the object ID where the format has one. The type and settings are not in the files, and the pack notes say so. Carrying them is [#1156](https://github.com/Scenographist/scenographist/issues/1156).
+Cables are not drawn in any format, and the pack notes say so. Every format writes the other kinds as plain boxes at their real size and place, with the object ID where the format has one. The type and settings are not in the files, and the pack notes say so. Carrying them is [#1156](https://github.com/Scenographist/scenographist/issues/1156).
 
 ## Not covered
 

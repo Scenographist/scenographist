@@ -7,6 +7,7 @@
  * writes are in collision.ts: there a stair is one box and a drawn volume is solid.
  * A look at the scene from inside, not an accessibility or egress check.
  */
+import { MARK_EQUIPMENT } from "../../equipment/kinds";
 import { composeNativeWorld, NATIVE_COMPOSITION_KEY } from "../../native/composition";
 import { compileNativeRecipe } from "../../native/recipe";
 import { partVisible } from "../../part-tree";
@@ -67,7 +68,7 @@ function solidOf(centre: Vec3, edges: [Vec3, Vec3, Vec3], deck = false): WalkSol
 
 interface LocalBox { min: Vec3; max: Vec3 }
 const whole = ({ width: w, height: h, depth: d }: SceneObject["size"]): LocalBox => ({ min: { x: -w / 2, y: -h / 2, z: -d / 2 }, max: { x: w / 2, y: h / 2, z: d / 2 } });
-const NOT_SOLID = new Set(["world", "opening", "figure", "camera", "fixture", "lighting_position", "seating_block", "volume"]);
+const NOT_SOLID = new Set<string>([...MARK_EQUIPMENT, "world", "opening", "figure", "camera", "fixture", "lighting_position", "seating_block", "volume"]);
 const DECKS = new Set(["platform", "stepped_platform"]);
 
 /** The doorways that lie in a wall: its children, and those drawn into it that have no parent yet. */
