@@ -125,7 +125,8 @@ describe("what reaches the scene", () => {
     expect(scene.objects.map((o) => o.name).sort()).toEqual(
       ["Chorus marker 1", "Chorus marker 2", "Chorus marker 3", "Chorus marker 4", "Platform 1", "Platform 2"],
     );
-    expect(scene.revision).toBe(1);
+    // The objects, then Take 1 made current.
+    expect(scene.revision).toBe(2);
   });
 
   it("refuses an edit whose supplied dimension no longer matches its cited brief text, and confirms the corrected one", async () => {
