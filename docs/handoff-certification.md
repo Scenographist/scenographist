@@ -40,7 +40,7 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #41 | Hosted CAD provider items in the checklist | Open | The owner's 22 December direction replaces them. The issue text needs the owner's edit. |
 | #373 | Starter parts made, edited and frozen without a hosted provider | Checked | `native-starter-edit.spec.ts`, `native-starter`, `client/src/lib/native-geometry.test.ts` |
 | #373 | Bounds, normals, UVs, materials, hashes, bad input | Checked | `client/src/lib/native-geometry.test.ts`, `native-cad-glb.test.ts` beside it |
-| #373 | An exhibition entrance, a game corridor and a film flat built from the kit | Open | Panel, frame and platform exist. I found no corridor or film flat. |
+| #373 | An exhibition entrance, a game corridor and a film flat built from the kit | Checked | `native-layouts`, `native-layouts.spec.ts` at two sizes |
 | #374 | Takes hold full inputs, A and B keep their own bytes, owner only | Checked | `native-frozen-take` |
 | #374 | Publishing twice, or after a lost reply, gives one receipt | Checked | `take-publish`, `take-publication-retry` |
 | #374 | Textures, collision and imported meshes in the frozen take, a missing file stops the freeze, a labelled proxy can be chosen | Checked | `native-frozen-files`, `frozen-cells` |
@@ -51,7 +51,7 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #378 | Over-budget input names the feature | Checked | `cad-persistence`: six oversized parts, through preview and save. The issue is closed. |
 | #379 | Copies, groups, shared edits, overrides, stale or locked edits | Checked | `native-linked-copies.spec.ts` at two sizes, `client/src/lib/native-composition.test.ts` |
 | #379 | Old world files keep their placement | Checked | `world-placement`, `world-export-placement` |
-| #379 | Exhibition, corridor and film set layouts to start from | Open | Not built. |
+| #379 | Exhibition, corridor and film set layouts to start from | Checked | `native-layouts`, `native-layouts.spec.ts` at two sizes |
 | #380 | 60 second replay at 30 and 90 updates, pause, seek, loop | Checked | `playback-score48`, `playback-replay`, `playback-engine`, `playback-continuity`, `playback-score` |
 | #380 | One clock in the whole app, and a frame rate the designer can change | Open | Studio and `native/render` still use the first tick rate, and nothing changes a score's frame rate. |
 | #381 | Compatible scheduling and expired leases | Part | `fleet-leases`, `fleet-fairness`, `fleet-recovery` against a local fixture. No machine was used. |
