@@ -49,6 +49,7 @@ import messageRoutes from "./routes/messages";
 import taskRoutes from "./routes/tasks";
 import assetRoutes from "./routes/assets";
 import briefDraftRoutes from "./routes/briefDrafts";
+import sessionRoutes from "./routes/account-sessions";
 import billingRoutes from "./routes/billing";
 import generationRoutes from "./routes/generation";
 import dressRoutes from "./routes/dress";
@@ -203,6 +204,7 @@ export function createApp(
   app.route("/", accountRoutes);
   app.route("/", pricingRoutes);
   app.route("/", authRoutes);
+  app.route("/", sessionRoutes);
   app.route("/", adminRoutes);
   app.route("/", fleetRoutes);
   app.route("/", projectRoutes);
