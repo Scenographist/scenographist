@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-11",
+  "date": "2026-12-27",
   "kind": "offline-fixture",
   "issue": 387,
   "notAcceptance": "Fixture evidence from Scenographist's own offline renderer on synthetic impulse signals. Not a browser measurement, not a physical speaker or headphone check, and not a room measurement.",
@@ -30,7 +30,7 @@
         1.6,
         -2
       ],
-      "balanceDb": -12.608884
+      "balanceDb": -7.655514
     },
     "mirroredRightSource": {
       "position": [
@@ -38,10 +38,10 @@
         1.6,
         -2
       ],
-      "balanceDb": 12.608884
+      "balanceDb": 7.655514
     },
     "mirrorErrorDb": 0,
-    "bothSourcesBalanceDb": -0.000001
+    "bothSourcesBalanceDb": 0
   },
   "distance": {
     "nearM": 1,
@@ -56,22 +56,22 @@
       {
         "fromX": -6,
         "toX": -3,
-        "balanceDb": 14.76385
+        "balanceDb": 9.697742
       },
       {
         "fromX": -3,
         "toX": 0,
-        "balanceDb": 2.769394
+        "balanceDb": 2.215082
       },
       {
         "fromX": 0,
         "toX": 3,
-        "balanceDb": -2.421435
+        "balanceDb": -1.955014
       },
       {
         "fromX": 3,
         "toX": 6,
-        "balanceDb": -13.908636
+        "balanceDb": -9.247113
       }
     ]
   },

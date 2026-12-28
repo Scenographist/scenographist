@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
+import { EXPERIENCE_KEY, newExperience } from '../../shared/lens/experience/saved';
 import { fixtureOwner } from './fixture-auth';
 
 // Walking any scene at eye height without leaving Guided (#5). Synthetic data only.
@@ -127,4 +128,95 @@ test('a take thumbnail made during a walk is the take from its own camera', asyn
   }
   expect(pictures[0].length).toBeGreaterThan(1000);
   expect(pictures[1].equals(pictures[0])).toBe(true);
+});
+
+for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) test(`a place to stand is chosen and its view reaches a link already sent at ${size.width}`, async ({ browser, baseURL }, info) => {
+  test.setTimeout(120_000);
+  const phone = size.width < 640;
+  const context = await browser.newContext({ baseURL, viewport: size, hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();
+    await fixtureOwner(context, 'guided-walk-place');
+    const made = await stage(context);
+    const plan = { ...newExperience(made, 'exhibition-event'), zones: [{ id: 'foyer', name: 'Foyer', kind: 'experience', outline: [{ x: 1, z: 1 }, { x: 5, z: 1 }, { x: 5, z: 5 }, { x: 1, z: 5 }], objectIds: [], notes: '' }] };
+    const planned = await context.request.post(`/api/scenes/${made.id}/ops`, { data: { baseRevision: made.revision, ops: [{ type: 'set scene setting', key: EXPERIENCE_KEY, value: plan }] } });
+    expect(planned.status(), await planned.text()).toBe(200);
+    const scene = await planned.json() as Scene;
+    expect((await context.request.post(`/api/scenes/${scene.id}/takes`, { data: { name: 'Sent' } })).status()).toBe(201);
+    const link = await (await context.request.post(`/api/scenes/${scene.id}/review-links`, { data: { access: 'view' } })).json() as { path: string };
+    // Keeping the take counts as a revision of its own.
+    const revision = async () => (await (await context.request.get(`/api/scenes/${scene.id}`)).json() as Scene).revision, before = await revision();
+    const writes: string[] = [];
+    page.on('request', (r) => { if (r.method() !== 'GET' && r.url().includes('/api/')) writes.push(`${r.method()} ${new URL(r.url()).pathname}`); });
+    await page.goto(`/studio/${scene.id}?workspace=guided`);
+    await page.getByRole('button', { name: 'Walk the stage' }).click();
+    const walk = page.getByRole('group', { name: 'Walking the scene' });
+    if (phone) await walk.getByRole('button', { name: 'Place and view' }).tap();
+    const usual = await shot(page);
+    await walk.getByRole('combobox', { name: /Stand at/ }).click();
+    await page.getByRole('option', { name: 'Foyer' }).click();
+    await expect(walk.getByTestId('scene-walk-place')).toContainText('Foyer');
+    expect((await shot(page)).equals(usual)).toBe(false);
+    await walk.getByRole('button', { name: 'Seated, 1.20 m' }).click();
+    await expect(walk.getByTestId('scene-walk-place')).toContainText('eye height 1.2 m');
+    if (phone) for (const control of await walk.locator('button').all()) { const b = (await control.boundingBox())!; expect(Math.min(b.width, b.height)).toBeGreaterThanOrEqual(44); }
+    await info.attach(`place-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
+    await walk.getByRole('button', { name: 'Save this view for reviewers' }).click();
+    await expect(walk).toContainText('links you have sent already');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width);
+    expect((await new AxeBuilder({ page }).include('[data-testid="scene-walk"]').analyze()).violations.map((v) => v.id)).toEqual([]);
+    await info.attach(`save-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
+    await walk.getByRole('button', { name: 'Save view' }).click();
+    await expect(walk).toContainText('“Foyer view, seated” is saved');
+    // Only the review stops changed, not the scene.
+    expect(writes).toEqual([`PUT /api/scenes/${scene.id}/viewpoints`]);
+    expect(await revision()).toBe(before);
+    const reviewer = await browser.newContext({ baseURL, viewport: size, reducedMotion: 'reduce' });
+    try {
+      const review = await reviewer.newPage();
+      await review.goto(link.path);
+      await review.getByRole('navigation', { name: 'Guided viewpoints' }).getByRole('button', { name: 'Foyer view, seated' }).click();
+      await review.waitForTimeout(1000);
+      await info.attach(`review-${size.width}`, { body: await review.screenshot(), contentType: 'image/png' });
+    } finally { await reviewer.close(); }
+  } finally { await context.close(); }
+});
+
+for (const size of [{ width: 667, height: 375 }, { width: 844, height: 390 }, { width: 320, height: 568 }]) test(`the opened place and view part stays inside the scene at ${size.width} by ${size.height}`, async ({ browser, baseURL }, info) => {
+  test.setTimeout(90_000);
+  const context = await browser.newContext({ baseURL, viewport: size, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();
+    await fixtureOwner(context, 'guided-walk-sideways');
+    const scene = await stage(context);
+    await page.goto(`/studio/${scene.id}?workspace=guided`);
+    await page.getByRole('button', { name: 'Walk the stage' }).tap();
+    const walk = page.getByRole('group', { name: 'Walking the scene' }), more = walk.getByRole('button', { name: 'Place and view' });
+    await more.tap();
+    await walk.getByRole('button', { name: 'Seated, 1.20 m' }).tap();
+    await walk.getByRole('button', { name: 'Save this view for reviewers' }).tap();
+    await info.attach(`form-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
+    await expect(walk.getByText(/links you have sent already/)).toBeInViewport({ ratio: 1 });
+    const inside = async () => {
+      const area = (await page.getByTestId('guided-scene').boundingBox())!, panel = (await walk.boundingBox())!;
+      expect(panel.y).toBeGreaterThanOrEqual(area.y);
+      expect(panel.y + panel.height).toBeLessThanOrEqual(area.y + area.height);
+      // On its side a phone is too low to leave some of the scene over the panel.
+      if (size.height >= 500) expect(panel.height).toBeLessThanOrEqual(area.height * .81);
+      for (const name of ['Place and view', 'Walk forward', 'Stop walking']) await walk.getByRole('button', { name }).tap({ trial: true });
+    };
+    await inside();
+    // What is scrolled away is still in reach, and a refusal is brought into sight.
+    await walk.getByRole('combobox', { name: /Stand at/ }).tap({ trial: true });
+    await page.route('**/viewpoints', (route) => route.request().method() === 'PUT' ? route.fulfill({ status: 503, json: { error: 'Not now' } }) : route.continue());
+    await walk.getByRole('button', { name: 'Save view' }).tap();
+    await expect(walk.getByRole('alert')).toBeInViewport({ ratio: 1 });
+    await info.attach(`failed-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
+    await inside();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width);
+    await more.tap();
+    await expect(walk.getByRole('combobox')).toBeHidden();
+    await walk.getByRole('button', { name: 'Stop walking' }).tap();
+    await expect(walk).toHaveCount(0);
+  } finally { await context.close(); }
 });

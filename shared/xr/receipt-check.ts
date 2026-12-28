@@ -4,6 +4,7 @@
  * accepts a run: `accepted` is always false, because that is the owner's decision.
  */
 import { z } from "zod";
+import { MAX_FLOOR_TILT_DEG, TOLERANCES, type Use } from "./calibration";
 
 const text = z.string().trim().min(2).max(500).refine(v => !/^(unknown|none|n\/?a|tbd|todo|test|example|other)$/i.test(v.trim()), "Name it");
 /** A named physical thing. Emulators, mocks and headless browsers are not one. */
@@ -34,9 +35,11 @@ const arRun = z.object({
   ...run, kind: z.literal("ar"),
   declared: z.object({ at: when, driftM: limit, orientationDeg: limit }).strict(),
   receipt: z.object({
-    format: z.literal("scenographist.ar-receipt/1"), kind: z.literal("device"), takeId: text, calibrationId: text, supersedes: z.string().nullable(),
+    format: z.literal("scenographist.ar-receipt/2"), kind: z.literal("device"), takeId: text, calibrationId: text, supersedes: z.string().nullable(),
     references: z.array(z.object({ id: z.string().min(1).max(200), method: text, unit: z.string().min(1), accuracyM: amount }).strict()).length(2),
-    use: text, toleranceM: limit, declaredAt: when, floorTiltDeg: amount, initialCheckpointM: amount, afterWalkCheckpointM: amount, driftM: amount,
+    use: z.enum(Object.keys(TOLERANCES) as [Use, ...Use[]]), toleranceM: limit, declaredAt: when, floorTiltDeg: amount, initialCheckpointM: amount, afterWalkCheckpointM: amount,
+    marks: z.object({ distanceErrorM: amount, heightErrorM: amount, pointingM: limit }).strict(), surveyFit: z.object({ distanceErrorM: amount, heightErrorM: amount }).strict(),
+    initialHeightErrorM: amount, afterWalkHeightErrorM: amount, initialSurveyErrorM: amount, afterWalkSurveyErrorM: amount, driftM: amount,
     orientationErrorDeg: z.number().finite(), uncertaintyM: amount, verdict: z.enum(["pass", "fail", "inconclusive"]), trackingLossEvents: count, realignments: count,
     device: real, browser: real, operator: real, observedAt: when, captureRef: text,
   }).strict(),
@@ -71,8 +74,19 @@ export function checkXrRun(raw: unknown): RunCheck {
     need(a.takeId === r.take.id, "The receipt names another take");
     need(a.references[0].id !== a.references[1].id, "Two different surveyed references are needed");
     // The verdict is worked out again, so an edited one does not count.
-    expect(a.initialCheckpointM + a.uncertaintyM <= a.toleranceM, "The first checkpoint is not inside tolerance once its uncertainty is added");
-    expect(a.afterWalkCheckpointM + a.uncertaintyM <= a.toleranceM, "The checkpoint after the walk is not inside tolerance once its uncertainty is added");
+    expect(Math.max(a.initialCheckpointM, a.initialHeightErrorM, a.initialSurveyErrorM) + a.uncertaintyM <= a.toleranceM, "The first checkpoint is not inside tolerance once its uncertainty is added");
+    expect(Math.max(a.afterWalkCheckpointM, a.afterWalkHeightErrorM, a.afterWalkSurveyErrorM) + a.uncertaintyM <= a.toleranceM, "The checkpoint after the walk is not inside tolerance once its uncertainty is added");
+    expect(a.toleranceM === TOLERANCES[a.use], `The tolerance for ${a.use} is ${TOLERANCES[a.use]} m, not ${a.toleranceM} m`);
+    const worst = (e: { distanceErrorM: number; heightErrorM: number }) => Math.max(e.distanceErrorM, e.heightErrorM), slack = 1e-9;
+    // The limits below grow with both accuracies, so neither may be larger than the uncertainty it is part of.
+    const surveyM = Math.max(...a.references.map(x => x.accuracyM));
+    expect(Math.hypot(surveyM, a.marks.pointingM) <= a.uncertaintyM + slack, "The survey and pointing accuracies are larger than the uncertainty that includes them");
+    expect(a.floorTiltDeg <= MAX_FLOOR_TILT_DEG, `A floor tilted ${a.floorTiltDeg}° can't be calibrated on`);
+    expect(worst(a.marks) <= a.toleranceM + 2 * a.marks.pointingM + slack, "The pointed marks don't agree with the survey");
+    expect(worst(a.surveyFit) <= a.toleranceM + 2 * surveyM + slack, "The survey doesn't agree with the take");
+    // The errors are measured from one place, so they bound how far the check can have moved.
+    const least = Math.max(Math.abs(a.afterWalkSurveyErrorM - a.initialSurveyErrorM), Math.hypot(a.afterWalkCheckpointM - a.initialCheckpointM, a.afterWalkHeightErrorM - a.initialHeightErrorM)), most = Math.hypot(a.afterWalkCheckpointM + a.initialCheckpointM, a.afterWalkHeightErrorM + a.initialHeightErrorM);
+    expect(a.driftM >= least - slack && a.driftM <= most + slack, `A movement of ${a.driftM} m contradicts the two checks`);
     expect(a.verdict === "pass", `The recorded verdict is ${a.verdict}`);
     expect(a.driftM <= d.driftM, `Drift ${a.driftM} m is above the declared ${d.driftM} m`);
     expect(Math.abs(a.orientationErrorDeg) <= d.orientationDeg, `Heading error ${a.orientationErrorDeg}° is above the declared ${d.orientationDeg}°`);
