@@ -120,6 +120,23 @@ describe("walking a scene", () => {
     for (const [height, depth] of [[1, 12], [0.3, 12], [1, 11]])
       expect(start(scene([object({ id: "deck", kind: "platform", position: { x: 0, y: height / 2, z: 0 }, size: { width: 20, height, depth } })]))).toMatchObject({ x: 0, y: height, z: 5 });
   });
+  it("starts at a chosen place instead, on the level it was saved from, or at the nearest free one", () => {
+    const route = { ...newExperience({ bounds }, "exhibition-event"), routes: [{ id: "r", name: "Route", points: [{ x: -8, z: 3 }, { x: -4, z: 3 }], targetWidthM: 1, assumedSpeedMps: null, waypointIds: ["a", "b"], segmentIds: ["s"], zoneIds: [], stopIds: [] }] };
+    const upper = object({ id: "upper", kind: "platform", position: { x: 0, y: 2.9, z: 0 }, size: { width: 6, height: 0.2, depth: 6 } }), crate = object({ id: "crate", kind: "box", position: { x: 6, y: 1, z: 0 }, size: { width: 1, height: 2, depth: 1 } });
+    const scene = { objects: [upper, crate], bounds, settings: { [EXPERIENCE_KEY]: route } }, list = walkSolids(scene);
+    const at = (place?: Parameters<typeof walkStart>[3]) => walkStart(scene, list, WALKER, place);
+    expect(at()).toMatchObject({ x: -8, z: 3 });
+    // A plain place is on the floor and looks upstage, not along the route.
+    expect(at({ x: 0, z: 0 })).toEqual({ x: 0, y: 0, z: 0, yaw: 0 });
+    // Standing, then seated, on the upper floor; under it; and far above, which is the floor again.
+    expect(at({ x: 0, z: 0, eye: 4.6, toward: { x: 3, z: 0 } })).toMatchObject({ y: 3, yaw: -90 });
+    expect(at({ x: 0, z: 0, eye: 4.2 })).toMatchObject({ y: 3 });
+    expect(at({ x: 0, z: 0, eye: 1.6 })).toMatchObject({ y: 0 });
+    expect(at({ x: 0, z: 0, eye: 20 })).toMatchObject({ y: 0 });
+    const beside = at({ x: 6, z: 0 })!;
+    expect(Math.hypot(beside.x - 6, beside.z)).toBeGreaterThan(0.7);
+    expect(at({ x: 40, z: 0 })).toMatchObject({ x: 10, z: 0 });
+  });
   it("uses the game's own player in a game scene", () => {
     expect(walkerFor({ discipline: "stage", settings: {} })).toBe(WALKER);
     expect(walkerFor({ discipline: "game", settings: {} })).toMatchObject({ eyeHeight: 1.65, fast: 6, speed: 3 });

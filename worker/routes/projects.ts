@@ -131,17 +131,20 @@ projects.get("/api/projects", async (c) => {
   return c.json(limit === undefined ? items : { ...page, items } satisfies Page<ProjectListItem>);
 });
 
-projects.get("/api/projects/:id", async (c) => {
-  const row = await ownedProject(c.env.DB, c.req.param("id"), c.get("userId"));
-  const scene = await c.env.DB.prepare(`SELECT MAX(updated_at) AS at FROM scenes WHERE project_id = ? AND user_id = ? AND ${liveScene("scenes.id")}`)
+/** The project with its status and time as read: both also follow its scenes (#1087, #353). */
+async function asRead(db: D1Database, row: ProjectRow) {
+  const scene = await db.prepare(`SELECT MAX(updated_at) AS at FROM scenes WHERE project_id = ? AND user_id = ? AND ${liveScene("scenes.id")}`)
     .bind(row.id, row.user_id)
     .first<{ at: string | null }>();
-  return c.json(toProject({
+  return toProject({
     ...row,
     status: row.status === "draft" && scene?.at ? "active" : row.status,
     updated_at: scene?.at && scene.at > row.updated_at ? scene.at : row.updated_at,
-  }));
-});
+  });
+}
+
+projects.get("/api/projects/:id", async (c) =>
+  c.json(await asRead(c.env.DB, await ownedProject(c.env.DB, c.req.param("id"), c.get("userId")))));
 
 /** Plan ordering, for comparing a requested chatType against what's paid for. */
 const TIER_RANK: Record<string, number> = { concept: 0, studio: 1, production: 2 };
@@ -232,7 +235,7 @@ projects.patch("/api/projects/:id", async (c) => {
     .first<ProjectRow>();
 
   if (!row) throw notFound("Project not found");
-  return c.json(toProject(row));
+  return c.json(await asRead(c.env.DB, row));
 });
 
 projects.delete("/api/projects/:id", async (c) => {

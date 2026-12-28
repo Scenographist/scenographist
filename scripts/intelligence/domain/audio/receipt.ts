@@ -214,7 +214,7 @@ function caseList(p: Product) {
   // Listener at head height facing −Z (Y up, right-handed, right = +X).
   const head: [number, number, number] = [0, 1.6, 0];
   const pose = p.listenerFromCamera({ position: head, target: [0, 1.6, -1] });
-  const place = { ...model, listener: head.join(','), forward: '0,0,-1', up: '0,1,0' };
+  const place = { ...model, panLaw: 'angle', listener: head.join(','), forward: '0,0,-1', up: '0,1,0' };
   const sources: Array<[string, [number, number, number]]> = [
     ['right-2m', [2, 1.6, 0]], ['left-2m', [-2, 1.6, 0]], ['ahead-3m', [0, 1.6, -3]], ['behind-3m', [0, 1.6, 3]],
     ['front-right-45', [1, 1.6, -1]], ['above-5m', [0, 6.6, 0]], ['far-right', [80, 1.6, 0]], ['at-listener', [0, 1.6, 0]],
@@ -291,8 +291,8 @@ function caseList(p: Product) {
     });
     for (const i of idx) {
       const [l, r] = exp.get(i)!;
-      add(`render.amp.${rate}.${i}.left`, 'render.amplitude', rate, { ...setup, sample: i }, Math.fround(l), () => get().left[i]);
-      add(`render.amp.${rate}.${i}.right`, 'render.amplitude', rate, { ...setup, sample: i }, Math.fround(r), () => get().right[i]);
+      add(`render.amp.${rate}.${i}.left`, 'render.amplitude', rate, { ...setup, sample: i, channel: 'left' }, Math.fround(l), () => get().left[i]);
+      add(`render.amp.${rate}.${i}.right`, 'render.amplitude', rate, { ...setup, sample: i, channel: 'right' }, Math.fround(r), () => get().right[i]);
     }
   }
 

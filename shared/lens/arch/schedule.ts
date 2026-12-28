@@ -1,5 +1,6 @@
 // Furniture, fixtures and equipment schedule and finishes board (#18).
 // handoff-packages (#20) calls scheduleRows for the schedule CSV.
+import { csvGuard } from "../../csv-guard";
 import { resized } from "../../resize";
 import { materialName, paletteOf, SceneValidationError, type Scene, type SceneObject, type SceneOp, type SceneViolation } from "../../scene";
 import { isFurniture } from "./plan";
@@ -62,7 +63,7 @@ export function scheduleRows(objects: SceneObject[]): ScheduleRow[] {
 }
 export function scheduleCsv(rows: ScheduleRow[], scene?: Pick<Scene,'settings'>) {
   const cell = (v: string | number | null) => {
-    const s = v === null ? "" : String(v);
+    const s = v === null ? "" : typeof v === "string" ? csvGuard(v) : String(v);
     return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const dimension = (v: number) => v !== 0 && Math.abs(v) < 0.001 ? String(v) : v.toFixed(3);

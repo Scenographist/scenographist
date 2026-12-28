@@ -5,6 +5,7 @@
  * scene-materials contributor's output). Nothing is stored, sent or routed;
  * a live route or connector would be a separate, owner-gated change.
  */
+import { equipmentRecord } from "../../../shared/equipment/record";
 import { materialManifest, surfaceMaterial } from "../../../shared/materials";
 import { effectiveMaterialKey, paletteOf, type Scene } from "../../../shared/scene";
 import {
@@ -62,6 +63,7 @@ export function publicationOutline(snapshot: Scene): Pick<PublicationManifest, "
       materialId: surfaceMaterial(snapshot, o)?.id ?? null,
       layoutNode,
       assetRef: o.asset,
+      ...(equipmentRecord(o) ? { equipment: equipmentRecord(o)! } : {}),
     })),
     materials: [...used.values()].sort((a, b) => (a.id < b.id ? -1 : 1)),
   };
