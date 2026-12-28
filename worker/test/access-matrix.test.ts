@@ -114,6 +114,8 @@ const ACCESS: Record<string, Access> = {
   "GET /api/admin/fleet": "admin",
 
   "POST /api/logout": "session",
+  "GET /api/account/sessions": "session",
+  "POST /api/account/sessions/end-others": "session",
   "GET /api/projects": "session",
   "POST /api/projects": "session",
   "POST /api/scenes/create": "session",
@@ -166,6 +168,8 @@ const ACCESS: Record<string, Access> = {
   "GET /api/projects/:id/estimates": "owner",
   "POST /api/projects/:id/estimates": "owner",
   "GET /api/projects/:id/estimates/:estimateId": "owner",
+  "GET /api/projects/:id/estimates/:estimateId/decisions": "owner",
+  "POST /api/projects/:id/estimates/:estimateId/decisions": "owner",
   "GET /api/projects/:id/estimates/:estimateId/handoff/:format": "owner",
   "GET /api/projects/:id/brief-draft": "owner",
   "PUT /api/projects/:id/brief-draft": "owner",
@@ -220,6 +224,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/feed": "session",
   "POST /api/requests": "session",
   "POST /api/scenes/:id/commands/propose": "owner",
+  "POST /api/scenes/:id/commands/recheck": "owner",
   "POST /api/scenes/:id/commands/apply": "owner",
   "POST /api/scenes/:id/workspace-edit/preview": "owner",
   "POST /api/scenes/:id/workspace-edit/apply": "owner",
@@ -544,6 +549,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "POST /api/projects/:id/versions": { description: "changed" },
     "POST /api/projects/:id/scenes": { title: "changed" },
     "POST /api/projects/:id/estimates": estimate("changed"),
+    "POST /api/projects/:id/estimates/:estimateId/decisions": { number: 1, decision: "returned", note: "changed" },
     "PUT /api/projects/:id/brief-draft": { baseVersion: 1, mutationId: "draft-two", brief: "changed", discipline: null, references: [] },
     "POST /api/projects/:id/brief-draft/assertions": {
       baseVersion: 1, mutationId: crypto.randomUUID(),
@@ -563,6 +569,9 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "PUT /api/scenes/:id": { baseRevision: revision, objects: [] },
     "POST /api/scenes/:id/ops": { baseRevision: revision, ops: [{ type: "remove", id: "wall" }] },
     "POST /api/scenes/:id/commands/propose": { instruction: "changed" },
+    "POST /api/scenes/:id/commands/recheck": {
+      instruction: "changed", calls: [{ tool: "remove", input: { id: "wall" } }], reader: "model", baseRevision: revision,
+    },
     "POST /api/scenes/:id/commands/apply": { instruction: "changed", calls: [{ tool: "remove", input: { id: "wall" } }] },
     "POST /api/scenes/:id/workspace-edit/preview": { baseRevision: revision, action: widen },
     "POST /api/scenes/:id/materials/init": { baseRevision: revision },

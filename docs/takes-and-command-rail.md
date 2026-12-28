@@ -45,6 +45,47 @@ the card. The card counts the selection, labels free local edits against
 credit-priced regeneration and explains the dashed ghosts. A rail console row
 opens the take it saved, and its undo says it reverts only that command.
 
+How a request is read (`POST /api/scenes/:id/commands/propose`):
+
+- Fixed rules read it first (`worker/services/ruleProposal.ts`; the forms are in
+  [offline-workflow.md](offline-workflow.md)). They call no model, and propose
+  only free changes to one existing object. The answer says `reader: "rules"`.
+- With no rows, `reason` is a fixed code and `message` is the sentence to show:
+  one question, or `not-read` with what can be asked. `examples` then holds up
+  to three requests on this scene's own objects, each checked to work now.
+- `mentions` are objects picked in the text, or the answer to "which one?".
+  `selection` is what is selected in the Studio. It decides what "it" means and
+  which of two objects with one name. It never overrides an exact name, and
+  `mentions` outrank it.
+- When objects share a name and picking one cannot settle the request, `reason`
+  is `same-name` and the sentence says to rename one, not the same choice again.
+- A model is asked only for a request the rules do not read, and only where a
+  model may run. None may today (`assistanceModels.ts`).
+- The rail does not send `selection` or show `message` and `examples` yet. An
+  answer without rows reads "No operations proposed", and the text stays.
+
+How a waiting proposal is checked again (`POST /api/scenes/:id/commands/recheck`,
+`worker/services/proposalRecheck.ts`). It saves nothing and calls no model. No
+screen uses it yet.
+
+- `same`: it still fits. `rows` holds fresh before and after values. `changes`
+  is empty when the scene already has that value.
+- `new`: the same words now give another result, which is in `rows`.
+- `lost`: the scene refuses it, and `message` is the scene's own reason.
+- `ask-again`: it cannot be judged, and `message` says why.
+- Words read by rules are read again. When they now fall on another object, for
+  example after a rename, the answer is `ask-again`. The same holds when a picked
+  object was removed or renamed and the words now measure from one that was not
+  picked.
+- A model's reading stands only while no object it changes, no fixture that moves
+  along with it, and none picked in the text, was edited since. An object a model
+  measured from but nobody picked is not known here.
+- `edits.list` holds the edits since `baseRevision`, each with its operations.
+  `partial` is true for a restored take or a replaced scene: its title, stage
+  size or settings may have changed too, and the operations do not show that.
+  The scene keeps at most 100, and fewer when they are large; past that the list
+  is empty and `edits.message` is "Many changes since then".
+
 Apply and undo guards (#552):
 
 - Apply sends an operation id and the revision the preview was checked against.
