@@ -771,6 +771,7 @@ describe("another user's ids inside an own request", () => {
       [`/api/takes/${mine.take}/components/${a.take}`],
       [`/api/takes/${a.take}/components/${mine.take}`],
       [`${own}/viewpoints?takeId=${a.take}`],
+      [`/api/dashboard/scenes?project=${a.project}`],
       [`${own}/calibrated-layout/preview`, json("POST", footprint(a.file))],
     ];
     const answered: string[] = [];
