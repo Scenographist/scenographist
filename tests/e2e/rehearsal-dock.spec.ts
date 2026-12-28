@@ -140,3 +140,43 @@ test('mounted rehearsal identifies a return visit and captions only fired cues a
   await go.press('g');
   await expect(captions).toHaveText('Last fired · Gallery return fade · Visit · stop 4 · Gallery · visit 2 of 2');
 });
+
+// #380: the frame rate changes by a stated choice, is saved, and opens again.
+for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) test(`a score changes from 25 to 30 frames a second at ${size.width}`, async ({ page, context }, info) => {
+  test.setTimeout(90_000); page.setDefaultTimeout(15_000);
+  await page.setViewportSize(size);
+  await fixtureOwner(context, `rehearsal-rate-${size.width}`);
+  const api = context.request;
+  const project = await (await api.post('/api/projects', { data: { title: 'Frame rate', category: 'stage-design', chatType: 'concept' } })).json();
+  const fixture = threeRoomScene();
+  const scene = await (await api.post(`/api/projects/${project.id}/scenes`, { data: { title: 'Three rooms', bounds: fixture.bounds } })).json() as Scene;
+  const score: Score = { ...emptyScore(), durationTicks: seconds(12), tracks: [{ id: 'light', target: { kind: 'light', id: 'light-b' }, param: 'intensity', base: 0 }],
+    cues: [{ id: 'wash', label: 'Gallery wash', order: 0, stopId: 'stop-b', trigger: { type: 'time', at: seconds(0.48) }, changes: [{ trackId: 'light', curve: 'step', points: [{ at: 0, value: 1 }] }] }] };
+  const setup = await api.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: [
+    ...fixture.objects.map(({ provenance, ...object }) => ({ type: 'add', object: { ...object, asset: null } })), experienceOp(experienceOf(fixture)!), { type: 'set scene setting', key: PLAYBACK_SETTINGS_KEY, value: score }] } });
+  expect(setup.status(), await setup.text()).toBe(200);
+  const saved = async () => (await (await api.get(`/api/scenes/${scene.id}`)).json() as Scene).settings[PLAYBACK_SETTINGS_KEY] as Score;
+  const dock = page.getByTestId('rehearsal-dock');
+  const open = async () => {
+    await page.goto(`/studio/${scene.id}`);
+    await page.getByRole('button', { name: 'Rehearsal', exact: true }).click();
+    await dock.getByRole('button', { name: 'Timing and cue details' }).press('Enter');
+  };
+  await open();
+  const rate = dock.getByRole('combobox', { name: 'Frames per second' });
+  await rate.selectOption({ label: '30' });
+  // 0.48 s is frame 12 at 25 and 14.4 frames at 30.
+  await expect(dock.getByTestId('frame-rate-effect')).toContainText('1 time falls between two frames and stays there: Gallery wash, after frame 14.');
+  await rate.scrollIntoViewIfNeeded();
+  await info.attach(`rate-${size.width}`, { body: await page.screenshot(), contentType: 'image/png' });
+  await dock.getByRole('radio', { name: 'Keep the frame numbers' }).check();
+  await expect(dock.getByTestId('frame-rate-effect')).toHaveText('Every cue keeps its frame number. The score goes from 12 s to 10 s, and fades change with it.');
+  await dock.getByRole('button', { name: 'Change to 30', exact: true }).press('Enter');
+  await dock.getByRole('button', { name: 'Save score' }).press('Enter');
+  await expect(dock.getByTestId('rehearsal-dock-message')).toHaveText('Score saved');
+  expect(await saved()).toMatchObject({ frameRate: { num: 30, den: 1 }, durationTicks: seconds(10), cues: [{ trigger: { at: seconds(0.4) } }] });
+  await open();
+  await expect(rate.locator('option:checked')).toHaveText('30 now');
+  await expect(dock.getByRole('table')).toContainText('00:00:00:12');
+  expect(await dock.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+});
