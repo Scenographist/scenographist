@@ -40,7 +40,7 @@
       "name": "0048_credit_reservation_time.sql",
       "pr": 943,
       "summary": "Adds created_at and incurred_microcredits to workspace_credit_reservations.",
-      "workerFirst": "Every credit reservation fails, so no paid request starts.",
+      "workerFirst": "No credit can be reserved, settled or returned, so no paid request starts. The hourly credit sweep, the admin recovery report and the Held credits screen fail. The credits section in Settings fails for an account with a balance.",
       "workerRollback": "Safe for the schema. The older Worker does not record when a credit was reserved; the ceiling counts those reservations always."
     }
   ]

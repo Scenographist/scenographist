@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { fixtureOwner } from './fixture-auth';
-import { holdCredits, seedOperator } from './admin-fixture';
+import { holdCredits, holdEndedJob, seedOperator } from './admin-fixture';
 
 // #129: the server decides access to the operations console. An ordinary
 // registered user is refused (401/403, or 404 where the admin routes are not
@@ -133,10 +133,16 @@ test('an operator settles held credits once, after seeing what it does, and it p
   test.setTimeout(120_000);
   const { target } = await seedOperator(context, baseURL!);
   await holdCredits(target.id, 'image:e2e-synthetic-request');
+  await holdEndedJob(target.id, 'job-e2e-ended');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/admin/credits');
-  const held = page.getByTestId('held-credit').filter({ hasText: target.id });
+  const held = page.getByTestId('held-credit').filter({ hasText: 'image:e2e-synthetic-request' });
   await expect(held).toContainText('3 credits held');
+  const ended = page.getByTestId('held-credit').filter({ hasText: 'job-e2e-ended' });
+  await expect(ended.getByTestId('held-credit-provider-id')).toHaveText('e2e-provider-task');
+  await expect(ended.getByTestId('held-credit-waits')).toContainText('You can settle it here from');
+  await expect(ended.getByRole('button')).toHaveCount(0);
+  await expect(page.getByTestId('held-credits-more')).toHaveText('Showing all 2.');
   await held.getByRole('radio', { name: 'It ran, and the person did not get the result' }).check();
   await held.getByLabel('What you checked, and where').fill('e2e provider log');
   await held.getByRole('button', { name: 'Settle' }).click();
@@ -146,7 +152,8 @@ test('an operator settles held credits once, after seeing what it does, and it p
   await held.getByRole('button', { name: 'Confirm settlement' }).click();
   await expect(held.getByTestId('held-credit-done')).toHaveText('Settled. Charged: 0 credits. Returned: 3 credits.');
   await page.reload();
-  await expect(page.getByTestId('held-credits-empty')).toBeVisible();
+  await expect(page.getByTestId('held-credits-more')).toHaveText('Showing all 1.');
+  await expect(held).toHaveCount(0);
   await page.getByRole('navigation', { name: 'Operations views' }).getByRole('link', { name: 'Audit history' }).click();
   await expect(page.getByTestId('admin-audit-row').filter({ hasText: 'admin.settle-credits' }).filter({ hasText: target.id })).toHaveCount(1);
 });

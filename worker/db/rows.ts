@@ -6,6 +6,7 @@
  * shared/schema.ts, so every read goes through a mapper here rather than
  * leaking column names into API responses.
  */
+import { startsFromPicture } from "../services/pricing";
 import type {
   Project,
   ProjectChat,
@@ -397,6 +398,7 @@ export function toJob(row: JobRow): import("../../shared/dress").GenerationJob {
     finishedAt: row.finished_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    ...(startsFromPicture(row.request_json) ? { fromReference: true as const } : {}),
     ...(STOPPED.has(row.status) ? { reason: row.status_reason ?? null } : {}),
     ...(requiresReconciliation(row) ? { reconciliationRequired: true as const } : {}),
   };

@@ -199,3 +199,14 @@ it.each([true, false])("keeps the image and holds the credits when nobody can te
   expect([(await files(user)).length, await workspaceCreditBalance(env.DB, user.id)]).toEqual([1, held]);
   errors.mockRestore();
 });
+
+it("shows and charges a saved reply also when its chat cannot be marked as updated", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const here = await chat(await project());
+  await env.DB.prepare("CREATE TRIGGER refuse_touch BEFORE UPDATE ON project_chats BEGIN SELECT RAISE(ABORT, 'synthetic'); END").run();
+  try {
+    const key = await made(await say(user, here));
+    expect(await files(user)).toEqual([key]);
+  } finally { await env.DB.prepare("DROP TRIGGER refuse_touch").run(); vi.restoreAllMocks(); }
+  expect([await messages(), await workspaceCreditBalance(env.DB, user.id)]).toEqual([2, expect.objectContaining({ reserved: 0, spent: 3_000_000 })]);
+});

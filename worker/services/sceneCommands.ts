@@ -68,6 +68,8 @@ export interface OperationRow extends RowBase {
   free: boolean;
   /** Who a paid row is bought from. */
   provider?: string;
+  /** The candidate starts from a picture, which has its own price. */
+  reference?: boolean;
   summary: string;
 }
 export interface BlockedRow extends RowBase {
@@ -89,6 +91,7 @@ export interface PlanContext {
   /** Credits for a regenerate call on an object at a quality. */
   regenerateCredits: (objectId: string, quality: Quality) => number;
   regenerateProvider?: (objectId: string, quality: Quality) => string | undefined;
+  regenerateReference?: (objectId: string, quality: Quality) => boolean | undefined;
   newId?: () => string;
 }
 
@@ -245,6 +248,7 @@ export function planCommands(
         credits,
         free: false,
         provider: context.regenerateProvider?.(object.id, quality),
+        ...(context.regenerateReference?.(object.id, quality) ? { reference: true } : {}),
         summary: rowSummary(row),
       });
       return;
@@ -424,7 +428,7 @@ export const defaultCommandModel: CommandModel = async (env, request) => {
 
 /** Prices for every regenerate call, looked up before the pure planner runs. */
 export async function planContext(env: Env, userId: string, scene: Scene, calls: unknown[]): Promise<PlanContext> {
-  const prices = new Map<string, ShownPrice>();
+  const prices = new Map<string, Awaited<ReturnType<typeof candidatePrice>>>();
   const held = new Map<string, string>();
   for (const raw of calls) {
     const parsed = parseToolCall(raw);
@@ -451,6 +455,7 @@ export async function planContext(env: Env, userId: string, scene: Scene, calls:
       return price.credits;
     },
     regenerateProvider: (objectId, quality) => prices.get(`${objectId}:${quality}`)?.provider,
+    regenerateReference: (objectId, quality) => prices.get(`${objectId}:${quality}`)?.reference,
   };
 }
 
@@ -700,10 +705,10 @@ export async function applyCommand(
   const check = async () => {
     for (const r of regenerate) {
       dressableObject(scene, r.objectId);
-      quoteJob(env, { kind: "object", provider: r.provider, quality: quality(r) } as never);
+      quoteJob(env, { kind: "object", provider: r.provider, quality: quality(r), referenceKey: r.reference } as never);
     }
     requireShownPrices(regenerate.map((r) => ({ credits: r.credits, provider: r.provider! })), input.prices);
-    await requireBalance(env, userId, regenerate.map((r) => ({ kind: "object", provider: r.provider!, quality: quality(r) })));
+    await requireBalance(env, userId, regenerate.map((r) => ({ kind: "object", provider: r.provider!, quality: quality(r), reference: r.reference })));
     // An interrupted delivery was already counted before it wrote its batch.
     if (regenerate.length && !resumed) await admit?.();
   };

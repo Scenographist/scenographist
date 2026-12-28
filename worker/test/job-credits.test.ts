@@ -400,3 +400,94 @@ it("reads only what a row proves", () => {
     { status: "cancelled", cancellation_disposition: "unverified" }, { status: "cancelled" }, { status: "running" },
   ]) expect([unclear, kind(unclear)]).toEqual([unclear, "usage-pending"]);
 });
+
+describe("what an admin sees of a job, and when it can be settled", () => {
+  const MINUTE = 60_000;
+  let admin: TestUser;
+  beforeEach(async () => { admin = await makeSuperAdmin(await registerUser("job-waits-admin@example.test"), "sub-waits"); });
+  /** Reserved two hours ago; the job's last change was `ago` before now. */
+  const age = (id: string, ago: number) => env.DB.batch([
+    env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - 7200"),
+    env.DB.prepare("UPDATE generation_jobs SET updated_at = ? WHERE id = ?").bind(new Date(Date.now() - ago).toISOString(), id),
+  ]);
+  const item = async () => ((await (await requestAs(admin, "/api/admin/credits/held")).json()) as { items: Record<string, unknown>[] }).items[0];
+  const settle = async (id: string, outcome = "not-run") => {
+    const res = await requestAs(admin, "/api/admin/credits/settle", json("POST", { userId: user.id, jobId: id, outcome, evidence: "Checked the provider log" }));
+    return { status: res.status, body: (await res.json()) as { error?: string; details?: { reason: string; until: string | null } } };
+  };
+  async function unsettled(work: () => Promise<unknown>) {
+    await env.DB.prepare("CREATE TRIGGER refuse_settle BEFORE UPDATE OF settlement_event_id ON workspace_credit_reservations BEGIN SELECT RAISE(ABORT, 'synthetic'); END").run();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    try { await work(); } finally { await env.DB.prepare("DROP TRIGGER refuse_settle").run(); }
+  }
+
+  it.each([["delivered", done, PAID], ["ended without a result", { status: "failed", error: "Synthetic" } as PollResult, FREE]])(
+    "leaves a job that %s to the sweep for a day", async (_how, result, end) => {
+      const job = await running();
+      poll.mockResolvedValue(result);
+      await unsettled(() => alarm(job.id));
+      await age(job.id, HOUR);
+      const waits = { reason: "ending", until: expect.any(String) };
+      expect(await item()).toMatchObject({ jobId: job.id, provider: "tripo", providerJobId: "remote", startedAt: expect.any(String), endedAt: expect.any(String), waits });
+      expect(await settle(job.id)).toMatchObject({ status: 409, body: { error: expect.stringContaining("still settled by itself"), details: waits } });
+      expect(Math.round((Date.parse((await settle(job.id)).body.details!.until!) - Date.now()) / HOUR)).toBe(23);
+      // The admin and the sweep at the same moment: only the sweep settles.
+      const [answer] = await Promise.all([settle(job.id), sweepJobCredits(env, Date.now() + HOUR)]);
+      expect([answer.status, await balance()]).toEqual([409, end]);
+    });
+
+  it("can be settled after that day, when the sweep did not manage it", async () => {
+    const job = await running();
+    poll.mockResolvedValue(done);
+    await unsettled(() => alarm(job.id));
+    await age(job.id, 25 * HOUR);
+    expect([(await item()).waits, (await settle(job.id, "delivered")).status, await balance()]).toEqual([null, 200, PAID]);
+  });
+
+  it("gives a cancel while it was being sent time to learn whether it was", async () => {
+    const job = await insert();
+    start.mockImplementationOnce(async () => {
+      await cancelJob(env, user.id, job.id);
+      await age(job.id, MINUTE);
+      expect(await item()).toMatchObject({ providerJobId: null, status: "cancelled", waits: { reason: "ending", until: expect.any(String) } });
+      expect((await settle(job.id, "made-not-delivered")).status).toBe(409);
+      throw new ApiError(422, "Synthetic refusal");
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await deliver();
+    expect(await balance()).toEqual(FREE);
+  });
+
+  it("can be settled at once when the outcome is unknown, and says when the job does not answer", async () => {
+    const job = await running();
+    poll.mockRejectedValue(new SubmissionUnknown());
+    await alarm(job.id);
+    await age(job.id, MINUTE);
+    expect(await item()).toMatchObject({ status: "failed", waits: null });
+    expect((await settle(job.id)).status).toBe(200);
+
+    const second = await running2();
+    poll.mockResolvedValue(done);
+    await unsettled(() => alarm(second.id));
+    await age(second.id, 25 * HOUR);
+    const get = vi.spyOn(env.GENERATION_JOB, "get").mockImplementation(() => ({ fetch: async () => { throw new Error("away"); } }) as never);
+    expect((await item()).waits).toEqual({ reason: "unanswered", until: null });
+    expect((await settle(second.id)).status).toBe(409);
+    get.mockRestore();
+    expect((await settle(second.id, "delivered")).status).toBe(200);
+  });
+  const running2 = async () => { const job = await insert(); await deliver(sent.at(-1)); return job; };
+});
+
+it("never gives two accounts the same job id, also when they start at the same moment", async () => {
+  // The first group alone used to be the id.
+  let n = 0;
+  const random = vi.spyOn(crypto, "randomUUID").mockImplementation(() => `aaaaaaaa-0000-4000-8000-${String(++n).padStart(12, "0")}`);
+  const theirs = await createScene(other).then((s) => s.id);
+  const [mine, foreign] = await Promise.all([insert(), insertJob(env, { userId: other.id, sceneId: theirs, objectId: "deck", request: { ...request(), userId: other.id, sceneId: theirs } as GenerationRequest })]);
+  random.mockRestore();
+  expect(mine.id).not.toBe(foreign.id);
+  expect([await balance(), await balance(other), await jobs()]).toEqual([HELD, HELD, 2]);
+  await stub(mine.id).fetch("https://do/cancel", { method: "POST" });
+  expect(await env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ?").bind(foreign.id).first("status")).toBe("queued");
+});

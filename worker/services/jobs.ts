@@ -11,12 +11,12 @@ import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import type { GenerationMessage, GenerationRequest } from "../queue";
 import type { JobState } from "../durable/GenerationJob";
 import { toJob, type JobRow } from "../db/rows";
-import { id, now } from "../lib/ids";
+import { jobId as newJobId, now } from "../lib/ids";
 import { ApiError, notFound } from "../lib/errors";
 import { requiresReconciliation } from "../lib/job-reconciliation";
 import { assertProvider, assertProviderOpen, isProviderId, type ProviderId } from "./providers";
 import { findAdapter, requireAdapter } from "./adapters";
-import { priceFor } from "./pricing";
+import { priceFor, startsFromPicture } from "./pricing";
 import {
   releaseUnwrittenJob, requireBalance, requireShownPrices, requireStudioPrice, reserveJobCredits, settleJobCredits,
   unusedReservation, type ShownPrice,
@@ -60,11 +60,13 @@ export function quoteJob(env: Env, request: GenerationRequest) {
   assertProvider(provider, undefined, kind);
   requireAdapter(env, kind, provider);
   const q = quality(request);
-  requireStudioPrice({ kind, provider, quality: q });
+  const reference = startsFromPicture(request);
+  requireStudioPrice({ kind, provider, quality: q, reference });
   return {
     kind,
     provider,
-    cost: q ? priceFor(kind, provider, q).credits : null,
+    reference,
+    cost: q ? priceFor(kind, provider, q, reference).credits : null,
   };
 }
 
@@ -74,7 +76,7 @@ const findJob = (env: Env, userId: string, jobId: string) =>
 export async function insertJob(env: Env, input: JobInput): Promise<GenerationJob> {
   const jobId = input.operation
       ? `job-${(await sha256Hex(canonicalJson([input.userId, input.operation]))).slice(0, 32)}`
-      : id("job"),
+      : newJobId(),
     time = now();
   const earlier = input.operation ? await findJob(env, input.userId, jobId) : null;
   if (earlier) {
@@ -82,9 +84,9 @@ export async function insertJob(env: Env, input: JobInput): Promise<GenerationJo
       throw new ApiError(409, "This confirmation was already used for a different request.", { reason: "operation_reused" });
     return toJob(earlier);
   }
-  const { kind, provider, cost } = quoteJob(env, input.request);
+  const { kind, provider, reference, cost } = quoteJob(env, input.request);
   if (input.confirm && cost !== null) requireShownPrices([{ credits: cost, provider }], input.confirm.prices);
-  const priced = { kind, provider, quality: quality(input.request) };
+  const priced = { kind, provider, quality: quality(input.request), reference };
   if (!(await reserveJobCredits(env, input.userId, jobId, priced))) {
     const written = await findJob(env, input.userId, jobId);
     if (written) return toJob(written);
@@ -315,15 +317,15 @@ export interface RetryRun {
  * for all the others together.
  */
 export async function planRetries(env: Env, userId: string, ids: string[], run: RetryRun) {
-  const ready: { id: string; price: ShownPrice | null; quote: { kind: string; provider: string; quality: Quality | null } }[] = [];
+  const ready: { id: string; price: ShownPrice | null; quote: { kind: string; provider: string; quality: Quality | null; reference: boolean } }[] = [];
   const skipped: { id: string; reason: string }[] = [];
   let refusal: ApiError | undefined;
   const shown = run.jobs && [...run.jobs, ...(run.later ?? [])];
   for (const jobId of [...ids, ...(run.later ?? []).map((j) => j.id).filter((later) => !ids.includes(later))]) {
     try {
       const request = retryRequest(await jobRow(env, userId, jobId));
-      const { kind, provider, cost } = quoteJob(env, request);
-      ready.push({ id: jobId, price: cost === null ? null : { credits: cost, provider }, quote: { kind, provider, quality: quality(request) } });
+      const { kind, provider, reference, cost } = quoteJob(env, request);
+      ready.push({ id: jobId, price: cost === null ? null : { credits: cost, provider }, quote: { kind, provider, quality: quality(request), reference } });
     } catch (e) {
       if (!(e instanceof ApiError)) throw e;
       if (e.status !== 409) refusal ??= e;

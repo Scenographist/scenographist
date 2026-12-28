@@ -71,6 +71,7 @@ const estimateSchema = z
             objectId: z.string().min(1).max(100),
             quality: qualitySchema,
             provider: providerSchema.optional(),
+            reference: z.boolean().optional(),
           })
           .strict(),
       )
@@ -139,6 +140,7 @@ dress.post("/api/scenes/:id/estimate", async (c) => {
       kind: "object",
       provider: providerFor(o.quality, o.provider),
       quality: o.quality,
+      reference: o.reference,
     })),
   );
   return c.json({ ...quote, objects: quote.objects.map((o, i) => (equal[i] ? { ...o, already: true } : o)) });
@@ -170,10 +172,10 @@ dress.post("/api/scenes/:id/dress-all", async (c) => {
   );
   const run = [];
   for (const p of planned) {
-    const { kind, provider, cost } = quoteJob(c.env, p.request);
+    const { kind, provider, reference, cost } = quoteJob(c.env, p.request);
     run.push({
       ...p,
-      quote: { kind, provider, quality: p.request.quality },
+      quote: { kind, provider, quality: p.request.quality, reference },
       price: { credits: cost!, provider },
       candidateIndex: await nextCandidate(c.env, userId, scene.id, p.objectId),
     });

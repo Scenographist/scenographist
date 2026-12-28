@@ -141,6 +141,22 @@ export interface GenerationResult {
   retryable?: boolean;
 }
 
+/**
+ * Codes with which Workers AI says that it did not run a request: every 4xx row of
+ * https://developers.cloudflare.com/workers-ai/platform/errors/ (read 2026-12-27)
+ * except 3007 (timeout) and 3008 (aborted), after which the model may have run.
+ */
+const NOT_RUN = new Set([3003, 3006, 3023, 3036, 3039, 3040, 3041, 3042, 5004, 5005, 5007, 5016, 5018, 5019, 5028, 5035]);
+/** No capacity, or the allowance is used up: the same request can work later. */
+const BUSY = new Set([3036, 3040]);
+
+/** The code of a clear refusal, or null. The binding puts it first in the message; AI Gateway numbers its own errors differently. */
+function refusalCode(error: unknown): number | null {
+  if (!(error instanceof Error) || error.name === "AiGatewayError") return null;
+  const code = Number(/^(\d{4}): /.exec(error.message)?.[1]);
+  return NOT_RUN.has(code) ? code : null;
+}
+
 /** Generate an image and store it in R2. */
 export async function generateImage(
   c: Context<AppEnv>,
@@ -181,6 +197,17 @@ export async function generateImage(
     };
   } catch (error) {
     console.error("Image generation failed:", error);
+    const refusal = c.get("imageCall") === "unknown" ? refusalCode(error) : null;
+    if (refusal !== null) {
+      c.set("imageCall", "refused");
+      return {
+        success: false,
+        error: BUSY.has(refusal)
+          ? "The image service is busy. No image was made and nothing was charged. Try again later."
+          : "The image service refused this. No image was made and nothing was charged.",
+        retryable: BUSY.has(refusal),
+      };
+    }
     return {
       success: false,
       error: c.get("imageCall") === "unknown"
