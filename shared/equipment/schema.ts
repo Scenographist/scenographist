@@ -120,7 +120,14 @@ export const cableParamsSchema = z
   .strict();
 export type CableParams = z.infer<typeof cableParamsSchema>;
 
+/** Where people stand. The object's box is the area; its underside is the floor they stand on. */
+export const standingAreaParamsSchema = z
+  .object({ version, section: z.string().trim().min(1).max(20), /** People a square metre, as drawn. */ density: z.number().finite().min(0.05).max(6), eyeHeight: z.number().finite().min(0.5).max(2.2) })
+  .strict();
+export type StandingAreaParams = z.infer<typeof standingAreaParamsSchema>;
+
 export interface TypedEquipmentParams {
+  standing_area: StandingAreaParams;
   truss: TrussParams;
   rigging_point: RiggingPointParams;
   hoist: HoistParams;
@@ -143,6 +150,7 @@ const kinds: { [K in TypedEquipmentKind]: { params: z.ZodType<TypedEquipmentPara
   hoist: { params: hoistParamsSchema, bounds: false },
   distribution: { params: distributionParamsSchema, bounds: false },
   cable: { params: cableParamsSchema, bounds: false },
+  standing_area: { params: standingAreaParamsSchema, bounds: false },
 };
 for (const [kind, { params, bounds }] of Object.entries(kinds)) registerKind(kind, { params, overlap: false, bounds });
 

@@ -6,6 +6,7 @@ import { patternDirection } from "@shared/equipment/coverage";
 import { cabinetLayout, projectedImage } from "@shared/equipment/geometry";
 import { paramsOf } from "@shared/equipment/schema";
 import { cableRuns, hoistLines, trussTubes, tubeRadius } from "@shared/equipment/rigging";
+import { deriveStanding } from "@shared/lens/stage/sightlines";
 import { lattice } from "./lattice";
 import { FLOOR, sceneThrows, type Patch } from "@shared/equipment/projection";
 import { objectRenderers, sceneOverlays } from "@/components/studio/renderers";
@@ -77,7 +78,16 @@ const distribution = (o: SceneObject) => box(o.size.width, o.size.height, o.size
 const CABLE_COLOURS = { power: 0xef4444, data: 0x22c55e, audio: 0x3b82f6, video: 0xa855f7 };
 /** The handle a cable is picked by. The run itself is an overlay, since it follows two other objects. */
 const cable = (o: SceneObject) => new THREE.Mesh(new THREE.SphereGeometry(0.5, 12, 8).scale(o.size.width, o.size.height, o.size.depth), solid(CABLE_COLOURS[paramsOf(o, "cable")?.type ?? "power"]));
-const shapes = { truss, rigging_point: riggingPoint, hoist, distribution, cable, loudspeaker, projector, projection_surface: projectionSurface, led_screen: ledScreen };
+/** Plain figures, two draws for the whole crowd. */
+function standingArea(o: SceneObject) {
+  const g = new THREE.Group(), people = deriveStanding({ ...o, position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } }), p = paramsOf(o, "standing_area");
+  if (!p) return g;
+  const tall = p.eyeHeight - 0.13, body = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.13, tall, 8), solid(0x64748b), people.length), head = new THREE.InstancedMesh(new THREE.SphereGeometry(0.12, 8, 8), solid(0x94a3b8), people.length), at = new THREE.Matrix4();
+  people.forEach((s, i) => { body.setMatrixAt(i, at.makeTranslation(s.eye.x, s.floor + tall / 2, s.eye.z)); head.setMatrixAt(i, at.makeTranslation(s.eye.x, s.eye.y, s.eye.z)); });
+  for (const m of [body, head]) { m.instanceMatrix.needsUpdate = true; m.computeBoundingBox(); m.computeBoundingSphere(); g.add(m); }
+  return g;
+}
+const shapes = { standing_area: standingArea, truss, rigging_point: riggingPoint, hoist, distribution, cable, loudspeaker, projector, projection_surface: projectionSurface, led_screen: ledScreen };
 for (const [kind, shape] of Object.entries(shapes)) if (!objectRenderers.has(kind)) objectRenderers.set(kind, shape);
 
 /** A line-up pattern made here: a 16 × 9 grid with a frame, and a different colour in each quarter so a turned image shows. */

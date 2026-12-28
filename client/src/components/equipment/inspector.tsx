@@ -4,6 +4,7 @@ import { type EquipmentFact, EQUIPMENT_NOTICE, TAG_EQUIPMENT, convertOps, equipm
 import { aimAt, linkSourceOp, pointSources } from "@shared/equipment/coverage";
 import { projectionFacts, surfaceFacts } from "@shared/equipment/projection-facts";
 import type { TypedEquipmentKind } from "@shared/equipment/kinds";
+import { standingLayout } from "@shared/lens/stage/sightlines";
 import { cableRuns, cableTotals, hoistLines } from "@shared/equipment/rigging";
 import { cableTypes, distributionTypes, hoistTypes, loudspeakerTypes, paramsOf, surfaceTypes, trussSections, trussTypes, type Figures, type TypedEquipmentParams } from "@shared/equipment/schema";
 import { experienceOf, experienceOp, type SavedExperiencePlan } from "@shared/lens/experience/saved";
@@ -201,7 +202,19 @@ const CableInspector = (props: InspectorSectionProps) => (
     </>;
   }}</EquipmentSection>
 );
-export const RIGGING_INSPECTORS = { truss: TrussInspector, rigging_point: RiggingPointInspector, hoist: HoistInspector, distribution: DistributionInspector, cable: CableInspector };
+const StandingAreaInspector = (props: InspectorSectionProps) => (
+  <EquipmentSection {...props} kind="standing_area" more={() => {
+    const l = standingLayout(props.object);
+    return l ? [{ label: "People drawn", text: `${l.count}${l.count < l.asked ? `, thinned from ${l.asked}` : ""}` }] : [];
+  }}>{(p, set, off) => (
+    <div className="grid grid-cols-2 gap-2">
+      <NumberField label="People a square metre" value={p.density} step={0.1} min={0.05} max={6} disabled={off} onCommit={(density) => set({ density })} />
+      <NumberField quantity="length" label="Eye height (m)" value={p.eyeHeight} step={0.05} min={0.5} max={2.2} disabled={off} onCommit={(eyeHeight) => set({ eyeHeight })} />
+      <label className="col-span-2 block text-xs">Section<Input key={p.section} aria-label="Section" maxLength={20} defaultValue={p.section} disabled={off} onBlur={(e) => { const section = e.target.value.trim(); if (section && section !== p.section) set({ section }); }} /></label>
+    </div>
+  )}</EquipmentSection>
+);
+export const RIGGING_INSPECTORS = { standing_area: StandingAreaInspector, truss: TrussInspector, rigging_point: RiggingPointInspector, hoist: HoistInspector, distribution: DistributionInspector, cable: CableInspector };
 
 type Tag = SavedExperiencePlan["equipment"][number]["kind"];
 const TAG_NAMES: Record<Tag, string> = { graphics: "Graphics", projection: "Projection", "led-screen": "LED screen", audio: "Audio", av: "Audio and video", installation: "Installation" };

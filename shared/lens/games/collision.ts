@@ -28,6 +28,7 @@ const nonSolid = new Set([
   "seating_block",
   "rigging_point",
   "cable",
+  "standing_area",
 ]);
 /**
  * One collider per solid primitive, from kind and size. A ramp is a wedge

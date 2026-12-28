@@ -10,7 +10,7 @@ import { formatLengthIn, type DisplayUnits } from "../../units";
  * matters. This compares boxes in the scene only. It says nothing about
  * whether a real venue has the room, the structure or the approval.
  */
-const MAY_SIT_OUTSIDE = ["seating_block", "lighting_position", "fixture", "loudspeaker", "projector", "truss", "rigging_point", "hoist", "distribution", "cable"];
+const MAY_SIT_OUTSIDE = ["seating_block", "lighting_position", "fixture", "loudspeaker", "projector", "truss", "rigging_point", "hoist", "distribution", "cable", "standing_area"];
 export type OutsideSide = "above" | "below" | "in front" | "behind" | "to the left" | "to the right";
 export interface EnvelopeException {
   id: string;
@@ -49,8 +49,8 @@ export function exceptionList(list: EnvelopeException[], units: DisplayUnits, li
   return list.length > limit ? `${shown} and ${list.length - limit} more` : shown;
 }
 /** What to do about one exception; seating outside is normal, rigging may not be meant. */
-const guidance = (kind: string) => kind === "seating_block"
-  ? "Audience seating normally sits outside it."
+const guidance = (kind: string) => kind === "seating_block" || kind === "standing_area"
+  ? "The audience is normally outside it."
   : "That is allowed for lighting, sound, projection, rigging and control outside the stage. If it should be inside, move it or make the scene larger.";
 /** One object's status, for its inspector; null for kinds that cannot be outside. */
 export function envelopeStatus(scene: Sized, o: SceneObject, units: DisplayUnits): string | null {

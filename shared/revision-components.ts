@@ -80,6 +80,7 @@ export const COMPONENT_SPEC: Record<string, Partial<Record<string, { label: stri
   hoist: { type: { label: "Type" } },
   distribution: { type: { label: "Type" }, outlets: { label: "Outlets" } },
   cable: { type: { label: "Type" } },
+  standing_area: { density: { label: "People a square metre" }, eyeHeight: { label: "Eye height", unit: "m" } },
   led_screen: { cabinetWidth: { label: "Cabinet width", unit: "m" }, cabinetHeight: { label: "Cabinet height", unit: "m" }, pixelsWide: { label: "Cabinet pixels wide" }, pixelsHigh: { label: "Cabinet pixels high" } },
   projection_surface: { type: { label: "Type" }, projection: { label: "Projection" } },
   camera: { sensorFormat: { label: "Sensor" }, focalLength: { label: "Lens", unit: "mm" } },

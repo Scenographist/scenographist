@@ -27,7 +27,7 @@ it.each(disciplineSchema.options)("offers every kind of equipment in a %s scene,
     const added = accept(scene, edits.at(-1)!).objects;
     expect(picked.at(-1)).toBe(added.at(-1)!.id);
   }
-  expect(new Set(edits.map((ops) => ops.at(-1)!).map((op) => op.type === "add" && op.object.kind))).toEqual(new Set(["loudspeaker", "projector", "projection_surface", "led_screen", "led_wall", "lighting_position", "fixture", "camera", "seating_block", "truss", "rigging_point", "hoist", "distribution", "cable"]));
+  expect(new Set(edits.map((ops) => ops.at(-1)!).map((op) => op.type === "add" && op.object.kind))).toEqual(new Set(["loudspeaker", "projector", "projection_surface", "led_screen", "led_wall", "lighting_position", "fixture", "camera", "seating_block", "truss", "rigging_point", "hoist", "distribution", "cable", "standing_area"]));
 });
 it("hangs a film scene's light on the bar it already has, or brings one", () => {
   const first = palette(base("film"));
@@ -50,7 +50,8 @@ it("draws every typed kind within its box, apart from its direction lines", () =
     const size = box.getSize(new THREE.Vector3());
     expect(size.x, e.key).toBeLessThanOrEqual(o.size.width + 1e-6);
     expect(size.y, e.key).toBeLessThanOrEqual(o.size.height + 1e-6);
-    expect(size.z, e.key).toBeCloseTo(o.size.depth, 6);
+    // People stand inside their area; everything else fills its depth.
+    if (e.kind === "standing_area") expect(size.z).toBeLessThan(o.size.depth); else expect(size.z, e.key).toBeCloseTo(o.size.depth, 6);
   }
 });
 it("edits a projector within its lens range and asks for a source before figures count as supplied", () => {
