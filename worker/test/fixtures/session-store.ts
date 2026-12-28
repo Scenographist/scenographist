@@ -4,12 +4,14 @@
  * two parts: `rows`, the list in the database, and `objects`, each session's
  * private storage. A call needs both, and both must name the same owner.
  */
+import { canonicalJson, sha256Hex } from "../../../shared/export/take-publication";
+import type { ContextManifest } from "../../../shared/session-context";
 import { FORKED, ledgerEntry, usableApproval, type LedgerEntry } from "../../../shared/session-ledger";
 import { PIN_LIMITS, REPLY_LIMIT_MS, SessionError, type Finish, type NewMessage, type ProposalOutcome, type Session, type SessionDraft, type SessionMessage, type SessionPin, type SessionProposal, type SessionStore, type Turn } from "../../../shared/sessions";
 
 export interface Row { owner: string; projectId: string }
 /** `started` is this storage's own time: what a caller calls the start is not trusted. */
-interface Operation { state: "queued" | "running" | "succeeded" | "failed" | "cancelled"; started: number; kept: Pick<Turn, "runs" | "endedAt" | "error" | "usage"> }
+interface Operation { state: "queued" | "running" | "succeeded" | "failed" | "cancelled"; started: number; kept: Pick<Turn, "runs" | "endedAt" | "error" | "usage" | "manifest">; manifest: ContextManifest | null }
 interface Private { owner: string; asked: unknown; session: Session; messages: SessionMessage[]; draft: SessionDraft; proposal: SessionProposal | null; operations: Map<string, Operation>; pins: SessionPin[]; ledger: string[] }
 /** What a deleted session leaves: its mark, and the files still to be removed. */
 interface Deleted { owner: string; files: string[] }
@@ -118,16 +120,18 @@ export class MemorySessions implements SessionStore {
     this.place(p, operation);
     return this.add(p, { ...message, operationId: operation.operationId, files: [] });
   }
-  async start(owner: string, id: string, operationId: string, attempt: string) {
+  async start(owner: string, id: string, operationId: string, attempt: string, manifest?: ContextManifest) {
     const p = this.open(owner, id, true), operation = p.operations.get(operationId), running = p.session.running.find((r) => r.operationId === operationId);
     if (operation?.state !== "queued" || running!.attempt !== attempt) return false;
     delete running!.queued;
-    Object.assign(operation, { state: "running", started: this.clock });
+    Object.assign(operation, { state: "running", started: this.clock, manifest: structuredClone(manifest ?? null) });
+    if (manifest) operation.kept.manifest = await sha256Hex(canonicalJson(manifest));
     return true;
   }
   private turn(operationId: string, { state, started, kept }: Operation): Turn {
     return structuredClone({ operationId, state: state === "succeeded" ? "completed" as const : state, startedAt: new Date(started).toISOString(), ...kept });
   }
+  async manifest(owner: string, id: string, operationId: string) { return structuredClone(this.open(owner, id).operations.get(operationId)?.manifest ?? null); }
   async turns(owner: string, id: string, operationIds: string[]) {
     const { operations } = this.open(owner, id);
     return operationIds.flatMap((o) => (operations.has(o) ? [this.turn(o, operations.get(o)!)] : []));
@@ -142,7 +146,7 @@ export class MemorySessions implements SessionStore {
   private place(p: Private, operation: Session["running"][number]) {
     p.session.running.push(structuredClone(operation));
     p.operations.set(operation.operationId, { state: operation.queued ? "queued" : "running", started: this.clock,
-      kept: { runs: (p.operations.get(operation.operationId)?.kept.runs ?? 0) + 1, endedAt: null, error: null, usage: null } });
+      kept: { runs: (p.operations.get(operation.operationId)?.kept.runs ?? 0) + 1, endedAt: null, error: null, usage: null, manifest: null }, manifest: null });
   }
   async finish(owner: string, id: string, operationId: string, result: Finish, attempt?: string) {
     const row = this.rows.get(id), found = this.live(id);

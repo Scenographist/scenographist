@@ -123,7 +123,7 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
 | `GET`, `POST /api/sessions/:id/pins`, `DELETE /api/sessions/:id/pins/:pinId` | The person's pins: a message copied as it was, or a fact in their own words. 409 `full` when one does not fit; none is shortened |
 | `GET /api/sessions/:id/ledger` | What still holds in the ledger. There is no route that adds to it |
 
-No screen uses these yet.
+What a turn may give a model, and its two routes: [session-context.md](session-context.md). No screen uses these yet.
 
 ## The ledger
 
