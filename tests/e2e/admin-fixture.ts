@@ -36,3 +36,9 @@ export async function seedOperator(context: BrowserContext, baseURL: string) {
   await context.addCookies([{ name: 'scenographist_session', value: token, domain: hostname, path: '/', httpOnly: true, sameSite: 'Lax', expires }]);
   return { operator, target };
 }
+
+/** An hour-old synthetic reservation of 3 credits that nobody settled (#547). */
+export const holdCredits = (userId: string, jobId: string) => localD1([
+  `INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES ('${userId}', 10000000)`,
+  `INSERT INTO workspace_credit_reservations (user_id, job_id, quote_id, quote_version, cap_microcredits, created_at) VALUES ('${userId}', '${jobId}', 'generation.image', '3:e2e', 3000000, unixepoch() - 3600)`,
+].join('; '));
