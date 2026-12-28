@@ -16,6 +16,7 @@ import { requiresReconciliation } from "../lib/job-reconciliation";
 import { assertProvider, assertProviderOpen, isProviderId, type ProviderId } from "./providers";
 import { findAdapter, requireAdapter } from "./adapters";
 import { priceFor } from "./pricing";
+import { filesNamed, requireUsableFiles } from "./file-scan";
 import { releaseUnwrittenJob, requireStudioPrice, reserveJobCredits, settleJobCredits } from "./job-credits";
 
 export interface JobInput {
@@ -84,6 +85,7 @@ export async function insertJobs(env: Env, inputs: JobInput[]) {
     return { input, jobId: id("job"), quality: quality(input.request), candidateIndex, dedupeKey, ...quote };
   });
   await requireJobs(env, userId, jobs);
+  for (const { input } of jobs) await requireUsableFiles(env, userId, filesNamed(input.request));
   // Every credit is reserved before the first row, so a run cannot start half paid.
   const held: typeof jobs = [];
   let written = false;

@@ -206,6 +206,7 @@ const FREE = new Set([
   "POST /api/admin/users/:userId/end-access",
   "POST /api/admin/world-copies",
   "POST /api/logout",
+  "POST /api/account/sessions/end-others",
   "POST /api/client-errors",
   // Paying. A plan never stops an account from buying, changing or cancelling one.
   "POST /api/billing/credits/top-up",
