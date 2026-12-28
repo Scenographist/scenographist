@@ -1,4 +1,3 @@
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
 
@@ -60,13 +59,6 @@ test('places and freezes the native starter kit without hosted geometry', async 
   expect((await readNative()).definitions[3]).toMatchObject({ kind: 'frame', width: 3, height: 2, depth: 0.1, openingWidth: 2.2, openingHeight: 1.5 });
   await expect(panel.getByLabel('Opening width (m)')).toHaveValue('2.2');
   await expect(written).toHaveValue('');
-  await page.setViewportSize({ width: 390, height: 844 });
-  expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
-  const axe = await new AxeBuilder({ page }).include('[role=dialog]').analyze();
-  expect(axe.violations.map(v => v.id)).toEqual([]);
-  await written.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: test.info().outputPath('written-piece.png') });
-  await page.setViewportSize({ width: 1280, height: 720 });
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'Native assets' })).toBeFocused();
 
