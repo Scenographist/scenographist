@@ -377,7 +377,7 @@ export function buildOracleReceipt(opts: { product?: Product; revision?: string;
     verdict: failed === 0 ? 'pass' : 'fail',
     notRun: [
       { area: 'gpu-renderer', reason: 'GPU_RENDERERS in native/render/backend.ts is empty at this revision; only the CPU reference renders.' },
-      { area: 'shader-validation', reason: 'No shader source exists in the repository to compile or validate.' },
+      { area: 'shader-validation', reason: 'No shader is compiled or run here. The WGSL in scripts/backend-spike ran on a software device outside CI (docs/backend-spike.md); the GLSL that client/src/components/lens/fixture-light.ts edits is not checked against this reference.' },
       { area: 'physics-integrator', reason: 'The product has no general integrator; the integrator oracles check the library itself and wait for a product binding.' },
       { area: 'physical-device', reason: 'No GPU or other hardware is used. CPU reference only.' },
     ],
