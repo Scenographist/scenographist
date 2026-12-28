@@ -18,7 +18,7 @@ Start an owner-reviewed intent from [intent.example.json](../deployment/intent.e
 
 Exit codes: **0** means local configuration passed, or selected remote metadata checks passed; **1** means blocked/invalid; **2** means configuration passed but remote readiness was not checked. JSON contains stable codes, fields and messages, never input values, secret values, raw API/parser errors or unrelated resource names. Migration content is represented by a SHA-256 digest. Unknown/malformed configuration is rejected against the installed Wrangler schema before project checks.
 
-`--online` requires `CLOUDFLARE_API_TOKEN` through a protected environment/key store, never an argument or committed file. Use account-scoped read access for Worker settings/secret **names**, D1, R2, Queues, Workers domains/subdomain and optional AI Gateway metadata. No inference or PUT/PATCH/DELETE request exists in the online checker. The one thing it sends besides GET is a fixed SELECT on the database's schema and its list of applied migrations, through `wrangler d1 execute`; it reads no table that holds people's data. Failed/unauthorized/incomplete inventories do not establish absence. API reads have per-request and overall time/JSON/page budgets. It verifies resources and deployed binding identities, not actual GPU access, performance, provider quality or complete disaster recovery.
+`--online` requires `CLOUDFLARE_API_TOKEN` through a protected environment/key store, never an argument or committed file. Use account-scoped read access for Worker settings/secret **names**, D1, R2, Queues, Workers domains/subdomain, Cloudflare Pages (when the intent names a `pagesProject`) and optional AI Gateway metadata. No inference or PUT/PATCH/DELETE request exists in the online checker. The one thing it sends besides GET is a fixed SELECT on the database's schema and its list of applied migrations, through `wrangler d1 execute`; it reads no table that holds people's data. Failed/unauthorized/incomplete inventories do not establish absence. API reads have per-request and overall time/JSON/page budgets. It verifies resources and deployed binding identities, not actual GPU access, performance, provider quality or complete disaster recovery.
 
 `--secret-names PATH` accepts a JSON array of known names or Wrangler's `{name,type}` records. It never accepts values. Online checks use actual API secret metadata plus keys in the planned protected upload; a stale names-only file cannot establish live presence. For an owner-authorized initial deployment, the intent must explicitly set `newWorker:true`; `--secrets-file PATH` must name a protected JSON object containing the actual nonempty secret strings. The tool retains only their names for reporting, and passes the **file path**, not values, to Wrangler. It never expands dotenv interpolation. Initial Worker absence is then a visible warning, not proof that a Worker exists. Existing Worker binding mismatches remain blocking; deliberate resource migrations need a separately reviewed transition rather than a force override. Clear `newWorker` after bootstrap and verify again.
 
@@ -73,6 +73,8 @@ The deploy entrypoint builds then invokes only the explicit config/environment/W
 
 ## Production deployment
 
+Production's front end is a Pages project that passes `/api` to the Worker, so the Worker has no route and `workers_dev` stays off. Name that project in the intent as `"pagesProject": "scenographist"`. The online check then confirms that the reviewed origin is active on that project, that its production branch is `main`, that its live deployment has Functions and that its production `SCENOGRAPHIST_API` binding names this Worker. It refuses an origin that a Worker has as its own domain, and a config that gives the Worker a route, which would take traffic away from Pages. The first release has its own steps in [first-release-runbook.md](first-release-runbook.md).
+
 Start with a reviewed, clean commit whose CI passes. Review pending security integration evidence (#87–#89) before enabling paid provider jobs; this preflight does not merge those PRs. Use production-specific resources/secrets and an independently reviewed production intent. Reconcile desired config with existing dashboard state before deployment; Wrangler can replace vars/routes. Do not modify production DNS or create paid resources under this runbook without explicit owner authorization.
 
 Record the existing Worker version, D1 bookmark/export, asset manifest and in-flight provider-job inventory. Reconcile/hold jobs before changing credentials or code that might resume queued work. Run the same preview smoke first, then the production preflight and explicit operator deployment:
@@ -104,6 +106,7 @@ The id is `SCENOGRAPHIST_BUILD_ID` when set at build time (1-64 letters, digits,
 | health does not report `schema: "behind"`, meaning the database lacks a migration this Worker was built with | `SMOKE_SCHEMA` |
 | anonymous `/api/projects` is 401 | `SMOKE_ANONYMOUS_API` |
 | the root is the application shell (mount element and one module script, HTML comments ignored), not a maintenance or placeholder page | `SMOKE_SHELL` |
+| the root's answer carries the content policy and the other security headers (#1266) | `SMOKE_PAGE_HEADERS` |
 | `/build.json` and the shell both name the expected build id | `SMOKE_BUILD_ID` |
 | the shell and the deployed `build.json` name the expected entry exactly (no query or fragment), and its bytes have the expected SHA-256 | `SMOKE_STALE_BUNDLE` |
 | the entry is served 200 as JavaScript and is not empty; in the browser, no uncaught error occurs while the page loads, even when something was rendered | `SMOKE_BROKEN_SCRIPT` |
@@ -139,6 +142,14 @@ node --import tsx scripts/deployment/draw-voice-accessibility.mjs https://OWNER_
 Sketching and speaking a brief are part of New scene (#155), and the old `/draw` and `/voice` addresses open it there: `/draw` with the sketch board over the brief, `/voice` on the brief with Speak in focus. The check verifies both shells and entry bytes against the public manifest. It reads Chrome's computed accessibility tree at 1440 × 900 and 390 × 844 for the board's rail and for Speak, Sketch, Use sample and Clear on the brief, including tool selection and the recording state. A synthetic stroke exercises keyboard Undo and Redo, and Add to brief is enabled only while there is a stroke. A brief typed after a recording stays in the field. Use `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to select an installed Chromium binary.
 
 The browser uses a fresh context with synthetic account and microphone fixtures. Application API access is intercepted: reads get empty fixtures, and any request that is not a read is stopped and fails the check, because none of these steps may send anything. The JSON report records only release identity and control names and states. It describes the served client with synthetic state. Real account, microphone and assistive-technology acceptance require their own observations.
+
+### Public guides readback
+
+```bash
+node --import tsx scripts/deployment/guide-links.mjs https://OWNER_APPROVED_PREVIEW_ORIGIN EXPECTED_BUILD_ID
+```
+
+Without an account, it presses Docs in the header and the footer, opens every chapter and checks its heading, at 1440 × 900 and 390 × 844. It also checks that `/help` leads to the guides. It first compares the build with the public manifest, and lets through only reads from that origin. It does not check Help after signing in.
 
 ## Reviewer connections during rollout
 
@@ -287,6 +298,8 @@ npx wrangler rollback OWNER_REVIEWED_VERSION --env production --config wrangler.
 These are owner operations. Verify the target, preserve the incident/change record and repeat smoke/queue/data acceptance. If an old version cannot understand current schema or assets, use a reviewed forward fix. GPU worker rollback is separate: pin the previous reviewed image digest/model manifest/contract and reconcile any in-flight RunPod task before re-enabling it. Neither the preflight nor CI performs rollback.
 
 ## Rotating SESSION_SECRET
+
+Every secret, how to change it and what to do if it leaks: [outside-parties.md](outside-parties.md#secrets).
 
 `SESSION_SECRET` signs two kinds of short-lived token: the 12-hour grant a reviewer gets after unlocking a password-protected review link, and the 2-hour file addresses given to a GPU host for one job. Sign-ins are not affected; they are database sessions. Review links themselves are stored as hashes and do not depend on this secret.
 
