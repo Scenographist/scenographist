@@ -80,5 +80,6 @@ it("keeps a deliberate designer override, source provenance, canonical metres an
   expect((await call(`/api/breakdowns/${draft.id}/retry`, json("POST", {}))).status).toBe(409);
   expect(calls).toBe(1);
   expect(await stored(draft.id)).toMatchObject({ quoted_credits: 1, status: "confirmed" });
-  expect((await env.DB.prepare("SELECT count(*) AS n FROM scene_operations WHERE scene_id=?").bind(scene.id).first<{ n: number }>())!.n).toBe(1);
+  // The objects, then Take 1 made current.
+  expect((await env.DB.prepare("SELECT count(*) AS n FROM scene_operations WHERE scene_id=?").bind(scene.id).first<{ n: number }>())!.n).toBe(2);
 });

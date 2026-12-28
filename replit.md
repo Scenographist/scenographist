@@ -223,6 +223,7 @@ existing project chats. No scene edit spends model credits.
 - `GET|PATCH /api/takes/:id` — take with its snapshot / rename or attach a thumbnail key under `users/{you}/`
 - `POST /api/takes/:id/restore` — replace the working scene through the scene Durable Object (validator and lock rules run); Current moves only if accepted
 - `POST /api/takes/:id/branch` — restore, then save a new child take
+- `POST /api/takes/:id/scene` — start a separate scene from the take, in the same project; the take's own scene does not change
 - `POST /api/takes/:id/approve` — one Approved per scene
 - `GET /api/takes/:id/diff/:other` — moved, resized, swapped, added, removed, with the one-line summary
 
