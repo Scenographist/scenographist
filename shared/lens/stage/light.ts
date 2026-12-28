@@ -43,11 +43,12 @@ export function kelvinRgb(kelvin: number): [number, number, number] {
   const rgb = [3.2404542 * X - 1.5371385 - 0.4985314 * Z, -0.969266 * X + 1.8760108 + 0.041556 * Z, 0.0556434 * X - 0.2040259 + 1.0572252 * Z].map((v) => Math.max(0, v)), most = Math.max(...rgb);
   return rgb.map((v) => v / most) as [number, number, number];
 }
-const hasNewSettings = (p: FixtureParams) => [p.lumens, p.level, p.fieldAngle, p.zoomMin, p.colourTemperature, p.gobo].some((v) => v !== undefined);
+/** Whether a light uses a setting from #1152. */
+export const hasLightSettings = (p: FixtureParams) => [p.lumens, p.level, p.fieldAngle, p.zoomMin, p.colourTemperature, p.gobo].some((v) => v !== undefined);
 /** The pack note for what no file carries yet. */
 export function fixtureLightWarning(objects: { kind: string; visible: boolean; name: string; params: unknown }[]): string | null {
-  const found = objects.filter((o) => o.visible && o.kind === "fixture" && hasNewSettings(o.params as FixtureParams));
+  const found = objects.filter((o) => o.visible && o.kind === "fixture" && hasLightSettings(o.params as FixtureParams));
   if (!found.length) return null;
   const names = found.slice(0, 4).map((o) => o.name).join(", "), more = found.length > 4 ? ` and ${found.length - 4} more` : "";
-  return `${names}${more}: output, level, field angle, zoom range, colour temperature and gobo are not in the lighting files. Colour and beam angle are.`;
+  return `${names}${more}: output, level, field angle, zoom range, colour temperature and gobo are kept only as Scenographist data, which other applications may ignore. Colour and beam angle are written for them.`;
 }

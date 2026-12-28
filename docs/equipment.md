@@ -131,7 +131,32 @@ An experience plan can tag a box as equipment. A box tagged projection, audio, L
 
 ## Exports
 
-Cables are not drawn in any format, and the pack notes say so. Every format writes the other kinds as plain boxes at their real size and place, with the object ID where the format has one. The type and settings are not in the files, and the pack notes say so. Carrying them is [#1156](https://github.com/Scenographist/scenographist/issues/1156).
+Cables are not drawn in any format, and the pack notes say so. Every format writes the other kinds as plain boxes at their real size and place, with the object ID where the format has one.
+
+The type and settings travel as our own data (#1156), one `scenographist.equipment/v1` record per object:
+
+| File | Where |
+| --- | --- |
+| glTF layout | `extras.equipment` on the object's node |
+| USD layout and lights | `scenographist:equipment` on the prim, as JSON |
+| MVR | `equipment` on the object's `SourceObject` in UserData |
+| Take manifest | `equipment` on the object |
+
+- A light has a record only when it uses a setting from #1152. Files of scenes without equipment are unchanged.
+- In glTF and USD a cable is a place with a record and nothing drawn. In MVR each piece is a `SceneObject` with a plain box at its real size; cables and people are left out, and a scene with no lights still has no MVR.
+- `shared/equipment/record.ts` reads the records back and refuses one that its kind's schema does not accept.
+- DXF, IFC and the drawings carry no settings. Other applications may drop the data. Blender's USD import drops `scenographist:*` attributes (#174).
+
+OpenUSD 26.11 and pymvr 1.0.7 read every record, place and body size from a scene with one of each. The MVR schema file was not available to check against, and no lighting or 3D application has opened these files. Those checks need a person with the software:
+
+| Application | Check |
+| --- | --- |
+| A lighting visualiser that reads MVR | Boxes appear at the right place, turn and size, and the lights still patch |
+| Blender, Unreal or Unity | The layout opens, and whether the settings survive as custom data |
+
+## Component inventory (#1156)
+
+Under **Production equipment**, the inventory lists every component, whether the 3D view draws it, and what a final render would do. A type with no shape of its own is flagged. A final render draws only stored models, so a piece without one is listed as needing a model (#1157).
 
 ## Not covered
 

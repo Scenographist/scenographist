@@ -1,5 +1,6 @@
+import { StageInventory } from "./inventory";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as THREE from "three";
 import "@shared/registrations";
 import { disciplineSchema, type Scene, type SceneOp } from "@shared/scene";
@@ -111,4 +112,21 @@ it("draws hoist lines and cable runs in place, and nothing without them", () => 
   const box = new THREE.Box3().setFromObject(draw(accept(accept(scene, edits.at(-2)!), edits.at(-1)!))!);
   expect(box.min.y).toBeCloseTo(0, 6);
   expect(box.max.x).toBeCloseTo(3, 6);
+});
+
+it("lists every component, and flags one the view has no shape for", () => {
+  const scene = { ...base("stage"), objects: ["projector", "cable-power", "distro"].map((key, i) => ({ ...placeEquipment(base("stage"), key, `i${i}`), provenance: "exact" as const })) };
+  scene.objects[2].visible = false;
+  const onSelect = vi.fn(), shape = objectRenderers.get("projector")!;
+  objectRenderers.delete("projector");
+  try {
+    render(<StageInventory scene={scene} onSelect={onSelect} />);
+  } finally { objectRenderers.set("projector", shape); }
+  expect(screen.getByRole("alert", { hidden: true }).textContent).toBe("Projector 1 has no shape of its own in the 3D view.");
+  const row = (name: string) => screen.getByRole("button", { name, hidden: true }).closest("tr")!.textContent;
+  expect(row("Projector 1")).toBe("Projector 1ProjectorPlain box: no shape for this typeNeeds a model");
+  expect(row("Power cable 1")).toBe("Power cable 1CableDrawnNot drawn");
+  expect(row("Power distro 1")).toBe("Power distro 1DistributionHiddenNot drawn");
+  fireEvent.click(screen.getByRole("button", { name: "Projector 1", hidden: true }));
+  expect(onSelect).toHaveBeenCalledWith("i0", false);
 });
