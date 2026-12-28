@@ -10,7 +10,7 @@ import {parseBody} from './projects';
 import {cadPartSchema,constructCadPart,proposeCadPart} from '../../shared/cad-part';
 import {checkFabrication,fabricationInputSchema} from '../../shared/native-cad/fabrication';
 import {stepFile} from '../services/buildsheet/step';
-import {evaluatePlanarCad,planarCadSchema} from '../../shared/native-cad/planar';
+import {evaluatePlanarCad,planarBudgetProblem,planarCadSchema} from '../../shared/native-cad/planar';
 import {evaluateAnalyticCad,analyticCadSchema} from '../../shared/native-cad/analytic';
 import {nativeCadGlb} from '../services/export/native-cad-glb';
 import {frozenCadStep} from '../services/export/cad-take-step';
@@ -26,9 +26,15 @@ async function construct(c:{env:AppEnv['Bindings'];get(k:'userId'):string;req:{p
  catch(e){throw badRequest(e instanceof Error?e.message:'Invalid parametric part');}
 }
 routes.post(`${base}/preview`,async c=>c.json({...await construct(c),execution:{engine:'restricted-box-brep-v1',providerCalls:0,costCredits:0,appliedToScene:false}}));
+/** The body, refused by the name of the feature when its recipe is too large. The schemas below only say it is invalid. */
+async function recipeBody(c:{req:{json():Promise<unknown>}}){
+ const body=await c.req.json().catch(()=>null),problem=planarBudgetProblem((body as {spec?:unknown}|null)?.spec);
+ if(problem)throw badRequest(problem);
+ return body;
+}
 async function constructNative(c:Parameters<typeof construct>[0]) {
  await ownedScene(c.env.DB,c.req.param('id'),c.get('userId'));
- const input=await parseBody(await c.req.json().catch(()=>null),nativeInputSchema);
+ const input=await parseBody(await recipeBody(c),nativeInputSchema);
  try {return input.spec.version===2?evaluatePlanarCad(input.spec):evaluateAnalyticCad(input.spec);}
  catch(e) {throw badRequest(e instanceof Error?e.message:'Invalid native parametric part');}
 }
@@ -41,7 +47,7 @@ routes.post(`${base}/native-preview`,async c=>{
 });
 routes.post(`${base}/fabrication-check`, async c => {
   await ownedScene(c.env.DB, c.req.param('id'), c.get('userId'));
-  const input = await parseBody(await c.req.json().catch(() => null), z.object({
+  const input = await parseBody(await recipeBody(c), z.object({
     spec: z.union([cadPartSchema, planarCadSchema, analyticCadSchema]),
     checks: fabricationInputSchema,
   }).strict());
@@ -68,7 +74,7 @@ routes.post(`${base}/step`,async c=>{
  return c.body(body,200,{'Content-Type':'model/step','Content-Disposition':'attachment; filename="custom-parametric-part.step"','Cache-Control':'private, no-store'});
 });
 routes.post(`${base}/apply`, async c => {
-  const input = await parseBody(await c.req.json().catch(() => null), cadApplySchema);
+  const input = await parseBody(await recipeBody(c), cadApplySchema);
   return sceneRequest(c.env, c.get('userId'), c.req.param('id'), '/cad-apply', 'POST', input);
 });
 routes.get(`${base}/:objectId/history`, async c => {

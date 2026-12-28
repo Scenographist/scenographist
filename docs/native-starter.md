@@ -22,6 +22,14 @@ bindings and POSITION bounds measured from the actual Float32 vertices.
 The existing layout/proxy writer and historical exports are unchanged.
 Authored geometry is labelled **unreviewed**, not certified fabrication data.
 
+## Production shapes (#1157)
+
+Recipe v1 also accepts `truss`, `pipe`, `drape`, `cyclorama`, `deck`, `seating`, `led_panels` and `curved_screen`. Each is a closed mesh in metres with its base at y = 0 and its front at +Z. Panel, platform and frame files keep the same bytes as before. A build from before these shapes cannot read a composition that uses one.
+
+- `volumeM3` adds up the parts. Where truss tubes cross, the overlap counts twice.
+- Curves are short flat pieces: 3° or less on a curved screen, and twelve to a drape fold.
+- In Walk, a truss or a drape is one block and a curve is a line of flat blocks.
+
 Composition v1 resolves parent-relative rigid transforms in metres with
 `Rz · Ry · Rx` Euler degrees, matching existing `SOURCE_FRAME`. Definitions
 are shared by ID; instances and material overrides are independent. Cycles,

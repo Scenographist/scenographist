@@ -14,7 +14,7 @@ import { csv, id, sourceText, type Cell, type PackSource } from "../lens/experie
 import { cueSheet } from "../playback/authoring";
 import { scoreOf, type Score } from "../playback/score";
 import { ticksToFrames, TICKS_PER_SECOND } from "../playback/ticks";
-import { placeEmitters, soundLayoutOf, type PlacedEmitter, type SoundLayout } from "../sound/layout";
+import { placeEmitters, soundLayoutOf, stemsOf, type PlacedEmitter, type SoundLayout } from "../sound/layout";
 
 export const TIMING_FORMAT = "scenographist.package-timing/v1" as const;
 export const TIMING_WRITER = "timing" as const;
@@ -53,13 +53,14 @@ function cueRows(score: Score, source: PackSource): Cell[][] {
 }
 function soundRows(scene: Pick<Scene, "objects">, layout: SoundLayout, source: PackSource): Cell[][] {
   const placed = placeEmitters(layout, scene.objects);
-  return layout.emitters.map((e, i) => {
-    const at = worldOf(placed[i]), point = e.kind === "point" ? e : null;
-    return [id(e.id), e.name, e.kind, at?.x ?? null, at?.y ?? null, at?.z ?? null,
+  return layout.emitters.flatMap((e, i) => {
+    const at = worldOf(placed[i]), point = e.kind === "ambient" ? null : e;
+    // One row for each recording: a scatter source has several.
+    return stemsOf(e).map((stem) => [id(e.id), e.name, e.kind, at?.x ?? null, at?.y ?? null, at?.z ?? null,
       placed[i].state === "placed" ? "known" : placed[i].state === "ambient" ? "everywhere" : "unknown: the object it follows is not in this package",
       point?.anchorObjectId ? id(point.anchorObjectId) : null, e.gainDb, e.muted ? "yes" : "no",
       point?.distance.refDistanceM ?? null, point?.distance.maxDistanceM ?? null, point?.distance.rolloff ?? null,
-      id(e.stem.assetId), e.stem.version, e.stem.sha256, sourceText(source)];
+      id(stem.assetId), stem.version, stem.sha256, sourceText(source)]);
   });
 }
 
