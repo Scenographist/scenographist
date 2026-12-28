@@ -1,6 +1,7 @@
 /**
- * Command rail (#11). A natural-language request becomes tool calls from
- * shared/scene-tools.ts; planCommands checks and prices them without saving.
+ * Command rail (#11). A written request becomes tool calls from
+ * shared/scene-tools.ts, by fixed rules first (ruleProposal.ts) and by a model
+ * only where one may run; planCommands checks and prices them without saving.
  * Apply re-plans on the server against the scene as it is now, ignoring any
  * cost, before value or provenance the client sent, and sends the operations
  * to the scene's Durable Object as one batch with source "rail". Undo reads
@@ -13,6 +14,7 @@ import type { Env } from "../env";
 import { ApiError, badRequest, notFound, serviceUnavailable } from "../lib/errors";
 import { id, now, objectId as newObjectId } from "../lib/ids";
 import { assistanceModelDecision } from "./assistanceModels";
+import { readByRules } from "./ruleProposal";
 import { gatewayOptions } from "./generation";
 import { readScene, createTake } from "./takes";
 import { carryMounted } from "../../shared/lens/stage/mounting";
@@ -408,8 +410,10 @@ If a phrase could mean more than one object, return no call for it and set
 In a large scene "others" lists more objects by role, as [role, [[id, name], ...]]. Never guess their
 position or size: reply {"calls":[],"read":[their ids]} and you get them in full.`;
 
+const hostedModelAllowed = (env: Env) => !!env.AI && assistanceModelDecision(COMMAND_MODEL, "structured-text").ok;
+
 export const defaultCommandModel: CommandModel = async (env, request) => {
-  if (!assistanceModelDecision(COMMAND_MODEL, "structured-text").ok || !env.AI)
+  if (!hostedModelAllowed(env))
     throw serviceUnavailable("Command inference is unavailable. Use the Studio inspector to edit directly.");
 
   const result = await env.AI.run(
@@ -463,16 +467,31 @@ export async function planContext(
   };
 }
 
+export interface CommandRequest {
+  instruction: string;
+  mentions?: string[];
+  selection?: string[];
+}
+const inScene = (scene: Scene, ids: string[] = []) => ids.filter((id) => scene.objects.some((o) => o.id === id));
+/** The fixed rules on one scene, planned with the scene's own checks. */
+export const proposeByRules = (scene: Scene, input: CommandRequest) =>
+  readByRules(scene, input.instruction, inScene(scene, input.mentions), inScene(scene, input.selection), (calls, ambiguity) =>
+    planCommands(scene, calls, ambiguity, { regenerateCredits: () => { throw new Error("Paid generation is not available here"); } }));
+
 export async function proposeCommand(
   env: Env,
   userId: string,
   sceneId: string,
-  input: { instruction: string; mentions?: string[] },
+  input: CommandRequest,
   model: CommandModel = defaultCommandModel,
   signal?: AbortSignal,
 ) {
   const scene = await readScene(env, userId, sceneId);
-  const mentions = (input.mentions ?? []).filter((id) => scene.objects.some((o) => o.id === id));
+  const mentions = inScene(scene, input.mentions);
+  // Rules first: they call no model and propose only free edits.
+  const rules = proposeByRules(scene, input);
+  if (rules.reason !== "not-read" || (model === defaultCommandModel && !hostedModelAllowed(env)))
+    return { revision: scene.revision, ...rules };
   const ask = async (full: ReadonlySet<string>) => {
     const request = {
       instruction: input.instruction,
@@ -509,7 +528,7 @@ export async function proposeCommand(
   if (output.unseen.length) throw inputTooLarge('This scene is too large to search in one request. Pick the objects to change with "@", then ask again.');
   const context = await planContext(env, userId, scene, output.calls);
   const plan = planCommands(scene, output.calls, output.ambiguity ?? null, context);
-  return { revision: scene.revision, ...plan };
+  return { revision: scene.revision, reader: "model" as const, reason: null, message: null, examples: [], ...plan };
 }
 
 export interface CommandRecord {
@@ -573,7 +592,7 @@ export interface CommandInput {
 const guardedId = async (userId: string, sceneId: string, input: CommandInput) =>
   `cmd-${(await sha256Hex(canonicalJson({ userId, sceneId, ...input }))).slice(0, 32)}`;
 
-async function sceneLog(env: Env, userId: string, sceneId: string, since: number) {
+export async function sceneLog(env: Env, userId: string, sceneId: string, since: number) {
   const response = await sceneRequest(env, userId, sceneId, `/log?since=${since}`);
   if (!response.ok) throw await sceneError(response, "Could not read the scene history");
   return (await response.json()) as SceneLog[];
@@ -759,7 +778,7 @@ export function replay(snapshot: Scene, entries: Pick<SceneLog, "ops">[]): Scene
   return scene;
 }
 
-const opTarget = (op: SceneOp) => (op.type === "add" ? op.object.id : "id" in op ? op.id : null);
+export const opTarget = (op: SceneOp) => (op.type === "add" ? op.object.id : "id" in op ? op.id : null);
 
 /** Object fields a command can change. */
 const COMMAND_FIELDS = ["position", "size", "rotation", "material"] as const;

@@ -201,7 +201,7 @@ Session-cookie routes only (a bearer token cannot mint another token):
     403 tool error. A read token cannot have `allowSpending`.
   - `access: "write"` is the default, so tokens created before the migration
     keep exactly what they had.
-    - `scopes` (#1287, migration `0062_connector_scopes.sql`) adds
+    - `scopes` (#1287, migration `0086_connector_scopes.sql`) adds
     `projects:write` and `export`, and (#1288) `generate` and `render`, listed
     in `shared/connector-scopes.ts`.
     None is given unless asked for, and tokens made before have none.
