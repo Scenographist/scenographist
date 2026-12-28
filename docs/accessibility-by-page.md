@@ -10,7 +10,7 @@ The target, an outside audit and a public statement are owner decisions (#1367).
 | --- | --- | --- | --- | --- |
 | Landing | `/` | Anyone | `page-accessibility.spec.ts` | **none recorded** |
 | Sign in | `/login` | Anyone | `page-accessibility.spec.ts` | **none recorded** |
-| Guides | `/guides` | Anyone | `page-accessibility.spec.ts` | **none recorded** |
+| Public help | `/knowledge` | Anyone | `page-accessibility.spec.ts` | **none recorded** |
 | About | `/about.html` | Anyone | `page-accessibility.spec.ts` | **none recorded** |
 | Support | `/support.html` | Anyone | `page-accessibility.spec.ts` | **none recorded** |
 | Terms | `/tos.html` | Anyone | `page-accessibility.spec.ts` | **none recorded** |
@@ -26,7 +26,7 @@ The target, an outside audit and a public statement are owner decisions (#1367).
 | Connect | `/apps` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Files | `/files` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | Settings | `/settings` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
-| Help | `/help` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
+| Help | `/help/:article?` | Signed in | `help-links.spec.ts` | **none recorded** |
 | Tasks | `/tasks` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | New scene, speaking | `/voice` | Signed in | `page-accessibility.spec.ts` | **none recorded** |
 | New scene, drawing | `/draw` | Signed in | `page-accessibility.spec.ts` | **none recorded** |

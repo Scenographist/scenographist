@@ -75,5 +75,7 @@ export const isPublicArticle = (article: HelpArticle) => !article.capability || 
 /** Public Help. The signed-in page is /help. */
 export const HELP_URL = "/knowledge";
 export const publicHref = (article: HelpArticle) => `${HELP_URL}/${article.section}/${article.id}`;
+/** The <title> in client/index.html. */
+export const APP_TITLE = "Scenographist - AI-Powered Scenography Platform";
 /** The browser title of a public Help page; without an article, of its first page. */
 export const publicTitle = (article?: HelpArticle) => article ? `${article.title} - Scenographist Help` : "Scenographist Help";

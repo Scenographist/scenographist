@@ -36,6 +36,7 @@ import { NoIndex } from "@/components/no-index";
 import { useAuth } from "@/hooks/use-auth";
 import { useLiveFeed } from "@/hooks/use-live-feed";
 import { isSuperAdmin } from "@/components/admin/api";
+import { APP_TITLE } from "@shared/help-article";
 
 const Studio = lazyRoute(() => import("@/pages/studio"));
 // Each of these loads when it is opened, so the other pages do not carry it.
@@ -292,11 +293,16 @@ function AppContent() {
   }, []);
   const [location] = useLocation();
 
+  const knowledge = /^\/knowledge(?:\/(.+?))?\/?$/.exec(location);
+  const inHelp = !!knowledge;
+  // Public Help arrives with its article's title. Going back before the app has started
+  // opens another page here, and that one has to take the title back.
+  useEffect(() => { if (!inHelp) document.title = APP_TITLE; }, [inHelp]);
+
   // Public Help and review links are matched before the session and sidebar.
   // client/public/_redirects moves the old guide addresses too, but a step inside the app never reaches it.
   const guide = /^\/guides(?:\/([a-z0-9-]+))?\/?$/.exec(location);
   if (guide) return <Redirect to={guide[1] ? `/knowledge/exhibition/${guide[1]}` : "/knowledge"} replace />;
-  const knowledge = /^\/knowledge(?:\/(.+?))?\/?$/.exec(location);
   if (knowledge) return <ErrorBoundary resetKey={location}><Suspense fallback={<p role="status">Opening help…</p>}><KnowledgePage article={knowledge[1]?.split("/").pop()} /></Suspense></ErrorBoundary>;
 
   const review = /^\/review\/([^/]+)\/?$/.exec(location);

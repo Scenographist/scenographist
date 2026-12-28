@@ -1,13 +1,11 @@
 import { useEffect } from "react";
 import { Redirect, useLocation } from "wouter";
 import { creativeWorkflows } from "@shared/creative-workflows";
-import { HELP_SECTIONS, HELP_URL, publicHref, publicTitle, type HelpArticle, type HelpSection } from "@shared/help-article";
+import { APP_TITLE, HELP_SECTIONS, HELP_URL, publicHref, publicTitle, type HelpArticle, type HelpSection } from "@shared/help-article";
 import { ArticleBody, ArticleNote } from "@/components/help/article";
 import { NoIndex } from "@/components/no-index";
 import { publicArticles } from "@/lib/help-articles";
 
-/** The <title> in client/index.html. */
-const APP_TITLE = "Scenographist - AI-Powered Scenography Platform";
 const linkClass = "inline-flex min-h-11 items-center underline underline-offset-4";
 const SECTIONS: Record<HelpSection, { name: string; about?: string }> = {
   examples: { name: "Learn from an example" },

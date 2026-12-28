@@ -3,7 +3,7 @@
   "pages": [
     { "route": "/", "name": "Landing", "heading": "Imagine the space. Build it for real.", "who": "visitor", "screenReader": null },
     { "route": "/login", "name": "Sign in", "heading": "Sign in to continue", "who": "visitor", "screenReader": null },
-    { "route": "/guides", "name": "Guides", "heading": "Revise an exhibition", "who": "visitor", "screenReader": null },
+    { "route": "/knowledge", "name": "Public help", "heading": "Help", "who": "visitor", "screenReader": null },
     { "route": "/about.html", "name": "About", "heading": "About Us", "who": "visitor", "screenReader": null },
     { "route": "/support.html", "name": "Support", "heading": "Support", "who": "visitor", "screenReader": null },
     { "route": "/tos.html", "name": "Terms", "heading": "Terms of Service", "who": "visitor", "screenReader": null },
@@ -19,7 +19,7 @@
     { "route": "/apps", "name": "Connect", "heading": "Apps", "who": "owner", "screenReader": null },
     { "route": "/files", "name": "Files", "heading": "Files", "who": "owner", "screenReader": null },
     { "route": "/settings", "name": "Settings", "heading": "Settings", "who": "owner", "screenReader": null },
-    { "route": "/help", "name": "Help", "heading": "Help", "who": "owner", "screenReader": null },
+    { "route": "/help/:article?", "name": "Help", "test": "tests/e2e/help-links.spec.ts", "who": "owner", "screenReader": null },
     { "route": "/tasks", "name": "Tasks", "heading": "Tasks", "who": "owner", "screenReader": null },
     { "route": "/voice", "name": "New scene, speaking", "heading": "New scene", "who": "owner", "screenReader": null },
     { "route": "/draw", "name": "New scene, drawing", "heading": "Draw a reference", "who": "owner", "screenReader": null },
