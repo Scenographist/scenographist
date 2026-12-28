@@ -1,7 +1,7 @@
 # Release acceptance matrix, 28 December 2026
 
 What is merged, what is live and what is proved, for the 32 issues of the production acceptance
-pass, on main `5906cf26`. It closes nothing. Related pages: [how to release and go back](deployed-release-acceptance.md),
+pass, on main `af5a336d`. It closes nothing. Related pages: [how to release and go back](deployed-release-acceptance.md),
 [owner walkthroughs](studio-acceptance-walkthroughs.md), [device packet](devices/operator-packet.md).
 
 ## What production serves
@@ -18,10 +18,10 @@ pass, on main `5906cf26`. It closes nothing. Related pages: [how to release and 
 The commit before it on main, `4489feba` (20:58), has the same client and Worker code and fits both facts.
 The site itself was not opened on 27 or 28 December: this environment does not allow its address.
 
-## Main is not ready to release
+## State of main
 
-At `5906cf26` the type check fails in `shared/review-scene.ts`, and a review link cannot draw a scene
-with a hoist or a cable. #1658 repairs both. Do not build a release from main before it is merged.
+The type checks pass at `af5a336d`, and review links draw every kind of equipment again (#1658).
+`worker/test/drawing-erased.test.ts` can run over its 5 second limit in CI. #1665 makes that code faster.
 
 ## The matrix
 
