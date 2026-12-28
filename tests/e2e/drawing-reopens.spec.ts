@@ -49,7 +49,7 @@ test('markup saved over a photo opens again with its strokes, over the untouched
   // The drawings made over the photo still use it, so deleting it needs a second yes.
   const refused = await context.request.delete(`/api/projects/${id}/files/${base}`);
   expect(refused.status()).toBe(409);
-  expect(await refused.json()).toMatchObject({ reason: 'file_in_use' });
+  expect(await refused.json()).toMatchObject({ details: { reason: 'file_in_use' } });
   expect((await context.request.delete(`/api/projects/${id}/files/${base}?confirm=used`)).ok()).toBe(true);
   await page.goto(`/draw?project=${id}&file=${second.id}`);
   await expect(page.getByTestId('markup-strokes-note')).toContainText('The photo under this drawing is gone');
