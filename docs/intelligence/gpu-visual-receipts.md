@@ -64,7 +64,7 @@ Coordination note for #478: `scripts/device/evidence.mjs` uses `/SwiftShader|llv
 
 Every receipt lists these areas, whatever it claims, and the check refuses one that omits any:
 - **physical-gpu-execution:** `GPU_RENDERERS` is empty on this revision.
-- **shader-validation:** there is no shader or kernel source to validate.
+- **shader-validation:** `native/render` holds no shader source and this receipt compiles none. The WGSL in `scripts/backend-spike/src/` ran by hand on a software device ([backend-spike.md](../backend-spike.md)); that is not evidence for a run recorded here.
 - **driver-compatibility:** no driver is exercised, and driver strings are self-reports.
 - **vram-and-timing:** needs authorised hardware, under #479 and #415.
 - **localised-error:** the colour metric is a mean, so a small patch with a large error can pass. A tile or maximum limit needs calibrated baselines (#477).

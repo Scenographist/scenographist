@@ -776,7 +776,7 @@ test('D9 save and Generate: source project, failures, retry, double activation a
   expect((await (await context.request.get('/api/projects')).json() as unknown[]).length).toBe(projectsBefore);
   expect(await files(context.request, x)).toHaveLength(all.length);
 
-  // 40: back in Files, the saved markup is listed, opens, and can itself be marked up.
+  // 40: back in Files, the saved markup is listed, opens, and can be drawn on further.
   await page.goto(`/files?project=${x}`);
   await expect(page.getByTestId(`file-card-${latest.id}`)).toBeVisible();
   await page.getByTestId(`button-file-actions-${latest.id}`).click();
@@ -785,8 +785,11 @@ test('D9 save and Generate: source project, failures, retry, double activation a
   expect(opened.status()).toBe(200);
   expect(opened.headers()['content-type']).toBe('image/png');
   await page.getByTestId(`link-markup-${latest.id}`).click();
-  await expect(page.getByTestId('markup-save-state')).toHaveText('No markup yet');
+  // It opens with its own strokes, over the photo it was made on (#1231).
+  await expect(page.getByTestId('markup-save-state')).toHaveText(`Saved to ${titleX}`);
   expect(await darkNear(page, [[650, 500]])).toEqual([true]);
+  await page.getByTestId('button-undo').click();
+  expect(await darkNear(page, [[650, 500], [350, 300]])).toEqual([false, true]);
 });
 
 test('D10 step 1: the photo project, an explicit change, a stale memory, reload and no attachment fields', async ({ page, context }) => {
