@@ -9,9 +9,7 @@
       "summary": "Fleet fixture: approved bundles, device classes, limits.",
       "workerFirst": "Fleet fixture routes fail. Nothing else reads it.",
       "workerRollback": "Safe. Fails to apply if two fixture jobs of one tenant share a request id.",
-      "breaksPrevious": [
-        "fleet_fixture_jobs refuses repeated values of environment, tenant_id, request_id"
-      ]
+      "breaksPrevious": ["fleet_fixture_jobs refuses repeated values of environment, tenant_id, request_id"]
     },
     {
       "number": 45,
@@ -46,24 +44,32 @@
       "workerRollback": "Safe for the schema. The older Worker does not record when a credit was reserved; the ceiling counts those reservations always."
     },
     {
-      "number": 59,
-      "name": "0059_export_validations.sql",
+      "number": 72,
+      "name": "0072_generation_plans.sql",
+      "pr": 1634,
+      "summary": "Adds generation_plans and generation_plan_steps, and the plan of a job and of a breakdown.",
+      "workerFirst": "Plans cannot be saved or read. Nothing else reads them.",
+      "workerRollback": "Safe. The older Worker does not read them and leaves the new columns empty."
+    },
+    {
+      "number": 83,
+      "name": "0083_export_validations.sql",
       "pr": 1488,
       "summary": "Adds export_validations, export_validation_requests and cached file digests on export_files.",
       "workerFirst": "Opening a package, its readiness and its receipts fail. Exporting still works.",
       "workerRollback": "Safe. The older Worker does not read the tables or columns."
     },
     {
-      "number": 60,
-      "name": "0060_package_lifetime.sql",
+      "number": 84,
+      "name": "0084_package_lifetime.sql",
       "pr": 1488,
       "summary": "Adds expires_at, expired_at and cleared_at to export_packages.",
       "workerFirst": "The list of earlier packages and the recovery report fail, and the hourly expiry job does nothing. Exporting still works while no lifetime is set.",
       "workerRollback": "Safe. The older Worker lists an expired package as one whose files are missing."
     },
     {
-      "number": 61,
-      "name": "0061_package_shares.sql",
+      "number": 85,
+      "name": "0085_package_shares.sql",
       "pr": 1488,
       "summary": "Adds package links, their downloads, an index of package receipts and claims, and archived estimates.",
       "workerFirst": "Issuing or revoking a receipt, recording a check, deleting a package, package links, the list of who received what, the estimate list and the hourly withdrawal sweep fail.",
