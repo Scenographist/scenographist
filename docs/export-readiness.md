@@ -50,6 +50,7 @@ A mesh writer (`models`, `models-fbx`, `models-usdz` or `engine-lods`) is always
 | `experience-power-av` (#219) | metres and watts |
 | `build-sheet-cut-lists` | millimetres |
 | `stage-drawings`, `film-plan`, `film-shotlist` | the scene's display units (metres, or feet and inches) |
+| `film-shots` (#563): `previs/shot-list.csv` | metres, millimetres (lens) and frames |
 | `models`, `models-fbx`, `models-usdz`, `engine-lods` | as generated, not rescaled |
 | `world-splat` | as captured, not rescaled |
 | `scene-materials` | no lengths |

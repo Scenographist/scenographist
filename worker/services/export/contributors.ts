@@ -1,3 +1,4 @@
+import { cableScheduleCsv } from '../../../shared/equipment/cable-schedule';
 import { isOwnerSceneMedia } from "../../lib/scene-media-access";
 /**
  * Built-in file contributors (#20) plus contributors registered by other
@@ -9,6 +10,7 @@ import { analyzeExperience } from '../../../shared/lens/experience/analysis';
 import { powerAvScheduleCsv, relevantDevices } from '../../../shared/lens/experience/power-av';
 import { AV_COMPARISON_KEY, AV_KEY, avOf, resolveAvInput } from '../../../shared/lens/experience/av-scene';
 import { graphicsScheduleCsv, sourceText, standDrawingPdf, standObjects, visitorRouteCsv, type PackSource } from '../../../shared/lens/experience/packs';
+import { hasShots, SHOT_CSV, SHOT_WRITER, writeShotCsv } from "../../../shared/export/shot-list-csv";
 import { TIMING_WRITER, timingPaths, writeTimingFile, type TimingSource } from "../../../shared/export/timing-files";
 import { openingScheduleCsv } from '../../../shared/lens/arch/openings';
 import { fixtureIntent, materialIntent, textureTransfers } from "../../../shared/export/appearance-intent";
@@ -17,7 +19,7 @@ import type { Scene, SceneObject } from "../../../shared/scene";
 import { registerFileContributor, type PlannedFile, type ExportContext, type PackKind, type Fidelity } from "./registry";
 import { drawnObjects, fidelityOf } from "./geometry";
 import { writeLayoutGlb } from "./glb";
-import { doorCuts, openingCuts } from "../../../shared/lens/games/doorways";
+import { closedWindows, doorCuts, openingCuts } from "../../../shared/lens/games/doorways";
 import { ENGINE_TARGETS, engineProfile, visualNames, type EngineTarget } from "./engine-profile";
 import { fileStem } from "./paths";
 import {
@@ -374,8 +376,8 @@ pure(
         nodeNames(list, target, profile !== undefined).forEach((name, i) => nodes.set(list[i].objectId, [...(nodes.get(list[i].objectId) ?? []), name]));
         const doors = cutsWindows(profile) ? openingCuts(scene.objects).doors : cutsDoors(profile) ? doorCuts(scene.objects).doors : null;
         // Windows are holes to look through; the collision file keeps the wall closed there.
-        const walkable = cutsWindows(profile) ? doorCuts(scene.objects).doors : null, closed = new Map<string, string[]>();
-        if (walkable) doors!.forEach((wall, id) => { if (!walkable.has(id)) closed.set(wall, [...(closed.get(wall) ?? []), id]); });
+        const closed = new Map<string, string[]>();
+        if (cutsWindows(profile)) closedWindows(scene.objects).forEach((wall, id) => closed.set(wall, [...(closed.get(wall) ?? []), id]));
         const renderNames = profile !== undefined ? visualNames(scene) : null;
         return JSON.stringify(
           {
@@ -568,6 +570,23 @@ registerFileContributor({
     return writeExperiencePack(path, scene, await packSource({ ...ctx, scene }), ctx.options);
   },
 });
+/** The shot list as CSV (#563). Only for a package stamped with the profile: an older one keeps its files. */
+registerFileContributor({
+  id: SHOT_WRITER,
+  packs: ["previs"],
+  async load(ctx) {
+    if (ctx.options?.shotListWriterProfile !== 1 || !ctx.scene || !hasShots(ctx.scene)) return null;
+    return { size: size(writeShotCsv(ctx.scene, await packSource(ctx))) };
+  },
+  plan(_scene, extra) {
+    const loaded = extra as { size?: number } | null | undefined;
+    return loaded?.size ? [{ path: SHOT_CSV, writer: SHOT_WRITER, estimatedBytes: loaded.size, fidelity: "exact" as const }] : [];
+  },
+  async write(path, scene, _extra, ctx) {
+    if (path !== SHOT_CSV) throw new Error(`${SHOT_WRITER} does not write ${path}`);
+    return writeShotCsv(scene, await packSource({ ...ctx, scene }));
+  },
+});
 /**
  * Cues and sound sources (#543). Only for a package stamped with the profile:
  * an older one keeps its files and still says that it has neither.
@@ -637,6 +656,20 @@ registerFileContributor({
 const savedAvSetups = (scene: Scene) => ([AV_KEY, AV_COMPARISON_KEY] as const).flatMap(key => {
   const saved = avOf(scene, key);
   return saved ? [{ ...saved, input: resolveAvInput(saved, scene) }] : [];
+});
+/** Cable schedule (#1151): one row per cable, then totals by type. */
+const CABLE_PATH = 'rigging/cable-schedule.csv';
+registerFileContributor({
+  id: 'cable-schedule',
+  packs: ['previs', 'stage', 'engine', 'bim'],
+  plan: (scene) => {
+    const cables = scene.objects.filter((o) => o.visible && o.kind === 'cable');
+    return cables.length ? [{ path: CABLE_PATH, writer: 'cable-schedule', estimatedBytes: 512 + cables.length * 512, fidelity: fidelityOf(cables) }] : [];
+  },
+  async write(path, scene, _extra, ctx) {
+    if (path !== CABLE_PATH) throw new Error(`cable-schedule does not write ${path}`);
+    return cableScheduleCsv(scene, sourceText(await packSource({ ...ctx, scene })));
+  },
 });
 const POWER_AV_PATH = 'experience/power-av-schedule.csv';
 registerFileContributor({

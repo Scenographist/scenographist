@@ -1,7 +1,7 @@
 import { constructCadPart, type CadPartSpec } from '../../shared/cad-part';
 import { evaluatePlanarCad } from '../../shared/native-cad/planar';
 import { evaluateAnalyticCad } from '../../shared/native-cad/analytic';
-import { CAD_KIND, type CadApplyInput, type CadApplyReceipt, type SavedCadParams } from '../../shared/native-cad/saved';
+import { CAD_KIND, cadShape, type CadApplyInput, type CadApplyReceipt, type SavedCadParams } from '../../shared/native-cad/saved';
 import { canonicalJson, sha256Hex } from '../../shared/export/take-publication';
 import { blockoutSettings, type Scene, type SceneObjectInput, type SceneOp } from '../../shared/scene';
 import type { Env } from '../env';
@@ -127,6 +127,6 @@ export async function prepareCadApply(env: Env, scene: Scene, userId: string, in
     { type: 'set asset', id: objectId, asset },
     ...(input.position ? [{ type: 'move' as const, id: objectId, position }] : []),
   ] : [{ type: 'add', object }];
-  const receipt: CadApplyReceipt = { operationId: input.operationId, objectId, sceneRevision: scene.revision + 1, params };
+  const receipt: CadApplyReceipt = { operationId: input.operationId, objectId, sceneRevision: scene.revision + 1, params, shapeSha256: await sha256Hex(canonicalJson(cadShape(artifact.recipe))) };
   return { ops, receipt, requestDigest } as const;
 }

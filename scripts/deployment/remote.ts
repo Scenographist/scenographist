@@ -258,6 +258,14 @@ export async function verifyRemote(
       "DB",
       "D1 identity metadata does not match the reviewed target.",
     );
+  // A production id copied into a preview config has the right id and the wrong name.
+  const databaseName = c.d1_databases?.find((x: any) => x.binding === "DB")?.database_name;
+  if (database && database.result?.name !== databaseName)
+    add(
+      "D1_NAME",
+      "DB",
+      "The database with the reviewed id has another name than the config gives it.",
+    );
   const jurisdiction = c.r2_buckets?.find(
     (x: any) => x.binding === "BUCKET",
   )?.jurisdiction;
@@ -375,7 +383,84 @@ export async function verifyRemote(
   }
   // Verifying domain assignment is metadata-only; do not create DNS/routes.
   const origin = new URL(intent.publicOrigin);
-  if (c.workers_dev && origin.hostname.endsWith(".workers.dev")) {
+  if (intent.pagesProject) {
+    const pages = `${account}/pages/projects/${encodeURIComponent(intent.pagesProject)}`;
+    const answer = await get(pages, "pagesProject");
+    const project = answer?.result;
+    // For a first deploy the Worker comes before Pages has anything to pass on.
+    // Never in production: there it would let a mistyped Worker name through to its database.
+    const first = intent.target === "preview" && intent.newWorker && !settings;
+    if (answer && (project?.name !== intent.pagesProject || !Array.isArray(project.domains)))
+      add("CF_SHAPE", "pagesProject", "Unexpected Pages project metadata shape.");
+    else if (project) {
+      if (!project.domains.includes(origin.hostname))
+        add(
+          "LIVE_ROUTE",
+          "pagesProject",
+          "The Pages project does not serve the reviewed public origin.",
+        );
+      // The project's own pages.dev address has no separate status.
+      else if (origin.hostname !== project.subdomain) {
+        const domain = await get(
+          `${pages}/domains/${encodeURIComponent(origin.hostname)}`,
+          "pagesProject",
+        );
+        if (domain && (domain.result?.name !== origin.hostname || domain.result?.status !== "active"))
+          add(
+            "LIVE_ROUTE",
+            "pagesProject",
+            "The reviewed public origin is attached to the Pages project but is not active.",
+          );
+      }
+      // The deploy steps use `--branch main`; on another production branch that makes a preview.
+      if (project.production_branch !== "main")
+        add(
+          "PAGES_BRANCH",
+          "pagesProject",
+          "The production branch of the Pages project is not main, so a deploy would not reach the live site.",
+        );
+      const live = project.canonical_deployment;
+      if (first && live === null)
+        add(
+          "PAGES_INITIAL",
+          "pagesProject",
+          "The Pages project has no deployment yet. Deploy it after the Worker, then run this check again without newWorker.",
+          "warning",
+        );
+      else if (live?.environment !== "production" || (live.uses_functions ?? project.uses_functions) !== true)
+        add(
+          "PAGES_DEPLOYMENT",
+          "pagesProject",
+          "The Pages project has no production deployment with Functions, so nothing passes /api on.",
+        );
+      // The binding that cloudflare-pages/functions/api passes requests to.
+      const api = project.deployment_configs?.production?.services?.SCENOGRAPHIST_API;
+      if (
+        !(first && live === null && !api) &&
+        (api?.service !== intent.workerName ||
+        (api.environment ?? "production") !== "production" ||
+        api.entrypoint)
+      )
+        add(
+          "LIVE_BINDING",
+          "SCENOGRAPHIST_API",
+          "The Pages project does not pass /api to the reviewed Worker.",
+        );
+    }
+    // A Worker on the same address would answer instead of Pages.
+    const domains = await get(`${account}/workers/domains`, "origin", {
+      hostname: origin.hostname,
+    });
+    const host = (name: unknown) => String(name).toLowerCase().replace(/\.$/, "");
+    if (domains && !Array.isArray(domains.result))
+      add("CF_SHAPE", "origin", "Unexpected Worker domain metadata shape.");
+    else if (domains?.result.some((x: any) => host(x?.hostname) === host(origin.hostname)))
+      add(
+        "PAGES_ROUTE",
+        "routes",
+        "A Worker has the reviewed public origin as its own domain, so Pages does not serve it.",
+      );
+  } else if (c.workers_dev && origin.hostname.endsWith(".workers.dev")) {
     const sub = await get(`${account}/workers/subdomain`, "origin");
     if (
       sub &&

@@ -29,6 +29,17 @@ h1 {
   margin: 0;
 }
 
+/* Numbered sections: second-level headings, at the size they have always had. */
+.col-lg-8 h2 {
+  font-size: 1.17em;
+  margin-block: 1em;
+}
+
+.col-md-4 h3 {
+  font-size: 1em;
+  margin-block: 1.33em;
+}
+
 .subtitle {
   color: #b9c7c0;
   margin-bottom: 2rem;

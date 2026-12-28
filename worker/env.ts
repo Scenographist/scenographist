@@ -139,6 +139,9 @@ export interface Env {
    */
   PACKAGE_RECIPIENT_CLAIMS?: string;
 
+  /** Storage the owner approved for keeping World API files (#1111), in bytes. Unset means none may be copied. See docs/world-copies.md. */
+  WORLD_COPY_MAX_BYTES?: string;
+
   /** Kill switch (#127): "off" stops request telemetry writes without a deploy. */
   TELEMETRY?: string;
 
@@ -174,6 +177,8 @@ export interface Variables {
   sessionAuth?: SessionAuth;
   /** Set by the telemetry middleware (#127) on every /api request. */
   correlationId?: string;
+  /** The image model was asked during this request: whether it answered, or nobody knows. Unset when it was never asked. */
+  imageCall?: "answered" | "unknown";
   /** Explicit server-derived incident context only. Never populate from raw path/body values. */
   incident?: { jobId?: string; exportId?: string };
 }

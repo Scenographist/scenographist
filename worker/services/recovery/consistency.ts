@@ -10,12 +10,15 @@
  * - D1 to R2: rows that name an object R2 no longer holds ("missing"), and
  *   objects under a job or package prefix whose row is gone ("orphaned").
  *
+ * - Held credits: reservations nobody settled (#547). Only a count and an age.
+ *
  * Every check is bounded (newest rows, listed objects), and the report says
  * when a bound cut it short. Samples are opaque row ids or job/package ids:
  * never a key, prompt, title or user id.
  */
 import { ALL_USERS } from "../../lib/storage-keys";
 import type { Env } from "../../env";
+import { HELD, HELD_AFTER_SECONDS } from "../workspace-credits";
 
 export interface ConsistencyOptions {
   /** Newest succeeded rows per source whose objects are checked. */
@@ -39,6 +42,8 @@ export interface RecoveryReport {
   generatedAt: string;
   retries: { continuationsLast24h: number; failedLast24h: number };
   deadLetters: { observable: false; reason: string };
+  /** Reservations still unsettled after 15 minutes, across all accounts. */
+  heldCredits: { count: number; oldestAt: string | null };
   missing: MissingSource[];
   orphans: { objectsListed: number; orphanedObjects: number; orphanedOwners: string[]; truncated: boolean };
 }
@@ -138,6 +143,13 @@ export async function recoveryReport(env: Env, options: ConsistencyOptions = {})
     .bind(dayAgo)
     .first<{ continuations: number | null; failed: number | null }>();
 
+  const held = await env.DB.prepare(
+    `SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM workspace_credit_reservations
+      WHERE ${HELD}`,
+  )
+    .bind(Math.floor(nowMs / 1000) - HELD_AFTER_SECONDS)
+    .first<{ n: number; oldest: number | null }>();
+
   // One more row than the limit, so a cut-short check is reported.
   const jobs = await env.DB.prepare(
     `SELECT id, output_keys, r2_key FROM generation_jobs
@@ -208,6 +220,7 @@ export async function recoveryReport(env: Env, options: ConsistencyOptions = {})
       observable: false,
       reason: "The dead-letter queue has no consumer; read its depth in the Cloudflare dashboard.",
     },
+    heldCredits: { count: held?.n ?? 0, oldestAt: held?.oldest ? new Date(held.oldest * 1000).toISOString() : null },
     missing,
     orphans: {
       objectsListed: listed,
@@ -250,6 +263,7 @@ export async function recoverySection(env: Env, options: ConsistencyOptions = {}
   const findings = [
     missingRows ? `${missingRows} row(s) name an object R2 no longer holds` : null,
     report.orphans.orphanedObjects ? `${report.orphans.orphanedObjects} object(s) have no owning row` : null,
+    report.heldCredits.count ? `${report.heldCredits.count} credit reservation(s) were never settled` : null,
   ].filter((r): r is string => r !== null);
   const notes = [...findings, cut.length ? `partial check: bound reached for ${cut.join(", ")}` : null].filter(
     (r): r is string => r !== null,

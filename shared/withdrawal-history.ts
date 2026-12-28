@@ -43,6 +43,12 @@ export interface RestoreRecords {
   /** Revision in the database that is being replaced, by scene id. Null when it could not be read. */
   liveRevisions: Record<string, number> | null;
   /**
+   * The latest time any project or scene of the account was saved or deleted in that database.
+   * D1 Time Travel restores in place: a database put back like that still answers, and what it
+   * says about the time after the backup is not evidence.
+   */
+  liveNewest: string | null;
+  /**
    * "project <id>" and "scene <id>" in the account's Recently deleted (#353) in that database.
    * Such a deletion can still be undone, so the withdrawal record has no entry for it.
    * Null when the database could not be read.
