@@ -157,7 +157,7 @@ export function equipmentMeasurements(authored, outputs) {
 
 /** One receipt per expected fixture; a missing fixture or file is refused, never skipped. */
 export function equipmentReceipts({
-  root, sourceRoot, testedSha, measuredAt, repository = 'Scenographist/scenographist', run = null, environment, expectedFixtures = EQUIPMENT_FIXTURES,
+  root, sourceRoot, testedSha, measuredAt, repository = 'Scenographist/scenographist', run = null, environment = null, expectedFixtures = EQUIPMENT_FIXTURES,
 }) {
   if (typeof testedSha !== 'string' || !SHA40.test(testedSha)) throw new TypeError('testedSha must be 40 lowercase hex');
   const oracle = { name: 'equipment-fit', version: `sha256-${sha256(readFileSync(new URL(import.meta.url))).slice(0, 16)}`, independent: true };
