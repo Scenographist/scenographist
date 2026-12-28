@@ -31,7 +31,9 @@ export function readCursor(text: string): Listed | null {
 
 /**
  * One page of rows that already match. A row edited between two pages moves
- * to the front: it is never repeated, and reading the first page again shows it.
+ * to the front, and reading the first page again shows it. A row whose time
+ * drops, such as a project that loses its newest scene, can come a second
+ * time: whoever joins pages must keep one row for each id.
  */
 export function takePage<T extends Listed>(rows: readonly T[], limit: number, after: Listed | null): Page<T> {
   const sorted = [...rows].sort(newestFirst);

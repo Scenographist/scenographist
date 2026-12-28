@@ -224,7 +224,24 @@ export class GenerationJob implements DurableObject {
     return new Response("Not found", { status: 404 });
   }
 
+  /**
+   * The platform tries a failed alarm again only a few times, for minutes. A
+   * longer database outage would then leave the job queued or running for good,
+   * so while this object still holds work it arms the next alarm itself.
+   */
   async alarm(): Promise<void> {
+    try {
+      await this.advance();
+    } catch (error) {
+      const { storage } = this.state;
+      const held = await storage.get([STATE_KEY, ENQUEUE_KEY, UNADMITTED_KEY]);
+      if (!held.size) throw error;
+      console.error(`Job recovery deferred: ${error instanceof Error ? error.name : "unknown"}`);
+      if ((await storage.getAlarm()) === null) await storage.setAlarm(Date.now() + ENQUEUE_DELAY);
+    }
+  }
+
+  private async advance(): Promise<void> {
     const pendingExport =
       await this.state.storage.get<PendingExport>(EXPORT_KEY);
     if (pendingExport) return this.recoverExport(pendingExport);

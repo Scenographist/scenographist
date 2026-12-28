@@ -1,6 +1,7 @@
 /** Pure parent-relative native composition; never writes the scene or a take. */
 import { z } from 'zod';
-import { canonicalNativeJson, compileNativeRecipe, nativeRecipeSchema } from './recipe';
+import { isProductionKind, MOST_TRIANGLES, productionTriangles, type ProductionRecipe } from './production';
+import { canonicalNativeJson, compileNativeRecipe, nativeFeatureIds, nativeRecipeSchema } from './recipe';
 export const NATIVE_COMPOSITION_KEY = 'native-composition';
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const vector = z.tuple([z.number().finite().min(-1e6).max(1e6),z.number().finite().min(-1e6).max(1e6),z.number().finite().min(-1e6).max(1e6)]);
@@ -16,7 +17,8 @@ export const nativeCompositionSchema = z.object({
   version: z.literal(1), units: z.literal('m'), id,
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   definitions: z.array(nativeRecipeSchema).max(64), instances: z.array(instance).max(256),
-}).strict();
+}).strict().refine(world => world.definitions.reduce((n, r) => n + (isProductionKind(r.kind) ? productionTriangles(r as ProductionRecipe) : 0), 0) <= MOST_TRIANGLES,
+  { message: 'These shapes are too detailed together. Use fewer seats, cabinets or folds', path: ['definitions'] });
 export type NativeComposition = z.infer<typeof nativeCompositionSchema>;
 export type Matrix = number[];
 const identity = (): Matrix => [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
@@ -38,7 +40,7 @@ export function composeNativeWorld(raw: unknown) {
   const instances = new Map(world.instances.map(i => [i.id,i]));
   if (definitions.size !== world.definitions.length || instances.size !== world.instances.length) throw new Error('Duplicate native identity');
   const features = new Map(world.definitions.map(recipe =>
-    [recipe.id, new Set(compileNativeRecipe(recipe).features.map(feature => feature.id))]));
+    [recipe.id, new Set(nativeFeatureIds(recipe))]));
   const resolved = new Map<string, { matrix: Matrix; depth: number }>();
   function resolve(id: string, ancestors = new Set<string>()): { matrix: Matrix; depth: number } {
     const cached = resolved.get(id); if (cached) return cached;
@@ -96,13 +98,16 @@ export function nativeRegenerationDiff(previous: unknown, proposed: unknown, exp
     let at: typeof row | undefined = row;
     while (at) {if (old.get(at.id)?.locked) throw new Error(`Locked native instance or parent: ${at.id}`); at = at.parentId === null ? undefined : next.get(at.parentId);}
   }
-  const beforeRecipes = new Map(before.world.definitions.map(definition => [definition.id, compileNativeRecipe(definition)]));
-  const nextRecipes = new Map(after.world.definitions.map(definition => [definition.id, compileNativeRecipe(definition)]));
+  // Only names and sizes are kept: the meshes of both versions together would not fit in a Worker.
+  const featuresOf = (definition: (typeof before.world.definitions)[number]) => compileNativeRecipe(definition).features;
+  const oldFeaturesById = new Map(before.world.definitions.map(definition => [definition.id, featuresOf(definition)]));
+  const nextFeaturesById = new Map(after.world.definitions.map(definition =>
+    [definition.id, changedDefinitions.has(definition.id) ? featuresOf(definition) : oldFeaturesById.get(definition.id)!]));
   const removedPartEdits: { instanceId: string; featureId: string }[] = [];
   for (const row of before.instances) {
     const target = next.get(row.id);
-    const oldFeatures = row.definitionId === null ? [] : beforeRecipes.get(row.definitionId)!.features;
-    const newFeatures = target?.definitionId == null ? [] : nextRecipes.get(target.definitionId)!.features;
+    const oldFeatures = row.definitionId === null ? [] : oldFeaturesById.get(row.definitionId)!;
+    const newFeatures = target?.definitionId == null ? [] : nextFeaturesById.get(target.definitionId)!;
     for (const [featureId, edit] of Object.entries(row.partEdits ?? {})) {
       const previous = oldFeatures.find(feature => feature.id === featureId);
       const proposed = newFeatures.find(feature => feature.id === featureId);
@@ -118,7 +123,7 @@ export function nativeRegenerationDiff(previous: unknown, proposed: unknown, exp
   }
   const removedOverrides = before.instances.flatMap(row => {
     const target = next.get(row.id);
-    const features = target?.definitionId == null ? [] : nextRecipes.get(target.definitionId)!.features;
+    const features = target?.definitionId == null ? [] : nextFeaturesById.get(target.definitionId)!;
     const featureIds = new Set(features.map(feature => feature.id));
     return Object.entries(row.materialOverrides).filter(([featureId]) => !featureIds.has(featureId))
       .map(([featureId, materialId]) => ({ instanceId: row.id, featureId, materialId }));
