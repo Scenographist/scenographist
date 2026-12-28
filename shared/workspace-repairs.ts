@@ -14,7 +14,7 @@ import { diagnose, type Problem, type Rule } from "./constraint-diagnosis";
 import { resized, restingHeight } from "./resize";
 import { boxesOverlap, mayCollide, objectBox, outsideBounds, takesBounds, type Scene, type SceneObject, type SceneOp } from "./scene";
 import { spatialMetres } from "./spatial-intent";
-import { writeLength } from "./spatial-meaning";
+import { EIGHTH_M, inFeet, writeFeet, writeLength } from "./spatial-meaning";
 import { offsetMeaning, workspacePlan, type WorkspaceAction } from "./workspace-edit";
 
 /**
@@ -78,7 +78,9 @@ function targetOf(scene: Scene, action: WorkspaceAction): Target | null {
           if (box.min[k] < low[k] - 1e-6 || box.max[k] > high[k] + 1e-6) max = -1;
           continue;
         }
-        const ends = [(low[k] - box.min[k]) / line[k], (high[k] - box.max[k]) / line[k]].sort((a, b) => a - b);
+        const ends = [(low[k] - box.min[k]) / line[k], (high[k] - box.max[k]) / line[k]];
+        // Turned round for a line that runs the other way. An object too big for the venue keeps its first end above its second.
+        if (line[k] < 0) ends.reverse();
         min = Math.max(min, Math.ceil((metres + ends[0]) * 1e6 - 1e-3));
         max = Math.min(max, Math.floor((metres + ends[1]) * 1e6 + 1e-3));
       }
@@ -214,18 +216,25 @@ export function workspaceHelp(scene: Scene, action: WorkspaceAction): WorkspaceH
     return { state: "inconclusive" as const };
   };
 
+  // A request in feet is answered in feet. Its steps count from where the number as written is zero,
+  // so a distance or a change comes out whole. `write` only shifts the value and may turn it round.
+  const feet = inFeet(action.quantity), eighth = um(EIGHTH_M), zero = um(-target.write(0) * (target.write(1) - target.write(0)));
   const alternatives: WorkspaceAlternative[] = [], refused = new Set<string>();
   let keepsCurrent = false, undecided = false;
   for (const [from, to, outward] of [[min, start, Math.floor], [start, max, Math.ceil]] as const) {
     const hit = closest(from, to, outward === Math.floor);
     if (hit.state === "inconclusive") undecided = true;
     if (hit.state !== "feasible") continue;
-    // A whole millimetre is easier to build to. The exact value is the fallback.
-    for (const value of [outward(hit.value / 1000) * 1000, hit.value]) {
+    // A whole millimetre, or eighth of an inch, is easier to build to. The exact value is the fallback.
+    const millimetre = outward(hit.value / 1000) * 1000;
+    for (const [value, write] of [
+      ...(feet ? [[outward((hit.value - zero) / eighth) * eighth + zero, writeFeet] as const] : []),
+      [millimetre, writeLength] as const, [hit.value, writeLength] as const,
+    ]) {
       if (value < from || value > to) continue;
       const after = value / 1e6;
       if (Math.abs(after - before) <= 1e-6) { keepsCurrent = true; break; }
-      const next: WorkspaceAction = { ...action, quantity: { ...action.quantity, text: writeLength(target.write(after), action.quantity.locale), evidence: "checked-alternative" } };
+      const next: WorkspaceAction = { ...action, quantity: { ...action.quantity, text: write(target.write(after), action.quantity.locale), evidence: "checked-alternative" } };
       const checked = workspacePlan(scene, next);
       if (checked.state === "ready" && Math.abs(checked.after - shift - after) < 1e-6) {
         if (!alternatives.some(a => Math.abs(a.after + shift - checked.after) < 1e-6)) alternatives.push({ action: next, after: checked.after - shift, op: checked.op });
