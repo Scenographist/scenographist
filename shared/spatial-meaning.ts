@@ -14,7 +14,7 @@
  */
 import { z } from "zod";
 import { applyOps, objectBox, SceneValidationError, validateScene, type Scene, type SceneObject, type SceneOp } from "./scene";
-import { parseLength } from "./units";
+import { feetInches, METRES_PER_INCH, parseLength } from "./units";
 
 export const MEANING_VERSION = "spatial-meaning/v1";
 export const meaningLocales = ["en", "fr", "tr", "ar"] as const;
@@ -38,17 +38,23 @@ const unitWords: Record<MeaningLocale, [RegExp, string][]> = {
 /** Invisible direction marks that come with copied right-to-left text. */
 const marks = /[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]/g;
 
-/** Reads an explicit length in its own language. Bare numbers and separators with two readings are refused. */
-export function readLength({ text, locale }: Quantity): LengthReading {
+/** The text with its language's digits, decimal mark and unit words in the form `parseLength` reads, or null for a number with two readings. */
+function plainLength({ text, locale }: Quantity): string | null {
   let t = text.normalize("NFC").replace(marks, "").replace(/[\u00a0\u202f\u2009]/g, " ").replace(/\u2212/g, "-").trim();
   if (locale === "ar") t = t.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/(\d)٫(\d)/g, "$1.$2");
   t = locale === "tr" ? t.toLocaleLowerCase("tr") : t.toLowerCase();
   if (locale === "fr" || locale === "tr") {
     // "1.200" is one thousand two hundred here, and 1.2 to an English reader.
-    if (/\d\.\d{3}(?!\d)/.test(t) || /\d\.\d.*,|,.*\d\.\d/.test(t)) return { ok: false, reason: "ambiguous-number" };
+    if (/\d\.\d{3}(?!\d)/.test(t) || /\d\.\d.*,|,.*\d\.\d/.test(t)) return null;
     t = t.replace(/(\d),(\d)/g, "$1.$2");
-  } else if (/\d[,٬]\d/.test(t)) return { ok: false, reason: "ambiguous-number" };
+  } else if (/\d[,٬]\d/.test(t)) return null;
   for (const [word, unit] of unitWords[locale]) t = t.replace(word, unit);
+  return t;
+}
+/** Reads an explicit length in its own language. Bare numbers and separators with two readings are refused. */
+export function readLength(quantity: Quantity): LengthReading {
+  const t = plainLength(quantity);
+  if (t === null) return { ok: false, reason: "ambiguous-number" };
   if (/^[+-]?\s*(?:\d+(?:\.\d*)?|\.\d+)$/.test(t)) return { ok: false, reason: "missing-unit" };
   const metres = parseLength(t);
   if (metres === null) return { ok: false, reason: "unsupported-notation" };
@@ -63,6 +69,19 @@ export function writeLength(metres: number, locale: MeaningLocale): string {
   const digits = nano(metres).toFixed(9).replace(/\.?0+$/, "");
   if (locale === "ar") return `${digits.replace(/\d/g, (d) => String.fromCharCode(0x660 + Number(d))).replace(".", "٫")} م`;
   return `${locale === "en" ? digits : digits.replace(".", ",")} m`;
+}
+
+/** Whether a length was given in feet or inches only. */
+export function inFeet(quantity: Quantity): boolean {
+  const t = plainLength(quantity);
+  return t !== null && /f|in|['′’"″“”]/.test(t) && !/m/.test(t);
+}
+/** An eighth of an inch: the step a length in feet and inches is written in. */
+export const EIGHTH_M = METRES_PER_INCH / 8;
+/** A whole number of eighths of an inch in feet and inches. Reading it back gives the same value. */
+export function writeFeet(metres: number, locale: MeaningLocale): string {
+  // A fraction beside a whole number reads out of order from right to left, so Arabic gets decimal inches.
+  return locale === "ar" ? writeLength(Math.round(metres / EIGHTH_M) / 8, "ar").replace("م", "بوصة") : feetInches(metres);
 }
 
 // ---- instructions ------------------------------------------------------------

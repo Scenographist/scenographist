@@ -106,6 +106,7 @@ The id is `SCENOGRAPHIST_BUILD_ID` when set at build time (1-64 letters, digits,
 | health does not report `schema: "behind"`, meaning the database lacks a migration this Worker was built with | `SMOKE_SCHEMA` |
 | anonymous `/api/projects` is 401 | `SMOKE_ANONYMOUS_API` |
 | the root is the application shell (mount element and one module script, HTML comments ignored), not a maintenance or placeholder page | `SMOKE_SHELL` |
+| the root's answer carries the content policy and the other security headers (#1266) | `SMOKE_PAGE_HEADERS` |
 | `/build.json` and the shell both name the expected build id | `SMOKE_BUILD_ID` |
 | the shell and the deployed `build.json` name the expected entry exactly (no query or fragment), and its bytes have the expected SHA-256 | `SMOKE_STALE_BUNDLE` |
 | the entry is served 200 as JavaScript and is not empty; in the browser, no uncaught error occurs while the page loads, even when something was rendered | `SMOKE_BROKEN_SCRIPT` |
@@ -141,6 +142,14 @@ node --import tsx scripts/deployment/draw-voice-accessibility.mjs https://OWNER_
 Sketching and speaking a brief are part of New scene (#155), and the old `/draw` and `/voice` addresses open it there: `/draw` with the sketch board over the brief, `/voice` on the brief with Speak in focus. The check verifies both shells and entry bytes against the public manifest. It reads Chrome's computed accessibility tree at 1440 × 900 and 390 × 844 for the board's rail and for Speak, Sketch, Use sample and Clear on the brief, including tool selection and the recording state. A synthetic stroke exercises keyboard Undo and Redo, and Add to brief is enabled only while there is a stroke. A brief typed after a recording stays in the field. Use `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to select an installed Chromium binary.
 
 The browser uses a fresh context with synthetic account and microphone fixtures. Application API access is intercepted: reads get empty fixtures, and any request that is not a read is stopped and fails the check, because none of these steps may send anything. The JSON report records only release identity and control names and states. It describes the served client with synthetic state. Real account, microphone and assistive-technology acceptance require their own observations.
+
+### Public guides readback
+
+```bash
+node --import tsx scripts/deployment/guide-links.mjs https://OWNER_APPROVED_PREVIEW_ORIGIN EXPECTED_BUILD_ID
+```
+
+Without an account, it presses Docs in the header and the footer, opens every chapter and checks its heading, at 1440 × 900 and 390 × 844. It also checks that `/help` leads to the guides. It first compares the build with the public manifest, and lets through only reads from that origin. It does not check Help after signing in.
 
 ## Reviewer connections during rollout
 

@@ -1,5 +1,5 @@
 import {useQuery} from '@tanstack/react-query';
-interface Declared {id:string;state:string;message:string}
+interface Declared {id:string;state:string;reason?:string;message:string}
 const useInventory=(enabled=true)=>useQuery<{contract:string;capabilities:Declared[]}>({queryKey:['/api/capabilities'],staleTime:30_000,enabled});
 type Inventory=ReturnType<typeof useInventory>;
 const declared=(query:Inventory,id:string)=>Array.isArray(query.data?.capabilities)?query.data.capabilities.find(c=>c?.id===id):undefined;
