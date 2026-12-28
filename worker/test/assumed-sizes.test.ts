@@ -160,7 +160,7 @@ it("never sends the marks to a review link", async () => {
   // Everything else the take holds still arrives.
   const { scene } = JSON.parse(text) as { scene: Scene };
   expect(scene.objects.map((o) => o.id)).toEqual(["crate"]);
-  expect(scene.settings).toHaveProperty("takes");
+  expect(scene.settings).toHaveProperty("blockout");
   expect(await (await request(`/api/review/${token}/comments`)).text()).not.toMatch(LEAK);
 });
 

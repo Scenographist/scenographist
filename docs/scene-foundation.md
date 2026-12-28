@@ -85,8 +85,8 @@ parts, the room as one; neither counts axes or single objects. Objects that are
 no longer in the scene are ignored. This is separate from `provenance`, which says
 whether a shape is measured, not who chose the number.
 
-Takes keep the setting. Review links do not: `reviewSnapshot` removes it, and no
-export writer reads it. **Nothing in the app writes it yet.** A Worker from before
+Takes keep the setting. Review links do not: `reviewScene` sends only the
+settings a client needs, and no export writer reads it. **Nothing in the app writes it yet.** A Worker from before
 this setting refuses every edit to a scene that holds it and would send it to
 review links, so once the app writes marks, do not go back past this version.
 

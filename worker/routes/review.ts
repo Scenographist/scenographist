@@ -51,7 +51,6 @@ import { rateLimit } from "../middleware/rateLimit";
 import { id as newId } from "../lib/ids";
 import { linkState, type ReviewLinkRow } from "../review/auth";
 import { signGrant } from "../review/grant";
-import { ASSUMED_SIZES_KEY } from "../../shared/assumed-sizes";
 import type { Scene, SceneObject } from "../../shared/scene";
 import { sha256Hex } from "../../shared/export/take-publication";
 
@@ -388,9 +387,7 @@ function reviewSnapshot(take: Scene, byKey: Map<string, string>): Scene {
   const scene = reviewScene(take);
   // Stored and earlier take snapshots keep their original data. The review
   // response uses only references admitted for this take, including nested data.
-  // Which sizes were assumed is the owner's own working note: a client never gets it.
-  const { [ASSUMED_SIZES_KEY]: _marks, ...settings } = scene.settings;
-  return JSON.parse(JSON.stringify({ ...scene, settings }, (_field, value: unknown) =>
+  return JSON.parse(JSON.stringify(scene, (_field, value: unknown) =>
     typeof value === "string" && /^users\/[^/]+\//.test(value) ? byKey.get(value) ?? null : value)) as Scene;
 }
 
