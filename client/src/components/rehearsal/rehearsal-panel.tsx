@@ -16,6 +16,7 @@ import { readScore, type Change, type Score, type Trigger } from "@shared/playba
 import { insideZone, resolveTargets, snapshotTargets } from "@shared/playback/targets";
 import { addObjectCue, addStopFade, cueAtPlayhead, cueSheet, cueTick, EditHistory, formatTimecode, orderedCues, parseTimecode, reopenPin, retime, setChange, setLoop, setTrigger, snapTick, type EditResult, type PlaybackPin } from "@shared/playback/authoring";
 import { framesToTicks, ticksToFrames } from "@shared/playback/ticks";
+import { FrameRateForm } from "./frame-rate-form";
 import { browserClock, useTransportClock, type Clock } from "./transport-clock";
 
 export type { Clock };
@@ -230,7 +231,8 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
           {cue && <CueEditor key={`${cue.id}:${JSON.stringify(cue)}`} score={score} cueId={cue.id} snapping={snapping} commit={commit}
             zone={stops.find((s) => s.id === cue.stopId)?.zoneId ?? null} />}
           {stop && <ObjectCueForm scene={scene} score={score} stop={stop} at={snapTick(playback.current.tick, score.frameRate, snapping)} commit={commit} />}
-          <LoopEditor key={JSON.stringify(score.loop)} score={score} commit={commit} />
+          <LoopEditor key={JSON.stringify([score.loop, rate])} score={score} commit={commit} />
+          <FrameRateForm key={`${rate.num}/${rate.den}`} score={score} commit={commit} />
           {review && <button type="button" className="min-h-11 rounded border px-3" aria-disabled={!takeId || undefined} aria-describedby={takeId ? undefined : "rehearsal-pin-reason"}
             onClick={() => { if (takeId) void review.pin({ takeId, cueId: shown, tick: playback.current.tick }).then(() => setMessage({ text: `Comment pinned at ${formatTimecode(playback.current.tick, rate)}`, kind: "status" })); }}>Pin review comment here</button>}
           {review && !takeId && <p id="rehearsal-pin-reason">Save a take first: review comments pin to a frozen take.</p>}
@@ -249,6 +251,8 @@ function CueEditor({ score, cueId, snapping, commit, zone }: { score: Score; cue
   const rate = score.frameRate;
   const [time, setTime] = useState(formatTimecode(cueTick(cue), rate));
   const commitTime = (el: HTMLInputElement) => {
+    // Text nobody changed is not an edit, also when the cue starts between two frames and the text shows the frame before.
+    if (time === formatTimecode(cueTick(cue), rate)) return;
     const parsed = parseTimecode(time, rate);
     if (!parsed.ok) { commit({ ok: false, error: parsed.error, score }, "retime", el); setTime(formatTimecode(cueTick(cue), rate)); return; }
     const tick = snapTick(parsed.tick, rate, snapping);
@@ -286,7 +290,7 @@ function ChangeEditor({ score, cueId, change, commit }: { score: Score; cueId: s
   const range = param === "turn" || param.startsWith("move") ? {} : { min: 0, max: 1 };
   const [points, setPoints] = useState(change.points.map((p) => ({ frames: String(ticksToFrames(p.at, rate)), value: String(p.value) })));
   const commitPoints = (el: HTMLInputElement) => {
-    const next = { ...change, points: points.map((p) => ({ at: Number(p.frames) >= 0 && Number.isInteger(Number(p.frames)) ? framesToTicks(Number(p.frames), rate) : NaN, value: Number(p.value) })) };
+    const next = { ...change, points: points.map((p, i) => ({ at: p.frames === String(ticksToFrames(change.points[i].at, rate)) ? change.points[i].at : Number(p.frames) >= 0 && Number.isInteger(Number(p.frames)) ? framesToTicks(Number(p.frames), rate) : NaN, value: Number(p.value) })) };
     if (next.points.some((p) => Number.isNaN(p.at))) { commit({ ok: false, error: "Point times are whole frames from 0", score }, "curve edit", el); return reset(); }
     if (JSON.stringify(next.points) === JSON.stringify(change.points)) return; // unchanged: no edit, keep any message
     if (!commit(setChange(score, cue.id, next), "curve edit", el)) reset();
@@ -345,7 +349,9 @@ function LoopEditor({ score, commit }: { score: Score; commit: (r: EditResult, l
     if (!start && !end) { commit(setLoop(score, null), "clear loop"); return; }
     const s = parseTimecode(start, rate), e = parseTimecode(end, rate);
     if (!s.ok || !e.ok) { commit({ ok: false, error: (!s.ok ? s.error : !e.ok ? e.error : ""), score }, "loop", el); return; }
-    commit(setLoop(score, { start: s.tick, end: e.tick }), "loop", el);
+    // An end nobody retyped keeps its exact time, also between two frames.
+    const kept = (text: string, was: number | undefined, tick: number) => (was !== undefined && text === formatTimecode(was, rate) ? was : tick);
+    commit(setLoop(score, { start: kept(start, score.loop?.start, s.tick), end: kept(end, score.loop?.end, e.tick) }), "loop", el);
   };
   return (
     <fieldset className="flex flex-wrap gap-2 border p-2"><legend>Loop</legend>

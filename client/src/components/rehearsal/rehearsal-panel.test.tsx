@@ -296,3 +296,48 @@ describe("#1224 cues that change an object", () => {
     expect(number("Move up Point 1 frame").value).toBe("100");
   });
 });
+
+describe("#380 changing the frame rate", () => {
+  const rate = () => screen.getByRole("combobox", { name: "Frames per second" }), effect = () => screen.getByTestId("frame-rate-effect").textContent;
+  const option = (name: string) => within(rate()).getByRole<HTMLOptionElement>("option", { name }).value;
+  const off = (): Score => { const s = scored(); s.cues[0].trigger = { type: "manual", at: seconds(4.5) }; s.cues[0].changes[0].points[0].at = seconds(0.5); s.loop = { start: seconds(0.5), end: seconds(5) }; return s; };
+
+  it("says what each choice does before anything changes, and undoes it", () => {
+    const { changes } = panel({ score: scored() });
+    openDetails();
+    fireEvent.change(rate(), { target: { value: option("30") } });
+    expect(effect()).toContain("Every cue keeps its time. The score stays 60 s long.");
+    // The 48-frame fade at 25 is 1.92 s: 57.6 frames at 30.
+    expect(effect()).toContain("1 time falls between two frames and stays there: Fade at stop 2 (Room B), point 1, after frame 57.");
+    fireEvent.click(screen.getByRole("radio", { name: "Keep the frame numbers" }));
+    expect(effect()).toBe("Every cue keeps its frame number. The score goes from 60 s to 50 s, and fades change with it.");
+    expect(changes).toEqual([]);
+    fireEvent.click(button("Change to 30"));
+    expect(changes[0]).toMatchObject({ frameRate: { num: 30, den: 1 }, durationTicks: seconds(50) });
+    expect(changes[0].cues[0].changes[0].points[0].at).toBe(seconds(1.6));
+    expect(screen.getByTestId("rehearsal-snap").textContent).toBe("Snapping to 30/1 fps frames");
+    fireEvent.click(button("Undo frame rate"));
+    expect(changes[1]).toEqual(scored());
+  });
+
+  it("leaves a cue, a point and a loop between two frames where they are when nobody retypes them", () => {
+    // 4.5 s and 0.5 s are 112.5 and 12.5 frames at 25.
+    const { changes } = panel({ score: off() });
+    openDetails();
+    fireEvent.click(button(/^Fade at stop 2/));
+    const time = screen.getByRole("textbox", { name: "Cue time (timecode)" }), frame = screen.getByRole("spinbutton", { name: "Point 1 frame" });
+    for (const field of [time, frame]) { fireEvent.focus(field); fireEvent.blur(field); }
+    fireEvent.keyDown(time, { key: "Enter" });
+    expect(changes).toEqual([]);
+    // Editing the level keeps the point's time. Editing one end of the loop keeps the other.
+    const level = screen.getByRole("spinbutton", { name: "level" });
+    fireEvent.change(level, { target: { value: "0.5" } }); fireEvent.blur(level);
+    expect(changes[0].cues[0].changes[0].points).toEqual([{ at: seconds(0.5), value: 0.5 }]);
+    fireEvent.change(screen.getByRole("textbox", { name: "Loop end (timecode)" }), { target: { value: "00:00:06:00" } });
+    fireEvent.click(button("Set loop"));
+    expect(changes[1].loop).toEqual({ start: seconds(0.5), end: seconds(6) });
+    fireEvent.change(screen.getByRole("textbox", { name: "Cue time (timecode)" }), { target: { value: "00:00:04:00" } });
+    fireEvent.blur(screen.getByRole("textbox", { name: "Cue time (timecode)" }));
+    expect(changes[2].cues[0].trigger).toEqual({ type: "manual", at: seconds(4) });
+  });
+});
