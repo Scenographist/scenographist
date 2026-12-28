@@ -42,9 +42,11 @@ test('every entry says what it holds and who reads it, and a period is the one i
   for (const entry of [...map.tables, ...map.files, ...map.objects, ...map.queues, ...map.logs]) {
     assert.ok(entry.holds?.length > 5 && entry.readers?.length, entry.name);
     if (!entry.limit) continue;
-    const { file, constant, days } = entry.limit, line = new RegExp(`const ${constant} = ([^;]+);`).exec(read(file));
+    const { file, constant, days, hours } = entry.limit, line = new RegExp(`const ${constant} = ([^;]+);`).exec(read(file));
     assert.ok(line, `${entry.name}: ${file} has no ${constant}`);
+    // Days are written as a number of days, hours as a product of seconds.
     if (days) assert.equal(line[1], String(days), `${entry.name}: ${constant}`);
+    else assert.equal(line[1].split('*').reduce((product, factor) => product * Number(factor), 1), hours * 3600, `${entry.name}: ${constant}`);
   }
   for (const log of map.logs) assert.ok(log.deleter && log.source, log.name);
 });
