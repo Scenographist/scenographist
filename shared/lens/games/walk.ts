@@ -9,6 +9,7 @@
  */
 import { MARK_EQUIPMENT } from "../../equipment/kinds";
 import { composeNativeWorld, NATIVE_COMPOSITION_KEY } from "../../native/composition";
+import { isProductionKind, productionBlocks, type ProductionRecipe } from "../../native/production";
 import { compileNativeRecipe } from "../../native/recipe";
 import { partVisible } from "../../part-tree";
 import { SEATED_EYE_HEIGHT_M } from "../../xr/navigation";
@@ -134,11 +135,14 @@ function nativeSolids(settings: Scene["settings"]): WalkSolid[] {
   if (!settings[NATIVE_COMPOSITION_KEY]) return [];
   try {
     const { world, instances } = composeNativeWorld(settings[NATIVE_COMPOSITION_KEY]);
-    const features = new Map(world.definitions.map((recipe) => [recipe.id, compileNativeRecipe(recipe).features]));
+    const features = new Map(world.definitions.map((recipe) => [recipe.id, isProductionKind(recipe.kind) ? productionBlocks(recipe as ProductionRecipe) : compileNativeRecipe(recipe).features.map((f) => ({ ...f, yaw: 0 }))]));
     return instances.flatMap((instance) => {
       const m = instance.worldMatrix, column = (i: number, by: number): Vec3 => ({ x: m[i] * by, y: m[i + 1] * by, z: m[i + 2] * by });
-      return (instance.definitionId === null ? [] : features.get(instance.definitionId) ?? []).flatMap(({ size: [w, h, d], center: [x, y, z] }) =>
-        solidOf([column(0, x), column(4, y), column(8, z)].reduce(add, { x: m[12], y: m[13], z: m[14] }), [column(0, w / 2), column(4, h / 2), column(8, d / 2)]) ?? []);
+      return (instance.definitionId === null ? [] : features.get(instance.definitionId) ?? []).flatMap(({ size: [w, h, d], center: [x, y, z], yaw }) => {
+        const c = Math.cos((yaw * Math.PI) / 180), s = Math.sin((yaw * Math.PI) / 180);
+        return solidOf([column(0, x), column(4, y), column(8, z)].reduce(add, { x: m[12], y: m[13], z: m[14] }),
+          [add(column(0, (c * w) / 2), column(8, (-s * w) / 2)), column(4, h / 2), add(column(0, (s * d) / 2), column(8, (c * d) / 2))]) ?? [];
+      });
     });
   } catch { return []; } // What cannot be composed is not drawn either.
 }
