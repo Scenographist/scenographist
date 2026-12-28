@@ -26,6 +26,8 @@ export interface ListedItem {
   scenes?: number;
   /** A project's status as the server says it. With it the menu offers to change it. */
   status?: ProjectStatus;
+  /** A project without a scene or a message in it. */
+  empty?: boolean;
 }
 const EVENT = "scenographist:item-dialog";
 type Request = { item: ListedItem; what: "rename" | "delete" };
@@ -81,9 +83,10 @@ function settleFocus(kind: ListedItem["kind"] | undefined) {
   settle();
 }
 
-/** What a project's menu can set. Draft is never set by hand: the server reads a draft with work in it as active (#1087). */
-export const nextStatus = (status: ProjectStatus) =>
-  status === "completed" ? { status: "active", label: "Mark active" } as const : { status: "completed", label: "Mark completed" } as const;
+/** What a project's menu can set. The way back is to what the server would say itself: draft with nothing in it, active with work (#1087). */
+export const nextStatus = ({ status, empty }: Pick<ListedItem, "status" | "empty">) =>
+  status !== "completed" ? { status: "completed", label: "Mark completed" } as const
+    : empty ? { status: "draft", label: "Mark draft" } as const : { status: "active", label: "Mark active" } as const;
 /** The lists show the old status until the server has the new one. */
 export async function setProjectStatus(client: QueryClient, item: ListedItem, status: ProjectStatus) {
   try {
@@ -91,7 +94,7 @@ export async function setProjectStatus(client: QueryClient, item: ListedItem, st
   } catch (error) {
     return void toast({ title: "The status was not changed", description: `“${item.title}”: ${reason(error)}`, variant: "destructive" });
   }
-  toast({ title: status === "completed" ? "Marked completed" : "Marked active", description: `“${item.title}” · its scenes stay as they are.` });
+  toast({ title: `Marked ${status}`, description: `“${item.title}” · its scenes stay as they are.` });
   await refreshLists(client);
   // A list filtered by status may no longer have its card.
   settleFocus(item.kind);

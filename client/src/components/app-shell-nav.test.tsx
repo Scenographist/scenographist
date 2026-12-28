@@ -188,6 +188,30 @@ describe("rail", () => {
     expect((await screen.findByTestId("link-active-workspace")).getAttribute("href")).toBe("/studio/scene-7");
   });
 
+  it("drops a scene deleted on another device also when an earlier search on the Studio home still has it", async () => {
+    window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-7" }));
+    const row = (id: string, title: string) => ({ id, title, updatedAt: "2026-12-01T10:00:00.000Z", projectId: "p", discipline: "stage", stage: "blockout", footprint: { width: 4, depth: 3, height: 2 }, objectCount: 0, latestTake: null, latestReview: null, handoffFormats: [] });
+    let items = [row("scene-7", "Harbour light"), row("scene-8", "Other")];
+    const asked = answer({
+      "/api/dashboard/scenes": () => Response.json({ items, next: null, total: items.length, formats: [] }),
+      "/api/projects": () => Response.json({ items: [], next: null, total: 0 }),
+      "/api/dashboard/needs-you": () => Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } }),
+      "/api/usage/scenes": () => Response.json({ available: false, unit: null, rows: [] }),
+      "/api/sessions": () => Response.json({ items: [], counts: { active: 0, archived: 0 }, next: null }),
+      "/api/dashboard/scene-titles": () => Response.json(items.map(({ id, title }) => ({ id, title }))),
+    });
+    open("/dashboard");
+    await screen.findByTestId("resume", {}, { timeout: 15_000 });
+    const search = screen.getByLabelText("Search scenes by name");
+    fireEvent.change(search, { target: { value: "harbour" } });
+    await waitFor(() => expect(asked.filter((path) => path === "/api/dashboard/scenes")).toHaveLength(2));
+    fireEvent.change(search, { target: { value: "" } });
+    items = [items[1]];
+    await act(() => queryClient.invalidateQueries({ queryKey: ["/api/dashboard/scenes"] }));
+    await waitFor(() => expect(screen.getByTestId("scenes-status").textContent).toMatch(/^1 scene /));
+    await waitFor(() => expect(screen.queryByTestId("link-active-workspace")).toBeNull());
+  });
+
   it.each([[4, 2, "Renders2 running"], [50, 50, "Renders50+ running"], [3, 0, "Renders"]])("says what runs beside Renders: %i jobs, %i running", async (count, running, text) => {
     const asked = answer({ "/api/generate/jobs": jobs(count, running) });
     open("/tasks");

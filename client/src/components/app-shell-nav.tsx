@@ -123,8 +123,8 @@ export function useLastWorkspace(): { last: LastWorkspace | null; forget: (scene
 
 /** Every scene by name (#1089), newest first: what the rail and Commands need of the list. */
 const TITLES = ["/api/dashboard/scene-titles"];
-/** The pages the Studio home reads (use-paged-list.ts). */
-const PAGES = ["/api/dashboard/scenes", "pages"];
+/** The rows the Studio home reads without a search or filter (use-paged-list.ts). */
+const HOME_SCENES = ["/api/dashboard/scenes", "pages", ""];
 type SceneTitle = Pick<DashboardScene, "id" | "title">;
 
 /**
@@ -148,11 +148,13 @@ export function useRailScene(on: boolean) {
   // After a reload only the address is known. The Studio home reads its newest scenes anyway, so its name is
   // mostly there; the titles are asked for only when it is not.
   const onHome = onScenes(location);
-  const home = useRead((client) => client.getQueryCache().findAll({ queryKey: PAGES })
+  // Not from an earlier search: nothing reads that again, so it may still have a scene that is deleted.
+  const home = useRead((client) => {
+    const page = client.getQueryState<Page<SceneTitle>>(HOME_SCENES);
     // Away from the home nothing reads them again after a change.
-    .filter((query) => onHome || !query.state.isInvalidated)
-    .flatMap((query) => (query.state.data as Page<SceneTitle> | undefined)?.items ?? []).find((s) => s.id === id)?.title);
-  const waits = useRead((client) => onHome && (client.getQueryState([...PAGES, ""])?.fetchStatus ?? "fetching") !== "idle" ? "yes" : undefined);
+    return onHome || !page?.isInvalidated ? page?.data?.items.find((s) => s.id === id)?.title : undefined;
+  });
+  const waits = useRead((client) => onHome && (client.getQueryState(HOME_SCENES)?.fetchStatus ?? "fetching") !== "idle" ? "yes" : undefined);
   const list = useQuery<SceneTitle[]>({ queryKey: TITLES, enabled: on && !!id && !here && !read && !home && !waits, staleTime: 30_000 });
   // Deleted here or on another device. A list that is loading, waiting or failed says nothing about it.
   const deleted = !!id && !here && !read && !home && list.isSuccess && list.fetchStatus === "idle" && !list.data.some((s) => s.id === id);

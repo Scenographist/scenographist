@@ -1089,7 +1089,7 @@ export default function Dashboard() {
   latestRef.current = latest;
   const show = new URLSearchParams(useSearch()).get("show");
   useEffect(() => { if (show === "projects" || show === "scenes") setAllOpen(show === "scenes"); }, [show]);
-  const shown = show === "projects" ? "home-projects" : show === "scenes" && latest && !scenes.error ? "home-scenes" : null;
+  const shown = show === "projects" ? "home-projects" : show === "scenes" && latest ? "home-scenes" : null;
   const parts = useRef<HTMLDivElement>(null), brought = useRef<string | null>(null);
   // Watched from the moment the address asks for a list: a scene list can take long to arrive, and by then the
   // person may be typing. What they did stands: the heading comes up, and stays up, only until then.
@@ -1123,7 +1123,7 @@ export default function Dashboard() {
   }, [show, shown]);
   const refetch = scenes.refetch;
   /** Asks for the scenes anew, so where the address asks for them their heading comes up with the answer. */
-  const refetchScenes = useCallback(() => { acted.current = false; void refetch(); }, [refetch]);
+  const refetchScenes = useCallback(() => { if (!latestRef.current) acted.current = false; void refetch(); }, [refetch]);
   // Every start opens the one sheet with the most recent project (as Scenes
   // always has), so a pending brief run of that project is restored, never
   // charged twice; with no project the sheet proposes one with the scene.
@@ -1221,7 +1221,7 @@ export default function Dashboard() {
   );
   const status = loading
     ? "Loading scenes"
-    : scenes.error
+    : scenes.error && !latest
       ? "List not loaded"
       : firstRun
         ? pendingCreation ? "No scenes yet · one not confirmed" : refusedCreations.length ? `No scenes yet · ${refusedCreations.length === 1 ? "one" : refusedCreations.length} not created` : "No scenes yet · nothing unsaved"
@@ -1231,9 +1231,11 @@ export default function Dashboard() {
     <div className="flex-1 overflow-auto">
       <div ref={parts} className="max-w-6xl mx-auto p-4 md:p-8 space-y-6 md:[@media(max-height:499px)]:p-4 md:[@media(max-height:499px)]:space-y-3">
         <header className="flex flex-wrap items-baseline justify-between gap-2">
-          <h1 className="font-serif text-4xl leading-none sm:text-[2.75rem]">Studio</h1>
+          <h1 tabIndex={-1} className="font-serif text-4xl leading-none focus:outline-none sm:text-[2.75rem]">Studio</h1>
           <p className="text-xs font-mono text-muted-foreground" data-testid="scenes-status">{status}</p>
           {firstVisit && <p className="basis-full text-sm [@media(max-height:499px)]:hidden">Describe a space, check its parts, and get a scene with sizes you can change by hand.</p>}
+          {/* The scenes read before stay below; the full message is for a page that has none. */}
+          {scenes.isError && latest && <div className="basis-full text-sm" data-testid="scenes-failed"><PartState query={scenes} what="scenes" /></div>}
         </header>
         <CreationNotice />
         <div className={firstRun ? "grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]" : undefined} data-testid={firstRun ? "first-run" : undefined}>
@@ -1242,7 +1244,7 @@ export default function Dashboard() {
               <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3" role="status" aria-label="Loading scenes">
                 {[0, 1, 2].map((i) => <Skeleton key={i} className="h-36 w-full" />)}
               </div>
-            ) : scenes.error ? (
+            ) : scenes.error && !latest ? (
               <section role="alert" className="border rounded-md p-4 md:p-6 space-y-3" data-testid="scenes-failed">
                 <p className="flex flex-wrap items-center gap-2">
                   <StatusLabel intent="error"><X className="h-3 w-3" aria-hidden /> Scenes did not load</StatusLabel>
@@ -1287,8 +1289,8 @@ export default function Dashboard() {
             {firstRun && <FirstScene briefToggle={briefToggle} primaryRef={primaryButton} onStart={startScene} />}
             {/* Zero activity folds into Scene options; anything waiting stays in view, and so does a failed read. */}
             {needsInView && <NeedsYouStrip data={needs.data} error={null} query={needs} />}
-            <ProjectGallery projects={allProjects} read={projectList} all={show === "projects"} scenes={!!latest && !scenes.error} clearFilters={clearProjects} />
-            {latest && !scenes.error && (
+            <ProjectGallery projects={allProjects} read={projectList} all={show === "projects"} scenes={!!latest} clearFilters={clearProjects} />
+            {latest && (
               <>
                 <RecentRows scenes={sorted.slice(1, 1 + RECENT)} />
                 <details

@@ -48,10 +48,10 @@ function ProjectPage({ id }: { id: string }) {
   const all = bySavedTime(scenes.data ?? []);
   const here = scenes.data && all.filter((scene) => scene.projectId === id);
   const count = here?.length;
-  const title = project.data?.title, status = project.data?.status;
+  const title = project.data?.title, status = project.data?.status, nothingIn = count === 0 && !project.data?.lastMessage;
   useEffect(() => {
     if (title === undefined) return;
-    const next = status && nextStatus(status);
+    const next = status && nextStatus({ status, empty: nothingIn });
     const item = { kind: "project", id, title, scenes: count } as const;
     setHeaderActions({
       title,
@@ -73,7 +73,7 @@ function ProjectPage({ id }: { id: string }) {
       ),
     });
     return () => setHeaderActions({});
-  }, [id, title, status, count, client, setHeaderActions, share]);
+  }, [id, title, status, count, nothingIn, client, setHeaderActions, share]);
 
   if (project.isLoading) return <p role="status" className="p-8">Opening project…</p>;
   if (!project.data || noAccess(project.error))

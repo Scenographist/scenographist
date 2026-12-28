@@ -243,7 +243,7 @@ it("tasks opened from a project show only its tasks, and a project that is gone 
 it("marks the project completed and active again, and shows the old status until that is saved", async () => {
   const sent: unknown[] = [];
   let status = "active", fail = true;
-  open("/projects/p1", { "/api/projects/p1": () => Response.json({ id: "p1", title: "Gallery study", category: "stage-design", chatType: "concept", status }) });
+  open("/projects/p1", { "/api/dashboard/scenes": [scene("one", "p1", 2)], "/api/projects/p1": () => Response.json({ id: "p1", title: "Gallery study", category: "stage-design", chatType: "concept", status }) });
   const read = globalThis.fetch;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method !== "PATCH") return read(input, init);
@@ -266,4 +266,20 @@ it("marks the project completed and active again, and shows the old status until
   await press("Mark active");
   await waitFor(() => expect(screen.queryByText("· Completed")).toBeNull());
   expect(sent).toEqual([{ status: "completed" }, { status: "active" }]);
+});
+
+it("a completed project with nothing in it goes back to draft", async () => {
+  const sent: unknown[] = [];
+  open("/projects/p1", { "/api/dashboard/scenes": [], "/api/projects/p1": { id: "p1", title: "Gallery study", category: "stage-design", chatType: "concept", status: "completed" } });
+  const read = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== "PATCH") return read(input, init);
+    sent.push(JSON.parse(String(init.body)));
+    return Response.json({});
+  }));
+  await screen.findByText("· Completed");
+  await waitFor(() => expect(queryClient.getQueryData(["/api/dashboard/scenes"])).toEqual([]));
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Project options" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Mark draft" }));
+  await waitFor(() => expect(sent).toEqual([{ status: "draft" }]));
 });

@@ -233,7 +233,7 @@ async function hundreds(page: Page, context: BrowserContext, group: string) {
   if (!(await (await context.request.get('/api/projects')).json() as unknown[]).length) await made(context, 'Gallery study', [['Gallery A', 12, 8]]);
   const [project] = await (await context.request.get('/api/projects')).json() as { id: string; updatedAt: string }[];
   const [scene] = await (await context.request.get('/api/dashboard/scenes')).json() as DashboardScene[];
-  const asked: string[] = [], state = { fail: false };
+  const asked: string[] = [], state = { fail: false, deleted: false };
   for (const [path, one, word] of [['/api/projects', project, 'Hall'], ['/api/dashboard/scenes', { ...scene, projectId: `${project.id}-0` }, 'Room']] as const) {
     const rows = Array.from({ length: 400 }, (_, i) => ({ ...one, id: `${one.id}-${i}`, title: `${word} ${i}`, at: new Date(Date.parse(one.updatedAt) - i * 60_000).toISOString() })).map((row) => ({ ...row, updatedAt: row.at }));
     await page.route((url) => url.pathname === path, (route) => {
@@ -241,7 +241,9 @@ async function hundreds(page: Page, context: BrowserContext, group: string) {
       asked.push(path + search);
       if (state.fail) return route.fulfill({ status: 503, json: { error: 'Synthetic outage' } });
       const cursor = query.get('cursor');
-      return route.fulfill({ json: { ...takePage(rows.filter((row) => titleHas(row.title, query.get('q') ?? undefined)), Number(query.get('limit')), cursor ? readCursor(cursor) : null), formats: [] } });
+      // Something was deleted elsewhere, so the count changes, and the rows cannot be read again.
+      if (state.deleted && !cursor) return route.fulfill({ status: 503, json: { error: 'Synthetic outage' } });
+      return route.fulfill({ json: { ...takePage(rows.slice(0, state.deleted ? -1 : undefined).filter((row) => titleHas(row.title, query.get('q') ?? undefined)), Number(query.get('limit')), cursor ? readCursor(cursor) : null), formats: [] } });
     });
   }
   return { asked, state };
@@ -307,6 +309,30 @@ test('Show more works by keyboard at every size, keeps the focus and what is sho
   }
 });
 
+test('scenes that cannot be read again after Show more stay on the page, at every size', async ({ page, context }) => {
+  test.setTimeout(180_000);
+  const { state } = await hundreds(page, context, 'studio-home-stale');
+  for (const [width, height] of sizes) {
+    state.deleted = false;
+    await page.setViewportSize({ width, height });
+    await page.goto('/dashboard?show=scenes');
+    const all = page.getByTestId('all-scenes'), cards = all.locator('[data-testid^="scene-card-"]'), more = all.getByRole('button', { name: 'Show more scenes' });
+    await expect(cards).toHaveCount(24);
+    state.deleted = true;
+    await more.press('Enter');
+    await expect(page.getByTestId('scenes-failed').getByRole('alert')).toContainText('Your scenes could not be read. Synthetic outage What is shown may be out of date.');
+    await expect(cards).toHaveCount(48);
+    await expect(more).toBeFocused();
+    await expect(page.getByTestId('resume')).toBeVisible();
+    await sound(page, `stale ${width}x${height}`);
+    state.deleted = false;
+    await page.getByRole('button', { name: 'Retry reading scenes' }).press('Enter');
+    await expect(page.getByTestId('scenes-failed')).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+    await expect(cards).toHaveCount(48);
+  }
+});
+
 test('long lists on the server: every project and scene is reached, a project is marked completed and taken back', async ({ page, context }) => {
   test.setTimeout(180_000);
   await fixtureOwner(context, 'studio-home-pages');
@@ -347,7 +373,7 @@ test('long lists on the server: every project and scene is reached, a project is
   await projects.getByRole('link', { name: 'Hall 1', exact: true }).click();
   await expect(page.locator('main').getByText('· Completed')).toBeVisible();
   await page.getByRole('button', { name: 'Project options' }).click();
-  await page.getByRole('menuitem', { name: 'Mark active' }).click();
+  await page.getByRole('menuitem', { name: 'Mark draft' }).click();
   await expect(page.locator('main').getByText('· Completed')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Project options' })).toBeFocused();
   await sound(page, 'project');

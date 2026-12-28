@@ -38,7 +38,7 @@ other. The page has, in this order:
 - Needs you, only while something waits. With nothing waiting it is under Scene
   options.
 - Projects (`components/dashboard/project-gallery.tsx`): the six used last, with the
-  last scene's floor to scale, Rename, Mark completed (or Mark active) and Delete. "All projects"
+  last scene's floor to scale, Rename, Mark completed (then Mark active, or Mark draft with nothing in it) and Delete. "All projects"
   (`?show=projects`) opens all of them in the same place, the newest change first,
   with a search by name, category and status filters, a grid and a list layout,
   and New project.

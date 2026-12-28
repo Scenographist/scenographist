@@ -3,10 +3,9 @@ import { CircleCheck, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { nextStatus, openDelete, openRename, setProjectStatus, type ListedItem } from "./item-dialogs";
-import type { ProjectStatus } from "@shared/schema";
 
-function StatusItem({ item, now }: { item: ListedItem; now: ProjectStatus }) {
-  const client = useQueryClient(), next = nextStatus(now);
+function StatusItem({ item }: { item: ListedItem }) {
+  const client = useQueryClient(), next = nextStatus(item);
   return <DropdownMenuItem className="min-h-11 gap-3 sm:min-h-0" onSelect={() => void setProjectStatus(client, item, next.status)}><CircleCheck className="h-4 w-4" aria-hidden /> {next.label}</DropdownMenuItem>;
 }
 
@@ -21,7 +20,7 @@ export function ItemMenu({ item }: { item: ListedItem }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuItem className="min-h-11 gap-3 sm:min-h-0" onSelect={() => openRename(item)}><Pencil className="h-4 w-4" aria-hidden /> Rename…</DropdownMenuItem>
-        {item.status && <StatusItem item={item} now={item.status} />}
+        {item.status && <StatusItem item={item} />}
         <DropdownMenuItem className="min-h-11 gap-3 text-destructive sm:min-h-0" onSelect={() => openDelete(item)}><Trash2 className="h-4 w-4" aria-hidden /> Delete…</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

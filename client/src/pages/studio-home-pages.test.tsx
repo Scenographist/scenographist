@@ -145,6 +145,33 @@ it("a scene deleted elsewhere between two pages corrects the count and goes", as
   expect(screen.queryByTestId("scene-card-s55")).toBeNull();
 });
 
+it("when the rows cannot be read again after Show more, they stay, with the focus, and Retry corrects them", async () => {
+  show("/dashboard?show=scenes");
+  await first();
+  rows.scenes = rows.scenes.filter((s) => s.id !== "s55");
+  before = (url) => url === `${SCENES}?limit=48` ? Response.json({ error: "Synthetic outage" }, { status: 503 }) : undefined;
+  const button = more("scenes");
+  button.focus();
+  fireEvent.click(button);
+  const failed = within(await screen.findByTestId("scenes-failed"));
+  expect(failed.getByRole("alert").textContent).toContain("Your scenes could not be read. Synthetic outage What is shown may be out of date.");
+  expect(screen.getAllByTestId(/^scene-card-/)).toHaveLength(48);
+  expect(screen.getByTestId("resume")).toBeTruthy();
+  expect(screen.getByTestId("recent-scenes")).toBeTruthy();
+  expect(document.activeElement).toBe(button);
+  // The next page follows what is really there, so that is read first; when it fails again nothing goes.
+  fireEvent.click(button);
+  expect(await screen.findByText(/^More scenes could not be read\./)).toBeTruthy();
+  expect(screen.getAllByTestId(/^scene-card-/)).toHaveLength(48);
+  expect(document.activeElement).toBe(button);
+  before = () => {};
+  fireEvent.click(failed.getByRole("button", { name: "Retry reading scenes" }));
+  await waitFor(() => expect(screen.queryByTestId("scenes-failed")).toBeNull());
+  expect(screen.queryByTestId("scene-card-s55")).toBeNull();
+  expect(screen.getByTestId("scenes-shown").textContent).toContain("48 of 59 scenes shown");
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+});
+
 it("a page whose rows were all deleted meanwhile leads on to the next one", async () => {
   show("/dashboard?show=projects");
   await first();
@@ -325,6 +352,21 @@ it("Mark completed and Mark active change a project from its card, by the server
   await press("Hall 58", "Mark completed");
   expect(await screen.findByText("The status was not changed")).toBeTruthy();
   expect(gallery().getByTestId("home-project-p58").textContent).toContain("Active");
+});
+
+it("a project with nothing in it goes back to draft, and one with a message to active", async () => {
+  const none = { sceneCount: 0, lastScene: null };
+  rows.projects = [project(1, { ...none, status: "draft" }), project(0, { ...none, lastMessage: "A dark hall" })];
+  show("/dashboard?show=projects");
+  await first();
+  for (const [id, title, back, label] of [["p1", "Hall 1", "Mark draft", "Draft"], ["p0", "Hall 0", "Mark active", "Active"]]) {
+    for (const [name, status] of [["Mark completed", "Completed"], [back, label]]) {
+      fireEvent.keyDown(gallery().getByRole("button", { name: `Actions for ${title}` }), { key: "Enter" });
+      fireEvent.click(await screen.findByRole("menuitem", { name }));
+      await waitFor(() => expect(gallery().getByTestId(`home-project-${id}`).textContent).toContain(status));
+    }
+  }
+  expect(sent.map(([, change]) => change)).toEqual([{ status: "completed" }, { status: "draft" }, { status: "completed" }, { status: "active" }]);
 });
 
 it("Resume names its project also when that is not among the newest", async () => {

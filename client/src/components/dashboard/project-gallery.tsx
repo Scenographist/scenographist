@@ -52,7 +52,7 @@ function ProjectItem({ project, facts, row }: { project: ProjectListItem; facts:
           </p>
           {lastScene && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">Last scene: {lastScene.title}{facts && `, ${size}`}</p>}
         </div>
-        <div className="relative z-10 -mr-3"><ItemMenu item={{ kind: "project", id, title, scenes: sceneCount, status: project.status }} /></div>
+        <div className="relative z-10 -mr-3"><ItemMenu item={{ kind: "project", id, title, scenes: sceneCount, status: project.status, empty: !sceneCount && !project.lastMessage }} /></div>
       </div>
     </li>
   );
