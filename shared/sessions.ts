@@ -26,11 +26,27 @@ export const runningOperation = z.object({
   baseRevision: count.optional(),
   /** This run of it: new each time it is asked, so a late result of an earlier run is told apart. Another one here means another request does the work. */
   attempt: z.string().uuid().optional(),
+  /** Saved, and not started yet. Only `start` lets it run, so one that was cancelled first never does. */
+  queued: z.literal(true).optional(),
 }).strict();
 export type RunningOperation = z.infer<typeof runningOperation>;
 
 /** Longer than any reading of a request takes. After it a "reply" counts as failed and can be asked again. */
 export const REPLY_LIMIT_MS = 120_000;
+
+/** Why a turn failed, without what was said in it. */
+export type TurnError = "too-long" | "stopped" | "project-deleted";
+/** One question and what became of it (#1388). It is asked again under the same `operationId` only after "failed". */
+export interface Turn {
+  operationId: string;
+  state: "queued" | "running" | "completed" | "failed" | "cancelled";
+  /** Of the last run, by the storage's own clock. */
+  startedAt: string; endedAt: string | null;
+  runs: number;
+  error: TurnError | null;
+  /** Null until it is completed. */
+  usage: Partial<SessionUsage> | null;
+}
 
 export const proposalOutcome = z.enum(["applied", "rejected", "set-aside"]);
 export type ProposalOutcome = z.infer<typeof proposalOutcome>;
@@ -113,7 +129,7 @@ export type SessionProblem =
 export class SessionError extends Error { constructor(readonly problem: SessionProblem) { super(problem); } }
 
 export interface SessionPage { after?: Pick<SessionSummary, "id" | "lastActiveAt">; limit?: number; sceneId?: string; name?: string }
-export type Finish = { outcome: "succeeded"; message: NewMessage & { files: string[] }; usage: Partial<SessionUsage>; proposal?: SessionProposal } | { outcome: "failed" | "cancelled" };
+export type Finish = { outcome: "succeeded"; message: NewMessage & { files: string[] }; usage: Partial<SessionUsage>; proposal?: SessionProposal } | { outcome: "failed" | "cancelled"; error?: TurnError };
 
 /**
  * `ownerId` always comes from the signed-in request, never from its body.
@@ -142,6 +158,12 @@ export interface SessionStore {
    * took longer than REPLY_LIMIT_MS, runs again.
    */
   begin(ownerId: string, sessionId: string, operation: RunningOperation, message: NewMessage): Promise<SessionMessage>;
+  /** Lets queued work run. True once, for the attempt that began last; false when it was cancelled, or runs or ran already. */
+  start(ownerId: string, sessionId: string, operationId: string, attempt: string): Promise<boolean>;
+  /** Those of these operations that this session knows, in the same order. */
+  turns(ownerId: string, sessionId: string, operationIds: string[]): Promise<Turn[]>;
+  /** Stops a reply that is queued or running; its result is not kept. One that ended stays as it is. A job is stopped where jobs are. */
+  cancel(ownerId: string, sessionId: string, operationId: string): Promise<Turn>;
   /**
    * `attempt` is the one it began with. False when nothing waits for this
    * result any more: the operation ended, runs again as another attempt, or the
@@ -170,8 +192,11 @@ export interface SessionStore {
   /** Hidden from the list and read-only. Nothing is removed, and it can be opened again. */
   archive(ownerId: string, sessionId: string): Promise<Session>;
   reopen(ownerId: string, sessionId: string): Promise<Session>;
-  /** A fresh context in the same session. The messages stay readable. */
-  clear(ownerId: string, sessionId: string): Promise<Session>;
+  /**
+   * A fresh context in the same session. The messages stay readable. `generation` is the one the person cleared:
+   * asking again after a lost answer clears nothing more, and a page that is further behind is refused.
+   */
+  clear(ownerId: string, sessionId: string, generation?: number): Promise<Session>;
   /** A new session with its own copy of the messages up to `through`, without running work, waiting proposal or draft. It names the same scene, also a recently deleted one. */
   fork(ownerId: string, sessionId: string, input: { id: string; through: number }): Promise<Session>;
   /**

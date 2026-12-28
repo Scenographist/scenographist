@@ -11,7 +11,7 @@ import NewSession from "./session-new";
 import Sessions from "./sessions";
 
 const session = (id: string, title: string, more: Partial<ListedSession> = {}): ListedSession => ({
-  id, title, projectId: "p1", projectTitle: "Gallery study", sceneId: "a", sceneTitle: "Gallery A", sceneDeleted: false, origin: "new",
+  id, title, projectId: "p1", projectTitle: "Gallery study", sceneId: "a", sceneTitle: "Gallery A", sceneDeleted: false, origin: "new", parent: null,
   state: "active", waiting: false, createdAt: "2026-12-20T10:00:00.000Z", lastActiveAt: "2026-12-20T10:00:00.000Z", ...more,
 });
 const scene = (id: string, title: string, latestTake: string | null = null) => ({ id, title, projectId: "p1", updatedAt: "2026-12-20T10:00:00.000Z", latestTake });
