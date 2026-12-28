@@ -1,0 +1,556 @@
+[
+ {
+  "mode": "Advanced",
+  "window": "320×568",
+  "canvases": [
+   "320×263"
+  ],
+  "visible": [
+   "320×205"
+  ],
+  "clippedPct": 10.2,
+  "visiblePct": 36.1,
+  "usablePct": 36.1
+ },
+ {
+  "mode": "Advanced",
+  "window": "568×320",
+  "canvases": [
+   "568×263"
+  ],
+  "visible": [
+   "568×105"
+  ],
+  "clippedPct": 49.4,
+  "visiblePct": 32.8,
+  "usablePct": 32.8
+ },
+ {
+  "mode": "Advanced",
+  "window": "390×844",
+  "canvases": [
+   "390×263"
+  ],
+  "visible": [
+   "390×263"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 31.2,
+  "usablePct": 31.2
+ },
+ {
+  "mode": "Advanced",
+  "window": "844×390",
+  "canvases": [
+   "563×222"
+  ],
+  "visible": [
+   "563×216"
+  ],
+  "clippedPct": 1.1,
+  "visiblePct": 36.9,
+  "usablePct": 36.9
+ },
+ {
+  "mode": "Advanced",
+  "window": "430×932",
+  "canvases": [
+   "430×263"
+  ],
+  "visible": [
+   "430×263"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 28.2,
+  "usablePct": 28.2
+ },
+ {
+  "mode": "Advanced",
+  "window": "932×430",
+  "canvases": [
+   "651×222"
+  ],
+  "visible": [
+   "651×222"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 36.1,
+  "usablePct": 36.1
+ },
+ {
+  "mode": "Advanced",
+  "window": "768×1024",
+  "canvases": [
+   "487×332"
+  ],
+  "visible": [
+   "487×332"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 20.6,
+  "usablePct": 20.6
+ },
+ {
+  "mode": "Advanced",
+  "window": "1024×768",
+  "canvases": [
+   "353×208"
+  ],
+  "visible": [
+   "353×208"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 9.3,
+  "usablePct": 9.3
+ },
+ {
+  "mode": "Advanced",
+  "window": "834×1112",
+  "canvases": [
+   "553×420"
+  ],
+  "visible": [
+   "553×420"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 25,
+  "usablePct": 25
+ },
+ {
+  "mode": "Advanced",
+  "window": "1112×834",
+  "canvases": [
+   "402×222"
+  ],
+  "visible": [
+   "402×222"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 9.6,
+  "usablePct": 9.6
+ },
+ {
+  "mode": "Advanced",
+  "window": "1280×720",
+  "canvases": [
+   "247×222",
+   "247×222"
+  ],
+  "visible": [
+   "247×222",
+   "247×222"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 11.9,
+  "usablePct": 11.8
+ },
+ {
+  "mode": "Advanced",
+  "window": "1280×800",
+  "canvases": [
+   "247×222",
+   "247×222"
+  ],
+  "visible": [
+   "247×222",
+   "247×222"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 10.7,
+  "usablePct": 10.7
+ },
+ {
+  "mode": "Advanced",
+  "window": "1366×768",
+  "canvases": [
+   "270×222",
+   "270×222"
+  ],
+  "visible": [
+   "270×222",
+   "270×222"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 11.4,
+  "usablePct": 11.1
+ },
+ {
+  "mode": "Advanced",
+  "window": "1440×900",
+  "canvases": [
+   "291×313",
+   "291×313"
+  ],
+  "visible": [
+   "291×313",
+   "291×313"
+  ],
+  "clippedPct": 0.1,
+  "visiblePct": 14,
+  "usablePct": 14
+ },
+ {
+  "mode": "Guided",
+  "window": "320×568",
+  "canvases": [
+   "320×285"
+  ],
+  "visible": [
+   "320×285"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 50.2,
+  "usablePct": 46.4
+ },
+ {
+  "mode": "Guided",
+  "window": "568×320",
+  "canvases": [
+   "360×200"
+  ],
+  "visible": [
+   "360×160"
+  ],
+  "clippedPct": 7.9,
+  "visiblePct": 31.7,
+  "usablePct": 26.8
+ },
+ {
+  "mode": "Guided",
+  "window": "390×844",
+  "canvases": [
+   "390×506"
+  ],
+  "visible": [
+   "390×506"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 60,
+  "usablePct": 57.9
+ },
+ {
+  "mode": "Guided",
+  "window": "844×390",
+  "canvases": [
+   "476×209"
+  ],
+  "visible": [
+   "476×209"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 30.2,
+  "usablePct": 28.1
+ },
+ {
+  "mode": "Guided",
+  "window": "430×932",
+  "canvases": [
+   "430×577"
+  ],
+  "visible": [
+   "430×577"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 61.9,
+  "usablePct": 60.1
+ },
+ {
+  "mode": "Guided",
+  "window": "932×430",
+  "canvases": [
+   "564×249"
+  ],
+  "visible": [
+   "564×249"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 35,
+  "usablePct": 33.3
+ },
+ {
+  "mode": "Guided",
+  "window": "768×1024",
+  "canvases": [
+   "608×650"
+  ],
+  "visible": [
+   "608×650"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 50.3,
+  "usablePct": 49.4
+ },
+ {
+  "mode": "Guided",
+  "window": "1024×768",
+  "canvases": [
+   "864×649"
+  ],
+  "visible": [
+   "864×649"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 71.3,
+  "usablePct": 59.8
+ },
+ {
+  "mode": "Guided",
+  "window": "834×1112",
+  "canvases": [
+   "674×721"
+  ],
+  "visible": [
+   "674×721"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 52.4,
+  "usablePct": 51.6
+ },
+ {
+  "mode": "Guided",
+  "window": "1112×834",
+  "canvases": [
+   "952×715"
+  ],
+  "visible": [
+   "952×715"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 73.4,
+  "usablePct": 63.6
+ },
+ {
+  "mode": "Guided",
+  "window": "1280×720",
+  "canvases": [
+   "1120×601"
+  ],
+  "visible": [
+   "1120×601"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 73,
+  "usablePct": 63.2
+ },
+ {
+  "mode": "Guided",
+  "window": "1280×800",
+  "canvases": [
+   "1120×681"
+  ],
+  "visible": [
+   "1120×681"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 74.5,
+  "usablePct": 65.6
+ },
+ {
+  "mode": "Guided",
+  "window": "1366×768",
+  "canvases": [
+   "1206×649"
+  ],
+  "visible": [
+   "1206×649"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 74.6,
+  "usablePct": 66
+ },
+ {
+  "mode": "Guided",
+  "window": "1440×900",
+  "canvases": [
+   "1280×781"
+  ],
+  "visible": [
+   "1280×781"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 77.1,
+  "usablePct": 69.8
+ },
+ {
+  "mode": "Field mode",
+  "window": "320×568",
+  "canvases": [
+   "320×342"
+  ],
+  "visible": [
+   "320×342"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 60.2,
+  "usablePct": 57.7
+ },
+ {
+  "mode": "Field mode",
+  "window": "568×320",
+  "canvases": [
+   "360×200"
+  ],
+  "visible": [
+   "360×195"
+  ],
+  "clippedPct": 1,
+  "visiblePct": 38.6,
+  "usablePct": 36
+ },
+ {
+  "mode": "Field mode",
+  "window": "390×844",
+  "canvases": [
+   "390×618"
+  ],
+  "visible": [
+   "390×618"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 73.2,
+  "usablePct": 71.7
+ },
+ {
+  "mode": "Field mode",
+  "window": "844×390",
+  "canvases": [
+   "636×265"
+  ],
+  "visible": [
+   "636×265"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 51.2,
+  "usablePct": 49.8
+ },
+ {
+  "mode": "Field mode",
+  "window": "430×932",
+  "canvases": [
+   "430×706"
+  ],
+  "visible": [
+   "430×706"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 75.8,
+  "usablePct": 74.5
+ },
+ {
+  "mode": "Field mode",
+  "window": "932×430",
+  "canvases": [
+   "724×305"
+  ],
+  "visible": [
+   "724×305"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 55.1,
+  "usablePct": 53.9
+ },
+ {
+  "mode": "Field mode",
+  "window": "768×1024",
+  "canvases": [
+   "608×798"
+  ],
+  "visible": [
+   "608×798"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 61.7,
+  "usablePct": 61.1
+ },
+ {
+  "mode": "Field mode",
+  "window": "1024×768",
+  "canvases": [
+   "864×542"
+  ],
+  "visible": [
+   "864×542"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 59.5,
+  "usablePct": 59
+ },
+ {
+  "mode": "Field mode",
+  "window": "834×1112",
+  "canvases": [
+   "674×886"
+  ],
+  "visible": [
+   "674×886"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 64.4,
+  "usablePct": 63.9
+ },
+ {
+  "mode": "Field mode",
+  "window": "1112×834",
+  "canvases": [
+   "952×608"
+  ],
+  "visible": [
+   "952×608"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 62.4,
+  "usablePct": 61.9
+ },
+ {
+  "mode": "Field mode",
+  "window": "1280×720",
+  "canvases": [
+   "1120×494"
+  ],
+  "visible": [
+   "1120×494"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 60,
+  "usablePct": 59.5
+ },
+ {
+  "mode": "Field mode",
+  "window": "1280×800",
+  "canvases": [
+   "1120×574"
+  ],
+  "visible": [
+   "1120×574"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 62.8,
+  "usablePct": 62.3
+ },
+ {
+  "mode": "Field mode",
+  "window": "1366×768",
+  "canvases": [
+   "1206×542"
+  ],
+  "visible": [
+   "1206×542"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 62.3,
+  "usablePct": 61.8
+ },
+ {
+  "mode": "Field mode",
+  "window": "1440×900",
+  "canvases": [
+   "1280×674"
+  ],
+  "visible": [
+   "1280×674"
+  ],
+  "clippedPct": 0,
+  "visiblePct": 66.6,
+  "usablePct": 66.2
+ }
+]

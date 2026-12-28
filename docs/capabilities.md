@@ -26,7 +26,7 @@ States are evaluated in this order; the first that applies wins.
 
 | State | Reasons | Meaning | `since` |
 | --- | --- | --- | --- |
-| `disabled` | `terms_blocked`, `terms_unconfirmed`, `not_offered`, `price_missing`, `ceiling_missing` | Off on purpose, the same in every environment. Each is a refusal a route already enforces. | Date the provider register row was checked, else null |
+| `disabled` | `provider_ended`, `terms_blocked`, `terms_unconfirmed`, `not_offered`, `price_missing`, `ceiling_missing` | Off on purpose, the same in every environment. Each is a refusal a route already enforces. | Date the provider register row was checked, else null. For `provider_ended`, the day it ended |
 | `unconfigured` | `setting_missing`, `binding_missing` | A setting (secret or variable) or a binding this environment needs is absent. | null |
 | `disabled` | `price_missing`, `runtime_not_permitted`, `model_retired`, `model_not_allowed` | `price_missing`: the key is set, but objects and worlds in Studio have no approved price. The others: the binding is present, but the runtime policy forbids hosted inference (the #372 draft of 2026-12-12; the local adapter refuses every hosted host), or the model it would be asked for is retired at the catalog or is not on the assistance model list (`assistanceModels.ts`, [assistance-models.md](assistance-models.md)). Checked after the binding, so an absent binding still reads `binding_missing`. The message names the manual path: "You can still write it by hand." | null |
 | `disabled` | `no_machine` | It runs only on a machine Scenographist operates, and none is ready. Checked after the first-party policy and before the other reasons. Expected until machines are approved, so it never degrades the admin section. | null |

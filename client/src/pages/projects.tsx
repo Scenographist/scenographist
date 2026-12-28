@@ -237,7 +237,7 @@ export default function Projects() {
             <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center mb-4">
               <Search className="h-8 w-8 text-muted-foreground" />
             </div>
-            <h3 className="text-lg font-medium mb-2">{projects.length === 0 ? "No projects yet" : "No projects found"}</h3>
+            <h2 className="text-lg font-medium mb-2">{projects.length === 0 ? "No projects yet" : "No projects found"}</h2>
             <p className="text-muted-foreground mb-4">
               {projects.length === 0
                 ? "A first scene starts its project. Start blank or try a sample, both free."
@@ -265,7 +265,7 @@ export default function Projects() {
                           {project.status}
                         </Badge>
                       </div>
-                      <h3 className="font-semibold mb-1 [overflow-wrap:anywhere]">{project.title}</h3>
+                      <h2 className="font-semibold mb-1 [overflow-wrap:anywhere]">{project.title}</h2>
                       <Scenes project={project} />
                       <p className="text-sm text-muted-foreground mb-4">
                         {categoryInfo[project.category].name}
@@ -300,7 +300,7 @@ export default function Projects() {
                         <Icon className="h-5 w-5 text-muted-foreground" />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <h3 className="font-medium truncate">{project.title}</h3>
+                        <h2 className="font-medium truncate">{project.title}</h2>
                         <Scenes project={project} />
                         <p className="text-sm text-muted-foreground">
                           {categoryInfo[project.category].name}
