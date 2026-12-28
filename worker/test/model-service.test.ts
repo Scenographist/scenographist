@@ -128,7 +128,8 @@ beforeEach(async () => {
 describe("the command rail with a first-party model", () => {
   const propose = async (given: Partial<ModelService> = {}, signal?: AbortSignal) => {
     const app = createApp(undefined, {}, firstPartyCommandModel({ ...service, ...given }));
-    const init = json("POST", { instruction: "lower the ring truss by 1.5 m", mentions: ["truss"] });
+    // Fixed rules read simple changes first, so the model is asked for one that they do not read.
+    const init = json("POST", { instruction: "Bring the ring truss to where the riggers can reach it", mentions: ["truss"] });
     const headers = new Headers(init.headers);
     headers.set("Cookie", user.cookie);
     const res = await app.fetch(new Request(`https://example.com/api/scenes/${scene.id}/commands/propose`, { ...init, headers, signal }), env);
@@ -142,6 +143,15 @@ describe("the command rail with a first-party model", () => {
     scene = await getScene(user, scene.id);
   });
 
+  it("is not asked for a simple change, which fixed rules read", async () => {
+    const init = json("POST", { instruction: "lower the ring truss by 1.5 m" });
+    const headers = new Headers(init.headers);
+    headers.set("Cookie", user.cookie);
+    const res = await createApp(undefined, {}, firstPartyCommandModel(service)).fetch(new Request(`https://example.com/api/scenes/${scene.id}/commands/propose`, { ...init, headers }), env);
+    expect(await res.json()).toMatchObject({ reader: "rules", rows: [{ kind: "operation", objectId: "truss" }] });
+    expect(requests).toHaveLength(0);
+  });
+
   it("returns a checked plan and changes nothing", async () => {
     const { status, body } = await propose();
     expect(status).toBe(200);
@@ -150,7 +160,7 @@ describe("the command rail with a first-party model", () => {
     const [sent] = requests;
     expect(sent.scene).toMatchObject({ sceneId: scene.id, baseRevision: scene.revision });
     expect(sent.caller).toEqual({ accountId: expect.any(String), projectId: scene.projectId, sessionId: null });
-    expect(sent.context.find((c) => c.ref === "instruction")?.text).toBe("lower the ring truss by 1.5 m");
+    expect(sent.context.find((c) => c.ref === "instruction")?.text).toBe("Bring the ring truss to where the riggers can reach it");
     expect(JSON.parse(sent.context.find((c) => c.ref === "scene-tools")!.text).mentions).toEqual(["truss"]);
   });
 
@@ -227,11 +237,12 @@ describe("the command rail with a first-party model", () => {
 
   it("is not what the product uses by default", async () => {
     const run = vi.fn();
-    const init = json("POST", { instruction: "lower it" });
+    const init = json("POST", { instruction: "Bring the ring truss to where the riggers can reach it" });
     const headers = new Headers(init.headers);
     headers.set("Cookie", user.cookie);
     const res = await createApp().fetch(new Request(`https://example.com/api/scenes/${scene.id}/commands/propose`, { ...init, headers }), { ...env, AI: { run } } as unknown as typeof env);
-    expect(res.status).toBe(503);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ reader: "rules", reason: "not-read", rows: [] });
     expect(run).not.toHaveBeenCalled();
     expect(requests).toHaveLength(0);
   });
