@@ -13,11 +13,14 @@ const withSettings = (extra: Partial<Record<keyof Env, unknown>>): Env =>
 const login = (on: Env) =>
   app.fetch(new Request(`${TEST_ORIGIN}/api/auth/login`, json("POST", { email: "nobody@example.com", password: "wrong-password" })), on);
 
-it("refuses in production when a limiter is not bound, and still runs without one elsewhere", async () => {
+it("refuses when a limiter is not bound, except in development and tests (#1271)", async () => {
   const logged = vi.spyOn(console, "error").mockImplementation(() => {});
   expect((await login(withSettings({ ENVIRONMENT: "production", RL_AUTH: undefined }))).status).toBe(503);
   expect(logged).toHaveBeenCalledWith("Rate limiter RL_AUTH is not bound");
+  for (const ENVIRONMENT of ["preview", "staging", "", undefined])
+    expect((await login(withSettings({ ENVIRONMENT, RL_AUTH: undefined }))).status, String(ENVIRONMENT)).toBe(503);
   logged.mockRestore();
+  expect((await login(withSettings({ ENVIRONMENT: "development", RL_AUTH: undefined }))).status).toBe(401);
   expect((await login(withSettings({ ENVIRONMENT: "production" }))).status).toBe(401);
   expect((await login(withSettings({ RL_AUTH: undefined }))).status).toBe(401);
 });
