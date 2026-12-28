@@ -136,7 +136,7 @@ jobs:
       # #415 offline cloud pilot: fixture-only (fake provider, fake clock), no GPU or network.
       - run: node --import tsx --test native/cloud/*.test.ts
       # #391/#392: CPU image and recovery parity. No device setup or external decoder.
-      - run: node --import tsx --test native/render/backend-compare.test.ts native/render/backend-spike.test.ts native/render/image-fixtures.test.ts native/render/kernel-corpus.test.ts
+      - run: node --import tsx --test native/render/backend-compare.test.ts native/render/backend-spike.test.ts native/render/image-fixtures.test.ts native/render/kernel-corpus.test.ts native/render/finish.test.ts native/render/layout-check.test.ts native/render/passes.test.ts
       # #391/#392 still, shot recovery and agent recipes on the CPU reference; no external decoder.
       - run: node --import tsx --test native/render/still-agent.test.ts native/render/shot.test.ts native/render/shot-agent.test.ts
       # SCENO-INT-14 (#594): GPU device and visual receipt; fixtures only, no GPU.
@@ -204,7 +204,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.full == 'true'
     # The single-job suite (195 cases in 61 files on 1d0bc38) ran past the
-    # 25-minute budget on main, so it runs as three Playwright shards in
+    # 25-minute budget on main, so it runs as four Playwright shards in
     # parallel. Each shard has a 35-minute budget (owner-approved headroom for
     # install/build time and software-renderer variance), one worker and every
     # per-test timeout and assertion unchanged.
@@ -212,20 +212,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
-    # With two shards the slower one took 31-34 min of its 35 by 24 Dec 2026,
-    # and was cancelled at the limit several times with no failed test, so the
-    # owner approved a third on 25 Dec (docs/ci.md). Playwright splits by test
-    # count, not time; weights move the boundaries only. Replayed from measured
-    # times of the smallest and the largest open pull request, 34:34:32 puts
-    # the slowest shard at 21 min of tests in both. Each shard first proves the
+        shard: [1, 2, 3, 4]
+    # With three shards the slower ones took 27-34 min of their 35 by 26 Dec
+    # 2026, and one was cancelled at the limit with no failed test, so the owner
+    # approved a fourth on 27 Dec (docs/ci.md). Playwright splits by test count,
+    # not time; weights move the boundaries only. Replayed from the measured
+    # times of nine complete runs, 28:19:25:28 puts the slowest shard at 23 min
+    # of tests (an even split: 28). Each shard first proves the
     # split is an exact partition of Playwright's discovery with unchanged
     # per-test timeouts and skips; an ignored weight warns and falls back to
     # Playwright's even split. The matrix above is the one shard count: the
     # steps read strategy.job-total, and scripts/ci/shards.test.mjs fails if the
     # weight count or any denominator stops following it.
     env:
-      PWTEST_SHARD_WEIGHTS: '34:34:32'
+      PWTEST_SHARD_WEIGHTS: '28:19:25:28'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
