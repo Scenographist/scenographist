@@ -31,6 +31,7 @@ import {
   type SceneViolation,
 } from "../../shared/scene";
 import {
+  callRefs,
   callTarget,
   parseToolCall,
   sceneListing,
@@ -38,6 +39,7 @@ import {
   type ToolCall,
 } from "../../shared/scene-tools";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
+import { pinPlacement, type PlaceInput } from "../../shared/equipment/place";
 import { UNDRESSED_KINDS, type Quality } from "../../shared/dress";
 
 /* ------------------------------------------------------------------ rows */
@@ -123,7 +125,7 @@ function changesOf(op: SceneOp, before: SceneObject | undefined, after: SceneObj
         {
           field: "added",
           before: null,
-          after: `${after!.kind} ${s.width.toFixed(1)} × ${s.depth.toFixed(1)} × ${s.height.toFixed(1)} m`,
+          after: `${after!.kind.replace(/_/g, " ")} ${s.width.toFixed(1)} × ${s.depth.toFixed(1)} × ${s.height.toFixed(1)} m`,
           unit: null,
         },
       ];
@@ -135,6 +137,12 @@ function changesOf(op: SceneOp, before: SceneObject | undefined, after: SceneObj
   }
 }
 
+const PLACE = "place equipment";
+/** The planned operations in the order they were checked: placed equipment after everything it may depend on. */
+const orderedOps = (rows: PlanRow[]) => {
+  const ops = rows.filter((r): r is OperationRow & { op: SceneOp } => r.kind === "operation" && !!r.op);
+  return [...ops.filter((r) => r.tool !== PLACE), ...ops.filter((r) => r.tool === PLACE)].map((r) => r.op);
+};
 const violationKey = (v: SceneViolation) => `${v.code}:${v.message}`;
 
 /**
@@ -142,7 +150,10 @@ const violationKey = (v: SceneViolation) => `${v.code}:${v.message}`;
  * their tool schema are discarded; calls naming a missing object, or whose
  * result the shared validator refuses, become blocked rows carrying the typed
  * violation. Each call is checked on its own against the scene, so unchecking
- * one row never changes another.
+ * one row never changes another. Placed equipment is the exception: a piece may
+ * belong to one the request changes or places before it, such as a light on a bar
+ * it also moves, so it is checked last, on the scene those leave. Where it goes is then written into the call, so
+ * unchecking a row moves nothing, and a light whose bar was unchecked is refused.
  */
 export function planCommands(
   scene: Scene,
@@ -152,7 +163,7 @@ export function planCommands(
 ): { rows: PlanRow[]; discarded: number } {
   const rows: PlanRow[] = [];
   let discarded = 0;
-  const existing = new Set(validateScene(scene).map(violationKey));
+  let existing = new Set(validateScene(scene).map(violationKey));
   const byId = new Map(scene.objects.map((o) => [o.id, o]));
   const ambiguous = new Set<string>();
   if (ambiguity) {
@@ -167,9 +178,10 @@ export function planCommands(
     }
   }
   const newId = context.newId ?? newObjectId;
+  let placed = scene;
 
-  rawCalls.forEach((raw, index) => {
-    const parsed = parseToolCall(raw);
+  const calls = rawCalls.map(parseToolCall);
+  const plan = (parsed: ReturnType<typeof parseToolCall>, index: number) => {
     if (!parsed) {
       discarded++;
       return;
@@ -177,7 +189,8 @@ export function planCommands(
     const { tool, input } = parsed;
     const call: ToolCall = { tool: tool.name as ToolCall["tool"], input };
     const target = callTarget(input);
-    if (target && ambiguous.has(target)) {
+    const place = tool.name === PLACE ? (input as PlaceInput) : null, base = place ? placed : scene;
+    if (callRefs(input).some((ref) => ambiguous.has(ref))) {
       discarded++;
       return;
     }
@@ -231,8 +244,15 @@ export function planCommands(
       return;
     }
 
-    const op = tool.toOp!(input, newId);
-    if (op.type === "add") call.input = { ...input, id: op.object.id };
+    let op: SceneOp;
+    try {
+      op = tool.toOp!(input, newId, base);
+    } catch (e) {
+      if (!(e instanceof SceneValidationError)) throw e;
+      return blocked(target ?? "", (input.name as string) ?? (input.type as string), e.violations[0]);
+    }
+    if (place && op.type === "add") call.input = { ...pinPlacement(place, op.object) };
+    else if (op.type === "add") call.input = { ...input, id: op.object.id };
     const opId = op.type === "add" ? op.object.id : target!;
     if (op.type !== "add" && !object)
       return blocked(opId, opId, {
@@ -240,12 +260,15 @@ export function planCommands(
         message: `Object not found: ${opId}`,
         objectIds: [opId],
       });
+    // An object the scene has and the request removes: one id for both would leave undo nothing to put back.
+    if (place && byId.has(opId))
+      return blocked(opId, byId.get(opId)!.name, { code: "duplicate-id", message: "Object id already exists", objectIds: [opId] });
     let next: Scene;
     let along = 0;
     try {
-      const full = carryMounted(scene, [op]);
+      const full = carryMounted(base, [op]);
       along = new Set(full.slice(1).flatMap((o) => ("id" in o && o.id !== opId ? [o.id] : []))).size;
-      next = applyOps(scene, full);
+      next = applyOps(base, full);
     } catch (e) {
       if (e instanceof SceneValidationError) return blocked(opId, object?.name ?? opId, e.violations[0]);
       return blocked(opId, object?.name ?? opId, {
@@ -259,6 +282,7 @@ export function planCommands(
       const own = added.find((v) => v.objectIds?.includes(opId)) ?? added[0];
       return blocked(opId, object?.name ?? (op.type === "add" ? op.object.name : opId), own);
     }
+    if (place) placed = next;
     const after = next.objects.find((o) => o.id === opId);
     const changes = changesOf(op, object, after);
     const objectName = object?.name ?? after!.name;
@@ -275,7 +299,20 @@ export function planCommands(
       free: true,
       summary: rowSummary({ tool: tool.name, objectName: along ? `${objectName} with ${along} fixture${along === 1 ? "" : "s"}` : objectName, changes, credits: 0 }),
     });
-  });
+  };
+  const places = (parsed: ReturnType<typeof parseToolCall>) => parsed?.tool.name === PLACE;
+  calls.forEach((c, i) => { if (!places(c)) plan(c, i); });
+  if (calls.some(places)) {
+    try {
+      placed = applyOps(scene, carryMounted(scene, orderedOps(rows)));
+    } catch {
+      // These changes cannot be made together, so applying them is refused whole.
+    }
+    existing = new Set(validateScene(placed).map(violationKey));
+    calls.forEach((c, i) => { if (places(c)) plan(c, i); });
+    const at = (r: PlanRow) => (r.kind === "choice" ? -1 : r.index);
+    rows.sort((a, b) => at(a) - at(b));
+  }
   return { rows, discarded };
 }
 
@@ -348,6 +385,8 @@ Use only the listed tools and object ids from the scene listing. Lengths are met
 rotations degrees. position is the box centre; "height" of an object usually means
 its position.y. Give absolute values: to lower an object by 1.5 m, subtract 1.5 from
 its position.y. Objects in "mentions" are the ones the designer picked with @.
+Use "place equipment" for sound, projection, lighting, screens, rigging, audience and
+cameras, one call each and what others hang on first; use "add" for plain shapes.
 If a phrase could mean more than one object, return no call for it and set
 "ambiguity" to {"phrase":the words,"candidates":[the matching ids]}.`;
 
@@ -567,7 +606,7 @@ export async function applyCommand(
       blocked.map((b) => b.violation ?? { code: "invalid-operation", message: b.reason, objectIds: [b.objectId] }),
     );
   const operations = rows.filter((r): r is OperationRow => r.kind === "operation");
-  const ops = carryMounted(scene, operations.flatMap((r) => (r.op ? [r.op] : [])));
+  const ops = carryMounted(scene, orderedOps(rows));
   const regenerate = operations.filter((r) => !r.op);
   // Refuse before any write when a provider is not configured.
   for (const r of regenerate) {
