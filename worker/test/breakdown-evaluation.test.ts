@@ -49,7 +49,8 @@ it.each(cases)('offline authored recording: $domain, confirmation and idempotenc
   });
   const again = await (await requestAs(user, `/api/breakdowns/${breakdown.id}/confirm`, json('POST', {}))).json() as Scene;
   expect(again).toEqual(scene);
-  expect((await env.DB.prepare('SELECT count(*) n FROM scene_operations WHERE scene_id=?').bind(scene.id).first<{n:number}>())!.n).toBe(1);
+  // The objects, then Take 1 made current.
+  expect((await env.DB.prepare('SELECT count(*) n FROM scene_operations WHERE scene_id=?').bind(scene.id).first<{n:number}>())!.n).toBe(2);
 });
 it('rejects malformed, injected, nonfinite, unsupported and conflicting structured output', async () => {
   const base = cases[0].response, row = base.rows[0];

@@ -177,6 +177,26 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect((await new AxeBuilder({ page }).include('[aria-label="Saved reference evidence"]').analyze()).violations.map(v => v.id)).toEqual([]);
     await evidence.screenshot({ path: test.info().outputPath("source-region.png") });
+
+    // Opened large inside the app: nothing leaves its address, and Enlarge brings the mark into view.
+    const outside: string[] = [], origin = new URL(page.url()).origin;
+    page.on("request", request => { if (!request.url().startsWith(origin) && !/^(data|blob):/.test(request.url())) outside.push(request.url()); });
+    const open = evidence.getByRole("button", { name: "Open picture" });
+    await open.press("Enter");
+    const original = page.getByRole("dialog", { name: "The original picture" });
+    await expect.poll(() => original.getByRole("img", { name: "Reference picture" }).evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+    await original.screenshot({ path: test.info().outputPath("original-fit.png"), animations: "disabled" });
+    await original.getByRole("button", { name: "Enlarge" }).press("Enter");
+    const frame = (await original.getByRole("region", { name: "The picture" }).boundingBox())!, near = (await original.getByTestId("source-mark").boundingBox())!;
+    const [x, y] = [near.x + near.width / 2, near.y + near.height / 2];
+    expect(x > frame.x && x < frame.x + frame.width && y > frame.y && y < frame.y + frame.height).toBe(true);
+    expect(near.width).toBeGreaterThan(mark.width);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect((await new AxeBuilder({ page }).include('[role="dialog"]').analyze()).violations.map(v => v.id)).toEqual([]);
+    await original.screenshot({ path: test.info().outputPath("original-near.png"), animations: "disabled" });
+    await page.keyboard.press("Escape");
+    await expect(open).toBeFocused();
+    expect(outside).toEqual([]);
   });
 }
 

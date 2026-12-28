@@ -30,6 +30,7 @@ import { registerShortcut } from "@/lib/shortcuts";
 import type { InspectorSectionProps, PanelProps } from "@/components/studio/mode-panels";
 import { viewportBridge } from "@/components/studio/viewport-bridge";
 import { PathPreview, type OrbitDraft } from "./film-path";
+import { ShotReview } from "./film-review";
 import {
   Footprints,
   NumberField,
@@ -59,6 +60,7 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
   const shots = filmSettings(scene).shots;
   const active = cameras.find((c) => selected.includes(c.id)) ?? null;
   const [looking, setLooking] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
   const [dolly, setDolly] = useState<{ shot: string; s: number } | null>(null);
   // Drawing a dolly in the plan: the first click is the start, the second the end.
   const [drawing, setDrawing] = useState<{ shot: string; start: { x: number; z: number } | null } | null>(null);
@@ -204,11 +206,12 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
   };
   // Shoot keys (#15), scoped to this panel. They avoid the Studio's keys
   // (c, q/w/e/r/m, o/i/v, 1-4, t, n, `) and never fire while typing.
-  const keys = useRef({ active, cameras, disabled, setParams: (_p: Partial<CameraParams>) => {} });
+  const keys = useRef({ active, cameras, disabled, shots: shots.length, setParams: (_p: Partial<CameraParams>) => {} });
   keys.current = {
     active,
     cameras,
     disabled,
+    shots: shots.length,
     setParams: (patch) => active && onEdit([{ type: "set params", id: active.id, params: { ...(active.params as CameraParams), ...patch } }]),
   };
   useEffect(() => {
@@ -238,6 +241,7 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
       registerShortcut({ id: "film-aspect", label: "Film: cycle aspect ratio", key: "shift+a", run: cycleAspect, enabled: editable }),
       registerShortcut({ id: "film-camera-previous", label: "Film: previous camera", key: "arrowleft", run: step(-1), enabled: () => keys.current.cameras.length > 0 }),
       registerShortcut({ id: "film-camera-next", label: "Film: next camera", key: "arrowright", run: step(1), enabled: () => keys.current.cameras.length > 0 }),
+      registerShortcut({ id: "film-review", label: "Film: review two shots", key: "shift+y", run: () => setReviewing(true), enabled: () => keys.current.shots > 0 }),
     ];
     return () => off.forEach((fn) => fn());
   }, []);
@@ -249,6 +253,7 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
         <Button size="sm" variant={looking ? "default" : "outline"} disabled={!active} onClick={() => setLooking((v) => !v)}>
           {looking ? "Leave camera view" : "Look through camera"}
         </Button>
+        <Button size="sm" variant="outline" disabled={!shots.length} title={shots.length ? "Shift+Y" : "Add a shot first"} onClick={() => setReviewing(true)}>Review shots</Button>
         <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void exportShotList()}>Shot list PDF</Button>
         <Button
           size="sm"
@@ -262,6 +267,7 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
           Cameras USD
         </Button>
       </div>
+      <ShotReview scene={scene} open={reviewing} onOpenChange={setReviewing} onEdit={onEdit} disabled={disabled || !!busy} />
       {busy && <p role="status" className="text-xs text-muted-foreground">{busy}…</p>}
       {failed && (
         <p role="alert" className="text-xs text-destructive">
