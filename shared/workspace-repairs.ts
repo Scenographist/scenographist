@@ -12,7 +12,7 @@
 import { assessAuthoringRules, authoringRules, AUTHORING_REQUIREMENTS } from "./authoring-constraints";
 import { diagnose, type Problem, type Rule } from "./constraint-diagnosis";
 import { resized, restingHeight } from "./resize";
-import { boxesOverlap, mayCollide, objectBox, outsideBounds, takesBounds, type Scene, type SceneObject, type SceneOp } from "./scene";
+import { boxesOverlap, mayCollide, objectBox, outsideBounds, takesBounds, validateScene, type Scene, type SceneObject, type SceneOp } from "./scene";
 import { spatialMetres } from "./spatial-intent";
 import { EIGHTH_M, inFeet, writeFeet, writeLength } from "./spatial-meaning";
 import { offsetMeaning, workspacePlan, type WorkspaceAction } from "./workspace-edit";
@@ -233,7 +233,12 @@ export function workspaceHelp(scene: Scene, action: WorkspaceAction): WorkspaceH
     ]) {
       if (value < from || value > to) continue;
       const after = value / 1e6;
-      if (Math.abs(after - before) <= 1e-6) { keepsCurrent = true; break; }
+      if (Math.abs(after - before) <= 1e-6) {
+        // It counts only if it passes itself, and a finer value may still be closer to the request.
+        const now = validateScene(scene);
+        if (now.length) now.forEach(v => refused.add(v.message)); else keepsCurrent = true;
+        continue;
+      }
       const next: WorkspaceAction = { ...action, quantity: { ...action.quantity, text: write(target.write(after), action.quantity.locale), evidence: "checked-alternative" } };
       const checked = workspacePlan(scene, next);
       if (checked.state === "ready" && Math.abs(checked.after - shift - after) < 1e-6) {

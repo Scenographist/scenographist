@@ -27,6 +27,7 @@ The take needs landmarks at (0,0,0), (0,0,−2) and (3,0,−2) m, so the two dis
 You need a named AR phone or tablet, two surveyed floor references, and a third surveyed checkpoint that is **not** used for alignment. Have someone watch for trip hazards.
 
 1. Open **AR on site** and type the survey: three marks, each with its position in the take and on site, the unit, the method and the accuracy. Add how closely you can hold the ring on a mark. Check the numbers, then tick the box. A survey that doesn't fit the take is refused when you calibrate, with both numbers. That means a typing error, or marks that aren't where the take puts them.
+   In an emulator the AR controls lay over the survey form. Nobody knows whether they do on a device: note it, with a photo of the screen if you can. If you can't reach a field, record that and stop.
    The site sends `Permissions-Policy: camera=()`. AR is a different permission, so it should still open, but only a device can show that. If **Open AR** always falls back to the plan after you allow the camera, record that and stop: it is a finding, not a failed run.
 2. Declare the use and checkpoint tolerance in the panel, and the drift and heading limits in the run file.
 3. Refuse the camera once. The 2D plan should still work. Then allow it.

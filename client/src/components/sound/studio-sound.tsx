@@ -90,7 +90,8 @@ export function StudioSound({ scene, view, onView, open, onOpen, onEdit }: { sce
   const map = open && view.coverage ? floorMap(scene) : null;
   return (
     <details className="text-xs" data-testid="studio-sound" open={open} onToggle={(e) => onOpen(e.currentTarget.open)}>
-      <summary className="min-h-9 cursor-pointer py-2 uppercase tracking-wider text-foreground">Sound</summary>
+      {/* React answers `toggle` late: a quick second click closed the row, and the answer to the first opened it again. */}
+      <summary className="min-h-9 cursor-pointer py-2 uppercase tracking-wider text-foreground" onClick={(e) => { e.preventDefault(); onOpen(!open); }}>Sound</summary>
       {open && <div className="space-y-2 [&_button]:min-h-9 [&_button]:border [&_button]:px-2 [&_input[type=number]]:ml-1 [&_input[type=number]]:w-20 [&_input[type=number]]:border [&_input[type=number]]:bg-background [&_input[type=number]]:p-1">
         <label className="flex min-h-9 items-center gap-2"><input type="checkbox" checked={view.sources} onChange={(e) => onView({ ...view, sources: e.target.checked })} />Show sound sources, and the listener in Plan</label>
         <label className="flex min-h-9 items-center gap-2"><input type="checkbox" checked={view.coverage} onChange={(e) => onView({ ...view, coverage: e.target.checked })} />Show loudspeaker coverage on the floor</label>
