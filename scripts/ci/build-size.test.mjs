@@ -603,14 +603,14 @@ function stepProblems(text) {
 test('ci.yml: the step names the base commit and the event, and leaves the job its time', () => {
   const text = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
   assert.deepEqual(stepProblems(text), []);
-  // docs/ci.md: validate's slowest finished run was 24 min of 35. The step may
+  // docs/ci.md: validate's slowest finished run was 24.9 min of 35. The step may
   // add 3, the script stops building after 2.
   assert.equal(BUDGET_MS, 120_000);
   assert.equal(budgetMs({}), 120_000);
   for (const bad of ['', 'soon', '-1', 'Infinity', 'NaN']) assert.equal(budgetMs({ BUILD_SIZE_BUDGET_MS: bad }), 120_000, bad);
   assert.equal(budgetMs({ BUILD_SIZE_BUDGET_MS: '0' }), 0);
   assert.equal(budgetMs({ BUILD_SIZE_BUDGET_MS: '45000' }), 45000);
-  assert.ok(24 + Number(buildSizeStep(text).keys['timeout-minutes']) <= 35 - 4);
+  assert.ok(24.9 + Number(buildSizeStep(text).keys['timeout-minutes']) <= 35 - 4);
 
   // Mutations of the workflow text, each rejected for its own reason.
   const envBlock = /        env:\n          EVENT_NAME: .*\n          BASE_SHA: .*\n/;
