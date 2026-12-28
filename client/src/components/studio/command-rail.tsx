@@ -4,6 +4,8 @@
  * "@" picks a scene object, "/" lists the command palette's actions from the
  * shortcut registry. Checked rows draw a ghost of their change in the viewport.
  * The simple Studio has it as a bar under the scene (variant "bar").
+ * The server's rules read simple changes; what they cannot settle comes back as
+ * a question or as examples, and the typed text stays.
  */
 import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent, type MutableRefObject } from "react";
 import * as THREE from "three";
@@ -47,11 +49,18 @@ export interface Proposal {
   revision: number;
   rows: RailRow[];
   discarded: number;
+  /** Without rows: the server's question, or what it can read. */
+  message?: string | null;
+  /** Requests on this scene's own objects that can be read now. */
+  examples?: string[];
 }
 /** The request that produced a proposal; Apply sends this instruction, not newer text. */
 interface ProposeBody {
   instruction: string;
+  /** Objects picked in the text, and every answer so far to "which one?". */
   mentions: string[];
+  /** What is selected in the Studio: what "it" means. */
+  selection?: string[];
 }
 export interface Applied {
   /** batchRevision is null when only paid work was started: the scene itself did not change. */
@@ -84,6 +93,8 @@ export interface RailMemory {
   outdated: boolean;
   error: string | null;
   failed: ProposeBody | null;
+  /** The last request sent, until it is settled: its answers also count for a corrected sentence. */
+  asked: ProposeBody | null;
   /** Shows what is kept here in the rail on screen, after an answer to the rail before it. */
   show: (kept: RailMemory) => void;
 }
@@ -138,6 +149,21 @@ export function railExtras(scene: Scene, rows: RailRow[]): ViewportExtras | unde
   };
 }
 
+/** An object's name, and for objects that share it also where they differ, or nobody could tell which button is which. */
+function toldApart(scene: Scene, one: { id: string; name: string }, among: { id: string }[]) {
+  const twins = scene.objects.filter((o) => o.name === one.name && among.some((a) => a.id === o.id));
+  const at = twins.find((o) => o.id === one.id)?.position;
+  const differ = at ? (["x", "y", "z"] as const).filter((axis) => new Set(twins.map((o) => formatLength(o.position[axis]))).size > 1) : [];
+  return [one.name, differ.map((axis) => `${axis === "y" ? "height" : axis} ${formatLength(at![axis])}`).join(", ")].filter(Boolean).join(" · ");
+}
+
+const notWords = new RegExp("[^\\p{L}\\p{N}]+", "gu");
+/** Whether a sentence has this name in it, compared as the server's rules do: by whole words. */
+const names = (sentence: string, name: string) => {
+  const [all, one] = [sentence, name].map((t) => ` ${t.toLowerCase().replace(notWords, " ").trim()} `);
+  return all.includes(one);
+};
+
 /** Text after the last "@" when the caret is still inside that mention. */
 const mentionQuery = (text: string) => /(?:^|\s)@([^\s@]*)$/.exec(text)?.[1] ?? null;
 
@@ -154,14 +180,16 @@ interface Props {
   /** overlay: over the bottom of the Advanced viewport. bar: in the page flow, under the scene. */
   variant?: "overlay" | "bar";
   memory?: MutableRefObject<RailMemory | null>;
+  /** What is selected in the Studio, sent with a request so that "it" can be read. */
+  selected?: string[];
   /** Bar: a hand edit is not saved yet, so what the preview was checked against is about to change. */
   waiting?: boolean;
   outcome?: RailOutcome | null;
   onOutcome?: (outcome: RailOutcome | null) => void;
   /** Bar: in a phone's sheet, which has the title, scrolls, and is as wide as a hand. */
   sheet?: boolean;
-  /** Bar: a proposal is open, which a closed sheet does not show. */
-  onProposal?: (open: boolean) => void;
+  /** Bar: a proposal is open, or an answer with nothing to apply, which a closed sheet does not show. */
+  onProposal?: (open: boolean | "answer") => void;
   /** Bar: why the last request or Apply failed, which a closed sheet does not show either. Null again with the next one. */
   onFailed?: (reason: string | null) => void;
 }
@@ -173,7 +201,7 @@ export const CommandRail = forwardRef<CommandRailHandle, Props>(function Command
 });
 
 const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
-  { scene, onGhosts, onApplied, variant = "overlay", memory, waiting = false, outcome = null, onOutcome, sheet = false, onProposal, onFailed },
+  { scene, onGhosts, onApplied, variant = "overlay", memory, selected: picked = [], waiting = false, outcome = null, onOutcome, sheet = false, onProposal, onFailed },
   ref,
 ) {
   const bar = variant === "bar", ids = useId();
@@ -192,6 +220,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     [outdated, setOutdated] = useState(kept?.outdated ?? false),
     [error, setError] = useState(kept?.error ?? null),
     [failed, setFailed] = useState(kept?.failed ?? null),
+    [asked, setAsked] = useState(kept?.asked ?? null),
     // Hides the outlines, and nothing else.
     [original, setOriginal] = useState(false),
     [active, setActive] = useState(0),
@@ -202,6 +231,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   // Said before anyone types (#1143). Only a hint: the server still decides on Send.
   const written = useCapability("analysis.commands");
   const unavailable = written && written.state !== "available" ? written.message : null;
+  const reads = written?.state === "available" ? "Simple changes can be read here: the width, depth, position, turn or material of one object you name or select." : null;
+  const noteId = unavailable ? "command-rail-unavailable" : "command-rail-reads", note = unavailable ?? reads;
   // Only what the browser knows for sure: a lost live update alone still lets a request through.
   const offline = !useConnection().online && bar;
   const typedNow = useRef(text);
@@ -228,6 +259,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     setOutdated(now.outdated);
     setError(now.error);
     setFailed(now.failed);
+    setAsked(now.asked);
   };
   /** The answer to an Apply sent from a layout that is gone. False when the page shows another scene. */
   const answerKept = (operationId: string, change: (now: RailMemory) => Partial<RailMemory>) => {
@@ -247,6 +279,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     setChecked(new Set());
     setError(null);
     setFailed(null);
+    setAsked(null);
     setUnanswered(false);
     setOutdated(false);
   };
@@ -263,6 +296,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
       setProposal({ ...p, request: body });
       setError(null);
       setFailed(null);
+      // Still open while the server asks: which object, or for other words.
+      if (p.rows.some((r) => r.kind !== "choice")) setAsked(null);
       setUnanswered(false);
       setOutdated(false);
       setChecked(new Set(p.rows.flatMap((r) => (r.kind === "operation" ? [r.index] : []))));
@@ -274,20 +309,20 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     },
   });
   const planning = propose.isPending && propose.variables?.seq === latest.current;
-  const cleared = { proposal: null, checked: new Set<number>(), attempt: undefined, unanswered: false, outdated: false, error: null, failed: null };
+  const cleared = { proposal: null, checked: new Set<number>(), attempt: undefined, unanswered: false, outdated: false, error: null, failed: null, asked: null };
   const apply = useMutation({
-    mutationFn: async ({ body }: { body: ApplyBody; typed: string }) =>
+    mutationFn: async ({ body }: { body: ApplyBody }) =>
       (await (await apiRequest("POST", `/api/scenes/${scene.id}/commands/apply`, body)).json()) as Applied,
-    onSuccess: (applied, { typed, body }) => {
+    onSuccess: (applied, { body }) => {
       if (left.current) {
-        if (answerKept(body.guard.operationId, (now) => ({ ...cleared, ...(now.text === typed ? { text: "", mentions: [] } : {}) }))) onApplied(applied);
+        if (answerKept(body.guard.operationId, (now) => ({ ...cleared, ...(now.text.trim() === body.instruction ? { text: "", mentions: [] } : {}) }))) onApplied(applied);
       } else {
         attempt.current = undefined;
         setApplying(false);
         onApplied(applied);
         reset();
-        // What was typed while this was saving is the next command: keep it.
-        if (typedNow.current === typed) {
+        // Anything typed that is not the applied request is the next one: keep it.
+        if (typedNow.current.trim() === body.instruction) {
           sayResult();
           setText("");
           setMentions([]);
@@ -321,15 +356,41 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     if (planning || applying || offline) return;
     setError(null);
     onOutcome?.(null);
+    // An answer to an earlier request with nothing to choose or apply says nothing about this one, however it ends.
+    setProposal((now) => (now?.rows.length ? now : null));
+    setAsked(body);
     propose.mutate({ body, seq: ++latest.current });
   };
-  const run = (extra: string[] = []) => {
+  const run = () => {
     const instructionText = text.trim();
     if (!instructionText) return;
+    const inText = mentions.filter((m) => instructionText.includes(`@${m.name}`));
+    // The server takes at most 50, and "it" is never that many.
+    const selection = picked.slice(0, 50);
     send({
       instruction: instructionText,
-      mentions: Array.from(new Set([...mentions.filter((m) => instructionText.includes(`@${m.name}`)).map((m) => m.id), ...extra])),
+      mentions: Array.from(new Set([...stillMeant(instructionText, inText, selection), ...inText.map((m) => m.id)])),
+      ...(selection.length && { selection }),
     });
+  };
+  /** The answers to "which one?" that a corrected sentence keeps, so that adding a unit does not ask them all again. */
+  const stillMeant = (instruction: string, inText: { id: string; name: string }[], selection: string[]) => {
+    // Another selection since then may be another answer.
+    if (!asked || String(asked.selection ?? []) !== String(selection)) return [];
+    const newer = inText.filter((m) => !asked.mentions.includes(m.id));
+    return asked.mentions.filter((id) => {
+      const name = scene.objects.find((o) => o.id === id)?.name;
+      // A name that was in the sentence has to be there still. One that never was answered "it".
+      return name !== undefined && !newer.some((m) => m.name === name) && (names(instruction, name) || !names(asked.instruction, name));
+    });
+  };
+  /** The same request with one more answer. The earlier ones go along, or a sentence with two unclear names would never end. */
+  const choose = (id: string) => proposal && send({ ...proposal.request, mentions: [...proposal.request.mentions, id] });
+  /** Only fills the field: nothing is sent until the person sends it. */
+  const fill = (example: string) => {
+    reset();
+    setText(example);
+    input.current?.focus();
   };
   const cancel = () => {
     latest.current++;
@@ -349,7 +410,9 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   const activeIndex = Math.min(active, Math.max(0, options - 1));
   const pickObject = (o: { id: string; name: string }) => {
     setText(text.replace(/@([^\s@]*)$/, `@${o.name} `));
-    setMentions((m) => [...m.filter((x) => x.id !== o.id), { id: o.id, name: o.name }]);
+    // One picked before and since taken out of the text is not meant any more, also when this one has the same name.
+    const before = text.replace(/@([^\s@]*)$/, "");
+    setMentions((m) => [...m.filter((x) => x.id !== o.id && before.includes(`@${x.name}`)), { id: o.id, name: o.name }]);
     setActive(0);
     input.current?.focus();
   };
@@ -362,6 +425,10 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   const operations = rows.filter((r): r is Extract<RailRow, { kind: "operation" }> => r.kind === "operation");
   const selected = operations.filter((r) => checked.has(r.index));
   const choice = rows.find((r): r is Extract<RailRow, { kind: "choice" }> => r.kind === "choice");
+  // The server's words when there is nothing to choose or apply.
+  const answer = (!rows.length && proposal?.message) || null;
+  // A cost is only said beside work that has one.
+  const priced = operations.some((r) => !r.free);
   const total = selected.reduce((s, r) => s + r.credits, 0);
   // The bar says that the scene moved on before anyone presses Apply. Not while an Apply is running
   // or unanswered: its own revision can arrive here first.
@@ -375,7 +442,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     const key = JSON.stringify([proposal.revision, body]);
     if (attempt.current?.key !== key) attempt.current = { key, operationId: crypto.randomUUID() };
     setApplying(true);
-    apply.mutate({ typed: text, body: { ...body, guard: { operationId: attempt.current.operationId, baseRevision: proposal.revision } } });
+    apply.mutate({ body: { ...body, guard: { operationId: attempt.current.operationId, baseRevision: proposal.revision } } });
   };
   const applyRef = useRef(applySelected);
   applyRef.current = applySelected;
@@ -384,7 +451,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   useEffect(() => {
     draw.current(proposal && !stale && !original ? railExtras(scene, operations.filter((r) => checked.has(r.index))) : undefined);
   }, [proposal, checked, stale, original]);
-  useEffect(() => onProposal?.(!!proposal), [onProposal, !!proposal]);
+  const open = !!proposal && (operations.length > 0 || "answer");
+  useEffect(() => onProposal?.(open), [onProposal, open]);
   const failure = planning || applying ? null : error ?? (outdated && proposal ? "The scene changed since this preview. Nothing was applied." : null);
   useEffect(() => { onFailed?.(failure); }, [onFailed, failure]);
   // Every new preview starts with its outlines drawn.
@@ -393,8 +461,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
   useEffect(() => () => draw.current(undefined), []);
   // Kept as it changes, not on the way out: the next layout's rail is drawn before this one is cleaned up.
   useEffect(() => {
-    if (memory) memory.current = { sceneId: scene.id, text, mentions, proposal, checked, attempt: attempt.current, applying, unanswered, outdated, error, failed, show };
-  }, [memory, scene.id, text, mentions, proposal, checked, applying, unanswered, outdated, error, failed]);
+    if (memory) memory.current = { sceneId: scene.id, text, mentions, proposal, checked, attempt: attempt.current, applying, unanswered, outdated, error, failed, asked, show };
+  }, [memory, scene.id, text, mentions, proposal, checked, applying, unanswered, outdated, error, failed, asked]);
   // A palette entry while a card is open. ⌘/Ctrl+Enter is taken globally by
   // the New scene sheet, so the rail handles it on its own keydown (below).
   useEffect(() => {
@@ -415,9 +483,10 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
           <li key={`choice-${i}`} className="p-2 space-y-1">
             <p>“{row.phrase}” matches more than one object. Choose one:</p>
             <div className="flex gap-2 flex-wrap">
-              {row.candidates.map((c) => (
-                <Button key={c.id} size="sm" variant="outline" disabled={planning || applying || offline} onClick={() => { run([c.id]); sayResult(); }}>
-                  {c.name}
+              {/* One already chosen does not settle what is still unclear. */}
+              {row.candidates.filter((c) => !proposal?.request.mentions.includes(c.id)).map((c) => (
+                <Button key={c.id} size="sm" variant="outline" className="min-w-0 whitespace-normal break-words py-1 text-left" disabled={planning || applying || offline} onClick={() => { choose(c.id); sayResult(); }}>
+                  {toldApart(scene, c, row.candidates)}
                 </Button>
               ))}
             </div>
@@ -462,6 +531,14 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
       {!rows.length && <li className="p-2 text-muted-foreground">No operations proposed.</li>}
     </ul>
   );
+  const exampleList = answer && !!proposal?.examples?.length && (
+    <div role="group" aria-label="Examples" className="flex flex-wrap items-center gap-2">
+      <span className="text-muted-foreground">For example:</span>
+      {proposal.examples.map((example) => (
+        <Button key={example} size="sm" variant="outline" className="min-w-0 whitespace-normal break-words py-1 text-left" onClick={() => fill(example)}>{example}</Button>
+      ))}
+    </div>
+  );
   const optionList = (
     <ul
       role="listbox"
@@ -479,7 +556,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
             className={`w-full text-left p-2 hover:bg-muted ${i === activeIndex ? "bg-muted" : ""}`}
             onClick={() => pickObject(o)}
           >
-            {o.name} <span className="text-muted-foreground">{o.kind}</span>
+            {toldApart(scene, o, picker)} <span className="text-muted-foreground">{o.kind}</span>
           </button>
         </li>
       ))}
@@ -504,7 +581,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
       ref={input}
       id={bar ? `${ids}-ask` : undefined}
       aria-label="Command"
-      aria-describedby={[bar && `${ids}-label`, unavailable && "command-rail-unavailable"].filter(Boolean).join(" ") || undefined}
+      aria-describedby={[bar && `${ids}-label`, note && noteId].filter(Boolean).join(" ") || undefined}
       role="combobox"
       aria-expanded={options > 0}
       aria-controls={options > 0 ? "command-rail-options" : undefined}
@@ -557,7 +634,8 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
     : applying ? "Applying…"
     : !proposal ? ""
     : unanswered ? lost
-    : stale ? "The scene changed since this preview. Nothing was applied."
+    : answer ? `${answer} Nothing has changed.`
+    : stale && operations.length ? "The scene changed since this preview. Nothing was applied."
     : !operations.length ? (choice ? "Which one? Nothing has changed yet." : "Nothing here can be applied. Nothing has changed.")
     : ["Preview. Nothing has changed yet.", waiting && later, single && `${selected[0].objectName}: ${selected[0].changes.map(changeText).join(", ")}`].filter(Boolean).join(" ");
   // An Undo can end while another preview is open: that is said too.
@@ -618,7 +696,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
         }
       }}
     >
-      {proposal && !single && (
+      {proposal && !single && (rows.length > 0 || !proposal.message) && (
         <section aria-label="Proposed operations" className={cn("mb-1 flex flex-col border bg-background", !sheet && "max-h-[21dvh] min-h-24")}>
           {/* Focusable, so that the keyboard can scroll it when every row is blocked. */}
           <div tabIndex={0} role="group" aria-label="Proposed rows" className="min-h-0 flex-1 overflow-y-auto">
@@ -630,7 +708,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t px-2 py-0.5">
             {operations.length > 0 && <span className="text-muted-foreground">{selected.length} of {operations.length} selected</span>}
-            <CostLine amount={total} unit="credits" state="known" />
+            {priced && <CostLine amount={total} unit="credits" state="known" />}
             {decide}
           </div>
         </section>
@@ -649,21 +727,22 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
         {/* Always there: a live region added with its text is often not read. */}
         <p ref={status} role="status" tabIndex={-1} data-testid="ask-status" className={said ? "min-w-0 flex-[1_1_16rem] break-words" : "sr-only"}>{said}</p>
         {planning ? <Button size="sm" variant="outline" onClick={stop}>Stop</Button>
-          : single ? decide
+          : single || answer ? decide
           : !proposal && outcome && (<>
             {outcome.actions?.map((action) => <Button key={action.label} size="sm" variant="outline" onClick={action.run}>{action.label}</Button>)}
             <Button size="sm" variant="ghost" onClick={() => { onOutcome?.(null); input.current?.focus(); }}>Close</Button>
           </>)}
       </div>
+      {exampleList && <div className="mb-2">{exampleList}</div>}
       {/* At large text the words take a line of their own, so that nothing lies over Ask. */}
       <div className={cn("relative flex items-center gap-2 large-text:items-end", sheet && "flex-wrap justify-end")}>
         {/* Over the scene, not in the flow: each letter typed would resize the canvas. A sheet scrolls, and would cut it off. */}
         <div className={sheet ? "order-1 basis-full" : "absolute inset-x-0 bottom-full z-30 max-h-[40dvh] overflow-y-auto"}>
           {options > 0 && optionList}
-          {unavailable && (
-            <p id="command-rail-unavailable" data-testid="command-rail-unavailable"
+          {note && (
+            <p id={noteId} data-testid={noteId}
               className={(focused || sheet) && !text && !proposal ? "border bg-background px-2 py-1" : "sr-only"}>
-              {unavailable} Type / for actions.
+              {note} Type / for actions.
             </p>
           )}
         </div>
@@ -702,7 +781,16 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
         }
       }}
     >
-      {proposal && (
+      {answer && (
+        <section aria-label="Answer" className="space-y-2 border bg-background p-2 shadow-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <p role="status" className="min-w-0 flex-[1_1_16rem]">{answer} Nothing has changed.</p>
+            <Button size="sm" variant="ghost" onClick={() => { reset(); input.current?.focus(); }}>Close</Button>
+          </div>
+          {exampleList}
+        </section>
+      )}
+      {proposal && (rows.length > 0 || !proposal.message) && (
         <section aria-label="Proposed operations" className="border bg-background/95 shadow-sm">
           {again && (
             <p className="px-2 pt-2 text-muted-foreground">Previous proposal · kept for “{proposal.request.instruction}”</p>
@@ -713,8 +801,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
           )}
           {operations.length > 0 && (
             <p className="px-2 pt-2 text-muted-foreground">
-              {selected.length} of {operations.length} selected · free rows are local edits; credits are charged only for
-              regeneration
+              {selected.length} of {operations.length} selected{priced && " · free rows are local edits; credits are charged only for regeneration"}
             </p>
           )}
           {fixed ? <p role="status" className="px-2" data-testid="apply-state">{applying ? "Applying…" : lost}</p> : selected.length > 0 && (
@@ -723,7 +810,7 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
             </p>
           )}
           <div className="flex flex-wrap items-center gap-2 p-2 border-t">
-            <CostLine amount={total} unit="credits" state="known" />
+            {priced && <CostLine amount={total} unit="credits" state="known" />}
             <Button size="sm" className="ml-auto" disabled={!canApply} onClick={applySelected} aria-keyshortcuts="Control+Enter Meta+Enter">
               <span>Apply selected</span> · {selected.length}
               <kbd className="ml-1 opacity-70">⌘⏎</kbd>
@@ -748,15 +835,15 @@ const SceneRail = forwardRef<CommandRailHandle, Props>(function SceneRail(
         </div>
       )}
       {options > 0 && optionList}
-      {unavailable && (
+      {note && (
         // Seen while an empty field has focus. A line that stayed would cover the cost and Dress
         // on a phone, and one that left as Apply takes the focus would move Apply from under the pointer.
         <p
-          id="command-rail-unavailable"
-          data-testid="command-rail-unavailable"
+          id={noteId}
+          data-testid={noteId}
           className={focused && !text && !proposal ? "border bg-background/95 px-2 py-1" : "sr-only"}
         >
-          {unavailable} Type / for actions.
+          {note} Type / for actions.
         </p>
       )}
       <div className="flex items-center gap-1 large-text:flex-wrap">

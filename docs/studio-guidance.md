@@ -103,8 +103,8 @@ The header, the scene, the object list, sheets and a row at the bottom: Adjust, 
 Redo, Scene tools, Ask. No sheet is open on entry.
 
 - **Ask** opens the ask bar as a sheet; so does C. It stays as it was while it is closed:
-  the text, a running request and a proposal. A proposal that waits is counted on the
-  button ("Ask · 1 waiting"), and so is a request or an Apply that failed ("Ask · failed");
+  the text, a running request and a proposal. A proposal, a question or examples that wait
+  are counted on the button ("Ask · 1 waiting"), and so is a request or an Apply that failed ("Ask · failed");
   both are announced. An empty scene has Place a platform there instead.
 - **Scene tools** has the next action, then Precision's rows (O and I open theirs), Measure
   and Note, which open Field on that tool, Share, and every way into the full workspace. A
