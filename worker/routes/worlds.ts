@@ -16,6 +16,7 @@ import { readScene } from "../services/takes";
 import { insertJob, objectJobs, quoteJob } from "../services/jobs";
 import { filesNamed, requireUsableFiles } from "../services/file-scan";
 import { requireAdapter, updateWorldNode } from "../services/adapters";
+import { assertProviderOpen } from "../services/providers";
 import { CREDIT, estimate } from "../services/pricing";
 import { blockoutLayout, layoutPrompt } from "../services/worldLayout";
 import type { GenerationRequest } from "../queue";
@@ -123,6 +124,7 @@ worlds.post("/api/scenes/:id/worlds", async (c) => {
     throw badRequest(`A ${input.source} world needs an uploaded image`);
   if (input.referenceKey && !ownsKey(userId, input.referenceKey))
     throw badRequest("The image must be one of your uploads");
+  assertProviderOpen(PROVIDER, "world");
   // The key first, so a missing key reads "not configured" whatever else is set.
   requireAdapter(c.env, "world", PROVIDER);
   if (input.worldId) {
