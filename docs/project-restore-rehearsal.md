@@ -96,6 +96,10 @@ tests at the same time. All data is synthetic and local.
 | The same with `--interrupt-after-d1` | The rerun is refused; a new empty target completes | 115 s for the whole script |
 | The same with `--fail-migration` | Nothing of the failed migration stays, in the empty or the restored target | 151 s for the whole script |
 
+**Once more on 28 December 2026,** joined with `main` after the price check (#943): all 27 pass, the ten
+accounts were ready to open after 886 ms with the same 20 edits and 10 files lost, and `restore-local.ts`
+finished with every file checked 30.7 s after the first write. The other two exercises were not repeated.
+
 **Data loss is everything after the backup.** Nothing here shortens that: how old a backup may be is
 the owner's decision. A second restore opens above the first, and an interrupted one above both.
 
