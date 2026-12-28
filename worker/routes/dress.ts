@@ -31,6 +31,7 @@ import {
   MAX_CANDIDATES,
 } from "../services/jobs";
 import { estimate, CREDIT } from "../services/pricing";
+import { requireBalance } from "../services/job-credits";
 import { providers, type ProviderId } from "../services/providers";
 import { findAdapter } from "../services/adapters";
 import { qualitySchema } from "../../shared/dress";
@@ -152,7 +153,7 @@ dress.post("/api/scenes/:id/dress-all", async (c) => {
     objectJob(userId, scene, sceneObject(scene, input.objectId), input, null),
   );
   // Refuse the whole run before any row when a provider is not configured.
-  for (const p of planned) quoteJob(c.env, p.request);
+  await requireBalance(c.env, userId, planned.map((p) => ({ ...quoteJob(c.env, p.request), quality: p.request.quality })));
   const batchId = id("batch");
   const jobs = [];
   for (const p of planned)

@@ -98,6 +98,10 @@ hand. It also deletes a chat and a task, and deletes a file and uploads it again
   account stays held, also for later backups. A person has to rebuild what was deleted.
 - **A coordinator put back in time to a number at or above the backup's** is noticed only while
   the database being replaced can still be read.
+- **A second restore can repeat a revision number.** The coordinators are not told the number a
+  restore reopened at. Restoring a different backup before anyone edits reopens at that same
+  number, and an edit made against the first restore is accepted. Before restoring twice, read
+  the first restored database as the one being replaced; a second Time Travel in place has no such witness.
 - **No tool runs this against a real environment yet.** The reader and the runner exist and are
   switched off: [restore-maintenance.md](restore-maintenance.md).
 - **The brief draft's highest version, and jobs proven never sent,** are still supplied by

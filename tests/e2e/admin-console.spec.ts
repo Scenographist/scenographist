@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { fixtureOwner } from './fixture-auth';
-import { seedOperator } from './admin-fixture';
+import { holdCredits, seedOperator } from './admin-fixture';
 
 // #129: the server decides access to the operations console. An ordinary
 // registered user is refused (401/403, or 404 where the admin routes are not
@@ -127,6 +127,28 @@ test('a granted operator sees the console, grants and revokes through the UI, an
     '/api/admin/grants 201',
     `/api/admin/grants/${target.id}/revoke 200`,
   ]);
+});
+
+test('an operator settles held credits once, after seeing what it does, and it passes axe', async ({ context, page, baseURL }) => {
+  test.setTimeout(120_000);
+  const { target } = await seedOperator(context, baseURL!);
+  await holdCredits(target.id, 'image:e2e-synthetic-request');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/admin/credits');
+  const held = page.getByTestId('held-credit').filter({ hasText: target.id });
+  await expect(held).toContainText('3 credits held');
+  await held.getByRole('radio', { name: 'It ran, and the person did not get the result' }).check();
+  await held.getByLabel('What you checked, and where').fill('e2e provider log');
+  await held.getByRole('button', { name: 'Settle' }).click();
+  await expect(held.getByTestId('held-credit-effect')).toContainText('still counts towards the spend limit');
+  await audit(page, 'held credits');
+  if (process.env.SHOT) for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 844 }); await page.screenshot({ path: `${process.env.SHOT}-${width}.png` }); }
+  await held.getByRole('button', { name: 'Confirm settlement' }).click();
+  await expect(held.getByTestId('held-credit-done')).toHaveText('Settled. Charged: 0 credits. Returned: 3 credits.');
+  await page.reload();
+  await expect(page.getByTestId('held-credits-empty')).toBeVisible();
+  await page.getByRole('navigation', { name: 'Operations views' }).getByRole('link', { name: 'Audit history' }).click();
+  await expect(page.getByTestId('admin-audit-row').filter({ hasText: 'admin.settle-credits' }).filter({ hasText: target.id })).toHaveCount(1);
 });
 
 test("Fleet separates unavailable and observed fixture data and stays keyboard accessible", async ({ context, page, baseURL }) => {

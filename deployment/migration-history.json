@@ -166,6 +166,10 @@
       "sha256": "c831dfcdf932b5a4f0ae4f65edd240a778fd0ff84fe086871bd280e9158d5baf"
     },
     {
+      "name": "0048_credit_reservation_time.sql",
+      "sha256": "20211f1c973993bc076dc1a4983256da80fd73f698f2c308ee922826f4346a39"
+    },
+    {
       "name": "0057_review_owner_comments.sql",
       "sha256": "ef6a52808c7a276e3027e42ce3e4e6dad65ea821ce76c2bd07e37a37961c1148"
     },
