@@ -224,6 +224,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/feed": "session",
   "POST /api/requests": "session",
   "POST /api/scenes/:id/commands/propose": "owner",
+  "POST /api/scenes/:id/commands/recheck": "owner",
   "POST /api/scenes/:id/commands/apply": "owner",
   "POST /api/scenes/:id/workspace-edit/preview": "owner",
   "POST /api/scenes/:id/workspace-edit/apply": "owner",
@@ -568,6 +569,9 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "PUT /api/scenes/:id": { baseRevision: revision, objects: [] },
     "POST /api/scenes/:id/ops": { baseRevision: revision, ops: [{ type: "remove", id: "wall" }] },
     "POST /api/scenes/:id/commands/propose": { instruction: "changed" },
+    "POST /api/scenes/:id/commands/recheck": {
+      instruction: "changed", calls: [{ tool: "remove", input: { id: "wall" } }], reader: "model", baseRevision: revision,
+    },
     "POST /api/scenes/:id/commands/apply": { instruction: "changed", calls: [{ tool: "remove", input: { id: "wall" } }] },
     "POST /api/scenes/:id/workspace-edit/preview": { baseRevision: revision, action: widen },
     "POST /api/scenes/:id/materials/init": { baseRevision: revision },
