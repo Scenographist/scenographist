@@ -82,6 +82,7 @@ import {
   progressExtras,
   useSceneJobs,
 } from "@/components/studio/dress";
+import { FinishCompare, FinishedNote, type PutIn } from "@/components/studio/finish-compare";
 import { apiRequest } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
 import {
@@ -389,6 +390,7 @@ export default function Studio() {
     guided: guided && !fieldMode, saving: !!query.pending || !!query.unsaved || !!query.conflict || !!query.refused });
   useEffect(() => {
     setRailRows([]);
+    setComparing(null);
     setRailTake(null);
     setGhosts(undefined);
     setRailOutcome(null);
@@ -407,6 +409,9 @@ export default function Studio() {
   );
   const sceneJobs = useSceneJobs(id),
     [dressAll, setDressAll] = useState(false),
+    // The finished result being compared, and what each one put in from here took the place of.
+    [comparing, setComparing] = useState<string | null>(null),
+    [putIn, setPutIn] = useState<PutIn>({}),
     measuredJobs = useRef(new Set<string>());
   const progress = useMemo(
     () =>
@@ -853,6 +858,8 @@ export default function Studio() {
         scene={scene}
         object={selectedObject}
         measured={chosenJob(selectedObject, objectJobs)?.bbox ?? null}
+        putIn={putIn}
+        onCompare={setComparing}
       />
     ) : undefined;
   const outlinerHeader =
@@ -1061,6 +1068,7 @@ export default function Studio() {
         restored={restored}
         noted={new Set(Object.keys(fieldNotes))}
         fieldDrafts={fieldDrafts}
+        finished={selected.length === 1 && selectedObject && <FinishedNote object={selectedObject} jobs={objectJobs} putIn={putIn} onCompare={setComparing} />}
         measured={fieldMeasurement}
         onMeasured={setFieldMeasurement}
         notice={guidedReturn && <GuidedReturnNotice scene={scene} selected={selected} tool={tool} back={guidedReturn} canUndo={history.canUndo} phone={phone}
@@ -1291,6 +1299,8 @@ export default function Studio() {
       </>}</>}
       <EditConflictBanner scene={scene} conflict={query.conflict} busy={query.pending || !!query.unsaved}
         onSave={() => void query.resolveConflict()} onKeep={query.dismissConflict} />
+      <FinishCompare key={`finish-${scene.id}`} scene={scene} job={objectJobs.find((j) => j.id === comparing)} jobs={objectJobs} putIn={putIn}
+        onPutIn={(jobId, before) => setPutIn((all) => ({ ...all, [jobId]: before }))} onClose={() => setComparing(null)} assetUrl={resolveAsset} />
       {/* Keyed: a pending restore, a new link or a package belongs to one scene. */}
       <TakesPanel
         key={`takes-${scene.id}`}
