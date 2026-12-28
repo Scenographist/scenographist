@@ -650,6 +650,9 @@ Notes on individual numbers:
 `GET /api/admin/recovery` (#131) returns the read-only recovery report in the
 same section envelope, on demand only; see `docs/recovery-drills.md`.
 
+`GET` and `POST /api/admin/world-copies` (#1111) list the worlds whose files are still at the
+World API and copy them, once storage is approved; see `docs/world-copies.md`.
+
 `GET /api/admin/incidents/:correlationId` returns one sampled 5xx request with
 the job or export it concerned, by id, kind and status only; 404 when the id
 was not sampled (a 4xx, or older than the newest 500).

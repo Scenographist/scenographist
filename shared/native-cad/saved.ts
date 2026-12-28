@@ -40,4 +40,13 @@ export interface CadApplyReceipt {
   objectId: string;
   sceneRevision: number;
   params: SavedCadParams;
+  /** Digest of the shape alone. The recipe digest also covers the revision and how fine the mesh is; the mesh digest covers
+   * only the triangles. Kept here and not in the object, whose fields an earlier release checks exactly. Absent before #382. */
+  shapeSha256?: string;
+}
+
+/** A recipe without what does not change its shape. */
+export function cadShape(recipe: SavedCadParams['recipe']) {
+  const { revision: _revision, chordError: _chordError, maximumSegments: _maximumSegments, ...shape } = recipe as SavedCadParams['recipe'] & Record<'revision' | 'chordError' | 'maximumSegments', unknown>;
+  return shape;
 }

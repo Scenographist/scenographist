@@ -2,7 +2,7 @@
 // mode panels and Inspector sections. Imported once by the Studio page.
 import "./renderers";
 import "@/components/equipment/renderers";
-import { LedScreenInspector, LoudspeakerInspector, ProjectionSurfaceInspector, ProjectorInspector } from "@/components/equipment/inspector";
+import { LedScreenInspector, LoudspeakerInspector, ProjectionSurfaceInspector, ProjectorInspector, RIGGING_INSPECTORS } from "@/components/equipment/inspector";
 import { registerInspectorSection, registerModePanel } from "@/components/studio/mode-panels";
 import { CameraInspector, FilmShootPanel, LedWallInspector } from "./film";
 import { FixtureInspector, LightingPositionInspector, StageLightPanel } from "./stage";
@@ -31,3 +31,4 @@ once(() => registerInspectorSection("loudspeaker", LoudspeakerInspector));
 once(() => registerInspectorSection("projector", ProjectorInspector));
 once(() => registerInspectorSection("projection_surface", ProjectionSurfaceInspector));
 once(() => registerInspectorSection("led_screen", LedScreenInspector));
+once(() => Object.entries(RIGGING_INSPECTORS).forEach(([kind, section]) => registerInspectorSection(kind, section)));
