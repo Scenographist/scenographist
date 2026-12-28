@@ -94,7 +94,8 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #563 | A moved mark affects only its shots | Checked | `film-continuity` |
 | #563 | Shot list as CSV | Checked | `shot-list-csv`: `previs/shot-list.csv`, one row per shot, unset values blank |
 | #563 | Take A reopens unchanged after B is approved, with its own focus and notes | Checked | `shot-list-csv` |
-| #563 | The two-shot review screen from the design prompt | Open | Not on main. [#1633](https://github.com/Scenographist/scenographist/pull/1633) builds it. |
+| #563 | The two-shot review screen from the design prompt | Checked | `film-review` at 1440 and 390 px, `shot-review`. Built in [#1633](https://github.com/Scenographist/scenographist/pull/1633). |
+| #563 | Earlier saved work stays readable after going back | Checked | Shots saved before continuity still read. Later ones do not: see [Going back](deployed-release-acceptance.md#5-going-back). |
 | #564 | 96 frames, missing handles, moved package | Checked | `check_editorial.py` at three rates, `editorial` |
 | #564 | Frame identity and rate decisions | Checked | `editorial` |
 | #564 | A desktop editor opens the timeline | Open | An editing program. |
@@ -160,7 +161,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 
 No issue was closed by this pass, and none is ready to close on this page alone.
 
-An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #378 was completed and closed, and #382 has no open row left. #382 needs one more reading of its full text before it closes.
+An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #378 was completed and closed, #563 was completed and read again by an independent session, and #382 has no open row left. #382 needs one more reading of its full text before it closes.
 
 These have no open software row, but nobody has yet read them against their full issue text: #552, #840, #842, #847, #849, #592, #619 and #620. They need that review first. The first five also need a look at the served build.
 
