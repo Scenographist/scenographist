@@ -40,6 +40,20 @@ Regeneration preview validates expected revision, locked source/destination
 ancestry and changed definitions. Removed overrides are returned for review
 and make the diff inapplicable. Preview does not mutate input or stored data.
 
+## Starting layouts (#373, #379)
+
+While a scene holds no starter piece, **Native assets** offers three layouts from `shared/native/layouts.ts`. They use only the panel, frame and platform shapes, and call no hosted service.
+
+| Layout | Pieces | Also saved |
+| --- | --- | --- |
+| Exhibition entrance | A 2 m doorway in two walls and a header, two plinths, a display wall | A display area and a visitor route, added to the scene's experience plan |
+| Game corridor | Four copies of one two-wall module, 2 m clear, and a corner | Nothing |
+| Film flat | A flat with a window, a side flat, a table | Two cameras, each with a shot |
+
+Each layout is one group and one save. Copies share a shape, so one width change is previewed for all of them. A scene that is too small says what size is needed. A layout is a starting point for planning, not an approved escape route, structure or set.
+
+Studio's Undo covers objects only. **Remove group** and **Remove this piece** take starter pieces out. A piece with a renamed, recoloured or locked part is refused until that edit is cleared. The area, route, cameras and shots stay until removed with their own tools.
+
 ## Studio authoring and freezing
 
 In Advanced Studio, open **Blockout → Native assets** and choose **Add panel**,

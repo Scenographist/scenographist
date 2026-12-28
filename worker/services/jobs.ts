@@ -4,6 +4,7 @@
  * regenerateObject build on it. The render queue (#14) and the command rail
  * (#11) call these functions.
  */
+import { publishJob } from "./feed";
 import type { Env } from "../env";
 import { RECONCILIATION_REQUIRED, type Quality } from "../../shared/dress";
 import type { GenerationMessage, GenerationRequest } from "../queue";
@@ -150,6 +151,7 @@ async function writeJob(
     // than creating another job after an ambiguous queue acknowledgement.
     console.error(`Queue send deferred for ${jobId}`);
   }
+  await publishJob(env, input.userId, jobId);
   return getJob(env, input.userId, jobId);
 }
 
@@ -293,6 +295,7 @@ export async function cancelJob(
   if (row.provider)
     await showStopped(env, { jobId, userId, kind: row.kind, provider: row.provider, sceneId: row.scene_id, objectId: row.object_id }, reason, row.provider_job_id ?? "");
   await settleJobCredits(env, userId, jobId);
+  await publishJob(env, userId, jobId);
   return getJob(env, userId, jobId);
 }
 
