@@ -144,6 +144,23 @@ describe("the maintenance Worker", () => {
     expect(scene).not.toHaveBeenCalled();
   });
 
+  it("raises a scene's highest revision only when that is switched on too, and never lowers it", async () => {
+    const scene = await createScene(user), e = await on(), raise = (env: MaintenanceEnv, revision: unknown) => ask(env, { sceneRevisions: { [scene.id]: revision } }, undefined, "/raise-revisions");
+    await edit(scene.id, "one");
+    for (const RESTORE_RAISES of [undefined, "off", "true"]) expect((await raise({ ...e, RESTORE_RAISES }, 9)).status).toBe(404);
+    expect((await raise({ ...e, RESTORE_READS: "off", RESTORE_RAISES: "on" }, 9)).status).toBe(404);
+    const both = { ...e, RESTORE_RAISES: "on" };
+    for (const bad of [-1, 1.5, "9", null]) expect((await raise(both, bad)).status).toBe(400);
+    expect((await ask(both, { sceneRevisions: { [scene.id]: 9 } }, "Bearer wrong", "/raise-revisions")).status).toBe(401);
+    const issued = async () => (await readRestoreRecords(env, user.id, [scene.id])).issuedRevisions[scene.id];
+    expect(await issued()).toBe(1);
+    expect((await raise(both, 9)).status).toBe(200);
+    expect(await issued()).toBe(9);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect((await raise(both, 8)).status).toBe(503);
+    expect(await issued()).toBe(9);
+  });
+
   it("answers with the live records, and with nothing when one part cannot be read", async () => {
     const scene = await createScene(user);
     await edit(scene.id, "one");
