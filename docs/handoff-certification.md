@@ -78,7 +78,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #559 | Rename, replay, same-size substitution, tied times | Checked | `export-receipts`, `export-take-identity` |
 | #559 | A claim covers its own aspect only | Checked | `export-receipts` |
 | #559 | A required omission blocks completion | Checked | `export-receipts`, `export-target-status` |
-| #559 | A change of rights expires a claim | Open | Rights are not recorded. See `docs/package-receipts.md`. |
+| #559 | A change of rights expires a claim | Checked | `export-receipts`: stated rights that change, end or are first stated. The rights are what the issuer typed. |
 | #559 | A change of settings, writer profile or environment expires a claim | Checked | `export-receipts`, one case for each reason |
 | #560 | Moved offline, nested layers, same file names | Checked | `portable-usdz`, `portable-handoff`, OpenUSD, OpenTimelineIO |
 | #560 | Missing, ambiguous or oversized files are held | Checked | `portable-handoff`, `portable-usdz` |
@@ -160,7 +160,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 
 No issue was closed by this pass, and none is ready to close on this page alone.
 
-An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #378 was completed and closed, and #382 has no open row left. #382 needs one more reading of its full text before it closes.
+An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #378 was completed and closed, and #382 has no open row left. #382 was read against its full text and closed.
 
 These have no open software row, but nobody has yet read them against their full issue text: #552, #840, #842, #847, #849, #592, #619 and #620. They need that review first. The first five also need a look at the served build.
 
