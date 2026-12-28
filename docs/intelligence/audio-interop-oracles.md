@@ -1,7 +1,8 @@
 # Audio, temporal and spatial interoperability oracles (SCENO-INT-40, #620)
 
-This page covers the audio-side part of #620. glTF, USD, IFC and MVR conformance waits on
-#590, #591 and #593, and every receipt lists it as not run.
+This page covers the audio-side part of #620. glTF, USD, IFC and MVR geometry is checked
+elsewhere in CI ([below](#format-conformance-and-independent-readers)), so every receipt
+lists it as not run here.
 
 ```bash
 node --import tsx --test scripts/intelligence/domain/oracles/audio-interop/*.test.ts
@@ -92,10 +93,37 @@ catches that mutant.
 - `product-filter`: no filter, EQ or convolution exists in the product.
 - `browser-audio`
 - `physical-output`
-- `gltf-usd-ifc-conformance`: waits on #590 and #591. There is no USD reader.
+- `gltf-usd-ifc-conformance`: not in this receipt. The next section says where it runs.
 - `mvr-receiver-audio`: no receiver places audio sources.
 
 These are fixture results, not acceptance.
+
+## Format conformance and independent readers
+
+These checks run in CI on synthetic scenes. None of their results is part of this receipt.
+
+**This repository's own readers.** `scripts/intelligence/format-conformance.ts` compares one
+scene across GLB, USD, DXF, IFC and MVR ([format-conformance.md](format-conformance.md)).
+The readers share no code with the exporters, but the same project wrote both.
+
+**Third-party readers.** They read files written by the product's exporters:
+
+| Format | Reader and pinned version | CI job |
+|---|---|---|
+| GLB | Khronos glTF Validator 2.0.0-dev.3.10 | `validate` |
+| GLB | pygltflib 1.16.5 | `export-parsers` |
+| USD | OpenUSD, `usd-core` 26.11 | `export-parsers` |
+| DXF | ezdxf 1.4.5 | `export-parsers` |
+| IFC | IfcOpenShell 0.9.0.post1 | `export-parsers` |
+| MVR and GDTF | pymvr 1.0.7 and pygdtf 1.4.5 | `mvr-interop`, `export-parsers` |
+
+**Applications.** The `receiving-blender` job imports files without a window: glTF and DXF in
+Blender 4.0.2, glTF and USD in Blender 5.3.1 (`bpy`), and MVR in BlenderDMX 2.3.2.
+
+A reader that opens a file does not show that a CAD, BIM, lighting or engine application
+accepts it, and no person has checked these imports. The versions are pinned in
+`package.json`, `scripts/export-validate-requirements.txt`, `scripts/mvr/requirements.txt`
+and `scripts/receiving/requirements.lock`.
 
 ## Shared contracts
 

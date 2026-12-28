@@ -4,6 +4,7 @@
  * regenerateObject build on it. The render queue (#14) and the command rail
  * (#11) call these functions.
  */
+import { publishJob } from "./feed";
 import type { Env } from "../env";
 import { RECONCILIATION_REQUIRED, type Quality } from "../../shared/dress";
 import type { GenerationMessage, GenerationRequest } from "../queue";
@@ -14,6 +15,7 @@ import { requiresReconciliation } from "../lib/job-reconciliation";
 import { assertProvider, assertProviderOpen, isProviderId, type ProviderId } from "./providers";
 import { findAdapter, requireAdapter } from "./adapters";
 import { priceFor } from "./pricing";
+import { filesNamed, requireUsableFiles } from "./file-scan";
 import { releaseUnwrittenJob, requireStudioPrice, reserveJobCredits, settleJobCredits } from "./job-credits";
 
 export interface JobInput {
@@ -54,6 +56,7 @@ export function quoteJob(env: Env, request: GenerationRequest) {
 
 export async function insertJob(env: Env, input: JobInput) {
   const { kind, provider, cost } = quoteJob(env, input.request);
+  await requireUsableFiles(env, input.userId, filesNamed(input.request));
   const jobId = id("job"),
     time = now();
   const priced = { kind, provider, quality: quality(input.request) };
@@ -149,6 +152,7 @@ async function writeJob(
     // than creating another job after an ambiguous queue acknowledgement.
     console.error(`Queue send deferred for ${jobId}`);
   }
+  await publishJob(env, input.userId, jobId);
   return getJob(env, input.userId, jobId);
 }
 
@@ -271,6 +275,7 @@ export async function cancelJob(
       }, reason)
       .catch((e) => console.error(`Scene update after cancel of ${jobId} failed:`, e));
   await settleJobCredits(env, userId, jobId);
+  await publishJob(env, userId, jobId);
   return getJob(env, userId, jobId);
 }
 
