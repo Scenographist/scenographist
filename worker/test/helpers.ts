@@ -206,6 +206,10 @@ export async function googleSessionFor(user: TestUser, googleSub: string): Promi
   return { ...user, cookie: `${SESSION_COOKIE}=${token}` };
 }
 
+/** The admin services' actor for the session `user` holds, as the admin routes build it. */
+export const adminActor = async (user: TestUser, googleSub: string) =>
+  ({ userId: user.id, googleSub, sessionId: await hashToken(user.cookie.split(";")[0].slice(user.cookie.indexOf("=") + 1)) });
+
 /**
  * Make a user a super admin: links the Google identity, inserts an active
  * grant bound to it and returns a Google-authenticated session. No audit row

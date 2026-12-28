@@ -456,20 +456,29 @@ export async function planContext(env: Env, userId: string, scene: Scene, calls:
   };
 }
 
+export interface CommandRequest {
+  instruction: string;
+  mentions?: string[];
+  selection?: string[];
+}
+const inScene = (scene: Scene, ids: string[] = []) => ids.filter((id) => scene.objects.some((o) => o.id === id));
+/** The fixed rules on one scene, planned with the scene's own checks. */
+export const proposeByRules = (scene: Scene, input: CommandRequest) =>
+  readByRules(scene, input.instruction, inScene(scene, input.mentions), inScene(scene, input.selection), (calls, ambiguity) =>
+    planCommands(scene, calls, ambiguity, { regenerateCredits: () => { throw new Error("Paid generation is not available here"); } }));
+
 export async function proposeCommand(
   env: Env,
   userId: string,
   sceneId: string,
-  input: { instruction: string; mentions?: string[]; selection?: string[] },
+  input: CommandRequest,
   model: CommandModel = defaultCommandModel,
   signal?: AbortSignal,
 ) {
   const scene = await readScene(env, userId, sceneId);
-  const inScene = (ids: string[] = []) => ids.filter((id) => scene.objects.some((o) => o.id === id));
-  const mentions = inScene(input.mentions);
+  const mentions = inScene(scene, input.mentions);
   // Rules first: they call no model and propose only free edits.
-  const rules = readByRules(scene, input.instruction, mentions, inScene(input.selection), (calls, ambiguity) =>
-    planCommands(scene, calls, ambiguity, { regenerateCredits: () => { throw new Error("Paid generation is not available here"); } }));
+  const rules = proposeByRules(scene, input);
   if (rules.reason !== "not-read" || (model === defaultCommandModel && !hostedModelAllowed(env)))
     return { revision: scene.revision, ...rules };
   const ask = async (full: ReadonlySet<string>) => {
@@ -572,7 +581,7 @@ export interface CommandInput {
 const guardedId = async (userId: string, sceneId: string, input: CommandInput) =>
   `cmd-${(await sha256Hex(canonicalJson({ userId, sceneId, ...input }))).slice(0, 32)}`;
 
-async function sceneLog(env: Env, userId: string, sceneId: string, since: number) {
+export async function sceneLog(env: Env, userId: string, sceneId: string, since: number) {
   const response = await sceneRequest(env, userId, sceneId, `/log?since=${since}`);
   if (!response.ok) throw await sceneError(response, "Could not read the scene history");
   return (await response.json()) as SceneLog[];
@@ -751,7 +760,7 @@ export function replay(snapshot: Scene, entries: Pick<SceneLog, "ops">[]): Scene
   return scene;
 }
 
-const opTarget = (op: SceneOp) => (op.type === "add" ? op.object.id : "id" in op ? op.id : null);
+export const opTarget = (op: SceneOp) => (op.type === "add" ? op.object.id : "id" in op ? op.id : null);
 
 /** Object fields a command can change. */
 const COMMAND_FIELDS = ["position", "size", "rotation", "material"] as const;
