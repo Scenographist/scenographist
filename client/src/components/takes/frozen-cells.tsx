@@ -23,14 +23,28 @@ export function FrozenCells({ take }: { take: Take }) {
   );
 }
 
+interface UnusableFile { objectId: string; name: string; reason: string }
+const REASONS: Record<string, string> = {
+  missing: "file is missing", unreadable: "file is damaged", "outside-texture": "needs a texture that is not in its file",
+};
+class FilesRefused extends Error {
+  constructor(readonly objects: UnusableFile[]) { super("Some files cannot be frozen"); }
+}
+
 function LoadManifest({ take, snapshot }: { take: Take; snapshot: Scene }) {
+  const proxies = useRef<string[]>([]);
   const manifest = useQuery({
     queryKey: ["frozen-cell-preview", snapshot.projectId, take.id],
     queryFn: async ({ signal }): Promise<FrozenNativeManifest> => {
       const endpoint = `/api/takes/${encodeURIComponent(take.id)}/native-world/v1`;
       const options = { credentials: "same-origin" as const, signal };
       let response = await fetch(endpoint, options);
-      if (response.status === 404) response = await fetch(endpoint, { ...options, method: "POST" });
+      if (response.status === 404) response = await fetch(endpoint, { ...options, method: "POST",
+        ...(proxies.current.length ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proxies: proxies.current }) } : {}) });
+      if (response.status === 422) {
+        const details = (await response.json().catch(() => null) as { details?: { reason?: string; objects?: UnusableFile[] } } | null)?.details;
+        if (details?.reason === "frozen_files" && details.objects?.length) throw new FilesRefused(details.objects);
+      }
       if (!response.ok) throw new Error("Frozen preview is unavailable");
       return (await response.json()).manifest;
     },
@@ -38,11 +52,26 @@ function LoadManifest({ take, snapshot }: { take: Take; snapshot: Scene }) {
     retry: false,
   });
   if (manifest.isPending) return <p role="status">Preparing frozen preview…</p>;
-  if (!manifest.data) return <div className="space-y-2">
-    <p role="status">Frozen preview is unavailable.</p>
-    <Button size="sm" disabled={manifest.isFetching} onClick={() => void manifest.refetch()}>Retry preview</Button>
+  if (!manifest.data) {
+    const refused = manifest.error instanceof FilesRefused ? manifest.error.objects : [];
+    return <div className="space-y-2">
+      <p role="status">{refused.length ? "This take cannot be frozen yet. Some objects have no usable file." : "Frozen preview is unavailable."}</p>
+      {refused.length > 0 && <>
+        <ul className="list-disc pl-5">{refused.map(object => <li key={object.objectId}>{object.name}: {REASONS[object.reason] ?? "file cannot be used"}</li>)}</ul>
+        <Button size="sm" className="min-h-11" disabled={manifest.isFetching} onClick={() => {
+          proxies.current = Array.from(new Set([...proxies.current, ...refused.map(object => object.objectId)]));
+          void manifest.refetch();
+        }}>Freeze these as boxes</Button>
+        <p>This take then keeps the boxes. Your scene does not change.</p>
+      </>}
+      <Button size="sm" variant={refused.length ? "outline" : "default"} disabled={manifest.isFetching} onClick={() => void manifest.refetch()}>Retry preview</Button>
+    </div>;
+  }
+  const boxes = manifest.data.scene?.objects.filter(object => object.fidelity === "proxy") ?? [];
+  return <div className="space-y-2">
+    {boxes.length > 0 && <p>Frozen as boxes, without their files: {boxes.map(object => object.name).join(", ")}</p>}
+    <CellViewport take={take} snapshot={snapshot} manifest={manifest.data} />
   </div>;
-  return <CellViewport take={take} snapshot={snapshot} manifest={manifest.data} />;
 }
 
 function CellViewport({ take, snapshot, manifest }: { take: Take; snapshot: Scene; manifest: FrozenNativeManifest }) {

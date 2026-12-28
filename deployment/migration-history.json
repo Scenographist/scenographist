@@ -196,6 +196,12 @@
       "new_sqlite_classes": [
         "WithdrawalLog"
       ]
+    },
+    {
+      "tag": "v4",
+      "new_sqlite_classes": [
+        "UserFeed"
+      ]
     }
   ]
 }

@@ -45,7 +45,7 @@ each: where the master copy is kept, who holds it, when it was last changed and 
 | `SAM3D_ENDPOINT` | Address of that GPU host, kept private | Only when the host changes | It opens nothing without the key |
 | `SUPER_ADMIN_BOOTSTRAP_SHA256` | Lets the first operator in, once | Delete it after the first grant: docs/super-admin.md | Delete it. It has no effect once a grant exists |
 | `READINESS_SECRET` | Opens the deep readiness check | Set a new one here and in the probe | Set a new one. It shows states only |
-| `MAINTENANCE_TOKEN_SHA256` | Digest of the token that opens the maintenance Worker during a restore | New token for every restore; delete the digest afterwards | A digest does not open anything. If the token leaked, set RESTORE_READS to off |
+| `MAINTENANCE_TOKEN_SHA256` | Digest of the token that opens the maintenance Worker during a restore | New token for every restore; delete the digest afterwards | A digest does not open anything. If the token leaked, set RESTORE_READS and RESTORE_RAISES to off |
 | `CONNECTOR_TOKEN_KEY` | Encrypts the access tokens people give for outside servers | Set a new one. Tokens stored with the old one can no longer be read, so people enter theirs again | Set a new one, and ask people to revoke the tokens they gave: with the database, the old key reads them |
 
 Cloudflare account tokens and the GitHub token of CI are not read by the app. They need the same record in the

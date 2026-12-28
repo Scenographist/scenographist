@@ -13,6 +13,7 @@
         "BUCKET",
         "GENERATION_QUEUE",
         "SCENE_GRAPH",
+        "USER_FEED",
         "GENERATION_JOB",
         "WITHDRAWAL_LOG",
         "ASSETS",
@@ -177,6 +178,7 @@
     "developers.tripo3d.ai": "Link to documentation in a comment",
     "docs.stripe.com": "Link to documentation in a comment",
     "docs.worldlabs.ai": "Link to documentation, opened by the person",
+    "github.com": "Source of the list of common passwords, named in a comment. The list is part of the app",
     "model.internal": "Name used inside a call to our own private model Worker (MODEL_SERVICE), which is not set up; list whoever runs the models here before turning it on",
     "scanner.internal": "Name used inside a call to our own private scanner Worker (FILE_SCANNER), which is not set up; list whoever runs the scanner here before turning it on",
     "unset.invalid": "Placeholder that never resolves",
@@ -268,7 +270,7 @@
       "name": "MAINTENANCE_TOKEN_SHA256",
       "purpose": "Digest of the token that opens the maintenance Worker during a restore",
       "rotate": "New token for every restore; delete the digest afterwards",
-      "ifLeaked": "A digest does not open anything. If the token leaked, set RESTORE_READS to off"
+      "ifLeaked": "A digest does not open anything. If the token leaked, set RESTORE_READS and RESTORE_RAISES to off"
     },
     {
       "name": "CONNECTOR_TOKEN_KEY",
@@ -291,11 +293,6 @@
     "TELEMETRY",
     "WITHDRAWAL_RECORD",
     "AI_GATEWAY_ID",
-    "RESTORE_READS",
-    "FILE_SCANNING",
-    "FILE_SCANNER_ID",
-    "QUARANTINE_RETENTION_DAYS",
-    "SPECKLE_IMPORT_ENABLED",
-    "SPECKLE_ALLOWED_HOSTS"
+    "RESTORE_READS", "RESTORE_RAISES", "FILE_SCANNING", "FILE_SCANNER_ID", "QUARANTINE_RETENTION_DAYS", "SPECKLE_IMPORT_ENABLED", "SPECKLE_ALLOWED_HOSTS"
   ]
 }
