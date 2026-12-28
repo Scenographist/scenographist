@@ -198,7 +198,7 @@ export function Viewport({
   noticeSide,
   onEdit,
   disabled,
-  view = "perspective",
+  view: opened = "perspective",
   drawKind = null,
   onDraw,
   onPlanPoint,
@@ -237,6 +237,11 @@ export function Viewport({
   xrStage,
 }: Props) {
   useDisplayUnits();
+  const bridge = useViewportBridge(), frame = viewOverride === undefined ? bridge.view : viewOverride;
+  // A view that can be left is looked at in 3D, whatever the person has open. That comes back with it.
+  const view = frame?.leave && !isolatedPreview && !cameraPose ? "perspective" : opened;
+  // Another view was picked, or this one is gone: nobody is in the seat any more.
+  useEffect(() => { if (!isolatedPreview && !cameraPose) return () => { if (viewportBridge.get().view?.leave) viewportBridge.setView(null); }; }, [opened]);
   const host = useRef<HTMLDivElement>(null),
     overlay = useRef<HTMLDivElement>(null),
     dimensions = useRef<HTMLDivElement>(null),
@@ -252,7 +257,7 @@ export function Viewport({
     baseFov = useRef(45),
     latest = useRef({ onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onDistanceMeasured, onPick, onCamera, onDoubleSelect, viewOverride }),
     cameraState = useRef<{ position: THREE.Vector3; target: THREE.Vector3 }>();
-  latest.current = { onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onDistanceMeasured, onPick, onCamera: view === "front" ? undefined : onCamera, onDoubleSelect, viewOverride };
+  latest.current = { onSelect, onEdit, assetUrl, onDraw, onPlanPoint, onPlanSelect, onReady, onMeasured, onDistanceMeasured, onPick, onCamera: opened === "front" || view !== opened ? undefined : onCamera, onDoubleSelect, viewOverride };
   markerRef.current = markers ?? [];
   nameRef.current = names;
   const [error, setError] = useState(""),
@@ -277,7 +282,9 @@ export function Viewport({
     [rendererGeneration, setRendererGeneration] = useState(0),
     // The camera survives a renderer rebuild after a context loss; only a new
     // scene or view starts from the default pose (#137).
-    cameraKey = useRef("");
+    cameraKey = useRef(""),
+    // Where Plan or Front was while a view that can be left lies over it.
+    underneath = useRef<{ key: string; state: typeof cameraState.current }>();
   const plan = view === "plan", front = view === "front", flat = plan || front;
   // The first measure pick (#156). It outlives a rebuild of this view, but
   // not the geometry it was taken on: that would give a wrong distance.
@@ -323,8 +330,10 @@ export function Viewport({
     rendererRef.current = renderer;
     const unregisterRenderer = isolatedPreview ? undefined : viewportBridge.registerRenderer(renderer);
     if (cameraKey.current !== `${scene.id}|${view}`) {
+      const before = { key: cameraKey.current, state: cameraState.current };
       cameraKey.current = `${scene.id}|${view}`;
-      cameraState.current = undefined;
+      cameraState.current = underneath.current?.key === cameraKey.current ? underneath.current.state : undefined;
+      underneath.current = view === opened ? undefined : before;
       baseFov.current = 45;
     }
     const cache = createModelCache(createStudioGLTFLoader(renderer));
@@ -1372,7 +1381,7 @@ export function Viewport({
       unregisterOrbit?.();
       if (before) camera.position.copy(before.position);
       // A lens view override is temporary; keep the orbit the user left.
-      if (before || isolatedPreview || !activeView()) {
+      if (before || flat || isolatedPreview || !activeView()) {
         cameraState.current = {
           position: camera.position.clone(),
           target: orbit.target.clone(),
@@ -1450,8 +1459,6 @@ export function Viewport({
   const settings = blockoutSettings(scene);
   const bar = metrePixels > 0 ? scaleBarLength(metrePixels) : 0;
   const box = combinedBox(scene.objects.filter((o) => selected.includes(o.id)));
-  const bridge = useViewportBridge();
-  const frame = viewOverride === undefined ? bridge.view : viewOverride;
   useEffect(() => onNotice?.(unavailable || restored), [unavailable, restored, onNotice]);
   return (
     <div className="relative h-full min-h-[160px] overflow-hidden" role="group" aria-label="Scene viewport" tabIndex={-1} data-render-stats={stats || undefined}>
@@ -1505,7 +1512,13 @@ export function Viewport({
         </div>
       )}
       {!isolatedPreview && frame?.aspect && <FrameGuides aspect={frame.aspect} label={frame.label} />}
-      {!isolatedPreview && frame && !frame.aspect && frame.label && (
+      {!isolatedPreview && frame?.leave && (
+        <div className="absolute bottom-3 right-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2 border bg-background/95 px-2 py-1 font-mono text-xs" data-testid="seat-look">
+          <p>{frame.label}</p>
+          <Button size="sm" type="button" variant="outline" className="touch:min-h-11" onClick={frame.leave}>Back to your view</Button>
+        </div>
+      )}
+      {!isolatedPreview && frame && !frame.aspect && !frame.leave && frame.label && (
         <p className="absolute top-3 left-3 bg-background/80 px-2 py-1 text-xs font-mono" data-testid="view-label">{frame.label}</p>
       )}
       {error && (

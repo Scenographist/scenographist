@@ -54,17 +54,29 @@ function readiness(family: Family, capabilities: Map<string, Capability>): Pick<
   return { available: c.state === "available", capability: id, reason: c.reason, message: c.message };
 }
 
-/** A few questions the scene itself answers. Anything else about a scene is not one of them. */
-function answerOf(text: string, scene: Scene | null, capabilities: Map<string, Capability>): Answer | { code: "unknown-object" } | null {
+const inventory = async (env: Env) => new Map(publicInventory(await capabilityInventory(env)).capabilities.map((c) => [c.id, c]));
+/** Whether each of these can be made here now, and the reason when it cannot. */
+export async function outputReadiness(env: Env, outputs: readonly Output[]) {
+  const capabilities = await inventory(env);
+  return outputs.map((output) => ({ output, ...readiness(output, capabilities) }));
+}
+
+/** A few questions the scene itself answers. Anything else about a scene is not one of them. `name` is in lower case. */
+export function readFactQuestion(text: string): { ask: "can-make" } | { ask: "count" } | { ask: "size"; name: string } | null {
   const asked = text.trim().replace(/[?\s]+$/, "").replace(/\s+/g, " ").toLowerCase();
-  if (/^what can (?:you|i|we) (?:make|create|generate|do)(?: here)?$/.test(asked))
-    return { code: "can-make", outputs: OUTPUTS.map((output) => { const r = readiness(output, capabilities); return { output, available: r.available, reason: r.reason }; }) };
-  if (!scene) return null;
-  if (/^how many (?:objects|things) (?:are there|are in (?:the|this|my) scene|does (?:the|this|my) scene have)$/.test(asked)) return { code: "object-count", count: scene.objects.length };
+  if (/^what can (?:you|i|we) (?:make|create|generate|do)(?: here)?$/.test(asked)) return { ask: "can-make" };
+  if (/^how many (?:objects|things) (?:are there|are in (?:the|this|my) scene|does (?:the|this|my) scene have)$/.test(asked)) return { ask: "count" };
   const size = /^(?:how (?:big|large) is|what (?:is|are) the (?:size|dimensions) of) (.+)$/.exec(asked);
-  if (!size) return null;
-  const name = size[1].replace(/^(?:the|this|my) /, "");
-  const named = scene.objects.filter((o) => o.name.trim().toLowerCase() === name);
+  return size && { ask: "size", name: size[1].replace(/^(?:the|this|my) /, "") };
+}
+export const namedExactly = (scene: Scene, name: string) => scene.objects.filter((o) => o.name.trim().toLowerCase() === name);
+function answerOf(text: string, scene: Scene | null, capabilities: Map<string, Capability>): Answer | { code: "unknown-object" } | null {
+  const question = readFactQuestion(text);
+  if (question?.ask === "can-make")
+    return { code: "can-make", outputs: OUTPUTS.map((output) => { const r = readiness(output, capabilities); return { output, available: r.available, reason: r.reason }; }) };
+  if (!scene || !question) return null;
+  if (question.ask === "count") return { code: "object-count", count: scene.objects.length };
+  const { name } = question, named = namedExactly(scene, name);
   if (named.length === 1) return { code: "object-size", objectId: named[0].id, width: named[0].size.width, depth: named[0].size.depth, height: named[0].size.height };
   // An object may be called "scene", so the scene comes second.
   if (!named.length && name === "scene") return { code: "scene-size", ...scene.bounds };
@@ -73,7 +85,7 @@ function answerOf(text: string, scene: Scene | null, capabilities: Map<string, C
 
 export async function routeWrittenRequest(env: Env, input: RequestInput, scene: Scene | null): Promise<RequestResult> {
   const contract = REQUEST_CONTRACT;
-  const capabilities = new Map(publicInventory(await capabilityInventory(env)).capabilities.map((c) => [c.id, c]));
+  const capabilities = await inventory(env);
   const nothing = { outputs: [], excluded: [], plan: null, steps: [] };
 
   const answer = answerOf(input.text, scene, capabilities);

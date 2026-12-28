@@ -10,11 +10,12 @@ import { now } from "../lib/ids";
 import { ownedScene } from "./scene";
 import { recheckProposal, type ProposalRecheck } from "./proposalRecheck";
 import { appliedCommand, applyCommand, changeName, proposeByRules, sceneLog, sessionCommandId, type AppliedCommand } from "./sceneCommands";
+import { answerQuestion, QUESTIONS } from "./sceneAnswers";
 import { WorkSessions } from "./sessions";
 import { readScene } from "./takes";
 import type { AskInput } from "../../shared/session-api";
 import type { Scene } from "../../shared/scene";
-import { SessionError, type Finish, type Session, type SessionMessage, type SessionProposal, type SessionRef } from "../../shared/sessions";
+import { SessionError, type Finish, type NewMessage, type Session, type SessionMessage, type SessionProposal, type SessionRef } from "../../shared/sessions";
 
 export interface CheckedProposal { proposal: SessionProposal; check: ProposalRecheck }
 export interface SessionAnswer {
@@ -43,14 +44,19 @@ async function sceneOf(env: Env, userId: string, { sceneId }: Session): Promise<
 const recheck = (env: Env, userId: string, { sceneId, words, mentions, selection, calls, reader, baseRevision }: SessionProposal) =>
   recheckProposal(env, userId, sceneId, { instruction: words, mentions, selection, calls, reader, baseRevision });
 
-/** What the rules make of a question, as the message that answers it. */
-function read(scene: Scene, { text, mentions, selection }: AskInput, attempt: string): Finish {
+/** What the rules make of a question, as the message that answers it. A change comes first, as in the command rail. */
+async function read(env: Env, userId: string, sessionId: string, scene: Scene, input: AskInput, attempt: string): Promise<Finish> {
+  const { text, mentions, selection } = input;
   const { rows: [row], message, reason, examples } = proposeByRules(scene, { instruction: text, mentions, selection });
-  const say = (answer: string, more: { refs?: SessionRef[]; question?: boolean; proposal?: SessionProposal } = {}): Finish => ({
+  const say = (answer: string, more: { refs?: SessionRef[]; question?: boolean; event?: NewMessage["event"]; proposal?: SessionProposal } = {}): Finish => ({
     outcome: "succeeded", usage: {}, ...(more.proposal ? { proposal: more.proposal } : {}),
-    message: { id: `answer-${attempt}`, role: "assistant", text: answer, refs: more.refs ?? [], files: [], ...(more.question ? { event: { kind: "question" as const } } : {}) },
+    message: { id: `answer-${attempt}`, role: "assistant", text: answer, refs: more.refs ?? [], files: [], ...(more.question ? { event: { kind: "question" as const } } : more.event ? { event: more.event } : {}) },
   });
-  if (!row) return say([message, ...examples.map((example) => `"${example}"`)].join("\n"), { question: reason !== "not-read" });
+  if (!row) {
+    const known = await answerQuestion(env, userId, sessionId, scene, input, { reason, examples });
+    const { answer, ask = [], question, read: from } = known ?? { answer: reason === "not-read" ? `${message} ${QUESTIONS}` : message!, ask: examples, question: reason !== "not-read" };
+    return say([answer, ...ask.map((example) => `"${example}"`)].join("\n"), { question, event: from && { kind: "answer", sceneId: scene.id, revision: scene.revision, ...from } });
+  }
   // The objects to choose from are the message's refs. The answer comes back in `mentions`.
   if (row.kind === "choice") {
     const names = [...new Set(row.candidates.map((c) => c.name))];
@@ -82,7 +88,7 @@ export async function askInSession(env: Env, userId: string, sessionId: string, 
   if ((await running())?.attempt === attempt) {
     let result: Finish;
     try {
-      result = read(scene, input, attempt);
+      result = await read(env, userId, sessionId, scene, input, attempt);
     } catch (error) {
       await store.finish(userId, sessionId, operationId, { outcome: "failed" }, attempt);
       throw error;

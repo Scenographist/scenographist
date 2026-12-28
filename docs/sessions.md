@@ -65,7 +65,8 @@ under its new name.
 - A new one replaces it. The message of the old one stays and says "set aside".
 - It ends as applied, rejected or set aside. A repeat changes nothing, and another decision is refused. Only "applied"
   may follow "set aside" or "rejected", because the scene did change.
-- A message can say what happened: a question back, a proposal, applied, undone, or the scene changed. It holds ids only.
+- A message can say what happened: a question back, a proposal, applied, undone, the scene changed, or an answer that was
+  read from the scene. It holds ids only; an answer also has the scene's revision and, for seats, the row and number.
 
 ## Asking again
 
@@ -96,7 +97,8 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
 | `POST /api/sessions/:id/proposal/apply` | Applies it, for the `revision` the person saw it for |
 | `POST /api/sessions/:id/proposal/reject` | Turns it down. With `outcome: "set-aside"` it ends as set aside: the person changed the object by hand instead |
 
-- **Ask runs no model and costs nothing.** What the rules cannot read is answered with what can be asked. When several
+- **Ask runs no model and costs nothing.** What the rules cannot read is answered with what can be asked. [Some
+  questions](#questions-the-scene-answers) are answered from the scene. When several
   objects fit, the answer names them in its `refs`, and the pick comes back in `mentions` of a new question.
 - The same question sent again gives the saved answer. It is 202 with no answer while another request still works on it.
 - **Apply takes free changes only, and refuses a scene that moved on.** The person then sees a new check, and applies
@@ -110,6 +112,28 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
 - While its scene is in Recently deleted, or when it has none, a session can be read, and Ask, Check and Apply say why not.
 - A project chat is only listed here. It is read and written by the project's routes, and any other session route answers 404.
 - Not here yet: routes for clear, fork and delete.
+
+### Questions the scene answers
+
+`worker/services/sceneAnswers.ts`. A request is first read as a change, as always. A question changes, starts and costs nothing.
+
+| Asked | Answered from |
+| --- | --- |
+| "How many objects are there?", "How big is the bench?", "How big is the scene?" | The scene, in its own units. Objects that share a name are all given, with their place |
+| "What changed since Take 2?", "… since the last take?" | That take's snapshot beside the scene. A take is found by its name or its number; when two fit, it asks which |
+| "What changed since I was last here?" | The scene's list of edits. A visit is known only from the person's sessions on this scene, and ends after half an hour without a message. Without an earlier one it says so |
+| "What does the last row see?", "Which seat sees least?" | `sightlines()`, as in the Sightlines panel with "People block the view" on |
+| "What can you do here?" | The same list as "I can't read that yet" |
+| "Make a video" | The reason from [the request router](request-router.md), or where the app does make it. Never a promise |
+
+- An answer read from the scene names its revision. When the scene has moved on, the bar and the conversation say so.
+- **The last row** is the one farthest from the acting area. **An answer about seats is an estimate, and always says so.**
+- **The seat calculation has a limit** (`SEAT_WORK`, about a third of a second on the server). Above it the answer points to the
+  panel, which works in the browser and exists for stage scenes only.
+- **Show the worst seat** looks from that seat in the Studio's own viewport, also over Plan and Front. "Back to your view", Escape,
+  a saved change or the next question ends it, and the view is as it was. In the full workspace the button is in the conversation only.
+- A text with both a change and a question is not acted on: it asks which comes first.
+- Not here: questions about references (#1489).
 
 ## Screens
 
