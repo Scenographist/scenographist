@@ -103,6 +103,7 @@ it("creates recorded structured rows without scene objects and confirms an exact
   expect(scene.discipline).toBe("stage");
   const again = await call(`/api/breakdowns/${b.id}/confirm`, json("POST", {}));
   expect(((await again.json()) as Scene).id).toBe(scene.id);
+  // The objects, then Take 1 made current.
   expect(
     (
       await env.DB.prepare(
@@ -111,7 +112,7 @@ it("creates recorded structured rows without scene objects and confirms an exact
         .bind(scene.id)
         .first<{ n: number }>()
     )?.n,
-  ).toBe(1);
+  ).toBe(2);
   expect(
     (
       await env.DB.prepare("SELECT count(*) AS n FROM generation_jobs").first<{

@@ -7,6 +7,7 @@
  * a file that ended failed meanwhile is taken back out through a durable
  * cleanup record (#489, cleanup.ts).
  */
+import { publishExport } from "../feed";
 import type { Env } from "../../env";
 import type { Scene } from "../../../shared/scene";
 import "./contributors";
@@ -85,7 +86,7 @@ export async function handleExportMessage(
   // A failed file keeps no object, whichever delivery stored one (#489).
   if (file?.status === "failed") await discardObject(env, pkg.id, file, false);
   if (!file || file.status === "succeeded" || file.status === "failed") return "done";
-  const [started] = await env.DB.batch([
+  const [started, first] = await env.DB.batch([
     // Not once the package is cancelled, even if that happened since the read above.
     env.DB.prepare(
       "UPDATE export_files SET status = 'running', error = NULL WHERE id = ? AND status IN ('queued','running') AND EXISTS (SELECT 1 FROM export_packages WHERE id = ? AND cancelled_at IS NULL AND status IN ('queued','running'))",
@@ -95,6 +96,7 @@ export async function handleExportMessage(
     ).bind(now(), pkg.id),
   ]);
   if (!started.meta.changes) return "done";
+  if (first.meta.changes) await publishExport(env, pkg.id);
   const fail = (cause: string) =>
     env.DB.prepare("UPDATE export_files SET status = 'failed', error = ? WHERE id = ? AND status = 'running'")
       .bind(cause, file.id)
@@ -229,6 +231,7 @@ export async function settlePackage(env: Env, packageId: string): Promise<boolea
   // Cancelled in the moment between its last file and this update: the limitations just saved go again.
   if (!failed.length && !settled.meta.changes) await discardLimitationsIfCancelled(env, packageId);
   if (!failed.length) await markHandedOff(env, packageId);
+  if (settled.meta.changes) await publishExport(env, packageId);
   return true;
 }
 

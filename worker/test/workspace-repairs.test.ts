@@ -110,6 +110,19 @@ describe("alternatives to a blocked edit", () => {
   it("says so when the current value is already the closest", () => {
     expect(workspaceHelp(scene([box("a", 0, 0, 1)], [wide("a", 1)]), width("80 cm"))).toEqual({ state: "keep-current", current: 1 });
   });
+  it("still offers a finer value when the rounded one is where the object already is", () => {
+    // An eighth of an inch below the limit of 1 m is 0.99695 m, where a is now.
+    const near = scene([box("a", 0.99695), box("b", 4)], [apart("clear", "a", "b", 3)]);
+    expect(offered(near, moveX("6 ft"))[0]).toBe(1);
+  });
+  it("does not say to keep a value that is blocked itself", () => {
+    // Only 0.4 mm are free between b and c. The next whole millimetre is where a is now, inside c.
+    const stuck = scene([box("a", 5.001), box("b", 4.0001), box("c", 6.0005), box("d", -4.5, 0, 15)], []);
+    expect(offered(stuck, moveX("4.9 m"))).toEqual([5.0001]);
+    // With another fault in the scene the finer value fails as well, and that is what it says.
+    const faulty = { ...stuck, objects: [...stuck.objects, box("e", 6.0005, 0.5)] };
+    expect(workspaceHelp(faulty, moveX("4.9 m"))?.state).toBe("other-checks");
+  });
   it("measures a height from the base, which stays where it is", () => {
     const height = (text: string, mode: "delta" | "absolute" = "absolute"): WorkspaceAction => ({ kind: "resize", axis: "height", mode, target: "a", quantity: quantity(text) });
     const on = (floor: number, tall = 1, rules: unknown[] = [], others: Scene["objects"] = []) =>

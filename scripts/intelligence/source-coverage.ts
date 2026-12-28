@@ -369,7 +369,7 @@ export async function captureBrowser(root: string, routes: string[], executableP
           await page.route("**/*", (r) => (new URL(r.request().url()).origin === origin ? r.continue() : r.abort()));
           await page.coverage.startJSCoverage({ resetOnNavigation: false });
           await page.goto(origin + id, { waitUntil: "networkidle", timeout: 60_000 });
-          const rendered = await page.waitForFunction(() => (document.getElementById("root")?.innerText.trim().length ?? 0) > 0, null, { timeout: 10_000 }).then(() => true, () => false);
+          const rendered = await page.waitForFunction(() => ((globalThis as any).document.getElementById("root")?.innerText.trim().length ?? 0) > 0, null, { timeout: 10_000 }).then(() => true, () => false);
           const scripts = (await page.coverage.stopJSCoverage()).map((s) => ({ url: s.url, source: s.source ?? "", functions: s.functions }));
           await page.close();
           return { id, passed: rendered && !failed, scripts };
