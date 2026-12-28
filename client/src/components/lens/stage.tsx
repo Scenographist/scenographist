@@ -1,9 +1,10 @@
 import { placeEquipment } from "@shared/equipment/catalogue";
+import { fixtureAt, fixtureNext, lightingBar, maskingPiece, nextPatch, seatingBlock } from "@shared/equipment/place";
 import { LIGHT_NOTICE, centreLux } from "@shared/lens/stage/light";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 // Stage lens (#16): sightlines and a light plot, in Light mode.
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ComponentProps } from "react";
-import type { Scene, SceneObject } from "@shared/scene";
+import type { Scene, SceneObject, SceneObjectInput, SceneOp } from "@shared/scene";
 import {
   PATCH_LIMITS,
   fixtureTypes,
@@ -13,7 +14,6 @@ import {
   type FixtureParams,
   type LightingPositionParams,
   type MaskingParams,
-  type SeatingBlockParams,
   type StageSettings,
 } from "@shared/lens/stage/schema";
 import {
@@ -21,7 +21,6 @@ import {
   fixtureOnBar,
   patchTable,
   poolDiameter,
-  seatingBlockSize,
   sightlines,
   isAudience,
   isScreen,
@@ -31,8 +30,8 @@ import {
   type SeatResult,
   type SightlineResult,
 } from "@shared/lens/stage/sightlines";
-import { defaultBar, envelopeExceptions, exceptionList, playingAreaText } from "@shared/lens/stage/envelope";
-import { modeChannels, occupiedPatch, patchProblems, rigMvr } from "@shared/export/mvr";
+import { envelopeExceptions, exceptionList, playingAreaText } from "@shared/lens/stage/envelope";
+import { modeChannels, patchProblems, rigMvr } from "@shared/export/mvr";
 import { stagePlanPdf, stageSectionPdf } from "@shared/export/plans";
 import { Button } from "@/components/ui/button";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
@@ -40,91 +39,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { HANG_DROP, mountProblems, rehangOps } from "@shared/lens/stage/mounting";
 import type { InspectorSectionProps, PanelProps } from "@/components/studio/mode-panels";
-import { newId, Footprints, NumberField, PlanSvg, Section, addObject, download, pts, setSetting, slug, useOverlay, useView, selectedStroke } from "./common";
+import { newId, Footprints, NumberField, PlanSvg, Section, download, pts, setSetting, slug, useOverlay, useView, selectedStroke } from "./common";
 
-const fixtureDefaults: Record<FixtureParams["type"], { beamAngle: number; colour: string; mode: string }> = {
-  profile: { beamAngle: 26, colour: "#fff1d6", mode: "1ch" },
-  fresnel: { beamAngle: 40, colour: "#ffe4b5", mode: "1ch" },
-  wash: { beamAngle: 50, colour: "#ffffff", mode: "1ch" },
-  "moving head": { beamAngle: 18, colour: "#e0f2fe", mode: "3ch" },
-};
-/** Next free DMX address after every slot in use, with room for `footprint` channels in one universe. */
-export function nextPatch(fixtures: FixtureParams[], footprint = 1) {
-  let end = 0;
-  for (const f of fixtures) for (const s of occupiedPatch(f)) end = Math.max(end, (s.universe - 1) * 512 + s.slot);
-  const room = 512 - (end % 512);
-  const next = end + 1 + (room < footprint ? room : 0);
-  return {
-    channel: fixtures.reduce((m, f) => Math.max(m, f.channel), 0) + 1,
-    universe: Math.floor((next - 1) / 512) + 1,
-    address: ((next - 1) % 512) + 1,
-  };
-}
-export function hangFixture(bar: SceneObject, offset: number, type: FixtureParams["type"], existing: FixtureParams[], index: number) {
-  const at = fixtureOnBar(bar, offset);
-  const d = fixtureDefaults[type];
-  const params: FixtureParams = {
-    type,
-    mode: d.mode,
-    ...nextPatch(existing, modeChannels(type).length),
-    colour: d.colour,
-    purpose: "",
-    positionId: bar.id,
-    offset,
-    focus: { x: at.x, y: 0, z: 0 },
-    beamAngle: d.beamAngle,
-  };
-  return addObject({
-    kind: "fixture",
-    group: "lights",
-    name: `${type} ${index}`,
-    params,
-    position: { x: at.x, y: at.y - HANG_DROP, z: at.z },
-    size: { width: 0.3, depth: 0.3, height: 0.4 },
-  });
-}
-
-/** A light at the next free place along a bar, or at `offset`, with the next free patch. */
-export function hangNext(scene: Pick<Scene, "objects">, bar: SceneObject, type: FixtureParams["type"], offset?: number) {
-  const fixtures = scene.objects.filter((o) => o.kind === "fixture"), params = fixtures.map((f) => f.params as FixtureParams);
-  const { length } = bar.params as LightingPositionParams, onBar = params.filter((f) => f.positionId === bar.id).length;
-  return hangFixture(bar, offset ?? Math.max(0, Math.min(length - 0.15, 0.5 + onBar * 0.75)), type, params, fixtures.length + 1);
-}
-export function barOp(scene: Scene) {
-  const count = scene.objects.filter((o) => o.kind === "lighting_position").length, { width, height, z } = defaultBar(scene, count);
-  return addObject({
-    kind: "lighting_position",
-    group: "lights",
-    name: `LX ${count + 1}`,
-    params: { type: "bar", label: `LX${count + 1}`, length: width, height } satisfies LightingPositionParams,
-    position: { x: 0, y: height, z },
-    size: { width, depth: 0.1, height: 0.1 },
-  });
-}
-export function seatingOp(scene: Scene) {
-  const count = scene.objects.filter((o) => o.kind === "seating_block").length;
-  const p: SeatingBlockParams = {
-    section: count < 26 ? String.fromCharCode(65 + count) : String(count + 1),
-    rows: 8,
-    seatsPerRow: 12,
-    rowSpacing: 0.9,
-    seatSpacing: 0.55,
-    floorLevel: 0,
-    risePerRow: 0.2,
-    eyeHeight: 1.15,
-    firstRow: "A",
-    firstSeat: 1,
-  };
-  const size = seatingBlockSize(p);
-  return addObject({
-    kind: "seating_block",
-    group: "set",
-    name: `Seating ${p.section}`,
-    params: p,
-    position: { x: 0, y: size.height / 2, z: scene.bounds.depth / 2 + 1 + size.depth / 2 },
-    size,
-  });
-}
+export { nextPatch };
+const adding = (object: SceneObjectInput): SceneOp => ({ type: "add", object });
+export const hangFixture = (bar: SceneObject, offset: number, type: FixtureParams["type"], existing: FixtureParams[], index: number) => adding(fixtureAt(bar, offset, type, existing, index, newId("fixture")));
+export const hangNext = (scene: Pick<Scene, "objects">, bar: SceneObject, type: FixtureParams["type"], offset?: number) => adding(fixtureNext(scene, bar, type, newId("fixture"), offset));
+export const barOp = (scene: Scene, type: LightingPositionParams["type"] = "bar") => adding(lightingBar(scene, type, newId("lighting-position")));
+export const seatingOp = (scene: Scene) => adding(seatingBlock(scene, newId("seating-block")));
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; reason: string };
 
@@ -540,19 +462,7 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
   }, [scene.revision, screen?.id, rig, audience]);
   const addBlock = () => onEdit([seatingOp(scene)]);
   const addStanding = () => onEdit([{ type: "add", object: placeEquipment(scene, "standing-area", newId("standing-area")) }]);
-  const addMasking = (type: MaskingParams["type"]) => {
-    const p: MaskingParams = type === "border" ? { type, width: scene.bounds.width, height: Math.min(1.5, scene.bounds.height) } : { type, width: Math.min(1.5, scene.bounds.width), height: Math.min(scene.bounds.height, 6) };
-    onEdit([
-      addObject({
-        kind: "masking",
-        group: "set",
-        name: type === "border" ? "Border" : "Leg",
-        params: p,
-        position: type === "border" ? { x: 0, y: scene.bounds.height - p.height / 2, z: 0 } : { x: -scene.bounds.width / 2 + p.width / 2, y: p.height / 2, z: 0 },
-        size: { width: p.width, depth: 0.05, height: p.height },
-      }),
-    ]);
-  };
+  const addMasking = (type: MaskingParams["type"]) => onEdit([adding(maskingPiece(scene, type, newId("masking")))]);
   const lostIds = new Set(seat?.blockers ?? []);
   // A selected set piece highlights the seats it blocks.
   const pieces = scene.objects.filter((o) => selected.includes(o.id) && !isAudience(o));
