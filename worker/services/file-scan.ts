@@ -11,6 +11,7 @@
  */
 import type { Env } from "../env";
 import { ApiError, serviceUnavailable } from "../lib/errors";
+import { userRoot } from "../lib/storage-keys";
 import { MAX_PROJECT_FILE_BYTES } from "../../shared/files";
 import { projectMediaDigest, verifyProjectMedia, type FileVerifier } from "./project-media-policy";
 import { deleteStagedProjectMedia, stagedMediaKey } from "./project-quarantine";
@@ -102,6 +103,26 @@ export async function projectFileRevoked(env: Pick<Env, "DB">, userId: string, p
     WHERE project_id = ? AND tenant_id = ? AND revision = ? AND state = 'revoked' AND substr(source_id, 1, ?) = ?
     LIMIT 1
   `).bind(projectId, userId, digest, PROJECT_FILE_SOURCE.length, PROJECT_FILE_SOURCE).first());
+}
+
+/** Every stored file a job asks the provider to read. */
+export function filesNamed(job: object): string[] {
+  const { referenceKey, modelKey, request } = job as { referenceKey?: unknown; modelKey?: unknown; request?: { assetKey?: unknown } | null };
+  return [referenceKey, modelKey, request?.assetKey].filter((key): key is string => typeof key === "string" && key !== "");
+}
+
+/** The same question for a storage key. Only project files have a check that can be withdrawn. */
+export async function storedFileRevoked(env: Pick<Env, "DB">, userId: string, key: string): Promise<boolean> {
+  const file = key.startsWith(userRoot(userId)) && /^projects\/([^/]+)\/files\/([0-9a-f]{64})$/.exec(key.slice(userRoot(userId).length));
+  return !!file && projectFileRevoked(env, userId, file[1], file[2]);
+}
+
+/** Refuse work that would send a withdrawn file to a provider. `object` says which of several objects it is for. */
+export async function requireUsableFiles(env: Pick<Env, "DB">, userId: string, keys: string[], object?: { id: string; name: string }): Promise<void> {
+  for (const key of new Set(keys))
+    if (await storedFileRevoked(env, userId, key))
+      throw new ApiError(422, `The safety check of ${object ? `the file for "${object.name}"` : "this file"} was withdrawn, so it cannot be used. Choose another file.`,
+        { reason: "file_rejected", ...(object ? { objectId: object.id } : {}) });
 }
 
 /** Withdraw every passed or pending check of one project file. Internal: no route calls it yet. */
