@@ -4,7 +4,7 @@
  * No reflected light, no beam shapes, no measured fixture data: a planning
  * estimate, not a photometric or safety calculation.
  */
-import { cross, dot, length, normalize, scale, sub, type Vec3 } from '../render/math';
+import { dot, length, normalize, scale, sub, type Vec3 } from '../render/math';
 import { resolveScene, type Triangle } from '../render/scene';
 import { readTake } from '../render/take-manifest';
 
@@ -14,14 +14,20 @@ const EPS = 1e-6;
 /** Rec.709 luminance weights: a coloured lamp gives less light than its white intensity. */
 const LUMINANCE: Vec3 = [0.2126, 0.7152, 0.0722];
 
-/** Whether a triangle crosses the segment from `from` along unit `dir`, strictly inside `reach` (Möller–Trumbore, two-sided). */
+/**
+ * Whether a triangle crosses the segment from `from` along unit `dir`, strictly inside `reach`, seen from either side.
+ * After Woop, Benthin and Wald (2013): two triangles that share an edge work out the same area for it with opposite
+ * signs, so no ray slips between them.
+ */
 export function blocks({ p }: Pick<Triangle, 'p'>, from: Vec3, dir: Vec3, reach: number): boolean {
-  const e1 = sub(p[1], p[0]), e2 = sub(p[2], p[0]), h = cross(dir, e2), a = dot(e1, h);
-  if (Math.abs(a) < 1e-14) return false;
-  const s = sub(from, p[0]), u = dot(s, h) / a;
-  if (u < 0 || u > 1) return false;
-  const q = cross(s, e1), v = dot(dir, q) / a, t = dot(e2, q) / a;
-  return v >= 0 && u + v <= 1 && t > EPS && t < reach - EPS;
+  const dx = Math.abs(dir[0]), dy = Math.abs(dir[1]), dz = Math.abs(dir[2]), z = dx >= dy && dx >= dz ? 0 : dy >= dz ? 1 : 2, x = z === 2 ? 0 : z + 1, y = x === 2 ? 0 : x + 1;
+  const leanX = dir[x] / dir[z], leanY = dir[y] / dir[z], [a, b, c] = p;
+  const az = a[z] - from[z], bz = b[z] - from[z], cz = c[z] - from[z];
+  const ax = a[x] - from[x] - leanX * az, ay = a[y] - from[y] - leanY * az, bx = b[x] - from[x] - leanX * bz, by = b[y] - from[y] - leanY * bz, cx = c[x] - from[x] - leanX * cz, cy = c[y] - from[y] - leanY * cz;
+  const u = cx * by - cy * bx, v = ax * cy - ay * cx, w = bx * ay - by * ax, area = u + v + w;
+  if (((u < 0 || v < 0 || w < 0) && (u > 0 || v > 0 || w > 0)) || area === 0) return false;
+  const t = (u * az + v * bz + w * cz) / area / dir[z];
+  return t > EPS && t < reach - EPS;
 }
 export function directLight(take: Uint8Array, params: { takeDigest: string; points: LightPoint[] }) {
   const { points, takeDigest } = params, finite = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
