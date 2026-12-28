@@ -1,12 +1,15 @@
 // Sound in Studio (#1148): the sound panel, and what the viewport draws of sources, listener and coverage.
-import { useSyncExternalStore } from "react";
+import { useSyncExternalStore, type ComponentProps } from "react";
 import * as THREE from "three";
 import type { Scene, SceneOp } from "@shared/scene";
 import { floorMap } from "@shared/equipment/coverage";
 import { SOUND_KEY, emptySoundLayout, placeEmitters, soundLayoutOf } from "@shared/sound/layout";
 import type { ViewportExtras } from "@/components/studio/viewport";
 import { livePose } from "@/lib/live-pose";
-import { SoundPanel } from "./sound-panel";
+import { onDemand } from "@/components/on-demand";
+import type { SoundPanel as SoundPanelPart } from "./sound-panel";
+
+const SoundPanel = onDemand<ComponentProps<typeof SoundPanelPart>>({ part: "The sound controls", load: async () => (await import("./sound-panel")).SoundPanel });
 
 export interface SoundView { sources: boolean; coverage: boolean }
 export const COVERAGE_LABEL = "Geometric only, not acoustic prediction";

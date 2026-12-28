@@ -2,7 +2,7 @@ import { cn } from "@/lib/utils";
 import { hasNativeGeometry } from "@/components/studio/native-starters";
 import { useIsMobile, useWindowUnder } from "@/hooks/use-mobile";
 import { useAuth } from "@/hooks/use-auth";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { Link, useLocation, useRoute, useSearch } from "wouter";
 import { useAppContext } from "@/App";
 import { TakesPanel } from "@/components/takes/takes-panel";
@@ -44,14 +44,15 @@ import { registerFromImagePanel } from "@/components/studio/from-image";
 import { MaterialPalette } from "@/components/studio/material-palette";
 import { ExplodeSlider } from "@/components/studio/part-view";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
-import { ExportDialog } from "@/components/export/ExportDialog";
+import type { ExportDialog as ExportDialogPart } from "@/components/export/ExportDialog";
+import { onDemand } from "@/components/on-demand";
 import { focusFirstOf } from "@/lib/return-focus";
 import { ViewpointEditor } from "@/components/review/viewpoint-editor";
 import { viewportBridge } from "@/components/studio/viewport-bridge";
 import { RehearsalDock } from "@/components/rehearsal/rehearsal-dock";
 import type { JourneyCue } from "@shared/lens/experience/journey-views";
 import type { CameraPose } from "@/components/studio/viewport";
-import { BuildSheet } from "@/components/build-sheet/BuildSheet";
+import type { BuildSheet as BuildSheetPart } from "@/components/build-sheet/BuildSheet";
 import {
   Sheet,
   SheetContent,
@@ -103,6 +104,12 @@ import { GuidedStudio, WorkspaceSwitch, type GuidedView } from "@/components/stu
 import { readStudioWorkspace, requestedStudioWorkspace, storeStudioWorkspace, STUDIO_WORKSPACE_PARAM, type StudioWorkspace } from "@/components/studio/guided-model";
 import "@/components/lens";
 import type { Project } from "@shared/schema";
+
+const ExportDialog = onDemand<ComponentProps<typeof ExportDialogPart>>({
+  part: "Export", load: async () => (await import("@/components/export/ExportDialog")).ExportDialog,
+  dialog: { open: (props) => props.open, close: (props) => props.onOpenChange(false) },
+});
+const BuildSheet = onDemand<ComponentProps<typeof BuildSheetPart>>({ part: "The build sheet", load: async () => (await import("@/components/build-sheet/BuildSheet")).BuildSheet });
 // #22: the From image entry point lives in Blockout mode.
 registerFromImagePanel();
 const modes: StudioMode[] = ["Blockout", "Dress", "Light", "Shoot"];
