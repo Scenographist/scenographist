@@ -18,6 +18,8 @@ export interface Env {
   SCENE_GRAPH: DurableObjectNamespace;
   /** Deletions and revocations, one object per account, outside D1 (#548). */
   WITHDRAWAL_LOG: DurableObjectNamespace<import("./durable/WithdrawalLog").WithdrawalLog>;
+  /** Live progress, one object per account (#1144). Absent until its release; pages then only poll. */
+  USER_FEED?: DurableObjectNamespace<import("./durable/UserFeed").UserFeed>;
   DB: D1Database;
   BUCKET: R2Bucket;
   AI: Ai;
