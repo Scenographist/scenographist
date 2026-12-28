@@ -1,5 +1,7 @@
 """Scenographist for Blender: import a published take, see what changed, and return your changes."""
 import json
+import os
+import tempfile
 
 import bpy
 from bpy.props import BoolProperty, CollectionProperty, EnumProperty, StringProperty
@@ -22,17 +24,24 @@ opened = {}  # The checked package and its plan, for this session only.
 class ScenographistPreferences(bpy.types.AddonPreferences):
     bl_idname = __package__
     address: StringProperty(name="Address", description="Where you open Scenographist, starting with https://")
-    token: StringProperty(name="Token", description="From Settings in Scenographist. Read only is enough", subtype="PASSWORD")
+    token: StringProperty(name="Token", description="From Settings in Scenographist. To download takes it needs the permission to make export packages", subtype="PASSWORD")
 
     def draw(self, _context):
         self.layout.prop(self, "address")
         self.layout.prop(self, "token")
         self.layout.label(text="Blender keeps the token in its own preferences file on this computer.")
         self.layout.operator(ListScenes.bl_idname)
+        self.layout.operator(ListTakes.bl_idname)
 
 
 class ScenographistScene(bpy.types.PropertyGroup):
     revision: StringProperty()
+
+
+class ScenographistTake(bpy.types.PropertyGroup):
+    take_id: StringProperty()
+    digest: StringProperty()
+    detail: StringProperty()
 
 
 class ScenographistRow(bpy.types.PropertyGroup):
@@ -60,21 +69,40 @@ class _Operator:
         return {"FINISHED"}
 
 
+def _account(context):
+    if not bpy.app.online_access:
+        raise Refused("Blender is set to work offline. Allow online access in Preferences, System.")
+    preferences = context.preferences.addons[__package__].preferences
+    return preferences.address, preferences.token
+
+
 class ListScenes(_Operator, bpy.types.Operator):
     bl_idname = "scenographist.list_scenes"
     bl_label = "List my scenes"
     bl_description = "Ask Scenographist which scenes your token can read"
 
     def run(self, context):
-        if not bpy.app.online_access:
-            raise Refused("Blender is set to work offline. Allow online access in Preferences, System.")
-        preferences = context.preferences.addons[__package__].preferences
-        scenes = api.list_scenes(preferences.address, preferences.token)
+        scenes = api.list_scenes(*_account(context))
         rows = context.window_manager.scenographist_scenes
         rows.clear()
         for scene in scenes:
             row = rows.add()
             row.name, row.revision = scene["title"], str(scene["revision"])
+
+
+class ListTakes(_Operator, bpy.types.Operator):
+    bl_idname = "scenographist.list_takes"
+    bl_label = "List my published takes"
+    bl_description = "Ask Scenographist which published takes your token can download"
+
+    def run(self, context):
+        takes = api.list_takes(*_account(context))
+        rows = context.window_manager.scenographist_takes
+        rows.clear()
+        for take in takes:
+            row = rows.add()
+            row.name, row.take_id, row.digest = take["name"], take["takeId"], take["digest"]
+            row.detail = f"revision {take['revision']}, {take['publishedAt'][:10]}"
 
 
 def _show(context):
@@ -91,6 +119,33 @@ def _show(context):
         row.detail = ", ".join(filter(None, [REASONS.get(item["reason"])] + ([LABELS[f] for f in fields] if item["reason"] != "no_import_record" else [])))
 
 
+def _open(context, path, digest):
+    """Checks a take and lists what importing it would change. Nothing in the scene changes."""
+    opened.clear()
+    context.window_manager.scenographist_rows.clear()
+    package = packages.read_take(path, digest)
+    adapter = Adapter(context, package.source["sceneId"])
+    opened.update(package=package, plan=apply.plan_for(package, adapter, adapter.ledger()))
+    _show(context)
+
+
+class DownloadTake(_Operator, bpy.types.Operator):
+    bl_idname = "scenographist.download_take"
+    bl_label = "Open"
+    bl_description = "Download this take, check it and show what importing it would change"
+    take_id: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+
+    def run(self, context):
+        listed = next((t for t in context.window_manager.scenographist_takes if t.take_id == self.take_id), None)
+        if listed is None:
+            raise Refused("List your published takes again.")
+        address, token = _account(context)
+        with tempfile.TemporaryDirectory(prefix="scenographist-") as folder:
+            path = os.path.join(folder, "take.zip")
+            api.download_take(address, token, listed.take_id, path)
+            _open(context, path, listed.digest)
+
+
 class OpenTake(_Operator, bpy.types.Operator, ImportHelper):
     bl_idname = "scenographist.open_take"
     bl_label = "Open a published take"
@@ -100,12 +155,7 @@ class OpenTake(_Operator, bpy.types.Operator, ImportHelper):
     digest: StringProperty(name="Digest", description="Optional. The take's digest, if you were given one separately")
 
     def run(self, context):
-        opened.clear()
-        context.window_manager.scenographist_rows.clear()
-        package = packages.read_take(self.filepath, self.digest)
-        adapter = Adapter(context, package.source["sceneId"])
-        opened.update(package=package, plan=apply.plan_for(package, adapter, adapter.ledger()))
-        _show(context)
+        _open(context, self.filepath, self.digest)
 
 
 class ImportTake(_Operator, bpy.types.Operator):
@@ -186,22 +236,28 @@ class ScenographistPanel(bpy.types.Panel):
         layout.operator(ListScenes.bl_idname)
         for row in manager.scenographist_scenes:
             layout.label(text=f"{row.name}, revision {row.revision}")
-        if manager.scenographist_scenes:
-            layout.label(text="To import one, publish a take in Studio and download it.")
+        layout.operator(ListTakes.bl_idname)
+        for row in manager.scenographist_takes:
+            line = layout.row()
+            line.label(text=f"{row.name}, {row.detail}")
+            line.operator(DownloadTake.bl_idname).take_id = row.take_id
+        if manager.scenographist_scenes and not manager.scenographist_takes:
+            layout.label(text="A scene's take must be published in Studio before it can be imported.")
 
 
-CLASSES = (ScenographistPreferences, ScenographistScene, ScenographistRow, ListScenes, OpenTake, ImportTake, ExportReturn, ScenographistPanel)
+CLASSES = (ScenographistPreferences, ScenographistScene, ScenographistTake, ScenographistRow, ListScenes, ListTakes, DownloadTake, OpenTake, ImportTake, ExportReturn, ScenographistPanel)
 
 
 def register():
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.WindowManager.scenographist_scenes = CollectionProperty(type=ScenographistScene)
+    bpy.types.WindowManager.scenographist_takes = CollectionProperty(type=ScenographistTake)
     bpy.types.WindowManager.scenographist_rows = CollectionProperty(type=ScenographistRow)
 
 
 def unregister():
     opened.clear()
-    del bpy.types.WindowManager.scenographist_rows, bpy.types.WindowManager.scenographist_scenes
+    del bpy.types.WindowManager.scenographist_rows, bpy.types.WindowManager.scenographist_takes, bpy.types.WindowManager.scenographist_scenes
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)
