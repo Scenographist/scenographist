@@ -6,7 +6,7 @@ import { StatusLabel } from "@/components/ui/status-label";
 import { StageBar } from "@/components/ui/stage-bar";
 import { ItemMenu } from "@/components/lists/item-menu";
 
-const decisionLabel = { approved: "Approved", changes_requested: "Changes requested" } as const;
+export const decisionLabel = { approved: "Approved", changes_requested: "Changes requested" } as const;
 
 /** Review status (#163): In review, the latest decision, or No review link. */
 function ReviewStatus({ review }: { review: SceneReviewStatus }) {

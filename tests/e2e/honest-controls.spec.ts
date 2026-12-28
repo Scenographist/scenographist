@@ -45,7 +45,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await fixtureOwner(context, 'honest-controls');
     const project = await createProject(page, `Harbour stage ${width}`);
     const options = page.getByRole('button', { name: 'Project options' });
-    await page.goto(`/projects/${project.id}`);
+    await page.goto(`/projects/${project.id}/conversations`);
     // No conversation yet: no conversation to delete is offered.
     await options.click();
     await expect(page.getByRole('menuitem')).toHaveText(['Manage review links', 'Project estimates', 'Rename project…', 'Delete project…']);
@@ -97,7 +97,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.getByRole('menuitem', { name: /Sketch a reference/ }).click();
     // Sketching is part of New scene now: the board opens there, over this page and for this project.
     await expect(page.getByTestId('brief-sketch').getByRole('button', { name: 'Add to brief', exact: true })).toBeVisible();
-    await expect(page).toHaveURL(new RegExp(`/projects/${project.id}$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/conversations$`));
     await page.getByTestId('brief-sketch').getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'New scene' }).getByRole('combobox', { name: 'Project' })).toHaveValue(project.id);
   });
@@ -192,7 +192,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const)
     const ids: string[] = [];
     for (const title of ['One', 'Two']) ids.push((await (await context.request.post(`/api/projects/${project.id}/chats`, { data: { title } })).json()).id);
     await page.route('**/api/chats/*/messages', r => r.fulfill({ json: [{ id: 'm1', projectId: project.id, chatId: r.request().url().split('/').at(-2), role: 'user', content: `https://bucket.example.test/truss.png?X-Signature=${'a1B2'.repeat(40)}`, createdAt: '2026-12-01T10:00:00.000Z' }] }));
-    await page.goto(`/projects/${project.id}`);
+    await page.goto(`/projects/${project.id}/conversations`);
     await expect(page.getByText(/^https:\/\/bucket\.example\.test/).first()).toBeVisible();
     await page.getByRole('button', { name: 'Project options' }).click();
     await page.getByTestId('menu-delete').click();
