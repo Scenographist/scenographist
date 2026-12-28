@@ -339,7 +339,7 @@ function clipSegment(a: Vec2, b: Vec2, poly: Vec2[]): [number, number] | null {
 export function sectionCut(objects: SceneObject[], a: Vec2, b: Vec2) {
   const len = Math.hypot(b.x - a.x, b.z - a.z);
   const pieces: SectionPiece[] = [];
-  for (const o of objects.filter((o) => o.visible && o.kind !== "camera")) {
+  for (const o of objects.filter((o) => o.visible && o.kind !== "camera" && o.kind !== "cable")) {
     const hit = clipSegment(a, b, footprint(o));
     if (!hit) continue;
     const box = boxOf(o);

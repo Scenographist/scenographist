@@ -1,10 +1,11 @@
+import { cameraPiece, ledWallPiece } from "@shared/equipment/place";
 import { formatLength } from "@/lib/units";
 // Film lens (#15): Shoot mode with cameras, a shot list and an LED wall check.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import type { Scene, SceneObject } from "@shared/scene";
+import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { aspectRatios, filmSettings, type CameraParams, type LedWallParams, type Shot } from "@shared/lens/film/schema";
 import {
   cameraOptics,
@@ -29,12 +30,12 @@ import { registerShortcut } from "@/lib/shortcuts";
 import type { InspectorSectionProps, PanelProps } from "@/components/studio/mode-panels";
 import { viewportBridge } from "@/components/studio/viewport-bridge";
 import { PathPreview, type OrbitDraft } from "./film-path";
+import { ShotReview } from "./film-review";
 import {
   Footprints,
   NumberField,
   PlanSvg,
   Section,
-  addObject,
   assetUrl,
   dataUrlToBlob,
   download,
@@ -47,41 +48,9 @@ import {
   useView,
 } from "./common";
 
-const defaultCamera: CameraParams = {
-  sensorFormat: sensorFormats[0].name,
-  sensorWidth: sensorFormats[0].width,
-  sensorHeight: sensorFormats[0].height,
-  focalLength: 35,
-  focusDistance: 4,
-  aperture: 2.8,
-  aspect: "2.39:1",
-};
 export { cameraView };
-/** A new camera 2 m in front of the scene. */
-export function cameraOp(scene: Scene) {
-  const count = scene.objects.filter((o) => o.kind === "camera").length;
-  return addObject({
-    kind: "camera",
-    name: `Camera ${count < 26 ? String.fromCharCode(65 + count) : count + 1}`,
-    group: "cameras",
-    params: defaultCamera,
-    position: { x: 0, y: 1.6, z: scene.bounds.depth / 2 + 2 },
-    size: { width: 0.2, depth: 0.32, height: 0.18 },
-  });
-}
-/** A half-cylinder with its centre of curvature at the stage centre, 6 m in radius or as large as the scene holds. */
-export function ledWallOp(scene: Scene) {
-  const { width, depth, height } = scene.bounds;
-  const p: LedWallParams = { radius: Math.min(6, width / 2, depth / 2), height: Math.min(4, height), arc: 180 };
-  const e = ledWallExtent(p);
-  return addObject({
-    kind: "led_wall",
-    name: `LED volume ${scene.objects.filter((o) => o.kind === "led_wall").length + 1}`,
-    params: p,
-    position: { x: 0, y: e.height / 2, z: (e.zMin + e.zMax) / 2 },
-    size: { width: e.width, depth: e.depth, height: e.height },
-  });
-}
+export const cameraOp = (scene: Scene): SceneOp => ({ type: "add", object: cameraPiece(scene, newId("camera")) });
+export const ledWallOp = (scene: Scene): SceneOp => ({ type: "add", object: ledWallPiece(scene, newId("led-wall")) });
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
 export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: PanelProps) {
@@ -91,6 +60,7 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
   const shots = filmSettings(scene).shots;
   const active = cameras.find((c) => selected.includes(c.id)) ?? null;
   const [looking, setLooking] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
   const [dolly, setDolly] = useState<{ shot: string; s: number } | null>(null);
   // Drawing a dolly in the plan: the first click is the start, the second the end.
   const [drawing, setDrawing] = useState<{ shot: string; start: { x: number; z: number } | null } | null>(null);
@@ -236,11 +206,12 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
   };
   // Shoot keys (#15), scoped to this panel. They avoid the Studio's keys
   // (c, q/w/e/r/m, o/i/v, 1-4, t, n, `) and never fire while typing.
-  const keys = useRef({ active, cameras, disabled, setParams: (_p: Partial<CameraParams>) => {} });
+  const keys = useRef({ active, cameras, disabled, shots: shots.length, setParams: (_p: Partial<CameraParams>) => {} });
   keys.current = {
     active,
     cameras,
     disabled,
+    shots: shots.length,
     setParams: (patch) => active && onEdit([{ type: "set params", id: active.id, params: { ...(active.params as CameraParams), ...patch } }]),
   };
   useEffect(() => {
@@ -270,6 +241,7 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
       registerShortcut({ id: "film-aspect", label: "Film: cycle aspect ratio", key: "shift+a", run: cycleAspect, enabled: editable }),
       registerShortcut({ id: "film-camera-previous", label: "Film: previous camera", key: "arrowleft", run: step(-1), enabled: () => keys.current.cameras.length > 0 }),
       registerShortcut({ id: "film-camera-next", label: "Film: next camera", key: "arrowright", run: step(1), enabled: () => keys.current.cameras.length > 0 }),
+      registerShortcut({ id: "film-review", label: "Film: review two shots", key: "shift+y", run: () => setReviewing(true), enabled: () => keys.current.shots > 0 }),
     ];
     return () => off.forEach((fn) => fn());
   }, []);
@@ -281,6 +253,7 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
         <Button size="sm" variant={looking ? "default" : "outline"} disabled={!active} onClick={() => setLooking((v) => !v)}>
           {looking ? "Leave camera view" : "Look through camera"}
         </Button>
+        <Button size="sm" variant="outline" disabled={!shots.length} title={shots.length ? "Shift+Y" : "Add a shot first"} onClick={() => setReviewing(true)}>Review shots</Button>
         <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void exportShotList()}>Shot list PDF</Button>
         <Button
           size="sm"
@@ -294,6 +267,7 @@ export function FilmShootPanel({ scene, selected, onSelect, onEdit, disabled }: 
           Cameras USD
         </Button>
       </div>
+      <ShotReview scene={scene} open={reviewing} onOpenChange={setReviewing} onEdit={onEdit} disabled={disabled || !!busy} />
       {busy && <p role="status" className="text-xs text-muted-foreground">{busy}…</p>}
       {failed && (
         <p role="alert" className="text-xs text-destructive">

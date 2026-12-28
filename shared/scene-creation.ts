@@ -50,6 +50,14 @@ export const sceneCreationSchema = z.object({
 }).strict();
 export type SceneCreation = z.infer<typeof sceneCreationSchema>;
 
+/** POST /api/takes/:id/scene: start a separate scene from a take. The take's own
+ * scene does not change, and the new one is in the same project. */
+export const sceneFromTakeSchema = z.object({
+  requestId: z.uuid(),
+  title: z.string().trim().min(1).max(200),
+}).strict();
+export type SceneFromTake = z.infer<typeof sceneFromTakeSchema>;
+
 /** GET /api/scenes/:id/brief: the text the scene was started from, for its owner only. */
 export interface SceneBrief { brief: string | null }
 /** Set to "1" on GET /api/scenes/:id when that scene has a brief, so opening Studio

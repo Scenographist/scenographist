@@ -32,8 +32,11 @@ Worker leaves the new schema in place. So for a while the previous Worker runs o
 
 - **Allowed:** new tables, new columns that may be empty or have a default, ordinary indexes.
 - **Not allowed:** removing or renaming a table or column, changing a column's type,
-  requiring a value, or a new unique index, check, reference or trigger on what the
-  previous Worker already writes.
+  requiring a value, a new unique index, check, reference or trigger on what the
+  previous Worker already writes, dropping one of its unique indexes (`ON CONFLICT`
+  needs it) or triggers, changing a view, or a reference to an existing table without
+  `ON DELETE CASCADE` (or `SET NULL` on a column that may be empty), which can stop the
+  previous Worker deleting.
 - **To remove something,** stop using it in one release, and drop it in a later one.
 
 `scripts/deployment/applied.test.ts` checks this for every migration in the register. When a
@@ -69,7 +72,8 @@ empty. The next free number is 0049.
 - **Durable Objects** have their own list in `wrangler.toml`. `v3` (`WithdrawalLog`) is
   one way: once deployed, no earlier version can be deployed again. Fix problems after it
   with a new version, never a rollback. Its release needs the owner's approval
-  ([withdrawal-record.md](withdrawal-record.md)).
+  ([withdrawal-record.md](withdrawal-record.md)). `v4` (`UserFeed`) is one way too
+  ([live-progress.md](live-progress.md)).
 
 ## What is tested
 

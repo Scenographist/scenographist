@@ -8,39 +8,15 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { Scene } from "@shared/scene";
 import { Playback } from "@shared/playback/engine";
-import { cueTick, orderedCues } from "@shared/playback/authoring";
-import { disableDangling } from "@shared/playback/persist";
-import { PLAYBACK_SETTINGS_KEY, readScore, type Cue, type Score } from "@shared/playback/score";
-import { resolveTargets, snapshotTargets } from "@shared/playback/targets";
+import { cueTick } from "@shared/playback/authoring";
+import type { Cue } from "@shared/playback/score";
 import { TICKS_PER_SECOND } from "@shared/playback/ticks";
 import { Button } from "@/components/ui/button";
 import { browserClock, useTransportClock, type Clock } from "@/components/rehearsal/transport-clock";
 import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import type { CueCaption } from "./object-list-model";
-
-/** 00:42. Whole seconds, so the line does not flicker. */
-export const minutes = (ticks: number) => {
-  const s = Math.floor(ticks / TICKS_PER_SECOND);
-  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
-};
-
-/** What can be played on this scene, and why the rest cannot. */
-function readVisit(scene: Pick<Scene, "settings" | "objects">): { score: Score; cues: Cue[]; skipped: { id: string; why: string }[] } | null {
-  const read = readScore(scene.settings[PLAYBACK_SETTINGS_KEY]);
-  if (read.status !== "ok") return null;
-  const { targets, zones } = snapshotTargets(scene as Scene);
-  const split = disableDangling(read.score, resolveTargets(read.score, { takeId: "live", digest: "", targets, assetDigests: {}, zones, source: "double" }));
-  const skipped = split.disabled.map((d) => ({ id: d.cueId, why: "something it uses is missing" }));
-  const cues = orderedCues(split.playable).filter((cue) => {
-    const why = cue.trigger.type === "zone-entry" ? "it waits for a visitor to enter a room"
-      // The engine plays up to the end, not onto it.
-      : cueTick(cue) >= split.playable.durationTicks ? "it comes at or after the end" : null;
-    if (why) skipped.push({ id: cue.id, why });
-    return !why;
-  });
-  return { score: { ...split.playable, cues }, cues, skipped };
-}
+import { minutes, readVisit } from "./visit-score";
 
 /** Cues at one time are one step: their captions show together. */
 function stepsOf(cues: Cue[]) {

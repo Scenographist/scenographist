@@ -25,6 +25,8 @@ import { formatLength, useDisplayUnits } from "@/lib/units";
 import { blockoutSettings } from "@shared/scene";
 import { planEdges, snapCoordinate } from "@shared/blockout-geometry";
 import { objectRenderers, sceneOverlays } from "./renderers";
+import { lightCatcher, stageLights } from "@/components/lens/fixture-light";
+import { lightLevels } from "@/lib/light-levels";
 import { nativeCompositionMeshes } from "./native-starters";
 import { layoutFor, mountWorld } from "./world-renderer";
 import type { WorldLayout } from "@shared/world";
@@ -37,6 +39,7 @@ import { StatusLabel } from "@/components/ui/status-label";
 import { Button } from "@/components/ui/button";
 import { canonicalRotation, rotationAngle } from "@/lib/rotation";
 import type { XrStage } from "@/lib/xr-present";
+import { cueStage } from "./cue-stage";
 import {
   useViewportBridge,
   viewportBridge,
@@ -305,6 +308,8 @@ export function Viewport({
     renderer.domElement.addEventListener("webglcontextlost", onContextLost);
     renderer.domElement.addEventListener("webglcontextrestored", onContextRestored);
     setContextLost(false);
+    // A walk is looked round by dragging the 3D view, not the plan beside it.
+    renderer.domElement.dataset.view = view;
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
     const unregisterRenderer = isolatedPreview ? undefined : viewportBridge.registerRenderer(renderer);
@@ -667,6 +672,8 @@ export function Viewport({
       if (!isolatedPreview) viewportBridge.setStats(stats);
     };
     publishStats();
+    const stage = stageLights(world, renderer.capabilities.maxTextures);
+    if (stage.spots.length) world.add(lightCatcher(gridSize, gridSize));
     const chosen = scene.objects.filter((o) => selected.includes(o.id) && roots.get(o.id)?.visible);
     let selectionHelper: THREE.Box3Helper | undefined;
     const box = combinedBox(chosen);
@@ -1112,6 +1119,7 @@ export function Viewport({
       return renderer.domElement.toDataURL("image/png");
     });
     if (xrStage) xrStage.current = { renderer, world };
+    const showCues = cueStage(roots, scene.objects);
     // Where the camera was before a view that gives it back.
     let before: { position: THREE.Vector3; quaternion: THREE.Quaternion } | null = null;
     const render = () => {
@@ -1122,6 +1130,7 @@ export function Viewport({
       if (!isolatedPreview) syncBridge();
       // A picture from its own camera (take thumbnails, Compare) is of the take, not of what Studio is showing.
       const view = isolatedPreview || cameraPose ? null : activeView();
+      showCues(isolatedPreview || cameraPose || isolatedId || plan ? null : viewportBridge.get().cues);
       // Lens view overrides are perspective shots. The plan camera stays orthographic.
       if (view && camera instanceof THREE.PerspectiveCamera) {
         if (view.restore) before ??= { position: camera.position.clone(), quaternion: camera.quaternion.clone() };
@@ -1161,6 +1170,10 @@ export function Viewport({
           selectionHelper.box.union(new THREE.Box3(half.clone().negate(), half).applyMatrix4(roots.get(object.id)!.matrixWorld));
         }
       }
+      // A picture of a take shows its saved levels, never the cue being rehearsed.
+      stage.update(camera.position, isolatedPreview || cameraPose ? null : lightLevels.get(), performance.now());
+      const casting = String(stage.spots.filter((s) => s.castShadow).length), box = container.parentElement;
+      if (box && box.dataset.shadowLights !== casting) box.dataset.shadowLights = casting;
       renderer.render(world, camera);
       placeMarkers();
       placeDimensions();
@@ -1365,6 +1378,7 @@ export function Viewport({
       setDrawing(null);
       renderer.domElement.removeEventListener("pointermove", onMove);
       renderer.domElement.removeEventListener("dblclick", onDouble);
+      stage.dispose();
       disposeObject(world, true);
     };
   }, [
