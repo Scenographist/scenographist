@@ -9,6 +9,7 @@
  */
 import { publishJob } from "./services/feed";
 import { glbJson, glbParts } from "../shared/glb-parts";
+import { withoutDrawing } from "../shared/drawing/document";
 import type { Env } from "./env";
 import type { Quality } from "../shared/dress";
 import { executionRefused, HOSTED_OFF } from "./services/executionPolicy";
@@ -244,7 +245,9 @@ async function referenceImage(env: Env, userId: string, key: string) {
   if (!object) throw new ApiError(400, "Reference image not found");
   if (object.size > MAX_REFERENCE_BYTES)
     throw new ApiError(400, "Reference image is larger than 10 MB");
-  const bytes = new Uint8Array(await object.arrayBuffer());
+  // A drawing's PNG also holds its strokes, erased ones too. The provider gets only the picture.
+  const bytes = withoutDrawing(new Uint8Array(await object.arrayBuffer()));
+  if (!bytes) throw new ApiError(400, "This drawing's file is damaged, so its picture cannot be sent. Save the drawing again.");
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000)
     binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
