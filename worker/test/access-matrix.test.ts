@@ -19,6 +19,7 @@ import { AUTHENTICATORS, authenticatorFor } from "../middleware/auth";
 import { flushTelemetry } from "../middleware/telemetry";
 import { NATIVE_COMPOSITION_KEY } from "../../shared/native/composition";
 import { calibratedPhotoPng } from "./fixtures/calibrated-photo";
+import { providerGlb } from "./fixtures/provider-assets";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 import { TEST_ORIGIN, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 
@@ -113,6 +114,8 @@ const ACCESS: Record<string, Access> = {
   "GET /api/admin/fleet": "admin",
 
   "POST /api/logout": "session",
+  "GET /api/account/sessions": "session",
+  "POST /api/account/sessions/end-others": "session",
   "GET /api/projects": "session",
   "POST /api/projects": "session",
   "POST /api/scenes/create": "session",
@@ -165,6 +168,8 @@ const ACCESS: Record<string, Access> = {
   "GET /api/projects/:id/estimates": "owner",
   "POST /api/projects/:id/estimates": "owner",
   "GET /api/projects/:id/estimates/:estimateId": "owner",
+  "GET /api/projects/:id/estimates/:estimateId/decisions": "owner",
+  "POST /api/projects/:id/estimates/:estimateId/decisions": "owner",
   "GET /api/projects/:id/estimates/:estimateId/handoff/:format": "owner",
   "GET /api/projects/:id/brief-draft": "owner",
   "PUT /api/projects/:id/brief-draft": "owner",
@@ -216,6 +221,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/scenes/:id/takes": "owner",
   "POST /api/scenes/:id/takes": "owner",
   "GET /api/scenes/:id/commands": "owner",
+  "GET /api/feed": "session",
   "POST /api/requests": "session",
   "POST /api/scenes/:id/commands/propose": "owner",
   "POST /api/scenes/:id/commands/apply": "owner",
@@ -331,7 +337,7 @@ async function send(path: string, init: RequestInit = {}, user?: TestUser) {
 
 const MARK = "SYNTHETIC-OWNER-ONLY";
 const PNG = Uint8Array.from(atob(calibratedPhotoPng), (c) => c.charCodeAt(0));
-const GLB = new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]);
+const GLB = providerGlb();
 const NOTE = new TextEncoder().encode(`${MARK} file bytes`);
 const HEX = "a".repeat(64);
 
@@ -542,6 +548,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "POST /api/projects/:id/versions": { description: "changed" },
     "POST /api/projects/:id/scenes": { title: "changed" },
     "POST /api/projects/:id/estimates": estimate("changed"),
+    "POST /api/projects/:id/estimates/:estimateId/decisions": { number: 1, decision: "returned", note: "changed" },
     "PUT /api/projects/:id/brief-draft": { baseVersion: 1, mutationId: "draft-two", brief: "changed", discipline: null, references: [] },
     "POST /api/projects/:id/brief-draft/assertions": {
       baseVersion: 1, mutationId: crypto.randomUUID(),
