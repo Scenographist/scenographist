@@ -1,6 +1,7 @@
 import { publishChange } from "./feed";
 import { liveScene } from "../db/deleted";
 import { briefLengthRefusal } from "../../shared/brief-policy";
+import { withoutDrawing } from "../../shared/drawing/document";
 import { inputBytes, inputTooLarge, MODEL_INPUT_BYTES } from "./model-input";
 import {
   modelBreakdownSchema,
@@ -241,7 +242,9 @@ async function referenceImages(env: Env, keys: string[]) {
     if (!object || object.size > MAX_VISION_IMAGE_BYTES)
       throw new ApiError(400, "Reference image changed or is no longer available");
     const type = object.httpMetadata?.contentType ?? "";
-    const bytes = new Uint8Array(await object.arrayBuffer());
+    // A sketch's PNG also holds its strokes, erased ones too. The model gets only the picture.
+    const bytes = withoutDrawing(new Uint8Array(await object.arrayBuffer()));
+    if (!bytes) throw new ApiError(400, "This drawing's file is damaged, so its picture cannot be sent. Save the drawing again.");
     let binary = "";
     for (let i = 0; i < bytes.length; i += 0x8000)
       binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
