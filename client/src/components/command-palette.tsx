@@ -1,6 +1,6 @@
 import { Suspense, useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
-import { useShortcuts, handleShortcut, formatKey, groupShortcuts } from "@/lib/shortcuts";
+import { useShortcuts, handleShortcut, keysHeld, formatKey, groupShortcuts } from "@/lib/shortcuts";
 import {
   CommandDialog,
   CommandInput,
@@ -59,6 +59,7 @@ export function CommandPalette({ className }: { className?: string }) {
       if (toggle) {
         e.preventDefault();
         if (tasks) { setTasks(false); return; }
+        if (keysHeld()) return;
         setOpen((v) => !(v || help));
         setHelp(false);
       } else if (
