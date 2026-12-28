@@ -129,7 +129,7 @@ it("exposes only the signed-in workspace balance and distinguishes an unfunded w
   expect(await reserveWorkspaceCredits(env.DB, funded.id, "fixture-job", { id: "quote", version: "fixture-v1", capMicrocredits: 2500000 })).toBe("reserved");
   const balance = await requestAs(funded, "/api/billing/credits");
   expect(balance.headers.get("Cache-Control")).toBe("private, no-store");
-  expect(await balance.json()).toEqual({ status: "funded", unit: "microcredits", available: 7500000, reserved: 2500000, spent: 0 });
+  expect(await balance.json()).toEqual({ status: "funded", unit: "microcredits", available: 7500000, reserved: 2500000, spent: 0, held: { count: 0, items: [] } });
   expect(await (await requestAs(other, "/api/billing/credits")).json()).toEqual({ status: "unfunded", unit: "microcredits", available: null, reserved: null, spent: null });
   expect((await app.fetch(new Request("http://localhost/api/billing/credits"), env)).status).toBe(401);
 });

@@ -1,5 +1,6 @@
 import { liveScene } from "../db/deleted";
 import { briefLengthRefusal } from "../../shared/brief-policy";
+import { inputBytes, inputTooLarge, MODEL_INPUT_BYTES } from "./model-input";
 import {
   modelBreakdownSchema,
   normalizeBreakdownRows,
@@ -91,6 +92,9 @@ export interface BreakdownRun {
   model: string;
   /** Reference images as data URIs; empty for the text model. */
   images: string[];
+  /** The account that owns the run, for a model service that keeps accounts apart. */
+  accountId?: string;
+  signal?: AbortSignal;
 }
 export type BreakdownModel = (
   env: Env,
@@ -271,13 +275,15 @@ export async function runBreakdown(
     // The rule the page shows (#836), before any reference read or model call.
     const short = briefLengthRefusal(breakdown.brief);
     if (short) throw new ApiError(422, `${short} Add a place and the objects or spatial details.`);
+    if (inputBytes([BREAKDOWN_SYSTEM, VISION_NOTE, BREAKDOWN_JSON_SCHEMA, breakdown.brief, breakdown.fixedDimensions]) > MODEL_INPUT_BYTES)
+      throw inputTooLarge("This brief is too long to break down in one go. Shorten it, or split it into scenes.");
     await validateBreakdownReferences(env, record.user_id, breakdown.referenceKeys);
     assertProvider(provider);
     if (provider === "workersai-vision")
       run.images = await referenceImages(env, breakdown.referenceKeys);
     let raw: unknown;
     try {
-      raw = await model(env, breakdown, run);
+      raw = await model(env, breakdown, { ...run, accountId: record.user_id });
     } catch (error) {
       if (error instanceof ApiError && error.status === 502) throw error;
       // A model the list refuses is not a transient failure: keep its reason.

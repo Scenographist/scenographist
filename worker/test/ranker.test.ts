@@ -121,7 +121,7 @@ describe("recipe, thresholds and comparison", () => {
 
   it("builds anonymized blind-review packets whose key is kept apart", async () => {
     const results = heldOutBriefs.flatMap((b) => [
-      { runner: "authored-rules/1", briefId: b.id, recipe: rulesPredict(b).recipe },
+      { runner: "authored-rules/2", briefId: b.id, recipe: rulesPredict(b).recipe },
       { runner: "stub-ranker", briefId: b.id, recipe: rulesPredict(b).recipe },
     ]);
     const { packet, key } = await blindPackets(results, "review-seed");
@@ -129,7 +129,7 @@ describe("recipe, thresholds and comparison", () => {
     expect(text).not.toMatch(/authored-rules|stub-ranker|rule-\d/);
     expect(packet.items).toHaveLength(6);
     expect(Object.values(key).every((k) => Object.keys(k).sort().join() === "A,B")).toBe(true);
-    for (const k of Object.values(key)) expect(Object.values(k).sort()).toEqual(["authored-rules/1", "stub-ranker"]);
+    for (const k of Object.values(key)) expect(Object.values(k).sort()).toEqual(["authored-rules/2", "stub-ranker"]);
     expect((await blindPackets(results, "review-seed")).key).toEqual(key);
   });
 

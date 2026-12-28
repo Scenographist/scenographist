@@ -13,6 +13,9 @@ import { decodeCursor, listAudit } from "../services/admin/audit";
 import { endUserAccess, grantAdmin, listGrants, revokeAdmin } from "../services/admin/grants";
 import { buildOverview, findIncident } from "../services/admin/overview";
 import { findPrivateShape, privateShapeMessage } from "../../shared/admin";
+import { HELD_OUTCOMES, listHeldCredits, settleHeldCredits, type HeldOutcome } from "../services/admin/credits";
+import { MAX_WORLDS_PER_RUN, planWorldCopies, runWorldCopies } from "../services/worldAssetCopy";
+import { writeAudit } from "../services/admin/audit";
 import { recoverySection } from "../services/recovery/consistency";
 
 const admin = new Hono<AppEnv>();
@@ -45,6 +48,14 @@ const reason = z
     if (shape) ctx.addIssue({ code: "custom", message: privateShapeMessage(shape) });
   });
 const grantSchema = z.object({ userId: z.string().min(1).max(100), reason }).strict();
+const settleSchema = z
+  .object({
+    userId: z.string().min(1).max(100),
+    jobId: z.string().min(1).max(256),
+    outcome: z.enum(Object.keys(HELD_OUTCOMES) as [HeldOutcome, ...HeldOutcome[]]),
+    evidence: reason,
+  })
+  .strict();
 const revokeSchema = z.object({ reason }).strict();
 
 admin.get("/api/admin/overview", async (c) => c.json(await buildOverview(c.env)));
@@ -107,11 +118,45 @@ admin.post("/api/admin/grants/:userId/revoke", async (c) => {
   return c.json({ grant });
 });
 
+/** Credits an unfinished request left reserved (#547): see services/admin/credits.ts. */
+admin.get("/api/admin/credits/held", async (c) => c.json(await listHeldCredits(c.env)));
+
+admin.post("/api/admin/credits/settle", async (c) => {
+  const parsed = settleSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
+  return c.json({ settled: await settleHeldCredits(c.env, actorOf(c), parsed.data) });
+});
+
 /** Offboarding (#580): ends sign-ins and connected apps, not the account. */
 admin.post("/api/admin/users/:userId/end-access", async (c) => {
   const parsed = revokeSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
   return c.json({ ended: await endUserAccess(c.env, actorOf(c), c.req.param("userId"), parsed.data.reason) });
+});
+
+/** #1111: which worlds still sit with the provider. A dry run: reads only. */
+admin.get("/api/admin/world-copies", async (c) => c.json(await planWorldCopies(c.env)));
+
+const copySchema = z
+  .object({ digest: z.string().regex(/^[0-9a-f]{64}$/), worlds: z.number().int().min(1).max(MAX_WORLDS_PER_RUN).default(1), reason })
+  .strict();
+/** Copies the next worlds of the plan just read. Recorded before anything is fetched. */
+admin.post("/api/admin/world-copies", async (c) => {
+  const parsed = copySchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
+  const { digest, worlds, reason: why } = parsed.data;
+  const actor = actorOf(c);
+  const entry = { actorUserId: actor.userId, action: "world.copy" as const, target: `plan ${digest.slice(0, 12)}`, reason: why, correlationId: actor.correlationId };
+  let begun = false;
+  try {
+    return c.json(await runWorldCopies(c.env, { digest, worlds }, async () => {
+      await writeAudit(c.env, { ...entry, outcome: "success" });
+      begun = true;
+    }));
+  } catch (error) {
+    if (!begun) await writeAudit(c.env, { ...entry, outcome: "refused" });
+    throw error;
+  }
 });
 
 export default admin;
