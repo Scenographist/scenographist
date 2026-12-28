@@ -309,6 +309,8 @@ export const stageLabels: Record<SceneStage, string> = {
   handed_off: "Handed off",
 };
 export type ReviewDecision = "approved" | "changes_requested" | "none";
+/** A take a scene's settings point at (#10). `thumbnailUrl` is null until the Takes panel has drawn its picture. */
+export interface SceneTakeRef { id: string; name: string; thumbnailUrl: string | null }
 export interface DashboardScene {
   id: string;
   projectId: string;
@@ -324,6 +326,12 @@ export interface DashboardScene {
   plan?: [number, number][][];
   /** Null until takes (#10) exist for the scene. */
   latestTake: string | null;
+  /** Every saved change adds one. This and the two takes are absent from older servers. */
+  revision?: number;
+  /** The take the scene is based on. */
+  currentTake?: SceneTakeRef | null;
+  /** The take its owner marked approved; a reviewer's answer is in `review`. */
+  approvedTake?: SceneTakeRef | null;
   stage: SceneStage;
   /** Null until review links (#19) exist. */
   latestReview: ReviewDecision | null;
@@ -336,7 +344,7 @@ export interface DashboardScene {
    */
   review?: SceneReviewStatus | null;
 }
-/** GET /api/dashboard/scenes?limit=: `formats` are the handoff formats of all scenes, for the filter. */
+/** GET /api/dashboard/scenes?limit=: `formats` are the handoff formats of all scenes (with `project=`, of that project's), for the filter. */
 export interface DashboardScenePage extends Page<DashboardScene> { formats: string[] }
 /**
  * "in_review": a live link (not revoked or expired) with no decision yet.

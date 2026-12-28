@@ -17,6 +17,7 @@ import { stairSteps, type Scene, type SceneObject } from "../../scene";
 import { experienceOf } from "../experience/saved";
 import { openingType, rotate, unrotate, type Vec3 } from "../geometry";
 import { gamesSettings } from "./schema";
+import { playStartOf } from "./play-start";
 
 /** A standing adult, unhurried; a game scene uses its own player metrics. */
 export const WALKER = { capsuleHeight: 1.8, capsuleRadius: 0.25, stepHeight: 0.25, eyeHeight: 1.6, slopeLimit: 45, speed: 1.4, fast: 3 };
@@ -186,6 +187,13 @@ function stand(x: number, y: number, z: number, list: WalkSolid[], who: Walker, 
   return head ? { by: head } : { y: ground };
 }
 
+/** Every height somebody can stand at over a point in plan, lowest first. */
+export function levelsAt(x: number, z: number, list: WalkSolid[], who: Walker): number[] {
+  const tops = list.flatMap((s) => { const at = nearest(s, x, z); return at.away < who.capsuleRadius - EPS ? [tooSteep(s, who) ? highest(s) : at.top] : []; });
+  const levels = [0, ...tops].flatMap((y) => { const ground = stand(x, y, z, list, who); return "y" in ground ? [ground.y] : []; });
+  return levels.sort((a, b) => a - b).filter((y, i, all) => !i || y - all[i - 1] > 1e-4);
+}
+
 /** What somebody is inside of: something put, or moved, onto them. */
 export const stuckIn = (p: Vec3, list: WalkSolid[], who: Walker): WalkSolid[] => list.filter((s) => {
   const at = nearest(s, p.x, p.z);
@@ -289,13 +297,15 @@ export interface WalkStart extends Vec3 { yaw: number }
 export interface WalkPlace { x: number; z: number; eye?: number; toward?: { x: number; z: number } }
 const facing = (from: { x: number; z: number }, to: { x: number; z: number }) => (Math.atan2(from.x - to.x, from.z - to.z) * 180) / Math.PI;
 /**
- * Where a walk begins: at the start of the visitor route, looking along it;
+ * Where a walk begins: at the start point kept with the scene; without one at
+ * the start of the visitor route, looking along it;
  * without a route at the middle of the front edge, looking in. On the floor,
  * or on the deck that covers it. When something stands there, the nearest free
  * place; null when there is none. A chosen `place` takes the route's part.
  */
 export function walkStart(scene: Pick<Scene, "objects" | "bounds" | "settings">, list: WalkSolid[], who: Walker, place?: WalkPlace): WalkStart | null {
-  const { bounds } = scene;
+  const { bounds } = scene, kept = place ? null : playStartOf(scene);
+  if (kept) place = { x: kept.x, z: kept.z, eye: kept.y + who.eyeHeight, toward: { x: kept.x - Math.sin((kept.yaw * Math.PI) / 180), z: kept.z - Math.cos((kept.yaw * Math.PI) / 180) } };
   const route = place ? undefined : (() => { try { return experienceOf(scene)?.routes.find((r) => r.points.length > 1)?.points; } catch { return undefined; } })();
   const first = within(bounds, place ?? route?.[0] ?? { x: 0, z: Math.max(0, bounds.depth / 2 - 1) });
   const ahead = place?.toward ?? route?.find((q) => Math.hypot(q.x - first.x, q.z - first.z) > 0.01) ?? { x: first.x, z: first.z - 1 };
