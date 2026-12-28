@@ -3,7 +3,8 @@
  * contributors' loaded extras to the exact file tree, with fidelity per file
  * and inline warnings. Nothing is written here.
  */
-import { equipmentWarning } from "../../../shared/equipment/catalogue";
+import { fixtureLightWarning } from "../../../shared/lens/stage/light";
+import { cableWarning, equipmentWarning } from "../../../shared/equipment/catalogue";
 import { effectiveMaterialKey } from "../../../shared/scene";
 import {experienceOf} from '../../../shared/lens/experience/saved';
 import { SOURCE_MATERIAL_WARNING } from "../../../shared/materials";
@@ -136,6 +137,10 @@ export function planPackage(
   if(scene.objects.some(o=>effectiveMaterialKey(scene,o)!==null)) warnings.push(SOURCE_MATERIAL_WARNING);
   const equipment = equipmentWarning(scene);
   if (equipment) warnings.push(equipment);
+  const lights = fixtureLightWarning(scene.objects);
+  if (lights) warnings.push(lights);
+  const cables = cableWarning(scene);
+  if (cables) warnings.push(cables);
   const blockout = blockoutWarning(scene,kind);
   if (blockout) warnings.push(blockout);
   const generated = drawnObjects(scene).filter((o) => o.asset);
@@ -157,7 +162,7 @@ export function planPackage(
     kind,
     files,
     warnings,
-    targets: EXPORT_TARGETS.filter((t) => t.pack === kind&&(!t.requiresExperience||experienceOf(scene)!==null)),
+    targets: EXPORT_TARGETS.filter((t) => t.pack === kind&&(!t.requiresExperience||experienceOf(scene)!==null)&&(!t.requiresCables||cables!==null)),
     totalBytes: files.reduce((s, f) => s + f.estimatedBytes, 0),
   };
 }

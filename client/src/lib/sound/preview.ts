@@ -13,9 +13,10 @@
  */
 import type { Vec3 } from "@shared/lens/geometry";
 import { LIMIT_RANGE, limiterCurve } from "@shared/sound/loudness";
-import type { Emitter, PlacedEmitter } from "@shared/sound/layout";
+import type { DistanceModel, Emitter, PlacedEmitter } from "@shared/sound/layout";
 import { dbToGain, type ListenerPose } from "@shared/sound/listener";
 import { audibility, MIN_RAMP_SECONDS, planRamp, rampValue, type GainRamp } from "@shared/sound/mix";
+import { callPosition, callRate, scatterCalls, SCATTER_TICKS } from "@shared/sound/scatter";
 import type { ResolvedStem } from "@shared/sound/stems";
 
 export type MonitorMode = "stereo" | "headphones";
@@ -65,6 +66,7 @@ interface PannerLike extends NodeLike {
 interface SourceLike extends NodeLike {
   buffer: unknown;
   loop: boolean;
+  playbackRate?: { value: number };
   start(when?: number, offset?: number): unknown;
   stop(when?: number): unknown;
 }
@@ -152,9 +154,71 @@ function limit(ctx: AudioContextLike, monitor: GainLike): NodeLike[] {
 
 interface Voice {
   emitter: Emitter;
-  source: SourceLike;
+  /** Null for a scatter source, whose calls are in `calls`. */
+  source: SourceLike | null;
   gain: GainLike;
   panner: PannerLike | null;
+  calls?: ScatterVoice;
+}
+
+/** Calls are put on the audio clock this far ahead, and topped up this often, in seconds. */
+export const SCATTER_AHEAD = 4, SCATTER_EVERY = 1;
+type Place = Extract<PlacedEmitter, { state: "placed"; kind: "scatter" }>;
+/** Schedules a scatter source's calls on the audio clock, from the same schedule the offline renderer uses. */
+class ScatterVoice {
+  private readonly buffers: unknown[];
+  private readonly live = new Set<{ source: SourceLike; nodes: NodeLike[]; ends: number }>();
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private done = 0;
+  private started = 0;
+  constructor(private readonly ctx: AudioContextLike, private readonly emitter: Extract<Emitter, { kind: "scatter" }>, public place: Place, private readonly stems: ResolvedStem[], private readonly out: GainLike, private readonly panningModel: string) {
+    this.buffers = stems.map((s) => bufferOf(ctx, s));
+  }
+  start(at: number) {
+    this.started = at;
+    this.pump();
+    this.timer = setInterval(() => this.pump(), SCATTER_EVERY * 1000);
+  }
+  private pump() {
+    const now = this.ctx.currentTime, to = Math.max(this.done, Math.ceil((now + SCATTER_AHEAD - this.started) * SCATTER_TICKS));
+    this.live.forEach((v) => { if (v.ends < now) { v.nodes.forEach((n) => n.disconnect()); this.live.delete(v); } });
+    // A page that slept has missed these calls; they are not played late.
+    const from = Math.max(this.done, Math.floor((now - this.started) * SCATTER_TICKS));
+    for (const c of scatterCalls(this.emitter, from, to)) {
+      const source = this.ctx.createBufferSource(), gain = this.ctx.createGain(), rate = callRate(c), when = this.started + c.tick / SCATTER_TICKS, stem = this.stems[c.stem];
+      source.buffer = this.buffers[c.stem];
+      if (source.playbackRate) source.playbackRate.value = rate;
+      gain.gain.value = dbToGain(-c.quieter / 100);
+      const panner = pannerAt(this.ctx, this.emitter.distance, callPosition(c, this.place), this.panningModel);
+      source.connect(gain); gain.connect(panner); panner.connect(this.out);
+      source.start(when, 0);
+      this.live.add({ source, nodes: [source, gain, panner], ends: when + stem.frames / stem.sampleRate / rate + 0.1 });
+    }
+    this.done = to;
+  }
+  stop() {
+    if (this.timer !== null) clearInterval(this.timer);
+    this.timer = null;
+    this.live.forEach((v) => { try { v.source.stop(); } catch { /* It never started. */ } v.nodes.forEach((n) => n.disconnect()); });
+    this.live.clear();
+  }
+}
+function bufferOf(ctx: AudioContextLike, stem: ResolvedStem) {
+  const buffer = ctx.createBuffer(stem.channels, stem.frames, stem.sampleRate);
+  stem.samples.forEach((data, c) => buffer.copyToChannel(data, c));
+  return buffer;
+}
+function pannerAt(ctx: AudioContextLike, distance: DistanceModel, p: Vec3, panningModel: string) {
+  const panner = ctx.createPanner();
+  panner.panningModel = panningModel;
+  panner.distanceModel = "inverse";
+  panner.refDistance = distance.refDistanceM;
+  panner.maxDistance = distance.maxDistanceM;
+  panner.rolloffFactor = distance.rolloff;
+  panner.positionX.value = p.x;
+  panner.positionY.value = p.y;
+  panner.positionZ.value = p.z;
+  return panner;
 }
 
 export class Preview {
@@ -198,6 +262,14 @@ export class Preview {
     if (!this.disposed) setPose(this.ctx, pose, this.ctx.currentTime);
   }
 
+  /** A moved scatter source uses its new place from the next calls it schedules. */
+  setPlace(p: PlacedEmitter) {
+    const v = this.voices.get(p.emitterId);
+    if (p.state !== "placed" || !v || this.disposed) return;
+    if (p.kind === "point") this.setPosition(p.emitterId, p.position);
+    else if (v.calls) v.calls.place = p;
+  }
+
   setPosition(emitterId: string, p: Vec3) {
     const v = this.voices.get(emitterId);
     if (!v?.panner || this.disposed) return;
@@ -213,11 +285,12 @@ export class Preview {
     this.disposed = true;
     this.voices.forEach((v) => {
       try {
-        v.source.stop();
+        v.source?.stop();
       } catch {
         // A source that never started throws on stop; it holds nothing.
       }
-      v.source.disconnect();
+      v.source?.disconnect();
+      v.calls?.stop();
       v.gain.disconnect();
       v.panner?.disconnect();
     });
@@ -239,7 +312,8 @@ export async function startPreview(options: {
   mode: MonitorMode;
   emitters: Emitter[];
   placed: PlacedEmitter[];
-  stems: (emitter: Emitter) => ResolvedStem | null;
+  /** One recording, or every recording of a scatter source in its order. */
+  stems: (emitter: Emitter) => ResolvedStem | ResolvedStem[] | null;
   listener: ListenerPose;
   loop?: boolean;
 }): Promise<PreviewStart> {
@@ -263,32 +337,26 @@ export async function startPreview(options: {
   const placed = new Map(options.placed.map((p) => [p.emitterId, p]));
   const voices = new Map<string, Voice>();
   for (const emitter of options.emitters) {
-    const stem = options.stems(emitter);
+    const found = options.stems(emitter), all = Array.isArray(found) ? found : found ? [found] : [], stem = all[0];
     const p = placed.get(emitter.id);
     if (!stem || !p || p.state === "anchor_missing") continue;
-    const buffer = ctx.createBuffer(
-      stem.channels,
-      stem.frames,
-      stem.sampleRate,
-    );
-    stem.samples.forEach((data, c) => buffer.copyToChannel(data, c));
+    if (emitter.kind === "scatter") {
+      if (p.state !== "placed" || p.kind !== "scatter" || all.length !== emitter.stems.length) continue;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      gain.connect(monitor);
+      voices.set(emitter.id, { emitter, source: null, gain, panner: null, calls: new ScatterVoice(ctx, emitter, p, all, gain, MONITOR_OPTIONS[options.mode].panningModel) });
+      continue;
+    }
     const source = ctx.createBufferSource();
-    source.buffer = buffer;
+    source.buffer = bufferOf(ctx, stem);
     source.loop = options.loop ?? false;
     const gain = ctx.createGain();
     gain.gain.value = 0;
     source.connect(gain);
     let panner: PannerLike | null = null;
     if (emitter.kind === "point" && p.state === "placed") {
-      panner = ctx.createPanner();
-      panner.panningModel = MONITOR_OPTIONS[options.mode].panningModel;
-      panner.distanceModel = "inverse";
-      panner.refDistance = emitter.distance.refDistanceM;
-      panner.maxDistance = emitter.distance.maxDistanceM;
-      panner.rolloffFactor = emitter.distance.rolloff;
-      panner.positionX.value = p.position.x;
-      panner.positionY.value = p.position.y;
-      panner.positionZ.value = p.position.z;
+      panner = pannerAt(ctx, emitter.distance, p.position, MONITOR_OPTIONS[options.mode].panningModel);
       gain.connect(panner);
       panner.connect(monitor);
     } else gain.connect(monitor);
@@ -304,7 +372,7 @@ export async function startPreview(options: {
   // Fade every voice in from silence, then start them together.
   preview.setSolo([]);
   const at = ctx.currentTime;
-  voices.forEach((v) => v.source.start(at, 0));
+  voices.forEach((v) => { v.source?.start(at, 0); v.calls?.start(at); });
   return { state: "playing", preview };
 }
 

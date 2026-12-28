@@ -30,3 +30,9 @@ declare module "*.ts?raw" {
   const text: string;
   export default text;
 }
+
+// A contract whose exact bytes are pinned.
+declare module "*.json?raw" {
+  const text: string;
+  export default text;
+}

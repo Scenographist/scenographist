@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { toChatMessage, type ChatMessageRow, type ProjectChatRow, type ProjectRow } from "../db/rows";
+import { historyPage, historyQuery } from "../db/history";
 import { notFound, ApiError } from "../lib/errors";
 import { messageId, now } from "../lib/ids";
 import { parseBody } from "./projects";
@@ -60,7 +61,14 @@ async function ownedChat(
 
 messages.get("/api/chats/:chatId/messages", async (c) => {
   const userId = c.get("userId");
+  const { limit, cursor } = await parseBody(c.req.query(), historyQuery);
   await ownedChat(c.env.DB, c.req.param("chatId"), userId);
+
+  if (limit) {
+    // The newest page first, each in reading order: a chat opens at its end.
+    const { rows, next, total } = await historyPage<ChatMessageRow>(c.env.DB, "chat_messages", c.req.param("chatId"), userId, { limit, cursor });
+    return c.json({ items: rows.reverse().map(toChatMessage), next, total });
+  }
 
   const { results } = await c.env.DB.prepare(
     "SELECT * FROM chat_messages WHERE chat_id = ? AND user_id = ? ORDER BY created_at ASC",
@@ -132,8 +140,8 @@ async function exchange(
   await c.env.DB.batch([
     c.env.DB.prepare("UPDATE project_chats SET updated_at = ? WHERE id = ?").bind(now(), chat.id),
     c.env.DB.prepare(
-      "UPDATE projects SET status = 'active', last_message = ?, updated_at = ? WHERE id = ?",
-    ).bind(body.content.slice(0, 200), now(), project.id),
+      "UPDATE projects SET status = CASE WHEN status = 'completed' THEN status ELSE 'active' END, last_message = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+    ).bind(body.content.slice(0, 200), now(), project.id, userId),
   ]);
 
   return { userMessage, assistantMessage, applied: aiResponse.applied };

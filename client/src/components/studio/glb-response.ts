@@ -1,6 +1,6 @@
 export const MAX_STUDIO_GLB_BYTES = 50 * 1024 * 1024;
-/** Bound decompressed response bytes as well as an optional declared length. */
-export async function glbResponse(response: Response): Promise<ArrayBuffer> {
+/** Bound decompressed response bytes as well as an optional declared length. `received` is called as bytes arrive. */
+export async function glbResponse(response: Response, received?: () => void): Promise<ArrayBuffer> {
   if (!response.ok) {
     await response.body?.cancel();
     throw new Error(`Asset HTTP ${response.status}`);
@@ -17,6 +17,7 @@ export async function glbResponse(response: Response): Promise<ArrayBuffer> {
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
+      received?.();
       length += value.byteLength;
       if (length > MAX_STUDIO_GLB_BYTES) {
         await reader.cancel();
