@@ -86,6 +86,7 @@
   "objects": [
     {"name": "GenerationJob", "holds": "What a running render still has to do, with its prompt", "readers": ["the Worker only"], "note": "Cleared when the render ends."},
     {"name": "SceneGraph", "holds": "The open scene, its previews and offers, and its highest revision", "readers": ["owner", "reviewer link", "connected assistant"], "note": "Cleared with the scene, except the highest revision, which a restored backup needs (#548)."},
+    {"name": "UserFeed", "holds": "Which of an account's jobs, runs and exports changed, by id and state, for its open pages", "readers": ["owner"], "note": "At most 200 changes, each removed within two hours. The number and time of the last change stay, also after the account is gone (#1144)."},
     {"name": "WithdrawalLog", "holds": "Ids of what a person deleted or revoked", "readers": ["the Worker only"], "limit": {"file": "shared/withdrawal-history.ts", "constant": "WITHDRAWAL_RETENTION_DAYS", "days": 90}, "note": "Kept so that a restored backup cannot bring something back (#548)."}
   ],
   "queues": [
