@@ -43,7 +43,7 @@ Worker leaves the new schema in place. So for a while the previous Worker runs o
 break is really acceptable, list it in the entry's `breaksPrevious`, word for word, so that
 the reviewer sees it. The check does not see a change of meaning or rewritten data.
 
-## Order on 26 December 2026
+## Order on 28 December 2026
 
 | Number | Pull request | Worker deployed before it is applied | Going back to the earlier Worker |
 | --- | --- | --- | --- |
@@ -52,11 +52,14 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0046 | #977, fleet keys and shares | Fleet fixture routes fail | Safe for the schema; the earlier Worker does not read the new tables |
 | 0047 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
 | 0048 | #943, reservation time | No credit can be reserved | Safe |
-| 0057 | owner review comments (#1090, #1091) | The owner's review and take list fail; review links still work | Safe; the owner's comments on takes are kept but not shown |
-| 0058 | notices (#1093) | Notices are not stored; reviews and jobs still work | Safe |
+| 0072 | #1634, generation plans | Plans cannot be saved or read | Safe |
+| 0081 | owner review comments (#1090, #1091) | The owner's review and take list fail; review links still work | Safe; the owner's comments on takes are kept but not shown |
+| 0082 | notices (#1093) | Notices are not stored; reviews and jobs still work | Safe |
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. They were never used and stay
-empty. 0049 to 0056 were skipped here for other open work. The next free number is 0059.
+empty. 0049 to 0071 were handed out to open pull requests, but 0072 merged first, so they stay
+empty too, and those pull requests take higher numbers. `npm run migrations:plan` prints the
+next free number.
 
 ## Applying and undoing
 

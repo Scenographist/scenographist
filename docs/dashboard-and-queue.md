@@ -261,7 +261,7 @@ not published as evidence.
 
 ## Notices (#1093)
 
-`notifications` (migration 0058) keeps one row per event for the account that
+`notifications` (migration 0082) keeps one row per event for the account that
 owns the scene. It holds ids only; the words are read from the comment,
 decision or job when the list is read. Reviewers have no route to it, and
 nothing is emailed.
