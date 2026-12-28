@@ -38,11 +38,12 @@ export async function sweepUnusedAssets(
     .bind(USERS_PER_RUN, (hour % groups) * USERS_PER_RUN).all<{ id: string }>();
   let removed = 0, kept = 0;
   for (const { id } of users) {
-    // Dated folders only: "users/<id>/2".
+    // Dated folders only: they start with the year.
+    const prefix = userRoot(id) + "2";
     const old: string[] = [];
     let cursor: string | undefined;
     do {
-      const page = await env.BUCKET.list({ prefix: `${userRoot(id)}2`, cursor });
+      const page = await env.BUCKET.list({ prefix, cursor });
       for (const object of page.objects) if (object.uploaded.getTime() <= before && isUploadedAsset(id, object.key)) old.push(object.key);
       cursor = page.truncated ? page.cursor : undefined;
     } while (cursor);
