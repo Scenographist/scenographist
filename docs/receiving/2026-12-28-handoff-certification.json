@@ -1,0 +1,283 @@
+{
+  "version": 1,
+  "date": "2026-12-28",
+  "scope": "synthetic-local-unreleased",
+  "productCommit": "109b067e063e43c8cbf3beaaf1fb5d3a8a249b2d",
+  "kitCommit": "9f13c905b4093ec4def7abb5553b6c3818c1021f",
+  "note": "Every run used local synthetic scenes. The kit commit is that main with this pull request's tests, test tools and documents merged in, so the product code is that of productCommit. No receiver outside the list below was run.",
+  "receivers": [
+    {
+      "name": "Khronos glTF Validator",
+      "version": "2.0.0-dev.3.10",
+      "kind": "validator",
+      "files": 90,
+      "result": "0 errors or warnings"
+    },
+    {
+      "name": "Blender (bpy)",
+      "version": "5.3.1",
+      "kind": "application library",
+      "files": 88,
+      "result": "every wall volume matches"
+    },
+    {
+      "name": "Godot",
+      "version": "4.7.2-stable, official Linux x86_64 build",
+      "kind": "game engine",
+      "pointQueries": 8800,
+      "result": "all match; walkthrough passed, including the hosted door from both sides"
+    },
+    {
+      "name": "IfcOpenShell",
+      "version": "0.9.0.post1",
+      "kind": "library",
+      "files": 44,
+      "result": "schema, volumes, points, no opening material, wall corners kept"
+    },
+    {
+      "name": "OpenUSD",
+      "version": "26.11",
+      "kind": "library",
+      "result": "layout, look, camera and nested USDZ layers read"
+    },
+    {
+      "name": "ezdxf",
+      "version": "1.4.5",
+      "kind": "library",
+      "result": "layout and site DXF read"
+    },
+    {
+      "name": "OpenCascade (cadquery-ocp)",
+      "version": "7.9.3.1.1",
+      "kind": "CAD kernel",
+      "result": "build-sheet and assembly STEP read; 6 changed files refused"
+    },
+    {
+      "name": "OpenTimelineIO with FFmpeg",
+      "version": "0.18.1",
+      "kind": "library and decoder",
+      "rates": [
+        "24/1",
+        "2997/100",
+        "30000/1001"
+      ],
+      "result": "frames 1005, 1052, 2005 and 2052 decoded at each rate"
+    },
+    {
+      "name": "pymvr with the Python standard library",
+      "version": "1.0.7",
+      "kind": "library",
+      "result": "the A and B stage packages read"
+    },
+    {
+      "name": "BlenderDMX",
+      "result": "not run in this pass"
+    },
+    {
+      "name": "Unity 6 with glTFast",
+      "result": "not run: no installation"
+    },
+    {
+      "name": "Unreal Engine 5 with Interchange",
+      "result": "not run: no installation"
+    },
+    {
+      "name": "Desktop BIM, CAD, editing and lighting console software",
+      "result": "not run: none installed"
+    }
+  ],
+  "commands": [
+    "GODOT=... PYTHON=... bash scripts/receiving/geometry/run.sh . OUT",
+    "GODOT=... bash scripts/receiving/run_godot.sh OUT",
+    "npx playwright test tests/e2e/full-second-revision.spec.ts",
+    "python scripts/receiving/geometry/pair_check.py PACKAGES --self-test",
+    "bash scripts/receiving/run_ifc.sh OUT",
+    "python -I scripts/receiving/check_ifc_site.py OUT",
+    "bash scripts/receiving/run_step_templates.sh OUT",
+    "python scripts/native-cad/verify-assembly.py OUT --self-test",
+    "python -I scripts/receiving/check_editorial.py PACKAGE/edit.otio ffmpeg",
+    "python -I scripts/receiving/check_usd_look.py OUT --self-test",
+    "python -I scripts/receiving/check_usdz.py read FILE",
+    "python -I scripts/receiving/check_film_plan.py OUT"
+  ],
+  "inputs": {
+    "kitCases": "699769a9e3f5fe4b7332229b5f2667136e50c2d1d0c61f5c02bfe058e37f6fa2",
+    "editorialPlans": {
+      "24": "73d37d13a9607b835243b464b060eeda1aaa0a9f86cf8badeb1dc4585d50bc59",
+      "2997": "eb0ef9cc5c5eb1cc37d1c9e673c375e86a1bba508b0a9c2ca0bec47b17a2b64e",
+      "30000": "c03e375654e3a8d248ff58b4fca206b005202fb3ad96b1dc3d7da4586d64ba5b"
+    },
+    "engineSheet": {
+      "scene.glb": "1b76d1f37f7c5bce4cbf087c58a476951fe7f9e5c7ba2412f3ccd59a89daef0c",
+      "collision.glb": "1d440671240e122aa763f0478979a11dfc84032f5823565d7764536b25bafd2a",
+      "unity6/expected.json": "199254d4fb79eb957a71e3b67921fa321da63efcaa7d70cd1ec87b1db28e6644",
+      "ue5/expected.json": "9ed4684ebdc05a794411eba606320327bc4565bd37c23904a46da2e620b2d546"
+    }
+  },
+  "geometry": {
+    "wallCases": 44,
+    "planarParts": {
+      "valid": 800,
+      "refused": 8
+    },
+    "roundParts": {
+      "valid": 512,
+      "refused": 12
+    },
+    "exchangeObjects": 28,
+    "randomWalls": 24,
+    "usdz": {
+      "oneBitChanges": 4000,
+      "readWrongly": 0,
+      "truncationsHeld": 500
+    }
+  },
+  "revisionPair": {
+    "faultsRefused": 26,
+    "A": {
+      "expected": {
+        "speaker": 5,
+        "aperture": 2.0,
+        "m3": 0.3,
+        "seconds": 1,
+        "frame": 24,
+        "sample": 48000
+      },
+      "source": {
+        "sceneId": "scene-b973d9a2-f4bd-4cb7-8c95-da646a003d14",
+        "title": "Three-room exhibition",
+        "sceneRevision": 2,
+        "take": {
+          "id": "take-43af9347",
+          "number": 2,
+          "name": "A"
+        },
+        "snapshotSha256": "7eaab754786efc42f27383e4300a2ffeb605ac00a27cb5fccad1eeaa738157ee"
+      },
+      "archives": {
+        "engine": "effe3c539a5d0a11d04f8dcdffa0c1722bc6584831af89278d887fbb4f45b7d8",
+        "previs": "1f82217f4f2dcec9e1469145af9e76faceea9df5fe7309532167589dd6c1e6f2",
+        "stage": "7493d518b676245656d1a6ba9944d0147b423477d8d5842c5f795ae487d93827",
+        "bim": "76a52b43b67bf29da77fc7200bdd6508effbd0c809af3673a1e431ca503314a3"
+      }
+    },
+    "B": {
+      "expected": {
+        "speaker": 4,
+        "aperture": 2.2,
+        "m3": 0.27,
+        "seconds": 2,
+        "frame": 48,
+        "sample": 96000
+      },
+      "source": {
+        "sceneId": "scene-b973d9a2-f4bd-4cb7-8c95-da646a003d14",
+        "title": "Three-room exhibition",
+        "sceneRevision": 7,
+        "take": {
+          "id": "take-7b5772dd",
+          "number": 3,
+          "name": "B"
+        },
+        "snapshotSha256": "66570361b51209bedab3dc3b89ae7e8b091a77f27e8a8c6dd3c64f5b8ca11e60"
+      },
+      "archives": {
+        "engine": "8e9565555b87bd258dd77777c1b1be3a820c39c20f97f4c4dd8edf5775da7ff9",
+        "previs": "94883ba840074e24d530b07cb1d5829ba7fede0c5c5aaa2c60b7103b719e53ac",
+        "stage": "7949c0bf65dabde5708e43c3757a89c9303e91eaa700b725682a5c20dd9c0d45",
+        "bim": "662e3c97598d1fe4c93148822947c58fa86062791549d1eca3f6ecb2e510c7f5"
+      }
+    },
+    "routeInB": [
+      "visit-arrival",
+      "visit-dwell",
+      "visit-gallery-first",
+      "visit-gallery-return"
+    ],
+    "nativeFrame": "four part feature IDs, equal in A and B (worker/test/native-q1-opening.test.ts)",
+    "takeA": "snapshot digest unchanged after B was made and exported"
+  },
+  "completionOrders": {
+    "files": [
+      "worker/test/completion-orders.test.ts",
+      "worker/test/completion-orders-exhibition.test.ts"
+    ],
+    "seededOrders": {
+      "allFourPackages": 100,
+      "architectureAndEngine": 100
+    },
+    "tests": 14,
+    "passed": 14
+  },
+  "tests": {
+    "worker": {
+      "passed": 533,
+      "failed": 0
+    },
+    "browser": {
+      "passed": 67,
+      "failed": 0,
+      "flaky": 0
+    },
+    "client": {
+      "passed": 68,
+      "failed": 0
+    },
+    "mvrReceipts": {
+      "passed": 43,
+      "failed": 0
+    },
+    "venueAndSpatialReceipts": {
+      "passed": 35,
+      "failed": 0
+    },
+    "gpuContract": {
+      "passed": 99,
+      "failed": 0
+    }
+  },
+  "fabricationPlate": {
+    "analyticMm3": [
+      196858.407346,
+      196858.407346
+    ],
+    "facetedControlMm3": [
+      196894.171459,
+      196894.171459
+    ]
+  },
+  "receipts": {
+    "audio": {
+      "cases": 285,
+      "worked": 277,
+      "byDefinition": 8
+    },
+    "simulation": {
+      "cases": 163,
+      "worked": 118,
+      "byDefinition": 45
+    },
+    "interop": {
+      "cases": 286,
+      "worked": 243,
+      "byDefinition": 43
+    },
+    "wrong": 0,
+    "command": "python3 -I scripts/intelligence/domain/oracles/recompute.py AUDIO.json INTEROP.json SIMULATION.json"
+  },
+  "avSync": {
+    "command": "python3 -I scripts/sound/verify-av-sync.py --ffmpeg /usr/bin/ffmpeg --out OUT",
+    "tool": "ffmpeg version 6.1.1-3ubuntu5",
+    "markers": 10,
+    "offsetSamples": [
+      0,
+      4000
+    ],
+    "toleranceSamples": 0,
+    "sha256": {
+      "reference.mp4": "e3a889fcbb568990f54a7b7829e69c5bd10ff8c5a663ae3089bad9dc888ac09f",
+      "aligned.wav": "cee967fdafe5a4acdca7398a852848d2d228dd1b481522e220e92252c289c3f0",
+      "delayed-4000.wav": "074de7e3afacbd74a69e1b724c09cc60f52e914e9876dca2559d26049677df20"
+    }
+  }
+}

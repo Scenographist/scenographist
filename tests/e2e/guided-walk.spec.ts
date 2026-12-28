@@ -220,3 +220,40 @@ for (const size of [{ width: 667, height: 375 }, { width: 844, height: 390 }, { 
     await expect(walk).toHaveCount(0);
   } finally { await context.close(); }
 });
+
+for (const size of [{ width: 1440, height: 900 }, { width: 320, height: 568 }]) test(`a stop editor left open in another tab cannot remove a view saved from the walk at ${size.width}`, async ({ context }, info) => {
+  test.setTimeout(90_000);
+  await fixtureOwner(context, `guided-walk-two-tabs-${size.width}`);
+  const scene = await stage(context);
+  const names = async () => ((await (await context.request.get(`/api/scenes/${scene.id}/viewpoints`)).json()) as { viewpoints: { name: string }[] }).viewpoints.map((v) => v.name);
+  const advanced = await context.newPage();
+  await advanced.setViewportSize(size);
+  await advanced.goto(`/studio/${scene.id}?workspace=advanced`);
+  await advanced.getByRole('button', { name: 'Viewpoints', exact: true }).click();
+  const editor = advanced.getByTestId('viewpoint-editor');
+  // A phone starts on the plan, which has no camera to keep.
+  if (size.width < 700) await advanced.getByRole('group', { name: 'Scene view' }).getByRole('button', { name: '3D' }).click();
+  await expect(advanced.getByText(/tris · orbit/)).toBeVisible();
+  for (let i = 0; i < 3; i++) await editor.getByRole('button', { name: 'Add this view' }).click();
+  await editor.getByRole('textbox').first().fill('From the editor');
+
+  const guided = await context.newPage();
+  await guided.goto(`/studio/${scene.id}?workspace=guided`);
+  await guided.getByRole('button', { name: 'Walk the stage' }).click();
+  const walk = guided.getByRole('group', { name: 'Walking the scene' });
+  await walk.getByRole('button', { name: 'Save this view for reviewers' }).click();
+  await walk.getByRole('textbox', { name: 'Name' }).fill('From the walk');
+  await walk.getByRole('button', { name: 'Save view' }).click();
+  await expect(walk.getByText('“From the walk” is saved.')).toBeVisible();
+
+  await advanced.bringToFront();
+  await editor.getByRole('button', { name: 'Save stops' }).click();
+  await expect(editor.getByRole('alert')).toContainText('Saved now: From the walk.');
+  // The dock is low, so the refusal has to be brought into sight.
+  await expect(editor.getByText(/The saved stops were changed somewhere else/)).toBeInViewport({ ratio: 0.9 });
+  await info.attach(`refused-${size.width}`, { body: await advanced.screenshot(), contentType: 'image/png' });
+  await expect(editor.getByRole('textbox').first()).toHaveValue('From the editor');
+  expect(await names()).toEqual(['From the walk']);
+  await editor.getByRole('button', { name: 'Discard mine and load the saved stops' }).click();
+  await expect(editor.getByRole('textbox')).toHaveValue('From the walk');
+});
