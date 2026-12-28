@@ -1,6 +1,6 @@
 # Owner packet: what only you can do next
 
-27 December 2026. Six jobs that software work cannot finish, in the order that unblocks the most.
+28 December 2026. Six jobs that software work cannot finish, in the order that unblocks the most.
 Every feature here is built and tested locally with synthetic data, and is **switched off**.
 Nothing on this page has been run on staging or production. Nothing here is an approval.
 
@@ -15,6 +15,10 @@ its numbers (P1 to P29) are used below. Write each answer there or on the issue.
 | 4 | [Stripe in test mode](#4-stripe-in-test-mode) | A Stripe test account | #132, #360 |
 | 5 | [Recovery email](#5-recovery-email) | A sending domain | #844 |
 | 6 | [File scanning](#6-file-scanning) | A scanner you approve | #363 |
+
+**One thing has a date.** World files that still sit with World Labs stop loading on **28 February 2027**. Copying them into
+our storage is built and needs three things from you: a deployment, a check of the account's terms, and an amount of
+storage (`WORLD_COPY_MAX_BYTES`). Steps: [world-copies.md](world-copies.md). The dry run there shows how many there are.
 
 ## 1. Response roles
 
@@ -54,9 +58,10 @@ saving a scene or starting paid work. Admin changes, new review links and new ap
 
 The 90 days are one constant in the code, so another number is a small change before the release.
 
-**Decided (27 December):** when [#943](https://github.com/Scenographist/scenographist/pull/943) goes live, nobody can start an
-object or a world in Studio until you have approved a price for it and both spending limits. The owner accepts that stop.
-Today those starts are not checked against any credits. No price or limit is approved by this.
+**Decided (27 December):** the owner accepts that Studio cannot start an object or a world until a price for it and both
+spending limits are approved. [#943](https://github.com/Scenographist/scenographist/pull/943) does this and is on `main` since
+28 December, so **the next deployment brings the stop**. Until then those starts are not checked against any credits.
+No price or limit is approved by this.
 
 **Before the credit ledger is applied** (migration 0049, [#1465](https://github.com/Scenographist/scenographist/pull/1465)): the
 migration register gives one query that must return no rows. A row means that an account was charged more than it holds,
