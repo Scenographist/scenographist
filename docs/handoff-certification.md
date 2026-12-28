@@ -1,6 +1,6 @@
-# Handoff evidence by requirement, 27 December 2026
+# Handoff evidence by requirement, 28 December 2026
 
-These tables map the acceptance requirements to evidence for the product code of main at `0db85178`. The checks ran from kit commit `e9b1dfb4`, which adds the newer kit steps and the exhibition completion orders to that code and changes no product file. The #382 mesh test came later in the same pull request. The [receipt](receiving/2026-12-27-handoff-certification.json) holds versions, commands, digests and counts.
+These tables map the acceptance requirements to evidence for the product code of main at `109b067e`. The checks ran from kit commit `9f13c905`, which adds the newer kit steps and two test files to that code and changes no product file. The [receipt](receiving/2026-12-28-handoff-certification.json) holds versions, commands, digests and counts.
 
 **Result.** Every check that ran passed. Some software requirements have no check or are not built, and are marked Open. Unity, Unreal, desktop BIM, CAD and editing programs, lighting consoles, physical devices and venues have not been tried. A library that reads a file does not show that an application accepts it.
 
@@ -48,7 +48,7 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #377 | Level of detail attached by itself in Godot | Open | Files are separate. No automatic hookup was tested. |
 | #378 | Volume, bounds, closed boundary, bad outlines refused | Checked | Kit: 800 valid parts exact, 8 invalid refused. `planar-corpus`: 37 cases, including self-crossing and far from the origin. |
 | #378 | Feature IDs stay after an edit, old recipes still work | Checked | `cad-persistence`, `cad-parts` |
-| #378 | Over-budget input names the feature | Open | The error gives the limit or "Invalid input", and no feature. |
+| #378 | Over-budget input names the feature | Checked | `cad-persistence`: six oversized parts, through preview and save. The issue is closed. |
 | #379 | Copies, groups, shared edits, overrides, stale or locked edits | Checked | `native-linked-copies.spec.ts` at two sizes, `client/src/lib/native-composition.test.ts` |
 | #379 | Old world files keep their placement | Checked | `world-placement`, `world-export-placement` |
 | #379 | Exhibition, corridor and film set layouts to start from | Open | Not built. |
@@ -56,8 +56,8 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #380 | One clock in the whole app, and a frame rate the designer can change | Open | Studio and `native/render` still use the first tick rate, and nothing changes a score's frame rate. |
 | #381 | Compatible scheduling and expired leases | Part | `fleet-leases`, `fleet-fairness`, `fleet-recovery` against a local fixture. No machine was used. |
 | #382 | Volume, diameter, tangent and size refusals, mesh budget | Checked | Kit: 512 valid round parts match the circle formulas, 12 invalid refused. `native-cad-kernel`, `cad-bore-editor.spec.ts` |
-| #382 | A material-only edit reuses the shape, a finer mesh keeps the exact hole | Checked | `cad-persistence` |
-| #382 | Shape and mesh revisions are stored apart | Open | A finer mesh changes both digests, so no stored value says the shape is the same. |
+| #382 | A material-only edit reuses the stored mesh, a finer mesh keeps the exact hole | Checked | `cad-persistence` |
+| #382 | Shape and mesh revisions are stored apart | Checked | `cad-persistence`: a finer mesh keeps the shape digest and changes the mesh digest, and a wider hole changes both. |
 | #383 | Large scene cells, loss and recovery | Part | `frozen-cell-preview.spec.ts`, `native-world-cells`. Needs measurements on a physical device. |
 | #389 | Assemblies and STEP | Part | OpenCascade reads three occurrences of two parts and refuses six changed files. No CAD application opened them in this pass. |
 | #445 | Compiled take: fields, IDs, repeat build, corners | Checked | `native-q1-opening`, `native-frozen-take` |
@@ -79,7 +79,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #559 | A claim covers its own aspect only | Checked | `export-receipts` |
 | #559 | A required omission blocks completion | Checked | `export-receipts`, `export-target-status` |
 | #559 | A change of rights expires a claim | Open | Rights are not recorded. See `docs/package-receipts.md`. |
-| #559 | A change of settings, writer profile or environment expires a claim | Part | The code does this. No test fails when it is removed. |
+| #559 | A change of settings, writer profile or environment expires a claim | Checked | `export-receipts`, one case for each reason |
 | #560 | Moved offline, nested layers, same file names | Checked | `portable-usdz`, `portable-handoff`, OpenUSD, OpenTimelineIO |
 | #560 | Missing, ambiguous or oversized files are held | Checked | `portable-handoff`, `portable-usdz` |
 | #560 | A visual-only return is not an editable round trip | Checked | `external-return` |
@@ -92,7 +92,9 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #563 | Three cameras, 10 mm focus line | Checked | `check_film_plan.py`, `film-continuity` |
 | #563 | 1,920 columns at 39 and 40 degrees | Checked | `film-continuity` |
 | #563 | A moved mark affects only its shots | Checked | `film-continuity` |
-| #563 | Shot list as CSV | Open | The film package has `shot-board.json` and `shot-list.pdf`. |
+| #563 | Shot list as CSV | Checked | `shot-list-csv`: `previs/shot-list.csv`, one row per shot, unset values blank |
+| #563 | Take A reopens unchanged after B is approved, with its own focus and notes | Checked | `shot-list-csv` |
+| #563 | The two-shot review screen from the design prompt | Open | Not on main. [#1633](https://github.com/Scenographist/scenographist/pull/1633) builds it. |
 | #564 | 96 frames, missing handles, moved package | Checked | `check_editorial.py` at three rates, `editorial` |
 | #564 | Frame identity and rate decisions | Checked | `editorial` |
 | #564 | A desktop editor opens the timeline | Open | An editing program. |
@@ -119,7 +121,8 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #571 | Tabletop part and assembly | Open | A workshop and a second person. |
 | #572 | One of five finishes, quotes, currencies | Checked | `revision-components`, `project-estimates`, `take-components.spec.ts` |
 | #572 | A kept, guest files hide internal terms | Checked | `project-estimates`, `project-estimates.spec.ts` |
-| #572 | Cost lines tied to components and takes, and a cost for the change from A to B | Open | Not built. |
+| #572 | Cost difference between two versions of an estimate | Checked | `project-estimates` |
+| #572 | Cost lines tied to the components of a take, and an approval step for production | Open | Not built. |
 | #573 | Reconnect, one finding, smaller venue | Checked | `scripts/venue/field.test.mts`, `venue-operations` |
 | #573 | A second operator's reinstall | Open | A person and the installation. |
 | #574 | Pending review, changed conditions, consent | Checked | `venue-operations` |
@@ -132,11 +135,11 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | Issue | Requirement | Result | Evidence |
 | --- | --- | --- | --- |
 | #591 | Versioned receipts with bad inputs refused | Checked | `scripts/intelligence/spatial-receipts`, `schedule-receipts` |
-| #592 | Timing and gain worked out again from the receipt | Checked | Needs [#1570](https://github.com/Scenographist/scenographist/pull/1570), which adds the check: 285 cases, 0 wrong. 8 are definitions. |
+| #592 | Timing and gain worked out again from the receipt | Checked | `recompute.py`: 285 cases, 0 wrong. 8 are definitions. |
 | #593 | MVR and GDTF receipts | Checked | `scripts/intelligence/domain/mvr`: 43 tests with the pinned readers. No receiving application is claimed. |
 | #594 | GPU receipts | Open | Physical GPU results. The software contract passes 99 tests. |
-| #619 | Rendering and simulation oracles | Checked | Needs #1570: 163 cases, 0 wrong. 45 are definitions. |
-| #620 | Audio interoperability oracles | Checked | Needs #1570: 286 cases, 0 wrong. 43 are definitions. |
+| #619 | Rendering and simulation oracles | Checked | `recompute.py`: 163 cases, 0 wrong. 45 are definitions. |
+| #620 | Audio interoperability oracles | Checked | `recompute.py`: 286 cases, 0 wrong. 43 are definitions. |
 | All six | Independent review | Open | A reviewer who did not write them. |
 
 ## Production QA issues
@@ -157,9 +160,9 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 
 No issue was closed by this pass, and none is ready to close on this page alone.
 
-An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. They are the Open and Part rows above.
+An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #378 was completed and closed, and #382 has no open row left. #382 needs one more reading of its full text before it closes.
 
-These have no open software row, but nobody has yet read them against their full issue text: #552, #840, #842, #847, #849, #592, #619 and #620. They need that review first. The first five also need a look at the served build, and the last three need [#1570](https://github.com/Scenographist/scenographist/pull/1570).
+These have no open software row, but nobody has yet read them against their full issue text: #552, #840, #842, #847, #849, #592, #619 and #620. They need that review first. The first five also need a look at the served build.
 
 ## Run the open receivers
 

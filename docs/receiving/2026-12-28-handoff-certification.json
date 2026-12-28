@@ -1,10 +1,10 @@
 {
   "version": 1,
-  "date": "2026-12-27",
+  "date": "2026-12-28",
   "scope": "synthetic-local-unreleased",
-  "productCommit": "0db85178f38cc4c962a9b5da3f63fd409854fb56",
-  "kitCommit": "e9b1dfb49aaf8b05f14831926b02df8750791ebc",
-  "note": "Every run used local synthetic scenes. The kit commit changes tests, test tools and documents only, so the product code is that of productCommit. No receiver outside the list below was run.",
+  "productCommit": "109b067e063e43c8cbf3beaaf1fb5d3a8a249b2d",
+  "kitCommit": "9f13c905b4093ec4def7abb5553b6c3818c1021f",
+  "note": "Every run used local synthetic scenes. The kit commit is that main with this pull request's tests, test tools and documents merged in, so the product code is that of productCommit. No receiver outside the list below was run.",
   "receivers": [
     {
       "name": "Khronos glTF Validator",
@@ -144,21 +144,21 @@
         "sample": 48000
       },
       "source": {
-        "sceneId": "scene-6cf22f70-818e-4740-a271-fb205a545fa2",
+        "sceneId": "scene-b973d9a2-f4bd-4cb7-8c95-da646a003d14",
         "title": "Three-room exhibition",
         "sceneRevision": 2,
         "take": {
-          "id": "take-673d6a48",
+          "id": "take-43af9347",
           "number": 2,
           "name": "A"
         },
-        "snapshotSha256": "f96b0c21ce8dbde1e3812476c8a0d182c8d312200bcbfc355cb97341f9dc48bd"
+        "snapshotSha256": "7eaab754786efc42f27383e4300a2ffeb605ac00a27cb5fccad1eeaa738157ee"
       },
       "archives": {
-        "engine": "67002f0e8ddafa7162a88a6de336b141279232b5a7acd722fd975e55e41909bb",
-        "previs": "e17318dd3727cbd417166d0fb9424be0e77de7381a6d86baf056e38068c2c245",
-        "stage": "7d3b439be677ff470c031ac3719eca59a5df2c5c25ad77b78956a451fdd0f934",
-        "bim": "cb5e66546f8a1d6d46cdf3713e04acaf06245adbc73317b77be6e57167c2d2c4"
+        "engine": "effe3c539a5d0a11d04f8dcdffa0c1722bc6584831af89278d887fbb4f45b7d8",
+        "previs": "1f82217f4f2dcec9e1469145af9e76faceea9df5fe7309532167589dd6c1e6f2",
+        "stage": "7493d518b676245656d1a6ba9944d0147b423477d8d5842c5f795ae487d93827",
+        "bim": "76a52b43b67bf29da77fc7200bdd6508effbd0c809af3673a1e431ca503314a3"
       }
     },
     "B": {
@@ -171,21 +171,21 @@
         "sample": 96000
       },
       "source": {
-        "sceneId": "scene-6cf22f70-818e-4740-a271-fb205a545fa2",
+        "sceneId": "scene-b973d9a2-f4bd-4cb7-8c95-da646a003d14",
         "title": "Three-room exhibition",
         "sceneRevision": 7,
         "take": {
-          "id": "take-7e35d72f",
+          "id": "take-7b5772dd",
           "number": 3,
           "name": "B"
         },
-        "snapshotSha256": "58a78c03e876a6354cce9a254168e90b43f938659b4d36409e87a99869d16145"
+        "snapshotSha256": "66570361b51209bedab3dc3b89ae7e8b091a77f27e8a8c6dd3c64f5b8ca11e60"
       },
       "archives": {
-        "engine": "c9a691e2015e21f2f39419c5ee3a4cb2ba0b81b143af26e472c412dc8aeaa9fc",
-        "previs": "8c687d7515f131d47129f92f6e2fb41e8aef5769692bd6f526ba2a77cdd76a53",
-        "stage": "66bd1fd86fb5a8bcf37fdc9b1d3c7837603136c01d66140fe8646b327263c811",
-        "bim": "cba072186ff8f020ec33988d84c80d47a80c35890949fda356a7f96982fbabf4"
+        "engine": "8e9565555b87bd258dd77777c1b1be3a820c39c20f97f4c4dd8edf5775da7ff9",
+        "previs": "94883ba840074e24d530b07cb1d5829ba7fede0c5c5aaa2c60b7103b719e53ac",
+        "stage": "7949c0bf65dabde5708e43c3757a89c9303e91eaa700b725682a5c20dd9c0d45",
+        "bim": "662e3c97598d1fe4c93148822947c58fa86062791549d1eca3f6ecb2e510c7f5"
       }
     },
     "routeInB": [
@@ -211,20 +211,28 @@
   },
   "tests": {
     "worker": {
-      "passed": 774,
+      "passed": 533,
       "failed": 0
     },
     "browser": {
-      "passed": 80,
+      "passed": 67,
       "failed": 0,
       "flaky": 0
     },
     "client": {
-      "passed": 103,
+      "passed": 68,
       "failed": 0
     },
     "mvrReceipts": {
       "passed": 43,
+      "failed": 0
+    },
+    "venueAndSpatialReceipts": {
+      "passed": 35,
+      "failed": 0
+    },
+    "gpuContract": {
+      "passed": 99,
       "failed": 0
     }
   },
@@ -239,7 +247,6 @@
     ]
   },
   "receipts": {
-    "pullRequest": 1570,
     "audio": {
       "cases": 285,
       "worked": 277,
@@ -256,7 +263,7 @@
       "byDefinition": 43
     },
     "wrong": 0,
-    "dependsOn": "Pull request 1570 adds this check. It is not part of the kit commit."
+    "command": "python3 -I scripts/intelligence/domain/oracles/recompute.py AUDIO.json INTEROP.json SIMULATION.json"
   },
   "avSync": {
     "command": "python3 -I scripts/sound/verify-av-sync.py --ffmpeg /usr/bin/ffmpeg --out OUT",
