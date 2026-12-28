@@ -26,6 +26,8 @@ const call = (path: string, init: RequestInit = {}) => {
 const count = async (sql: string, ...args: unknown[]) =>
   (await env.DB.prepare(sql).bind(...args).first<{ n: number }>())!.n;
 const scenesInProject = () => count("SELECT count(*) AS n FROM scenes WHERE project_id=?", projectId);
+/** A built scene's two writes: its objects, then Take 1 made current. */
+const BUILT_OPS = 2;
 const opsFor = (sceneId: string) => count("SELECT count(*) AS n FROM scene_operations WHERE scene_id=?", sceneId);
 
 async function draftWith(edit: (rows: Record<string, any>[]) => void) {
@@ -79,7 +81,7 @@ it("confirms a designer-edited quantity as that many distinct, in-bounds objects
   const after = (await (await call(`/api/breakdowns/${draft.id}`)).json()) as Read;
   expect(after).toMatchObject({ status: "confirmed", sceneId: scene.id });
   expect(after.summary.elementCount).toBe(reload.objects.length);
-  expect(await opsFor(scene.id)).toBe(1);
+  expect(await opsFor(scene.id)).toBe(BUILT_OPS);
   expect(calls).toBe(1);
 });
 
@@ -107,7 +109,7 @@ it("refuses a confirmation the venue cannot hold without writing a scene, then c
   expect(scene.objects).toHaveLength(7);
   expect(inside(scene)).toBe(true);
   expect(await scenesInProject()).toBe(1);
-  expect(await opsFor(scene.id)).toBe(1);
+  expect(await opsFor(scene.id)).toBe(BUILT_OPS);
 });
 
 it("answers a retry after a lost acknowledgement, and a concurrent confirm, with the one scene and the same object ids", async () => {
@@ -131,7 +133,7 @@ it("answers a retry after a lost acknowledgement, and a concurrent confirm, with
   expect(again.objects.map((o) => o.id)).toEqual(winner.objects.map((o) => o.id));
   expect(again.revision).toBe(winner.revision);
   expect(await scenesInProject()).toBe(1);
-  expect(await opsFor(winner.id)).toBe(1);
+  expect(await opsFor(winner.id)).toBe(BUILT_OPS);
 });
 
 it("refuses to rebuild a confirmed blockout whose scene was later deleted", async () => {

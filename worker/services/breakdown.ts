@@ -1,5 +1,7 @@
+import { publishChange } from "./feed";
 import { liveScene } from "../db/deleted";
 import { briefLengthRefusal } from "../../shared/brief-policy";
+import { withoutDrawing } from "../../shared/drawing/document";
 import { inputBytes, inputTooLarge, MODEL_INPUT_BYTES } from "./model-input";
 import {
   modelBreakdownSchema,
@@ -15,6 +17,7 @@ import { assistanceModelDecision, MANUAL_NEXT_STEP, type AssistanceRole } from "
 import { gatewayOptions } from "./generation";
 import { assertProvider } from "./providers";
 import { sceneRequest } from "./scene";
+import { ensureFirstTake } from "./takes";
 import { CREDIT, priceFor } from "./pricing";
 import { validateBreakdownReferences } from "./breakdown-references";
 import { MAX_SCENE_OBJECTS } from "../../shared/scene";
@@ -239,7 +242,9 @@ async function referenceImages(env: Env, keys: string[]) {
     if (!object || object.size > MAX_VISION_IMAGE_BYTES)
       throw new ApiError(400, "Reference image changed or is no longer available");
     const type = object.httpMetadata?.contentType ?? "";
-    const bytes = new Uint8Array(await object.arrayBuffer());
+    // A sketch's PNG also holds its strokes, erased ones too. The model gets only the picture.
+    const bytes = withoutDrawing(new Uint8Array(await object.arrayBuffer()));
+    if (!bytes) throw new ApiError(400, "This drawing's file is damaged, so its picture cannot be sent. Save the drawing again.");
     let binary = "";
     for (let i = 0; i < bytes.length; i += 0x8000)
       binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -350,12 +355,13 @@ export async function runBreakdown(
       )
       .run();
     if (!accepted.meta.changes) throw new ApiError(409, "The breakdown run changed; its late response was discarded");
+    await publishChange(env, record.user_id, { topic: "breakdown", id, status: "draft" });
   } catch (error) {
     const failure =
       error instanceof ApiError
         ? error
         : new ApiError(502, "Could not validate the model breakdown");
-    await env.DB.prepare(
+    const failed = await env.DB.prepare(
       "UPDATE breakdowns SET status='failed',duration_ms=?,error=?,updated_at=? WHERE id=? AND user_id=? AND status='working' AND updated_at=?",
     )
       .bind(
@@ -367,6 +373,7 @@ export async function runBreakdown(
         record.updated_at,
       )
       .run();
+    if (failed.meta.changes) await publishChange(env, record.user_id, { topic: "breakdown", id, status: "failed" });
     // A refusal by the model list or runtime policy keeps its capability and reason next to the run id.
     const refused = failure.details as { capability?: string; reason?: string } | undefined;
     throw new ApiError(failure.status, failure.message, {
@@ -410,6 +417,7 @@ export async function recoverBreakdown(
       const r = await env.DB.prepare(`UPDATE breakdowns SET status='confirmed', updated_at=? ${guard}`)
         .bind(time, record.id, record.user_id, record.updated_at)
         .run();
+      if (r.meta.changes) await ensureFirstTake(env, record.user_id, record.scene_id);
       return !!r.meta.changes;
     }
     if (scene) await sceneRequest(env, record.user_id, record.scene_id, "/delete", "DELETE");

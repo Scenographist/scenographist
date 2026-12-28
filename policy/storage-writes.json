@@ -15,6 +15,7 @@
     { "file": "worker/routes/project-estimates.ts", "writes": 1, "source": "app", "what": "project estimate version JSON after schema validation, content-addressed" },
     { "file": "worker/services/billing-checkout.ts", "writes": 2, "source": "app", "what": "checkout attempt record" },
     { "file": "worker/services/cad-design.ts", "writes": 1, "source": "app", "what": "mesh built from a validated recipe" },
+    { "file": "worker/services/native-take-files.ts", "writes": 1, "source": "app", "what": "copies of the files a frozen take needs, stored once a project by SHA-256" },
     { "file": "worker/services/native-takes.ts", "writes": 3, "source": "app", "what": "frozen take files, content-addressed" },
     { "file": "worker/routes/export-receipts.ts", "writes": 2, "source": "app", "what": "package receipt and its revocation, JSON after schema validation, written once per number" },
     { "file": "worker/services/export/limitations.ts", "writes": 1, "source": "app", "what": "limitations of a finished package, JSON after schema validation, written once" },

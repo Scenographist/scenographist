@@ -33,6 +33,7 @@ import materialRoutes from "./routes/materials";
 import authRoutes from "./routes/auth";
 import adminRoutes from "./routes/admin";
 import fleetRoutes from "./routes/fleet";
+import { requestSize } from "./middleware/bodyLimit";
 import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
@@ -51,8 +52,10 @@ import billingRoutes from "./routes/billing";
 import generationRoutes from "./routes/generation";
 import dressRoutes from "./routes/dress";
 import takeRoutes from "./routes/takes";
+import sceneFromTakeRoutes from "./routes/scene-from-take";
 import publicationRoutes from "./routes/publications";
 import { createCommandRoutes } from "./routes/commands";
+import live from "./routes/live";
 import requests from "./routes/requests";
 import worldRoutes from "./routes/worlds";
 import { createPartRoutes } from "./routes/parts";
@@ -95,7 +98,7 @@ export function createApp(
   app.use("*", async (c, next) => {
     // A DO 101 has immutable headers; security headers apply to HTTP, not upgrades.
     if (
-      /^\/api\/(scenes|review)\/[^/]+\/live$/.test(c.req.path) &&
+      /^\/api\/(feed|(scenes|review)\/[^/]+\/live)$/.test(c.req.path) &&
       c.req.header("Upgrade")?.toLowerCase() === "websocket"
     )
       return next();
@@ -125,6 +128,7 @@ export function createApp(
    * unless someone remembered to add a check, and nobody ever did.
    */
   app.use("/api/*", requireAuth);
+  app.use("/api/*", requestSize);
   app.use("/api/*", requireShownAccount);
 
   /**
@@ -219,8 +223,10 @@ export function createApp(
   app.route("/", materialRoutes);
   app.route("/", dressRoutes);
   app.route("/", takeRoutes);
+  app.route("/", sceneFromTakeRoutes);
   app.route("/", publicationRoutes);
   app.route("/", createCommandRoutes(commandModel));
+  app.route("/", live);
   app.route("/", requests);
   app.route("/", worldRoutes);
   app.route("/", hostFileRoutes);
@@ -256,6 +262,7 @@ const app = createApp(undefined, jobServices);
 export { SceneGraph } from "./durable/SceneGraph";
 export { GenerationJob } from "./durable/GenerationJob";
 export { WithdrawalLog } from "./durable/WithdrawalLog";
+export { UserFeed } from "./durable/UserFeed";
 
 export default {
   fetch: app.fetch,
