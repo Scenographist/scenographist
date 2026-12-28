@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { Suspense, useEffect } from "react";
 import { useLocation } from "wouter";
 import { registerShortcut } from "@/lib/shortcuts";
 import { hideResetToken, readResetToken } from "@/lib/reset-token";
@@ -43,20 +43,20 @@ const ProjectDetail = lazyRoute(() => import("@/pages/project-detail"));
 const FilesPage = lazyRoute(() => import("@/pages/files"));
 const TasksPage = lazyRoute(() => import("@/pages/tasks"));
 const ProjectDeliveries = lazyRoute(() => import("@/pages/project-deliveries"));
-const ProjectEstimates = lazy(() => import("@/pages/project-estimates"));
+const ProjectEstimates = lazyRoute(() => import("@/pages/project-estimates"));
 // The board loads when it is asked for: from a photo in Files, or from Sketch in New scene.
-const DrawPage = lazy(() => import("@/pages/draw"));
+const DrawPage = lazyRoute(() => import("@/pages/draw"));
 // Development-only component gallery (#4); tree-shaken from production builds.
-const GalleryPage = import.meta.env.DEV ? lazy(() => import("@/pages/gallery")) : null;
+const GalleryPage = import.meta.env.DEV ? lazyRoute(() => import("@/pages/gallery")) : null;
 // Development-only #156 field-mode prototype; not shipped until #158 is signed off.
-const FieldModePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/field-mode-prototype")) : null;
+const FieldModePrototype = import.meta.env.DEV ? lazyRoute(() => import("@/pages/field-mode-prototype")) : null;
 const HelpPage = lazyRoute(() => import("@/pages/help"));
-const GuidesPage = lazy(() => import("@/pages/guides"));
-const QueuePausePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/queue-pause-prototype")) : null;
+const GuidesPage = lazyRoute(() => import("@/pages/guides"));
+const QueuePausePrototype = import.meta.env.DEV ? lazyRoute(() => import("@/pages/queue-pause-prototype")) : null;
 const ReviewPage = lazyRoute(() => import("@/pages/review"));
 const PackagePage = lazyRoute(() => import("@/pages/package"));
 // Operations console (#129): loaded only when /admin is opened.
-const AdminPage = lazy(() => import("@/pages/admin"));
+const AdminPage = lazyRoute(() => import("@/pages/admin"));
 
 interface HeaderActions {
   title?: string;
@@ -95,8 +95,9 @@ function NewSceneRoute({ input }: { input?: NewSceneInput }) {
 }
 
 function Router() {
+  const [location] = useLocation();
   return (
-    <ErrorBoundary>
+    <ErrorBoundary resetKey={location}>
       <Switch>
         <Route path="/">
           <Redirect to="/dashboard" />
@@ -296,12 +297,12 @@ function AppContent() {
 
   // Public guides and review links are matched before the session and sidebar.
   const guide = /^\/guides(?:\/([a-z0-9-]+))?\/?$/.exec(location);
-  if (guide) return <ErrorBoundary><Suspense fallback={<p role="status">Opening guide…</p>}><GuidesPage chapter={guide[1]} /></Suspense></ErrorBoundary>;
+  if (guide) return <ErrorBoundary resetKey={location}><Suspense fallback={<p role="status">Opening guide…</p>}><GuidesPage chapter={guide[1]} /></Suspense></ErrorBoundary>;
 
   const review = /^\/review\/([^/]+)\/?$/.exec(location);
   if (review) {
     return (
-      <ErrorBoundary>
+      <ErrorBoundary resetKey={location}>
         <NoIndex />
         <Suspense
           fallback={
@@ -416,10 +417,14 @@ function AppContent() {
 }
 
 function App() {
+  const [location] = useLocation();
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
-        <AppContent />
+        {/* The last net: whatever no closer boundary caught says so, instead of leaving a blank window. */}
+        <ErrorBoundary resetKey={location}>
+          <AppContent />
+        </ErrorBoundary>
       </ThemeProvider>
     </QueryClientProvider>
   );
