@@ -225,6 +225,8 @@ const FREE = new Set([
   // Reads a written request and says what it asks for. It starts, prices and stores nothing.
   "POST /api/requests",
   "POST /api/tasks",
+  // Another scene in a project one already has, from one's own take. It copies no file and starts no job.
+  "POST /api/takes/:id/scene",
   "POST /api/breakdowns/manual",
   "POST /api/breakdowns/deterministic",
   "POST /api/animate",
