@@ -28,7 +28,7 @@ export function PartState({ query, what, again = false }: { query: UseQueryResul
           onClick={(event) => {
             if (query.isFetching) return;
             // This button goes while the list is read again; its heading stays.
-            event.currentTarget.closest<HTMLElement>("section, header")?.querySelector<HTMLElement>("h1, h2")?.focus();
+            event.currentTarget.closest<HTMLElement>("section, header, details")?.querySelector<HTMLElement>("h1, h2, summary")?.focus();
             void query.refetch();
           }}
         >

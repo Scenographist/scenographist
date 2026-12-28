@@ -4,6 +4,7 @@ import { authSlot, fixtureOwner } from './fixture-auth';
 import { homeHeading, openAllScenes } from './home';
 import { briefField, expectProject, form, sheet } from './new-scene';
 import type { SceneObjectInput } from '../../shared/scene';
+import { readCursor, takePage, titleHas } from '../../shared/paging';
 import type { DashboardScene } from '../../shared/schema';
 
 // The Studio home at every size it is used at: what a returning person and a
@@ -114,7 +115,7 @@ test('the old addresses open the right part of the home, keep their query and le
   await page.goto('/files');
   await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
   // The project list, slower than the page: its heading still ends at the top, with the focus.
-  await page.route('**/api/dashboard/scenes', async (route) => { await new Promise((r) => setTimeout(r, 800)); await route.continue(); });
+  await page.route(/\/api\/dashboard\/scenes(\?|$)/, async (route) => { await new Promise((r) => setTimeout(r, 800)); await route.continue(); });
   await page.goto('/projects?from=mail');
   await expect(page).toHaveURL(/\/dashboard\?from=mail&show=projects$/);
   const projects = page.getByRole('region', { name: 'Projects · 8' });
@@ -149,7 +150,7 @@ test('a scene list that arrives while the person types takes neither the focus n
   await made(context, 'Gallery study', [['Gallery A', 12, 8]]);
   let answer!: () => void;
   const held = new Promise<void>((resolve) => { answer = resolve; });
-  await page.route('**/api/dashboard/scenes', async (route) => { await held; await route.continue(); });
+  await page.route(/\/api\/dashboard\/scenes(\?|$)/, async (route) => { await held; await route.continue(); });
   await page.goto('/dashboard?show=scenes');
   await expect(page.getByRole('status', { name: 'Loading scenes' })).toBeVisible();
   const box = page.getByRole('textbox', { name: 'Describe a new scene' });
@@ -226,27 +227,130 @@ test('all projects have search, filters and both layouts at every size, by keybo
   }
 });
 
-test('hundreds of projects and scenes stay quick to search', async ({ page, context }) => {
-  test.setTimeout(120_000);
-  await fixtureOwner(context, 'studio-home-many');
-  await made(context, 'Gallery study', [['Gallery A', 12, 8]]);
-  const [project] = await (await context.request.get('/api/projects')).json() as { id: string }[];
+/** Both long lists with 400 rows made from one real row each, in the server's own pages. */
+async function hundreds(page: Page, context: BrowserContext, group: string) {
+  await fixtureOwner(context, group);
+  if (!(await (await context.request.get('/api/projects')).json() as unknown[]).length) await made(context, 'Gallery study', [['Gallery A', 12, 8]]);
+  const [project] = await (await context.request.get('/api/projects')).json() as { id: string; updatedAt: string }[];
   const [scene] = await (await context.request.get('/api/dashboard/scenes')).json() as DashboardScene[];
-  const many = <T extends { id: string }>(one: T, word: string) => Array.from({ length: 400 }, (_, i) => ({ ...one, id: `${one.id}-${i}`, title: `${word} ${i}` }));
-  const asked: string[] = [];
-  await page.route('**/api/projects', (route) => { asked.push('projects'); return route.fulfill({ json: many(project, 'Hall') }); });
-  await page.route('**/api/dashboard/scenes', (route) => route.fulfill({ json: many(scene, 'Room') }));
+  const asked: string[] = [], state = { fail: false };
+  for (const [path, one, word] of [['/api/projects', project, 'Hall'], ['/api/dashboard/scenes', { ...scene, projectId: `${project.id}-0` }, 'Room']] as const) {
+    const rows = Array.from({ length: 400 }, (_, i) => ({ ...one, id: `${one.id}-${i}`, title: `${word} ${i}`, at: new Date(Date.parse(one.updatedAt) - i * 60_000).toISOString() })).map((row) => ({ ...row, updatedAt: row.at }));
+    await page.route((url) => url.pathname === path, (route) => {
+      const { searchParams: query, search } = new URL(route.request().url());
+      asked.push(path + search);
+      if (state.fail) return route.fulfill({ status: 503, json: { error: 'Synthetic outage' } });
+      const cursor = query.get('cursor');
+      return route.fulfill({ json: { ...takePage(rows.filter((row) => titleHas(row.title, query.get('q') ?? undefined)), Number(query.get('limit')), cursor ? readCursor(cursor) : null), formats: [] } });
+    });
+  }
+  return { asked, state };
+}
+
+test('hundreds of projects and scenes open and are searched with few requests', async ({ page, context }) => {
+  test.setTimeout(120_000);
+  const { asked } = await hundreds(page, context, 'studio-home-many');
+  const calls: string[] = [];
+  page.on('request', (request) => { const url = new URL(request.url()); if (url.pathname.startsWith('/api/')) calls.push(url.pathname + url.search); });
   await page.goto('/dashboard?show=projects');
   const projects = page.getByRole('region', { name: 'Projects · 400' });
-  await expect(projects.getByRole('listitem')).toHaveCount(400);
+  await expect(projects.getByRole('listitem')).toHaveCount(24);
+  await expect(page.getByTestId('all-scenes').locator('summary')).toHaveText('All scenes (400)');
   await atTop(page, 'Projects · 400');
+  // One page of each list; the rail and Commands add no list of their own.
+  expect(asked.sort()).toEqual(['/api/dashboard/scenes?limit=24', '/api/projects?limit=24']);
+  expect(calls.length, calls.join(' ')).toBeLessThanOrEqual(9);
   await projects.getByRole('searchbox').focus();
   const started = Date.now();
   await page.keyboard.type('hall 399');
   await expect(projects.getByRole('listitem')).toHaveCount(1);
   expect(Date.now() - started).toBeLessThan(8000);
   await expect(projects.getByTestId('projects-total')).toHaveText(/^1 of 400 projects · /);
-  expect(asked).toHaveLength(1);
+  expect(asked.at(-1)).toBe('/api/projects?limit=24&q=hall+399');
+});
+
+test('Show more works by keyboard at every size, keeps the focus and what is shown, and is tried again after a failure', async ({ page, context }) => {
+  test.setTimeout(240_000);
+  const { state } = await hundreds(page, context, 'studio-home-more');
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    await page.goto('/dashboard?show=projects');
+    const projects = page.getByRole('region', { name: 'Projects · 400' }), items = projects.getByRole('listitem');
+    const more = projects.getByRole('button', { name: 'Show more projects' }), said = projects.getByTestId('projects-shown');
+    await expect(items).toHaveCount(24);
+    await expect(said).toHaveText('24 of 400 projects shown');
+    await more.focus();
+    await page.keyboard.press('Enter');
+    await expect(items).toHaveCount(48);
+    await expect(more).toBeFocused();
+    await expect(said).toHaveText('48 of 400 projects shown');
+    // The page stays where it was, so what was added is what is seen.
+    await expect(items.nth(24)).toBeInViewport();
+    await sound(page, `more ${width}x${height}`);
+    state.fail = true;
+    await page.keyboard.press('Enter');
+    await expect(projects.getByRole('alert')).toContainText('More projects could not be read. Synthetic outage');
+    await expect(items).toHaveCount(48);
+    const retry = projects.getByRole('button', { name: 'Retry reading more projects' });
+    await expect(retry).toBeFocused();
+    await sound(page, `more failed ${width}x${height}`);
+    state.fail = false;
+    await page.keyboard.press('Enter');
+    await expect(items).toHaveCount(72);
+    await expect(projects.getByRole('alert')).toHaveCount(0);
+    if (width === 1440) {
+      await page.setViewportSize({ width, height: 2100 });
+      await page.goto('/dashboard?show=projects');
+      await expect(said).toBeVisible();
+      await picture(page, 'paged-home-1440');
+    }
+  }
+});
+
+test('long lists on the server: every project and scene is reached, a project is marked completed and taken back', async ({ page, context }) => {
+  test.setTimeout(180_000);
+  await fixtureOwner(context, 'studio-home-pages');
+  await made(context, 'Stage left', Array.from({ length: 26 }, (_, i) => [`Room ${i + 1}`, 8, 6] as [string, number, number]));
+  for (let i = 1; i <= 25; i++) await made(context, `Hall ${i}`, []);
+  const scenes = await (await context.request.get('/api/dashboard/scenes')).json() as DashboardScene[];
+  await page.goto('/dashboard?show=scenes');
+  const all = page.getByTestId('all-scenes'), cards = all.locator('[data-testid^="scene-card-"]');
+  await expect(cards).toHaveCount(24);
+  // The oldest scene is edited elsewhere before its page is read: it is shown once, and none is missing.
+  expect((await context.request.patch(`/api/scenes/${scenes[25].id}`, { data: { title: 'Room one' } })).ok()).toBe(true);
+  await all.getByRole('button', { name: 'Show more scenes' }).press('Enter');
+  await expect(page.getByTestId('resume').getByRole('heading', { name: 'Room one' })).toBeVisible();
+  const last = all.getByRole('button', { name: 'Show more scenes' });
+  if (await last.count()) await last.press('Enter');
+  await expect(cards).toHaveCount(26);
+  expect(new Set(await cards.evaluateAll((list) => list.map((card) => (card as HTMLElement).dataset.testid))).size).toBe(26);
+  await expect(page.getByTestId('scenes-shown')).toBeFocused();
+  // Beside the list, Commands finds a scene by name among all of them.
+  await page.getByRole('button', { name: /^Open commands/ }).click();
+  await page.getByPlaceholder('Find a command').fill('room 26');
+  await expect(page.getByRole('dialog', { name: 'Commands' }).getByRole('option', { name: /^Room 26/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.goto('/dashboard?show=projects');
+  const projects = page.getByTestId('home-projects'), items = projects.getByRole('listitem');
+  await expect(items).toHaveCount(24);
+  // Hall 1 is on no page yet; the server finds it.
+  await projects.getByRole('searchbox').fill('hall 1');
+  await expect(items).toHaveCount(11);
+  await projects.getByRole('button', { name: 'Actions for Hall 1', exact: true }).press('Enter');
+  await page.getByRole('menuitem', { name: 'Mark completed' }).press('Enter');
+  await expect(items.first()).toContainText('Completed');
+  await expect(projects.getByRole('button', { name: 'Actions for Hall 1', exact: true })).toBeFocused();
+  await projects.getByLabel('Filter by status').selectOption('completed');
+  await expect(items).toHaveCount(1);
+  await sound(page, 'completed');
+  await projects.getByRole('link', { name: 'Hall 1', exact: true }).click();
+  await expect(page.locator('main').getByText('· Completed')).toBeVisible();
+  await page.getByRole('button', { name: 'Project options' }).click();
+  await page.getByRole('menuitem', { name: 'Mark active' }).click();
+  await expect(page.locator('main').getByText('· Completed')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Project options' })).toBeFocused();
+  await sound(page, 'project');
 });
 
 test('a first visit asks what to make, and its answer opens the free review, at every size', async ({ page, context }) => {
@@ -274,7 +378,7 @@ test('projects that cannot be read hide nothing else, and are read again alone',
   await fixtureOwner(context, 'studio-home-down');
   await made(context, 'Gallery study', [['Gallery A', 12, 8]]);
   let fail = true;
-  await page.route('**/api/projects', (route) => fail ? route.fulfill({ status: 503, json: { error: 'Synthetic outage' } }) : route.continue());
+  await page.route(/\/api\/projects(\?|$)/, (route) => fail ? route.fulfill({ status: 503, json: { error: 'Synthetic outage' } }) : route.continue());
   await page.goto('/dashboard');
   await expect(page.getByTestId('resume')).toBeVisible();
   const projects = page.getByTestId('home-projects');

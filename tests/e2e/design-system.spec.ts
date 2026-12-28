@@ -73,7 +73,7 @@ async function seeded(context: BrowserContext, group: string) {
 test('Projects are read again after a failure, and Commands takes the keyboard focus', async ({ page, context }) => {
   await seeded(context, 'recovery');
   let failProjects = true;
-  await page.route('**/api/projects', (route) => failProjects ? route.fulfill({ status: 503, body: JSON.stringify({ error: 'Project store unavailable' }) }) : route.continue());
+  await page.route(/\/api\/projects(\?|$)/, (route) => failProjects ? route.fulfill({ status: 503, body: JSON.stringify({ error: 'Project store unavailable' }) }) : route.continue());
   await page.goto('/projects');
   await expect(page.getByTestId('home-projects').getByRole('alert')).toContainText('Your projects could not be read.');
   failProjects = false;

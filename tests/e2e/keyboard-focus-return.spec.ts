@@ -104,7 +104,7 @@ for (const { width, height, motion } of [{ width: 1440, height: 900, motion: 'no
       const more = page.getByTestId('button-more');
       let arrive!: () => void;
       const listed = new Promise<void>(resolve => { arrive = resolve; });
-      await page.route('**/api/dashboard/scenes', async route => { await listed; await route.continue(); });
+      await page.route(/\/api\/dashboard\/scenes(\?|$)/, async route => { await listed; await route.continue(); });
       await tabTo(page, more);
       await page.keyboard.press('g');
       await page.keyboard.press('f');
@@ -159,7 +159,7 @@ for (const { width, height, motion } of [{ width: 1440, height: 900, motion: 'no
       await studio(page, context, `focus-scenes-${width}`);
       let arrive!: () => void;
       const listed = new Promise<void>(resolve => { arrive = resolve; });
-      await page.route('**/api/dashboard/scenes', async route => { await listed; await route.continue(); });
+      await page.route(/\/api\/dashboard\/scenes(\?|$)/, async route => { await listed; await route.continue(); });
       await page.goto('/files');
       await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
       await run(page, 'Go to Studio');

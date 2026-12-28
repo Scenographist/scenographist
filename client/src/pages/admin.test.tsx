@@ -6,6 +6,7 @@ import axe from "axe-core";
 import { queryClient } from "@/lib/queryClient";
 import { safeText } from "@/components/admin/api";
 import App from "@/App";
+import { answerPaged } from "@/test/paged-answer";
 
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -102,7 +103,7 @@ function serve(admin: Handler, user: object | null = me(true)) {
         adminInits.push(init);
         return admin(url, adminCalls.length, init);
       }
-      return Response.json([]);
+      return answerPaged(String(input), () => Response.json([]));
     }),
   );
 }

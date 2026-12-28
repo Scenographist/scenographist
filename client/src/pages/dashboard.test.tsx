@@ -8,6 +8,7 @@ import { handleShortcut, useShortcuts } from "@/lib/shortcuts";
 import { NewSceneSheet } from "@/components/new-scene/new-scene-sheet";
 import { CommandPalette } from "@/components/command-palette";
 import type { DashboardScene } from "@shared/schema";
+import { answerPaged } from "@/test/paged-answer";
 import Dashboard from "./dashboard";
 
 // cmdk measures its list; jsdom has neither API.
@@ -20,6 +21,10 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+
+/** Both long lists are asked for in pages; the tests give whole ones. */
+const stubFetch = (answer: (url: string, init?: RequestInit) => Promise<Response>) =>
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => answerPaged(url, (path) => answer(path, init))));
 
 const scene = (over: Partial<DashboardScene>): DashboardScene => ({
   id: "s1",
@@ -45,20 +50,17 @@ const price = { state: "known", credits: 1, usd: 0.02, unit: "credits", minutes:
 
 let account = "account-a";
 function serve(scenes: DashboardScene[] | "fail", calls: string[] = []) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
-      calls.push(url);
-      if (url === "/api/auth/user") return Response.json({ id: account, email: `${account}@example.test` });
-      if (url === "/api/dashboard/scenes")
-        return scenes === "fail" ? Response.json({ error: "Database unavailable" }, { status: 503 }) : Response.json(scenes);
-      if (url === "/api/dashboard/needs-you") return Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } });
-      if (url === "/api/usage/scenes") return Response.json({ available: false, unit: null, rows: [] });
-      if (url === "/api/projects") return Response.json([{ id: "p1", title: "Opera" }]);
-      if (url.startsWith("/api/breakdowns/price")) return Response.json(price);
-      return new Response("not found", { status: 404 });
-    }),
-  );
+  stubFetch(async (url: string) => {
+    calls.push(url);
+    if (url === "/api/auth/user") return Response.json({ id: account, email: `${account}@example.test` });
+    if (url === "/api/dashboard/scenes")
+      return scenes === "fail" ? Response.json({ error: "Database unavailable" }, { status: 503 }) : Response.json(scenes);
+    if (url === "/api/dashboard/needs-you") return Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } });
+    if (url === "/api/usage/scenes") return Response.json({ available: false, unit: null, rows: [] });
+    if (url === "/api/projects") return Response.json([{ id: "p1", title: "Opera" }]);
+    if (url.startsWith("/api/breakdowns/price")) return Response.json(price);
+    return new Response("not found", { status: 404 });
+  });
   return calls;
 }
 function renderDashboard(extra?: React.ReactNode) {
@@ -88,6 +90,9 @@ async function openAllScenes() {
   return all;
 }
 
+/** The server counts and filters, so what a filter found comes with its answer. */
+const counted = (text: string) => waitFor(() => expect(screen.getByTestId("scene-count").textContent).toBe(text));
+
 it("shows the handoff formats on each card in API order, or a dash when none", async () => {
   serve(fourScenes);
   renderDashboard();
@@ -111,14 +116,14 @@ it("finds scenes by name in All scenes, with / to reach the field and X to clear
   expect(all.open).toBe(true);
   const title = fourScenes[0].title;
   fireEvent.change(field, { target: { value: `  ${title.toUpperCase()} ` } });
-  expect(screen.getByTestId("scene-count").textContent).toBe("1 of 4 scenes");
+  await counted("1 of 4 scenes");
   expect(screen.getByTestId(`scene-card-${fourScenes[0].id}`)).toBeTruthy();
   expect((screen.getByTestId("all-scenes") as HTMLDetailsElement).open).toBe(true);
   fireEvent.change(field, { target: { value: "zz-none" } });
-  expect(screen.getByTestId("all-scenes").textContent).toContain("No scenes match “zz-none”.");
+  await screen.findByText("No scenes match “zz-none”.");
   // Typing x in the field is text; on the page it clears.
   key("x", field);
-  expect(screen.getByTestId("scene-count").textContent).toBe("0 of 4 scenes");
+  await counted("0 of 4 scenes");
   // Clear filters goes with its message; the field has the focus instead of the page.
   const clear = within(all).getByRole("button", { name: "Clear filters" });
   clear.focus();
@@ -140,22 +145,22 @@ it("counts filtered scenes and clears filters with the button, the no-match mess
   expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
 
   fireEvent.change(screen.getByLabelText("Filter by discipline"), { target: { value: "interior" } });
-  expect(screen.getByTestId("scene-count").textContent).toBe("1 of 4 scenes");
+  await counted("1 of 4 scenes");
   expect(screen.queryByTestId("scene-card-a")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Clear" }));
   expect(screen.getByTestId("scene-count").textContent).toBe("4 of 4 scenes");
 
   fireEvent.change(screen.getByLabelText("Filter by discipline"), { target: { value: "film" } });
-  expect(screen.getByText("No scenes match these filters.")).toBeTruthy();
+  expect(await screen.findByText("No scenes match these filters.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
   expect(screen.getByTestId("scene-count").textContent).toBe("4 of 4 scenes");
 
   fireEvent.change(screen.getByLabelText("Filter by stage"), { target: { value: "brief" } });
   fireEvent.change(screen.getByLabelText("Handoff formats"), { target: { value: "IFC4" } });
-  expect(screen.getByTestId("scene-count").textContent).toBe("0 of 4 scenes");
+  await counted("0 of 4 scenes");
   // X is ignored while typing in the brief, even with a filter active.
   key("x", await openBrief());
-  expect(screen.getByTestId("scene-count").textContent).toBe("0 of 4 scenes");
+  await counted("0 of 4 scenes");
   key("x");
   expect(screen.getByTestId("scene-count").textContent).toBe("4 of 4 scenes");
   expect((screen.getByLabelText("Filter by stage") as HTMLSelectElement).value).toBe("all");
@@ -233,8 +238,8 @@ it.each([
   ["an HTML page", () => new Response("<html>Bad gateway</html>", { status: 502 }), "Scenographist is not answering right now."],
   ["no reply", () => Promise.reject(new TypeError("Failed to fetch")), "Scenographist could not be reached. Check your connection."],
 ])("says why a list failed in plain words for %s", async (_name, answer, text) => {
-  vi.stubGlobal("fetch", vi.fn(async (url: string) =>
-    url === "/api/auth/user" ? Response.json({ id: "account-plain", email: "account-plain@example.test" }) : answer()));
+  stubFetch(async (url: string) =>
+    url === "/api/auth/user" ? Response.json({ id: "account-plain", email: "account-plain@example.test" }) : answer());
   renderDashboard();
   const failed = await screen.findByTestId("scenes-failed");
   expect(failed.textContent).toContain(text);
@@ -282,10 +287,10 @@ it.each([
   const answer = fetch;
   let arrive!: () => void;
   const listed = new Promise<void>((resolve) => { arrive = resolve; });
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+  stubFetch(async (url: string) => {
     if (url === "/api/dashboard/scenes") await listed;
     return answer(url);
-  }));
+  });
   render(<main><button data-testid="opener">Opener</button><CommandPalette /></main>);
   renderDashboard();
   if (fromControl) screen.getByTestId("opener").focus();
@@ -432,7 +437,7 @@ it("keeps a resumed draft's details, size and project while the person works els
     fields: { audience, access: "Step-free" }, fixedDimensions: { width: 12, depth: 8, height: 4 } });
   const drafts: Record<string, ReturnType<typeof draft>> = { opera: draft("opera", longBrief, "Families"), fair: draft("fair", `${longBrief} For the fair.`, "Trade visitors") };
   let projects = [{ id: "opera", title: "Opera" }, { id: "fair", title: "Fair" }];
-  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+  stubFetch(async (url: string, init?: RequestInit) => {
     const id = /^\/api\/projects\/(\w+)\/brief-draft$/.exec(url)?.[1];
     if (url === "/api/projects") return Response.json(projects);
     if (!id) return page(url, init);
@@ -441,7 +446,7 @@ it("keeps a resumed draft's details, size and project while the person works els
     if (baseVersion !== drafts[id].version) return Response.json({ error: "stale", details: { draft: drafts[id] } }, { status: 409 });
     drafts[id] = { ...body, projectId: id, version: baseVersion + 1, updatedAt: "" };
     return Response.json({ draft: drafts[id] });
-  }));
+  });
   const press = async (name: string) => { fireEvent.click(await screen.findByRole("button", { name })); };
   const first = renderDashboard();
   const brief = await openBrief();
@@ -474,7 +479,7 @@ it("a save answered after Clear draft does not link the next brief to that draft
   serve([]);
   const page = globalThis.fetch;
   let stored: { version: number; brief: string } | null = null, reply: (() => void) | undefined, held = true;
-  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+  stubFetch(async (url: string, init?: RequestInit) => {
     if (url === "/api/projects") return Response.json([{ id: "opera", title: "Opera" }]);
     if (!url.endsWith("/brief-draft")) return page(url, init);
     if (init?.method !== "PUT") return stored ? Response.json(stored) : new Response("{}", { status: 404 });
@@ -483,7 +488,7 @@ it("a save answered after Clear draft does not link the next brief to that draft
     stored = { ...body, projectId: "opera", version: baseVersion + 1, updatedAt: "" };
     if (held) await new Promise<void>(resolve => { reply = resolve; });
     return Response.json({ draft: stored });
-  }));
+  });
   renderDashboard();
   const brief = await openBrief();
   fireEvent.change(brief, { target: { value: longBrief } });
@@ -504,13 +509,13 @@ it("a save does not take the device copy back from another tab's newer text", as
   localStorage.clear();
   serve([]);
   const page = globalThis.fetch;
-  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+  stubFetch(async (url: string, init?: RequestInit) => {
     if (url === "/api/projects") return Response.json([{ id: "opera", title: "Opera" }]);
     if (!url.endsWith("/brief-draft")) return page(url, init);
     if (init?.method !== "PUT") return new Response("{}", { status: 404 });
     const { baseVersion, mutationId: _, ...body } = JSON.parse(String(init.body));
     return Response.json({ draft: { ...body, projectId: "opera", version: baseVersion + 1, updatedAt: "" } });
-  }));
+  });
   renderDashboard();
   fireEvent.change(await openBrief(), { target: { value: longBrief } });
   fireEvent.click(await screen.findByText("Saved draft and experience details"));
@@ -664,25 +669,22 @@ it("registers N, B, F, X and R with labels and opens the New scene sheet without
 
 /** A first-run user with no project: records each call as "METHOD url". */
 function serveNoProject(calls: string[], projects: { id: string; title: string }[] = []) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, init?: RequestInit) => {
-      const method = init?.method ?? "GET";
-      calls.push(`${method} ${url}`);
-      if (url === "/api/capabilities") return Response.json({contract:"scenographist.capabilities/v1",capabilities:[{id:"analysis.breakdown",state:"available",message:"Synthetic recorded-response test only"}]});
-      if (url === "/api/dashboard/scenes") return Response.json([]);
-      if (url === "/api/dashboard/needs-you") return Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } });
-      if (url === "/api/usage/scenes") return Response.json({ available: false, unit: null, rows: [] });
-      if (url === "/api/projects" && method === "POST") {
-        projects.push({ id: "p-new", title: JSON.parse(String(init!.body)).title });
-        return Response.json({ id: "p-new", title: "New" }, { status: 201 });
-      }
-      if (url === "/api/projects") return Response.json(projects);
-      if (url.startsWith("/api/breakdowns/price")) return Response.json(price);
-      if (url === "/api/breakdowns" && method === "POST") return Response.json({ error: "Synthetic stop" }, { status: 503 });
-      return new Response("not found", { status: 404 });
-    }),
-  );
+  stubFetch(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    calls.push(`${method} ${url}`);
+    if (url === "/api/capabilities") return Response.json({contract:"scenographist.capabilities/v1",capabilities:[{id:"analysis.breakdown",state:"available",message:"Synthetic recorded-response test only"}]});
+    if (url === "/api/dashboard/scenes") return Response.json([]);
+    if (url === "/api/dashboard/needs-you") return Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } });
+    if (url === "/api/usage/scenes") return Response.json({ available: false, unit: null, rows: [] });
+    if (url === "/api/projects" && method === "POST") {
+      projects.push({ id: "p-new", title: JSON.parse(String(init!.body)).title });
+      return Response.json({ id: "p-new", title: "New" }, { status: 201 });
+    }
+    if (url === "/api/projects") return Response.json(projects);
+    if (url.startsWith("/api/breakdowns/price")) return Response.json(price);
+    if (url === "/api/breakdowns" && method === "POST") return Response.json({ error: "Synthetic stop" }, { status: 503 });
+    return new Response("not found", { status: 404 });
+  });
 }
 
 it("opens the free review of a first-run brief that is too short to be read, and creates nothing", async () => {
@@ -735,23 +737,20 @@ it("creates the first project once, just before the breakdown is sent", async ()
 type ProjectsAnswer = { id: string; title: string }[] | "fail";
 function serveProjects() {
   const state = { answer: [] as ProjectsAnswer, gate: null as Promise<void> | null, gets: 0, posts: [] as string[] };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, init?: RequestInit) => {
-      const method = init?.method ?? "GET";
-      if (method !== "GET") state.posts.push(`${method} ${url}`);
-      if (url === "/api/dashboard/scenes") return Response.json(fourScenes);
-      if (url === "/api/dashboard/needs-you") return Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } });
-      if (url === "/api/usage/scenes") return Response.json({ available: false, unit: null, rows: [] });
-      if (url === "/api/projects") {
-        state.gets++;
-        if (state.gate) await state.gate;
-        return state.answer === "fail" ? Response.json({ error: "Synthetic outage" }, { status: 503 }) : Response.json(state.answer);
-      }
-      if (url.startsWith("/api/breakdowns/price")) return Response.json(price);
-      return new Response("not found", { status: 404 });
-    }),
-  );
+  stubFetch(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    if (method !== "GET") state.posts.push(`${method} ${url}`);
+    if (url === "/api/dashboard/scenes") return Response.json(fourScenes);
+    if (url === "/api/dashboard/needs-you") return Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } });
+    if (url === "/api/usage/scenes") return Response.json({ available: false, unit: null, rows: [] });
+    if (url === "/api/projects") {
+      state.gets++;
+      if (state.gate) await state.gate;
+      return state.answer === "fail" ? Response.json({ error: "Synthetic outage" }, { status: 503 }) : Response.json(state.answer);
+    }
+    if (url.startsWith("/api/breakdowns/price")) return Response.json(price);
+    return new Response("not found", { status: 404 });
+  });
   return state;
 }
 function recordOpens() {

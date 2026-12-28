@@ -63,7 +63,7 @@ function useOwnReads(account: string | undefined) {
   const client = useQueryClient(), seen = useRef(account);
   useEffect(() => {
     if (seen.current && account && seen.current !== account)
-      for (const queryKey of [["/api/generate/jobs"], ["/api/dashboard/scenes"], recentSessions.queryKey]) void client.resetQueries({ queryKey });
+      for (const queryKey of [["/api/generate/jobs"], ["/api/dashboard/scenes"], ["/api/dashboard/scene-titles"], recentSessions.queryKey]) void client.resetQueries({ queryKey });
     seen.current = account ?? seen.current;
   }, [account, client]);
 }

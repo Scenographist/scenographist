@@ -16,7 +16,7 @@ import { errorStatus, serverReason } from "@/lib/request-reason";
 import { sceneOutboxes, type SceneOutbox } from "@/lib/scene-outbox";
 import { PROJECTS_HREF, forgetScene } from "@/lib/workspaces";
 import type { Scene } from "@shared/scene";
-import { DELETED_DAYS } from "@shared/schema";
+import { DELETED_DAYS, type ProjectStatus } from "@shared/schema";
 
 export interface ListedItem {
   kind: "project" | "scene";
@@ -24,6 +24,8 @@ export interface ListedItem {
   title: string;
   /** A project's scenes, when known. */
   scenes?: number;
+  /** A project's status as the server says it. With it the menu offers to change it. */
+  status?: ProjectStatus;
 }
 const EVENT = "scenographist:item-dialog";
 type Request = { item: ListedItem; what: "rename" | "delete" };
@@ -62,6 +64,39 @@ function settled(boxes: SceneOutbox[]) {
   });
 }
 
+/**
+ * What had the focus went away with its item: the heading of the project list, or else the page's,
+ * takes it, again if the page is still being drawn, and never from something a person chose.
+ */
+function settleFocus(kind: ListedItem["kind"] | undefined) {
+  let tries = 15;
+  const settle = () => {
+    if (!document.activeElement || document.activeElement === document.body) {
+      const heading = (kind === "project" && document.getElementById("home-projects")) || document.querySelector<HTMLElement>("main h1");
+      if (heading) heading.tabIndex = -1;
+      heading?.focus({ preventScroll: true });
+    }
+    if (--tries > 0) setTimeout(settle, 100);
+  };
+  settle();
+}
+
+/** What a project's menu can set. Draft is never set by hand: the server reads a draft with work in it as active (#1087). */
+export const nextStatus = (status: ProjectStatus) =>
+  status === "completed" ? { status: "active", label: "Mark active" } as const : { status: "completed", label: "Mark completed" } as const;
+/** The lists show the old status until the server has the new one. */
+export async function setProjectStatus(client: QueryClient, item: ListedItem, status: ProjectStatus) {
+  try {
+    await apiRequest("PATCH", itemPath(item), { status });
+  } catch (error) {
+    return void toast({ title: "The status was not changed", description: `“${item.title}”: ${reason(error)}`, variant: "destructive" });
+  }
+  toast({ title: status === "completed" ? "Marked completed" : "Marked active", description: `“${item.title}” · its scenes stay as they are.` });
+  await refreshLists(client);
+  // A list filtered by status may no longer have its card.
+  settleFocus(item.kind);
+}
+
 export function ItemDialogs() {
   const [request, setRequest] = useState<Request | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -74,21 +109,11 @@ export function ItemDialogs() {
     return () => window.removeEventListener(EVENT, show);
   }, []);
   const close = () => setRequest(null);
-  // The control that opened it may have gone with its item; the heading of the project list,
-  // or else the page's, then takes focus, again if the page is still being drawn, and never from something a person chose.
+  // The control that opened it may have gone with its item.
   const returnFocus = (event: Event) => {
     event.preventDefault();
     if (opener.current?.isConnected && opener.current !== document.body) return opener.current.focus();
-    let tries = 15;
-    const settle = () => {
-      if (!document.activeElement || document.activeElement === document.body) {
-        const heading = (request?.item.kind === "project" && document.getElementById("home-projects")) || document.querySelector<HTMLElement>("main h1");
-        if (heading) heading.tabIndex = -1;
-        heading?.focus({ preventScroll: true });
-      }
-      if (--tries > 0) setTimeout(settle, 100);
-    };
-    settle();
+    settleFocus(request?.item.kind);
   };
   if (!request) return null;
   const props = { key: `${request.item.kind}:${request.item.id}`, item: request.item, onClose: close, returnFocus };

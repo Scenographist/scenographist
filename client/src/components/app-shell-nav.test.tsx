@@ -8,6 +8,7 @@ import App from "@/App";
 import { CommandPalette } from "@/components/command-palette";
 import { registerCommandSource } from "@/lib/command-sources";
 import { registerShortcut } from "@/lib/shortcuts";
+import { answerPaged } from "@/test/paged-answer";
 
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -22,9 +23,9 @@ function serve(me: object, scenes: object[] = []) {
     const url = new URL(String(input), "http://shell.test");
     if (url.pathname === "/api/auth/user") return Response.json(me);
     if (url.pathname === "/api/stripe/products") return Response.json({ data: [] });
-    if (url.pathname === "/api/dashboard/scenes") return Response.json(scenes);
+    if (url.pathname === "/api/dashboard/scene-titles") return Response.json(scenes);
     if (url.pathname === "/api/usage/scenes") return Response.json({ scenes: [] });
-    return Response.json([]);
+    return answerPaged(String(input), () => Response.json([]));
   }));
 }
 const open = (path: string) => {
@@ -53,7 +54,7 @@ describe("rail", () => {
   it("has Search, the pages, the returning user's last scene, sessions and the foot, in that order", async () => {
     window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-7" }));
     // Its name is not known while the list of scenes cannot be read.
-    answer({ "/api/dashboard/scenes": () => new Response("{}", { status: 503 }) });
+    answer({ "/api/dashboard/scene-titles": () => new Response("{}", { status: 503 }) });
     open("/files");
     const rail = await screen.findByRole("navigation", { name: "Primary" });
     expect(names(rail)).toEqual([
@@ -75,7 +76,7 @@ describe("rail", () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), "http://shell.test").pathname;
       asked.push(path);
-      return path === "/api/auth/user" ? Response.json(me) : answers[path]?.() ?? Response.json([]);
+      return path === "/api/auth/user" ? Response.json(me) : answers[path]?.() ?? answerPaged(String(input), () => Response.json([]));
     }));
     return asked;
   };
@@ -83,7 +84,7 @@ describe("rail", () => {
 
   it("names the last scene from the list Scenes shows, and asks for no list with no scene", async () => {
     window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "review", href: "/studio/scene-7?review=1" }));
-    const asked = answer({ "/api/dashboard/scenes": () => Response.json([{ id: "scene-7", title: "Harbour light" }]) });
+    const asked = answer({ "/api/dashboard/scene-titles": () => Response.json([{ id: "scene-7", title: "Harbour light" }]) });
     open("/tasks");
     const row = await screen.findByTestId("link-active-workspace");
     await waitFor(() => expect(row.textContent).toBe("Harbour lightLast open scene · Review"));
@@ -101,26 +102,26 @@ describe("rail", () => {
     open("/tasks");
     await screen.findByTestId("rail-jobs");
     expect(screen.queryByTestId("link-active-workspace")).toBeNull();
-    expect(asked).not.toContain("/api/dashboard/scenes");
+    expect(asked).not.toContain("/api/dashboard/scene-titles");
   });
 
   it("drops the last scene once the list of scenes no longer has it, but not while the list loads or fails", async () => {
     window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-7" }));
     let list = () => Promise.resolve(Response.json([{ id: "scene-7", title: "Harbour light" }]));
-    answer({ "/api/dashboard/scenes": () => list() });
+    answer({ "/api/dashboard/scene-titles": () => list() });
     open("/tasks");
     const row = () => screen.queryByTestId("link-active-workspace");
-    const read = () => queryClient.invalidateQueries({ queryKey: ["/api/dashboard/scenes"] });
+    const read = () => queryClient.invalidateQueries({ queryKey: ["/api/dashboard/scene-titles"] });
     await waitFor(() => expect(row()?.textContent).toContain("Harbour light"));
     // A list that is being read, or could not be, does not say that the scene is gone.
     let answered = (_: Response) => {};
     list = () => new Promise((done) => { answered = done; });
     const reading = read();
-    await waitFor(() => expect(queryClient.isFetching({ queryKey: ["/api/dashboard/scenes"] })).toBe(1));
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: ["/api/dashboard/scene-titles"] })).toBe(1));
     expect(row()).toBeTruthy();
     answered(new Response("{}", { status: 503 }));
     await reading;
-    expect(queryClient.getQueryState(["/api/dashboard/scenes"])?.status).toBe("error");
+    expect(queryClient.getQueryState(["/api/dashboard/scene-titles"])?.status).toBe("error");
     expect(row()).toBeTruthy();
     // Deleted here: the list is read again while the rail stays. The scene is forgotten, so the next read does not bring its row back.
     list = () => Promise.resolve(Response.json([]));
@@ -138,9 +139,31 @@ describe("rail", () => {
     list = () => Promise.resolve(Response.json([{ id: "scene-8", title: "Other" }]));
     open("/files");
     await screen.findByTestId("rail-files");
-    await waitFor(() => expect(queryClient.getQueryState(["/api/dashboard/scenes"])?.status).toBe("success"));
+    await waitFor(() => expect(queryClient.getQueryState(["/api/dashboard/scene-titles"])?.status).toBe("success"));
     await waitFor(() => expect(row()).toBeNull());
   });
+
+  it("on the Studio home takes the last scene's name from the page of scenes there, and asks for the titles only without it", async () => {
+    let items = [{ id: "scene-7", title: "Harbour light", updatedAt: "2026-12-01T10:00:00.000Z" }];
+    const asked = answer({
+      "/api/dashboard/scenes": () => Response.json({ items: items.map((s) => ({ ...s, projectId: "p", discipline: "stage", stage: "blockout", footprint: { width: 4, depth: 3, height: 2 }, objectCount: 0, latestTake: null, latestReview: null, handoffFormats: [] })), next: null, total: items.length, formats: [] }),
+      "/api/projects": () => Response.json({ items: [], next: null, total: 0 }),
+      "/api/dashboard/needs-you": () => Response.json({ reviews: null, comments: null, failedJobs: { count: 0, scenes: [] } }),
+      "/api/usage/scenes": () => Response.json({ available: false, unit: null, rows: [] }),
+      "/api/sessions": () => Response.json({ items: [], counts: { active: 0, archived: 0 }, next: null }),
+      "/api/dashboard/scene-titles": () => Response.json([{ id: "scene-7", title: "Harbour light" }]),
+    });
+    for (const [elsewhere, titles] of [[false, 0], [true, 1]] as const) {
+      window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-7" }));
+      if (elsewhere) items = [{ ...items[0], id: "scene-8", title: "Other" }];
+      open("/dashboard");
+      await screen.findByTestId("resume", {}, { timeout: 15_000 });
+      await waitFor(() => expect(screen.getByTestId("link-active-workspace").textContent).toContain("Harbour light"));
+      expect(asked.filter((path) => path === "/api/dashboard/scene-titles")).toHaveLength(titles);
+      cleanup();
+      queryClient.clear();
+    }
+  }, 30_000);
 
   it("does not go on saying that a job runs when Renders shows it finished", async () => {
     let status = "running";
@@ -215,13 +238,13 @@ describe("rail", () => {
     vi.stubGlobal("innerWidth", 390);
     window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-7" }));
     const asked = answer({
-      "/api/dashboard/scenes": () => Response.json([{ id: "scene-7", title: "Harbour light" }]),
+      "/api/dashboard/scene-titles": () => Response.json([{ id: "scene-7", title: "Harbour light" }]),
       "/api/sessions": () => Response.json({ items: [{ id: "s", title: "The reveal", origin: "session", projectId: "p", sceneId: "scene-7", sceneTitle: "Harbour light", waiting: true }], total: 1 }),
     }, { ...user, isSuperAdmin: true });
     open("/tasks");
     const more = await screen.findByRole("button", { name: /^More: / });
     await waitFor(() => expect(screen.queryByRole("navigation", { name: "Primary" })).toBeNull());
-    for (const path of ["/api/generate/jobs", "/api/dashboard/scenes"]) expect(asked).not.toContain(path);
+    for (const path of ["/api/generate/jobs", "/api/dashboard/scene-titles"]) expect(asked).not.toContain(path);
     fireEvent.click(more);
     const panel = await screen.findByTestId("more-menu");
     await within(panel).findByText("The reveal");
@@ -250,8 +273,8 @@ describe("rail", () => {
       const path = new URL(String(input), "http://shell.test").pathname;
       if (path === "/api/auth/user") return Response.json(user);
       if (path.startsWith("/api/scenes/scene-7")) return Response.json({ error: "Not here" }, { status });
-      if (path === "/api/dashboard/scenes") return Response.json([{ id: "scene-7", title: "Harbour light" }]);
-      return Response.json([]);
+      if (path === "/api/dashboard/scene-titles") return Response.json([{ id: "scene-7", title: "Harbour light" }]);
+      return answerPaged(String(input), () => Response.json([]));
     }));
     open("/tasks");
     fireEvent.click(await screen.findByTestId("link-active-workspace"));
@@ -271,7 +294,7 @@ describe("rail", () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), "http://shell.test").pathname;
       if (path === "/api/auth/user") return Response.json(user);
-      return path.startsWith("/api/scenes/scene-7") ? new Response("{}", { status: 503 }) : Response.json([]);
+      return path.startsWith("/api/scenes/scene-7") ? new Response("{}", { status: 503 }) : answerPaged(String(input), () => Response.json([]));
     }));
     open("/studio/scene-7");
     await waitFor(() => expect(queryClient.getQueryState(["/api/scenes", "scene-7"])?.error).toBeTruthy(), { timeout: 15_000 });
@@ -389,13 +412,13 @@ describe("scenes in Commands", () => {
       const path = new URL(String(input), "http://shell.test").pathname;
       asked.push(path);
       if (path === "/api/auth/user") return Response.json(user);
-      if (path === "/api/dashboard/scenes") return fail ? new Response("{}", { status: 503 }) : Response.json([{ id: "scene-3", title: "Mirror pavilion" }, { id: "scene-4", title: "Orbital Opera" }]);
-      return Response.json([]);
+      if (path === "/api/dashboard/scene-titles") return fail ? new Response("{}", { status: 503 }) : Response.json([{ id: "scene-3", title: "Mirror pavilion" }, { id: "scene-4", title: "Orbital Opera" }]);
+      return answerPaged(String(input), () => Response.json([]));
     }));
     open("/tasks");
     fireEvent.click(await screen.findByRole("button", { name: /^Open commands/ }));
     let input = await screen.findByPlaceholderText("Find a command");
-    expect(asked).not.toContain("/api/dashboard/scenes");
+    expect(asked).not.toContain("/api/dashboard/scene-titles");
     fireEvent.change(input, { target: { value: "mirror" } });
     // The found row is chosen, so Enter opens it.
     await waitFor(() => expect(screen.getByRole("option", { name: /Mirror pavilion/ }).getAttribute("aria-selected")).toBe("true"));
@@ -403,7 +426,7 @@ describe("scenes in Commands", () => {
     await waitFor(() => expect(window.location.pathname).toBe("/studio/scene-3"));
 
     fail = true;
-    queryClient.removeQueries({ queryKey: ["/api/dashboard/scenes"] });
+    queryClient.removeQueries({ queryKey: ["/api/dashboard/scene-titles"] });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Commands" })).toBeNull());
     fireEvent.click(await screen.findByRole("button", { name: /^Open commands/ }));
     input = await screen.findByPlaceholderText("Find a command");
@@ -427,7 +450,7 @@ describe("Studio home commands", () => {
     // The list never answers, so nothing else can forget that scene.
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
       const path = new URL(String(input), "http://shell.test").pathname;
-      return path === "/api/dashboard/scenes" ? new Promise<Response>(() => {}) : Promise.resolve(Response.json(path === "/api/auth/user" ? user : []));
+      return path === "/api/dashboard/scene-titles" ? new Promise<Response>(() => {}) : Promise.resolve(Response.json(path === "/api/auth/user" ? user : []));
     }));
     const before = window.history.length;
     open(old);
@@ -447,8 +470,8 @@ describe("Enter in Commands", () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), "http://shell.test").pathname;
       if (path === "/api/auth/user") return Response.json(user);
-      if (path === "/api/dashboard/scenes") { await gate; return Response.json(scenes); }
-      return Response.json([]);
+      if (path === "/api/dashboard/scene-titles") { await gate; return Response.json(scenes); }
+      return answerPaged(String(input), () => Response.json([]));
     }));
     window.sessionStorage.setItem("scenographist.shell.open-scene", JSON.stringify({ account: user.id, id: "scene-7" }));
     open("/apps");
@@ -568,7 +591,7 @@ describe("More, live", () => {
       const path = new URL(String(input), "http://shell.test").pathname;
       asked.push(path);
       if (path === "/api/auth/user") return Response.json(user);
-      return answers[path]?.() ?? Response.json([]);
+      return answers[path]?.() ?? answerPaged(String(input), () => Response.json([]));
     }));
     return asked;
   };
@@ -596,7 +619,7 @@ describe("More, live", () => {
   });
   it("offline, says what is unavailable in More and in Commands instead of waiting", async () => {
     live({
-      "/api/dashboard/scenes": () => Response.json([{ id: "scene-3", title: "Mirror pavilion" }]),
+      "/api/dashboard/scene-titles": () => Response.json([{ id: "scene-3", title: "Mirror pavilion" }]),
       "/api/billing/credits": () => Response.json({ status: "unfunded", unit: "microcredits", available: null, reserved: null, spent: null }),
     });
     open("/tasks");

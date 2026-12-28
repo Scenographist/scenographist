@@ -41,6 +41,7 @@ import { errorStatus } from "@/lib/request-reason";
 import { newSessionHref, recentNote, recentSessions, sessionHref } from "@/lib/sessions";
 import { SCENE_BRIEF_COMMAND, registerShortcut, useShortcut, useShortcuts } from "@/lib/shortcuts";
 import type { DashboardScene } from "@shared/schema";
+import type { Page } from "@shared/paging";
 import type { Scene } from "@shared/scene";
 import type { SessionList } from "@shared/session-api";
 import {
@@ -120,7 +121,11 @@ export function useLastWorkspace(): { last: LastWorkspace | null; forget: (scene
   return { last: last.account === account ? last.value : readLastWorkspace(account), forget };
 }
 
-const SCENES = ["/api/dashboard/scenes"];
+/** Every scene by name (#1089), newest first: what the rail and Commands need of the list. */
+const TITLES = ["/api/dashboard/scene-titles"];
+/** The pages the Studio home reads (use-paged-list.ts). */
+const PAGES = ["/api/dashboard/scenes", "pages"];
+type SceneTitle = Pick<DashboardScene, "id" | "title">;
 
 /**
  * The scene the rail leads back to: the open one, or the last one open for this
@@ -140,15 +145,22 @@ export function useRailScene(on: boolean) {
     // Renamed from a list, a scene that is not open keeps its old name until it is read again.
     return here || !scene?.isInvalidated ? scene?.data?.title : undefined;
   });
-  // After a reload only the address is known: the name is in the list Scenes and Commands read.
-  const list = useQuery<DashboardScene[]>({ queryKey: SCENES, enabled: on && !!id && !here && !read, staleTime: 30_000 });
+  // After a reload only the address is known. The Studio home reads its newest scenes anyway, so its name is
+  // mostly there; the titles are asked for only when it is not.
+  const onHome = onScenes(location);
+  const home = useRead((client) => client.getQueryCache().findAll({ queryKey: PAGES })
+    // Away from the home nothing reads them again after a change.
+    .filter((query) => onHome || !query.state.isInvalidated)
+    .flatMap((query) => (query.state.data as Page<SceneTitle> | undefined)?.items ?? []).find((s) => s.id === id)?.title);
+  const waits = useRead((client) => onHome && (client.getQueryState([...PAGES, ""])?.fetchStatus ?? "fetching") !== "idle" ? "yes" : undefined);
+  const list = useQuery<SceneTitle[]>({ queryKey: TITLES, enabled: on && !!id && !here && !read && !home && !waits, staleTime: 30_000 });
   // Deleted here or on another device. A list that is loading, waiting or failed says nothing about it.
-  const deleted = !!id && !here && !read && list.isSuccess && list.fetchStatus === "idle" && !list.data.some((s) => s.id === id);
+  const deleted = !!id && !here && !read && !home && list.isSuccess && list.fetchStatus === "idle" && !list.data.some((s) => s.id === id);
   useEffect(() => {
     if (deleted) forget(id);
   }, [deleted, id, forget]);
   if (!id || gone || deleted) return null;
-  const name = read ?? list.data?.find((s) => s.id === id)?.title;
+  const name = read ?? home ?? list.data?.find((s) => s.id === id)?.title;
   const href = here ? location : before ? last!.href : workspaceHref("studio", id)!;
   const review = here ? current === "review" : before && last!.id === "review";
   const note = `${here ? "Open scene" : "Last open scene"}${review ? " · Review" : ""}`;
@@ -701,15 +713,16 @@ export function ShellCommands() {
   const { sceneId } = useShellLocation();
   const openWorkspace = useOpenWorkspace();
   const client = useQueryClient();
-  // Scenes by name in Commands (#362), from the list Scenes itself shows.
+  // Scenes by name in Commands (#362): all of them, though the home shows a page.
   useEffect(() => {
-    const queryKey = SCENES;
+    const queryKey = TITLES;
     return registerCommandSource({
       id: "scene",
       heading: "Scenes",
+      // Once each time Commands is searched, so a scene just made is there too.
       // Offline the read would wait without a word; refuse it, so Commands says so.
-      load: () => onlineManager.isOnline() ? client.fetchQuery({ queryKey, staleTime: 30_000 }) : Promise.reject(new Error("Offline")),
-      items: () => (client.getQueryData<DashboardScene[]>(queryKey) ?? []).map((s) => ({
+      load: () => onlineManager.isOnline() ? client.fetchQuery({ queryKey, staleTime: 0 }) : Promise.reject(new Error("Offline")),
+      items: () => (client.getQueryData<SceneTitle[]>(queryKey) ?? []).map((s) => ({
         id: s.id, name: s.title, detail: "Open in Studio", run: () => navigate(`/studio/${encodeURIComponent(s.id)}`),
       })),
     });
