@@ -28,6 +28,7 @@ import { colliders } from "@shared/lens/games/collision";
 import { aimedAt, type Player } from "@shared/lens/games/play";
 import { walkerFor, walkSolids, walkStart } from "@shared/lens/games/walk";
 import { eyesOf, startWalking, type WalkController } from "../studio/walk-controller";
+import { WalkReach } from "@/components/studio/walk-reach";
 import { WalkPads } from "../studio/walk-pads";
 import { openingType, type Vec3 } from "@shared/lens/geometry";
 import { Button } from "@/components/ui/button";
@@ -344,7 +345,7 @@ export function GamesBlockoutPanel({ scene, selected, onSelect, onEdit, disabled
           <p className="text-xs text-muted-foreground">Doors, gaps and heights fit the player capsule.</p>
         )}
       </Section>
-      <WalkMode scene={scene} m={m} onSelect={onSelect} />
+      <WalkMode scene={scene} m={m} onSelect={onSelect} onEdit={onEdit} disabled={disabled} />
       <LodTools scene={scene} selected={selected} m={m} disabled={disabled} task={lodTask} />
       <LodProgress task={lodTask} scene={scene} />
       <Section
@@ -425,7 +426,7 @@ export function BudgetStrip({ target }: { target: GamesSettings["target"] }) {
 /** This lens always walks as the game's player. */
 const gamePlayer = (scene: PanelProps["scene"]) => walkerFor({ discipline: "game", settings: scene.settings });
 // R drops a route waypoint at the player; the other keys are the walk controller's.
-function WalkMode({ scene, m, onSelect }: { scene: PanelProps["scene"]; m: GamesSettings; onSelect: PanelProps["onSelect"] }) {
+function WalkMode({ scene, m, onSelect, onEdit, disabled }: Pick<PanelProps, "scene" | "onSelect" | "onEdit" | "disabled"> & { m: GamesSettings }) {
   const [walking, setWalking] = useState(false);
   const beginWalk = useCallback(() => setWalking(true), []);
   const walkEnabled = useCallback(() => !walking, [walking]);
@@ -524,6 +525,7 @@ function WalkMode({ scene, m, onSelect }: { scene: PanelProps["scene"]; m: Games
             <Button size="sm" variant="outline" aria-keyshortcuts="F" onClick={seeAhead}>Select what is ahead</Button>
           </div>
           <p className="text-xs" role="status">{note}</p>
+          <div className="text-xs"><WalkReach scene={{ ...scene, discipline: "game" }} mobile={false} disabled={disabled} onEdit={onEdit} announce={setNote} at={() => walker.current?.at() ?? null} quiet /></div>
           <div className="space-y-1" data-testid="route">
             <div className="flex flex-wrap items-center gap-1">
               <span className="text-[11px] uppercase tracking-wider">Route · {waypoints.length} waypoint{waypoints.length === 1 ? "" : "s"}</span>

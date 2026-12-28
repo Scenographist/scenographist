@@ -37,6 +37,8 @@ export function cueStage(roots: ReadonlyMap<string, THREE.Object3D>, objects: re
     root.rotation.set(THREE.MathUtils.degToRad(rotation.x), THREE.MathUtils.degToRad(rotation.y), THREE.MathUtils.degToRad(rotation.z), "ZYX");
     if (state?.level === undefined && !lit.has(id)) return;
     for (const lamp of lampsOf(id, root)) {
+      // A stage light sets its own strength every frame (fixture-light.ts), so it is told the level.
+      if (lamp.node.userData.stage) { lamp.node.userData.stage.cue = state?.level; continue; }
       if (!("emissive" in lamp)) { lamp.node.intensity = lamp.intensity * (state?.level ?? 1); continue; }
       // What already shines, such as an LED wall, keeps its own colour.
       const own = state?.level === undefined || lamp.emissive !== 0;

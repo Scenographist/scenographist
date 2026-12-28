@@ -612,7 +612,7 @@ export function GuidedStudio({
           />
         </div>
         {/* Focus order (#137): the object list, then Plan/3D and the scene controls. */}
-        {walking && <InSlot slot={large ? walkSlot : null}><SceneWalk scene={scene} mobile={mobile} below={large} onStop={stopWalking} onStart={startedWalking} announce={announce} stopRef={stopButton} /></InSlot>}
+        {walking && <InSlot slot={large ? walkSlot : null}><SceneWalk scene={scene} mobile={mobile} below={large} onStop={stopWalking} onStart={startedWalking} announce={announce} stopRef={stopButton} onEdit={onEdit} disabled={disabled} /></InSlot>}
         {!mobile && <GuidedObjectList ref={list} scene={scene} objects={objects} selected={selected} edited={edited} mobile={false}
           hidden={walking || (panelOpen && !!object)} noted={noted} visitSlot={visitSlot} visitCovered={walking || (panelOpen && !!object && !(pathShown && pathStep === "visit"))}
           onSelect={selectFromList} onOpen={openFromList} onReveal={revealList} announce={announce} />}

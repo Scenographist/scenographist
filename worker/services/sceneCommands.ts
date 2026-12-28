@@ -7,6 +7,7 @@
  * to the scene's Durable Object as one batch with source "rail". Undo reads
  * the #3 log; no operation or inverse is stored here.
  */
+import { inputBytes, inputTooLarge, MODEL_INPUT_BYTES, sceneInput, type SceneInput } from "./model-input";
 import { z } from "zod";
 import { historyPage } from "../db/history";
 import type { Env } from "../env";
@@ -36,7 +37,6 @@ import {
   callRefs,
   callTarget,
   parseToolCall,
-  sceneListing,
   sceneTools,
   type ToolCall,
 } from "../../shared/scene-tools";
@@ -328,8 +328,7 @@ export interface CommandModelRequest {
     discipline: string;
     bounds: Scene["bounds"];
     structureLocked: boolean;
-    objects: ReturnType<typeof sceneListing>;
-  };
+  } & SceneInput;
   tools: { name: string; description: string; input_schema: Record<string, unknown> }[];
 }
 /** Who asks, about which revision. `signal` aborts when the person has gone. */
@@ -344,6 +343,8 @@ export type CommandModel = (env: Env, request: CommandModelRequest, run?: Comman
 
 export const modelOutputSchema = z.object({
   calls: z.array(z.unknown()).max(50),
+  /** Objects from "others" the model needs in full before it can answer. */
+  read: z.array(z.string().max(100)).max(20).optional(),
   ambiguity: z
     .object({ phrase: z.string().min(1).max(200), candidates: z.array(z.string().max(100)).max(20) })
     .nullable()
@@ -368,6 +369,7 @@ export const COMMAND_JSON_SCHEMA = {
         })),
       },
     },
+    read: { type: "array", maxItems: 20, items: { type: "string" } },
     ambiguity: {
       type: ["object", "null"],
       properties: {
@@ -390,7 +392,9 @@ its position.y. Objects in "mentions" are the ones the designer picked with @.
 Use "place equipment" for sound, projection, lighting, screens, rigging, audience and
 cameras, one call each and what others hang on first; use "add" for plain shapes.
 If a phrase could mean more than one object, return no call for it and set
-"ambiguity" to {"phrase":the words,"candidates":[the matching ids]}.`;
+"ambiguity" to {"phrase":the words,"candidates":[the matching ids]}.
+In a large scene "others" lists more objects by role, as [role, [[id, name], ...]]. Never guess their
+position or size: reply {"calls":[],"read":[their ids]} and you get them in full.`;
 
 const hostedModelAllowed = (env: Env) => !!env.AI && assistanceModelDecision(COMMAND_MODEL, "structured-text").ok;
 
@@ -465,28 +469,42 @@ export async function proposeCommand(
   const rules = proposeByRules(scene, input);
   if (rules.reason !== "not-read" || (model === defaultCommandModel && !hostedModelAllowed(env)))
     return { revision: scene.revision, ...rules };
-  let raw: unknown;
-  try {
-    raw = await model(env, {
+  const ask = async (full: ReadonlySet<string>) => {
+    const request = {
       instruction: input.instruction,
       mentions,
-      scene: {
-        discipline: scene.discipline,
-        bounds: scene.bounds,
-        structureLocked: blockoutSettings(scene).structureLocked,
-        objects: sceneListing(scene.objects),
-      },
+      scene: { discipline: scene.discipline, bounds: scene.bounds, structureLocked: blockoutSettings(scene).structureLocked },
       tools: modelTools(),
-    }, { userId, sceneId, projectId: scene.projectId, baseRevision: scene.revision, signal });
-  } catch (error) {
-    if (error instanceof ApiError) throw error;
-    throw serviceUnavailable("The command model is unavailable; try again");
-  }
-  const output = modelOutputSchema.safeParse(raw);
-  // A command never falls back to a guess.
-  if (!output.success) throw serviceUnavailable("The command model returned no usable plan; try again");
-  const context = await planContext(env, userId, scene, output.data.calls);
-  const plan = planCommands(scene, output.data.calls, output.data.ambiguity ?? null, context);
+    };
+    const room = MODEL_INPUT_BYTES - inputBytes(COMMAND_SYSTEM) - inputBytes(COMMAND_JSON_SCHEMA) - inputBytes(request);
+    const shown = sceneInput(scene.objects, full, room);
+    let raw: unknown;
+    try {
+      raw = await model(
+        env,
+        { ...request, scene: { ...request.scene, ...shown } },
+        { userId, sceneId, projectId: scene.projectId, baseRevision: scene.revision, signal },
+      );
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw serviceUnavailable("The command model is unavailable; try again");
+    }
+    const output = modelOutputSchema.safeParse(raw);
+    // A command never falls back to a guess.
+    if (!output.success) throw serviceUnavailable("The command model returned no usable plan; try again");
+    // Changes are absolute, so one for an object the model saw only by name would be a guess.
+    // So would a place on or beside one.
+    const seen = new Set(shown.objects.map((o) => o.id));
+    const targets = output.data.calls.flatMap((call) => callRefs(parseToolCall(call)?.input ?? {}));
+    const unseen = [...(output.data.read ?? []), ...targets].filter((id) => !seen.has(id) && scene.objects.some((o) => o.id === id));
+    return { ...output.data, unseen };
+  };
+  let output = await ask(new Set(mentions));
+  // One more look, with the objects it asked for or tried to change in full.
+  if (output.unseen.length) output = await ask(new Set([...mentions, ...output.unseen]));
+  if (output.unseen.length) throw inputTooLarge('This scene is too large to search in one request. Pick the objects to change with "@", then ask again.');
+  const context = await planContext(env, userId, scene, output.calls);
+  const plan = planCommands(scene, output.calls, output.ambiguity ?? null, context);
   return { revision: scene.revision, reader: "model" as const, reason: null, message: null, examples: [], ...plan };
 }
 
@@ -521,7 +539,8 @@ const toCommand = (r: CommandRow): CommandRecord => ({
   creditsCharged: r.credits_charged,
   takeId: r.take_id,
   createdAt: r.created_at,
-  undoneAt: r.undone_at,
+  // Claimed is not yet undone: the scene may still hold the command's batch.
+  undoneAt: r.undo_revision === null ? null : r.undone_at,
 });
 
 async function sceneError(response: Response, fallback: string) {
@@ -796,21 +815,32 @@ export function inverseOps(before: Scene, applied: Scene, current: Scene, batch:
  * it plus the #3 log, then send the inverse as one new batch with the batch's
  * own source ("rail", or "mcp" for a command applied through #21). If a later
  * edit changed what the command changed, the whole undo is refused (#552). A second undo returns 409, as does a batch that has left the log.
+ * An undo that stopped on the way is finished by the next one.
  * Credits spent on regenerate rows are not refunded and their jobs remain.
  */
 export async function undoCommand(env: Env, userId: string, commandId: string) {
   const row = await commandRow(env, userId, commandId);
-  if (row.undone_at) throw new ApiError(409, "Command was already undone");
+  const undone = new ApiError(409, "Command was already undone");
+  if (row.undone_at && row.undo_revision !== null) throw undone;
+  // A claim without a revision is an undo that stopped on the way, or one that
+  // still runs. Both may go on: the batch carries this id and the scene takes
+  // one batch per revision, so it is written at most once.
+  const undoId = `undo-${row.id}`;
   const claim = await env.DB.prepare(
-    "UPDATE scene_commands SET undone_at = ? WHERE id = ? AND user_id = ? AND undone_at IS NULL",
+    "UPDATE scene_commands SET undone_at = COALESCE(undone_at, ?) WHERE id = ? AND user_id = ? AND undo_revision IS NULL",
   )
     .bind(now(), row.id, userId)
     .run();
-  if (!claim.meta.changes) throw new ApiError(409, "Command was already undone");
+  if (!claim.meta.changes) throw undone;
   try {
     const current = await readScene(env, userId, row.scene_id);
     let undoRevision = current.revision;
-    if (row.batch_revision !== null) {
+    // Read after the scene, so it holds every batch that the scene above does.
+    const written = async () => row.batch_revision === null ? undefined
+      : (await sceneLog(env, userId, row.scene_id, row.batch_revision)).find((e) => e.commandId === undoId)?.revision;
+    const earlier = await written();
+    if (earlier !== undefined) undoRevision = earlier;
+    else if (row.batch_revision !== null) {
       const batchRevision = row.batch_revision;
       const take = await env.DB.prepare(
         "SELECT snapshot, scene_revision FROM takes WHERE scene_id = ? AND user_id = ? AND scene_revision < ? ORDER BY scene_revision DESC LIMIT 1",
@@ -840,17 +870,20 @@ export async function undoCommand(env: Env, userId: string, commandId: string) {
           { baseRevision: current.revision, ops },
           batch.source,
           "drawn",
+          undoId,
         );
-        if (!write.ok) throw await sceneError(write, "The scene refused the undo");
-        undoRevision = ((await write.json()) as Scene).revision;
+        // Another delivery of this undo may have written it since the read above.
+        const other = write.status === 409 ? await written() : undefined;
+        if (!write.ok && other === undefined) throw await sceneError(write, "The scene refused the undo");
+        undoRevision = other ?? ((await write.json()) as Scene).revision;
       }
     }
-    await env.DB.prepare("UPDATE scene_commands SET undo_revision = ? WHERE id = ? AND user_id = ?")
-      .bind(undoRevision, row.id, userId)
+    await env.DB.prepare("UPDATE scene_commands SET undo_revision = ?, undone_at = COALESCE(undone_at, ?) WHERE id = ? AND user_id = ?")
+      .bind(undoRevision, now(), row.id, userId)
       .run();
     return { command: await getCommand(env, userId, row.id), scene: await readScene(env, userId, row.scene_id) };
   } catch (error) {
-    await env.DB.prepare("UPDATE scene_commands SET undone_at = NULL WHERE id = ? AND user_id = ?")
+    await env.DB.prepare("UPDATE scene_commands SET undone_at = NULL WHERE id = ? AND user_id = ? AND undo_revision IS NULL")
       .bind(row.id, userId)
       .run();
     throw error;
