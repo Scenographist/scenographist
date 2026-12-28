@@ -9,7 +9,7 @@ import type { Scene } from "../../shared/scene";
 import { quotable, unresolved, type Family, type GenerationPlan } from "../../shared/generation-plan";
 import { OUTPUTS, routeRequest, type AskedQuestion, type Output } from "./requestRouting";
 import { capabilityInventory, publicInventory, type Capability } from "./capabilities";
-import { readRequest, type ListedObject, type RequestQuestion, type RequestReading } from "./requestGrammar";
+import { bare, readRequest, type ListedObject, type RequestQuestion, type RequestReading } from "./requestGrammar";
 
 export const REQUEST_CONTRACT = "scenographist.request/v1";
 
@@ -69,14 +69,15 @@ export function readFactQuestion(text: string): { ask: "can-make" } | { ask: "co
   const size = /^(?:how (?:big|large) is|what (?:is|are) the (?:size|dimensions) of) (.+)$/.exec(asked);
   return size && { ask: "size", name: size[1].replace(/^(?:the|this|my) /, "") };
 }
-export const namedExactly = (scene: Scene, name: string) => scene.objects.filter((o) => o.name.trim().toLowerCase() === name);
+/** Named as in an edit request: "The Wall" is found by "the wall". A name of signs only has to be exact. */
+export const objectsNamed = (scene: Scene, name: string) => scene.objects.filter((o) => o.name.trim().toLowerCase() === name || (!!bare(name) && bare(o.name) === bare(name)));
 function answerOf(text: string, scene: Scene | null, capabilities: Map<string, Capability>): Answer | { code: "unknown-object" } | null {
   const question = readFactQuestion(text);
   if (question?.ask === "can-make")
     return { code: "can-make", outputs: OUTPUTS.map((output) => { const r = readiness(output, capabilities); return { output, available: r.available, reason: r.reason }; }) };
   if (!scene || !question) return null;
   if (question.ask === "count") return { code: "object-count", count: scene.objects.length };
-  const { name } = question, named = namedExactly(scene, name);
+  const { name } = question, named = objectsNamed(scene, name);
   if (named.length === 1) return { code: "object-size", objectId: named[0].id, width: named[0].size.width, depth: named[0].size.depth, height: named[0].size.height };
   // An object may be called "scene", so the scene comes second.
   if (!named.length && name === "scene") return { code: "scene-size", ...scene.bounds };

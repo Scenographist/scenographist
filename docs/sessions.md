@@ -128,7 +128,7 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
 
 - An answer read from the scene names its revision. When the scene has moved on, the bar and the conversation say so.
 - **The last row** is the one farthest from the acting area. **An answer about seats is an estimate, and always says so.**
-- **The seat calculation has a limit** (`SEAT_WORK`, about a third of a second on the server). Above it the answer points to the
+- **The seat calculation has a limit** (`SEAT_WORK`, under a second on the server). It counts seats, objects and distance. Above it the answer points to the
   panel, which works in the browser and exists for stage scenes only.
 - **Show the worst seat** looks from that seat in the Studio's own viewport, also over Plan and Front. "Back to your view", Escape,
   a saved change or the next question ends it, and the view is as it was. In the full workspace the button is in the conversation only.

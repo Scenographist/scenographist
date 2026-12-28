@@ -102,6 +102,23 @@ it("marks an answer on the bar as soon as the scene changes, and leaves the seat
   expect([said(), viewportBridge.get().view]).toEqual(["", walk]);
 });
 
+it("goes back to the seat that was open in a panel, also when the next question ends the look", async () => {
+  const { ask, inBar, said } = page("bar", [worst, message(4, { text: "There is 1 object in this scene.", event: { kind: "answer", sceneId: "scene", revision: 9 } })]);
+  const panel = { position: { x: 1, y: 1.2, z: 7 }, rotation: { x: 0, y: 0, z: 0 }, fov: 50, label: "Row A, seat 1" }, view = () => viewportBridge.get().view;
+  viewportBridge.setView(panel);
+  ask("which seat sees least?");
+  await waitFor(() => expect(inBar("Show the worst seat")).toBeTruthy());
+  fireEvent.click(inBar("Show the worst seat")!);
+  expect(view()?.leave).toBeTruthy();
+  fireEvent.click(inBar("Back to your view")!);
+  expect([view(), said()]).toEqual([panel, "Back to the view you had."]);
+  fireEvent.click(inBar("Show the worst seat")!);
+  expect(view()?.leave).toBeTruthy();
+  ask("how many objects are there?");
+  await waitFor(() => expect(said()).toBe("There is 1 object in this scene. Read from revision 9."));
+  expect(view()).toBe(panel);
+});
+
 it("keeps the answer on a card in the full workspace", async () => {
   const { ask } = page("overlay");
   ask("which seat sees least?");

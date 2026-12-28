@@ -241,7 +241,7 @@ export function Viewport({
   // A view that can be left is looked at in 3D, whatever the person has open. That comes back with it.
   const view = frame?.leave && !isolatedPreview && !cameraPose ? "perspective" : opened;
   // Another view was picked, or this one is gone: nobody is in the seat any more.
-  useEffect(() => { if (!isolatedPreview && !cameraPose) return () => { if (viewportBridge.get().view?.leave) viewportBridge.setView(null); }; }, [opened]);
+  useEffect(() => { if (!isolatedPreview && !cameraPose) return () => { const look = viewportBridge.get().view; if (look?.leave) viewportBridge.setView(look.before ?? null); }; }, [opened]);
   const host = useRef<HTMLDivElement>(null),
     overlay = useRef<HTMLDivElement>(null),
     dimensions = useRef<HTMLDivElement>(null),

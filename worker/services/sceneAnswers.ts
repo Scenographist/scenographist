@@ -10,12 +10,12 @@ import { now } from "../lib/ids";
 import { displayUnitsFor, formatLengthIn } from "../../shared/units";
 import { diffScenes, workingSceneDiffers } from "../../shared/takes";
 import { stageSettings, type SeatingBlockParams } from "../../shared/lens/stage/schema";
-import { occluders, sampleActingArea, seatName, sightlines, standingLayout, stageCentre, type SeatResult } from "../../shared/lens/stage/sightlines";
+import { occluders, sampleActingArea, seatName, sightlines, standingLayout, seatingBlockSize, stageCentre, type SeatResult } from "../../shared/lens/stage/sightlines";
 import type { Scene, SceneLog, SceneObject, SceneOp } from "../../shared/scene";
 import type { AskInput } from "../../shared/session-api";
 import { SessionError, type SeatAt } from "../../shared/sessions";
 import { bare } from "./requestGrammar";
-import { namedExactly, outputReadiness, readFactQuestion } from "./requestRouter";
+import { objectsNamed, outputReadiness, readFactQuestion } from "./requestRouter";
 import { OUTPUTS, routeRequest, type Output } from "./requestRouting";
 import { CHANGES, type RuleProposal } from "./ruleProposal";
 import { proposeByRules, sceneLog } from "./sceneCommands";
@@ -125,14 +125,19 @@ const lengths = (scene: Scene) => {
 function sizeOf(scene: Scene, name: string, { mentions, selection }: AskInput): SceneAnswer {
   const len = lengths(scene), dims = (s: SceneObject["size"]) => `${len(s.width)} wide, ${len(s.depth)} deep and ${len(s.height)} high`;
   const pointed = /^(?:it|this|that|(?:the )?selection|selected object)$/.test(name);
-  const all = pointed ? scene.objects.filter((o) => selection.includes(o.id)) : namedExactly(scene, name);
-  const picked = all.filter((o) => mentions.includes(o.id)), found = picked.length ? picked : all;
-  if (found.length === 1) return { answer: `${found[0].name} is ${dims(found[0].size)}.`, read: {} };
+  const picked = scene.objects.filter((o) => mentions.includes(o.id)), named = pointed ? [] : objectsNamed(scene, name), meant = named.filter((o) => picked.includes(o));
+  // What was picked is meant, also when it has another name by now.
+  const found = meant.length ? meant : named.length || name === "scene" ? named : picked.length ? picked : pointed ? scene.objects.filter((o) => selection.includes(o.id)) : [];
+  // An object can be called "The scene" too.
+  const whole = name === "scene" && !meant.length ? `The scene${found.length ? " itself" : ""} is ${dims(scene.bounds)}.` : "";
+  const say = (objects: string): SceneAnswer => ({ answer: [objects, whole].filter(Boolean).join(" "), read: {} });
+  if (found.length === 1) return say(`${found[0].name} is ${dims(found[0].size)}.`);
   if (found.length) {
-    const shown = found.slice(0, 5).map((o) => `${pointed ? `${o.name}, ` : ""}at x ${len(o.position.x, 1)}, z ${len(o.position.z, 1)}: ${dims(o.size)}`);
-    return { answer: `${found.length} objects are ${pointed ? "selected" : `called ${found[0].name}`}: ${shown.join("; ")}${found.length > shown.length ? `; and ${found.length - shown.length} more` : ""}.`, read: {} };
+    const same = !pointed && found.every((o) => o.name === found[0].name);
+    const shown = found.slice(0, 5).map((o) => `${same ? "" : `${o.name}, `}at x ${len(o.position.x, 1)}, z ${len(o.position.z, 1)}: ${dims(o.size)}`);
+    return say(`${found.length} objects ${same ? `are called ${found[0].name}` : pointed && !picked.length ? "are selected" : "fit that"}: ${shown.join("; ")}${found.length > shown.length ? `; and ${found.length - shown.length} more` : ""}.`);
   }
-  if (name === "scene") return { answer: `The scene is ${dims(scene.bounds)}.`, read: {} };
+  if (whole) return say("");
   if (pointed) return { answer: "Nothing is selected. Select an object, or name one.", question: true };
   return { answer: `No object in this scene is called “${name}” now. It may have been renamed or removed.`, read: {} };
 }
@@ -218,16 +223,17 @@ async function sinceLastVisit(env: Env, userId: string, sessionId: string, scene
   const last = await lastVisit(env, userId, sessionId, scene.id);
   if (last === null) return { answer: "Your sessions on this scene show no visit before this one, so there is nothing to compare with. You can compare with a take instead.", ask: ["what changed since the last take?"], read: {} };
   const log = (await sceneLog(env, userId, scene.id, 0)).filter((entry) => entry.revision <= scene.revision);
-  const onlyTakes = ({ ops }: SceneLog) => ops.every((op) => op.type === "set scene setting" && op.key === "takes");
+  const onlyTakes = ({ ops }: SceneLog) => ops.length > 0 && ops.every((op) => op.type === "set scene setting" && op.key === "takes");
   const since = log.filter((entry) => Date.parse(entry.time) > last), edits = since.filter((entry) => !onlyTakes(entry));
   // The scene keeps its newest edits only. The one before the visit has to be there, or the first of all.
   const complete = since.length < log.length || (log[0]?.revision ?? scene.revision + 1) <= 1 || !scene.revision;
   const names = new Map<string, string>(), changes = new Map<string, Set<string>>();
-  let settings = false;
+  let settings = false, whole = false;
   for (const { ops } of log) for (const op of ops) if (op.type === "add") names.set(op.object.id, op.object.name); else if (op.type === "rename") names.set(op.id, op.name);
   for (const o of scene.objects) names.set(o.id, o.name);
   for (const { ops, snapshotRequired } of edits) {
-    settings ||= !!snapshotRequired;
+    // A restored take puts these back whether they differ or not, and the list of edits does not say which.
+    whole ||= !!snapshotRequired;
     for (const op of ops) {
       if (op.type === "set scene setting") settings ||= op.key !== "takes";
       else {
@@ -239,33 +245,50 @@ async function sinceLastVisit(env: Env, userId: string, sessionId: string, scene
   const visit = `You last used a session on this scene ${ago(Date.parse(now()) - last)}.`, older = complete ? "" : " Older edits are not kept, so there may be more.";
   if (!edits.length) return { answer: `${visit} ${complete ? "Nothing in the scene changed since then." : "No edit since then is kept."}${older}`, read: {} };
   const list = listed(Array.from(changes, ([id, what]) => [names.get(id) ?? "an object that is gone", Array.from(what)]));
-  return { answer: `${visit} Since then ${several(edits.length, "edit")} ${edits.length === 1 ? "was" : "were"} saved${list ? `: ${list}` : ""}.${settings ? TOO : ""}${older}`, read: {} };
+  return { answer: `${visit} Since then ${several(edits.length, "edit")} ${edits.length === 1 ? "was" : "were"} saved${list ? `: ${list}` : ""}.${settings ? TOO : whole ? ` The size or the settings of the scene may have changed${list ? " too" : ""}.` : ""}${older}`, read: {} };
 }
 
 /* ------------------------------------------------------------------ seats */
 
-/** Lines of sight times what each is tested against. About a third of a second of work; the panel, in the browser, has no limit. */
+/** Lines of sight times what each is tested against. Under a second of work; the panel, in the browser, has no limit. */
 export const SEAT_WORK = 1_500_000;
 const PANEL = "Precision, Lights and cues, Sightlines";
+/** Squares of floor that a line crosses in an ordinary theatre. The limit has room for those. */
+const NEAR = 50;
 /** Counted without making the seats or the points, which could be millions. */
 function seatWork(scene: Scene) {
-  const seats = scene.objects.reduce((sum, o) => {
-    const p = o.params as SeatingBlockParams;
-    return sum + (o.kind === "seating_block" ? p.rows * p.seatsPerRow : standingLayout(o)?.count ?? 0);
-  }, 0);
-  const xs = stageSettings(scene).actingArea.map((p) => p.x), zs = stageSettings(scene).actingArea.map((p) => p.z), extent = (v: number[]) => Math.max(1, Math.round(Math.max(...v) - Math.min(...v)));
+  const side = (v: number[]) => ({ at: (Math.max(...v) + Math.min(...v)) / 2, size: Math.max(...v) - Math.min(...v) }), area = stageSettings(scene).actingArea;
+  const x = side(area.map((p) => p.x)), z = side(area.map((p) => p.z)), points = Math.max(1, Math.round(x.size)) * Math.max(1, Math.round(z.size));
+  let seats = 0, extra = 0;
+  for (const o of scene.objects) {
+    const p = o.params as SeatingBlockParams, block = o.kind === "seating_block", count = block ? p.rows * p.seatsPerRow : standingLayout(o)?.count ?? 0;
+    if (!count) continue;
+    const { width, depth } = block ? seatingBlockSize(p) : o.size, spread = Math.hypot(width, depth, x.size, z.size) / Math.sqrt(12);
+    seats += count;
+    // Other people are looked for in every 1 m square a line crosses, so a block far away costs more, and so does one with more in a square than fit there.
+    const squares = Math.hypot(o.position.x - x.at, spread) + Math.hypot(o.position.z - z.at, spread), crowd = block ? Math.max(0, Math.min(count, 1 / (p.rowSpacing * p.seatSpacing)) - 6) : 0;
+    // Four squares, or sixteen people, take as long as one test.
+    extra += (count * points * Math.max(0, squares + crowd / 4 - NEAR)) / 4;
+  }
   const inTheWay = occluders(scene.objects).length;
-  return { seats, work: seats * (extent(xs) * extent(zs) + 12 + inTheWay) * (inTheWay + 4) };
+  return { seats, tests: seats * (points + 12 + inTheWay) * (inTheWay + 4), extra };
 }
 function seatAnswer(scene: Scene, ask: "last-row" | "worst-seat"): SceneAnswer {
-  const stage = scene.discipline === "stage", { seats: count, work } = seatWork(scene), settings = stageSettings(scene);
+  const stage = scene.discipline === "stage", { seats: count, tests, extra } = seatWork(scene), settings = stageSettings(scene);
   if (!count) return { answer: `This scene has no seats, so there is no view to work out. ${stage ? `Add a seating block in ${PANEL}.` : "Add a standing area from Equipment, in the full workspace."}`, read: {} };
-  if (work > SEAT_WORK) return { answer: `${count.toLocaleString("en")} places with this much around them are too many to work out in an answer. ${stage ? `The panel can, in your browser: ${PANEL}.` : "The Sightlines panel works in your browser and can, but only stage scenes have it."}`, read: {} };
+  if (tests + extra > SEAT_WORK) return { answer: `${tests > SEAT_WORK ? `${count.toLocaleString("en")} places with this much around them are too many to work out in an answer.` : "These seats are too far from the acting area, or too close together, to work out what they see in an answer."} ${stage ? `The panel can, in your browser: ${PANEL}.` : "The Sightlines panel works in your browser and can, but only stage scenes have it."}`, read: {} };
   if (!sampleActingArea(settings.actingArea).length) return { answer: `The acting area is too small to look at.${stage ? ` Draw it again in ${PANEL}.` : ""}`, read: {} };
   // People are in the way of each other here, as with "People block the view" in the panel.
   const { seats } = sightlines(scene.objects, settings, { audience: true });
-  const centre = stageCentre(settings), sections = new Set(seats.map((r) => r.seat.blockId)).size;
-  const name = ({ seat }: SeatResult) => `${seatName(seat)}${sections > 1 ? ` of ${seat.section}` : ""}`;
+  const centre = stageCentre(settings), len = lengths(scene), blocks = new Map(seats.map(({ seat }) => [seat.blockId, seat.section]));
+  /** Which block, where there are more: its section, or its name and then its place where those are shared. */
+  const inBlock = ({ seat }: SeatResult) => {
+    if (blocks.size < 2) return "";
+    if (Array.from(blocks.values()).filter((section) => section === seat.section).length < 2) return ` of ${seat.section}`;
+    const all = scene.objects.filter((o) => blocks.has(o.id)), o = all.find((b) => b.id === seat.blockId)!;
+    return ` of ${o.name}${all.some((b) => b !== o && b.name === o.name) ? ` at x ${len(o.position.x, 1)}, z ${len(o.position.z, 1)}` : ""}`;
+  };
+  const name = (r: SeatResult) => `${seatName(r.seat)}${inBlock(r)}`;
   const part = (v: number) => v >= 1 - 1e-9 ? "all" : v <= 0 ? "none" : v < 0.01 ? "less than 1%" : `${Math.min(99, Math.round(v * 100))}%`;
   const least = (of: SeatResult[]) => of.reduce((a, b) => (b.visible < a.visible - 1e-9 ? b : a)), most = (of: SeatResult[]) => Math.max(...of.map((r) => r.visible));
   const way = (of: SeatResult[]) => {
@@ -284,7 +307,7 @@ function seatAnswer(scene: Scene, ask: "last-row" | "worst-seat"): SceneAnswer {
     }
     const far = (row: SeatResult[]) => row.reduce((s, r) => s + Math.hypot(r.seat.eye.x - centre.x, r.seat.eye.z - centre.z), 0) / row.length;
     const last = Array.from(rows.values()).reduce((a, b) => (far(b) > far(a) + 1e-9 ? b : a)), low = least(last), high = most(last);
-    const row = `row ${last[0].seat.row}${sections > 1 ? ` of ${last[0].seat.section}` : ""}`;
+    const row = `row ${last[0].seat.row}${inBlock(last[0])}`;
     say.push(high - low.visible <= 1e-9 ? `From every ${low.seat.standing ? "place" : "seat"} in ${row}, the last row, you see ${part(high)} ${AREA}.${way(last)}`
       : `From ${row}, the last row, you see from ${part(low.visible)} to ${part(high)} ${AREA}. ${low.seat.standing ? "Person" : "Seat"} ${low.seat.number} sees least.${way(last)}`);
     if (worst.visible < low.visible - 1e-9) say.push(`Of all, ${name(worst)} sees least: ${part(worst.visible)}.`);
@@ -294,7 +317,7 @@ function seatAnswer(scene: Scene, ask: "last-row" | "worst-seat"): SceneAnswer {
     const same = seats.filter((r) => r.visible - worst.visible <= 1e-9).length - 1;
     say.push(`${name(worst).replace(/^r/, "R")} sees least: ${part(worst.visible)} ${AREA}.${same ? ` ${same} other${same === 1 ? "" : "s"} see${same === 1 ? "s" : ""} as little.` : ""}${way([worst])}`);
   }
-  say.push(`An estimate from the boxes and sizes in this scene, for what is ${lengths(scene)(settings.targetHeight, 1)} above the floor, with everyone ${standing ? "seated or standing" : "seated"} upright. It was not checked in the theatre and is not a certification.`);
+  say.push(`An estimate from the boxes and sizes in this scene, for what is ${len(settings.targetHeight, 1)} above the floor, with everyone ${standing ? "seated or standing" : "seated"} upright. It was not checked in the theatre and is not a certification.`);
   const { blockId: objectId, row, number } = worst.seat;
   return { answer: say.join(" "), read: equal && (worst.visible >= 1 - 1e-9 || seats.length > 1) ? {} : { seat: { objectId, row, number } } };
 }

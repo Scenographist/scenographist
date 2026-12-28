@@ -3,7 +3,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import type { Scene, SceneObjectInput, SceneOp } from '../../shared/scene';
 import type { MessageList } from '../../shared/session-api';
 import { fixtureOwner } from './fixture-auth';
-import { studioActions, toAdvanced } from './simple-studio';
+import { openRow, studioActions, toAdvanced } from './simple-studio';
 
 /** Questions the scene itself answers (#1368), with the real local server. Synthetic scenes only. */
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1440, height: 900 } });
@@ -117,6 +117,25 @@ test('it goes back to Plan or Front as they were, and picking another view leave
   await expect(look).toHaveCount(0);
   await expect.poll(() => drawn(page)).toBe('plan');
   await expect(status).toHaveText('');
+});
+
+test('it goes back to the seat that was open in the Sightlines panel', async ({ page, context }) => {
+  const scene = await stage(context, 'panel', seats), { show, look, status } = parts(page), label = page.getByTestId('view-label');
+  await page.goto(scene.path);
+  await openRow(page, 'Lights and cues');
+  await page.getByRole('tab', { name: 'Sightlines' }).click();
+  await page.getByRole('button', { name: /^Stalls A8:/ }).press('Enter');
+  await expect(label).toHaveText(/^Row A, seat 8 · eye/);
+  await ask(page, 'which seat sees least?');
+  await show.click();
+  await expect(look).toBeVisible();
+  await expect(label).toHaveCount(0);
+  await look.getByRole('button', { name: 'Back to your view' }).click();
+  await expect(look).toHaveCount(0);
+  await expect(status).toHaveText('Back to the view you had.');
+  await expect(label).toHaveText(/^Row A, seat 8 · eye/);
+  await page.getByRole('button', { name: 'Leave seat view' }).click();
+  await expect(label).toHaveCount(0);
 });
 
 test('answers say when the scene has changed since, in both windows, and work without a connection for what is on the page', async ({ page, context }) => {

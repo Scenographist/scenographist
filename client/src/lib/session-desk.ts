@@ -376,7 +376,9 @@ export class SessionDesk {
       over.leave();
     };
     const outcome: RailOutcome = { text: `You see the scene from ${view.label!.replace("Row", "row")}.`, actions: [{ label: "Back to your view", run: over.leave }] };
+    // This leaves another seat first, so what is there now is the person's own, or a seat they took in the Sightlines panel.
     this.tell(outcome);
+    over.before = viewportBridge.get().view;
     viewportBridge.setView(over);
     window.addEventListener("keydown", escape, true);
     // A walk or a panel can take the view as well.
@@ -389,15 +391,15 @@ export class SessionDesk {
     this.set({ seated: id });
     this.refocus(focused);
   };
-  private stand(seat: SeatAt, id: string, over: object) {
+  private stand(seat: SeatAt, id: string, over: ViewOverride) {
     if (viewportBridge.get().view !== over) return;
     const focused = document.activeElement;
-    viewportBridge.setView(null);
+    viewportBridge.setView(over.before ?? null);
     this.tell({ text: "Back to the view you had.", actions: [{ label: SHOW_WORST, run: () => this.sit(seat, id) }] });
     this.refocus(focused);
   }
   /** Out of the seat, with nothing said: something else is. */
-  getUp = () => { if (this.state.seated) viewportBridge.setView(null); };
+  getUp = () => { if (this.state.seated) viewportBridge.setView(viewportBridge.get().view?.before ?? null); };
   /** The button that was pressed gives way to another one in its place. */
   private refocus(pressed: Element | null) {
     const beside = pressed?.parentElement;

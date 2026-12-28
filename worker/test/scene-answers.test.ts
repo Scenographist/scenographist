@@ -29,7 +29,7 @@ const ESTIMATE = "An estimate from the boxes and sizes in this scene, for what i
 
 describe("answers in a session", () => {
   let user: TestUser, scene: Scene, id: string;
-  const change = async (...ops: SceneOp[]) => { expect((await edit(user, scene.id, ops)).status).toBe(200); return getScene(user, scene.id); };
+  const change = async (...ops: SceneOp[]) => { const res = await edit(user, scene.id, ops); expect(res.status, await res.text()).toBe(200); return getScene(user, scene.id); };
   const add = (...objects: SceneObjectInput[]) => change(...objects.map((object) => ({ type: "add" as const, object })));
   const start = async (sceneId = scene.id) => (await (await requestAs(user, "/api/sessions", json("POST", { operationId: crypto.randomUUID(), projectId: scene.projectId, sceneId, title: "Check" }))).json() as { session: Session }).session.id;
   const send = (text: string, more: object = {}, as = user) => requestAs(as, `/api/sessions/${id}/ask`, json("POST", { operationId: crypto.randomUUID(), text, ...more }));
@@ -82,6 +82,22 @@ describe("answers in a session", () => {
     expect((await ask("how many objects are there?")).text).toBe("This scene is empty: it has no objects yet.");
   });
 
+  it("finds an object by its name as an edit does, and one that was picked whatever it is called now", async () => {
+    await add(...[["w", "The Wall"], ["desk", "My desk"], ["d2", "Door 2!"], ["flat", "Stage-left flat"]].map(([key, name], i) => box(key, name, 3 * i - 4, { position: { x: 3 * i - 4, y: 0.5, z: 0 } })));
+    for (const [text, name] of [["how big is The Wall?", "The Wall"], ["how big is the wall?", "The Wall"], ["how big is my desk?", "My desk"], ["how big is Door 2!", "Door 2!"], ["how big is stage left flat?", "Stage-left flat"]])
+      expect((await ask(text)).text, text).toBe(`${name} is 2.00 m wide, 0.50 m deep and 1.00 m high.`);
+    expect((await ask("how big is @The Wall?", { mentions: ["w"] })).text).toMatch(/^The Wall is 2\.00 m wide/);
+    expect((await ask("how big is it?", { mentions: ["w"], selection: ["desk"] })).text).toMatch(/^The Wall is/);
+    // Renamed in another window after it was picked.
+    await change({ type: "rename", id: "w", name: "Back flat" });
+    expect((await ask("how big is @The Wall?", { mentions: ["w"] })).text).toMatch(/^Back flat is 2\.00 m wide/);
+    expect((await ask("how big is the wall?")).text).toBe("No object in this scene is called “wall” now. It may have been renamed or removed.");
+    await add(box("bench3", "The bench", 3, { position: { x: 3, y: 0.5, z: 3 } }));
+    expect((await ask("how big is the bench?")).text).toMatch(/^3 objects fit that: Bench, at x -4\.0 m, .+; Bench, at x 4\.0 m, .+; The bench, at x 3\.0 m/);
+    await add(box("whole", "The scene", 0, { position: { x: 0, y: 0.5, z: 3 } }));
+    expect((await ask("how big is the scene?")).text).toMatch(/^The scene is 2\.00 m wide, .+ high\. The scene itself is /);
+  });
+
   it("answers in feet where the scene does", async () => {
     await change({ type: "set scene setting", key: "lens-arch", value: { ...defaultArchSettings, units: "imperial" } });
     await add(seats());
@@ -127,6 +143,32 @@ describe("answers in a session", () => {
     expect((await ask("what changed since my last visit?")).text).toMatch(/Since then 1 edit was saved: Bench \(removed\)\. Older edits are not kept, so there may be more\.|Since then 1 edit was saved: an object that is gone \(removed\)\. Older edits are not kept, so there may be more\./);
   });
 
+  it("does not say that the size or the settings changed when a take was put back", async () => {
+    await ask("how many objects are there?");
+    const saved = await take("Start");
+    await change({ type: "move", id: "opening", position: { x: 1, y: 0.5, z: -3 } });
+    const restore = async () => expect((await requestAs(user, `/api/takes/${saved.id}/restore`, json("POST", {}))).status).toBe(200);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3 * 3_600_000 });
+    await restore();
+    expect((await ask("what changed since I was last here?")).text).toBe("You last used a session on this scene 3 hours ago. Since then 2 edits were saved: Opening (moved). The size or the settings of the scene may have changed too.");
+    // A setting that was edited is certain. A take that only puts settings back is an edit as well.
+    vi.setSystemTime(Date.now() + 3 * 3_600_000);
+    await change({ type: "set scene setting", key: "lens-arch", value: { ...defaultArchSettings, units: "imperial" } });
+    expect((await ask("what changed since I was last here?")).text).toContain("Since then 1 edit was saved. The size or the settings of the scene changed too.");
+    vi.setSystemTime(Date.now() + 3 * 3_600_000);
+    await restore();
+    expect((await ask("what changed since I was last here?")).text).toContain("Since then 1 edit was saved. The size or the settings of the scene may have changed.");
+  });
+
+  it("names the block by more than its section where two blocks share one", async () => {
+    const wall = box("mask", "Tall wall", -2, { position: { x: -2, y: 4, z: 4 }, size: { width: 3, depth: 0.2, height: 8 } });
+    await add(seats(), seats({}, { id: "stalls2", name: "Stalls block 2", position: { x: 0, y: 1, z: 20 } }), wall);
+    expect((await ask("which seat sees least?")).text).toMatch(/^Row [ABC], seat \d of Stalls block(?: 2)? sees least/);
+    expect((await ask("what does the last row see?")).text).toMatch(/row C of Stalls block 2, the last row,/);
+    await change({ type: "rename", id: "stalls2", name: "Stalls block" });
+    expect((await ask("what does the last row see?")).text).toMatch(/row C of Stalls block at x 0\.0 m, z 20\.0 m, the last row,/);
+  });
+
   it("works out what the seats see, always as an estimate", async () => {
     expect((await ask("what does the last row see?")).text).toMatch(/^This scene has no seats, so there is no view to work out\. Add a seating block in Precision, Lights and cues, Sightlines\.$/);
     await add(seats({ risePerRow: 1.5 }));
@@ -152,6 +194,18 @@ describe("answers in a session", () => {
     await add(seats({ rows: 60, seatsPerRow: 120, rowSpacing: 0.9, seatSpacing: 0.5 }), box("wall", "Wall", -4, { position: { x: 0, y: 1, z: 2 } }));
     expect(SEAT_WORK).toBeLessThan(7200 * 100 * 5);
     expect((await ask("which seat sees least?")).text).toBe("7,200 places with this much around them are too many to work out in an answer. The panel can, in your browser: Precision, Lights and cues, Sightlines.");
+  });
+
+  it.each([
+    ["300 seats 1 km away", { rows: 10, seatsPerRow: 30 }, 1000], ["a few seats 12 km away", { rows: 2, seatsPerRow: 6 }, 12_000], ["seats 1 km apart", { rows: 6, seatsPerRow: 6, rowSpacing: 1000, seatSpacing: 1000 }, 12],
+    ["seats on top of each other", { rows: 10, seatsPerRow: 50, rowSpacing: 0.01, seatSpacing: 0.01, risePerRow: 5 }, 10],
+  ])("does not start one for %s", async (_, params, z) => {
+    await add(seats(params, { position: { x: 0, y: 1, z } }));
+    expect((await ask("which seat sees least?")).text).toBe("These seats are too far from the acting area, or too close together, to work out what they see in an answer. The panel can, in your browser: Precision, Lights and cues, Sightlines.");
+  });
+  it("still answers for a large ordinary audience", async () => {
+    await add(seats({ rows: 10, seatsPerRow: 50, rowSpacing: 0.9, seatSpacing: 0.55, risePerRow: 0.3 }, { position: { x: 0, y: 1, z: 20 } }));
+    expect((await ask("which seat sees least?")).text).toContain(ESTIMATE);
   });
 
   it("gives the reason why something is not made here, or where it starts, and promises nothing", async () => {
