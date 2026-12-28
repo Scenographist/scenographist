@@ -42,6 +42,14 @@
       "summary": "Adds created_at and incurred_microcredits to workspace_credit_reservations.",
       "workerFirst": "Every credit reservation fails, so no paid request starts.",
       "workerRollback": "Safe for the schema. The older Worker does not record when a credit was reserved; the ceiling counts those reservations always."
+    },
+    {
+      "number": 72,
+      "name": "0072_generation_plans.sql",
+      "pr": 0,
+      "summary": "Adds generation_plans and generation_plan_steps, and the plan of a job and of a breakdown.",
+      "workerFirst": "Plans cannot be saved or read. Nothing else reads them.",
+      "workerRollback": "Safe. The older Worker does not read them and leaves the new columns empty."
     }
   ]
 }
