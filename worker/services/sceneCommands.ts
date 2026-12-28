@@ -6,6 +6,7 @@
  * to the scene's Durable Object as one batch with source "rail". Undo reads
  * the #3 log; no operation or inverse is stored here.
  */
+import { inputBytes, inputTooLarge, MODEL_INPUT_BYTES, sceneInput, type SceneInput } from "./model-input";
 import { z } from "zod";
 import { historyPage } from "../db/history";
 import type { Env } from "../env";
@@ -34,7 +35,6 @@ import {
   callRefs,
   callTarget,
   parseToolCall,
-  sceneListing,
   sceneTools,
   type ToolCall,
 } from "../../shared/scene-tools";
@@ -326,8 +326,7 @@ export interface CommandModelRequest {
     discipline: string;
     bounds: Scene["bounds"];
     structureLocked: boolean;
-    objects: ReturnType<typeof sceneListing>;
-  };
+  } & SceneInput;
   tools: { name: string; description: string; input_schema: Record<string, unknown> }[];
 }
 /** Who asks, about which revision. `signal` aborts when the person has gone. */
@@ -342,6 +341,8 @@ export type CommandModel = (env: Env, request: CommandModelRequest, run?: Comman
 
 export const modelOutputSchema = z.object({
   calls: z.array(z.unknown()).max(50),
+  /** Objects from "others" the model needs in full before it can answer. */
+  read: z.array(z.string().max(100)).max(20).optional(),
   ambiguity: z
     .object({ phrase: z.string().min(1).max(200), candidates: z.array(z.string().max(100)).max(20) })
     .nullable()
@@ -366,6 +367,7 @@ export const COMMAND_JSON_SCHEMA = {
         })),
       },
     },
+    read: { type: "array", maxItems: 20, items: { type: "string" } },
     ambiguity: {
       type: ["object", "null"],
       properties: {
@@ -388,7 +390,9 @@ its position.y. Objects in "mentions" are the ones the designer picked with @.
 Use "place equipment" for sound, projection, lighting, screens, rigging, audience and
 cameras, one call each and what others hang on first; use "add" for plain shapes.
 If a phrase could mean more than one object, return no call for it and set
-"ambiguity" to {"phrase":the words,"candidates":[the matching ids]}.`;
+"ambiguity" to {"phrase":the words,"candidates":[the matching ids]}.
+In a large scene "others" lists more objects by role, as [role, [[id, name], ...]]. Never guess their
+position or size: reply {"calls":[],"read":[their ids]} and you get them in full.`;
 
 export const defaultCommandModel: CommandModel = async (env, request) => {
   if (!assistanceModelDecision(COMMAND_MODEL, "structured-text").ok || !env.AI)
@@ -446,28 +450,42 @@ export async function proposeCommand(
 ) {
   const scene = await readScene(env, userId, sceneId);
   const mentions = (input.mentions ?? []).filter((id) => scene.objects.some((o) => o.id === id));
-  let raw: unknown;
-  try {
-    raw = await model(env, {
+  const ask = async (full: ReadonlySet<string>) => {
+    const request = {
       instruction: input.instruction,
       mentions,
-      scene: {
-        discipline: scene.discipline,
-        bounds: scene.bounds,
-        structureLocked: blockoutSettings(scene).structureLocked,
-        objects: sceneListing(scene.objects),
-      },
+      scene: { discipline: scene.discipline, bounds: scene.bounds, structureLocked: blockoutSettings(scene).structureLocked },
       tools: modelTools(),
-    }, { userId, sceneId, projectId: scene.projectId, baseRevision: scene.revision, signal });
-  } catch (error) {
-    if (error instanceof ApiError) throw error;
-    throw serviceUnavailable("The command model is unavailable; try again");
-  }
-  const output = modelOutputSchema.safeParse(raw);
-  // A command never falls back to a guess.
-  if (!output.success) throw serviceUnavailable("The command model returned no usable plan; try again");
-  const context = await planContext(env, userId, scene, output.data.calls);
-  const plan = planCommands(scene, output.data.calls, output.data.ambiguity ?? null, context);
+    };
+    const room = MODEL_INPUT_BYTES - inputBytes(COMMAND_SYSTEM) - inputBytes(COMMAND_JSON_SCHEMA) - inputBytes(request);
+    const shown = sceneInput(scene.objects, full, room);
+    let raw: unknown;
+    try {
+      raw = await model(
+        env,
+        { ...request, scene: { ...request.scene, ...shown } },
+        { userId, sceneId, projectId: scene.projectId, baseRevision: scene.revision, signal },
+      );
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw serviceUnavailable("The command model is unavailable; try again");
+    }
+    const output = modelOutputSchema.safeParse(raw);
+    // A command never falls back to a guess.
+    if (!output.success) throw serviceUnavailable("The command model returned no usable plan; try again");
+    // Changes are absolute, so one for an object the model saw only by name would be a guess.
+    // So would a place on or beside one.
+    const seen = new Set(shown.objects.map((o) => o.id));
+    const targets = output.data.calls.flatMap((call) => callRefs(parseToolCall(call)?.input ?? {}));
+    const unseen = [...(output.data.read ?? []), ...targets].filter((id) => !seen.has(id) && scene.objects.some((o) => o.id === id));
+    return { ...output.data, unseen };
+  };
+  let output = await ask(new Set(mentions));
+  // One more look, with the objects it asked for or tried to change in full.
+  if (output.unseen.length) output = await ask(new Set([...mentions, ...output.unseen]));
+  if (output.unseen.length) throw inputTooLarge('This scene is too large to search in one request. Pick the objects to change with "@", then ask again.');
+  const context = await planContext(env, userId, scene, output.calls);
+  const plan = planCommands(scene, output.calls, output.ambiguity ?? null, context);
   return { revision: scene.revision, ...plan };
 }
 

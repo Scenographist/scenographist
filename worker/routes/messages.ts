@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { toChatMessage, type ChatMessageRow, type ProjectChatRow, type ProjectRow } from "../db/rows";
@@ -8,6 +8,7 @@ import { messageId, now } from "../lib/ids";
 import { parseBody } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
 import { generateChatResponse } from "../services/generation";
+import { confirmationSchema, runConfirmedImage } from "../services/generation-authorization";
 import { removeOutputs } from "../services/chat-outputs";
 
 const messages = new Hono<AppEnv>();
@@ -33,6 +34,7 @@ const messageSchema = z
     // composer; enforced here so it holds regardless of the client.
     content: z.string().min(1, "Message content is required").max(10_000),
     attachments: z.array(attachmentSchema).max(10).optional(),
+    confirm: confirmationSchema.optional(),
   })
   .strict();
 
@@ -77,11 +79,14 @@ messages.get("/api/chats/:chatId/messages", async (c) => {
   return c.json(results.map(toChatMessage));
 });
 
-messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (c) => {
+/** Save the message, make its image, and save the reply. */
+async function exchange(
+  c: Context<AppEnv>,
+  chat: ProjectChatRow,
+  project: ProjectRow,
+  body: Omit<z.infer<typeof messageSchema>, "confirm">,
+) {
   const userId = c.get("userId");
-  const { chat, project } = await ownedChat(c.env.DB, c.req.param("chatId"), userId);
-  const body = await parseBody(await c.req.json().catch(() => null), messageSchema);
-
   const timestamp = now();
 
   const userMessage = await c.env.DB.prepare(
@@ -139,11 +144,26 @@ messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (
     ).bind(body.content.slice(0, 200), now(), project.id, userId),
   ]);
 
+  return { userMessage, assistantMessage, applied: aiResponse.applied };
+}
+
+messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (c) => {
+  const userId = c.get("userId");
+  const { chat, project } = await ownedChat(c.env.DB, c.req.param("chatId"), userId);
+  const body = await parseBody(await c.req.json().catch(() => null), messageSchema);
+
+  // Refused before the message is saved, so the composer still holds the text.
+  const { confirm, ...request } = body;
+  const { userMessage, assistantMessage, applied } = await runConfirmedImage(
+    c, userId, { route: "message", chatId: chat.id, ...request }, confirm,
+    () => exchange(c, chat, project, request), (saved) => !!saved.assistantMessage.outputs,
+  );
+
   return c.json(
     {
       userMessage: toChatMessage(userMessage),
       assistantMessage: toChatMessage(assistantMessage),
-      applied: aiResponse.applied,
+      applied,
     },
     201,
   );

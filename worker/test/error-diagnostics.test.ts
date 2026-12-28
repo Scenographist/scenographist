@@ -231,6 +231,8 @@ describe("scheduled work", () => {
     expect(deletion[0].error.message).toContain("database unavailable");
     expect(deletion[0].error.stack).toContain("Error");
 
+    expect(logged("Job credit sweep failed")).toMatchObject([{ job: "sweepJobCredits", correlationId: deletion[0].correlationId }]);
+
     const all: Record<string, any>[] = errors.mock.calls.map((call: unknown[]) => call[1] as Record<string, any>);
     const records = all.filter((r) => r?.routeGroup === CRON_ROUTE_GROUP);
     expect(records.length).toBeGreaterThanOrEqual(2);

@@ -105,6 +105,8 @@ const ACCESS: Record<string, Access> = {
   "GET /api/admin/grants": "admin",
   "POST /api/admin/grants": "admin",
   "POST /api/admin/grants/:userId/revoke": "admin",
+  "GET /api/admin/credits/held": "admin",
+  "POST /api/admin/credits/settle": "admin",
   "POST /api/admin/users/:userId/end-access": "admin",
   "GET /api/admin/world-copies": "admin",
   "POST /api/admin/world-copies": "admin",
@@ -1029,7 +1031,8 @@ describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => 
     for (const table of KEPT)
       expect(back[table], table).toEqual(rows[table]);
     expect((await send(`/api/review/${a.linkToken}`)).status).toBe(200);
-  });
+    // Every owner route, one after another, twice over: 2 to 6 seconds on a CI machine.
+  }, 15_000);
 });
 
 describe("the owner, with the same requests", () => {

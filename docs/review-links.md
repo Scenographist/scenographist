@@ -15,8 +15,8 @@ Owner routes use the session cookie (deny-by-default, like every app route):
 | `POST /api/scenes/:id/review-links` | `{access: view\|comment, takeId?, expiresInHours?, password?}` → `{link, token, path}`. `takeId` must be a take of this scene (404 otherwise). The token is returned once; only its SHA-256 is stored. |
 | `GET /api/scenes/:id/review-links` | Links with visit count, last opened, state, latest decision, open comments. |
 | `DELETE /api/review-links/:id` | Revoke; open reviewer sockets are closed (code 4403). |
-| `GET /api/scenes/:id/viewpoints?takeId=` | `{viewpoints, cameras}`: stored stops for the take (its own first, then scene-wide ones) and the take's film-lens cameras as stops. |
-| `PUT /api/scenes/:id/viewpoints` | `{takeId?, viewpoints}`: replaces the take's stops in order (no `takeId`: the scene-wide stops shown on every take). |
+| `GET /api/scenes/:id/viewpoints?takeId=` | `{viewpoints, cameras, revision}`: stored stops for the take (its own first, then scene-wide ones), the take's film-lens cameras as stops, and the revision of the list a `PUT` for the same `takeId` replaces. |
+| `PUT /api/scenes/:id/viewpoints` | `{takeId?, revision, viewpoints}`: replaces the take's stops in order (no `takeId`: the scene-wide stops shown on every take). Answers 409 and changes nothing when `revision` is missing or is not that of the stored list. |
 | `GET /api/scenes/:id/review` | Decisions and comment threads for the scene, with "out of date" flags. |
 
 The dashboard (#13) reads the review tables directly: `latestReview` on
@@ -45,6 +45,21 @@ Review requests never spend RL_DEFAULT. The review limiters key by link id plus
 the web app's. Limits (wrangler.toml): strict 10/60 s, reads 120/60 s, assets
 600/60 s. The assets floor is set by the acceptance case of a 60-mesh take opened
 by three reviewers behind one address (180 reads plus snapshots).
+
+## What the reviewer is told
+
+- **After an answer** the page names who answered and says the answer is for that
+  take only. A request for changes also shows the words that were sent.
+- **Changing an answer.** Every decision is stored and the newest counts. The person
+  whose name is on the newest answer gets **Change my answer**; anyone else on the
+  link still gets both choices.
+- **Notes.** Only a request for changes carries a note. Cancel clears the typed
+  words, and the page sends no note with an approval.
+- **End date.** `link.expiresAt` is shown as "This link works until 1 Jan", with the
+  year when it is another year and the time when it is today. A link without an end
+  date says nothing.
+- **Ended link.** A revoked or expired link says that comments and answers already
+  given are kept. A link that was not found does not.
 
 ## Passwords
 
@@ -197,9 +212,12 @@ not where the view was saved. "Save this view for reviewers"
 (`client/src/components/studio/scene-walk.tsx`) adds one scene-wide stop through
 the same `PUT`. Scene-wide stops are read when a link is opened, so links already
 sent, and links to older takes, show it too; the form says so before saving. The
-`PUT` replaces the whole list and has no revision check. The walk reads the list
-just before and again just after, and says when its own view is missing, but two
-tabs saving at the same moment can still lose a stop the other added.
+`PUT` replaces the whole list, so it must name the `revision` that came with the
+list it was made from: a SHA-256 of that list's stops and their order, computed
+when it is read and not stored. An outdated save is refused, also when the other
+save lands at the same moment. The walk then keeps the name and offers to save
+again. `ViewpointEditor` keeps what was typed, names the stops that are stored
+now, and lets the owner load those or replace them.
 
 ## Presence
 

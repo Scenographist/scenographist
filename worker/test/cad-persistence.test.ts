@@ -92,6 +92,35 @@ it('preserves an applied analytic bore on lock, invalid geometry and direct resi
   }))).status).toBe(409);
 });
 
+it('keeps the shape and its mesh through a material edit, and the exact hole through a finer mesh (#382)', async () => {
+  const owner = await registerUser('cad-bore-material@example.test');
+  const scene = await createScene(owner);
+  const route = `/api/scenes/${scene.id}/cad-parts/apply`;
+  const spec = { version: 3, id: 'plate', revision: 1, units: 'm', kind: 'plate-bore', width: 0.5, height: 0.4,
+    thickness: 0.02, workplane: { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0] },
+    bore: { id: 'bore', center: [0.05, 0], radius: 0.1 }, tolerance: 1e-7, chordError: 0.001, maximumSegments: 128 };
+  const coarse = await (await requestAs(owner, route, json('POST', { operationId: 'coarse', baseRevision: scene.revision, spec }))).json() as CadApplyReceipt;
+  const meshes = async () => (await env.BUCKET.list({ prefix: `users/${owner.id}/projects/${scene.projectId}/cad/` })).objects.map(object => object.key);
+  const before = (await getScene(owner, scene.id)).objects[0], stored = await meshes();
+  expect(stored).toEqual([before.asset]);
+
+  expect((await edit(owner, scene.id, [{ type: 'set material', id: coarse.objectId, material: '#aa3311' }])).status).toBe(200);
+  const painted = await getScene(owner, scene.id);
+  expect(painted.objects[0]).toEqual({ ...before, material: '#aa3311' });
+  expect(await meshes()).toEqual(stored);
+
+  const applied = await requestAs(owner, route, json('POST', {
+    operationId: 'fine', objectId: coarse.objectId, baseRevision: painted.revision, spec: { ...spec, chordError: 0.0001 },
+  }));
+  expect(applied.status).toBe(200);
+  const fine = await applied.json() as CadApplyReceipt;
+  expect(fine.params.meshSha256).not.toBe(coarse.params.meshSha256);
+  expect(fine.params.recipeSha256).not.toBe(coarse.params.recipeSha256);
+  expect(fine.params).toMatchObject({ volumeM3: coarse.params.volumeM3, featureIds: coarse.params.featureIds, recipe: { bore: spec.bore } });
+  expect((await getScene(owner, scene.id)).objects[0].material).toBe('#aa3311');
+  expect(await meshes()).toHaveLength(2);
+});
+
 it('stores the shape apart from its mesh, and names the feature that is too large (#378, #382)', async () => {
   const owner = await registerUser('cad-shape@example.test');
   const scene = await createScene(owner);
