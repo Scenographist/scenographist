@@ -297,6 +297,7 @@ export const generationMaterialOptions = Array.from(new Set([...Object.values(ma
 
 // --- Dashboard (#13) and render queue (#14) response shapes ---------------
 import type { Discipline as SceneDiscipline } from "./scene";
+import type { Page } from "./paging";
 export const sceneStages = ["brief", "blockout", "dressed", "lit", "handed_off"] as const;
 export type SceneStage = (typeof sceneStages)[number];
 export const stageLabels: Record<SceneStage, string> = {
@@ -334,6 +335,8 @@ export interface DashboardScene {
    */
   review?: SceneReviewStatus | null;
 }
+/** GET /api/dashboard/scenes?limit=: `formats` are the handoff formats of all scenes, for the filter. */
+export interface DashboardScenePage extends Page<DashboardScene> { formats: string[] }
 /**
  * "in_review": a live link (not revoked or expired) with no decision yet.
  * "decided": no such link, but a reviewer decided. "no_link": neither.

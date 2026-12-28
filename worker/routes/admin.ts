@@ -17,6 +17,8 @@ import { accountPlanView, giveOverride, removeOverride } from "../services/admin
 import { listDeletions } from "../services/account-deletion";
 import { adjustCredits, HELD_OUTCOMES, listHeldCredits, settleHeldCredits, type HeldOutcome } from "../services/admin/credits";
 import { reconcileCredits } from "../services/credit-ledger";
+import { MAX_WORLDS_PER_RUN, planWorldCopies, runWorldCopies } from "../services/worldAssetCopy";
+import { writeAudit } from "../services/admin/audit";
 import { recoverySection } from "../services/recovery/consistency";
 
 const admin = new Hono<AppEnv>();
@@ -179,6 +181,31 @@ admin.post("/api/admin/users/:userId/end-access", async (c) => {
   const parsed = revokeSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
   return c.json({ ended: await endUserAccess(c.env, actorOf(c), c.req.param("userId"), parsed.data.reason) });
+});
+
+/** #1111: which worlds still sit with the provider. A dry run: reads only. */
+admin.get("/api/admin/world-copies", async (c) => c.json(await planWorldCopies(c.env)));
+
+const copySchema = z
+  .object({ digest: z.string().regex(/^[0-9a-f]{64}$/), worlds: z.number().int().min(1).max(MAX_WORLDS_PER_RUN).default(1), reason })
+  .strict();
+/** Copies the next worlds of the plan just read. Recorded before anything is fetched. */
+admin.post("/api/admin/world-copies", async (c) => {
+  const parsed = copySchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
+  const { digest, worlds, reason: why } = parsed.data;
+  const actor = actorOf(c);
+  const entry = { actorUserId: actor.userId, action: "world.copy" as const, target: `plan ${digest.slice(0, 12)}`, reason: why, correlationId: actor.correlationId };
+  let begun = false;
+  try {
+    return c.json(await runWorldCopies(c.env, { digest, worlds }, async () => {
+      await writeAudit(c.env, { ...entry, outcome: "success" });
+      begun = true;
+    }));
+  } catch (error) {
+    if (!begun) await writeAudit(c.env, { ...entry, outcome: "refused" });
+    throw error;
+  }
 });
 
 export default admin;
