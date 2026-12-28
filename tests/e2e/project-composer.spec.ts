@@ -10,8 +10,10 @@ const violations = async (page: Page) => (await new AxeBuilder({ page }).analyze
 const unnamed = (page: Page) => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('main button, header button')]
   .filter(b => b.offsetParent && !(b.getAttribute('aria-label') ?? b.textContent ?? '').trim() && !b.getAttribute('aria-labelledby')).map(b => b.outerHTML.slice(0, 120)));
 
-async function open(page: Page, stored?: string) {
-  await fixtureOwner(page.context(), 'composer');
+// Eight cases in half a minute spent one account's 100 requests a minute, and
+// the last upload was refused. The last three cases use an account of their own.
+async function open(page: Page, stored?: string, owner = 'composer') {
+  await fixtureOwner(page.context(), owner);
   const project = await (await page.context().request.post('/api/projects', { data: { title: 'Composer check', category: 'stage-design', chatType: 'concept' } })).json();
   const sent: string[] = [];
   await page.route('**/api/chats/*/messages', route => {
@@ -175,7 +177,7 @@ test('text handed over from Draw or Voice waits in the composer and survives a r
 });
 
 test('an attachment is saved to the project first, sent as its address, and listed in another browser', async ({ page, browser }) => {
-  const { project, sent } = await open(page);
+  const { project, sent } = await open(page, undefined, 'composer-send');
   await declareImage(page, () => 2);
   await page.goto(`/projects/${project.id}`);
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
@@ -203,7 +205,7 @@ test('an attachment is saved to the project first, sent as its address, and list
 });
 
 test('sending again after a lost answer repeats the operation; a new message starts another', async ({ page }) => {
-  const { project } = await open(page);
+  const { project } = await open(page, undefined, 'composer-send');
   await declareImage(page, () => 3);
   const ids: string[] = [];
   let answer: 'lost' | 'timeout' | 'refused' | 'saved' = 'lost';
@@ -235,7 +237,7 @@ test('sending again after a lost answer repeats the operation; a new message sta
 });
 
 test('the first message of a project keeps its attachments, and repeating a lost one is the same request', async ({ page }) => {
-  const { project } = await open(page);
+  const { project } = await open(page, undefined, 'composer-send');
   await declareImage(page, () => 3);
   expect(await (await page.context().request.get(`/api/projects/${project.id}/chats`)).json()).toEqual([]);
   const bodies: { content: string; attachments?: { name: string }[]; confirm: { operationId: string } }[] = [];
