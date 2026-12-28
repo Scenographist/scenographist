@@ -11,7 +11,7 @@ export const UNIT_TO_METRES = { metres: 1, millimetres: 0.001 } as const;
 export interface Triangle { p: [Vec3, Vec3, Vec3]; uv: [[number, number], [number, number], [number, number]]; normal: Vec3; instance: number; material: number }
 export interface ResolvedScene {
   takeId: string; takeDigest: string;
-  instances: { id: string; name: string; proxy: boolean }[];
+  instances: { id: string; name: string; proxy: boolean; kind?: string }[];
   materials: { id: string; version: number; base: Vec3; unlit: boolean; texture: { width: number; height: number; linear: Float32Array } | null }[];
   lights: { id: string; revision: number; position: Vec3; color: Vec3; intensityCd: number }[];
   triangles: Triangle[];
@@ -70,7 +70,7 @@ export function resolveScene(take: VerifiedTake, options: { allowProxies?: reado
   const srgbToLinear = (c: number) => { const e = c / 255; return e <= 0.04045 ? e / 12.92 : Math.pow((e + 0.055) / 1.055, 2.4); };
   return {
     takeId: m.source.takeId, takeDigest: take.digest,
-    instances: instances.map(i => ({ id: i.id, name: i.name, proxy: meshById.get(i.meshId)!.fidelity === 'proxy' })),
+    instances: instances.map(i => ({ id: i.id, name: i.name, proxy: meshById.get(i.meshId)!.fidelity === 'proxy', ...(i.kind ? { kind: i.kind } : {}) })),
     materials: materials.map(x => {
       const tex = x.texture ? take.textures.get(x.texture.file)! : null;
       return { id: x.id, version: x.version, base: [...x.baseColorLinear] as Vec3, unlit: !!x.unlit, texture: tex ? { width: tex.width, height: tex.height, linear: Float32Array.from(tex.rgb, srgbToLinear) } : null };

@@ -104,6 +104,7 @@ The id is `SCENOGRAPHIST_BUILD_ID` when set at build time (1-64 letters, digits,
 | health does not report `schema: "behind"`, meaning the database lacks a migration this Worker was built with | `SMOKE_SCHEMA` |
 | anonymous `/api/projects` is 401 | `SMOKE_ANONYMOUS_API` |
 | the root is the application shell (mount element and one module script, HTML comments ignored), not a maintenance or placeholder page | `SMOKE_SHELL` |
+| the root's answer carries the content policy and the other security headers (#1266) | `SMOKE_PAGE_HEADERS` |
 | `/build.json` and the shell both name the expected build id | `SMOKE_BUILD_ID` |
 | the shell and the deployed `build.json` name the expected entry exactly (no query or fragment), and its bytes have the expected SHA-256 | `SMOKE_STALE_BUNDLE` |
 | the entry is served 200 as JavaScript and is not empty; in the browser, no uncaught error occurs while the page loads, even when something was rendered | `SMOKE_BROKEN_SCRIPT` |

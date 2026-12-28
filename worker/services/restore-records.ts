@@ -14,6 +14,15 @@ export async function readRecentlyDeleted(db: D1Database, userId: string): Promi
   return results.map(r => r.item);
 }
 
+/** See `liveNewest` in shared/withdrawal-history.ts. Times are compared as times: SQLite's own format differs from ISO. */
+async function readNewest(db: D1Database, userId: string): Promise<string | null> {
+  const of = (table: string) => `SELECT t.updated_at AS at, (SELECT (SELECT deleted_at FROM ${table} r WHERE r.id = t.id) FROM (SELECT NULL AS deleted_at)) AS gone
+    FROM ${table} t WHERE t.user_id = ?1`;
+  const row = await db.prepare(`SELECT strftime('%Y-%m-%dT%H:%M:%fZ', MAX(julianday(at), COALESCE(julianday(gone), 0))) AS newest
+    FROM (${of("projects")} UNION ALL ${of("scenes")}) ORDER BY newest DESC LIMIT 1`).bind(userId).first<{ newest: string | null }>();
+  return row?.newest ?? null;
+}
+
 /**
  * Ask the live objects for what a restore needs (#548). A database export can
  * miss their latest writes, so it is no substitute. Read only, and no route
@@ -46,6 +55,7 @@ export async function readRestoreRecords(
     witnessedThrough: await log(witnessObject(userId)).witnessed(),
     issuedRevisions, registeredScenes, editedScenes: await log(userId).editedScenes(),
     liveRevisions: rows ? Object.fromEntries(rows.map(r => [r.id, r.revision])) : null,
+    liveNewest: live ? await readNewest(live, userId) : null,
     recentlyDeleted: live ? await readRecentlyDeleted(live, userId) : null,
   };
 }
