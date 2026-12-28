@@ -7,6 +7,7 @@ import { placeEquipment } from "@shared/equipment/catalogue";
 import { EXPERIENCE_KEY } from "@shared/lens/experience/saved";
 import { surfaceMaterial } from "@shared/materials";
 import { NATIVE_COMPOSITION_KEY } from "@shared/native/composition";
+import { nativeRecipeSchema } from "@shared/native/recipe";
 import { REVIEW_PARAMS, reviewScene } from "@shared/review-scene";
 import { reviewStops } from "@shared/review-stops";
 import { kindRegistry, PARTS_MATERIALS_KEY, type SceneObject } from "@shared/scene";
@@ -24,9 +25,11 @@ function drawn(root: THREE.Object3D | null | undefined) {
   root?.updateMatrixWorld(true);
   root?.traverse((node) => {
     const { geometry, material } = node as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
-    const { color, angle } = node as THREE.SpotLight;
+    const { color, angle, intensity, penumbra, decay } = node as THREE.SpotLight, { instanceMatrix } = node as THREE.InstancedMesh;
+    const stage = node.userData.stage as { full: number; gobo: THREE.DataTexture | null } | undefined;
     out.push([node.type, node.matrixWorld.toArray(), geometry && Array.from(geometry.getAttribute("position").array),
-      material && [material.type, material.color.getHex(), material.roughness, material.metalness, material.opacity, material.wireframe], color?.getHex(), angle]);
+      material && [material.type, material.color.getHex(), material.roughness, material.metalness, material.opacity, material.wireframe], color?.getHex(), angle,
+      intensity, penumbra, decay, instanceMatrix && Array.from(instanceMatrix.array), stage && [stage.full, stage.gobo && Array.from(stage.gobo.image.data as Uint8Array).join("")]]);
   });
   return out;
 }
@@ -36,9 +39,10 @@ const samples: Record<string, Record<string, unknown>> = {
   led_wall: { radius: 4, height: 3, arc: 120 },
   seating_block: { section: "Stalls", rows: 2, seatsPerRow: 3, rowSpacing: 0.9, seatSpacing: 0.5, floorLevel: 0, risePerRow: 0.2, eyeHeight: 1.2, firstRow: "A", firstSeat: 1 },
   lighting_position: { type: "truss", label: "LX1", length: 6, height: 5 },
-  fixture: { type: "profile", mode: "1", channel: 1, universe: 1, address: 1, colour: "#ffcc88", purpose: "Key", positionId: null, offset: 0, focus: { x: 1, y: 0, z: 2 }, beamAngle: 26 },
+  fixture: { type: "profile", mode: "1", channel: 1, universe: 1, address: 1, colour: "#ffcc88", purpose: "Key", positionId: null, offset: 0, focus: { x: 1, y: 0, z: 2 }, beamAngle: 26, fieldAngle: 40, zoomMin: 20, zoomMax: 30, lumens: 9000, level: 0.6, colourTemperature: 3200, gobo: "window", goboTurn: 30 },
 };
-const equipment = { loudspeaker: "speaker-point", projector: "projector", projection_surface: "projection-screen", led_screen: "led-screen" };
+const equipment = { loudspeaker: "speaker-point", projector: "projector", projection_surface: "projection-screen", led_screen: "led-screen",
+  truss: "truss-corner", hoist: "hoist", cable: "cable-audio", distribution: "sound-console", standing_area: "standing-area" };
 
 it("draws every kind the same from what a review link sends", () => {
   const objects: SceneObject[] = [
@@ -89,6 +93,34 @@ it("keeps the projected light, a world's place and look, and every surface colou
   const shown = reviewScene(scene), colours = (s: typeof scene) => s.objects.map((o) => { const m = surfaceMaterial(s, o); return m && [m.color, m.roughness, m.metalness]; });
   expect(colours(shown)).toEqual(colours(scene));
   expect(drawn(nativeCompositionMeshes(shown))).toEqual(drawn(nativeCompositionMeshes(scene)));
+});
+
+it("keeps hoist lines and cable runs", () => {
+  const at = (key: string, id: string, x: number, y: number, params = {}) => { const o = { ...placeEquipment(base("stage"), key, id), provenance: "exact" as const, position: { x, y, z: 0 } }; return { ...o, params: { ...o.params, ...params } }; };
+  const scene = base("stage", [at("rigging-point", "p1", -1, 7), at("rigging-point", "p2", 1, 7), at("truss-corner", "load", 0, 3), at("hoist", "h", 0, 5, { pointIds: ["p1", "p2"], loadId: "load" }),
+    at("distro", "from", -4, 0.4), at("dimmer", "to", 4, 0.4), at("cable-power", "c", 0, 2, { fromId: "from", toId: "to", level: 0.1, bend: true, allowance: 3 })]);
+  const lines = sceneOverlays.get("rigging-lines")!;
+  // The group, the hoist's lines and the cable.
+  expect(drawn(lines(scene))).toHaveLength(3);
+  expect(drawn(lines(reviewScene(scene)))).toEqual(drawn(lines(scene)));
+});
+
+it("keeps every native shape", () => {
+  const shapes = [
+    { kind: "panel" }, { kind: "platform" }, { kind: "frame", openingWidth: 2, openingHeight: 1 }, { kind: "truss", form: "straight", section: "triangle", height: 0.3, depth: 0.3 }, { kind: "pipe", height: 0.05, depth: 0.05 },
+    { kind: "drape", folds: 6, thickness: 0.005 }, { kind: "cyclorama", thickness: 0.01, width: 6 }, { kind: "deck", topThickness: 0.1, legSize: 0.05 }, { kind: "seating", rows: 2, seatsPerRow: 4, rise: 0.2, height: 1.2, depth: 1.8 },
+    { kind: "led_panels", columns: 4, rows: 3 }, { kind: "curved_screen", arc: 90 },
+  ];
+  expect(shapes.map((s) => s.kind).sort()).toEqual(nativeRecipeSchema.options.map((o) => o.shape.kind.value).sort());
+  for (const shape of shapes) {
+    const scene = { ...base("stage"), settings: { [NATIVE_COMPOSITION_KEY]: { version: 1, units: "m", id: "n", revision: 0,
+      definitions: [{ version: 1, units: "m", id: "d", revision: 0, name: "Private", width: 3, height: 2, depth: 0.2, ...shape }],
+      instances: [{ id: "i", definitionId: "d", parentId: null, position: [1, 0, 0], rotation: [0, 45, 0], locked: false, materialOverrides: {} }] } } };
+    const all = drawn(nativeCompositionMeshes(scene)), sent = reviewScene(scene);
+    expect(all.length, shape.kind).toBeGreaterThan(1);
+    expect(drawn(nativeCompositionMeshes(sent)), shape.kind).toEqual(all);
+    expect(JSON.stringify(sent), shape.kind).not.toContain("Private");
+  }
 });
 
 it("keeps the journey and what a headset walks", () => {

@@ -31,6 +31,8 @@ export interface PackageReceipt {
   units: string;
   files: { path: string; writer: string; bytes: number; sha256: string; format: string; units: string; fidelity: "exact" | "visual_only" }[];
   limitations: string[];
+  /** Absent when none were stated. */
+  rights?: { files: string[]; statement: string; validUntil?: string }[];
   receiverResult: "not run";
   productionApproval: "not given";
 }

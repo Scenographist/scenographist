@@ -13,6 +13,8 @@ const line = z.string().trim().min(1).max(200);
 const path = z.string().min(1).max(300);
 
 const receiver = z.object({ application: line, version: line, environment: line.optional() }).strict();
+/** What the issuer says allows the media in these files to be used. Nobody checked it. */
+const rights = z.object({ files: z.array(path).min(1).max(512), statement: z.string().trim().min(1).max(500), validUntil: z.iso.date().optional() }).strict();
 export const receiptRequestSchema = z.object({
   recipient: line,
   purpose: line,
@@ -20,6 +22,8 @@ export const receiptRequestSchema = z.object({
   receiver: receiver.optional(),
   /** Files the recipient cannot do without. One that is missing stops the receipt. */
   requires: z.array(path).max(100).default([]),
+  /** Without `files` it covers every file in the package. */
+  rights: z.array(rights.partial({ files: true })).max(50).default([]),
 }).strict();
 
 const file = z.object({
@@ -42,6 +46,8 @@ export const packageReceiptSchema = z.object({
   files: z.array(file).min(1).max(512),
   /** What the package leaves out or approximates, as the writers stated it. */
   limitations: z.array(z.string().max(2000)),
+  /** Absent when none were stated, as on every receipt issued before rights were recorded. */
+  rights: z.array(rights).min(1).optional(),
   receiverResult: z.literal("not run"),
   productionApproval: z.literal("not given"),
 }).strict();
@@ -124,8 +130,20 @@ export const packageClaimSchema = z.object({
 }).strict();
 export type PackageClaim = z.infer<typeof packageClaimSchema>;
 
-/** Why a claim no longer holds for a receipt. Empty while it does. */
-export function claimExpiry(claim: PackageClaim, receipt: PackageReceipt, today: string): string[] {
+const rightsOf = (receipt: PackageReceipt, name: string) => (receipt.rights ?? []).filter((r) => r.files.includes(name)).map(({ files: _f, ...stated }) => stated);
+/** The files both receipts name whose stated rights differ. Not stated is a difference from stated. */
+export function rightsChanged(files: readonly string[], from: PackageReceipt, to: PackageReceipt): string[] {
+  const has = (r: PackageReceipt, name: string) => r.files.some((f) => f.path === name);
+  const stated = (r: PackageReceipt, name: string) => canonicalJson(rightsOf(r, name).map((x) => canonicalJson(x)).sort());
+  return files.filter((name) => has(from, name) && has(to, name) && stated(from, name) !== stated(to, name));
+}
+/** The stated rights that have ended, one line for each file. */
+export function rightsEnded(files: readonly string[], receipt: PackageReceipt, today: string): string[] {
+  return files.flatMap((name) => rightsOf(receipt, name).filter((r) => r.validUntil && r.validUntil < today).map((r) => `the rights stated for ${name} ended on ${r.validUntil}`));
+}
+
+/** Why a claim no longer holds for a receipt. Empty while it does. `on` is the receipt it was made on, when that is another one. */
+export function claimExpiry(claim: PackageClaim, receipt: PackageReceipt, today: string, on = receipt): string[] {
   const now = new Map(receipt.files.map((f) => [f.path, f.sha256])), { basis, request } = claim, reasons: string[] = [];
   for (const [name, sha] of Object.entries(basis.files)) if (now.get(name) !== sha) reasons.push(`${name} ${now.has(name) ? "has changed" : "is not in this package"}`);
   if (basis.profile !== receipt.writer.profile) reasons.push("the writer profile has changed");
@@ -133,6 +151,8 @@ export function claimExpiry(claim: PackageClaim, receipt: PackageReceipt, today:
   const to = receipt.receiver, from = request.receiver;
   if (to && (to.application !== from.application || to.version !== from.version)) reasons.push(`it was made in ${from.application} ${from.version}, not ${to.application} ${to.version}`);
   if (to?.environment && to.environment !== from.environment) reasons.push(`it was made on ${from.environment}, not ${to.environment}`);
+  const named = Object.keys(basis.files);
+  reasons.push(...rightsChanged(named, on, receipt).map((name) => `the rights stated for ${name} have changed`), ...rightsEnded(named, receipt, today));
   if (request.validUntil && request.validUntil < today) reasons.push(`it was valid until ${request.validUntil}`);
   return reasons;
 }

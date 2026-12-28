@@ -78,6 +78,14 @@ export async function revocation(env: Env, pkg: PackageRow, sequence: number) {
   const object = await env.BUCKET.get(`${folder(pkg)}${numbered(sequence)}/revoked.json`);
   return object ? (await object.json()) as { at: string; reason: string } : null;
 }
+/** The newest receipt of this package, still standing, that told the same recipient something later for the same purpose. */
+export async function laterReceipt(env: Env, pkg: PackageRow, receipt: PackageReceipt) {
+  for (const n of (await sequences(env, pkg)).filter((x) => x > receipt.sequence).reverse()) {
+    const next = (await readReceipt(env, pkg, n))?.receipt;
+    if (next && next.recipient === receipt.recipient && next.purpose === receipt.purpose && !(await revocation(env, pkg, n))) return next;
+  }
+  return null;
+}
 export async function claims(env: Env, pkg: PackageRow, sequence: number) {
   const { objects } = await env.BUCKET.list({ prefix: `${folder(pkg)}${numbered(sequence)}/claims/`, limit: MAX_RECEIPTS });
   const read = await Promise.all(objects.map((o) => env.BUCKET.get(o.key)));

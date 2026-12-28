@@ -113,11 +113,13 @@ export function IssueReceiptForm({ packageId, onDone }: { packageId: string; onD
       packageId={packageId} label="Issue a receipt" submit="Issue receipt" busy="Reading every file…" path={`/api/exports/${packageId}/receipts`}
       body={(d) => {
         const application = text(d, "application"), version = text(d, "version"), environment = text(d, "environment");
+        const statement = text(d, "rights"), until = text(d, "rightsUntil");
         return {
           recipient: text(d, "recipient"),
           purpose: text(d, "purpose"),
           // Sent as typed: the server refuses a program without its version rather than dropping it here.
           ...(application || version || environment ? { receiver: { application, version, ...(environment ? { environment } : {}) } } : {}),
+          ...(statement || until ? { rights: [{ statement, ...(until ? { validUntil: until } : {}) }] } : {}),
         };
       }}
       onDone={(r) => onDone(r as { receipt: PackageReceipt; reprint: boolean })}
@@ -127,6 +129,8 @@ export function IssueReceiptForm({ packageId, onDone }: { packageId: string; onD
       <Text label="Program they will open it in" name="application" />
       <Text label="Program version" name="version" />
       <Text label="Operating system or device" name="environment" />
+      <Text label="Rights to the media used, for every file" name="rights" max={500} />
+      <Text label="Rights end on" name="rightsUntil" type="date" />
     </ReceiptForm>
   );
 }

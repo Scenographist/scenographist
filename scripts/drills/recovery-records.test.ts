@@ -48,8 +48,8 @@ test("a deleted package stays deleted with its files, and a revoked package link
   assert.deepEqual([restore.media, restore.grants, restore.deletedPackages], [[kept], ["package-link:open"], ["gone"]]);
   const plan = planReopen(restore, {
     scenes: [], chats: [], tasks: [], media: { [packaged]: "x", [kept]: "y" }, grants: ["package-link:open", "package-link:ended"],
-    unfinishedJobs: [], unfinishedExports: [], adminGrants: [], sessions: 0, recoveryLinks: 0, briefDraft: null,
-  }, { [kept]: "y" }, { sceneRevisions: {}, briefDraftVersion: 0, briefDraftDiscarded: false, neverDispatched: [], revokedAdminGrants: [] }, "now");
+    unfinishedJobs: [], unfinishedExports: [], fileChecks: [], proposals: [], adminGrants: [], sessions: 0, recoveryLinks: 0, briefDraft: null,
+  }, { [kept]: "y" }, { sceneRevisions: {}, briefDraftVersion: 0, briefDraftDiscarded: false, neverDispatched: [], revokedAdminGrants: [], revokedChecks: [] }, "now");
   assert(plan.state === "ready");
   assert.deepEqual(plan.deleteMedia, [packaged]);
   for (const [sql, id] of [["DELETE FROM export_packages WHERE id = ?", "gone"], ["UPDATE package_share_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", "ended"]])
@@ -157,9 +157,9 @@ test("stays closed while admin access that was revoked works again", () => {
   const restore = verified([...usual, entry(6, "admin-grant", "g")]);
   assert(restore.state === "verified");
   const state = (adminGrants: string[]): RestoredState => ({ scenes: [], chats: [], tasks: [], media: { [file("b")]: "x" }, grants: [], adminGrants,
-    unfinishedJobs: [], unfinishedExports: [], sessions: 0, recoveryLinks: 0, briefDraft: null });
+    unfinishedJobs: [], unfinishedExports: [], fileChecks: [], proposals: [], sessions: 0, recoveryLinks: 0, briefDraft: null });
   const plan = planReopen(restore, state(["g", "other"]), { [file("b")]: "x" },
-    { sceneRevisions: {}, briefDraftVersion: 0, briefDraftDiscarded: false, neverDispatched: [], revokedAdminGrants: out.adminGrants }, day(21));
+    { sceneRevisions: {}, briefDraftVersion: 0, briefDraftDiscarded: false, neverDispatched: [], revokedChecks: [], revokedAdminGrants: out.adminGrants }, day(21));
   assert(plan.state === "ready");
   assert.deepEqual(reopenProblems(plan, state(["g", "other"])), ["admin grant g still works"]);
   assert.deepEqual(reopenProblems(plan, state(["other"])), []);
