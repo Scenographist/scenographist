@@ -301,6 +301,49 @@ describe("apply and undo", () => {
     expect((await call(`/api/commands/${command.id}/undo`, json("POST", {}), other)).status).toBe(404);
   });
 
+  describe("an undo that stopped on the way", () => {
+    const undoIt = (id: string) => call(`/api/commands/${id}/undo`, json("POST", {}));
+    const applied = async () => ((await (await apply([lower])).json()) as { command: { id: string } }).command.id;
+    const height = async () => (await getScene(user, scene.id)).objects.find((o) => o.id === "truss")!.position.y;
+    const listed = async () => ((await (await call(`/api/scenes/${scene.id}/commands`)).json()) as { commands: { undoneAt: string | null }[] }).commands[0];
+
+    it("is finished by the next one when the scene was not written yet", async () => {
+      const id = await applied();
+      await env.DB.prepare("UPDATE scene_commands SET undone_at = '2026-01-01T00:00:00Z' WHERE id = ?").bind(id).run();
+      // Nothing was taken back, so nothing says that it was.
+      expect((await listed()).undoneAt).toBeNull();
+      expect((await undoIt(id)).status).toBe(200);
+      expect(await height()).toBe(9);
+      expect((await listed()).undoneAt).toBe("2026-01-01T00:00:00Z");
+      expect((await undoIt(id)).status).toBe(409);
+    });
+
+    it.each([["the claim is still there", "undo_revision = NULL"], ["the claim was given back", "undo_revision = NULL, undone_at = NULL"]])(
+      "does not write twice when only its receipt is missing, and %s", async (_what, lost) => {
+        const id = await applied();
+        expect((await undoIt(id)).status).toBe(200);
+        const [receipt] = await commandRows();
+        await env.DB.prepare(`UPDATE scene_commands SET ${lost} WHERE id = ?`).bind(id).run();
+        // An edit after it is no reason to refuse, and stays.
+        expect((await edit(user, scene.id, [{ type: "move", id: "truss", position: { x: 0, y: 8, z: 0 } }])).status).toBe(200);
+        const { revision } = await getScene(user, scene.id);
+        expect((await undoIt(id)).status).toBe(200);
+        expect((await getScene(user, scene.id)).revision).toBe(revision);
+        expect(await height()).toBe(8);
+        expect((await commandRows())[0].undo_revision).toBe(receipt.undo_revision);
+      });
+
+    it("writes once when it arrives four times at once", async () => {
+      const id = await applied(), { revision } = await getScene(user, scene.id);
+      const all = (await Promise.all([0, 1, 2, 3].map(() => undoIt(id)))).map((r) => r.status);
+      expect(all).toContain(200);
+      expect(all.every((s) => s === 200 || s === 409)).toBe(true);
+      expect((await getScene(user, scene.id)).revision).toBe(revision + 1);
+      expect(await height()).toBe(9);
+      expect((await listed()).undoneAt).not.toBeNull();
+    });
+  });
+
   it("undo brings back a removed object", async () => {
     const applied = await apply([{ tool: "remove", input: { id: "platform-b" } }], "remove platform B");
     const { command } = (await applied.json()) as { command: { id: string } };
