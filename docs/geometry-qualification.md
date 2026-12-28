@@ -110,15 +110,17 @@ GODOT=/path/to/godot PYTHON=/tmp/geometry/bin/python scripts/receiving/geometry/
 
 The first argument is the checkout to test, so one copy of these scripts can test any branch. Each step prints `ok` or `FAILED`. A missing program is a failure, never a pass.
 
+Since 27 December 2026 the kit writes engine files the way the app does now (writer profile 3) and has 44 wall cases. 16 of them have windows, 15 of those new. A window is a hole in the visible wall and stays solid in the collision file, so each case has two expected volumes. It also judges 524 round parts from their recipes, and checks that no IFC opening has a material and that every cut wall keeps its original corners.
+
 To add a wall case, add a line to `scripts/receiving/geometry/cases.py`. Its expected volume is worked out with exact fractions.
 
 `random_walls.ts` writes 24 walls with 3 to 499 openings each, placed anywhere, overlapping and running past the edges. `random_walls_check.py` reads the GLB, DXF and OpenUSD files with trimesh, ezdxf and OpenUSD. It compares the volume with the area Shapely leaves, checks that the surface is closed, and tests 40 points on each wall for solid or hole.
 
 ## Run Unity or Unreal
 
-Someone with the engine installed can do this in about half an hour. The readback scripts have not been run in either engine, so expect to correct them on the first run.
+Someone with the engine installed can do this in about half an hour. The readback scripts have not been run in either engine, so expect to correct them on the first run. On 27 December 2026 the Unity script was compiled against the Unity 2021.1 editor library, and every call in the Unreal script was found in the published 5.6 Python stub. That shows the calls exist, not that they give the right answer.
 
-1. Merge [#893](https://github.com/Scenographist/scenographist/pull/893) and [#934](https://github.com/Scenographist/scenographist/pull/934), then make the package. Use `unity6` or `ue5`.
+1. Make the package from a checkout of main. Use `unity6` or `ue5`.
 
    ```sh
    GODOT=/path/to/godot bash scripts/receiving/run_godot.sh /tmp/engine

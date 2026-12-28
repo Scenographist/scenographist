@@ -118,7 +118,11 @@ export function stageLights(world: THREE.Object3D, maxTextures: number) {
   return {
     spots,
     update(camera: THREE.Vector3, levels: ReadonlyMap<string, number> | null, now: number) {
-      for (const s of spots) s.intensity = s.userData.stage.full * (levels?.get(s.userData.stage.positionId) ?? 1);
+      for (const s of spots) {
+        // A cue fired by walking names the light itself, so it goes before the rehearsal's level for its position.
+        const { full, cue, positionId } = s.userData.stage;
+        s.intensity = full * (cue ?? levels?.get(positionId) ?? 1);
+      }
       if (now - last < REFRESH_MS) return;
       last = now;
       // A light that is out needs no shadow, so it does not use up a place.
