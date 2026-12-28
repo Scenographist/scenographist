@@ -83,7 +83,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #560 | Moved offline, nested layers, same file names | Checked | `portable-usdz`, `portable-handoff`, OpenUSD, OpenTimelineIO |
 | #560 | Missing, ambiguous or oversized files are held | Checked | `portable-handoff`, `portable-usdz` |
 | #560 | A visual-only return is not an editable round trip | Checked | `external-return` |
-| #560 | A real export is held by these checks | Open | Only tests and a script run `verifyPortableHandoff`. |
+| #560 | A real export is held by these checks | Checked | `exports`: five kinds of mesh stop the package and are named. FBX and USDZ copies from a provider are not read. |
 | #561 | Rename, local and outside edits, no silent delete | Checked | `external-return`, `review-return.spec.ts` |
 | #561 | Conflicts held, second import adds nothing | Checked | `external-return` |
 | #561 | A return from a real editor through the screen | Open | A person with Blender or another editor. |
