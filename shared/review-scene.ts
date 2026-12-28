@@ -9,6 +9,7 @@ import { EXPERIENCE_KEY, experienceOf, type SavedExperiencePlan } from "./lens/e
 import { openingType } from "./lens/geometry";
 import { unlistedMaterial } from "./materials";
 import { NATIVE_COMPOSITION_KEY, nativeCompositionSchema, type NativeComposition } from "./native/composition";
+import { nativeRecipeSchema, type NativeRecipe } from "./native/recipe";
 import { PLAYBACK_SETTINGS_KEY, scoreOf, type Score } from "./playback/score";
 import { blockoutSettings, paletteOf, PARTS_MATERIALS_KEY, type BlockoutSettings, type PartsMaterials, type Scene, type SceneMaterial, type SceneObject } from "./scene";
 
@@ -25,11 +26,26 @@ export const REVIEW_PARAMS: Readonly<Record<string, readonly string[]>> = {
   led_wall: ["radius", "height", "arc"],
   seating_block: ["rows", "seatsPerRow", "rowSpacing", "seatSpacing", "floorLevel", "risePerRow", "eyeHeight", "firstRow", "firstSeat"],
   lighting_position: ["type", "length"],
-  fixture: ["focus", "colour", "beamAngle"],
+  // Its body, and how bright, wide, warm and patterned its light is. Not its patch, purpose or zoom range.
+  fixture: ["type", "focus", "colour", "beamAngle", "fieldAngle", "lumens", "level", "colourTemperature", "gobo", "goboTurn"],
   loudspeaker: ["type", "horizontalAngle", "verticalAngle"],
   projector: ["throwRatio", "shiftX", "shiftY", "pixelsWide", "pixelsHigh"],
   projection_surface: ["type", "projection"],
   led_screen: ["cabinetWidth", "cabinetHeight", "pixelsWide", "pixelsHigh"],
+  truss: ["type", "section"],
+  rigging_point: [],
+  // Lines are drawn between objects that are sent already. Not a cable's spare length.
+  hoist: ["pointIds", "loadId"],
+  cable: ["type", "fromId", "toId", "level", "bend"],
+  distribution: ["type"],
+  standing_area: ["density", "eyeHeight"],
+};
+
+/** What each native shape is built from, besides its width, height and depth. */
+const REVIEW_SHAPES: Readonly<Record<NativeRecipe["kind"], readonly string[]>> = {
+  panel: [], platform: [], frame: ["openingWidth", "openingHeight"], pipe: [],
+  truss: ["form", "section"], drape: ["folds", "thickness"], cyclorama: ["thickness"], deck: ["topThickness", "legSize"],
+  seating: ["rows", "seatsPerRow", "rise"], led_panels: ["columns", "rows"], curved_screen: ["arc"],
 };
 
 /** The colours in use, under made-up ids: a material's name can be anything the designer wrote. */
@@ -96,8 +112,9 @@ function reviewNative(world: NativeComposition, { listed }: Materials): NativeCo
   return {
     version: world.version, units: world.units, id: world.id, revision: world.revision,
     definitions: world.definitions.map((d) => {
-      const common = { version: d.version, units: d.units, id: d.id, revision: d.revision, name: d.kind, width: d.width, height: d.height, depth: d.depth };
-      return d.kind === "frame" ? { ...common, kind: d.kind, openingWidth: d.openingWidth, openingHeight: d.openingHeight } : { ...common, kind: d.kind };
+      const common = { version: d.version, units: d.units, id: d.id, revision: d.revision, name: d.kind, kind: d.kind, width: d.width, height: d.height, depth: d.depth };
+      const all: Record<string, unknown> = d;
+      return nativeRecipeSchema.parse({ ...common, ...Object.fromEntries(REVIEW_SHAPES[d.kind].map((key) => [key, all[key]])) });
     }),
     instances: world.instances.map((i) => ({
       id: i.id, definitionId: i.definitionId, parentId: i.parentId, position: i.position, rotation: i.rotation, locked: false,

@@ -3,6 +3,8 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { Link, useRoute } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { EstimateDecisions } from "@/components/estimates/estimate-decisions";
+import { EstimateTake } from "@/components/estimates/estimate-take";
 import { apiRequest } from "@/lib/queryClient";
 import { useShortcut } from "@/lib/shortcuts";
 import { clientEstimate, estimateSchema, estimateSummary, type EstimateLine, type EstimateVersion, type ProjectEstimate } from "@shared/project-estimates";
@@ -16,8 +18,8 @@ const fieldClass = "block min-w-0 space-y-1 text-xs";
 const leadText = (lead: { minimum: number; maximum: number; assumed?: boolean } | null) => lead
   ? `${lead.minimum}–${lead.maximum} business days${lead.assumed ? " · assumed" : ""}` : "Unknown lead time";
 
-function EstimateEditor({ endpoint, base, saved, cancel }: {
-  endpoint: string; base?: EstimateVersion; saved: (version: EstimateVersion) => void; cancel: () => void;
+function EstimateEditor({ projectId, endpoint, base, saved, cancel }: {
+  projectId: string; endpoint: string; base?: EstimateVersion; saved: (version: EstimateVersion) => void; cancel: () => void;
 }) {
   const [draft, setDraft] = useState<ProjectEstimate>(() => base
     ? { ...structuredClone(base.estimate), previousId: base.id, asOf: now() }
@@ -48,6 +50,7 @@ function EstimateEditor({ endpoint, base, saved, cancel }: {
       <label className={fieldClass}>As-of date<Input type="date" required value={draft.asOf} onChange={event => setDraft({ ...draft, asOf: event.target.value })} /></label>
       <label className={fieldClass}>Estimate currency<Input required maxLength={3} value={draft.currency} onChange={event => setDraft({ ...draft, currency: event.target.value.toUpperCase() })} /></label>
     </div>
+    <EstimateTake projectId={projectId} draft={draft} onChange={setDraft} />
     <section className="space-y-2" aria-labelledby="estimate-lines">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-serif text-xl" id="estimate-lines">Estimate lines</h2>
@@ -163,7 +166,7 @@ function ProjectEstimateWorkspace({ projectId }: { projectId: string }) {
       <Button type="button" onClick={() => setEdit("new")}>New estimate</Button>
     </div>}
     {!edit && history.isSuccess && !versions.length && <p className="text-sm text-muted-foreground">No saved estimates for this project.</p>}
-    {edit && <EstimateEditor endpoint={endpoint} base={edit === "new" ? undefined : edit} cancel={() => setEdit(null)} saved={created => {
+    {edit && <EstimateEditor projectId={projectId} endpoint={endpoint} base={edit === "new" ? undefined : edit} cancel={() => setEdit(null)} saved={created => {
       client.setQueryData([`${endpoint}/${created.id}`], created);
       void client.invalidateQueries({ queryKey: [endpoint] });
       setVersion(created.id);
@@ -184,6 +187,8 @@ function ProjectEstimateWorkspace({ projectId }: { projectId: string }) {
           <span>{summary.rows[index].amount ?? "Unpriced"} · {rowStatus(summary.rows[index].status)}</span>
         </li>)}
       </ul>
+      {selected.estimate.take && <p className="text-sm"><Link className="underline underline-offset-4" href={`/studio/${selected.estimate.take.sceneId}?take=${encodeURIComponent(selected.estimate.take.takeId)}`}>Open the take these pieces come from</Link></p>}
+      <EstimateDecisions key={selected.id} endpoint={`${endpoint}/${selected.id}/decisions`} estimate={selected.estimate} />
       <details className="rounded-md border p-3">
         <summary className="cursor-pointer">Client handoff preview</summary>
         <div className="mt-3 space-y-3 text-sm">

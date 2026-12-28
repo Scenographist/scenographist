@@ -53,7 +53,8 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #379 | Old world files keep their placement | Checked | `world-placement`, `world-export-placement` |
 | #379 | Exhibition, corridor and film set layouts to start from | Checked | `native-layouts`, `native-layouts.spec.ts` at two sizes |
 | #380 | 60 second replay at 30 and 90 updates, pause, seek, loop | Checked | `playback-score48`, `playback-replay`, `playback-engine`, `playback-continuity`, `playback-score` |
-| #380 | One clock in the whole app, and a frame rate the designer can change | Open | Studio and `native/render` still use the first tick rate, and nothing changes a score's frame rate. |
+| #380 | A frame rate the designer can change, with a duration choice and the rounding shown | Checked | `playback-frame-rate`, `tests/e2e/rehearsal-dock.spec.ts` at two sizes |
+| #380 | One clock in the whole app | Open | Studio's stored score and `native/render` still use the first tick rate, 705,600,000 a second. |
 | #381 | Compatible scheduling and expired leases | Part | `fleet-leases`, `fleet-fairness`, `fleet-recovery` against a local fixture. No machine was used. |
 | #382 | Volume, diameter, tangent and size refusals, mesh budget | Checked | Kit: 512 valid round parts match the circle formulas, 12 invalid refused. `native-cad-kernel`, `cad-bore-editor.spec.ts` |
 | #382 | A material-only edit reuses the stored mesh, a finer mesh keeps the exact hole | Checked | `cad-persistence` |
@@ -78,7 +79,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #559 | Rename, replay, same-size substitution, tied times | Checked | `export-receipts`, `export-take-identity` |
 | #559 | A claim covers its own aspect only | Checked | `export-receipts` |
 | #559 | A required omission blocks completion | Checked | `export-receipts`, `export-target-status` |
-| #559 | A change of rights expires a claim | Open | Rights are not recorded. See `docs/package-receipts.md`. |
+| #559 | A change of rights expires a claim | Checked | `export-receipts`: stated rights that change, end or are first stated. The rights are what the issuer typed. |
 | #559 | A change of settings, writer profile or environment expires a claim | Checked | `export-receipts`, one case for each reason |
 | #560 | Moved offline, nested layers, same file names | Checked | `portable-usdz`, `portable-handoff`, OpenUSD, OpenTimelineIO |
 | #560 | Missing, ambiguous or oversized files are held | Checked | `portable-handoff`, `portable-usdz` |
@@ -123,7 +124,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #572 | One of five finishes, quotes, currencies | Checked | `revision-components`, `project-estimates`, `take-components.spec.ts` |
 | #572 | A kept, guest files hide internal terms | Checked | `project-estimates`, `project-estimates.spec.ts` |
 | #572 | Cost difference between two versions of an estimate | Checked | `project-estimates` |
-| #572 | Cost lines tied to the components of a take, and an approval step for production | Open | Not built. |
+| #572 | Cost lines tied to the components of a take, and an approval step for production | Checked | `estimate-components`, `estimate-take.spec.ts` at two sizes |
 | #573 | Reconnect, one finding, smaller venue | Checked | `scripts/venue/field.test.mts`, `venue-operations` |
 | #573 | A second operator's reinstall | Open | A person and the installation. |
 | #574 | Pending review, changed conditions, consent | Checked | `venue-operations` |
@@ -161,9 +162,9 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 
 No issue was closed by this pass, and none is ready to close on this page alone.
 
-An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #378 was completed and closed, #563 was completed and read again by an independent session, and #382 has no open row left. #382 needs one more reading of its full text before it closes.
+An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #378, #382 and #563 were completed, read against their full text and closed.
 
-These have no open software row, but nobody has yet read them against their full issue text: #552, #840, #842, #847, #849, #592, #619 and #620. They need that review first. The first five also need a look at the served build.
+On 28 December five more were read against their full text. #847 and #849 were met and closed, as was #592 after an independent review of its receipt. #840 and #842 still need a look at the served build. So does #552, which has not been read in full yet. #619 and #620 stay open until the limits stated in their receipts are corrected.
 
 ## Run the open receivers
 

@@ -114,6 +114,8 @@ const ACCESS: Record<string, Access> = {
   "GET /api/admin/fleet": "admin",
 
   "POST /api/logout": "session",
+  "GET /api/account/sessions": "session",
+  "POST /api/account/sessions/end-others": "session",
   "GET /api/projects": "session",
   "POST /api/projects": "session",
   "POST /api/scenes/create": "session",
@@ -170,6 +172,8 @@ const ACCESS: Record<string, Access> = {
   "GET /api/projects/:id/estimates": "owner",
   "POST /api/projects/:id/estimates": "owner",
   "GET /api/projects/:id/estimates/:estimateId": "owner",
+  "GET /api/projects/:id/estimates/:estimateId/decisions": "owner",
+  "POST /api/projects/:id/estimates/:estimateId/decisions": "owner",
   "GET /api/projects/:id/estimates/:estimateId/handoff/:format": "owner",
   "GET /api/projects/:id/brief-draft": "owner",
   "PUT /api/projects/:id/brief-draft": "owner",
@@ -549,6 +553,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "POST /api/projects/:id/versions": { description: "changed" },
     "POST /api/projects/:id/scenes": { title: "changed" },
     "POST /api/projects/:id/estimates": estimate("changed"),
+    "POST /api/projects/:id/estimates/:estimateId/decisions": { number: 1, decision: "returned", note: "changed" },
     "PUT /api/projects/:id/brief-draft": { baseVersion: 1, mutationId: "draft-two", brief: "changed", discipline: null, references: [] },
     "POST /api/projects/:id/brief-draft/assertions": {
       baseVersion: 1, mutationId: crypto.randomUUID(),

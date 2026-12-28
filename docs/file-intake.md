@@ -36,8 +36,9 @@ With scanning on, `POST /api/projects/:id/files` and the Drive import keep the f
 - **Chat attachments** and sketches saved to a project use `POST /api/projects/:id/files`, so they are held and scanned like any project file. A message can only attach a file of its own project ([project-files.md](project-files.md)).
 - **Small pictures** (`PUT /api/projects/:id/files/:fileId/thumbnail`, at most 64 KB) are scanned in memory too, and are stored only for a file that may be opened.
 - **Splat scans** can be 100 MB, too large to hold in memory, so they answer 503 while scanning is on.
-- **Withdrawing a check** (`revokeProjectFile`) stops the project file from being opened, used as a reference or added again. The owner can still see its name and delete it. No screen or route withdraws one yet. Copies already downloaded cannot be recalled.
-- **Not covered:** files stored earlier, generated files and files from rendering hosts are not scanned.
+- **Withdrawing a check** (`revokeProjectFile`) stops the project file from being opened, sent to a provider or rendering host, or added again. A job already waiting with that file, or reading it at that moment, ends without being sent; "Retry failed" passes over it. The owner can still see its name and delete it. No screen or route withdraws one yet. Copies already downloaded cannot be recalled. The same bytes in another project, a copy sent through `POST /api/assets`, pictures and models made from the file, and export packages that already contain it stay as they are.
+- **A file stored before scanning was on** stays available until someone adds it again. It is then checked once; if it fails, the stored copy is withdrawn too.
+- **Not covered:** other files stored earlier, generated files and files from rendering hosts are not scanned.
 - **Not measured:** memory. An upload is held in several copies while it is checked. Try a 25 MB file on staging first; a Worker has 128 MB.
 
 ### How long a private copy stays
