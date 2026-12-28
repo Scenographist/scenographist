@@ -222,6 +222,15 @@ const webpSize = (bytes: Uint8Array): [number, number] => {
   if (tag === "RIFFWEBPVP8 ") return [view.getUint16(26, true) & 0x3fff, view.getUint16(28, true) & 0x3fff];
   return [0, 0];
 };
+/** What the first bytes say a picture is. Its label can be wrong, and a reader may go by either. */
+const pictureType = (bytes: Uint8Array) => {
+  const at = (from: number, ...value: number[]) => value.every((byte, i) => bytes[from + i] === byte);
+  if (at(0, 0x89, 0x50, 0x4e, 0x47)) return "png";
+  if (at(0, 0xff, 0xd8, 0xff)) return "jpeg";
+  if (at(0, 0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb)) return "ktx2";
+  return at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50) ? "webp" : null;
+};
+const LABELLED: Record<string, string> = { "image/png": "png", "image/jpeg": "jpeg", "image/ktx2": "ktx2", "image/webp": "webp" };
 const EXPORT_REFERENCES = 8192, EXPORT_TEXT = 32 * 1024 * 1024;
 const dataUri = /^data:/i;
 /** Marks which mesh a box stands for. The package says when that mesh is not in it, and no reader has to open it. */
@@ -262,13 +271,11 @@ export function packageDependencies(path: string, bytes: Uint8Array): string[] {
       const view = list("bufferViews")[image.bufferView], from = Number(view?.byteOffset ?? 0), length = Number(view?.byteLength ?? 0);
       if (!view || !bin || view.buffer !== 0 || !(from >= 0 && length > 0 && from + length <= bin.length)) bad(path, "a texture lies outside the file");
       const picture = bin!.subarray(from, from + length);
-      if (image.mimeType === "image/webp") {
+      const type = pictureType(picture) ?? LABELLED[String(image.mimeType)];
+      if (type === "webp") {
         const [width, height] = webpSize(picture);
         if (!width || !height || width * height > 64 * 1024 * 1024) bad(path, "invalid texture header or decoded size budget exceeded");
-      } else {
-        const type = image.mimeType === "image/png" ? "png" : image.mimeType === "image/jpeg" ? "jpeg" : image.mimeType === "image/ktx2" ? "ktx2" : null;
-        if (type) textureBudget(path, picture, type);
-      }
+      } else if (type) textureBudget(path, picture, type);
     }
   }
   return Array.from(found);

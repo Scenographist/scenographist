@@ -53,3 +53,26 @@ it("lists what one exported file needs, and leaves a source mesh label out", () 
   expect(packageDependencies("engine/main.glb", extra)).toEqual(packageDependencies("engine/main.glb", plain));
   expect(packageDependencies("notes.pdf", enc("%PDF"))).toEqual([]);
 });
+
+it("sizes an embedded picture by its content, whatever its label says (#560)", () => {
+  const png = (width: number) => {
+    const bytes = new Uint8Array(36), view = new DataView(bytes.buffer);
+    bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    view.setUint32(8, 13); view.setUint32(12, 0x49484452); view.setUint32(16, width); view.setUint32(20, width);
+    return bytes;
+  };
+  const glb = (picture: Uint8Array, mimeType?: string) => {
+    let json = JSON.stringify({ asset: { version: "2.0" }, buffers: [{ byteLength: picture.length }], bufferViews: [{ buffer: 0, byteLength: picture.length }], images: [{ bufferView: 0, mimeType }] });
+    json += " ".repeat((4 - json.length % 4) % 4);
+    const out = new Uint8Array(28 + json.length + picture.length), view = new DataView(out.buffer);
+    [0x46546c67, 2, out.length, json.length, 0x4e4f534a].forEach((v, i) => view.setUint32(i * 4, v, true));
+    out.set(enc(json), 20); view.setUint32(20 + json.length, picture.length, true); view.setUint32(24 + json.length, 0x004e4942, true);
+    out.set(picture, 28 + json.length);
+    return out;
+  };
+  for (const label of ["image/png", "image/jpeg", "image/webp", "image/x-unknown", undefined]) {
+    expect(packageDependencies("a.glb", glb(png(1024), label)), label).toEqual([]);
+    expect(() => packageDependencies("a.glb", glb(png(9000), label)), label).toThrow("size budget exceeded");
+  }
+  expect(() => packageDependencies("a.glb", glb(new Uint8Array(36), "image/png"))).toThrow("invalid texture header");
+});
