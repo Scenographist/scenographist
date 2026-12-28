@@ -305,6 +305,8 @@ export function Viewport({
     renderer.domElement.addEventListener("webglcontextlost", onContextLost);
     renderer.domElement.addEventListener("webglcontextrestored", onContextRestored);
     setContextLost(false);
+    // A walk is looked round by dragging the 3D view, not the plan beside it.
+    renderer.domElement.dataset.view = view;
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
     const unregisterRenderer = isolatedPreview ? undefined : viewportBridge.registerRenderer(renderer);

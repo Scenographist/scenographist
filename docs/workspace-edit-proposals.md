@@ -85,7 +85,7 @@ no requirement is relaxed.
 | Keep current | The current value is the closest one that passes |
 | In the way | Proved: every value inside the boundary meets one of the named objects or fails a named requirement |
 | Other checks | The requirements can be met, but the closest values fail another check, such as a stair's steps. Values further away were not tried |
-| Not searched | A move in a direction, or a size of a tilted object when the scene has requirements. Another value may pass |
+| Not searched | A size of a tilted object when the scene has requirements. Another value may pass |
 | Locked, unknown, not decided | Kept separate, and never shown as "impossible" |
 
 A small plan (`conflict-plan.tsx`) shows the clash: the object now, as asked and
@@ -94,6 +94,11 @@ short. Under it are the requirements still met at the value asked for.
 Each state has its own line style and number, so none relies on colour. Turned
 objects are drawn as the straight box around them. A change in height has no
 plan, because it would not show.
+
+For a move in a direction, the value is the distance as it was asked for, between centres
+or as a gap, and it stays on the side that was asked for. Every distance puts the object on
+one straight line, and a centre distance falls short over one unbroken stretch of it, so
+a requirement is passed there the same way as an object.
 
 An object in the way is passed, not reported as the end. Overlap is tested between
 straight boxes, so one object blocks one unbroken range of values, and the search

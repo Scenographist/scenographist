@@ -107,8 +107,9 @@ writer is `experience-packs` (`shared/lens/experience/packs.ts`):
 | `experience/visitor-route.csv` | One row per stop, numbered from 1: route, stop id, zone id, zone name and kind, revisit flag, dwell intent, zone area, route length, target width, centreline clearance and centred corridor width. | The saved `stopIds`/`zoneIds` order of each route. Metres and seconds. |
 
 Both CSVs quote every cell, use CRLF line endings and parse with a standard
-reader. Saved ids are written exactly; other free text that starts with `=`, `+`,
-`-` or `@` is prefixed with an apostrophe so spreadsheets do not run it.
+reader. Text that starts with `=`, `+`, `-` or `@` is prefixed with an apostrophe
+so spreadsheets do not run it. That includes a saved id; every other id is
+written exactly.
 
 What the packs do not claim:
 

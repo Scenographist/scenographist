@@ -50,7 +50,7 @@ export interface Calibration {
 export type Solve = { ok: true; calibration: Calibration } | { ok: false; error: string };
 
 const MIN_BASELINE_M = 0.5;
-const MAX_FLOOR_TILT_DEG = 10;
+export const MAX_FLOOR_TILT_DEG = 10;
 const MAX_BASELINE_SLOPE_DEG = 30;
 const deg = (r: number) => (r * 180) / Math.PI;
 
@@ -122,6 +122,16 @@ function levelFrame(n: Vec3) {
     const cross = vec(k.y * p.z - k.z * p.y, k.z * p.x - k.x * p.z, k.x * p.y - k.y * p.x);
     return vec(p.x * c + cross.x * s + k.x * dot * (1 - c), p.y * c + cross.y * s + k.y * dot * (1 - c), p.z * c + cross.z * s + k.z * dot * (1 - c));
   };
+}
+
+/** A surveyed site point in the calibration's frame (metres, level floor frame). */
+export const surveyed = (cal: Calibration, point: { site: Vec3; unit: Unit }): Vec3 => levelFrame(cal.floorNormal)(toMetres(point.site, point.unit));
+
+/** How far the survey and the take disagree about the two references, in distance and in height. */
+export function surveyFit(cal: Calibration) {
+  const [a, b] = cal.references, [sa, sb] = cal.references.map((r) => surveyed(cal, r));
+  const between = { surveyM: horizontal(sa, sb), takeM: horizontal(a.take, b.take) }, rise = { surveyM: sb.y - sa.y, takeM: b.take.y - a.take.y };
+  return { between, rise, distanceErrorM: Math.abs(between.surveyM - between.takeM), heightErrorM: Math.abs(rise.surveyM - rise.takeM) };
 }
 
 /** A take point placed on site by the calibration (metres, level floor frame). */
