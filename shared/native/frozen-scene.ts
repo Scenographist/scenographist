@@ -60,6 +60,34 @@ export function objectFileKeys(object: Pick<SceneObject, 'asset' | 'params'>): {
 export const objectsWithFiles = (scene: Pick<Scene, 'objects'>) =>
   scene.objects.filter(object => !elsewhere.has(object.kind) && objectFileKeys(object).length > 0);
 
+/** A world with no file: it is empty, still being made, or its run failed. */
+export const unmadeWorlds = (scene: Pick<Scene, 'objects'>) =>
+  scene.objects.filter(object => object.kind === 'world' && objectFileKeys(object).length === 0);
+
+/** Objects whose shape is only recorded: the source is in another program. */
+const SOURCE_ONLY = new Set(['source-element']);
+
+export interface TakeContents { files: string[]; described: string[]; recorded: string[]; boxes: string[]; absent: string[] }
+/** Names what a frozen scene keeps and what it lacks. `snapshot` is the take's own saved scene. */
+export function takeContents(scene: FrozenScene | undefined, cameraLighting: { [list in 'cameras' | 'fixtures' | 'positions']: { id: string; name: string }[] } | undefined, snapshot: Pick<Scene, 'objects'>): TakeContents {
+  const out: TakeContents = { files: [], described: [], recorded: [], boxes: [], absent: [] };
+  const rig = cameraLighting ? [...cameraLighting.cameras, ...cameraLighting.fixtures, ...cameraLighting.positions] : [];
+  const kept = new Map((scene?.objects ?? []).map(object => [object.id, object]));
+  for (const object of scene?.objects ?? []) {
+    // A part without its own file is a piece of its parent's file.
+    const partOf = object.kind === 'part' && object.fidelity === 'authored' ? kept.get(object.parentId ?? '')?.fidelity ?? 'none' : null;
+    const row = object.fidelity === 'proxy' ? out.boxes
+      : object.fidelity === 'file' || partOf === 'file' ? out.files
+        : partOf !== null || object.kind === 'world' ? out.absent
+          : SOURCE_ONLY.has(object.kind) ? out.recorded : out.described;
+    row.push(object.name);
+  }
+  out.described.push(...rig.map(item => item.name));
+  const known = new Set([...Array.from(kept.keys()), ...rig.map(item => item.id)]);
+  out.absent.push(...snapshot.objects.filter(object => !known.has(object.id)).map(object => object.name));
+  return out;
+}
+
 /** `files` maps each storage key to its verified file. Every key of an object outside `proxies` must be there. */
 export function freezeScene(scene: Scene, files: ReadonlyMap<string, FrozenSceneFile>, proxies: ReadonlySet<string>): FrozenScene | undefined {
   const drawn = scene.objects.filter(object => !elsewhere.has(object.kind));
@@ -86,7 +114,7 @@ export function freezeScene(scene: Scene, files: ReadonlyMap<string, FrozenScene
       position: object.position, rotation: object.rotation, size: object.size, visible: object.visible, provenance: object.provenance,
       params: rewrite(object.params) as Record<string, unknown>,
       materialId,
-      fidelity: !needed.length ? 'authored' as const : proxy ? 'proxy' as const : 'file' as const,
+      fidelity: proxy ? 'proxy' as const : needed.length ? 'file' as const : 'authored' as const,
       files: proxy ? [] : needed.map(({ role, key }) => ({ role, sha256: digest(key) })),
     };
   });
