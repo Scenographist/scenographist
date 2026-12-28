@@ -24,7 +24,7 @@ Create a regular take, then use these owner-scoped endpoints.
 
 | Method and suffix under `/api/takes/{id}/native-world/v1` | Result |
 | --- | --- |
-| POST with an empty object | Seal the saved native composition and its optional playback score. Stores canonical recipe, GLB and score files by SHA-256, then writes the immutable manifest conditionally. Replays read the same seal. |
+| POST with an empty object, or `{ "proxies": [objectId] }` | Seal the saved native composition, the other scene objects with their files, and the optional playback score. Stores canonical recipe, GLB and score files by SHA-256, then writes the immutable manifest conditionally. Replays read the same seal. |
 | GET | Read the manifest and its digest. |
 | GET `/files/{sha256}` | Read a listed recipe, GLB or score after checking its frozen length and SHA-256. |
 | GET `/score` | Read the verified score and its take digest. A manifest without a score returns a virtual empty v2 score with `source: "legacy"`. |
@@ -39,7 +39,15 @@ New seals with film cameras or stage lighting also include `cameraLighting` in t
 
 The optional score entry records the score version, tick rate, byte length and file digest. Score v1 keeps 705,600,000 ticks per second, and v2 uses 48,000. Sealing reads the take snapshot and checks its object, zone, stop, light, camera and media references. Native instance IDs also resolve as object targets. Invalid scores and missing targets prevent a new seal. Existing manifests keep their original bytes and digest. The `/score` response gives consumers the decoded score and the manifest digest to use with the playback engine.
 
-This version covers authored native compositions, camera and lighting definitions, and the optional playback score. The existing publication ZIP and v1 receipt path remain available. Full mixed-scene assets, released textures, Studio authoring, CPU/GPU renderer adoption, live viewport cell attachment and nominated-device measurements require their own integration and verification. The analytical starter geometry is authored and unreviewed.
+### Uploaded and generated files
+
+A new seal also lists every other scene object under `scene`: pose, kind, params, material and collision shapes. A file an object needs is copied once for the project, under its SHA-256, so takes A and B share a mesh they both use. Deleting or replacing the upload afterwards does not change the take. For a GLB the seal also lists each texture inside it with its own digest.
+
+A missing or damaged file, or a GLB that needs a texture outside it, stops the seal with HTTP 422. `details.objects` names each object and the reason, and nothing is copied. The designer can then send the IDs of those objects in `proxies`. Each becomes a box of its saved size, marked `proxy` in the manifest. A sealed take cannot change its boxes; save a new take instead.
+
+One take holds at most 100 files, 512 MiB and 400 textures. The copies count towards the account's storage. Collision shapes are the ones the engine package writes for scene objects. Native parts are not among them: their boxes follow from each feature's `center` and `size` and the instance's `worldMatrix`. Pictures named in scene settings, such as shot thumbnails, are not copied.
+
+This version covers authored native compositions, scene objects and their files, camera and lighting definitions, and the optional playback score. The existing publication ZIP and v1 receipt path remain available. Material textures outside a mesh, Studio authoring, CPU/GPU renderer adoption, live viewport cell attachment and nominated-device measurements require their own integration and verification. The analytical starter geometry is authored and unreviewed.
 
 ## Frozen cell preview in Takes
 
