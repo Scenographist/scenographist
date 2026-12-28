@@ -9,6 +9,7 @@ import { analyzeExperience } from '../../../shared/lens/experience/analysis';
 import { powerAvScheduleCsv, relevantDevices } from '../../../shared/lens/experience/power-av';
 import { AV_COMPARISON_KEY, AV_KEY, avOf, resolveAvInput } from '../../../shared/lens/experience/av-scene';
 import { graphicsScheduleCsv, sourceText, standDrawingPdf, standObjects, visitorRouteCsv, type PackSource } from '../../../shared/lens/experience/packs';
+import { hasShots, SHOT_CSV, SHOT_WRITER, writeShotCsv } from "../../../shared/export/shot-list-csv";
 import { TIMING_WRITER, timingPaths, writeTimingFile, type TimingSource } from "../../../shared/export/timing-files";
 import { openingScheduleCsv } from '../../../shared/lens/arch/openings';
 import { fixtureIntent, materialIntent, textureTransfers } from "../../../shared/export/appearance-intent";
@@ -566,6 +567,23 @@ registerFileContributor({
   async write(path, scene, _extra, ctx) {
     // The source comes from the package's frozen options and captured take (ctx.take).
     return writeExperiencePack(path, scene, await packSource({ ...ctx, scene }), ctx.options);
+  },
+});
+/** The shot list as CSV (#563). Only for a package stamped with the profile: an older one keeps its files. */
+registerFileContributor({
+  id: SHOT_WRITER,
+  packs: ["previs"],
+  async load(ctx) {
+    if (ctx.options?.shotListWriterProfile !== 1 || !ctx.scene || !hasShots(ctx.scene)) return null;
+    return { size: size(writeShotCsv(ctx.scene, await packSource(ctx))) };
+  },
+  plan(_scene, extra) {
+    const loaded = extra as { size?: number } | null | undefined;
+    return loaded?.size ? [{ path: SHOT_CSV, writer: SHOT_WRITER, estimatedBytes: loaded.size, fidelity: "exact" as const }] : [];
+  },
+  async write(path, scene, _extra, ctx) {
+    if (path !== SHOT_CSV) throw new Error(`${SHOT_WRITER} does not write ${path}`);
+    return writeShotCsv(scene, await packSource({ ...ctx, scene }));
   },
 });
 /**

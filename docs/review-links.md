@@ -190,6 +190,17 @@ distance, with its vertical field of view, named "<camera>, <focal length> mm".
 Studio edits stops with `ViewpointEditor`
 (`client/src/components/review/viewpoint-editor.tsx`).
 
+A walk in Guided can stand at the usual start, in the middle of each room, or at
+each scene-wide stop, standing or seated with the eyes at 1.20 m. The
+walk looks level and stands on the nearest floor, and says when that is
+not where the view was saved. "Save this view for reviewers"
+(`client/src/components/studio/scene-walk.tsx`) adds one scene-wide stop through
+the same `PUT`. Scene-wide stops are read when a link is opened, so links already
+sent, and links to older takes, show it too; the form says so before saving. The
+`PUT` replaces the whole list and has no revision check. The walk reads the list
+just before and again just after, and says when its own view is missing, but two
+tabs saving at the same moment can still lose a stop the other added.
+
 ## Presence
 
 The scene's Durable Object accepts reviewer sockets with role `reviewer`

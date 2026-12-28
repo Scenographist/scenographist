@@ -1,0 +1,17 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.1.0",
+  "FriendlyName": "Scenographist",
+  "Description": "Imports a Scenographist engine pack by its manifest and updates it by object id. Not yet opened in Unreal.",
+  "Category": "Importers",
+  "CreatedBy": "Scenographist",
+  "CanContainContent": true,
+  "IsExperimentalVersion": true,
+  "Installed": false,
+  "Modules": [],
+  "Plugins": [
+    { "Name": "PythonScriptPlugin", "Enabled": true },
+    { "Name": "Interchange", "Enabled": true }
+  ]
+}

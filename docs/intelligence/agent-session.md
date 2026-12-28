@@ -83,6 +83,7 @@ Except for `awaiting-review`, and `unconfirmed` with finished work, the lease, w
 
 ## Limits
 
+- A role runs only the model and the runtime it was measured with, by digest and version. Another one is refused before it loads.
 - Real models are refused until an approved generation exists (#604). The check is in `checkInput`.
 - Token counts are the runtime's own. Wall time is measured here.
 - `trustedFixtureCommands` runs test commands without a sandbox. It is for fixtures only.

@@ -54,7 +54,7 @@ export function HeadsetReadiness({ takeName, position, world, origin, stage, onC
   }, [open, detected]);
 
   return (
-    <details ref={details} className="relative shrink-0 border-t px-3 font-mono text-xs" onToggle={(event) => {
+    <details ref={details} name="review-device" className="px-3 font-mono text-xs" onToggle={(event) => {
       const expanded = event.currentTarget.open;
       if (expanded && !detected) setReadiness("checking");
       setOpen(expanded);
