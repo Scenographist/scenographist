@@ -320,6 +320,21 @@ describe("#380 changing the frame rate", () => {
     expect(changes[1]).toEqual(scored());
   });
 
+  it("shows an open cue in the new frames, and leaving its fields moves nothing", () => {
+    // 4.48 s is frame 112 at 25 and 224 at 50. The 48-frame fade becomes 96 frames.
+    const score = scored(); score.cues[0].trigger = { type: "manual", at: seconds(4.48) };
+    const { changes } = panel({ score });
+    openDetails();
+    fireEvent.click(button(/^Fade at stop 2/));
+    fireEvent.change(rate(), { target: { value: option("50") } });
+    fireEvent.click(button("Change to 50"));
+    const time = screen.getByRole<HTMLInputElement>("textbox", { name: "Cue time (timecode)" }), frame = screen.getByRole<HTMLInputElement>("spinbutton", { name: "Point 1 frame" });
+    expect([time.value, frame.value]).toEqual(["00:00:04:24", "96"]);
+    for (const field of [time, frame]) { fireEvent.focus(field); fireEvent.blur(field); }
+    expect(changes).toHaveLength(1);
+    expect(changes[0].cues[0]).toEqual(score.cues[0]);
+  });
+
   it("leaves a cue, a point and a loop between two frames where they are when nobody retypes them", () => {
     // 4.5 s and 0.5 s are 112.5 and 12.5 frames at 25.
     const { changes } = panel({ score: off() });
