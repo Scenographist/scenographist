@@ -60,6 +60,7 @@ Studio's Undo covers objects only. **Remove group** and **Remove this piece** ta
 
 - It knows panel (wall, flat), frame (doorway) and platform (riser, plinth), in m, cm or mm.
 - Every size needs a side: wide, high (tall) or deep (thick). Only an opening may be written as width x height.
+- Decimals use a point. A number such as `3.000` is refused, because it can mean three or three thousand; `0.125` is read as a decimal.
 - A missing size, an unknown word or a second piece is refused with the reason. Nothing is guessed or left out silently.
 - English only, one piece at a time. A parts list from a full project brief still makes plain blocks, not starter pieces.
 

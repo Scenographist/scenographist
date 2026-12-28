@@ -20,6 +20,8 @@ describe('one written starter piece (#373)', () => {
 
   it.each([
     ['a wall 4 m wide, 2.5 m high, 12 cm thick', 'panel', { width: 4, height: 2.5, depth: 0.12 }],
+    // Nobody groups thousands after a zero, so this can only be a decimal.
+    ['panel 1.25 m wide, 2.5 m high, 0.125 m deep', 'panel', { width: 1.25, height: 2.5, depth: 0.125 }],
     ['riser 2 m wide, 2 m deep, 250 mm high', 'platform', { width: 2, height: 0.25, depth: 2 }],
   ])('reads %s', (text, kind, sizes) => {
     expect(pieceFromBrief(text)).toEqual({ kind, sizes });
@@ -40,6 +42,13 @@ describe('one written starter piece (#373)', () => {
     ['3 m wide, 2 m high, 0.1 m deep red panel', /Not understood: red/],
     ['3 m wide, 2 m high, 0.1 m deep constructor panel', /Not understood: constructor/],
     ['3 m wide, 2 m high, 0.1 m deep frame with a 3 x 1.5 m opening', /at least 1 mm on every side/],
+    // A point before three digits is a thousands separator in much of Europe.
+    ['3.000 mm wide, 2.000 mm high, 100 mm deep panel', /3\.000 can be read two ways/],
+    ['3.000 m wide, 2 m high, 0.1 m deep panel', /two ways/],
+    ['3 m wide, 2 m high, 0.1 m deep frame with a 2.000 x 1.500 mm opening', /two ways/],
+    ['3 m wide, 2 m high, 0.1 m deep frame with a 2 x 1.500 m opening', /two ways/],
+    ['3 m wide, 2 m high, 0.1 m deep frame with an opening 2.000 mm wide and 1 m high', /two ways/],
+    ['1.200.000 mm wide, 2 m high, 0.1 m deep panel', /two ways|unit and a side/],
     ['0 m wide, 2 m high, 0.1 m deep panel', /1 mm to 100 m/],
     ['101 m wide, 2 m high, 0.1 m deep panel', /1 mm to 100 m/],
     ['3 m wide panel '.repeat(30), /300 characters/],

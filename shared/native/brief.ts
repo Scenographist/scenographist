@@ -46,6 +46,8 @@ export function pieceFromBrief(raw: string): BriefPiece {
   const text = raw.toLowerCase().replace(/×/g, 'x').trim();
   if (!text) problem(`Describe one piece, for example: ${BRIEF_EXAMPLE}.`);
   if (text.length > 300) problem('Use 300 characters or fewer.');
+  const grouped = /(?<![\d.])[1-9]\d{0,2}\.\d{3}(?!\d)/.exec(text);
+  if (grouped) problem(`${grouped[0]} can be read two ways. Write 3000 mm or 3 m, with no thousands separator.`);
   const at = /\bopening\b/.test(text) ? /\bwith\b|\bopening\b/.exec(text)!.index : text.length;
   const main = readSizes(text.slice(0, at), false), hole = readSizes(text.slice(at), true);
   const words = [...main.words, ...hole.words];
