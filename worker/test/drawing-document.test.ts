@@ -9,7 +9,7 @@ const over = "a".repeat(64), text = (bytes: Uint8Array) => Array.from(bytes, (b)
 
 describe("a drawing in its PNG", () => {
   it("comes back as it was, to a tenth of a pixel", () => {
-    const png = withDrawing(RED, drawingDocument([line, { ...line, type: "path", points: [{ x: 1, y: 2 }, { x: 3, y: 4 }], erase: true }], over))!;
+    const png = withDrawing(RED, drawingDocument([line, { ...line, type: "path", points: [{ x: 300, y: 2 }, { x: 300, y: 40 }], erase: true }], over))!;
     expect(drawingIn(png)).toMatchObject({ version: 1, over, actions: [{ type: "line", points: [{ x: 10, y: 20.1 }], endPoint: { x: 700, y: 20 } }, { type: "path", erase: true }] });
   });
   it("is one standard text chunk just before the end, and leaves every other byte alone", async () => {

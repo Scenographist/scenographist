@@ -52,3 +52,45 @@ test('markup saved over a photo opens again with its strokes, over the untouched
   await expect(page.getByTestId('button-undo')).toBeDisabled();
   expect(await dark(page, [[400, 100], [400, 300], [400, 400]])).toEqual([true, false, true]);
 });
+
+test('what was erased is not in the saved file, and the picture opens again unchanged', async ({ page, context }) => {
+  await fixtureOwner(context, 'drawing-erased');
+  const { id } = await (await context.request.post('/api/projects', { data: { title: 'Synthetic erased drawing', category: 'stage-design', chatType: 'concept' } })).json() as { id: string };
+  const sent = await context.request.post(`/api/projects/${id}/files`, { headers: { 'content-type': 'image/png', 'x-filename': 'hall.png' }, data: photo() });
+  const state = page.getByTestId('markup-save-state');
+  await page.goto(`/draw?project=${id}&file=${(await sent.json() as { id: string }).id}`);
+  await expect(state).toHaveText('No markup yet');
+  await page.getByTestId('button-tool-line').click();
+  await stroke(page, [100, 100], [700, 100]);
+  await stroke(page, [100, 300], [700, 300]);
+  await page.getByTestId('button-tool-circle').click();
+  await stroke(page, [400, 450], [480, 450]);
+  await page.getByTestId('button-tool-eraser').click();
+  // All of the first line, the middle of the second, and one side of the circle.
+  await stroke(page, [90, 100], [710, 100]);
+  await stroke(page, [400, 250], [400, 350]);
+  await stroke(page, [480, 420], [480, 480]);
+  const look = async () => Buffer.from(await page.evaluate(() => { const d = document.querySelector<HTMLCanvasElement>('[data-testid="canvas-drawing"]')!.getContext('2d')!.getImageData(0, 0, 800, 600).data; let out = ''; for (let i = 0; i < d.length; i += 8192) out += String.fromCharCode(...d.subarray(i, i + 8192)); return btoa(out); }), 'base64');
+  const before = await look();
+  expect(await dark(page, [[400, 100], [400, 300], [300, 300], [320, 450], [480, 450]])).toEqual([false, false, true, true, false]);
+  await page.getByTestId('button-save-markup').click();
+  await expect(state).toHaveAttribute('data-state', 'saved');
+  const file = (await (await context.request.get(`/api/projects/${id}/files`)).json() as { id: string; name: string; url: string }[]).find((f) => f.name === 'hall-markup.png')!;
+  const bytes = (await (await context.request.get(file.url)).body()).toString('latin1');
+  const drawing = JSON.parse(bytes.slice(bytes.indexOf('{"version":1'), bytes.lastIndexOf('}') + 1)) as { actions: { erase?: boolean; points: { x: number; y: number }[] }[] };
+  const ink = drawing.actions.filter((a) => !a.erase).flatMap((a) => a.points);
+  expect(ink.length).toBeGreaterThan(4);
+  expect(ink.filter((p) => p.y < 200 || Math.abs(p.x - 400) < 2 && Math.abs(p.y - 300) < 2)).toEqual([]);
+  // Undo still has all of it, as long as the page is open.
+  await page.getByTestId('button-undo').click();
+  expect(await dark(page, [[480, 450]])).toEqual([true]);
+
+  await page.goto(`/draw?project=${id}&file=${file.id}`);
+  await expect(state).toHaveAttribute('data-state', 'saved');
+  await expect.poll(() => dark(page, [[300, 300]])).toEqual([true]);
+  const after = await look();
+  let different = 0;
+  // An edge pixel may be a shade lighter or darker, because the points are rounded to a tenth of a pixel.
+  before.forEach((v, i) => { if (Math.abs(v - after[i]) > 60) different++; });
+  expect(different).toBe(0);
+});

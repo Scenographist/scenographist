@@ -3,26 +3,30 @@
  * picture; Draw also finds the strokes and can go on with them. They are in
  * one iTXt chunk, so the picture and its strokes cannot come apart, and a
  * program that saves the picture again without the chunk leaves a plain PNG.
- * Erased strokes are still in the document, so it is taken out of a picture that
- * is sent to a model (`withoutDrawing`).
+ * What was erased is taken out before saving (erased.ts). Strokes under other
+ * strokes are still in it, so it is taken out of a picture that is sent to a
+ * model (`withoutDrawing`).
  */
 import { z } from "zod";
+import { withoutErased } from "./erased";
 
 export const DRAWING_SIZE = { width: 800, height: 600 } as const;
 const KEYWORD = "scenographist-drawing";
 export const MAX_DRAWING_ACTIONS = 5000;
 export const MAX_DRAWING_BYTES = 4 * 1024 * 1024;
 
-const point = z.object({ x: z.number().finite().min(0).max(DRAWING_SIZE.width), y: z.number().finite().min(0).max(DRAWING_SIZE.height) }).strict();
+const within = (beyond: number) => z.object({ x: z.number().finite().min(-beyond).max(DRAWING_SIZE.width + beyond), y: z.number().finite().min(-beyond).max(DRAWING_SIZE.height + beyond) }).strict();
+const point = within(0);
 const drawActionSchema = z.object({
   type: z.enum(["path", "line", "rectangle", "circle"]),
-  points: z.array(point).min(1).max(100_000),
+  /** A circle can pass the edge of the sheet, and so can a piece of one, by half the widest stroke and a pixel. */
+  points: z.array(within(101)).min(1).max(100_000),
   color: z.string().regex(/^#[0-9a-f]{6}$/i),
   strokeWidth: z.number().finite().positive().max(200),
   endPoint: point.optional(),
   /** Eraser strokes remove markup and never paint over the photo beneath it. */
   erase: z.boolean().optional(),
-}).strict();
+}).strict().refine((a) => a.type === "path" || a.points.every((p) => point.safeParse(p).success));
 export type DrawAction = z.infer<typeof drawActionSchema>;
 export const drawingDocumentSchema = z.object({
   version: z.literal(1),
@@ -35,9 +39,11 @@ export const drawingDocumentSchema = z.object({
 export type DrawingDocument = z.infer<typeof drawingDocumentSchema>;
 
 const tenth = (v: number) => Math.round(v * 10) / 10;
+/** The strokes as they are saved: to a tenth of a pixel, without what was erased. */
 export function drawingDocument(actions: DrawAction[], over: string | null): DrawingDocument {
   const at = (p: { x: number; y: number }) => ({ x: tenth(p.x), y: tenth(p.y) });
-  return { version: 1, ...DRAWING_SIZE, over, actions: actions.map((a) => ({ ...a, points: a.points.map(at), ...(a.endPoint && { endPoint: at(a.endPoint) }) })) };
+  const rounded = (list: DrawAction[]) => list.map((a) => ({ ...a, points: a.points.map(at), ...(a.endPoint && { endPoint: at(a.endPoint) }) }));
+  return { version: 1, ...DRAWING_SIZE, over, actions: rounded(withoutErased(rounded(actions), DRAWING_SIZE)) };
 }
 
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];

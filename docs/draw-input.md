@@ -58,8 +58,14 @@ scene adds to a brief holds its strokes too.
 - When the photo has been deleted, or the strokes cannot be read, the picture is
   marked up as before and the page says why.
 - More than 5,000 strokes, or 4 MB of them, are saved as a picture only.
-- **Erased and covered strokes stay in the file.** Somebody who is given the file
-  from Files could read them. *Download* in Draw saves the picture without them.
+- **What was erased is not in the file** (`shared/drawing/erased.ts`). A stroke is
+  cut where all of its width was erased, and so is an eraser stroke that touches no
+  ink that is left. The picture stays the same. While the page stays open, undo
+  still brings erased strokes back; after the file is opened again it does not. A
+  strip of a stroke that is still partly visible keeps its full width in the file.
+- **A stroke that another stroke covers stays in the file.** Somebody who is given
+  the file from Files could read it. *Download* in Draw saves the picture without
+  any strokes.
   A picture sent to a model goes without them (`withoutDrawing`): scene briefs,
   worlds, objects and layout from an image. If a damaged file still holds strokes
   that cannot be taken out, nothing is sent.
