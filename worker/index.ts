@@ -54,6 +54,7 @@ import dressRoutes from "./routes/dress";
 import takeRoutes from "./routes/takes";
 import publicationRoutes from "./routes/publications";
 import { createCommandRoutes } from "./routes/commands";
+import requests from "./routes/requests";
 import worldRoutes from "./routes/worlds";
 import { createPartRoutes } from "./routes/parts";
 import hostFileRoutes from "./routes/hostFiles";
@@ -223,6 +224,7 @@ export function createApp(
   app.route("/", takeRoutes);
   app.route("/", publicationRoutes);
   app.route("/", createCommandRoutes(commandModel));
+  app.route("/", requests);
   app.route("/", worldRoutes);
   app.route("/", hostFileRoutes);
   app.route("/", clientErrorRoutes);

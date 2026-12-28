@@ -6,6 +6,7 @@
  * readable only by their owner (404 otherwise).
  */
 import { requireEntitlement } from "../services/entitlements";
+import { hasShots } from "../../shared/export/shot-list-csv";
 import { hasTiming } from "../../shared/export/timing-files";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -85,7 +86,8 @@ async function plan(env: Env, userId: string, sceneId: string, body: z.infer<typ
   // Capture the writer profile with the request so a queued legacy package cannot mix revisions after a rollout.
   const profiled = body.kind === "engine" && body.options.target ? { ...body.options, engineWriterProfile: 3 }
     : body.kind === "engine" ? body.options
-    : { ...body.options, openingWriterProfile: 1, ...(body.kind === "bim" ? { ifcWriterProfile: 2 } : {}) };
+    : { ...body.options, openingWriterProfile: 1, ...(body.kind === "bim" ? { ifcWriterProfile: 2 } : {}),
+      ...(body.kind === "previs" && hasShots(exported) ? { shotListWriterProfile: 1 } : {}) };
   // An engine request without a target keeps the files it always had.
   const options = body.kind === "engine" && !body.options.target ? profiled
     : { ...profiled, ...(hasTiming(exported) ? { timingWriterProfile: 1 } : {}), packageInfoProfile: 1 };

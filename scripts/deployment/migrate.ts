@@ -9,7 +9,7 @@
  *  5. apply, then read the database again.
  */
 import { createHash } from "node:crypto";
-import { cpSync, createReadStream, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync, chmodSync } from "node:fs";
+import { cpSync, createReadStream, existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync, chmodSync } from "node:fs";
 import { join, relative, isAbsolute, sep } from "node:path";
 import { stringify } from "smol-toml";
 import { compareApplied, readApplied } from "./applied";
@@ -27,10 +27,12 @@ export const MIGRATE_MESSAGES = {
   BOOKMARK: "No fresh Time Travel bookmark could be taken. Nothing was changed.",
   APPLIED_MOVED: "The database changed its applied migrations while this ran. Nothing was changed by this run.",
   MIGRATE_APPLY: "Applying failed. Files before the failing one may be applied; running the command again continues with the first missing one.",
-  MIGRATE_RESULT: "Wrangler reported success, but the database does not have the expected migrations and schema. Do not deploy.",
+  MIGRATE_RESULT: "Wrangler reported success, but the database could not be shown to have the expected migrations and schema. Do not deploy.",
 } as const;
 export class MigrateError extends Error {
-  constructor(readonly code: keyof typeof MIGRATE_MESSAGES) { super(MIGRATE_MESSAGES[code]); this.name = "MigrateError"; }
+  /** `kept`: private files this run leaves behind, which the operator needs to go back or must delete. */
+  constructor(readonly code: keyof typeof MIGRATE_MESSAGES, readonly kept: readonly string[] = []) {
+    super(MIGRATE_MESSAGES[code] + (kept.length ? ` Private files kept: ${kept.join(", ")}` : "")); this.name = "MigrateError"; }
 }
 
 /** The folder's real path, or a refusal. */
@@ -84,8 +86,8 @@ export interface MigrateOptions {
 /** The names it applied and the record it wrote, or null when nothing was pending. */
 export async function migrate({ root, target, databaseId, backupDir, where, wrangler, now = () => new Date() }: MigrateOptions) {
   const folder = backupFolder(root, backupDir), files = migrationsIn(root);
-  const read = async () => {
-    try { return compareApplied(files, await readApplied(wrangler, where)); } catch { throw new MigrateError("APPLIED_READ"); }
+  const read = async (kept: string[] = []) => {
+    try { return compareApplied(files, await readApplied(wrangler, where)); } catch { throw new MigrateError("APPLIED_READ", kept); }
   };
   const before = await read();
   if (before.findings.length) throw new MigrateError("APPLIED_HISTORY");
@@ -99,9 +101,9 @@ export async function migrate({ root, target, databaseId, backupDir, where, wran
     if ((await wrangler(["d1", "export", "DB", ...where, "--skip-confirmation", "--output", exported])).code || !statSync(exported).size) throw new Error();
     chmodSync(exported, 0o600);
     exportSha256 = await digestOf(exported);
-  } catch { throw new MigrateError("BACKUP_EXPORT"); }
+  } catch { throw new MigrateError("BACKUP_EXPORT", existsSync(exported) ? [exported] : []); }
 
-  if (!await dryRun(root, folder, exported)) throw new MigrateError("DRY_RUN");
+  if (!await dryRun(root, folder, exported)) throw new MigrateError("DRY_RUN", [exported]);
 
   // Last before applying, so that going back to it loses as little as possible.
   const record = `${base}.json`;
@@ -114,12 +116,14 @@ export async function migrate({ root, target, databaseId, backupDir, where, wran
       target, databaseId, bookmark, takenAt: now().toISOString(), export: exported, exportSha256,
       applied: before.applied, schemaSha256: before.schemaSha256, pending: before.pending,
     }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  } catch { throw new MigrateError("BOOKMARK"); }
+  } catch { throw new MigrateError("BOOKMARK", [exported]); }
 
-  const again = await read();
-  if (again.schemaSha256 !== before.schemaSha256 || again.pending.join() !== before.pending.join()) throw new MigrateError("APPLIED_MOVED");
-  if ((await wrangler(["d1", "migrations", "apply", "DB", ...where])).code) throw new MigrateError("MIGRATE_APPLY");
-  const after = await read();
-  if (after.findings.length || after.pending.length) throw new MigrateError("MIGRATE_RESULT");
+  const kept = [exported, record];
+  const again = await read(kept);
+  if (again.findings.length || again.applied !== before.applied || again.schemaSha256 !== before.schemaSha256 || again.pending.join() !== before.pending.join()) throw new MigrateError("APPLIED_MOVED", kept);
+  if ((await wrangler(["d1", "migrations", "apply", "DB", ...where])).code) throw new MigrateError("MIGRATE_APPLY", kept);
+  // Not "nothing was changed", which is what a failed read says before applying.
+  const after = await read().catch(() => { throw new MigrateError("MIGRATE_RESULT", kept); });
+  if (after.findings.length || after.pending.length) throw new MigrateError("MIGRATE_RESULT", kept);
   return { applied: before.pending, bookmark, record };
 }

@@ -24,7 +24,7 @@ export interface SessionLike {
 }
 export interface XrSystemLike {
   isSessionSupported(mode: "immersive-vr" | "immersive-ar"): Promise<boolean>;
-  requestSession(mode: "immersive-vr" | "immersive-ar", init?: { optionalFeatures?: string[]; requiredFeatures?: string[] }): Promise<SessionLike>;
+  requestSession(mode: "immersive-vr" | "immersive-ar", init?: { optionalFeatures?: string[]; requiredFeatures?: string[]; domOverlay?: { root: unknown } }): Promise<SessionLike>;
 }
 
 export type VrState = "desktop" | "requesting" | "immersive" | "suspended";

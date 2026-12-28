@@ -69,8 +69,9 @@ export const refDbToGain = (db) => 10 ** (db / 20);
 
 /**
  * Pan of a source for a listener in a right-handed Y-up frame looking along
- * `forward`, with right = forward × up. Pan is the sine of the azimuth on the
- * listener's horizontal plane; a source with no horizontal offset is centred.
+ * `forward`, with right = forward × up. Pan is the azimuth over 90 degrees on the
+ * listener's horizontal plane, a source behind counting as its mirror ahead (Web
+ * Audio, "equalpower" panning); a source with no horizontal offset is centred.
  * `forward` and `up` must be unit length and perpendicular: anything else is refused.
  */
 export function refSpatial(listener, forward, up, source, model) {
@@ -87,7 +88,7 @@ export function refSpatial(listener, forward, up, source, model) {
   const f = rel[0] * forward[0] + rel[1] * forward[1] + rel[2] * forward[2];
   const distance = Math.sqrt(rel[0] ** 2 + rel[1] ** 2 + rel[2] ** 2);
   const h = Math.sqrt(x * x + f * f);
-  const pan = h > 1e-9 ? x / h : 0;
+  const pan = h > 1e-9 ? Math.atan2(x, Math.abs(f)) / (Math.PI / 2) : 0;
   const gain = refDistanceGain(distance, model.ref, model.max, model.rolloff);
   const { left, right: r } = refPan(pan);
   return { distance, pan, gain, left: left * gain, right: r * gain };
