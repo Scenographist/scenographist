@@ -83,7 +83,8 @@ GROUP BY r.user_id HAVING charged > funded;
 - **Durable Objects** have their own list in `wrangler.toml`. `v3` (`WithdrawalLog`) is
   one way: once deployed, no earlier version can be deployed again. Fix problems after it
   with a new version, never a rollback. Its release needs the owner's approval
-  ([withdrawal-record.md](withdrawal-record.md)).
+  ([withdrawal-record.md](withdrawal-record.md)). `v4` (`UserFeed`) is one way too
+  ([live-progress.md](live-progress.md)).
 
 ## What is tested
 
