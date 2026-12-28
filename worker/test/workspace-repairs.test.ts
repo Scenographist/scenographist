@@ -56,6 +56,28 @@ describe("alternatives to a blocked edit", () => {
     expect(help.alternatives[0].action.quantity).toEqual({ text: "1 m", locale: "fr", evidence: "checked-alternative" });
     for (const { action, after } of help.alternatives) expect(workspacePlan(pair, action)).toMatchObject({ state: "ready", after });
   });
+  it("answers a request in feet in feet, to an eighth of an inch that still passes", () => {
+    const texts = (s: Scene, action: WorkspaceAction) => {
+      const help = workspaceHelp(s, action);
+      if (help?.state !== "alternatives") throw new Error(JSON.stringify(help));
+      for (const a of help.alternatives) expect(workspacePlan(s, a.action)).toMatchObject({ state: "ready", after: expect.closeTo(a.after, 6) });
+      return help.alternatives.map(a => a.action.quantity.text);
+    };
+    // The limits are 1 m, which is 3' 3.37", and 7 m, which is 22' 11.59".
+    expect(texts(pair, moveX("6 ft"))).toEqual([`3' 3 1/4"`, `22' 11 5/8"`]);
+    expect(texts(pair, moveX(`6' 6"`, "fr"))).toEqual([`3' 3 1/4"`, `22' 11 5/8"`]);
+    expect(texts(pair, moveX("6 pieds", "fr"))).toEqual([`3' 3 1/4"`, `22' 11 5/8"`]);
+    expect(texts(pair, moveX("6 ayak", "tr"))).toEqual([`3' 3 1/4"`, `22' 11 5/8"`]);
+    expect(texts(pair, moveX("٦ أقدام", "ar"))).toEqual(["٣٩٫٢٥ بوصة", "٢٧٥٫٦٢٥ بوصة"]);
+    // Metres, or both together, are answered in metres.
+    for (const text of ["2 m", "200 cm", "1 m 3 ft"]) expect(texts(pair, moveX(text))).toEqual(["1 m", "7 m"]);
+    // A change and a distance from an object are whole in their own terms.
+    expect(texts(scene([box("a", 0, 0, 2)], [wide("a", 1.8)]), width("-2 ft", "delta"))).toEqual([`-0' 7 3/4"`]);
+    const left: WorkspaceAction = { kind: "relative", target: "a", reference: "b", direction: "left", observer: "facing-negative-z", quantity: quantity("6 ft") };
+    expect(texts(pair, left)).toEqual([`9' 10 1/8"`]);
+    // a may be from 1.001 m to 1.003 m between b and c, and no eighth of an inch lies there.
+    expect(texts(scene([box("a", -9), box("b", 0.001), box("c", 2.003)], []), moveX("2 ft"))).toEqual(["1.001 m", `-3' 3 3/8"`]);
+  });
   it("answers a change in width as a change, and a relative move as a distance on the same side", () => {
     const opening = scene([box("a", 0, 0, 2)], [wide("a", 1.8)]);
     const narrower = workspaceHelp(opening, width("-50 cm", "delta"));
@@ -142,6 +164,15 @@ describe("alternatives to a blocked edit", () => {
       const near = scene([box("a", -6), box("b", 4)], [apart("clear", "a", "b", 3)]);
       expect(workspaceHelp(near, offset("1 m", { anchor: "b", direction: "left", observer: "audience", measure: "clear-gap" })))
         .toMatchObject({ state: "alternatives", requested: 1, alternatives: [{ after: 2, action: { measure: "clear-gap", quantity: { text: "2 m" } } }] });
+    });
+    it("says there is no room when no distance in this direction is inside", () => {
+      const none = { state: "no-room" };
+      // b stands at the left edge, so nothing fits on the side that was asked for.
+      expect(workspaceHelp(scene([box("a", 0), box("b", -11.5)], []), offset("1 m", { anchor: "b", observer: "audience", measure: "centres" }))).toEqual(none);
+      // Wider than the venue, from inside it and from beyond its edge.
+      for (const x of [0, -20]) expect(workspaceHelp(scene([box("a", x, 0, 30)], []), offset("1 m"))).toEqual(none);
+      // Outside in depth, which a move to the left does not change.
+      expect(workspaceHelp(scene([box("a", 0, 20)], []), offset("1 m"))).toEqual(none);
     });
     it("agrees with trying every centimetre along two axes, past objects and requirements", () => {
       for (const rules of [[], [apart("ab", "a", "b", 1.8)], [apart("ab", "a", "b", 2.2), apart("ac", "a", "c", 1.5)]]) {

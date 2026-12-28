@@ -3,7 +3,7 @@
  * player controller (#1223). Guided walk and the Games lens each make one.
  */
 import type { Scene } from "@shared/scene";
-import { playerAt, playStep, type Player } from "@shared/lens/games/play";
+import { playerAt, playStep, settled, type Player } from "@shared/lens/games/play";
 import type { Walker, WalkSolid, WalkStart } from "@shared/lens/games/walk";
 
 export type Way = "forward" | "back" | "left" | "right" | "turn-left" | "turn-right" | "look-up" | "look-down";
@@ -37,6 +37,8 @@ export interface WalkController {
   press: (way: Hold, on: boolean) => void;
   jump: () => void;
   place: (start: WalkStart) => void;
+  /** The solids changed by themselves: stand on what is there now, or fall. */
+  settle: () => void;
   end: () => void;
 }
 
@@ -114,6 +116,12 @@ export function startWalking(start: WalkStart | null, host: WalkHost): WalkContr
   return {
     at: () => at, press, jump: () => { hop = true; },
     place: (next) => { clear(); at = playerAt(next); },
+    settle: () => {
+      const { solids, who } = host.world(), next = settled(at, solids, who);
+      if (next === at) return;
+      at = next;
+      host.moved(at);
+    },
     end: () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("keydown", down, true);

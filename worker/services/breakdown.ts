@@ -1,6 +1,7 @@
 import { liveScene } from "../db/deleted";
 import { briefLengthRefusal } from "../../shared/brief-policy";
 import { withoutDrawing } from "../../shared/drawing/document";
+import { inputBytes, inputTooLarge, MODEL_INPUT_BYTES } from "./model-input";
 import {
   modelBreakdownSchema,
   normalizeBreakdownRows,
@@ -277,6 +278,8 @@ export async function runBreakdown(
     // The rule the page shows (#836), before any reference read or model call.
     const short = briefLengthRefusal(breakdown.brief);
     if (short) throw new ApiError(422, `${short} Add a place and the objects or spatial details.`);
+    if (inputBytes([BREAKDOWN_SYSTEM, VISION_NOTE, BREAKDOWN_JSON_SCHEMA, breakdown.brief, breakdown.fixedDimensions]) > MODEL_INPUT_BYTES)
+      throw inputTooLarge("This brief is too long to break down in one go. Shorten it, or split it into scenes.");
     await validateBreakdownReferences(env, record.user_id, breakdown.referenceKeys);
     assertProvider(provider);
     if (provider === "workersai-vision")

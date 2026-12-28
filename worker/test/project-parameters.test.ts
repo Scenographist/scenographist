@@ -1,10 +1,11 @@
 /** A project's parameters and instructions are saved, and a chat reply reads them (#1085). */
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import app from "../index";
 import type { Env } from "../env";
 import type { Project } from "../../shared/schema";
 import { describeApplied, INSTRUCTIONS_READ, projectPrompt } from "../../shared/project-parameters";
+import { priceTable, spendCeiling } from "../services/pricing";
 import { json, registerUser, requestAs, resetDatabase, TEST_ORIGIN, type TestUser } from "./helpers";
 
 let user: TestUser, id: string;
@@ -57,6 +58,15 @@ describe("saving", () => {
 });
 
 describe("the reply", () => {
+  // Synthetic: no image price or spend ceiling is approved.
+  const price = { kind: "image", provider: "workersai", quality: "draft" as const, credits: 3, minutes: 1 };
+  beforeEach(async () => {
+    priceTable.push(price);
+    spendCeiling.approved = { accountCredits: 100, totalCredits: 100, days: 30 };
+    await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, 100000000)").bind(user.id).run();
+  });
+  afterEach(() => { priceTable.splice(priceTable.indexOf(price), 1); spendCeiling.approved = null; });
+
   async function say() {
     const asked: string[] = [];
     const target = { ...env, EXECUTION_POLICY: "hosted-legacy", AI: { run: async (name: string, input: { prompt?: string; messages?: { content: string }[] }) => {
@@ -67,7 +77,7 @@ describe("the reply", () => {
     const chat = (await (await requestAs(user, `/api/projects/${id}/chats`, json("POST", { title: "Chat" }))).json()) as { id: string };
     const context = createExecutionContext();
     const res = await app.fetch(new Request(`${TEST_ORIGIN}/api/chats/${chat.id}/messages`, {
-      ...json("POST", { content: "A long table" }), headers: { "Content-Type": "application/json", Origin: TEST_ORIGIN, Cookie: user.cookie },
+      ...json("POST", { content: "A long table", confirm: { credits: price.credits, operationId: crypto.randomUUID() } }), headers: { "Content-Type": "application/json", Origin: TEST_ORIGIN, Cookie: user.cookie },
     }), target, context);
     await waitOnExecutionContext(context);
     expect(res.status).toBe(201);

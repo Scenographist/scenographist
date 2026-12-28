@@ -31,7 +31,7 @@ The second command gives the right answers for each domain, with the lower bound
 node scripts/intelligence/case-seal.mjs seal /private/cases.json --author NAME --implementer NAME --per-domain N --out seal.json
 ```
 
-It refuses a set that lacks a domain or a kind, uses the facts of a public case, asks something twice, or whose author is one of the implementers. It also refuses a case that any answer would pass, or none could: an empty name, a tolerance above 5%, a source that isn't there. The seal holds a digest and counts, and no question.
+It refuses a set that lacks a domain or a kind, uses the question or all the facts of a public case (also with something added), asks something twice, or whose author is one of the implementers. It also refuses a case that any answer would pass, or none could: an empty name, a tolerance above 5%, a source that isn't there. The seal holds a digest and counts, and no question.
 
 ## For the owner
 
@@ -48,6 +48,7 @@ Without the approved seal, after any change to the cases, or if the seal's count
 ## Limits
 
 - Questions like these don't replace [real tasks](real-task-sets.md). A report always says `countsTowardsLevel: false`, and L2 to L5 ask for real tasks.
-- The names are taken as given. A case that says the same as a public one in other words and with other facts isn't noticed.
+- The names are taken as given. A public case with its question reworded **and** any of its facts changed isn't noticed. Nor is one that has no facts, such as an order to refuse, once a word inside its question changes. So the author must write new ones.
+- Some public facts are small, such as a width of 4 m alone. A new case that happens to hold the same one is refused, and the message names the public case. Use another value.
 - The report names each case by its ID and says whether the answer was right. After a run is shown to implementers, use a new set.
 - Rollback: revert the PR. Without `--cases` the measurement asks the same 36 cases as before.

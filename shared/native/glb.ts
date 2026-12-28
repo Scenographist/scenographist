@@ -1,4 +1,5 @@
 import { canonicalNativeJson, compileNativeRecipe, nativeDigest, type Vec3 } from './recipe';
+import { meshBounds } from './production';
 
 // Four vertices per face preserve hard normals and independent texture seams.
 const faces: { n: Vec3; c: Vec3[] }[] = [
@@ -30,14 +31,24 @@ export function writeNativeGlb(raw: unknown) {
   const chunks: Uint8Array[] = [];
   const views: object[] = [], accessors: object[] = [];
   let byteLength = 0;
-  const buffer = (data: Float32Array | Uint16Array, target: number, type: string, count: number, bounds?: {min: number[]; max: number[]}) => {
+  const buffer = (data: Float32Array | Uint16Array | Uint32Array, target: number, type: string, count: number, bounds?: {min: number[]; max: number[]}) => {
     const view = views.length, accessor = accessors.length;
+    // 16-bit indices can end between 4-byte steps; the next numbers must not start there.
+    if (byteLength % 4) { chunks.push(new Uint8Array(4 - byteLength % 4)); byteLength += 4 - byteLength % 4; }
     views.push({ buffer: 0, byteOffset: byteLength, byteLength: data.byteLength, target });
     chunks.push(new Uint8Array(data.buffer)); byteLength += data.byteLength;
-    accessors.push({ bufferView: view, componentType: data instanceof Float32Array ? 5126 : 5123, type, count, ...bounds });
+    accessors.push({ bufferView: view, componentType: data instanceof Float32Array ? 5126 : data instanceof Uint32Array ? 5125 : 5123, type, count, ...bounds });
     return accessor;
   };
   const meshes = compiled.features.map((f, index) => {
+    const shape = compiled.meshes?.[index].mesh;
+    if (shape) {
+      const positions = new Float32Array(shape.positions.map((v, i) => v - f.center[i % 3])), n = positions.length / 3;
+      return { name: f.name, primitives: [{ attributes: {
+        POSITION: buffer(positions, 34962, 'VEC3', n, meshBounds({ positions: Array.from(positions) })),
+        NORMAL: buffer(new Float32Array(shape.normals), 34962, 'VEC3', n), TEXCOORD_0: buffer(new Float32Array(shape.uvs), 34962, 'VEC2', n),
+      }, indices: buffer(n > 65535 ? new Uint32Array(shape.indices) : new Uint16Array(shape.indices), 34963, 'SCALAR', shape.indices.length), material: index }] };
+    }
     const positions = new Float32Array(72), normals = new Float32Array(72), uv = new Float32Array(48), indices = new Uint16Array(36);
     faces.forEach((face, i) => {
       face.c.forEach((p, j) => {
