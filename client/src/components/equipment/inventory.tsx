@@ -6,7 +6,7 @@ import "./renderers";
 import "@/components/lens/renderers";
 
 const VIEW: Record<InventoryRow["view"], string> = { drawn: "Drawn", hidden: "Hidden", box: "Plain box: no shape for this type" };
-const RENDER: Record<InventoryRow["render"], string> = { model: "Own model", "stand-in": "Needs a model", "not drawn": "Not drawn" };
+const RENDER: Record<InventoryRow["render"], string> = { exact: "Exact shape", model: "Own model", "stand-in": "Needs a model", "not drawn": "Not drawn" };
 export function StageInventory({ scene, onSelect }: { scene: Scene; onSelect: (id: string, extend: boolean) => void }) {
   const rows = stageInventory(scene, (kind) => objectRenderers.has(kind)), problems = inventoryProblems(rows);
   if (!rows.length) return null;
@@ -21,13 +21,13 @@ export function StageInventory({ scene, onSelect }: { scene: Scene; onSelect: (i
             {rows.map((r) => (
               <tr key={r.id} className="border-t">
                 <th scope="row" className="pr-2 font-normal"><button type="button" className="min-h-9 text-left underline" onClick={() => onSelect(r.id, false)}>{r.name}</button></th>
-                <td className="pr-2">{r.type}</td><td className={r.view === "box" ? "pr-2 text-destructive" : "pr-2"}>{VIEW[r.view]}</td><td>{RENDER[r.render]}</td>
+                <td className="pr-2">{r.type}</td><td className={r.view === "box" ? "pr-2 text-destructive" : "pr-2"}>{VIEW[r.view]}</td><td>{RENDER[r.render]}{r.render === "stand-in" && r.reason && <span className="block text-muted-foreground">{r.reason}</span>}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <p>A final render draws only stored models. “Needs a model” means the piece is still a stand-in there, however it looks here.</p>
+      <p>A final render refuses stand-ins, so a piece that needs a model would stop it. Exact shapes are made from your settings, for planning only.</p>
     </details>
   );
 }

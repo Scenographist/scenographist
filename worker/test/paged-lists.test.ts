@@ -1,8 +1,9 @@
 /** Projects and scenes in pages, searched on the server (#1089), and a project's status (#1087). */
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import type { DashboardScene, DashboardScenePage, Project, ProjectListItem } from "../../shared/schema";
 import { PAGE_LIMIT, readCursor, writeCursor, type Page } from "../../shared/paging";
+import { priceTable, spendCeiling } from "../services/pricing";
 import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 
 let user: TestUser, other: TestUser;
@@ -128,10 +129,15 @@ describe("projects", () => {
     expect([await listed("draft"), await listed("active"), await listed("completed")]).toEqual([[empty], [worked], [done]]);
     expect((await get<Project>(`/api/projects/${worked}`)).status).toBe("active");
     expect((await get<Page<Project>>("/api/projects?limit=50&category=set-design&q=don")).items.map((p) => p.id)).toEqual([done]);
-    // A chat message is work too, and does not undo "completed".
+    // A chat message is work too, and does not undo "completed". It needs a price, a spend limit and credits.
+    const price = { kind: "image", provider: "workersai", quality: "draft" as const, credits: 1, minutes: 1 };
+    priceTable.push(price);
+    spendCeiling.approved = { accountCredits: 100, totalCredits: 100, days: 30 };
+    onTestFinished(() => { priceTable.splice(priceTable.indexOf(price), 1); spendCeiling.approved = null; });
+    await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, 100000000)").bind(user.id).run();
     for (const [id, status] of [[empty, "active"], [done, "completed"]]) {
       const chat = (await (await requestAs(user, `/api/projects/${id}/chats`, json("POST", { title: "Chat" }))).json()) as { id: string };
-      expect((await requestAs(user, `/api/chats/${chat.id}/messages`, json("POST", { content: "Hello" }))).status).toBe(201);
+      expect((await requestAs(user, `/api/chats/${chat.id}/messages`, json("POST", { content: "Hello", confirm: { credits: 1, operationId: crypto.randomUUID() } }))).status).toBe(201);
       expect((await get<Project>(`/api/projects/${id}`)).status).toBe(status);
     }
     await set(done, "active");

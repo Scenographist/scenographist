@@ -195,6 +195,37 @@ Then check the audit trail (`GET /api/admin/audit`) shows exactly one
 If a granted user's Google identity changes, their grant stops matching.
 Revoke it and grant again.
 
+### Credits left reserved
+
+When a request stops between reserving credits and settling them, or the image
+service fails without an answer, nobody here
+knows whether the provider ran, so the credits stay reserved (#547).
+
+- `GET /api/admin/credits/held` lists those older than 15 minutes, oldest first
+  (at most 100, with the full count).
+- `POST /api/admin/credits/settle` `{"userId","jobId","outcome","evidence"}`
+  settles one. First find the request in the provider's own records.
+
+| `outcome`: what the provider's records show | Charged to the person | Counts towards the spend ceiling |
+| --- | --- | --- |
+| `not-run`: it never ran | no | no |
+| `made-not-delivered`: it ran, and the person did not get the result | no | yes |
+| `delivered`: it ran, and the person has the result | the full price | yes |
+
+If the records do not answer, settle nothing: there is no outcome for that, and
+nothing releases the credits on its own. `evidence` says what was checked and
+where, under the same rules as a grant `reason`. It is saved in the audit trail
+as `admin.settle-credits`, in the same transaction as the settlement. A
+settlement cannot be changed afterwards. An admin cannot settle their own
+credits, and only images and Studio jobs, which have one fixed price each, can be
+settled here. A Studio job that is still queued or running is not listed.
+[credit-lifecycle.md](credit-lifecycle.md) says which endings leave credits reserved.
+
+The console shows this under **Held credits**. It asks what the records show,
+says what that does to the person's balance, and asks once more before sending.
+Whether every admin may settle, and whether a second person must agree, is the
+owner's decision: [settlement-approval.md](settlement-approval.md).
+
 ### Ending a person's access
 
 `POST /api/admin/users/:userId/end-access` `{"reason"}` signs a person out
@@ -230,8 +261,8 @@ land in an append-only trail. One detector, `shared/admin.ts`
 (`findPrivateShape`, `redactPrivate`), defines what they must not contain. It
 is applied twice:
 
-1. **At input.** `POST /api/admin/grants` and `POST
-   /api/admin/grants/:userId/revoke` answer 400 with a message naming the
+1. **At input.** `POST /api/admin/grants`, `POST
+   /api/admin/grants/:userId/revoke` and `POST /api/admin/credits/settle` answer 400 with a message naming the
    shape, and write no grant and no audit row.
 2. **On readback.** `GET /api/admin/audit` (`reason` and `target`) and every
    grant in `GET /api/admin/grants` and the grant/revoke responses (`reason`)

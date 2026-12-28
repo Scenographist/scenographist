@@ -5,10 +5,11 @@
  */
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { Scene } from "@shared/scene";
+import type { Scene, SceneOp } from "@shared/scene";
 import { experienceOf } from "@shared/lens/experience/saved";
 import { aimedAt } from "@shared/lens/games/play";
-import { walkerFor, walkSolids, walkStart, type WalkPlace, type WalkStart } from "@shared/lens/games/walk";
+import { walkerFor, walkSolids, walkStart, type WalkPlace, type WalkSolid, type WalkStart } from "@shared/lens/games/walk";
+import { objectsNow, sameShapes, type ObjectCueState } from "@shared/playback/scene-state";
 import { insideZone } from "@shared/playback/targets";
 import { SEATED_EYE_HEIGHT_M } from "@shared/xr/navigation";
 import type { ReviewViewpoint } from "@/components/review/viewpoint-editor";
@@ -22,7 +23,9 @@ import { formatLength, useDisplayUnits } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import { viewportBridge } from "./viewport-bridge";
 import { eyesOf, startWalking, type WalkController, type Way } from "./walk-controller";
+import { WalkCues, type WalkCuesHandle } from "./walk-cues";
 import { WalkPads } from "./walk-pads";
+import { WalkReach } from "./walk-reach";
 
 const viewsUrl = (sceneId: string) => `/api/scenes/${sceneId}/viewpoints`;
 /** The server takes this many stops in one list. */
@@ -31,13 +34,15 @@ const MOST_VIEWS = 50;
 const LONGEST_NAME = 120;
 /** Scrolls something new into sight: on a phone the section it is in can be lower than what it holds. */
 const showNew = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: "nearest" });
+/** On a small phone the form can be higher than its space. Then its first line counts most: who will see the view. */
+const showForm = (el: HTMLFormElement | null) => { showNew(el); showNew(el?.querySelector("p") ?? null); };
 /** A point in the room: its middle, or for a bent room the middle of a corner's diagonal, one of which is always inside. */
 const middleOf = (room: { id: string; outline: { x: number; z: number }[] }) => {
   const { outline } = room, n = outline.length, middle = { x: outline.reduce((sum, p) => sum + p.x, 0) / n, z: outline.reduce((sum, p) => sum + p.z, 0) / n };
   return [middle, ...outline.map((p, i) => ({ x: (p.x + outline[(i + 2) % n].x) / 2, z: (p.z + outline[(i + 2) % n].z) / 2 }))].find((p) => insideZone(room, p)) ?? middle;
 };
 
-export function SceneWalk({ scene, mobile, below = false, onStop, onStart, announce, stopRef }: {
+export function SceneWalk({ scene, mobile, below = false, onStop, onStart, announce, stopRef, onEdit, disabled = false }: {
   scene: Scene;
   mobile: boolean;
   /** Under the scene rather than on it: large text on a phone. */
@@ -47,6 +52,9 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
   onStart?: () => void;
   announce: (text: string) => void;
   stopRef?: RefObject<HTMLButtonElement>;
+  /** Without it the start point can be seen and checked, not set. */
+  onEdit?: (ops: SceneOp[]) => void;
+  disabled?: boolean;
 }) {
   useDisplayUnits();
   const who = useMemo(() => walkerFor(scene), [scene.discipline, scene.settings]);
@@ -62,6 +70,15 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
   const [chosen, setChosen] = useState({ at: "start", note: "" });
   const [open, setOpen] = useState(!mobile);
   const control = useRef<{ go: (place?: WalkPlace) => WalkStart | null; show: () => void } | null>(null);
+  // While cues play, what is walked into and seen ahead is where they put it.
+  const cues = useRef<WalkCuesHandle>(null), cued = useRef<{ state: ReadonlyMap<string, ObjectCueState>; objects: Scene["objects"]; from: Scene["objects"]; solids: WalkSolid[] } | null>(null);
+  const showCued = (state: ReadonlyMap<string, ObjectCueState> | null) => {
+    const { scene } = live.current, was = cued.current;
+    if (state && was?.from === scene.objects && sameShapes(state, was.state)) return;
+    const objects = state && objectsNow(scene.objects, state);
+    cued.current = state && objects ? { state, objects, from: scene.objects, solids: walkSolids({ objects, settings: scene.settings }) } : null;
+    walker.current?.settle();
+  };
   const live = useRef({ scene, who, eye, solids, rooms, onStop, onStart, announce, mobile });
   const seeAhead = useRef(() => {});
   live.current = { scene, who, eye, solids, rooms, onStop, onStart, announce, mobile };
@@ -73,7 +90,7 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
   const [ahead, setAhead] = useState("");
   const look = () => {
     if (!walker.current) return;
-    const { scene, eye, announce } = live.current, seen = aimedAt(walker.current.at(), eye, scene.objects);
+    const { scene, eye, announce } = live.current, seen = aimedAt(walker.current.at(), eye, cued.current?.objects ?? scene.objects);
     const text = seen ? `Ahead of you: ${seen.object.name}, ${formatLength(seen.distance)} away.` : "Nothing is within reach ahead of you.";
     setAhead(text);
     announce(text);
@@ -85,6 +102,7 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
     const show = () => {
       const { eye, rooms } = live.current, at = walk.at();
       viewportBridge.setView({ ...eyesOf(at, eye), restore: true });
+      cues.current?.moved(at);
       const now = rooms.find((r) => insideZone({ id: r.id, outline: r.outline }, at))?.name ?? "", floor = Math.round(at.y * 10) / 10;
       // A jump is not a new floor.
       if (now === room && (floor === height || at.inAir)) return;
@@ -93,11 +111,16 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
       setPlace((was) => ({ room: now, up: at.inAir ? was.up : floor }));
     };
     const walk = startWalking(start, {
-      world: () => ({ who: live.current.who, solids: live.current.solids, bounds: live.current.scene.bounds }),
+      world: () => ({ who: live.current.who, solids: cued.current?.solids ?? live.current.solids, bounds: live.current.scene.bounds }),
       moved: show, held: setPressed, stop: () => live.current.onStop(), interact: () => seeAhead.current(), quiet: true,
       leaving: () => { setChosen((was) => (was.at || was.note ? { at: "", note: "" } : was)); setAhead(""); },
       // In the save form Escape closes the form, from its buttons too.
-      key: (key, event) => key === "escape" && event.target instanceof Element && !!event.target.closest('[data-testid="scene-walk"] form'),
+      key: (key, event) => {
+        if (key === "escape") return event.target instanceof Element && !!event.target.closest('[data-testid="scene-walk"] form');
+        if ((key !== "p" && key !== "g") || event.repeat || !cues.current?.key(key)) return false;
+        event.preventDefault(); event.stopPropagation();
+        return true;
+      },
     });
     if (!start) {
       setBlocked(true);
@@ -108,7 +131,7 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
     control.current = {
       show,
       go: (place) => {
-        const { scene, solids, who } = live.current, next = walkStart(scene, solids, who, place);
+        const { scene, who } = live.current, next = walkStart(scene, cued.current?.solids ?? live.current.solids, who, place);
         if (!next) return null;
         walk.place(next);
         setAhead("");
@@ -198,8 +221,10 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
           {seated && <p className="text-muted-foreground">Seated changes the view only: you still move as if standing.</p>}
           {saved.isError && <p>The saved views could not be loaded, so they are not in this list.</p>}
           <SaveView key={scene.id} sceneId={scene.id} suggested={(place.room || "Visitor").slice(0, LONGEST_NAME - ending.length) + ending} mobile={mobile} announce={announce} onFailed={() => setOpen(true)} />
+          <WalkReach key={`reach-${scene.id}`} scene={scene} mobile={mobile} disabled={disabled} onEdit={onEdit} announce={announce} at={() => walker.current?.at() ?? null} />
         </div>
       )}
+      {!blocked && <WalkCues ref={cues} key={`cues-${scene.id}`} scene={scene} mobile={mobile} announce={announce} onState={showCued} feet={() => walker.current?.at() ?? null} />}
       <div className="flex flex-wrap items-center gap-1">
         {!blocked && <WalkPads press={press} pressed={pressed} mobile={mobile} />}
         {!blocked && who.jump && <Button type="button" size="sm" variant="outline" aria-keyshortcuts="J" className={cn(mobile && "min-h-[48px] flex-1")} onClick={() => walker.current?.jump()}>Jump</Button>}
@@ -229,7 +254,6 @@ function SaveView({ sceneId, suggested, mobile, announce, onFailed }: { sceneId:
     const view = viewportBridge.get().view, wanted = name?.trim();
     if (!view || !wanted || saving) return;
     const url = viewsUrl(sceneId), turn = (view.rotation.y * Math.PI) / 180, tilt = (view.rotation.x * Math.PI) / 180, { x, y, z } = view.position;
-    const read = async () => ((await (await apiRequest("GET", url)).json()) as { viewpoints: ReviewViewpoint[] }).viewpoints;
     const fail = (text: string) => {
       // The walk can be over before the answer comes.
       if (!here.current) return void toast({ variant: "destructive", title: `“${wanted}” for reviewers`, description: text });
@@ -240,18 +264,15 @@ function SaveView({ sceneId, suggested, mobile, announce, onFailed }: { sceneId:
     setSaving(true);
     setSaid(null);
     try {
-      // The server replaces the whole list, so it is read just before and checked just after.
-      const before = await read();
+      // The server replaces the whole list, and refuses when it is no longer the one read here.
+      const { viewpoints: before, revision } = (await (await apiRequest("GET", url)).json()) as { viewpoints: ReviewViewpoint[]; revision?: string };
       if (before.length >= MOST_VIEWS) return fail(`A scene keeps at most ${MOST_VIEWS} saved views. Remove one under Viewpoints in Advanced, then save again.`);
       sent = true;
-      const answer = await apiRequest("PUT", url, { viewpoints: [
+      await apiRequest("PUT", url, { revision, viewpoints: [
         ...before.map(({ id, name, position, target, fov }) => ({ id, name, position, target, fov })),
         { name: wanted, position: { x, y, z }, target: { x: x - Math.sin(turn) * Math.cos(tilt) * 3, y: y + Math.sin(tilt) * 3, z: z - Math.cos(turn) * Math.cos(tilt) * 3 }, fov: view.fov },
       ] });
-      const id = ((await answer.json()) as { viewpoints: ReviewViewpoint[] }).viewpoints.at(-1)?.id;
-      const now = await read().catch(() => null);
-      if (now && !now.some((v) => v.id === id)) return fail("The view is missing: the list was changed somewhere else at the same moment. Save it again.");
-      const text = now ? `“${wanted}” is saved. Reviewers can choose it.` : `“${wanted}” was saved, but the list could not be checked afterwards.`;
+      const text = `“${wanted}” is saved. Reviewers can choose it.`;
       asked.current = true;
       setName(null);
       setSaid({ text, failed: false });
@@ -259,10 +280,9 @@ function SaveView({ sceneId, suggested, mobile, announce, onFailed }: { sceneId:
     } catch (error) {
       const reason = serverReason(error instanceof Error ? error.message : "");
       // With no answer, the list may have been stored all the same.
-      fail(sent && errorStatus(error) === undefined ? `${reason} The view may have been saved: look under Saved views before trying again.` : `The view was not saved. ${reason}`);
+      fail(sent && errorStatus(error) === undefined ? `${reason} The view may have been saved: look under Saved views before trying again.` : `The view was not saved. ${reason}${sent && errorStatus(error) === 409 ? " Save it again to add it to the new list." : ""}`);
     } finally {
       setSaving(false);
-      // The stop editor in Advanced would otherwise write its older list back.
       void queryClient.invalidateQueries({ predicate: ({ queryKey: [key] }) => typeof key === "string" && key.startsWith(url) });
     }
   }
@@ -272,7 +292,7 @@ function SaveView({ sceneId, suggested, mobile, announce, onFailed }: { sceneId:
       {name === null ? (
         <Button ref={opener} type="button" size="sm" variant="outline" className={cn(mobile && "min-h-11 w-full")} onClick={() => { setSaid(null); setName(suggested); }}>Save this view for reviewers</Button>
       ) : (
-        <form ref={showNew} className="scroll-m-1 space-y-2" onSubmit={(event) => { event.preventDefault(); void save(); }}
+        <form ref={showForm} className="scroll-m-1 space-y-2" onSubmit={(event) => { event.preventDefault(); void save(); }}
           onKeyDown={(event) => { if (event.key !== "Escape") return; event.stopPropagation(); if (!saving) { asked.current = true; setName(null); } }}>
           <p id={`${ids}-who`}>Every open review link of this scene will show this view, also links you have sent already and links to older takes.</p>
           <div className="flex flex-wrap items-center gap-2">
