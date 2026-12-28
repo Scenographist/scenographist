@@ -3,6 +3,7 @@
  * dimensions on the face of the file, then one row per part in millimetres.
  * The export handler (#20) calls cutListCsv for one file per queue message.
  */
+import { csvGuard } from "../../../shared/csv-guard";
 import { millimetres } from "../../../shared/units";
 import type { TemplatePart } from "./templates";
 
@@ -26,7 +27,7 @@ export interface CutListInput {
 }
 
 const cell = (v: string | number) => {
-  const s = String(v);
+  const s = typeof v === "string" ? csvGuard(v) : String(v);
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 export const mm = millimetres;

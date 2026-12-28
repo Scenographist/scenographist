@@ -27,8 +27,7 @@
       "file": "worker/routes/messages.ts",
       "why": "The route read the chat and its project with their owner first.",
       "statements": [
-        "UPDATE project_chats SET updated_at = ? WHERE id = ?",
-        "UPDATE projects SET status = 'active', last_message = ?, updated_at = ? WHERE id = ?"
+        "UPDATE project_chats SET updated_at = ? WHERE id = ?"
       ]
     },
     {

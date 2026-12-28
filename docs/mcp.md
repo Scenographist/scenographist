@@ -59,7 +59,8 @@ can decide whether to proceed. This guard adds no 2026/OAuth conformance claim.
 ### Tools
 
 `tools/list` is built from the #11 registry in `shared/scene-tools.ts`: `move`,
-`resize`, `rotate`, `set material` (with optional `partId`), `add`, `remove`
+`resize`, `rotate`, `set material` (with optional `partId`), `add`,
+`place equipment` (see [equipment](equipment.md)), `remove`
 and `regenerate`. Each tool's `inputSchema` is that tool's `jsonSchema` with one
 property added, `sceneId` (required); `worker/test/mcp.test.ts` checks the
 names and schemas are equal. Eight MCP tools sit beside them:

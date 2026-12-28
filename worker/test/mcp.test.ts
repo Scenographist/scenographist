@@ -540,6 +540,34 @@ describe("paid tools are two-step", () => {
     expect(await count("generation_jobs")).toBe(1);
   });
 
+  it("places equipment where the proposal showed it, whatever is unchecked or changes later", async () => {
+    const spender = await makeToken(user, "other", { allowSpending: true });
+    const revision = async () => (await sceneJson(user)).revision, find = async (id: string) => (await sceneJson(user)).objects.find((o) => o.id === id)!;
+    const submit = async (...calls: object[]) => (await call(spender.token, "submit_ops", { sceneId, baseRevision: await revision(), calls })).result!;
+    const place = (input: object) => ({ tool: "place equipment", input });
+    const paid = { tool: "regenerate", input: { id: "proscenium" } };
+    expect((await submit(place({ type: "lighting-bar", id: "bar" }), place({ type: "projection-screen", id: "screen" }))).isError).toBeUndefined();
+    const quote = (await submit(place({ type: "light-wash", id: "l1", on: "bar" }), place({ type: "light-wash", id: "l2", on: "bar" }), place({ type: "projector", id: "p", on: "screen" }), paid)).structuredContent;
+    expect(quote).toMatchObject({ applied: false });
+    const { proposals } = (await (await requestAs(user, `/api/live-links/proposals?sceneId=${sceneId}`)).json()) as any;
+    const shown = proposals.find((p: any) => p.id === quote.proposalId).rows.map((r: any) => r.call.input);
+    expect(shown[1]).toMatchObject({ along: 1.25 });
+    expect((await submit({ tool: "rotate", input: { id: "screen", rotation: { x: 0, y: 90, z: 0 } } })).isError).toBeUndefined();
+    const applied = (await call(spender.token, "apply_proposal", { proposalId: quote.proposalId, rows: [1, 2] })).result!;
+    expect(applied.isError).toBeUndefined();
+    expect((await find("l2")).params).toMatchObject({ offset: 1.25 });
+    expect((await find("p")).position).toEqual(shown[2].position);
+  });
+
+  it("refuses to place something on an object that changed since the revision named", async () => {
+    const revision = async () => (await sceneJson(user)).revision;
+    await call(token, "submit_ops", { sceneId, baseRevision: await revision(), calls: [{ tool: "place equipment", input: { type: "lighting-bar", id: "bar" } }] });
+    const base = await revision(), bar = (await sceneJson(user)).objects.find((o) => o.id === "bar")!;
+    await call(token, "submit_ops", { sceneId, baseRevision: base, calls: [{ tool: "move", input: { id: "bar", position: { ...bar.position, y: bar.position.y - 1 } } }] });
+    const late = await call(token, "submit_ops", { sceneId, baseRevision: base, calls: [{ tool: "place equipment", input: { type: "light-wash", on: "bar" } }] });
+    expect(late.result!.structuredContent.details).toMatchObject({ status: 409, conflict: [{ objectId: "bar" }] });
+  });
+
   it("a rejected proposal never applies", async () => {
     const first = await call(token, "regenerate", { sceneId, id: "proscenium" });
     const id = first.result!.structuredContent.proposalId;

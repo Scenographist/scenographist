@@ -6,10 +6,12 @@ import "./lens/film/schema";
 import "./lens/stage/schema";
 import "./native-cad/registration";
 import "./lens/games/schema";
+import "./lens/games/play-start";
 import "./lens/arch/schema";
 import "./lens/experience/registration";
 import "./playback/registration";
 import "./native/registration";
 import "./sound/registration";
+import "./equipment/schema";
 // Stays registered when Speckle import is off, or a scene holding an import could not be edited (#1124).
 import "./speckle-mapping";

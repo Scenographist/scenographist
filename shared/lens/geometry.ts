@@ -68,6 +68,12 @@ export function unrotate(v: Vec3, r: Vec3): Vec3 {
   return { x, y, z };
 }
 
+/** The point of an object's box that is nearest to `p`; `p` itself inside it. */
+export function nearestOnBox(p: Vec3, o: Pick<SceneObject, "position" | "size" | "rotation">): Vec3 {
+  const at = unrotate(sub(p, o.position), o.rotation), clamp = (v: number, half: number) => Math.min(half, Math.max(-half, v));
+  return add(o.position, rotate({ x: clamp(at.x, o.size.width / 2), y: clamp(at.y, o.size.height / 2), z: clamp(at.z, o.size.depth / 2) }, o.rotation));
+}
+
 /**
  * Slab test of a segment from a to b against an oriented box (the object's
  * box in its own frame). Returns the entry fraction along the segment or null.
