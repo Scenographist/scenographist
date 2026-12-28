@@ -6,7 +6,7 @@ import { createScene, edit, getScene } from "./scene-fixtures";
 import { obj } from "./lens-helpers";
 import { handleQueueBatch, type QueueBody } from "../queue";
 import { WRITER_RELEASE } from "../services/export/handler";
-import { statedFormat, verifyPackageReceipt, type PackageReceipt } from "../../shared/export/package-receipt";
+import { claimExpiry, packageClaimSchema, statedFormat, verifyPackageReceipt, type PackageReceipt } from "../../shared/export/package-receipt";
 import type { Scene, SceneOp } from "../../shared/scene";
 
 let user: TestUser, other: TestUser, scene: Scene, take: string, queued: QueueBody[];
@@ -177,6 +177,24 @@ describe("after issue", () => {
 
     await issued(second, { receiver: { application: "IfcOpenShell", version: "0.10.0" } });
     expect((await read(second, 2, `?claimsFrom=${first}/1`)).claims[1].reasons).toEqual(["it was made in IfcOpenShell 0.9.0, not IfcOpenShell 0.10.0"]);
+  });
+
+  it("expires a claim for each thing it was made under, and gives that one reason (#559)", async () => {
+    const receiver = { application: "IfcOpenShell", version: "0.9.0", environment: "Ubuntu 24.04" };
+    const first = await pack(), { receipt } = await issued(first, { receiver });
+    const made = packageClaimSchema.parse(await (await post(`/api/exports/${first}/receipts/1/claims`, claim({ receiver, validUntil: "2030-01-01" }))).json());
+    const today = "2026-12-27", writer = (over: object) => ({ ...receipt, writer: { ...receipt.writer, ...over } });
+    expect(claimExpiry(made, receipt, today)).toEqual([]);
+    expect(claimExpiry(made, writer({ profile: receipt.writer.profile! + 1 }), today)).toEqual(["the writer profile has changed"]);
+    expect(claimExpiry(made, writer({ settingsSha256: "0".repeat(64) }), today)).toEqual(["the export settings have changed"]);
+    expect(claimExpiry(made, { ...receipt, receiver: { ...receiver, environment: "Windows 11" } }, today)).toEqual(["it was made on Ubuntu 24.04, not Windows 11"]);
+    expect(claimExpiry(made, { ...receipt, receiver: { ...receiver, application: "Bonsai" } }, today)).toEqual(["it was made in IfcOpenShell 0.9.0, not Bonsai 0.9.0"]);
+    expect(claimExpiry(made, receipt, "2030-01-02")).toEqual(["it was valid until 2030-01-01"]);
+
+    // The same take with another option: the IFC is the same bytes, and the claim still has to be made again.
+    const second = await pack({ takeId: take, usdProfile: "look-v1" });
+    expect((await issued(second, { receiver })).receipt.files.find((f) => f.path === "bim/scene.ifc")).toEqual(receipt.files.find((f) => f.path === "bim/scene.ifc"));
+    expect((await read(second, 1, `?claimsFrom=${first}/1`)).claims).toMatchObject([{ state: "expired", reasons: ["the export settings have changed"] }]);
   });
 
   it("revokes once, keeps the record, and issues a new receipt afterwards", async () => {

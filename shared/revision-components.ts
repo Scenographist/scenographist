@@ -64,18 +64,23 @@ export interface RevisionDelta {
  * volume: an opening inside it leaves the outer size alone, and its other saved
  * fields name one save, so they change when nothing was altered.
  */
-export const COMPONENT_SPEC: Record<string, Partial<Record<string, { label: string; unit?: "m" | "°" | "mm" | "m³" | "digest" }>>> = {
+export const COMPONENT_SPEC: Record<string, Partial<Record<string, { label: string; unit?: "m" | "°" | "mm" | "m³" | "digest" | "lm" | "K" }>>> = {
   "native-cad": { recipeSha256: { label: "Recipe", unit: "digest" }, volumeM3: { label: "Volume", unit: "m³" } },
   platform: { deckThickness: { label: "Deck", unit: "m" } },
   stair: { riser: { label: "Riser", unit: "m" }, going: { label: "Going", unit: "m" } },
   stepped_platform: { steps: { label: "Steps" }, treadDepth: { label: "Tread", unit: "m" }, riserHeight: { label: "Riser", unit: "m" }, thickness: { label: "Board", unit: "m" } },
   opening: { type: { label: "Type" }, hinge: { label: "Hinge" }, swing: { label: "Swing" } },
-  fixture: { type: { label: "Type" }, mode: { label: "Mode" }, beamAngle: { label: "Beam", unit: "°" }, colour: { label: "Colour" } },
+  fixture: { type: { label: "Type" }, mode: { label: "Mode" }, beamAngle: { label: "Beam", unit: "°" }, colour: { label: "Colour" }, lumens: { label: "Output", unit: "lm" }, fieldAngle: { label: "Field", unit: "°" }, colourTemperature: { label: "Colour temperature", unit: "K" }, gobo: { label: "Gobo" } },
   lighting_position: { type: { label: "Type" }, length: { label: "Length", unit: "m" } },
   masking: { type: { label: "Type" } },
   led_wall: { radius: { label: "Radius", unit: "m" }, arc: { label: "Arc", unit: "°" } },
   loudspeaker: { type: { label: "Type" }, horizontalAngle: { label: "Across", unit: "°" }, verticalAngle: { label: "Up and down", unit: "°" } },
   projector: { throwMin: { label: "Shortest throw" }, throwMax: { label: "Longest throw" }, pixelsWide: { label: "Pixels wide" }, pixelsHigh: { label: "Pixels high" }, lumens: { label: "Lumens" } },
+  truss: { type: { label: "Type" }, section: { label: "Section" } },
+  hoist: { type: { label: "Type" } },
+  distribution: { type: { label: "Type" }, outlets: { label: "Outlets" } },
+  cable: { type: { label: "Type" } },
+  standing_area: { density: { label: "People a square metre" }, eyeHeight: { label: "Eye height", unit: "m" } },
   led_screen: { cabinetWidth: { label: "Cabinet width", unit: "m" }, cabinetHeight: { label: "Cabinet height", unit: "m" }, pixelsWide: { label: "Cabinet pixels wide" }, pixelsHigh: { label: "Cabinet pixels high" } },
   projection_surface: { type: { label: "Type" }, projection: { label: "Projection" } },
   camera: { sensorFormat: { label: "Sensor" }, focalLength: { label: "Lens", unit: "mm" } },

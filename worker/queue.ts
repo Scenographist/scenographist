@@ -15,7 +15,7 @@ import { executionRefused, HOSTED_OFF } from "./services/executionPolicy";
 import { adapterConfig, adapterProblem, findAdapter, type StartInput } from "./services/adapters";
 import { hostAccess } from "./lib/hostUrls";
 import type { ProviderId } from "./services/providers";
-import { quoteJob } from "./services/jobs";
+import { quoteJob, SCENE_GONE } from "./services/jobs";
 import { SubmissionBusy, SubmissionUnknown } from "./lib/providerHttp";
 import { PROVIDER_OUTCOME_UNKNOWN } from "./lib/job-reconciliation";
 import { assertJobSource } from "./services/jobSource";
@@ -292,12 +292,16 @@ export async function startJob(
   // The same for what it reads and where the result goes (#1372): only the
   // stored job's own scene, object and the owner's files, before any write.
   const named = job as { sceneId?: string | null; objectId?: string | null };
+  const stored = JSON.parse(row.request_json ?? "{}");
+  // The scene was deleted for good while the job waited. Dropping the message
+  // would leave the job queued, and the recovery alarm resending it.
+  if (named.sceneId && !row.scene_id && named.sceneId === stored.sceneId) throw new ApiError(409, SCENE_GONE);
   if ((named.sceneId ?? null) !== row.scene_id || (named.objectId ?? null) !== row.object_id) return "skipped";
   const foreign = filesNamed(job as object).filter((key) => !ownsKey(job.userId, key));
   if (foreign.length) {
     // The stored request itself is wrong: end the job. Otherwise only the message is.
-    const stored = filesNamed(JSON.parse(row.request_json ?? "{}"));
-    if (foreign.every((key) => stored.includes(key))) throw new ApiError(400, "Every file must belong to the job owner");
+    const own = filesNamed(stored);
+    if (foreign.every((key) => own.includes(key))) throw new ApiError(400, "Every file must belong to the job owner");
     return "skipped";
   }
 
