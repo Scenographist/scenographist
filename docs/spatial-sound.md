@@ -25,7 +25,7 @@ This page covers the native spatial soundscape module. It ingests released stems
 
 - **Coordinates.** Metres, Y up, right-handed. Rotation is degrees about X, then Y, then Z, as in `docs/scene-foundation.md`. An emitter may follow an *anchor* object; its position is then an offset in that object's frame. If the anchor is removed, the source stops and says so. It never jumps to its offset or the origin. Scene parenting is unchanged.
 - **Distance.** The Web Audio `inverse` model with explicit limits: `gain = ref / (ref + rolloff · (clamp(d, ref, max) − ref))`. Gain is 1 at and inside the reference distance, so there is no singularity, and it holds at the far limit. The preview configures the same values on each panner.
-- **Panning.** The offline renderer uses equal power on the listener's horizontal plane. The preview uses `equalpower` for stereo and the browser's generic `HRTF` for headphones. Both labels say they have not been checked on physical devices.
+- **Panning.** The offline renderer uses equal power on the listener's horizontal plane, even in angle from one side to the other as Web Audio is. Until 27 December 2026 it used the sine of the angle, so a source 45° to the side came out too far to that side. The preview uses `equalpower` for stereo and the browser's generic `HRTF` for headphones. Both labels say they have not been checked on physical devices.
 - **Mute and solo.** Mute is saved with each emitter. Solo is a monitor selection and never changes saved mutes. A solo naming a deleted emitter is ignored.
 - **Gain changes.** Gain is always ramped (at least 10 ms). Non-finite envelope or ramp values are refused.
 - **Timing.** `sample = floor(tick · rate / ticksPerSecond)` is computed with integer arithmetic from absolute ticks, so there is no cumulative rounding.
@@ -35,6 +35,30 @@ This page covers the native spatial soundscape module. It ingests released stems
   - Zone entries are outside-to-inside transitions on a recorded path.
 - **Silent versus unavailable.** A layout with no playing source is *silent by design*. A placed source whose stem cannot play is *unavailable* and is named. A take with no `sound` setting (every take before this module) has *no sound*.
 - **Fail closed.** The exchange is refused if any stem is unauthorised, missing, altered or unreadable, or if any anchor is missing.
+
+## Loudness, loop joins and preview copies (#1209)
+
+`shared/sound/loudness.ts` and `proxy.ts` hold these. They work on sample arrays. Nothing stores their results yet: that waits for stem storage ([#1113](https://github.com/Scenographist/scenographist/issues/1113)).
+
+- **Loudness** is integrated loudness and true peak as ITU-R BS.1770 defines them. EBU Tech 3341 tests 1 to 5 are met within 0.1 LU at 44.1 and 48 kHz. A sound shorter than 0.4 s has no loudness figure.
+- **Level gain** brings a bed to −30 LUFS and a one-shot to −20 LUFS, and never lifts a true peak above −1 dBTP. The levels are our own starting points, not a delivery standard. The file is not changed.
+- **Loop join.** A loop is refused when its end meets its start with a bend more than twice any other within 20 ms, or with a level change over 6 dB. The old check allowed a fixed jump, so it refused good rain and wind. `crossfadeLoop` makes a seamless loop that is shorter by the length of the fade.
+- **Limiter.** The preview mix passes through a soft limiter. Below 0.7 of full scale nothing changes, and nothing leaves above 0.98.
+- **Preview copy.** An IMA ADPCM WAV, four bits a sample, at half the rate for stems at 44.1 kHz or more: about an eighth of a 16-bit master. Its length is within one frame of the master's. It is read by our own `decodeProxy`, because browsers do not decode this format. The WAV stays the master.
+
+On 27 December 2026 four mixed signals were compared with other software. pyloudnorm 0.2 and ffmpeg's `ebur128` gave the same loudness within 0.05 LU and the same true peak within 0.1 dB. ffmpeg and libsndfile decoded the preview copies to exactly the same samples. Nobody has listened to the result.
+
+## Scattered calls (#1208)
+
+A third kind of source, `scatter`, plays many short calls from one editable entry, such as birds in a tree. It holds up to 16 recordings, the time between calls, a region, how much gain and pitch vary, and a seed.
+
+- **Schedule.** `shared/sound/scatter.ts` works out each call from those settings in whole numbers: time in 1/48,000 s, place in millimetres, level in hundredths of a decibel and pitch in hundredths of a semitone. The same seed gives the same calls. With two or more recordings, none plays twice in a row. The rule is named `scenographist.scatter/v1`; a different rule needs a new name, or frozen takes would change.
+- **Region.** A box around the source's position. It follows and turns with the object the source is attached to.
+- **Preview.** Calls go on the audio clock four seconds ahead. Calls missed while the page slept are not played late. A change to the times or variation is heard when the preview is played again.
+- **Exchange.** A layout with a scatter source is written as `scenographist.sound-layout/v2`, so an older reader refuses it instead of leaving the calls out. Other layouts stay v1. The sound list in a package has one row for each recording.
+- **Not covered.** Calls start with the take and run to its end; no cue can start or stop them. `TakeScheduler` does not play them. The Studio cannot yet add one from a file, which needs stem storage ([#1113](https://github.com/Scenographist/scenographist/issues/1113)).
+
+On 27 December 2026 Chromium rendered four seconds of calls. The result matched the offline renderer within 1e-8 without pitch changes and 2e-6 with them. The schedule also matches one worked out in Python from the written rule.
 
 ## What S10 needs from other owners
 
@@ -54,16 +78,15 @@ These requirements are returned to their owners. S10 does not edit their manifes
 
 ## Integration still to do (owners of the shared files)
 
-- Mount `SoundPanel` in Studio and save its `onChange` through the normal scene batch.
-- Pass the listener from the live camera instead of the takes camera.
+- Give Studio's sound panel real stems. It is mounted (#1148), saves through the normal scene batch and listens from the live camera, but no stem can be uploaded or played there yet, so every source reads as unavailable.
 - Drive `CueTransport` from S09's playback engine once #380 lands.
 
 ## Evidence, and what it is not
 
-`docs/sound/2026-12-11-offline-spatial-fixture.json` records these results:
+`docs/sound/2026-12-11-offline-spatial-fixture.json` records these results (run again on 27 December 2026 after the panning fix):
 - left and right balance, with mirror error 0 dB;
 - near and far energy ratio 16 against an expected 16;
-- a walk past both sources, swinging from +14.8 dB to −13.9 dB;
+- a walk past both sources, swinging from +9.7 dB to −9.2 dB;
 - one zone entry, firing on its expected sample;
 - a sync click on sample 0;
 - an offset after seek that matches its expected value;

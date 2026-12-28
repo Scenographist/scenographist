@@ -12,14 +12,30 @@ reports success only after the clipboard write resolves and otherwise leaves a
 selectable link. Tree rows are keyboard-focusable (↑ ↓ move the focused take),
 the first take of a branch names its parent, and Approve on the approved take is
 off with a visible reason. Current names the take last saved or restored, not the
-state of the working scene: when the two differ, the row says what changed and
-Restore asks before replacing it, with the choice to save the working scene as a
-take first (#846). Restore on the current take is off only while they match. The
-confirmed restore carries the scene revision the question was asked about, and the
-server refuses it (409) if the scene has changed since. The contact sheet
+state of the working scene: when the two differ, or cannot be compared, the
+current row says so, and Restore and Branch on any take ask before replacing the
+scene, with the choice to save the working scene as a take first (#846). Restore
+on the current take is off only while they match. Every restore and branch from
+the panel carries the scene revision it was chosen for, and the server refuses it
+(409) if the scene has changed since. Both are off, with the reason, while an
+edit made here is not saved. Afterwards the panel names the take the scene now is
+and offers Go back to the take that was current, or to the one just saved; that
+is a restore like any other. The contact sheet
 shows Current/Approved on tiles, a selected count, Clear and an explicit Compare
 selected that explains why it is off; Compare has compact A/B pickers, a
 difference count, an overlay colour legend and Home/End on the wipe.
+
+`POST /api/takes/:id/scene` with `{ requestId, title }` starts a separate scene
+from a take, in the same project. The take and its scene are only read. The new
+scene starts at revision 0 with the take's content as its Take 1; its files are
+referenced, not copied. It does not get review links, comments, the approval,
+saved viewpoints, jobs, export or CAD history, or the brief. A world that was
+still being generated when the take was saved is not shown as generating in the
+new scene. The request uses the receipt of `docs/free-scene-creation.md`: the same
+`requestId` returns the same scene, even after the take's own scene is deleted, a changed request is refused (409), and
+`GET /api/scene-creations/:requestId` answers after a lost reply. A take that
+breaks today's scene rules or limits is refused (422) and nothing is written.
+No screen offers this yet.
 
 The command rail pickers move with ↑ ↓ and pick with Enter; Escape closes a
 picker, then cancels planning (a late response is ignored), then clears the card.
@@ -42,6 +58,33 @@ Apply and undo guards (#552):
   since, or an added object was edited or given children, the whole undo is
   refused with the objects named, and the later edit is kept.
 
+The ask bar and one Undo (Guided, 1024 px and up):
+
+- Guided has the same rail as a bar under the scene. One free change is a single
+  line with Reject and Apply. Several changes, or any paid one, keep the list, with
+  the cost beside Apply. It is not on a phone or a tablet, where Guided has no height
+  for it, nor in Field.
+- The page keeps the typed text, the proposal and the checked rows while the layout
+  changes, in memory and for one scene. A reload loses them.
+- When the scene moves past the revision a preview was checked against, the bar says
+  so, clears the outlines and turns Apply off. Ask again sends the request again;
+  nothing asks by itself, because a request runs a model and is rate limited. Apply
+  is also off while a hand edit is not saved yet, and the bar says so.
+- If no answer came to an Apply, the bar says that it may already be applied. Apply
+  then repeats the same operation id, so it is never applied twice. Until an answer
+  comes the checked rows cannot be changed, in either layout: another selection is
+  another request, and could not find out.
+- The answer to an Apply counts in whatever layout is shown when it comes, while the
+  same scene is open.
+- Undo and ⌘Z have two sources. Applying a request ends the hand-edit steps, so
+  Undo then reverses the request, on the server. Hand edits made after it are undone
+  first. The button's tooltip says which is next. After somebody else's edit, Undo no
+  longer reaches the request; the Console in Advanced still offers it, and the server
+  refuses it if a later edit would be lost. An undone request cannot be redone: ask
+  again. Only the last request is undone this way. If the request also started paid
+  work, the tooltip and the result say that it goes on and what Undo does not give
+  back. The bar says how an Undo ended also beside another open preview.
+
 Deliberate differences from the prototype, kept because of existing bindings:
 
 - Restore take stays palette-only: the prototype's ⇧R is Blockout's ramp tool.
@@ -50,7 +93,8 @@ Deliberate differences from the prototype, kept because of existing bindings:
   and ↑ ↓, registered only while the panel shows the tree. Save take keeps ⇧T.
 - ⌘/Ctrl+Enter to apply is handled inside the rail, because the New scene sheet
   registers it globally; the palette lists "Command rail: apply selected".
-- "Undo last command only" is palette-only; ⌘Z is left for the editor's undo.
+- "Undo last command only" is palette-only. ⌘Z reverses a request only while it is
+  the last change made here (see above).
 - Restore makes the saved snapshot the working scene and marks it Current; only
   Branch saves a new take. The panel says so rather than repeating the
   prototype's "restore creates a new take".

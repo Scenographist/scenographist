@@ -146,7 +146,7 @@ test('a scene that was not found is not remembered: Connect goes back to the one
   await page.goto(`/studio/${scene.id}`);
   await expect(page.locator('canvas')).toHaveCount(1);
   await page.goto('/studio/scene-nope');
-  await expect(page.getByRole('heading', { name: 'Scene not found' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'You cannot open this scene' })).toBeVisible();
   await page.getByRole('button', { name: /^Open commands/ }).focus();
   await page.keyboard.press('g');
   await page.keyboard.press('c');
@@ -166,7 +166,7 @@ test('a remembered scene that was deleted is forgotten once Studio finds that ou
   await page.goto('/tasks');
   await expect(page.getByTestId('link-active-workspace')).toHaveAttribute('href', `/studio/${scene.id}`);
   await page.getByTestId('link-active-workspace').click();
-  await expect(page.getByRole('heading', { name: 'Scene not found' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'You cannot open this scene' })).toBeVisible();
   await page.locator('body').press('g');
   await page.locator('body').press('c');
   await expect(page).toHaveURL(/\/apps$/);

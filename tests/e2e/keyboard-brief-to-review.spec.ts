@@ -106,6 +106,8 @@ test(`a brief becomes a scene, a shared take and a pinned review comment (${touc
   await activate(sheet.getByTestId('share-access'));
   await activate(page.getByRole('option', { name: 'Comment and decide' }));
   await expect(sheet.getByTestId('share-access')).toContainText('Comment and decide');
+  // Off until the sheet has read the latest takes; a key pressed before that does nothing.
+  await expect(sheet.getByTestId('share-create')).toBeEnabled();
   await activate(sheet.getByTestId('share-create'));
   const url = await sheet.getByLabel('Created review link').inputValue();
   expect(url).toContain('/review/');

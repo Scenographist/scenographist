@@ -3,10 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sha256Hex } from "@shared/export/take-publication";
 import {
   CLIP_LEVEL,
-  LOOP_SEAM_LIMIT,
   StoredEffects,
   clipping,
-  loopSeam,
   missingEvidence,
   validateEffect,
   type EffectResult,
@@ -417,14 +415,6 @@ describe("acceptance (91–100)", () => {
   });
 
   it("measures the loop seam on a synthetic buffer (95)", async () => {
-    const smooth = Float32Array.from(
-      { length: 1000 },
-      (_, i) => 0.25 * Math.sin((2 * Math.PI * i) / 1000),
-    );
-    expect(loopSeam([smooth])).toBeLessThan(LOOP_SEAM_LIMIT);
-    const stepped = smooth.slice();
-    stepped[999] = 0.3;
-    expect(loopSeam([stepped])).toBeGreaterThan(LOOP_SEAM_LIMIT);
     const frames = AMBIENCE.durationFrames;
     const ramp = Float32Array.from(
       { length: frames },
