@@ -185,3 +185,23 @@ it("keeps a reserved key from the browser while it is off, except in text fields
   expect(run).toHaveBeenCalledTimes(1);
   host.remove();
 });
+
+it("runs nothing while a dialog that owns its keys is open, and forgets a half typed sequence", () => {
+  const run = vi.fn();
+  off.push(registerShortcut({ id: "undo", label: "Undo", key: "mod+z", run, reserved: true }));
+  off.push(registerShortcut({ id: "far", label: "Far", key: "g f", run }));
+  const press = (key: string, more = {}) => { const event = ev(key, more); document.body.dispatchEvent(event); return event.defaultPrevented; };
+  const dialog = document.createElement("div");
+  dialog.setAttribute("data-own-keys", "");
+  dialog.dataset.state = "open";
+  press("g");
+  document.body.append(dialog);
+  expect(press("z", { ctrlKey: true })).toBe(true);
+  expect([press("g"), press("f")]).toEqual([false, false]);
+  dialog.dataset.state = "closed";
+  press("f");
+  expect(run).not.toHaveBeenCalled();
+  press("z", { ctrlKey: true });
+  expect(run).toHaveBeenCalledTimes(1);
+  dialog.remove();
+});
