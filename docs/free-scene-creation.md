@@ -85,7 +85,7 @@ project can stay empty.
   the words stay as the draft kept on this device, and when another draft is kept
   there the sample is refused with the reason. Sample text and the recipe fill an
   empty brief only. A refused request, or an old parts list, never takes the place
-  of typed words. An unfinished parts list is offered first in the breakdown step
+  of typed words. An unfinished parts list is offered first in the review
   too: another one takes its place only after **Start another list**, which says
   so. Closing the sheet still drops words typed only in it.
 

@@ -1,7 +1,7 @@
 import { recordedAssistance } from './recorded-assistance';
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
-import { brief, sheet, startBreakdown, toBreakdown } from './new-scene';
+import { brief, readBrief, readButton, sheet, toReview } from './new-scene';
 import cases from '../../evals/breakdown/cases.json' with { type: 'json' };
 
 test('an interrupted second reference preserves the first R2 receipt and retries only the missing image', async ({ page, context }, testInfo) => {
@@ -48,8 +48,8 @@ test('an interrupted second reference preserves the first R2 receipt and retries
     expect(read.ok()).toBe(true);
     expect(await read.body()).toEqual(png);
   }
-  await toBreakdown(page);
-  const start = page.getByRole('button', { name: 'Start breakdown', exact: true });
+  await toReview(page);
+  const start = readButton(page);
   await expect(start).toBeEnabled();
   await start.focus();
   await page.keyboard.press('Enter');
@@ -67,7 +67,10 @@ test('brief references and keyboard attribution remain usable at desktop, tablet
   const rows=fixture.response.rows.map(row=>{const start=fixture.brief.indexOf(row.sourcePhrase);return {...row,source:{start,end:start+row.sourcePhrase.length},assumed:false};});
   // Explicitly recorded UI response, never a provider call or measured model result.
   await recordedAssistance(page);
-  await page.route('**/api/breakdowns',route=>route.fulfill({status:201,json:{id:'browser-recording',projectId:project.id,sceneId:null,brief:fixture.brief,discipline:'stage',fixedDimensions:fixture.fixedDimensions,referenceKeys:[],header:fixture.response.header,rows,status:'draft',modelId:'offline-recording',durationMs:0,error:null,quotedCredits:1,createdAt:'',updatedAt:''}}));
+  const recording={id:'browser-recording',projectId:project.id,sceneId:null,brief:fixture.brief,discipline:'stage',fixedDimensions:fixture.fixedDimensions,referenceKeys:[],header:fixture.response.header,rows,status:'draft',modelId:'offline-recording',durationMs:0,error:null,quotedCredits:1,createdAt:'',updatedAt:''};
+  await page.route('**/api/breakdowns',route=>route.fulfill({status:201,json:recording}));
+  // The review reads the list it offers.
+  await page.route('**/api/breakdowns/browser-recording',route=>route.fulfill({json:recording}));
   let uploads=0;
   page.on('request',request=>{if(request.url().endsWith('/api/assets')&&request.method()==='POST') uploads++;});
   for(const viewport of [{name:'desktop',width:1440,height:900},{name:'tablet',width:834,height:1112},{name:'phone',width:390,height:844}]) {
@@ -80,8 +83,8 @@ test('brief references and keyboard attribution remain usable at desktop, tablet
     expect(uploads).toBe(0);
     await field.fill(fixture.brief);
     // The list of the size before is offered first; another one is asked for.
-    if(viewport.name!=='desktop'){await toBreakdown(page);await sheet(page).getByRole('button',{name:'Start another list',exact:true}).click();}
-    await startBreakdown(page);
+    if(viewport.name!=='desktop'){await toReview(page);await sheet(page).getByRole('button',{name:'Start another list',exact:true}).click();}
+    await readBrief(page);
     const element=page.getByLabel('Element 1',{exact:true});await expect(element).toBeVisible();await element.focus();
     expect((await element.boundingBox())!.width).toBeGreaterThanOrEqual(120);
     const source=page.getByRole('region',{name:'Brief source',exact:true});
@@ -118,15 +121,15 @@ test('price failure blocks model actions and a recorded failed run reopens for r
   await page.goto(`/studio/${scene.id}`);
   await page.getByRole('button', { name: '+ New scene N', exact: true }).click();
   await (await brief(page)).fill(fixture.brief);
-  await toBreakdown(page);
+  await toReview(page);
   await expect(page.getByRole('button', { name: 'Retry price', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Start breakdown', exact: true })).toBeDisabled();
+  await expect(readButton(page)).toHaveCount(0); // No paid button without its price.
   expect(modelSubmissions).toBe(0);
   await testInfo.attach('brief-phone-price-unavailable', { body: await page.screenshot(), contentType: 'image/png' });
   quoteAvailable = true;
   await page.getByRole('button', { name: 'Retry price', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Start breakdown', exact: true })).toBeEnabled();
-  await page.getByRole('button', { name: 'Start breakdown', exact: true }).click();
+  await expect(readButton(page)).toBeEnabled();
+  await readButton(page).click();
   await expect(page.getByTestId('button-retry-breakdown')).toBeVisible();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('button', { name: '+ New scene N', exact: true }).click();

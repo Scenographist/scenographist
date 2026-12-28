@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
 import compatibility from '../../evals/breakdown/compatibility.json' with { type: 'json' };
 import { fixtureOwner } from './fixture-auth';
-import { brief, chooseProject, reviewParts, sheet, startBreakdown } from './new-scene';
+import { brief, chooseProject, reviewParts, readBrief, sheet } from './new-scene';
 import { briefDestinationKnown } from './brief-destination';
 
 // #6 request lifecycle through the normal Dashboard entry. The e2e Worker has no
@@ -64,8 +64,7 @@ async function briefFromDashboard(page: Page, text: string, projectId?: string) 
   }
   await page.getByRole('textbox', { name: 'Brief' }).fill(text);
   await page.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
-  const start = page.getByRole('button', { name: 'Start breakdown', exact: true });
-  if (await start.isVisible().catch(() => false)) await start.click();
+  await readBrief(page);
 }
 
 test('a pending breakdown survives backing out: the response lands once and reopening its project restores that draft', async ({ page, context }) => {
@@ -142,7 +141,7 @@ test('without the AI binding nothing is stored; a fresh script-page paste then d
   await field.fill('');
   await field.focus();
   await page.keyboard.insertText(script);
-  await startBreakdown(page);
+  await readBrief(page);
   await expect(page.getByLabel('Element 1', { exact: true })).toHaveValue('Bench');
   expect(creates.posts).toBe(2);
   expect(creates.projects[1]).toBe(creates.projects[0]);

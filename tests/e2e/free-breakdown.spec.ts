@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
-import { brief, chooseProject, listParts, openForm, openScene, toBreakdown } from './new-scene';
+import { brief, chooseProject, listParts, openForm, openScene, readButton, toReview } from './new-scene';
 
 for (const width of [1440,390]) test(`free manual rows work without a hosted quote, save edits and reopen at ${width}px`,async({page,context})=>{
   await page.setViewportSize({width,height:900});
@@ -9,8 +9,9 @@ for (const width of [1440,390]) test(`free manual rows work without a hosted quo
   let hosted=0;page.on('request',r=>{if(r.method()==='POST' && new URL(r.url()).pathname==='/api/breakdowns') hosted++;});
   await page.route('**/api/breakdowns/price?*',r=>r.fulfill({status:503,json:{error:'Synthetic unavailable historical quote'}}));
   const sheet=await openForm(page);
-  await toBreakdown(page);
-  await expect(sheet.getByRole('button',{name:'Start breakdown',exact:true})).toBeDisabled();
+  await toReview(page);
+  await expect(sheet.getByRole('button',{name:'List the parts yourself · free'})).toBeVisible();
+  await expect(readButton(page)).toHaveCount(0);
   await brief(page);
   await chooseProject(page,project.id);
   const made = page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/api/breakdowns/manual');

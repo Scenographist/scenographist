@@ -1,10 +1,12 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
-import { blankButton, brief as briefInSheet, sheet as sheetOf, sizeField, toBreakdown } from './new-scene';
+import { recordedAssistance } from './recorded-assistance';
+import { blankButton, brief as briefInSheet, sheet as sheetOf, readButton, sizeField, toReview } from './new-scene';
 
 // #836 (production QA, 23 December 2026): the counter asked for 12 words while
 // Start was offered at one, and an invalid fixed size left both routes open.
+// Only the paid reading has a minimum: the review that comes first is free at any length.
 // Every request that could cost anything is counted and refused here.
 const words = (n: number) => Array.from({ length: n }, (_, i) => `word${i}`).join(' ');
 
@@ -19,6 +21,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
       posts.push(route.request().url());
       return route.fulfill({ status: 503, json: { error: 'Stopped by the test' } });
     });
+    await recordedAssistance(page); // Else there is no paid button to hold back.
     await page.goto('/');
     await page.getByRole('main').waitFor();
     await page.keyboard.press('f');
@@ -26,14 +29,21 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await expect(brief).toBeFocused();
     for (const n of [1, 11]) {
       await brief.fill(words(n));
-      await expect(dashboardStart).toBeDisabled();
-      await expect(page.getByTestId('brief-start-reason')).toContainText(`Too short to break down: ${n} word`);
-      await brief.press('Control+Enter');
-      await brief.press('Meta+Enter');
-      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(dashboardStart).toBeEnabled();
+      for (const key of ['Control+Enter', 'Meta+Enter']) {
+        await brief.press(key);
+        await expect(readButton(page)).toBeDisabled();
+        await expect(readButton(page)).toHaveAccessibleDescription(new RegExp(`^Too short to break down: ${n} word`));
+        await expect(page.getByRole('heading', { name: 'Check your brief' })).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await expect(brief).toBeFocused();
+      }
     }
     await brief.fill(words(12));
-    await expect(dashboardStart).toBeEnabled();
+    await dashboardStart.click();
+    await expect(readButton(page)).toBeEnabled();
+    await page.keyboard.press('Escape');
 
     await page.reload();
     await page.getByTestId('brief-keys').waitFor({ state: 'attached' });
@@ -43,11 +53,12 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await (await briefInSheet(page)).fill('one');
     await size.fill('abc');
     await page.keyboard.press('Tab');
-    await expect(sheet.getByRole('button', { name: 'Go to breakdown' })).toBeDisabled();
+    await expect(sheet.getByRole('button', { name: 'Review brief · free' })).toBeDisabled();
     // Emptied, it is a size that is not known, which holds nothing up.
     await size.fill('');
-    await toBreakdown(page);
-    await expect(sheet.getByRole('button', { name: 'Start breakdown' })).toBeDisabled();
+    await toReview(page);
+    await expect(readButton(page)).toBeDisabled();
+    expect((await new AxeBuilder({ page }).include('[role="dialog"]').analyze()).violations.map(v => `${v.id}: ${v.nodes.map(n => n.html).join(' ')}`)).toEqual([]);
     // The free route has no word minimum, but it does need real sizes.
     await expect(empty).toBeEnabled();
     await briefInSheet(page);
@@ -59,5 +70,35 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await size.fill('6 m');
     await expect(empty).toBeEnabled();
     expect(posts).toEqual([]);
+  });
+}
+
+const listed = 'Bench | prop | 2 | 1.8m x 0.4m x 0.4m | oak\nTall screen | set | 1 | 4m x 0.1m x 3m | painted canvas';
+for (const [width, height] of [[1440, 900], [700, 900], [390, 844]] as const) {
+  test(`a price that arrives late turns no free button into the paid one at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await fixtureOwner(page.context(), 'late-price');
+    await page.context().request.post('/api/projects', { data: { title: 'Late price', category: 'stage-design', chatType: 'concept' } });
+    await recordedAssistance(page);
+    for (const text of [words(12), listed]) {
+      let release = () => {};
+      const held = new Promise<void>(resolve => { release = resolve; });
+      await page.route('**/api/breakdowns/price**', async route => { await held; await route.fallback(); });
+      await page.goto('/projects/new');
+      await (await briefInSheet(page)).fill(text);
+      await toReview(page);
+      const free = sheetOf(page).getByTestId('review-step').getByRole('button', { name: /· free$/ });
+      await expect(sheetOf(page).getByRole('button', { name: 'List the parts yourself · free' })).toBeEnabled();
+      await expect(sheetOf(page).getByText('Estimate · calculating…')).toBeAttached();
+      const points = await free.evaluateAll(all => all.map(one => { const { x, y, width: w, height: h } = one.getBoundingClientRect(); return { x, y, w, h }; }));
+      expect(points.length).toBeGreaterThan(1);
+      release();
+      await expect(readButton(page)).toBeEnabled();
+      // Every part of each free button, not only its middle.
+      const paid = await page.evaluate(rects => rects.flatMap(({ x, y, w, h }) => [.05, .5, .95].flatMap(a => [.1, .5, .9].map(b =>
+        document.elementFromPoint(x + a * w, y + b * h)?.closest('button')?.textContent ?? ''))).filter(text => text.startsWith('Read the brief')), points);
+      expect(paid).toEqual([]);
+      await page.unroute('**/api/breakdowns/price**');
+    }
   });
 }

@@ -13,12 +13,12 @@ export const SAMPLE_BRIEF =
 export const spokenAfter = (written: string, said: string) =>
   !said ? written : !written || /\s$/.test(written) ? written + said : `${written} ${said}`;
 /** Speaking into the brief. `shown`: the Stop button is on screen; a recording ends whenever it is not. */
-export function useBriefSpeech({ brief, setBrief, setPrecheck }: SceneForm, shown: boolean) {
+export function useBriefSpeech({ brief, setBrief }: SceneForm, shown: boolean) {
   // Speaking adds to what is written; a refusal leaves the field to type in.
   const spokenOnto = useRef("");
   const briefField = useRef<HTMLTextAreaElement>(null);
   const dictation = useDictation(
-    (said) => { setBrief(spokenAfter(spokenOnto.current, said)); setPrecheck(null); },
+    (said) => setBrief(spokenAfter(spokenOnto.current, said)),
     () => briefField.current?.focus(),
   );
   const speechNote = useSpeechNote(() => {
@@ -35,12 +35,12 @@ export function useBriefSpeech({ brief, setBrief, setPrecheck }: SceneForm, show
   const speechStatus = dictation.problem ?? (dictation.recording ? "Listening… your words are added to the brief. Typing or Stop ends it."
     : dictation.stopped ? "Stopped. Your words are in the brief to edit." : "");
   // A change made by hand ends the recording first, so what is heard next cannot take its place.
-  const writeBrief = (text: string) => { dictation.stop(); setBrief(text); setPrecheck(null); };
+  const writeBrief = (text: string) => { dictation.stop(); setBrief(text); };
   useEffect(() => { if (!shown) { dictation.stop(); speechNote.close(); } }, [shown]);
   return { briefField, dictation, speechNote, speak, speechStatus, writeBrief };
 }
-/** The brief itself: why it is too short, Attach, Voice and Draw beside it, and its length. */
-export function BriefField({ form: { brief, precheck }, speech: { briefField, dictation, speak, speechStatus, writeBrief }, helpId: briefHelpId, picturesDisabled, onAttach, onSketch, onReview }: {
+/** The brief itself: Attach, Voice and Draw beside it, and its length. */
+export function BriefField({ form: { brief }, speech: { briefField, dictation, speak, speechStatus, writeBrief }, helpId: briefHelpId, picturesDisabled, onAttach, onSketch, onReview }: {
   form: SceneForm;
   speech: ReturnType<typeof useBriefSpeech>;
   helpId: string;
@@ -53,28 +53,6 @@ export function BriefField({ form: { brief, precheck }, speech: { briefField, di
 }) {
   return (
     <>
-      {precheck && (
-        <div role="alert" className="border border-destructive p-3 space-y-2" data-testid="brief-precheck">
-          <p>
-            Too short to break down: {countWords(brief)} word{countWords(brief) === 1 ? "" : "s"}
-            {countWords(brief) < MIN_BRIEF_WORDS ? `, and at least ${MIN_BRIEF_WORDS} are needed` : ""}.
-          </p>
-          <ul className="space-y-1" aria-label="Brief checks">
-            {precheck.map((c) => (
-              <li key={c.key} className="grid grid-cols-[1rem_1fr] gap-2">
-                <span aria-hidden className={c.ok ? "text-primary" : c.blocking ? "text-destructive" : "text-amber-500"}>
-                  {c.ok ? "✓" : "✕"}
-                </span>
-                <span>
-                  <span className="sr-only">{c.ok ? "Passed: " : c.blocking ? "Failed: " : "Advisory: "}</span>
-                  {c.label} · {c.hint}
-                </span>
-              </li>
-            ))}
-          </ul>
-          <p className="text-muted-foreground">Nothing was generated and no credits were used.</p>
-        </div>
-      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label htmlFor={`${briefHelpId}-brief`}>Brief</label>
         <span className="flex flex-wrap justify-end gap-2" data-testid="brief-tools">
@@ -115,7 +93,6 @@ export function BriefField({ form: { brief, precheck }, speech: { briefField, di
         // lines could stay behind the phone's action row. By key only: a press must not move the page.
         onKeyUp={(e) => e.currentTarget.scrollIntoView?.({ block: "nearest" })}
         aria-describedby={briefHelpId}
-        aria-invalid={precheck ? true : undefined}
         placeholder="INT. ORBITAL OPERA HOUSE, NIGHT. A circular stage under a floating ring truss…"
       />
       {/* Always in the page, so the first message is announced too; out of sight while it says nothing. */}

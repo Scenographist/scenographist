@@ -19,21 +19,42 @@ import type { PartsDraft } from "./use-parts-draft";
 import { NEW_PROJECT, type useSceneCreation } from "./use-scene-creation";
 import { axes, type Axis, type SceneForm } from "./new-scene-sheet";
 
-const touch = "h-11 sm:h-9 touch:min-h-11";
+export const touch = "h-11 sm:h-9 touch:min-h-11";
 const field = `block w-full border bg-background p-2 ${touch}`;
 /** 44 px on a phone, with the browser's own open and closed mark. */
 const summary = "cursor-pointer py-3 leading-5 sm:py-0";
-const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
+export const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
 /** Enter still held from the press that opened the sheet repeats on the button it focuses; it must not create. */
 const notHeld = (event: React.KeyboardEvent) => { if (event.repeat) event.preventDefault(); };
 
 /** What each way on does. It names no price: only the server has one. */
 const NEXT = [
   ["Start blank", "An empty scene opens in Studio, in the room size given or assumed. Your brief is kept with it, for you only."],
-  ["Or go to the breakdown", "Going there sends nothing. List the parts by hand, or have listed sizes read from the brief. Both are free and use no AI."],
+  ["Or review the brief", "Free, and it sends none of your words. You see what you gave and what is missing."],
+  ["List the parts", "By hand, or read from a brief that lists each part with its size. Both are free and use no AI."],
   ["Check the parts", "Every part and size can be changed. A part added by hand starts as an assumed 1 m box."],
   ["Confirm", "Each part becomes a plain box in a new scene. No AI is used."],
 ] as const;
+
+/** The three room sizes, each of which may stay empty: on the form, and in the review while one is missing. */
+export function RoomFields({ form: { units, sizes, setSize, setTyped, setTemplate }, filled = [] }: {
+  form: SceneForm;
+  /** The axes filled by a button, once for each press: a new field each time, or one would keep showing what was typed over it. */
+  filled?: readonly Axis[];
+}) {
+  return (
+    <div className="grid grid-cols-3 gap-3 sm:max-w-md">
+      {axes.map((axis) => (
+        <label key={`${axis}${filled.filter((one) => one === axis).length}`} className="text-muted-foreground">
+          {capital(axis)} ({units === "imperial" ? "ft & in" : "m"})
+          <LengthInput aria-label={`Scene ${axis}`} className={`${touch} text-foreground`} placeholder="Unknown" min={MIN_SCENE_SIZE} max={MAX_SCENE_SIZE} value={sizes[axis]}
+            onDraft={(value) => { if (value !== sizes[axis]) setTemplate(null); setTyped((now) => ({ ...now, [axis]: value })); }}
+            onCommit={(value) => setSize(axis, value)} onEmpty={() => setSize(axis, undefined)} />
+        </label>
+      ))}
+    </div>
+  );
+}
 
 /**
  * The one New scene form (#353): what the person knows, any of it left empty,
@@ -56,8 +77,8 @@ export function SceneFormFields({ form, creation, parts, images, speech, helpId,
   const id = useId();
   const {
     units, brief, projects, projectsMoved, destination, destinationId, setProjectId, destinationTouched, destinationRestored, setDestinationPicks,
-    newProjectTitle, setNewProjectTitle, setNewProjectCategory, discipline, setDiscipline, sizes, setSizes, setTyped, given, template, setTemplate,
-    emptySize, invalidSizes, busy, setError, setView,
+    newProjectTitle, setNewProjectTitle, setNewProjectCategory, discipline, setDiscipline, setSizes, setTyped, keepSizes, given, template, setTemplate,
+    emptySize, invalidSizes, droppedSizes, busy, setError, setView,
   } = form;
   const { sceneName, nameFor, typedName, setTypedName, nameNote, creationStart, canCreate, firstReplyDue, empty } = creation;
   const project = useRef<HTMLSelectElement>(null), blank = useRef<HTMLButtonElement>(null), sample = useRef<HTMLButtonElement>(null);
@@ -91,17 +112,12 @@ export function SceneFormFields({ form, creation, parts, images, speech, helpId,
   // New fields for each template: one that keeps its value would keep showing what was typed over it.
   const [filled, setFilled] = useState(0);
   const applyTemplate = ({ name, discipline: kind, size }: SceneTemplate) => { chooseKind(kind); setSizes(size); setTyped({}); setTemplate(name); setFilled((n) => n + 1); };
-  const setSize = (axis: Axis, value: number | undefined) => {
-    setSizes((now) => ({ ...now, [axis]: value }));
-    setTyped((now) => ({ ...now, [axis]: value }));
-  };
   const left = axes.filter((axis) => given[axis] === undefined && !invalidSizes.includes(axis));
   const sizeNote = template ? `From the ${template} template.`
     : left.length && form.destinationReady ? `Empty sizes in a blank scene: ${left.map((axis) => { const { value, fromVenue } = emptySize(axis); return `${axis} ${formatLength(value, units)} ${fromVenue ? "from the project's venue" : "assumed"}`; }).join(", ")}.` : "";
   const goOn = () => {
     if (busy || invalidSizes.length) return;
-    // The fields close with this step: keep a size that was typed and never left.
-    setSizes(given); setTyped({});
+    keepSizes();
     setError(""); setView("review");
   };
   /** Sample words fill an empty brief only. */
@@ -156,19 +172,13 @@ export function SceneFormFields({ form, creation, parts, images, speech, helpId,
 
         <fieldset aria-describedby={`${id}-size`}>
           <legend>Room size, if known</legend>
-          <div key={filled} className="grid grid-cols-3 gap-3 sm:max-w-md">
-            {axes.map((axis) => (
-              <label key={axis} className="text-muted-foreground">
-                {capital(axis)} ({units === "imperial" ? "ft & in" : "m"})
-                <LengthInput aria-label={`Scene ${axis}`} className={`${touch} text-foreground`} placeholder="Unknown" min={MIN_SCENE_SIZE} max={MAX_SCENE_SIZE} value={sizes[axis]}
-                  onDraft={(value) => { if (value !== sizes[axis]) setTemplate(null); setTyped((now) => ({ ...now, [axis]: value })); }}
-                  onCommit={(value) => setSize(axis, value)} onEmpty={() => setSize(axis, undefined)} />
-              </label>
-            ))}
-          </div>
+          <RoomFields key={filled} form={form} />
           <p id={`${id}-size`} className="mt-1 text-xs text-muted-foreground" data-testid="size-note">
             {sizeNote}{discipline === "stage" && " For a stage, this is the playing area that scenery must fit in; seating and lighting may sit outside it."} Units change in Settings.
           </p>
+          {!!droppedSizes.length && <p role="alert" className="mt-1 text-xs text-destructive">
+            Not kept from the review: {droppedSizes.join(", ")}. A size must be from {formatLength(MIN_SCENE_SIZE, units)} to {formatLength(MAX_SCENE_SIZE, units)}.
+          </p>}
         </fieldset>
 
         <div className="space-y-2">
@@ -237,7 +247,7 @@ export function SceneFormFields({ form, creation, parts, images, speech, helpId,
             {firstReplyDue && creationStart === "blank" ? "Creating…" : "Start blank · free"}
           </Button>
           <Button type="button" className="h-12 whitespace-normal leading-tight max-sm:min-w-0 max-sm:flex-1 sm:h-9 touch:min-h-11" disabled={busy || invalidSizes.length > 0} onClick={goOn}>
-            Go to breakdown
+            Review brief · free
           </Button>
         </div>
       </div>

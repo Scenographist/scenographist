@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { expect, test, type BrowserContext } from '@playwright/test';
 import compatibility from '../../evals/breakdown/compatibility.json' with { type: 'json' };
 import { fixtureOwner } from './fixture-auth';
-import { blankButton, brief, form, openMore, reviewParts, sheet } from './new-scene';
+import { blankButton, brief, form, openMore, readBrief, reviewParts, sheet } from './new-scene';
 
 // #6 designer handoff: a stored draft breakdown (a recorded response, seeded in
 // the local D1 because the e2e Worker has no AI binding) is edited in the New
@@ -55,8 +55,7 @@ test('an edited breakdown opens in Studio with its quantities, units, provenance
   await briefDestinationKnown(page);
   await page.getByRole('textbox', { name: 'Brief' }).fill(fixture.brief);
   await page.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
-  const start = page.getByRole('button', { name: 'Start breakdown', exact: true });
-  if (await start.isVisible().catch(() => false)) await start.click();
+  await readBrief(page);
   await expect(page.getByLabel('Element 1', { exact: true })).toHaveValue('Bench');
 
   // The designer raises the benches to five and gives the lectern a material.
@@ -137,8 +136,7 @@ test('a size and quantity edit survives a reload, the Confirm summary reflects i
   await expect(page.getByRole('combobox', { name: 'Project' })).toHaveValue(project.id);
   await page.getByRole('textbox', { name: 'Brief' }).fill(fixture.brief);
   await page.getByRole('textbox', { name: 'Brief' }).press('ControlOrMeta+Enter');
-  const start = page.getByRole('button', { name: 'Start breakdown', exact: true });
-  if (await start.isVisible().catch(() => false)) await start.click();
+  await readBrief(page);
   await expect(page.getByLabel('Element 1', { exact: true })).toHaveValue('Bench');
 
   // Three benches, each widened to 2.5 m.

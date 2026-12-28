@@ -199,7 +199,7 @@ for (const size of phones) test(`first run: Try a sample, the free sample's butt
     // From the top of the form, the two ways on stay in view with Close.
     await sheet.evaluate((e) => { e.scrollTop = 0; });
     await thumb(blankButton(page), 'Start blank');
-    await thumb(sheet.getByRole('button', { name: 'Go to breakdown' }), 'Go to breakdown');
+    await thumb(sheet.getByRole('button', { name: 'Review brief · free' }), 'Review brief · free');
     await closeIsClear(sheet, 'New scene');
     // The action row covers no field that has focus.
     const row = sheet.getByTestId('creation-actions');

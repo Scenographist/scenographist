@@ -196,7 +196,7 @@ it("Enter in a field creates nothing, and Ctrl+Enter in the brief only goes on",
   // There is no <form>, so Enter in a field presses nothing.
   expect(panel.querySelector("form") ?? panel.closest("form")).toBeNull();
   fireEvent.keyDown(brief(), { key: "Enter", ctrlKey: true });
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Breakdown" })));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Check your brief" })));
   expect(writes).toEqual([]);
   expect(navigate).not.toHaveBeenCalled();
 });
@@ -424,30 +424,31 @@ const manualRun = (n: number, element: string) => ({ id: `run-${n}`, projectId: 
   status: "draft", modelId: "manual", durationMs: null, error: null, quotedCredits: 0, createdAt: "", updatedAt: "", proposal: null });
 const inSheet = (name: string) => within(screen.getByRole("dialog")).queryByRole<HTMLButtonElement>("button", { name });
 
-it("a list already started is offered in the breakdown step, and another replaces it only when asked for", async () => {
+it("a list already started is offered in the review, and another replaces it only when asked for", async () => {
   const { writes } = setup(projects, created, undefined, { "/api/breakdowns/manual": manualRun(1, "Forty careful parts"), "/api/breakdowns/run-1": manualRun(1, "Forty careful parts") });
   await opened();
   fireEvent.change(brief(), { target: { value: "A private hall." } });
-  fireEvent.click(button("Go to breakdown"));
-  fireEvent.click(inSheet("Write rows manually")!);
+  fireEvent.click(button("Review brief · free"));
+  fireEvent.click(inSheet("List the parts yourself · free")!);
   await screen.findByLabelText("Element 1");
   fireEvent.click(inSheet("Back to the brief")!);
-  fireEvent.click(await waitFor(() => button("Go to breakdown")));
-  for (const start of ["Write rows manually", "Parse explicit dimensions", "Start breakdown"]) expect(inSheet(start)).toBeNull();
-  fireEvent.click(inSheet("Open the unfinished parts list")!);
+  fireEvent.click(await waitFor(() => button("Review brief · free")));
+  for (const start of ["List the parts yourself · free", "Read the listed sizes · free"]) expect(inSheet(start)).toBeNull();
+  fireEvent.click(inSheet("Open the parts list you started · free")!);
   expect(await screen.findByLabelText("Element 1")).toHaveProperty("value", "Forty careful parts");
   expect(writes).toEqual(["POST /api/breakdowns/manual"]);
 
   // Opened again, with the list only stored by this tab and never on screen.
   act(() => openNewScene({ projectId: "recent", brief: "Other words." }));
   await waitFor(() => expect(brief().value).toBe("Other words."));
-  fireEvent.click(button("Go to breakdown"));
+  fireEvent.click(button("Review brief · free"));
   expect(inSheet("Open the unfinished parts list")).not.toBeNull();
-  expect(screen.getByRole("region", { name: "Free breakdown authoring" }).textContent).toContain("this one cannot be opened again");
-  fireEvent.click(inSheet("Start another list")!);
-  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Breakdown" }));
-  expect(inSheet("Write rows manually")?.disabled).toBe(false);
-  expect(inSheet("Parse explicit dimensions")).not.toBeNull();
+  expect(screen.getByTestId("review-started").textContent).toContain("this one cannot be opened again");
+  // Its words are read first: they are others, so going on with these is offered too.
+  fireEvent.click(await waitFor(() => { const other = inSheet("Start another list"); expect(other).not.toBeNull(); return other!; }));
+  expect(inSheet("Open the parts list you started · free")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Check your brief" }));
+  expect(inSheet("List the parts yourself · free")?.disabled).toBe(false);
   expect(writes).toHaveLength(1);
   expect(sessionStorage.getItem("breakdown-draft:recent")).toBe("run-1");
 });
@@ -486,20 +487,129 @@ it("a template takes the place of a size that is not valid, also when its own is
   expect(bodies[0].bounds).toEqual({ width: 12, depth: 8, height: 6 });
 });
 
-it("the breakdown step says what the project still needs", async () => {
-  const step = () => screen.getByRole("region", { name: "Free breakdown authoring" }).textContent;
+it("the review says what the project still needs", async () => {
+  const step = () => screen.getByTestId("review-step").textContent;
   setup([], created);
   const panel = await opened(undefined, "New project…");
   fireEvent.change(within(panel).getByLabelText("Name of the new project"), { target: { value: "" } });
-  fireEvent.click(button("Go to breakdown"));
-  expect(inSheet("Write rows manually")?.disabled).toBe(true);
+  fireEvent.click(button("Review brief · free"));
+  expect(inSheet("List the parts yourself · free")?.disabled).toBe(true);
   expect(step()).toContain("Go back to the brief and name the new project first.");
   cleanup();
 
   setup(() => Promise.resolve(new Response("down", { status: 503 })), created);
   act(() => openNewScene());
   await within(await screen.findByTestId("creation-panel")).findByRole("alert");
-  fireEvent.click(button("Go to breakdown"));
-  expect(inSheet("Write rows manually")?.disabled).toBe(true);
+  fireEvent.click(button("Review brief · free"));
+  expect(inSheet("List the parts yourself · free")?.disabled).toBe(true);
   expect(step()).toContain("The projects could not be loaded. Go back to the brief and press Retry there.");
+});
+
+it("the review says what was given, what happens to it and what is missing, and sends nothing", async () => {
+  const { writes } = setup([{ ...projects[0], spatialConstraints: { height: 5 } }], created);
+  await opened({ projectId: "recent", brief: "Bench | prop | 2 | 1.8 x 0.4 x 0.4 | oak", referenceKeys: ["users/a/one.png", "users/a/two.png"], fixedDimensions: { width: 12, depth: 8 } as never });
+  fireEvent.click(button("Review brief · free"));
+  const row = (name: string) => screen.getByRole("rowheader", { name }).closest("tr")!.textContent;
+  expect(row("Project")).toBe("ProjectMirror pavilion, stageThe scene is made here.");
+  expect(row("Room")).toContain("12.0 m × 8.0 m × height not known");
+  expect(row("Room")).toContain("Start blank uses height 5.0 m from the project's venue. A parts list needs all three sizes.");
+  expect(row("Your words")).toContain("Nothing reads them.");
+  for (const picture of ["Picture 1", "Picture 2"]) expect(row(picture)).toContain("Not read, and not added to the scene.");
+  // The server's own sentence for a line that cannot be read, with its number.
+  expect(screen.getByTestId("review-line").textContent).toMatch(/^Line 1: .*Missing dimensions stay unresolved/);
+  expect(inSheet("Read the listed sizes · free")).toBeNull();
+  expect(inSheet("List the parts yourself · free")?.disabled).toBe(true);
+  expect(inSheet("Start blank · free")?.disabled).toBe(false);
+  fireEvent.click(inSheet("Use 5.0 m for the height, from the project's venue")!);
+  expect(inSheet("List the parts yourself · free")?.disabled).toBe(false);
+
+  // Back with the words, the lines corrected: now they can be read.
+  fireEvent.click(inSheet("Back to the brief")!);
+  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Scene height" }).value).toBe("5");
+  fireEvent.change(brief(), { target: { value: "Bench | prop | 2 | 1.8m x 0.4m x 0.4m | oak" } });
+  fireEvent.click(button("Review brief · free"));
+  expect(inSheet("Read the listed sizes · free")?.disabled).toBe(false);
+  expect(screen.queryByTestId("review-line")).toBeNull();
+  expect(screen.getByTestId("review-missing").textContent).toContain("Nothing that can be checked here.");
+  // A price was read, and no model is available: that is no offer to pay.
+  expect(within(screen.getByRole("dialog")).queryByRole("button", { name: /credits/ })).toBeNull();
+  expect(writes).toEqual([]);
+});
+
+it("a list that is gone, failed or a scene already is not offered in the review", async () => {
+  for (const status of ["failed", "confirmed"]) {
+    sessionStorage.setItem("breakdown-draft:recent", "run-1");
+    const { writes } = setup(projects, created, undefined, { "/api/breakdowns/run-1": { ...manualRun(1, "Flats"), status } });
+    await opened({ projectId: "recent", brief: "A private hall." });
+    fireEvent.click(button("Review brief · free"));
+    await waitFor(() => expect(inSheet("List the parts yourself · free")?.disabled).toBe(false));
+    expect(screen.queryByTestId("review-started")).toBeNull();
+    expect(writes).toEqual([]);
+    cleanup();
+  }
+});
+
+it("the review says that a list already started keeps its own room", async () => {
+  sessionStorage.setItem("breakdown-draft:recent", "run-1");
+  setup(projects, created, undefined, { "/api/breakdowns/run-1": { ...manualRun(1, "Flats"), brief: "A hall", fixedDimensions: { width: 30, depth: 30, height: 9 } } });
+  await opened({ projectId: "recent", brief: "A hall", fixedDimensions: { width: 12, depth: 8, height: 4 } });
+  fireEvent.click(button("Review brief · free"));
+  await waitFor(() => expect(screen.getByTestId("review-started").textContent).toContain("You started a parts list from these same words."));
+  const room = () => screen.getByRole("rowheader", { name: "Room" }).closest("tr")!.textContent;
+  expect(room()).toContain("Start blank gets this size. The parts list already started keeps its own room size.");
+  fireEvent.click(inSheet("Start another list")!);
+  expect(room()).toContain("The scene gets this size.");
+});
+
+it("while the names in use are read, the review sends the person back for the field that is not there", async () => {
+  let release = (_: Response) => {};
+  setup(projects, created, () => new Promise((resolve) => { release = resolve; }));
+  act(() => openNewScene({ projectId: "recent" }));
+  await waitFor(() => expect(destination()).toBe("Mirror pavilion"));
+  // The names are still being read: the way to type one is a step back.
+  fireEvent.click(button("Review brief · free"));
+  expect(screen.getByTestId("review-step").textContent).toContain("go back to the brief and type one under More options to go on.");
+  fireEvent.click(inSheet("Back to the brief")!);
+  expect(screen.getByTestId("creation-panel").textContent).toContain("Start blank waits for a name; type one under More options to go on.");
+  await act(async () => release(Response.json([])));
+});
+
+it("a list started without a brief is not said to come from these same words", async () => {
+  setup(projects, created, undefined, { "/api/breakdowns/manual": { ...manualRun(1, "Flats"), brief: "Manual scene elements" } });
+  await opened({ projectId: "recent" });
+  fireEvent.click(button("Review brief · free"));
+  fireEvent.click(inSheet("List the parts yourself · free")!);
+  await screen.findByLabelText("Element 1");
+  fireEvent.click(inSheet("Back to the brief")!);
+  fireEvent.click(await waitFor(() => button("Review brief · free")));
+  expect(inSheet("Open the parts list you started · free")).not.toBeNull();
+  expect(screen.getByTestId("review-started").textContent).toMatch(/^A parts list was started for this project\./);
+});
+
+it("a size out of bounds is never left on screen beside the one that is used, and is not dropped without a word", async () => {
+  const { bodies } = setup(projects, created);
+  await opened({ projectId: "recent", brief: "A hall", fixedDimensions: { width: 12, depth: 8 } as never });
+  const height = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Scene height" });
+  const wrong = (text: string) => { fireEvent.change(height(), { target: { value: text } }); fireEvent.blur(height()); };
+  fireEvent.click(button("Review brief · free"));
+  wrong("12000");
+  fireEvent.click(inSheet("Back to the brief")!);
+  expect(height().value).toBe("");
+  const notKept = () => screen.queryByText(/^Not kept from the review: height\. A size must be from 0\.1 m to 10000(\.0)? m\.$/);
+  expect(notKept()).not.toBeNull();
+  fireEvent.change(height(), { target: { value: "5" } });
+  expect(notKept()).toBeNull();
+  fireEvent.change(height(), { target: { value: "" } });
+  fireEvent.click(button("Review brief · free"));
+
+  fireEvent.click(inSheet("Use 12.0 m")!);
+  wrong("99999");
+  expect(height().getAttribute("aria-invalid")).toBe("true");
+  // The same size again: the field shows it, not what was typed over it.
+  fireEvent.click(inSheet("Use 12.0 m")!);
+  expect(height().value).toBe("12");
+  expect(height().getAttribute("aria-invalid")).toBe("false");
+  expect(document.activeElement).toBe(height());
+  fireEvent.click(inSheet("Start blank · free")!);
+  await waitFor(() => expect(bodies[0]?.bounds).toEqual({ width: 12, depth: 8, height: 12 }));
 });

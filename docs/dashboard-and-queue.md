@@ -27,16 +27,16 @@ moves to Handed off without waiting for its next edit.
 
 - A brief box with example briefs, discipline and project selects, up to six
   reference images (uploaded through `POST /api/assets`), the cost line, and
-  "Start breakdown". That opens the New scene sheet with the brief filled in
-  and starts the breakdown; without an assisted run it stops on the Breakdown
-  step, where the free ways to list parts are. A project is created only if the user has none.
-  `N` focuses the brief; `⌘/Ctrl+Enter` in the brief starts it. That key is
+  "Review brief · free". That opens the New scene sheet on its review with the
+  brief filled in (`docs/free-breakdown-authoring.md`), and sends nothing. A new
+  project is created only when the sheet first sends something.
+  `N` focuses the brief; `⌘/Ctrl+Enter` in the brief opens the review. That key is
   handled in the field rather than the shortcut registry, because the New
-  scene sheet registers `mod+enter` (Draft blockout) while it is open. Before
-  any priced call the sheet prechecks the brief: under 12 words it shows a
-  checklist (length, place, something physical, scale) and sends nothing;
-  only length blocks, the other items are keyword hints.
-  The project line, the reason Start waits and Start stay in view at the
+  scene sheet registers `mod+enter` (Draft blockout) while it is open. The
+  review lists the brief checks that did not pass (length, place, something
+  physical, scale). They are keyword hints; under 12 words only its paid
+  button is off, and nothing else.
+  The project line, the reason the review waits and its button stay in view at the
   bottom of the brief while its text scrolls, except in a window under 500 px
   high, and a control above scrolls clear of them when the keyboard reaches it.
   What is typed, with its details, references and project, is kept in this browser

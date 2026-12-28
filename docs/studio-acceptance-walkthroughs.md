@@ -9,8 +9,8 @@ screens, a real phone, or production.
 1. **Know the build.** Open `/build.json` and `/api/release` on the site you test, and
    note the commit. If `/build.json` is missing, the site is older than this work: use
    a local server, and write "local" in the record.
-2. Use a synthetic project. Nothing below needs credits: do not press **Start
-   breakdown** or any **Generate** button.
+2. Use a synthetic project. Nothing below needs credits: do not press **Read
+   the brief** or any **Generate** button.
 3. Do each walkthrough at 1440 × 900 and on a phone (or 390 × 844, recorded as
    emulated). Emulated results never count as device results (#147).
 
