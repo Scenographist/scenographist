@@ -33,6 +33,7 @@ import materialRoutes from "./routes/materials";
 import authRoutes from "./routes/auth";
 import adminRoutes from "./routes/admin";
 import fleetRoutes from "./routes/fleet";
+import { requestSize } from "./middleware/bodyLimit";
 import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
@@ -123,6 +124,7 @@ export function createApp(
    * unless someone remembered to add a check, and nobody ever did.
    */
   app.use("/api/*", requireAuth);
+  app.use("/api/*", requestSize);
   app.use("/api/*", requireShownAccount);
 
   /**
