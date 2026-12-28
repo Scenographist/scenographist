@@ -44,7 +44,8 @@ function fullTake(): Scene {
   };
   const native = {
     version: 1, units: "m", id: "world", revision: 0,
-    definitions: [{ version: 1, units: "m", id: "panel", revision: 0, kind: "panel", name: `${PRIVATE} panel`, width: 1, height: 1, depth: 0.1 }],
+    definitions: [{ version: 1, units: "m", id: "panel", revision: 0, kind: "panel", name: `${PRIVATE} panel`, width: 1, height: 1, depth: 0.1 },
+      { version: 1, units: "m", id: "screen", revision: 0, kind: "curved_screen", name: `${PRIVATE} screen`, width: 6, height: 3, depth: 0.1, arc: 90 }],
     instances: [{ id: "one", definitionId: "panel", parentId: null, position: [0, 0, 0], rotation: [0, 0, 0], locked: true,
       materialOverrides: { "native:panel:body": "oak" }, partEdits: { "native:panel:body": { name: `${PRIVATE} part`, locked: true } } }],
   };
@@ -63,8 +64,11 @@ function fullTake(): Scene {
       object("named", "box", {}, { material: `${PRIVATE} material by name` }),
       object("part", "part", { name: `${PRIVATE} part`, meshRef: 0, source: "manual", confidence: null, hidden: false, materialId: null, sourcePath: `${PRIVATE}/path` }, { parentId: "wall" }),
       object("sky", "world", { prompt: `${PRIVATE} prompt`, error: `${PRIVATE} error`, location: `${PRIVATE} place`, state: "empty", exposure: 1, tint: "#ffffff", clip: null }),
-      object("lamp", "fixture", { purpose: `${PRIVATE} purpose`, mode: `${PRIVATE} mode`, focus: { x: 0, y: 0, z: 0 }, colour: "#ffffff", beamAngle: 20 }),
+      object("lamp", "fixture", { type: "profile", purpose: `${PRIVATE} purpose`, mode: `${PRIVATE} mode`, channel: 7, universe: 1, address: 40, focus: { x: 0, y: 0, z: 0 }, colour: "#ffffff", beamAngle: 20, zoomMin: 10, zoomMax: 30, lumens: 9000, gobo: "bars" }),
       object("speaker", "loudspeaker", { type: "fill", horizontalAngle: 90, verticalAngle: 60, figures: { basis: "supplied", reference: `${PRIVATE} quote` } }),
+      object("power", "distribution", { type: "dimmer", outlets: 12, figures: { basis: "supplied", reference: `${PRIVATE} quote` } }),
+      object("run", "cable", { type: "data", fromId: "power", toId: "lamp", level: 0, bend: false, allowance: 2 }),
+      object("crowd", "standing_area", { section: `${PRIVATE}`, density: 2, eyeHeight: 1.6 }),
       object("hatch", "opening", { remark: `${PRIVATE} remark` }, { parentId: "wall", role: `${PRIVATE} door`, position: { x: 0, y: 2, z: 0 } }),
       // A field that is new both on an object and in its params.
       { ...object("later", "stair", { riser: 0.2, going: 0.3, remark: `${PRIVATE} remark` }), remark: `${PRIVATE} remark` } as SceneObject,
@@ -120,14 +124,15 @@ it("sends only the fields listed here: adding one is a decision about what a cli
   expect(objects.every((o) => o.role === "" && o.notes === null && !o.locked)).toBe(true);
   expect(Object.fromEntries(objects.map((o) => [o.id, o.params]))).toEqual({
     wall: {}, named: {}, part: { meshRef: 0, hidden: false, materialId: null }, sky: { state: "empty", exposure: 1, tint: "#ffffff", clip: null },
-    lamp: { focus: { x: 0, y: 0, z: 0 }, colour: "#ffffff", beamAngle: 20 }, speaker: { type: "fill", horizontalAngle: 90, verticalAngle: 60 }, hatch: { type: "door" }, later: { riser: 0.2, going: 0.3 },
+    lamp: { type: "profile", focus: { x: 0, y: 0, z: 0 }, colour: "#ffffff", beamAngle: 20, lumens: 9000, gobo: "bars" },
+    power: { type: "dimmer" }, run: { type: "data", fromId: "power", toId: "lamp", level: 0, bend: false }, crowd: { density: 2, eyeHeight: 1.6 }, speaker: { type: "fill", horizontalAngle: 90, verticalAngle: 60 }, hatch: { type: "door" }, later: { riser: 0.2, going: 0.3 },
   });
   expect(Object.keys(settings).sort()).toEqual(["blockout", EXPERIENCE_KEY, NATIVE_COMPOSITION_KEY, "parts-materials", PLAYBACK_SETTINGS_KEY].sort());
   expect(settings.blockout).toEqual({ structureLocked: false, centreLine: 1, settingLine: 2, northAngle: 30 });
   expect(objects.map((o) => o.material).slice(0, 2)).toEqual(["material-1", "material-2"]);
   expect(settings["parts-materials"]).toMatchObject({ materials: [{ id: "material-1", name: "material-1", color: "#aa7744" }, { id: "material-2", name: "material-2" }] });
-  expect(settings[NATIVE_COMPOSITION_KEY]).toMatchObject({ definitions: [{ name: "panel" }], instances: [{ materialOverrides: { "native:panel:body": "material-1" } }] });
-  expect(unique(settings[NATIVE_COMPOSITION_KEY])).toEqual([...under("definitions[].", "depth height id kind name revision units version width"), "id",
+  expect(settings[NATIVE_COMPOSITION_KEY]).toMatchObject({ definitions: [{ name: "panel" }, { name: "curved_screen", arc: 90 }], instances: [{ materialOverrides: { "native:panel:body": "material-1" } }] });
+  expect(unique(settings[NATIVE_COMPOSITION_KEY])).toEqual([...under("definitions[].", "arc depth height id kind name revision units version width"), "id",
     ...under("instances[].", "definitionId id locked materialOverrides.native:panel:body parentId position[] rotation[]"), "revision", "units", "version"]);
   const plan = settings[EXPERIENCE_KEY] as { zones: { notes: string }[] };
   expect(plan).toMatchObject({ pointsOfInterest: [], equipment: [], sequence: [] });
