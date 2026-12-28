@@ -48,6 +48,29 @@ test('the front page says so too, and a retry opens the dashboard', async ({ pag
   await expect(page.getByRole('button', { name: 'Open commands' }).or(page.getByRole('link', { name: 'Projects' })).first()).toBeVisible();
 });
 
+// The account is fine, but the project's own read fails or never arrives.
+test('a project that cannot be read says why and never that it is gone', async ({ page, context }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fixtureOwner(context, 'project-read-failed');
+  const { id } = await (await context.request.post('/api/projects', { data: { title: 'Synthetic harbour', category: 'stage-design', chatType: 'concept' } })).json();
+  let answer: 'down' | 'lost' | 'ok' = 'down';
+  await page.route(`**/api/projects/${id}`, route => answer === 'ok' ? route.continue()
+    : answer === 'lost' ? route.abort() : route.fulfill({ status: 503, json: { error: 'Synthetic outage' } }));
+  await page.goto(`/projects/${id}`);
+  const failed = page.getByRole('alert').filter({ has: page.getByRole('heading', { name: 'Project could not be opened' }) });
+  await expect(failed).toContainText('Synthetic outage');
+  await info.attach('project-read-failed', { body: await page.screenshot(), contentType: 'image/png' });
+  answer = 'lost';
+  await failed.getByRole('button', { name: 'Retry' }).click();
+  await expect(failed).toContainText('Scenographist could not be reached');
+  await expect(page.locator('main')).not.toContainText(/deleted|not found|cannot open this/i);
+  expect((await new AxeBuilder({ page }).analyze()).violations.map(v => v.id)).toEqual([]);
+  answer = 'ok';
+  await failed.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByRole('heading', { name: 'Synthetic harbour' })).toBeVisible();
+  await expect(failed).toHaveCount(0);
+});
+
 test('a signed-out visitor sees the front page without the notice', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();

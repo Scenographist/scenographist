@@ -60,6 +60,8 @@ const authoredDmx = z.object({
 });
 /** Highest channel, universe and DMX address a fixture may be patched to; each starts at 1. */
 export const PATCH_LIMITS = { channel: 99999, universe: 32767, address: 512 } as const;
+export const gobos = ["breakup", "window", "bars", "dots"] as const;
+export type Gobo = (typeof gobos)[number];
 export const fixtureParamsSchema = z
   .object({
     type: z.enum(fixtureTypes),
@@ -80,8 +82,24 @@ export const fixtureParamsSchema = z
       .strict(),
     beamAngle: z.number().finite().min(1).max(120),
     authoredDmx: authoredDmx.optional(),
+    // Light output and optics (#1152). All optional: a fixture saved before them reads as it did.
+    /** Lumens out of the fixture. */
+    lumens: z.number().finite().positive().max(1_000_000).optional(),
+    /** Saved dimmer level, 0 to 1. */
+    level: z.number().finite().min(0).max(1).optional(),
+    /** Full angle where the light is a tenth of its peak; `beamAngle` is where it is half. */
+    fieldAngle: z.number().finite().min(1).max(170).optional(),
+    zoomMin: z.number().finite().min(1).max(120).optional(),
+    zoomMax: z.number().finite().min(1).max(120).optional(),
+    /** Kelvin, before the colour above filters it. */
+    colourTemperature: z.number().finite().min(1700).max(20_000).optional(),
+    gobo: z.enum(gobos).optional(),
+    goboTurn: z.number().finite().min(-360).max(360).optional(),
   })
-  .strict().refine(p => p.type === "moving head" || !p.authoredDmx?.channels.some(c => c.attribute !== "Dimmer"),
+  .strict()
+  .refine((p) => p.fieldAngle === undefined || p.fieldAngle >= p.beamAngle, "The field angle cannot be narrower than the beam angle")
+  .refine((p) => (p.zoomMin === undefined) === (p.zoomMax === undefined) && (p.zoomMin === undefined || (p.zoomMin <= p.beamAngle && p.beamAngle <= p.zoomMax!)), "The beam angle must be within the zoom range")
+  .refine(p => p.type === "moving head" || !p.authoredDmx?.channels.some(c => c.attribute !== "Dimmer"),
     "Pan and tilt require a moving-head fixture");
 export type FixtureParams = z.infer<typeof fixtureParamsSchema>;
 export const maskingParamsSchema = z

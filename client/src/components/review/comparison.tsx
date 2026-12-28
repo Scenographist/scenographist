@@ -7,7 +7,7 @@ import { useShortcut } from '@/lib/shortcuts';
 import { reviewTokenFromUrl } from './journey';
 
 export interface ReviewData {
-  link: {access: 'view' | 'comment'; takeId?: string; takeName: string; takeDate: string; sceneName: string};
+  link: {access: 'view' | 'comment'; takeId?: string; takeName: string; takeDate: string; sceneName: string; expiresAt?: string | null};
   scene: Scene;
   viewpoints: (CameraPose & {id: string; name: string; camera?: boolean})[];
   ar?: Record<string, string>;

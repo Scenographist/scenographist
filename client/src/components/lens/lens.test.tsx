@@ -156,7 +156,7 @@ it("stage: computes sightlines for a seating block and offers a seat view", asyn
   fireEvent.mouseDown(screen.getByText("Sightlines"));
   fireEvent.click(screen.getByText("Sightlines"));
   await waitFor(() => expect(screen.getByTestId("sightline-summary").textContent).toMatch(/100% of seats see the full acting area/));
-  const v = seatView({ blockId: "b", section: "A", row: "A", number: 1, eye: { x: 0, y: 1, z: 10 } }, { x: 0, y: 1, z: 0 });
+  const v = seatView({ blockId: "b", section: "A", row: "A", number: 1, floor: 0, eye: { x: 0, y: 1, z: 10 } }, { x: 0, y: 1, z: 0 });
   expect(v.rotation.y).toBeCloseTo(0);
   expect(v.rotation.x).toBeCloseTo(0);
 });
@@ -341,4 +341,18 @@ it("games: the LOD readout shows measured triangles, with the halving target bes
   cleanup();
   render(<LodCount level={1} lod0={10000} measured={undefined} />);
   expect(screen.getByTestId("lod-count").textContent).toContain("measuring…");
+});
+it("aims the sightline check at a screen and lets people block it", async () => {
+  let scene = base("stage", []);
+  const crowd = obj({ id: "crowd", kind: "standing_area", name: "Crowd", position: { x: 0, y: 0.875, z: 8 }, size: { width: 6, height: 1.75, depth: 3 }, params: { version: 1, section: "GA", density: 2, eyeHeight: 1.6 } });
+  const gauze = obj({ id: "g", kind: "projection_surface", name: "Gauze", group: "set", position: { x: 0, y: 1.2, z: -2 }, size: { width: 4, height: 2, depth: 0.02 }, params: { version: 1, type: "gauze", projection: "front" } });
+  scene = { ...scene, objects: [crowd, gauze] };
+  mount(scene, "Light");
+  fireEvent.mouseDown(screen.getByText("Sightlines"));
+  fireEvent.click(screen.getByText("Sightlines"));
+  fireEvent.change(await screen.findByLabelText("Look at"), { target: { value: "g" } });
+  await waitFor(() => expect(screen.getByTestId("sightline-summary").textContent).toBe("100% of people see all of Gauze."));
+  fireEvent.click(screen.getByLabelText("People block the view"));
+  await waitFor(() => expect(screen.getByTestId("sightline-summary").textContent).toMatch(/^[1-8]?\d% of people see all of Gauze/));
+  expect(screen.getByTestId("heat-legend").textContent).toContain("100% of Gauze seen");
 });

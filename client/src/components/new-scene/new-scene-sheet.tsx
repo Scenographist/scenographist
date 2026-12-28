@@ -1,5 +1,4 @@
 import {
-  lazy,
   Suspense,
   useCallback,
   useEffect,
@@ -10,6 +9,7 @@ import {
   type MutableRefObject,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { ErrorBoundary, lazyRoute, PartUnavailable } from "@/components/error-boundary";
 import { useLocation } from "wouter";
 import {
   Sheet,
@@ -125,7 +125,7 @@ function refusal(status: number | undefined, message: string): string {
   if (status === 409) return "This did not match the request already sent. Nothing was created. Your choices are kept; create again.";
   return `${serverReason(message).replace(/[.\s]+$/, "")}. Nothing was created. Your choices are kept.`;
 }
-const SketchBoard = lazy(() => import("@/pages/draw"));
+const SketchBoard = lazyRoute(() => import("@/pages/draw"));
 /** What is said goes after what is written: on the same line, unless the text ends one. */
 export const spokenAfter = (written: string, said: string) =>
   !said ? written : !written || /\s$/.test(written) ? written + said : `${written} ${said}`;
@@ -1338,9 +1338,11 @@ function BreakdownFlow({
           <DialogDescription className="sr-only">Draw a plan or an idea. Add to brief puts it with the reference images; nothing is generated here.</DialogDescription>
           {error && <p role="alert" className="border-b border-destructive px-4 py-2 text-xs text-destructive">{error}</p>}
           <div className="min-h-0 flex-1">
-            <Suspense fallback={<p role="status" className="p-4 text-sm">Opening the board…</p>}>
-              <SketchBoard sketch={{ onDrawn: setDrawn, onCancel: leaveBoard, onUse: addSketch }} />
-            </Suspense>
+            <ErrorBoundary fallback={<PartUnavailable part="The sketch board" reload="What you wrote is still in the brief, but reloading the page clears it. Copy your brief before you reload to try again." back="Back to the brief" onBack={closeBoard} />}>
+              <Suspense fallback={<p role="status" className="p-4 text-sm">Opening the board…</p>}>
+                <SketchBoard sketch={{ onDrawn: setDrawn, onCancel: leaveBoard, onUse: addSketch }} />
+              </Suspense>
+            </ErrorBoundary>
           </div>
           <AlertDialog open={discarding} onOpenChange={setDiscarding}>
             <AlertDialogContent>

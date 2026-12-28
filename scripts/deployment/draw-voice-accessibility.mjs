@@ -6,38 +6,12 @@
  */
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
-import { BUILD_FILE, describeShell, parseBuildManifest, sha256Hex } from "./build-manifest.ts";
+import { openBuildPage, servedManifest, targetOrigin } from "./served-page.mjs";
 
 const originArg = process.argv[2];
 if (!originArg || process.argv.length > 4) {
   console.error("Usage: node --import tsx scripts/deployment/draw-voice-accessibility.mjs <origin> [expected-build-id]");
   process.exit(2);
-}
-
-function targetOrigin(value) {
-  const url = new URL(value);
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  if (url.username || url.password || url.pathname !== "/" || url.search || url.hash ||
-    (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))) {
-    throw new Error("Use an HTTPS origin or a local loopback HTTP origin");
-  }
-  return url.origin;
-}
-
-function shellMatches(response, manifest, html, path, origin) {
-  assert.equal(response?.url(), origin + path, `Unexpected navigation for ${path}`);
-  assert.equal(response?.status(), 200, `The ${path} shell was unavailable`);
-  assert.deepEqual(describeShell(html), { mount: true, entry: manifest.entry, buildId: manifest.buildId }, `Build mismatch on ${path}`);
-}
-
-async function openBuildPage(page, origin, path, manifest) {
-  const [entry, response] = await Promise.all([
-    page.waitForResponse(res => res.url() === origin + manifest.entry && res.request().resourceType() === "script"),
-    page.goto(origin + path, { waitUntil: "domcontentloaded" }),
-  ]);
-  assert.equal(entry.status(), 200, "The application entry script was unavailable");
-  assert.equal(sha256Hex(await entry.body()), manifest.entrySha256, "The application entry script differs from the build manifest");
-  shellMatches(response, manifest, await response.text(), path, origin);
 }
 
 async function axButtons(page, selector) {
@@ -163,10 +137,7 @@ async function audit(origin, expectedBuildId) {
   try {
     const context = await browser.newContext({ serviceWorkers: "block" });
     context.setDefaultTimeout(15_000);
-    const manifestResponse = await context.request.get(`${origin}/${BUILD_FILE}`, { maxRedirects: 0 });
-    assert.equal(manifestResponse.status(), 200, "The public build manifest was unavailable");
-    const manifest = parseBuildManifest(await manifestResponse.json());
-    if (expectedBuildId) assert.equal(manifest.buildId, expectedBuildId, "The served build is not the requested build");
+    const manifest = await servedManifest(context, origin, expectedBuildId);
 
     // Nothing here may write: every request that is not a read is recorded and stopped.
     const writes = [];
