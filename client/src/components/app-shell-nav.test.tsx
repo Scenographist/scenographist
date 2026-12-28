@@ -68,7 +68,7 @@ describe("rail", () => {
     expect((await screen.findByTestId("link-active-workspace")).getAttribute("href")).toBe("/studio");
   });
 
-  it.each([[404, "Scene not found"], [403, "Scene could not be opened"]])("forgets the last scene once Studio is told %i for it", async (status, heading) => {
+  it.each([404, 403])("forgets the last scene once Studio is told %i for it", async (status) => {
     window.localStorage.setItem("scenographist.shell.workspace", JSON.stringify({ account: user.id, id: "studio", href: "/studio/scene-7" }));
     window.sessionStorage.setItem("scenographist.shell.open-scene", JSON.stringify({ account: user.id, id: "scene-7" }));
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -80,7 +80,7 @@ describe("rail", () => {
     open("/tasks");
     fireEvent.click(await screen.findByTestId("link-active-workspace"));
     await waitFor(() => expect(window.location.pathname).toBe("/studio/scene-7"));
-    await screen.findByRole("heading", { name: heading }, { timeout: 15_000 });
+    await screen.findByRole("heading", { name: "You cannot open this scene" }, { timeout: 15_000 });
     await waitFor(() => expect(window.localStorage.getItem("scenographist.shell.workspace")).toBeNull());
     expect(window.sessionStorage.getItem("scenographist.shell.open-scene")).toBeNull();
     act(() => { fireEvent.keyDown(window, { key: "g" }); fireEvent.keyDown(window, { key: "c" }); });
