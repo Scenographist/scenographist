@@ -43,7 +43,7 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #373 | An exhibition entrance, a game corridor and a film flat built from the kit | Open | Panel, frame and platform exist. I found no corridor or film flat. |
 | #374 | Takes hold full inputs, A and B keep their own bytes, owner only | Checked | `native-frozen-take` |
 | #374 | Publishing twice, or after a lost reply, gives one receipt | Checked | `take-publish`, `take-publication-retry` |
-| #374 | Textures, collision and imported meshes in the frozen take, a missing file stops the freeze, a labelled proxy can be chosen | Open | Not built. A take was sealed after its uploaded mesh was deleted, and did not name the object. |
+| #374 | Textures, collision and imported meshes in the frozen take, a missing file stops the freeze, a labelled proxy can be chosen | Checked | `native-frozen-files`, `frozen-cells` |
 | #377 | Walk through a hosted door in Godot | Checked | `run_godot.sh`: passed from both sides, stopped at the jamb and the solid wall. 17 planted faults refused. |
 | #377 | Level of detail attached by itself in Godot | Open | Files are separate. No automatic hookup was tested. |
 | #378 | Volume, bounds, closed boundary, bad outlines refused | Checked | Kit: 800 valid parts exact, 8 invalid refused. `planar-corpus`: 37 cases, including self-crossing and far from the origin. |
