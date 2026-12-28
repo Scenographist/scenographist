@@ -33,6 +33,8 @@ const MOST_VIEWS = 50;
 const LONGEST_NAME = 120;
 /** Scrolls something new into sight: on a phone the section it is in can be lower than what it holds. */
 const showNew = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: "nearest" });
+/** On a small phone the form can be higher than its space. Then its first line counts most: who will see the view. */
+const showForm = (el: HTMLFormElement | null) => { showNew(el); showNew(el?.querySelector("p") ?? null); };
 /** A point in the room: its middle, or for a bent room the middle of a corner's diagonal, one of which is always inside. */
 const middleOf = (room: { id: string; outline: { x: number; z: number }[] }) => {
   const { outline } = room, n = outline.length, middle = { x: outline.reduce((sum, p) => sum + p.x, 0) / n, z: outline.reduce((sum, p) => sum + p.z, 0) / n };
@@ -290,7 +292,7 @@ function SaveView({ sceneId, suggested, mobile, announce, onFailed }: { sceneId:
       {name === null ? (
         <Button ref={opener} type="button" size="sm" variant="outline" className={cn(mobile && "min-h-11 w-full")} onClick={() => { setSaid(null); setName(suggested); }}>Save this view for reviewers</Button>
       ) : (
-        <form ref={showNew} className="scroll-m-1 space-y-2" onSubmit={(event) => { event.preventDefault(); void save(); }}
+        <form ref={showForm} className="scroll-m-1 space-y-2" onSubmit={(event) => { event.preventDefault(); void save(); }}
           onKeyDown={(event) => { if (event.key !== "Escape") return; event.stopPropagation(); if (!saving) { asked.current = true; setName(null); } }}>
           <p id={`${ids}-who`}>Every open review link of this scene will show this view, also links you have sent already and links to older takes.</p>
           <div className="flex flex-wrap items-center gap-2">
