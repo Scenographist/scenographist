@@ -45,6 +45,9 @@ on:
       - tests/e2e/draw-fit.spec.ts
       - tests/e2e/draw-pointers.spec.ts
       - tests/e2e/draw-targets.spec.ts
+      # Strokes kept in the saved PNG (#1231).
+      - tests/e2e/drawing-reopens.spec.ts
+      - shared/drawing/**
       # Accessible names for the Draw rail (#358).
       - client/src/components/draw/**
       # The site-visit hand-off opens /draw from Files and continues in Tasks (#158).
@@ -110,6 +113,9 @@ on:
       - tests/e2e/draw-fit.spec.ts
       - tests/e2e/draw-pointers.spec.ts
       - tests/e2e/draw-targets.spec.ts
+      # Strokes kept in the saved PNG (#1231).
+      - tests/e2e/drawing-reopens.spec.ts
+      - shared/drawing/**
       # Accessible names for the Draw rail (#358).
       - client/src/components/draw/**
       # The site-visit hand-off opens /draw from Files and continues in Tasks (#158).

@@ -14,9 +14,19 @@ scene from inside at eye height without leaving Guided: walls, stairs and ramps
 stop or lift you, doors let you through, and Esc or Stop walking puts the camera
 back. While walking, the scene cannot be selected or edited. Windows, native assets
 and anything steeper than 45° (a game's own slope limit) stop you; generated models
-and stepped platforms are solid boxes. It saves nothing and is not an access or
-egress check. Game's Blockout
-keeps its own walk controls, with player metrics and markers. Export opens the existing frozen-revision dialog and returns
+and stepped platforms are solid boxes. "Stand at" moves you to a room or a saved
+view, and Seated lowers the eyes to 1.20 m without changing how you move. It saves
+nothing unless you choose "Save this view for reviewers", which adds a review stop
+(see `review-links.md`) and leaves the scene as it is. It is not an access or
+egress check. Dragging the scene,
+or Page Up and Page Down, looks round; F names what is ahead within 2.5 m. P plays the scene's
+cues and G is Go when it has any (`docs/playback.md`). *Start walks here* keeps the
+place and the way somebody faces with the scene, and *Check what can be reached* names
+the rooms and loose objects a visitor cannot get to, or cannot leave again
+(`docs/lenses.md`). Walking
+off a deck is a fall, and in a game scene J or Space jumps by the game's own
+settings. Game's Blockout uses the same controller (`shared/lens/games/play.ts`)
+and adds a minimap, a route and markers. Export opens the existing frozen-revision dialog and returns
 focus to its opener. No generation or
 quote is fabricated. Rehearse opens the existing score dock and focuses its
 contents at desktop and phone widths. A score with playable cues remains a
@@ -25,6 +35,19 @@ stays unavailable pending an admitted recipe and approved quote. B4 owns later
 score UI/joined acceptance; C1 owns admission/runtime capabilities. Saved scores,
 admitted assets and last-valid takes are untouched. No complete joined score
 or render acceptance is claimed.
+
+## Ask under the scene
+
+From 1024 px, Guided has the ask bar under the scene; C goes to it. A preview is
+drawn as dashed outlines and changes nothing until Apply. Show original, beside
+Reject and Apply, hides the outlines and sends nothing; there no panel over the scene
+can cover it. Undo reverses the applied
+request. A walk hides the bar and keeps what is in it. The pickers and the reason why
+commands are unavailable lie over the scene, so that typing does not resize it. At
+1440 × 900 the bar at rest is one row, and at least 60% of the window stays clear
+scene, also with the size panel open; an open preview takes more. At large text the
+scene keeps a height that has room for the object list, and scrolls under the bar. How requests,
+stale previews and Undo work is in `takes-and-command-rail.md`.
 
 ## The path for a second revision (#543)
 

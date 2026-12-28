@@ -30,9 +30,9 @@ export type LimiterName =
 
 /**
  * Prefixes that never spend the global RL_DEFAULT budget; each applies its own
- * limiter instead (review links key by link id + IP, MCP by user).
+ * limiter instead (review links key by link id + IP, MCP and the live channel by user).
  */
-export const DEFAULT_LIMIT_EXEMPT = ["/api/review/", "/api/mcp"];
+export const DEFAULT_LIMIT_EXEMPT = ["/api/review/", "/api/mcp", "/api/feed"];
 
 export function exemptFromDefaultLimit(pathname: string) {
   return DEFAULT_LIMIT_EXEMPT.some(
@@ -42,7 +42,11 @@ export function exemptFromDefaultLimit(pathname: string) {
   );
 }
 
-export function rateLimit(binding: LimiterName) {
+/**
+ * `scope` gives a route its own counters inside a shared limiter, so it has
+ * the limiter's rate without spending the budget of the routes that share it.
+ */
+export function rateLimit(binding: LimiterName, scope?: string) {
   return createMiddleware<AppEnv>(async (c, next) => {
     const limiter = c.env[binding as keyof Env] as Env["RL_DEFAULT"] | undefined;
 
@@ -67,10 +71,13 @@ export function rateLimit(binding: LimiterName) {
         ? `user:${userId}`
         : `ip:${ip}`;
 
-    const { success } = await limiter.limit({ key: `${binding}:${key}` });
+    const { success } = await limiter.limit({ key: `${binding}:${scope ? `${scope}:` : ""}${key}` });
     if (!success) {
       // Counted by limiter name only (#127); the key never leaves this function.
-      recordAuthEvent(c, `rate_limited.${binding}`);
+      // A scoped route is not counted: the count would read as the routes it
+      // shares the limiter with (the admin overview shows RL_AUTH as refused
+      // sign-ins), and the table accepts no other names.
+      if (!scope) recordAuthEvent(c, `rate_limited.${binding}`);
       throw tooManyRequests();
     }
 
