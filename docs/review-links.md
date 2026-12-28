@@ -46,6 +46,21 @@ the web app's. Limits (wrangler.toml): strict 10/60 s, reads 120/60 s, assets
 600/60 s. The assets floor is set by the acceptance case of a 60-mesh take opened
 by three reviewers behind one address (180 reads plus snapshots).
 
+## What the reviewer is told
+
+- **After an answer** the page names who answered and says the answer is for that
+  take only. A request for changes also shows the words that were sent.
+- **Changing an answer.** Every decision is stored and the newest counts. The person
+  whose name is on the newest answer gets **Change my answer**; anyone else on the
+  link still gets both choices.
+- **Notes.** Only a request for changes carries a note. Cancel clears the typed
+  words, and the page sends no note with an approval.
+- **End date.** `link.expiresAt` is shown as "This link works until 1 Jan", with the
+  year when it is another year and the time when it is today. A link without an end
+  date says nothing.
+- **Ended link.** A revoked or expired link says that comments and answers already
+  given are kept. A link that was not found does not.
+
 ## Passwords
 
 The password is checked once, by `unlock`, with bcrypt (cost 10, roughly
