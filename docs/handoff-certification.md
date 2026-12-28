@@ -123,7 +123,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #572 | One of five finishes, quotes, currencies | Checked | `revision-components`, `project-estimates`, `take-components.spec.ts` |
 | #572 | A kept, guest files hide internal terms | Checked | `project-estimates`, `project-estimates.spec.ts` |
 | #572 | Cost difference between two versions of an estimate | Checked | `project-estimates` |
-| #572 | Cost lines tied to the components of a take, and an approval step for production | Open | Not built. |
+| #572 | Cost lines tied to the components of a take, and an approval step for production | Checked | `estimate-components`, `estimate-take.spec.ts` at two sizes |
 | #573 | Reconnect, one finding, smaller venue | Checked | `scripts/venue/field.test.mts`, `venue-operations` |
 | #573 | A second operator's reinstall | Open | A person and the installation. |
 | #574 | Pending review, changed conditions, consent | Checked | `venue-operations` |
