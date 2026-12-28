@@ -228,6 +228,7 @@ describe("generation", () => {
 
   it("sends a drawing as its picture, without its strokes, and sends nothing when they cannot be taken out (#1231)", async () => {
     configure();
+    restore.push(pricePictures());
     const key = `users/${user.id}/ref/sketch.png`, drawn = withDrawing(PIXEL, drawingDocument([], null))!;
     await env.BUCKET.put(key, drawn, { httpMetadata: { contentType: "image/png" } });
     expect((await create({ source: "image", referenceKey: key })).status).toBe(202);

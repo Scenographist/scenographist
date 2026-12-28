@@ -1,6 +1,7 @@
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { drawingDocument, withDrawing } from "../../shared/drawing/document";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
+import { pricePictures } from "./fixtures/picture-prices";
 import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 import { registerAdapter, type ProviderAdapter } from "../services/adapters";
@@ -191,6 +192,7 @@ describe("one job per object per run", () => {
 
 describe("job lifecycle through the fake adapter", () => {
   it("sends a drawing as its picture, without its strokes (#1231)", async () => {
+    onTestFinished(pricePictures());
     const referenceKey = `users/${user.id}/ref/sketch.png`, start = vi.spyOn(fake, "start");
     await env.BUCKET.put(referenceKey, withDrawing(PIXEL, drawingDocument([], null))!, { httpMetadata: { contentType: "image/png" } });
     expect((await dressOne("deck", { referenceKey })).ok).toBe(true);
