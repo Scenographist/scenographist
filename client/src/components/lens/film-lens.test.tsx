@@ -131,7 +131,7 @@ it("film: the Shoot keys appear in the shortcut list while the panel is open", (
   }
   render(<Spy />);
   mount(base("film"), "Shoot");
-  expect(list.filter((c) => c.id.startsWith("film-")).map((c) => c.key)).toEqual(["[", "]", "shift+a", "arrowleft", "arrowright"]);
+  expect(list.filter((c) => c.id.startsWith("film-")).map((c) => c.key)).toEqual(["[", "]", "shift+a", "arrowleft", "arrowright", "shift+y"]);
   cleanup();
   render(<Spy />);
   expect(list.some((c) => c.id.startsWith("film-"))).toBe(false);
