@@ -8,6 +8,7 @@ import type { ReviewCueAnchor } from "@shared/playback/review-pin";
 import { ComparisonControls, useReviewComparison, type ReviewData } from "@/components/review/comparison";
 import { CueComment, CueCommentPosition } from "@/components/review/cue-comment";
 import { HeadsetReadiness } from "@/components/review/headset-readiness";
+import { SiteReview } from "@/components/review/site-review";
 import { JourneyWalkthrough, journeyOverview, journeyOverlay } from "@/components/review/journey";
 import { StopComment, StopLabel } from "@/components/review/stop-comment";
 import { Button } from "@/components/ui/button";
@@ -26,6 +27,7 @@ import { useShortcut, registerShortcut } from "@/lib/shortcuts";
 import { CommandPalette } from "@/components/command-palette";
 import { formatLength } from "@/lib/units";
 import { mergeDecisions, supersedes } from "@/lib/review-thread-order";
+import { savedClock, savedDetail } from "@/components/studio/saved-time";
 import { clearPostedNote, COMMENT_LIMIT, FIELD_NOTES_KEY, readFieldNotes } from "@/components/studio/field-notes";
 import { useSubmissionKey } from "@/components/review/submission-key";
 import {
@@ -135,7 +137,11 @@ export default function ReviewPage({ token }: { token: string }) {
         <p className="text-sm text-muted-foreground" role="alert">
           {failure.status === 404 ? "The link was not found. Check you copied all of it." : failure.message}
         </p>
-        <p className="text-xs text-muted-foreground">Ask the person who shared it for a new link.</p>
+        <p className="text-xs text-muted-foreground">
+          Ask the person who shared it for a new link.
+          {/* A closed live socket reports every reason as 410, so the reason decides: a link that was not found promises nothing. */}
+          {failure.status === 410 && /revoked|expired/.test(failure.message) && " Comments and answers already given are kept."}
+        </p>
       </Centered>
     );
   if (!data)
@@ -483,6 +489,12 @@ function ReviewView({
           </span>
           {!canComment && " · view only"}
         </p>
+        {data.link.expiresAt && (
+          <p className="text-xs text-muted-foreground">
+            This link works until{" "}
+            <time dateTime={data.link.expiresAt} title={savedClock(data.link.expiresAt)}>{savedDetail(data.link.expiresAt, undefined).brief}</time>
+          </p>
+        )}
       </div>
       <div className="flex-1" />
       <p className="text-xs text-muted-foreground" aria-live="polite" data-testid="presence-names">
@@ -552,7 +564,8 @@ function ReviewView({
     </nav>
   );
 
-  const headset = displayed.link.takeId && <HeadsetReadiness takeName={displayed.link.takeName} position={headsetPosition} world={xrWorld} origin={xrOrigin} stage={xrStageNow} onContinue={continueOnScreen} />;
+  const headset = displayed.link.takeId && <div className="relative flex shrink-0 border-t"><HeadsetReadiness takeName={displayed.link.takeName} position={headsetPosition} world={xrWorld} origin={xrOrigin} stage={xrStageNow} onContinue={continueOnScreen} />
+    <SiteReview takeId={displayed.link.takeId} stage={xrStageNow} /></div>;
 
   const filterToggle = threads.some((t) => t.resolvedAt) && (
     <Button size="sm" variant="ghost" className="h-7 text-xs" aria-pressed={showResolved} onClick={() => setShowResolved((v) => !v)}>
@@ -702,14 +715,16 @@ function ReviewView({
     <div className="shrink-0 border-t p-2 text-xs font-mono text-muted-foreground" role="region" aria-label="Decision">Comparison is read only. Return to the source take to approve or request changes.</div>
   ) : !canComment ? (
     <div className="border-t p-2 text-right text-xs text-muted-foreground font-mono" role="region" aria-label="Decision">
-      View-only link · approving and requesting changes are off
+      View-only link · approving and requesting changes are off. To comment or answer, ask for another link.
     </div>
   ) : (
     <DecisionBar
       disabled={needName || !!comparison.value}
+      reviewer={name.trim()}
+      takeName={data.link.takeName}
       latest={decisions[0]}
       onDecide={async (decision, note) => {
-        const row = await post("/decision", { decision, note: note || undefined, reviewerName: name.trim() });
+        const row = await post("/decision", { decision, note, reviewerName: name.trim() });
         setDecisions((d) => mergeDecisions(d, [row]));
       }}
     />
@@ -956,24 +971,43 @@ function ReopenButton({ pin, failed, onReopen }: { pin: number | null; failed: b
 
 function DecisionBar({
   disabled,
+  reviewer,
+  takeName,
   latest,
   onDecide,
 }: {
   disabled: boolean;
+  reviewer: string;
+  takeName: string;
   latest?: Decision;
-  onDecide: (d: Decision["decision"], note: string) => Promise<void>;
+  onDecide: (d: Decision["decision"], note?: string) => Promise<void>;
 }) {
+  const bar = useRef<HTMLDivElement>(null);
   const [asking, setAsking] = useState(false);
+  const [changing, setChanging] = useState(false);
   const [note, setNote] = useState("");
   const [working, setWorking] = useState(false);
   const [failed, setFailed] = useState(false);
+  // Several people can answer on one link; only the person who gave the newest answer is offered to change it.
+  const answered = !!latest && latest.reviewerName === reviewer && !changing && !asking;
+  /** Each step replaces the button that was pressed; keep the keyboard here unless the reviewer moved on. */
+  const keepFocus = () => {
+    const at = document.activeElement;
+    if (!at || at === document.body || bar.current?.contains(at)) bar.current?.focus();
+  };
+  const close = () => {
+    setAsking(false);
+    setChanging(false);
+    setNote("");
+    setFailed(false);
+    keepFocus();
+  };
   const decide = async (d: Decision["decision"]) => {
     setWorking(true);
     try {
-      await onDecide(d, note.trim());
-      setAsking(false);
-      setNote("");
-      setFailed(false);
+      // Only a change request has words of its own; an approval never carries them.
+      await onDecide(d, d === "changes_requested" ? note.trim() : undefined);
+      close();
     } catch {
       /* The header shows the error; the note is kept for a retry. Only the
          change request has a Retry label, so a failed Approve must not mark it. */
@@ -982,14 +1016,27 @@ function DecisionBar({
     setWorking(false);
   };
   return (
-    <div className="border-t p-2 flex flex-wrap items-center gap-2" role="region" aria-label="Decision">
-      {latest && (
-        <p className="text-xs text-muted-foreground">
-          {latest.decision === "approved" ? "Approved" : "Changes requested"} by {latest.reviewerName}
-        </p>
-      )}
+    <div ref={bar} tabIndex={-1} className="border-t p-2 flex flex-wrap items-center gap-2 focus:outline-none" role="region" aria-label="Decision">
+      <div role="status" className="min-w-0 max-w-full text-xs text-muted-foreground">
+        {latest && (
+          <>
+            <p>
+              <span className="text-foreground">{latest.decision === "approved" ? "Approved" : "Changes requested"} by {latest.reviewerName}</span>. This is
+              for {takeName} only; a later take needs a new answer.
+            </p>
+            {latest.decision === "changes_requested" && latest.note && (
+              <p tabIndex={0} className="max-h-20 overflow-y-auto whitespace-pre-wrap break-words">“{latest.note}”</p>
+            )}
+            {!answered && <p>The newest answer counts.</p>}
+          </>
+        )}
+      </div>
       <div className="flex-1" />
-      {asking ? (
+      {answered ? (
+        <Button size="sm" variant="outline" onClick={() => { setChanging(true); keepFocus(); }}>
+          Change my answer
+        </Button>
+      ) : asking ? (
         <>
           <Input
             className="h-8 flex-1 min-w-[12rem]"
@@ -1002,7 +1049,8 @@ function DecisionBar({
           <Button size="sm" disabled={disabled || !note.trim() || working} onClick={() => decide("changes_requested")}>
             {working ? "Sending…" : failed ? "Retry" : "Send request"}
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
+          {/* A request on its way can no longer be cancelled. */}
+          <Button size="sm" variant="ghost" disabled={working} onClick={close}>
             Cancel
           </Button>
         </>

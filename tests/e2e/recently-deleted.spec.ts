@@ -185,6 +185,12 @@ test('a project goes with its scenes and comes back with them; the list counts b
   await page.getByRole('button', { name: 'Delete project' }).click();
   await expect(page).toHaveURL(/\/projects$/);
   await expect(page.getByTestId('projects-total')).toHaveText('1 project · 0 scenes');
+
+  // Its old address says so and leads to where it can be restored.
+  await page.goto(`/projects/${first.id}`);
+  await expect(page.getByRole('heading', { name: 'You cannot open this project' })).toBeFocused();
+  await page.getByRole('link', { name: 'Recently deleted' }).click();
+  await expect(page.getByRole('button', { name: 'Restore Synthetic opera' })).toBeVisible();
 });
 
 test('Studio renames and deletes the open scene from Commands, and a second tab learns of it', async ({ page, context }) => {
@@ -210,5 +216,5 @@ test('Studio renames and deletes the open scene from Commands, and a second tab 
   await page.getByRole('button', { name: 'Delete scene' }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect(page.getByRole('status').filter({ hasText: 'can be restored for 30 days' }).or(page.getByText('can be restored for 30 days')).first()).toBeVisible();
-  await expect(second.getByRole('heading', { name: 'Scene not found' })).toBeVisible();
+  await expect(second.getByRole('heading', { name: 'You cannot open this scene' })).toBeVisible();
 });
