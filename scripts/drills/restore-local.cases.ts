@@ -49,6 +49,8 @@ async function drill(...flags: string[]): Promise<{ code: number | null; record:
   }
 }
 const failed = (r: DrillRecord) => r.steps.filter((s) => !s.ok).map((s) => s.step).sort();
+/** The failed steps in words: without them a red run says only "1 !== 0". */
+const why = (r: DrillRecord) => `${r.status}: ${r.steps.filter((s) => !s.ok).map((s) => `${s.step}: ${s.result}`).join("; ") || "no failed step"}`;
 const store = (r: DrillRecord, name: string) => r.stores.find((s) => s.store === name)!;
 const THREE = ["export-files", "archived-takes", "project-uploads"] as const;
 /** Every store was inventoried, and each reports when it was verified. */
@@ -62,7 +64,7 @@ function reported(r: DrillRecord) {
 describe("restore drill cases", { concurrency: 3, timeout: 15 * 60_000 }, () => {
   test("clean source: complete, all three stores restored, old package unchanged after a scene edit", async () => {
     const { code, record } = await drill();
-    assert.equal(code, 0);
+    assert.equal(code, 0, why(record));
     assert.deepEqual([record.status, record.passed, failed(record)], ["complete", true, []]);
     reported(record);
     for (const s of record.stores.filter((x) => x.store !== "d1")) assert.deepEqual([s.affected, s.restored], [0, s.objects], s.store);
@@ -81,7 +83,7 @@ describe("restore drill cases", { concurrency: 3, timeout: 15 * 60_000 }, () => 
   for (const lose of THREE)
     test(`--lose ${lose}: a missing object in that store fails the drill and is the only thing named`, async () => {
       const { code, record } = await drill("--lose", lose);
-      assert.equal(code, 1);
+      assert.equal(code, 1, why(record));
       assert.deepEqual([record.status, record.passed, record.lostStore], ["incomplete", false, lose]);
       assert.deepEqual(failed(record), [`Store ${lose}`, "Verify restored objects"].sort());
       assert(record.affected.length > 0);
@@ -96,7 +98,7 @@ describe("restore drill cases", { concurrency: 3, timeout: 15 * 60_000 }, () => 
 
   test("--with-faults on its own: incomplete, exactly the seeded damage in each store, orphans left out", async () => {
     const { code, record } = await drill("--with-faults");
-    assert.equal(code, 1);
+    assert.equal(code, 1, why(record));
     assert.deepEqual([record.status, record.passed], ["incomplete", false]);
     assert(!record.steps.some((s) => s.step === "Interrupted"));
     for (const step of ["Seed faults", "Seed store faults", "Manifest identity", "Orphans by store", "Fault classification", "Reopen stores in restored environment", "Old package after a scene edit", "Repeat refused"])
@@ -111,7 +113,7 @@ describe("restore drill cases", { concurrency: 3, timeout: 15 * 60_000 }, () => 
 
   test("--interrupt-after-d1 on its own: rerun refused, resumed into a new target, complete", async () => {
     const { code, record } = await drill("--interrupt-after-d1");
-    assert.equal(code, 0);
+    assert.equal(code, 0, why(record));
     assert.deepEqual([record.status, record.passed, failed(record)], ["complete", true, []]);
     assert(!record.steps.some((s) => s.step === "Seed faults"));
     for (const step of ["Interrupted", "Rerun after interruption", "Resume into a new target", "Repeat refused"]) assert(record.steps.some((s) => s.step === step && s.ok), step);
@@ -123,7 +125,7 @@ describe("restore drill cases", { concurrency: 3, timeout: 15 * 60_000 }, () => 
 
   test("--fail-migration on its own: the migration fails on both disposable targets, nothing changes, the restore still completes", async () => {
     const { code, record } = await drill("--fail-migration");
-    assert.equal(code, 0);
+    assert.equal(code, 0, why(record));
     assert.deepEqual([record.status, record.passed, failed(record)], ["complete", true, []]);
     for (const step of ["Failed migration on an empty target", "Failed migration on the restored target"]) assert(record.steps.some((s) => s.step === step && s.ok), step);
     const { emptyTarget, restoredTarget } = record.failedMigration!;
@@ -141,7 +143,7 @@ describe("restore drill cases", { concurrency: 3, timeout: 15 * 60_000 }, () => 
 
   test("--skip-r2: D1 alone fails every store that holds an object", async () => {
     const { code, record } = await drill("--skip-r2");
-    assert.equal(code, 1);
+    assert.equal(code, 1, why(record));
     assert.deepEqual([record.status, record.passed, record.knownSceneReopened], ["incomplete", false, false]);
     for (const name of ["scene-assets", ...THREE]) assert.deepEqual([store(record, name).restored, store(record, name).lastConsistentRevision], [0, null], name);
     assert(record.affected.every((a) => a.reason === "not restored"));

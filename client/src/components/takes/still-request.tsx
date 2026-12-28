@@ -1,14 +1,17 @@
-import { useId, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PROFILES } from "../../../../native/render/profiles";
 import { cameraOptics } from "@shared/lens/film/optics";
 import { cameraParamsSchema, type CameraParams } from "@shared/lens/film/schema";
 import { rotate } from "@shared/lens/geometry";
+import { exactRig } from "@shared/equipment/exact";
+import { isComponent } from "@shared/equipment/inventory";
 import type { Scene, SceneObject } from "@shared/scene";
 import type { Take } from "@shared/takes";
 import { Viewport } from "@/components/studio/viewport";
 import { Button } from "@/components/ui/button";
 import { useShortcut } from "@/lib/shortcuts";
+import { useCapability } from "@/hooks/use-assistance-availability";
 
 const assetUrl = (key: string) => `/api/assets/${key.split("/").map(encodeURIComponent).join("/")}`;
 const resolution = (profile: keyof typeof PROFILES) => `${PROFILES[profile].width} × ${PROFILES[profile].height}`;
@@ -20,12 +23,14 @@ export function StillRequest({ take }: { take: Take }) {
   const [cameraId, setCameraId] = useState("");
   const [preview, setPreview] = useState(false);
   const detail = useQuery<Take>({ queryKey: [`/api/takes/${take.id}`], enabled: open, staleTime: Infinity });
+  const still = useCapability("render.still", open);
   const snapshot = detail.data?.id === take.id ? detail.data.snapshot : undefined;
   const cameras = snapshot?.objects.flatMap(object => {
     if (object.kind !== "camera") return [];
     const params = cameraParamsSchema.safeParse(object.params);
     return params.success ? [{ object, params: params.data }] : [];
   }) ?? [];
+  const missing = useMemo(() => (snapshot ? exactRig(snapshot, isComponent).missing : []), [snapshot]);
   const selected = cameras.find(camera => camera.object.id === cameraId);
 
   useShortcut({ id: "take-render-still", label: "Takes: plan a still", key: "", run: () => {
@@ -65,7 +70,11 @@ export function StillRequest({ take }: { take: Take }) {
             </select>
           </label>
         )}
-        <p id={availability} className="text-muted-foreground">Render unavailable. A compatible machine and a valid quote are required.</p>
+        {missing.length > 0 && <div data-testid="still-missing-shapes">
+          <p>A final still would be refused. {missing.length === 1 ? "This component has" : `These ${missing.length} components have`} no exact shape:</p>
+          <ul className="max-h-40 list-disc overflow-auto pl-5">{missing.map(m => <li key={m.id}>{m.name}: {m.reason}</li>)}</ul>
+        </div>}
+        <p id={availability} className="text-muted-foreground" data-testid="still-availability">Render unavailable. {still?.message}</p>
         <div className="flex flex-wrap gap-2">
           <Button type="button" size="sm" disabled aria-describedby={availability}>Render</Button>
           <Button type="button" size="sm" variant={preview ? "outline" : "default"} className="min-h-11 sm:min-h-9"
