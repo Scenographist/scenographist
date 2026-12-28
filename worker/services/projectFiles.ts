@@ -3,7 +3,7 @@ import type { Env } from "../env";
 import type { ProjectFile } from "../../shared/files";
 import { now } from "../lib/ids";
 import { requireUploadType } from "../lib/uploadContent";
-import { heldCopyKey, projectFileRevoked, requireCleanProjectFile } from "./file-scan";
+import { heldCopyKey, projectFileRevoked, requireCleanProjectFile, revokeProjectFile, scanningRequired } from "./file-scan";
 import { ApiError } from "../lib/errors";
 import { deleteQuarantinedProject } from "./project-quarantine";
 import { requireStorageRoom } from "./storage-limit";
@@ -75,11 +75,22 @@ export async function putProjectFile(
   if (await projectFileRevoked(env, input.userId, input.projectId, digest))
     throw new ApiError(422, "The safety check of this file was withdrawn, so it was not added.", { reason: "file_rejected" });
   const existing = await env.BUCKET.head(key);
-  if (existing) return { file: toProjectFile(input.projectId, existing), created: false };
+  if (existing && !scanningRequired(env)) return { file: toProjectFile(input.projectId, existing), created: false };
   const file = { userId: input.userId, projectId: input.projectId, digest, contentType: input.contentType };
-  await requireStorageRoom(env, input.userId, input.bytes.byteLength, await heldCopyKey(env, file));
+  if (!existing) await requireStorageRoom(env, input.userId, input.bytes.byteLength, await heldCopyKey(env, file));
+  // A file stored while scanning was off has never been checked. Adding it again
+  // checks it now, once; if it fails, the stored copy is no longer served either.
   const copied = await requireCleanProjectFile(env, { ...file,
-    bytes: input.bytes instanceof Uint8Array ? input.bytes : new Uint8Array(input.bytes) });
+    bytes: input.bytes instanceof Uint8Array ? input.bytes : new Uint8Array(input.bytes) })
+    .catch(async (error: unknown) => {
+      if (error instanceof ApiError && error.status === 422 && existing?.httpMetadata?.contentType === input.contentType)
+        await revokeProjectFile(env, input.userId, input.projectId, digest);
+      throw error;
+    });
+  if (existing) {
+    await copied();
+    return { file: toProjectFile(input.projectId, existing), created: false };
+  }
   const stored = await storeFile(env, input.userId, input.projectId, digest, () => env.BUCKET.put(key, input.bytes, {
     httpMetadata: { contentType: input.contentType, cacheControl: "private, no-store" },
     customMetadata: { userId: input.userId, projectId: input.projectId, filename: cleanFileName(input.name), createdAt: now() },
