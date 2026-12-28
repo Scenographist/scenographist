@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import type { AppEnv } from "../env";
+import { isCommonPassword } from "../lib/common-passwords";
 import { hashPassword, verifyPassword } from "../lib/password";
 import { createSession, destroySession, getSession, SESSION_COOKIE } from "../auth/session";
 import { randomToken, codeChallenge, storeOAuthState, takeOAuthState } from "../auth/oauth";
@@ -24,10 +25,16 @@ const auth = new Hono<AppEnv>();
 /** bcrypt hash of a throwaway string; see the login handler for why. */
 const DUMMY_HASH = "$2b$10$n9hkPdAq38uh/I79cvIlcO2oDkRB9Vy1URUqarQ71RSoPvaZpC6QG";
 
+/** A new password. Existing ones keep working. */
+const newPassword = z
+  .string()
+  .min(8, "Password must be at least 8 characters")
+  .refine((password) => !isCommonPassword(password), "This password is one of the first that attackers try. Choose another one.");
+
 const registerSchema = z
   .object({
     email: z.string().email("Invalid email address"),
-    password: z.string().min(8, "Password must be at least 8 characters"),
+    password: newPassword,
     firstName: z.string().max(100).optional(),
     lastName: z.string().max(100).optional(),
   })
@@ -88,7 +95,7 @@ auth.post("/api/auth/register", async (c) => {
     `INSERT INTO users (id, email, password_hash, first_name, last_name,
                         auth_provider, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, 'email', ?, ?)
-     RETURNING *`,
+     ON CONFLICT (email) DO NOTHING RETURNING *`,
   )
     .bind(
       userId,
@@ -101,9 +108,12 @@ auth.post("/api/auth/register", async (c) => {
     )
     .first<UserRow>();
 
-  if (!row) throw new ApiError(500, "Registration failed");
+  // Another request registered the address while this one hashed its password.
+  if (!row) throw new ApiError(409, "Email already registered");
 
-  await createSession(c, row.id, "password");
+  // Someone may have linked Google to this address since the row was written (#1259).
+  if (!(await createSession(c, row.id, "password", undefined, passwordHash)))
+    throw new ApiError(409, "Email already registered");
   recordAuthEvent(c, "signin.success.password");
   return c.json(toSessionUser(row), 201);
 });

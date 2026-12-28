@@ -114,7 +114,8 @@ take, the owner's own views and exports are not changed.
 
 A new setting or field is therefore not sent until it is added there, with its
 line in `worker/test/review-private.test.ts`. A new kind of object needs an entry
-in `REVIEW_PARAMS`, empty if it is drawn from its size alone.
+in `REVIEW_PARAMS`, empty if it is drawn from its size alone, and a new native
+shape one in `REVIEW_SHAPES`.
 
 ## Comments, pins and "out of date"
 

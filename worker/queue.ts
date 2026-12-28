@@ -10,6 +10,7 @@
 import { publishJob } from "./services/feed";
 import { glbJson, glbParts } from "../shared/glb-parts";
 import { notifyJob } from "./services/notifications";
+import { withoutDrawing } from "../shared/drawing/document";
 import type { Env } from "./env";
 import type { Quality } from "../shared/dress";
 import { executionRefused, HOSTED_OFF } from "./services/executionPolicy";
@@ -23,6 +24,7 @@ import { assertJobSource } from "./services/jobSource";
 import { assertReserved, settleJobCredits } from "./services/job-credits";
 import { ApiError } from "./lib/errors";
 import { ownsKey } from "./lib/storage-keys";
+import { filesNamed, requireUsableFiles } from "./services/file-scan";
 import { handleExportMessage, type ExportMessage } from "./services/export/handler";
 import { recordExportRepair } from "./services/export/dispatch";
 import { recentTripoSource } from "./services/tripo";
@@ -246,7 +248,9 @@ async function referenceImage(env: Env, userId: string, key: string) {
   if (!object) throw new ApiError(400, "Reference image not found");
   if (object.size > MAX_REFERENCE_BYTES)
     throw new ApiError(400, "Reference image is larger than 10 MB");
-  const bytes = new Uint8Array(await object.arrayBuffer());
+  // A drawing's PNG also holds its strokes, erased ones too. The provider gets only the picture.
+  const bytes = withoutDrawing(new Uint8Array(await object.arrayBuffer()));
+  if (!bytes) throw new ApiError(400, "This drawing's file is damaged, so its picture cannot be sent. Save the drawing again.");
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000)
     binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -266,12 +270,6 @@ async function recordUnbilledCancellation(
   )
     .bind(disposition, job.jobId, job.userId)
     .run();
-}
-
-/** Every stored file a message or a stored request asks the provider to read. */
-function filesNamed(job: Partial<Record<"referenceKey" | "modelKey", unknown>> & { request?: unknown }): string[] {
-  const { assetKey } = (job.request ?? {}) as { assetKey?: unknown };
-  return [job.referenceKey, job.modelKey, assetKey].filter((key): key is string => typeof key === "string" && key !== "");
 }
 
 export async function startJob(
@@ -300,13 +298,15 @@ export async function startJob(
   // would leave the job queued, and the recovery alarm resending it.
   if (named.sceneId && !row.scene_id && named.sceneId === stored.sceneId) throw new ApiError(409, SCENE_GONE);
   if ((named.sceneId ?? null) !== row.scene_id || (named.objectId ?? null) !== row.object_id) return "skipped";
-  const foreign = filesNamed(job as object).filter((key) => !ownsKey(job.userId, key));
+  const foreign = filesNamed(job).filter((key) => !ownsKey(job.userId, key));
   if (foreign.length) {
     // The stored request itself is wrong: end the job. Otherwise only the message is.
     const own = filesNamed(stored);
     if (foreign.every((key) => own.includes(key))) throw new ApiError(400, "Every file must belong to the job owner");
     return "skipped";
   }
+  // Checked again here: a check can be withdrawn while the job waits.
+  await requireUsableFiles(env, job.userId, filesNamed(job));
 
   if (executionRefused(env, provider)) {
     // Decided before the cap and the retry budget, so a redelivered or
@@ -421,6 +421,8 @@ export async function startJob(
       input.imageUrl = await referenceImage(env, job.userId, job.referenceKey);
     if ("modelKey" in job && job.modelKey)
       input.file = await modelFile(env, job.userId, job.modelKey);
+    // Again after the read: a check withdrawn meanwhile still stops it.
+    await requireUsableFiles(env, job.userId, filesNamed(job));
     await assertJobSource(env, { ...job, kind });
   } catch (error) {
     // Input preparation made no provider call, so retry is safe.

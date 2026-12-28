@@ -139,6 +139,13 @@ export class SceneGraph implements DurableObject {
     const url = new URL(request.url);
     // Internal (#548): asked while restoring, when D1 may not have the scene. No route leads here.
     if (url.pathname === "/issued-revision") return Response.json({ revision: this.issuedRevision(), registered: await this.registered() });
+    // Internal (#548): a restore reopens this scene at a number above all others. Never lowers it. No route leads here.
+    if (url.pathname === "/raise-issued-revision" && request.method === "POST") {
+      const { revision } = (await request.json()) as { revision: unknown };
+      if (!Number.isSafeInteger(revision) || (revision as number) < 0) return new Response(null, { status: 400 });
+      this.noteIssued(revision as number);
+      return Response.json({ revision: this.issuedRevision() });
+    }
     const identity = {
       sceneId: request.headers.get("X-Scene-Id")!,
       userId: request.headers.get("X-User-Id")!,
@@ -188,6 +195,13 @@ export class SceneGraph implements DurableObject {
         pair[1].serializeAttachment(identity);
         try { await this.scheduleReviewExpiry(); }
         catch (error) { pair[1].close(1011, "Reconnect"); throw error; }
+        // Closing a revoked link's sockets could not reach this one before it was accepted.
+        const revoked = await this.env.DB.prepare("SELECT 1 FROM review_links WHERE id = ? AND revoked_at IS NULL").bind(identity.linkId ?? null).first()
+          .then((open) => !open, () => { pair[1].close(1011, "Reconnect"); throw new ApiError(503, "Review access could not be checked"); });
+        if (revoked) {
+          pair[1].close(4403, "Review link revoked");
+          return new Response(null, { status: 101, webSocket: pair[0] });
+        }
         if (this.reviewExpired(identity)) {
           this.refuseReviewer(pair[1], identity);
           return new Response(null, { status: 101, webSocket: pair[0] });
