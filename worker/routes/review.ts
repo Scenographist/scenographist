@@ -53,6 +53,7 @@ import { id as newId } from "../lib/ids";
 import { linkState, type ReviewLinkRow } from "../review/auth";
 import { signGrant } from "../review/grant";
 import type { Scene, SceneObject } from "../../shared/scene";
+import { sha256Hex } from "../../shared/export/take-publication";
 
 async function parseBody<T extends z.ZodTypeAny>(c: Context<AppEnv>, schema: T): Promise<z.infer<T>> {
   const parsed = schema.safeParse(await c.req.json().catch(() => null));
@@ -83,6 +84,8 @@ const viewpointsSchema = z
   .object({
     /** Stops for this take only; omitted, the stops apply to every take. */
     takeId: z.string().min(1).max(100).nullable().optional(),
+    /** The `revision` that came with the list these stops were made from. */
+    revision: z.string().max(100).optional(),
     viewpoints: z
       .array(
         z
@@ -287,16 +290,32 @@ async function linkTake(env: Env, link: ReviewLinkRow) {
   return take;
 }
 
-/** Stored stops for a take: its own, then the scene-wide ones. */
-async function viewpoints(db: D1Database, sceneId: string, takeId: string | null) {
-  const { results } = await db
+const viewpointQuery = (db: D1Database, sceneId: string, takeId: string | null) =>
+  db
     .prepare(
       `SELECT * FROM review_viewpoints WHERE scene_id = ? AND (take_id IS NULL OR take_id = ?)
        ORDER BY take_id IS NULL, sort_order, created_at`,
     )
-    .bind(sceneId, takeId)
-    .all<ViewpointRow>();
-  return results.map(toViewpoint);
+    .bind(sceneId, takeId);
+
+/** Stored stops for a take: its own, then the scene-wide ones. */
+async function viewpoints(db: D1Database, sceneId: string, takeId: string | null) {
+  return (await viewpointQuery(db, sceneId, takeId).all<ViewpointRow>()).results.map(toViewpoint);
+}
+
+/** One list that a save replaces, as one text: a take's own stops, or with no take the scene-wide ones. */
+const LIST_TEXT = `(SELECT json_group_array(json_array(id, name, position_x, position_y, position_z, target_x, target_y, target_z, fov))
+  FROM (SELECT * FROM review_viewpoints WHERE scene_id = ? AND user_id = ? AND take_id IS ? ORDER BY sort_order, created_at, id))`;
+const listText = (db: D1Database, sceneId: string, userId: string, takeId: string | null) =>
+  db.prepare(`SELECT ${LIST_TEXT} AS text`).bind(sceneId, userId, takeId);
+
+/** The stops with the revision a save must name. Both are read at one moment, so they belong together. */
+async function viewpointList(db: D1Database, sceneId: string, userId: string, takeId: string | null) {
+  const [rows, list] = await db.batch([viewpointQuery(db, sceneId, takeId), listText(db, sceneId, userId, takeId)]);
+  return {
+    viewpoints: (rows.results as ViewpointRow[]).map(toViewpoint),
+    revision: await sha256Hex((list.results as { text: string }[])[0].text),
+  };
 }
 
 /**
@@ -522,7 +541,7 @@ review.get("/api/scenes/:id/viewpoints", async (c) => {
   const take = takeId ? await takeOf(c.env, userId, takeId) : null;
   if (takeId && (!take || take.scene_id !== c.req.param("id"))) throw notFound("Take not found");
   return c.json({
-    viewpoints: await viewpoints(c.env.DB, c.req.param("id"), takeId),
+    ...(await viewpointList(c.env.DB, c.req.param("id"), userId, takeId)),
     cameras: take ? cameraStops(take.scene) : [],
   });
 });
@@ -537,8 +556,16 @@ review.put("/api/scenes/:id/viewpoints", async (c) => {
     const take = await takeOf(c.env, userId, takeId);
     if (!take || take.scene_id !== sceneId) throw notFound("Take not found");
   }
+  // A page loaded before revisions existed sends none, and would write its old list back.
+  if (!body.revision) throw new ApiError(409, "This page is out of date. Reload it, then save again.");
+  const outdated = () => new ApiError(409, "The list was changed somewhere else in the meantime.");
+  const readText = async () => (await listText(c.env.DB, sceneId, userId, takeId).first<{ text: string }>())!.text;
+  const before = await readText();
+  if ((await sha256Hex(before)) !== body.revision) throw outdated();
   const time = new Date().toISOString();
-  await c.env.DB.batch([
+  const save = [
+    // Fails, and undoes the batch, when another save came in since the read above.
+    c.env.DB.prepare(`SELECT json(CASE WHEN ${LIST_TEXT} = ? THEN '1' ELSE 'outdated' END)`).bind(sceneId, userId, takeId, before),
     c.env.DB.prepare(
       "DELETE FROM review_viewpoints WHERE scene_id = ? AND user_id = ? AND take_id IS ?",
     ).bind(sceneId, userId, takeId),
@@ -564,8 +591,14 @@ review.put("/api/scenes/:id/viewpoints", async (c) => {
         time,
       ),
     ),
-  ]);
-  return c.json({ viewpoints: await viewpoints(c.env.DB, sceneId, takeId) });
+  ];
+  try {
+    await c.env.DB.batch(save);
+  } catch (error) {
+    if ((await readText()) !== before) throw outdated();
+    throw error;
+  }
+  return c.json(await viewpointList(c.env.DB, sceneId, userId, takeId));
 });
 
 review.get("/api/scenes/:id/review", async (c) => {
