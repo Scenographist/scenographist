@@ -94,7 +94,7 @@ used to show the chosen local file; it now shows the uploaded copy.
 | Remembered choices belong to one account | `settings-account-storage`, `account-check-failed` |
 | Late replies | `command-field`, `brief-draft-recovery`, `creation-recovery` |
 | Offline and interrupted saves | `studio-unsaved-edits`, `files-upload` |
-| Scene stays visible at every size | `studio-visible-canvas`, `viewport-area` (measures) |
+| Scene stays visible at every size | `studio-visible-canvas`, `tests/measurements/viewport-area.measure.ts` (measures, not in CI) |
 
 Measurements of size, speed and memory: [route measurements](measurements/route-measurements.md).
 

@@ -310,7 +310,7 @@ ROUTE_MEASUREMENTS=1 ROUTE_SAMPLES=5 ROUTE_OBJECTS=500 npx playwright test route
 
 ## 2026-12-27 · How much of the window the scene gets
 
-`viewport-area.spec.ts` on main `fe546ba4`, and on #1581 at `d719ddea` for its column (a later version changes only the rows' own minimum height): the part of the scene that is on screen and not covered, as a share of the window. A new scene, nothing selected, emulated sizes.
+`tests/measurements/viewport-area.measure.ts` on main `fe546ba4`, and on #1581 at `d719ddea` for its column (a later version changes only the rows' own minimum height): the part of the scene that is on screen and not covered, as a share of the window. A new scene, nothing selected, emulated sizes.
 
 | Window | Advanced | Advanced with #1581 | Guided | Field |
 | --- | ---: | ---: | ---: | ---: |
@@ -332,5 +332,5 @@ ROUTE_MEASUREMENTS=1 ROUTE_SAMPLES=5 ROUTE_OBJECTS=500 npx playwright test route
 Part of the scene is below the fold in Advanced at 568 × 320 (49% of it) and 320 × 568 (10%), and in Guided at 568 × 320 (8%). Elsewhere about 1% or less is cut off. [Raw values](2026-12-27-viewport-area.json).
 
 ```sh
-VIEWPORT_AREA=1 npx playwright test viewport-area --trace off
+npx playwright test -c playwright.measure.config.ts --trace off
 ```

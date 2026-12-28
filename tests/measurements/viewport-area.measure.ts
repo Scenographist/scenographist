@@ -1,13 +1,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { fixtureOwner } from './fixture-auth';
+import { fixtureOwner } from '../e2e/fixture-auth';
 
 // #5, #156: how much of the window the scene gets. Run by hand; it records numbers and judges none.
-//   VIEWPORT_AREA=1 npx playwright test viewport-area
+//   npx playwright test -c playwright.measure.config.ts --trace off
 const SIZES = [[320, 568], [568, 320], [390, 844], [844, 390], [430, 932], [932, 430], [768, 1024], [1024, 768], [834, 1112], [1112, 834], [1280, 720], [1280, 800], [1366, 768], [1440, 900]] as const;
 
 test('records the canvas, visible and usable area of each mode', async ({ page }) => {
-  test.skip(!process.env.VIEWPORT_AREA, 'Set VIEWPORT_AREA=1 to measure');
   test.setTimeout(150_000);
   await fixtureOwner(page.context(), 'viewport-area');
   const api = page.context().request;
