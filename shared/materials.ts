@@ -23,12 +23,14 @@ export function defaultColor(name: string) {
 export function linearColor(hex:string):number[] {
   return [1,3,5].map(i=>{const c=parseInt(hex.slice(i,i+2),16)/255;return c<=0.04045?c/12.92:((c+0.055)/1.055)**2.4;});
 }
+/** How a surface looks whose material is a name and not a palette entry. */
+export const unlistedMaterial = (name:string) => ({id:name,name,color:defaultColor(name),roughness:0.7,metalness:0});
 /** Preview values only: never a certified physical material specification. */
 export function surfaceMaterial(scene:Scene, object:SceneObject) {
   const id=effectiveMaterialKey(scene,object);
   if(id===null) return null;
   const material=paletteOf(scene)?.materials.find(m=>m.id===id);
-  return material ?? {id,name:id,color:defaultColor(id),roughness:0.7,metalness:0};
+  return material ?? unlistedMaterial(id);
 }
 export const SOURCE_MATERIAL_WARNING = 'Scene material assignments affect layout previews and metadata. Copied provider models retain their original baked textures and materials; part overrides are not baked into those files.';
 export function materialManifest(scene:Scene) {
