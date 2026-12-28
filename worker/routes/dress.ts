@@ -32,6 +32,7 @@ import {
 } from "../services/jobs";
 import { estimate, CREDIT } from "../services/pricing";
 import { filesNamed, requireUsableFiles } from "../services/file-scan";
+import { requireBalance } from "../services/job-credits";
 import { providers, type ProviderId } from "../services/providers";
 import { findAdapter } from "../services/adapters";
 import { qualitySchema } from "../../shared/dress";
@@ -152,9 +153,10 @@ dress.post("/api/scenes/:id/dress-all", async (c) => {
   const planned = body.objects.map((input) =>
     objectJob(userId, scene, sceneObject(scene, input.objectId), input, null),
   );
-  // Refuse the whole run before any row when a provider is not configured or a file is withdrawn.
-  for (const p of planned) quoteJob(c.env, p.request);
+  // Refuse the whole run before any row when a provider is not configured, a file is withdrawn or the credits do not reach.
+  const quotes = planned.map((p) => ({ ...quoteJob(c.env, p.request), quality: p.request.quality }));
   for (const p of planned) await requireUsableFiles(c.env, userId, filesNamed(p.request), sceneObject(scene, p.objectId));
+  await requireBalance(c.env, userId, quotes);
   const batchId = id("batch");
   const jobs = [];
   for (const p of planned)
