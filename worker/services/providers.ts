@@ -20,6 +20,8 @@ export interface ProviderEntry {
   doc: string;
   /** Shipped before the register: runs while unconfirmed, refused when blocked. */
   shipped?: boolean;
+  /** ISO date from which the provider takes no more work (UTC). New jobs are refused from then on. */
+  endsOn?: string;
 }
 
 export const providers = {
@@ -36,6 +38,7 @@ export const providers = {
     termsStatus: "confirmed",
     checkedOn: "2026-12-04",
     doc: "World Labs World API",
+    endsOn: "2027-01-08",
   },
   // Workers AI text model behind the brief breakdown (#6). Shipped before the
   // register, so it keeps running while its row is unconfirmed.
@@ -77,6 +80,18 @@ export function providerEntry(id: ProviderId): ProviderEntry {
 
 export function isProviderId(value: string): value is ProviderId {
   return Object.hasOwn(providers, value);
+}
+
+/** Whether a provider has stopped taking work. A job already running may still be read back. */
+export const providerEnded = (id: string, at: number = Date.now()): boolean => {
+  const ends = isProviderId(id) ? providerEntry(id).endsOn : undefined;
+  return ends !== undefined && at >= Date.parse(ends);
+};
+
+/** 503 before a new job is written, quoted or sent to a provider that has ended (#1111). */
+export function assertProviderOpen(id: ProviderId, kind: string): void {
+  if (providerEnded(id))
+    throw capabilityRefused(`${providerEntry(id).doc} has ended. Nothing was submitted or charged.`, `generation.${kind}.${id}`, "provider_ended");
 }
 
 /**

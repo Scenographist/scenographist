@@ -48,7 +48,9 @@ export function evaluateAnalyticCad(raw:unknown) {
     if(spec.id===spec.bore.id)throw new Error('CAD feature identities must be unique');
     if(plateBoreClearance(spec)<=spec.tolerance)throw new Error(`${spec.bore.id}: bore must clear every outer edge; tangency is unsupported`);
   }
-  const segments=circleSegments(radius,spec.chordError,spec.maximumSegments);
+  let segments:number;
+  try {segments=circleSegments(radius,spec.chordError,spec.maximumSegments);}
+  catch(error) {throw new Error(`${spec.kind==='cylinder'?spec.id:spec.bore.id}: ${(error as Error).message}`);}
   const circle=Array.from({length:segments},(_,i)=>[center[0]+radius*Math.cos(TAU*i/segments),center[1]+radius*Math.sin(TAU*i/segments)] as P2);
   const vertices:P3[]=[],localVertices:P3[]=[],triangles:number[][]=[],featureByTriangle:string[]=[],map=new Map<string,number>();
   const vertex=(p:P2,z:number)=>{

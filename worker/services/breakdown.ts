@@ -92,6 +92,9 @@ export interface BreakdownRun {
   model: string;
   /** Reference images as data URIs; empty for the text model. */
   images: string[];
+  /** The account that owns the run, for a model service that keeps accounts apart. */
+  accountId?: string;
+  signal?: AbortSignal;
 }
 export type BreakdownModel = (
   env: Env,
@@ -278,7 +281,7 @@ export async function runBreakdown(
       run.images = await referenceImages(env, breakdown.referenceKeys);
     let raw: unknown;
     try {
-      raw = await model(env, breakdown, run);
+      raw = await model(env, breakdown, { ...run, accountId: record.user_id });
     } catch (error) {
       if (error instanceof ApiError && error.status === 502) throw error;
       // A model the list refuses is not a transient failure: keep its reason.

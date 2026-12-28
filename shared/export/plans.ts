@@ -16,7 +16,7 @@ const toPlan = (p: { x: number; z: number }) => ({ x: p.x, y: -p.z });
 /** Every visible object as its plan footprint; generated objects dashed. */
 export function objectShapes(objects: SceneObject[]): Shape[] {
   return objects
-    .filter((o) => o.visible && o.kind !== "camera")
+    .filter((o) => o.visible && o.kind !== "camera" && o.kind !== "cable")
     .flatMap((o): Shape[] => [
       {
         type: "poly",

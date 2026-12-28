@@ -22,6 +22,7 @@ import { Inspector } from "@/components/studio/inspector";
 import { Viewport, type ViewportTool } from "@/components/studio/viewport";
 import { StudioSound, joinExtras, soundExtras, type SoundView } from "@/components/sound/studio-sound";
 import { livePose } from "@/lib/live-pose";
+import { StageInventory } from "@/components/equipment/inventory";
 import { EquipmentPalette } from "@/components/equipment/palette";
 import { modePanels, type StudioMode } from "@/components/studio/mode-panels";
 import { StudioConsole, type ConsoleRow } from "@/components/studio/console";
@@ -1021,7 +1022,9 @@ export default function Studio() {
     </div>
   );
   const panelArea = (
-    <div className="p-2 border-t text-xs text-muted-foreground max-h-[45%] min-h-24 overflow-auto space-y-2">
+    // Closed rows share a line, so the scene gets the height. Anything open takes the full width
+    // and keeps at least 96 px to be read and used in, as do the two lines of rows on a phone.
+    <div data-testid="studio-panels" className="flex max-h-[45%] min-h-24 md:min-h-14 md:[&:has(>:not(button,details,section),>details[open],>section>:not(h2,[hidden]))]:min-h-24 flex-wrap items-start gap-2 overflow-auto border-t p-2 text-xs text-muted-foreground *:w-full [&>button]:w-auto [&>details:not([open])]:w-auto [&>section:has(>*>button[aria-expanded=false],>button[aria-expanded=false])]:w-auto">
       {isolated && (
         <div className="flex items-center gap-3">
           <ExplodeSlider value={explode} onChange={setExplode} />
@@ -1046,6 +1049,7 @@ export default function Studio() {
           ))
         : `There are no extra ${mode} tools for ${scene.discipline} scenes.`}
       {!isolated && <EquipmentPalette scene={scene} selected={selected} onSelect={choose} onEdit={edit} disabled={query.pending} />}
+      {!isolated && <StageInventory scene={scene} onSelect={choose} />}
       {!isolated && <StudioSound scene={scene} view={soundView} onView={setSoundView} open={soundOpen} onOpen={setSoundOpen} onEdit={edit} />}
     </div>
   );

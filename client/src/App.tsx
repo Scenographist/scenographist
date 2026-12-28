@@ -22,17 +22,13 @@ import type { CSSProperties, ReactNode } from "react";
 import { useState, createContext, useContext } from "react";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
-import RenderQueue from "@/pages/render-queue";
 import Projects from "@/pages/projects";
 import Sessions from "@/pages/sessions";
 import NewSession from "@/pages/session-new";
 import RecentlyDeleted from "@/pages/recently-deleted";
 import { ItemDialogs } from "@/components/lists/item-dialogs";
-import ProjectDetail from "@/pages/project-detail";
 import AppsPage from "@/pages/apps";
-import FilesPage from "@/pages/files";
 import SettingsPage from "@/pages/settings";
-import TasksPage from "@/pages/tasks";
 import { photoSource } from "@/lib/photo-source";
 import LoginPage from "@/pages/login";
 import LandingPage from "@/pages/landing";
@@ -43,6 +39,11 @@ import { useAuth } from "@/hooks/use-auth";
 import { isSuperAdmin } from "@/components/admin/api";
 
 const Studio = lazyRoute(() => import("@/pages/studio"));
+// Each of these loads when it is opened, so the other pages do not carry it.
+const RenderQueue = lazyRoute(() => import("@/pages/render-queue"));
+const ProjectDetail = lazyRoute(() => import("@/pages/project-detail"));
+const FilesPage = lazyRoute(() => import("@/pages/files"));
+const TasksPage = lazyRoute(() => import("@/pages/tasks"));
 const ProjectEstimates = lazy(() => import("@/pages/project-estimates"));
 // The board loads when it is asked for: from a photo in Files, or from Sketch in New scene.
 const DrawPage = lazy(() => import("@/pages/draw"));
@@ -108,13 +109,13 @@ function Router() {
         <Route path="/projects" component={Projects} />
         <Route path="/projects/new"><NewSceneRoute /></Route>
         <Route path="/recently-deleted" component={RecentlyDeleted} />
-        <Route path="/queue" component={RenderQueue} />
+        <Route path="/queue"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening jobs…</p>}><RenderQueue /></Suspense></Route>
         <Route path="/sessions" component={Sessions} />
         <Route path="/sessions/new" component={NewSession} />
         <Route path="/projects/:id/estimates">
           <Suspense fallback={<p role="status" className="p-8">Opening project estimates…</p>}><ProjectEstimates /></Suspense>
         </Route>
-        <Route path="/projects/:id" component={ProjectDetail} />
+        <Route path="/projects/:id"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening the project…</p>}><ProjectDetail /></Suspense></Route>
         <Route path="/studio/:id">
           <Suspense
             fallback={
@@ -138,12 +139,12 @@ function Router() {
           </Suspense>
         </Route>
         <Route path="/apps" component={AppsPage} />
-        <Route path="/files" component={FilesPage} />
+        <Route path="/files"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening files…</p>}><FilesPage /></Suspense></Route>
         <Route path="/settings" component={SettingsPage} />
         <Route path="/help">
           <Suspense fallback={<p role="status" className="p-6 text-sm">Opening help…</p>}><HelpPage /></Suspense>
         </Route>
-        <Route path="/tasks" component={TasksPage} />
+        <Route path="/tasks"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening tasks…</p>}><TasksPage /></Suspense></Route>
         {/* Speaking and sketching a brief are part of New scene now; old links open it there. */}
         <Route path="/voice"><NewSceneRoute input={{ brief: "", speak: true }} /></Route>
         <Route path="/draw">{photoSource(window.location.search)

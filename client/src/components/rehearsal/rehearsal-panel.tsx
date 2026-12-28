@@ -5,6 +5,7 @@
  * review pins to `review`, and the clock is injectable. Wiring it into Studio
  * belongs to the Studio shell owner.
  */
+import { lightLevels } from "@/lib/light-levels";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { Scene } from "@shared/scene";
 import { reviewStops } from "@shared/review-stops";
@@ -136,6 +137,13 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
     sync();
     setMessage({ text: `Opened ${cue.label || cue.id} at ${formatTimecode(at, transport.score.frameRate)}`, kind: 'status' });
   }, [visitCue]);
+
+  // Once started, the 3D view shows the lights at the playhead; at the very start and on closing it shows their saved levels.
+  const lightsFollow = (playing || tick > 0) && score.tracks.some((t) => t.target.kind === "light" && t.param === "intensity");
+  useEffect(() => {
+    lightLevels.set(lightsFollow ? new Map(playback.current.sample(tick).filter((v) => v.target.kind === "light" && v.param === "intensity").map((v) => [v.target.id, Math.min(1, Math.max(0, v.value))])) : null);
+  }, [lightsFollow, tick, score]);
+  useEffect(() => () => lightLevels.set(null), []);
 
   const stop = stops.find((s) => s.id === stopId);
   const lightFor = () => {

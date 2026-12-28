@@ -575,6 +575,11 @@ function conforms(schema: Record<string, unknown>, value: unknown): boolean {
     if (typeof schema.minLength === "number" && value.length < schema.minLength) return false;
     if (typeof schema.maxLength === "number" && value.length > schema.maxLength) return false;
   }
+  if (typeof value === "number") {
+    if (typeof schema.minimum === "number" && value < schema.minimum) return false;
+    if (typeof schema.exclusiveMinimum === "number" && value <= schema.exclusiveMinimum) return false;
+    if (typeof schema.maximum === "number" && value > schema.maximum) return false;
+  }
   if (kind === "object" && value !== null && schema.properties) {
     const props = schema.properties as Record<string, Record<string, unknown>>;
     const v = value as Record<string, unknown>;
@@ -594,6 +599,10 @@ describe("scene tools registry", () => {
     add: {
       good: [{ kind: "wall", name: "W", position: { x: 0, y: 1, z: 0 }, size: { width: 1, depth: 1, height: 1 } }],
       bad: [{ kind: "spaceship", name: "W", position: { x: 0, y: 1, z: 0 }, size: { width: 1, depth: 1, height: 1 } }, { kind: "wall", name: "W" }],
+    },
+    "place equipment": {
+      good: [{ type: "lighting-bar" }, { type: "projector", id: "p", name: "Main", on: "s", turn: 10, position: { x: 0, y: 1, z: 0 } }, { type: "led-screen", size: { width: 4, depth: 0.1, height: 2 } }],
+      bad: [{}, { type: "spaceship" }, { type: "truss", length: 6 }, { type: "speaker-point", side: "top" }, { type: "truss", size: { width: 0, depth: 1, height: 1 } }, { type: "truss", turn: 400 }, { type: "light-wash", along: -1 }],
     },
     remove: { good: [{ id: "a" }], bad: [{}, { id: "a", why: "x" }] },
     regenerate: { good: [{ id: "a" }, { id: "a", quality: "final", prompt: "oak frame" }], bad: [{ id: "a", quality: "ultra" }, { id: "" }] },
@@ -619,7 +628,7 @@ describe("scene tools registry", () => {
       }
       expect(opTypes).toContain(t.operation);
       expect(t.spendsCredits).toBe(false);
-      const op = t.toOp!(samples[t.name].good[0] as never, () => "new-id");
+      const op = t.toOp!(samples[t.name].good[0] as never, () => "new-id", scene);
       expect(op.type).toBe(t.operation);
       expect(operationSchema.safeParse(op).success).toBe(true);
     }
@@ -627,5 +636,85 @@ describe("scene tools registry", () => {
     const anyOf = (COMMAND_JSON_SCHEMA.properties.calls.items as { anyOf: { properties: { input: unknown } }[] }).anyOf;
     expect(anyOf.map((a) => a.properties.input)).toEqual(sceneTools.map((t) => t.jsonSchema));
     expect(findTool("move")!.input).toBe(sceneTools[0].input);
+  });
+});
+
+describe("placing equipment (#1154)", () => {
+  const rig = [
+    { tool: "place equipment", input: { type: "lighting-bar", id: "bar" } },
+    { tool: "place equipment", input: { type: "light-fresnel", id: "f1", on: "bar" } },
+    { tool: "place equipment", input: { type: "light-fresnel", id: "f2", on: "bar" } },
+  ];
+  const rowCalls = (rows: PlanRow[]) => rows.map((r) => (r.kind === "choice" ? null : r.call));
+
+  it("refuses equipment under the id of an object the same request removes, in either order", () => {
+    const id = scene.objects[0].id, calls = [{ tool: "remove", input: { id } }, { tool: "place equipment", input: { type: "led-screen", id } }];
+    for (const order of [calls, [...calls].reverse()]) {
+      const { rows } = planCommands(scene, order, null, { regenerateCredits: () => 0 });
+      expect(rows.find((r) => r.kind !== "choice" && r.tool === "place equipment")).toMatchObject({ kind: "blocked", reason: "Object id already exists" });
+    }
+  });
+
+  it("hangs lights on a bar from the same request, applies them as one batch and undoes them", async () => {
+    reply = { calls: rig };
+    const { body } = await propose("add a lighting bar with two fresnels");
+    expect(body.rows.map((r) => r.kind)).toEqual(["operation", "operation", "operation"]);
+    // Where each one goes is written into the call.
+    expect(body.rows[2]).toMatchObject({ call: { input: { on: "bar", along: 1.25, name: "fresnel 2" } } });
+    const res = await apply(rowCalls(body.rows), "add a lighting bar with two fresnels");
+    expect(res.status).toBe(201);
+    const { command } = (await res.json()) as { command: { id: string; batchRevision: number } };
+    const after = await getScene(user, scene.id);
+    expect(command.batchRevision).toBe(scene.revision + 1);
+    for (const [i, id] of ["f1", "f2"].entries()) {
+      const row = body.rows[i + 1];
+      const added = after.objects.find((o) => o.id === id)!;
+      expect(added.kind).toBe("fixture");
+      expect(row.kind === "operation" && row.op?.type === "add" && row.op.object.position).toEqual(added.position);
+    }
+    expect((await call(`/api/commands/${command.id}/undo`, json("POST", {}))).status).toBe(200);
+    expect((await getScene(user, scene.id)).objects.map((o) => o.id)).toEqual(scene.objects.map((o) => o.id));
+  });
+
+  it("moves nothing when a row is unchecked, and refuses a light whose bar was", async () => {
+    reply = { calls: rig };
+    const { body } = await propose("add a lighting bar with two fresnels");
+    const [bar, , second] = rowCalls(body.rows);
+    const orphan = await apply([second]);
+    expect(orphan.status).toBe(422);
+    expect(await orphan.text()).toContain("Object not found: bar");
+    expect((await getScene(user, scene.id)).revision).toBe(scene.revision);
+    expect((await apply([bar, second])).status).toBe(201);
+    expect((await getScene(user, scene.id)).objects.find((o) => o.id === "f2")!.params).toMatchObject({ offset: 1.25 });
+  });
+
+  it("hangs a light on a bar the same request moves, in either order", async () => {
+    reply = { calls: rig.slice(0, 1) };
+    expect((await apply(rowCalls((await propose("a bar")).body.rows))).status).toBe(201);
+    const bar = (await getScene(user, scene.id)).objects.find((o) => o.id === "bar")!;
+    const move = { tool: "move", input: { id: "bar", position: { ...bar.position, y: bar.position.y - 2 } } }, light = rig[1];
+    for (const calls of [[move, light], [light, move]]) {
+      reply = { calls };
+      const { body } = await propose("lower the bar and add a light");
+      // The rows keep the order of the request.
+      expect(body.rows.map((r) => r.kind === "operation" && r.tool)).toEqual(calls.map((c) => c.tool));
+      const done = await apply(rowCalls(body.rows));
+      expect(done.status).toBe(201);
+      const after = await getScene(user, scene.id), at = (id: string) => after.objects.find((o) => o.id === id)!.position;
+      expect(at("bar").y).toBeCloseTo(bar.position.y - 2, 9);
+      expect(at("f1").y).toBeCloseTo(at("bar").y - 0.25, 9);
+      const { command } = (await done.json()) as { command: { id: string } };
+      expect((await call(`/api/commands/${command.id}/undo`, json("POST", {}))).status).toBe(200);
+    }
+  });
+
+  it("shows why a piece cannot be placed, and waits when it names an unclear object", () => {
+    const plan = (input: object, ambiguity: { phrase: string; candidates: string[] } | null = null) =>
+      planCommands(scene, [{ tool: "place equipment", input }], ambiguity, { regenerateCredits: () => 0 });
+    expect(plan({ type: "light-wash" }).rows[0]).toMatchObject({ kind: "blocked", reason: "A light needs a lighting bar or truss. Add one first." });
+    expect(plan({ type: "light-wash", on: "truss" }).rows[0]).toMatchObject({ kind: "blocked", reason: "Ring truss is not a lighting bar" });
+    const unclear = plan({ type: "seating", on: "platform-a" }, { phrase: "the platform", candidates: ["platform-a", "platform-b"] });
+    expect(unclear.rows.map((r) => r.kind)).toEqual(["choice"]);
+    expect(unclear.discarded).toBe(1);
   });
 });
