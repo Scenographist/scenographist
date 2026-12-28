@@ -3,8 +3,8 @@
  * cylinder; what they meet are boxes turned the way they stand: walls with
  * their doors cut out, stairs as steps, ramps and raked floors as slopes, and
  * native assets. Rooms drawn as volumes are space, not solids. A generated
- * model is its box. Game's own Blockout walk keeps collision.ts, which matches
- * the colliders it exports.
+ * model is its box. Falling and jumping are in play.ts. The colliders a game export
+ * writes are in collision.ts: there a stair is one box and a drawn volume is solid.
  * A look at the scene from inside, not an accessibility or egress check.
  */
 import { composeNativeWorld, NATIVE_COMPOSITION_KEY } from "../../native/composition";
@@ -18,11 +18,12 @@ import { gamesSettings } from "./schema";
 
 /** A standing adult, unhurried; a game scene uses its own player metrics. */
 export const WALKER = { capsuleHeight: 1.8, capsuleRadius: 0.25, stepHeight: 0.25, eyeHeight: 1.6, slopeLimit: 45, speed: 1.4, fast: 3 };
-export type Walker = typeof WALKER;
+/** `jump` is how high, and how wide a gap from edge to edge at full speed. Only a game's player jumps. */
+export type Walker = typeof WALKER & { jump?: { height: number; distance: number } };
 export function walkerFor(scene: Pick<Scene, "discipline" | "settings">): Walker {
   if (scene.discipline !== "game") return WALKER;
-  const { capsuleHeight, capsuleRadius, stepHeight, eyeHeight, slopeLimit, runSpeed } = gamesSettings(scene);
-  return { capsuleHeight, capsuleRadius, stepHeight, eyeHeight, slopeLimit, speed: runSpeed / 2, fast: runSpeed };
+  const { capsuleHeight, capsuleRadius, stepHeight, eyeHeight, slopeLimit, runSpeed, jumpHeight, jumpDistance } = gamesSettings(scene);
+  return { capsuleHeight, capsuleRadius, stepHeight, eyeHeight, slopeLimit, speed: runSpeed / 2, fast: runSpeed, jump: { height: jumpHeight, distance: jumpDistance } };
 }
 
 /** An upright box, turned in plan: `u` and `v` are its two directions there. Its top may slope. */
@@ -183,11 +184,26 @@ function stand(x: number, y: number, z: number, list: WalkSolid[], who: Walker, 
 const within = (bounds: Scene["bounds"], p: { x: number; z: number }) => ({
   x: Math.min(bounds.width / 2, Math.max(-bounds.width / 2, p.x)), z: Math.min(bounds.depth / 2, Math.max(-bounds.depth / 2, p.z)) });
 
-/** One move, sliding along what is in the way instead of stopping dead. The same `p` when nothing moved. */
-export function walkStep(p: Vec3, move: { x: number; z: number }, list: WalkSolid[], who: Walker, bounds: Scene["bounds"]): Vec3 {
+/** The highest thing under a body whose feet are at `y`, or the floor. */
+export function groundUnder(p: Vec3, list: WalkSolid[], who: Walker): number {
+  return list.reduce((ground, s) => {
+    const at = nearest(s, p.x, p.z), top = tooSteep(s, who) ? highest(s) : at.top;
+    return at.away < who.capsuleRadius - EPS && top <= p.y + EPS ? Math.max(ground, top) : ground;
+  }, 0);
+}
+/** The lowest thing over a body's head, or Infinity. */
+export function ceilingOver(p: Vec3, list: WalkSolid[], who: Walker): number {
+  return list.reduce((low, s) => (s.low >= p.y + who.capsuleHeight - EPS && nearest(s, p.x, p.z).away < who.capsuleRadius - EPS ? Math.min(low, s.low) : low), Infinity);
+}
+/** What a move this long could meet. */
+export const solidsNear = (p: Vec3, far: number, list: WalkSolid[], who: Walker) =>
+  list.filter((s) => Math.hypot(s.x - p.x, s.z - p.z) <= s.halfU + s.halfV + far + who.capsuleRadius);
+
+/** One move, sliding along what is in the way instead of stopping dead. The same `p` when nothing moved. In the `air` the feet stay at their height. */
+export function walkStep(p: Vec3, move: { x: number; z: number }, list: WalkSolid[], who: Walker, bounds: Scene["bounds"], air = false): Vec3 {
   const far = Math.hypot(move.x, move.z);
   if (!far) return p;
-  const reach = far + who.capsuleRadius, close = list.filter((s) => Math.hypot(s.x - p.x, s.z - p.z) <= s.halfU + s.halfV + reach);
+  const close = solidsNear(p, far, list, who);
   // Short enough that no wall is thin enough to be stepped over.
   const n = Math.ceil(far / Math.max(0.01, Math.min(0.05, who.capsuleRadius / 2)));
   let at = p;
@@ -197,7 +213,7 @@ export function walkStep(p: Vec3, move: { x: number; z: number }, list: WalkSoli
       const to = within(bounds, { x: at.x + dx, z: at.z + dz });
       if (Math.hypot(to.x - at.x, to.z - at.z) < EPS) break;
       const ground = stand(to.x, at.y, to.z, close, who, at);
-      if ("y" in ground) { next = { ...to, y: ground.y }; break; }
+      if ("y" in ground) { next = { ...to, y: air ? p.y : ground.y }; break; }
       // What is left of the move along the face, or round the corner, that was met.
       const { outX, outZ } = nearest(ground.by, at.x, at.z), out = Math.hypot(outX, outZ);
       if (out < EPS) break;

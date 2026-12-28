@@ -18,8 +18,11 @@ and stepped platforms are solid boxes. "Stand at" moves you to a room or a saved
 view, and Seated lowers the eyes to 1.20 m without changing how you move. It saves
 nothing unless you choose "Save this view for reviewers", which adds a review stop
 (see `review-links.md`) and leaves the scene as it is. It is not an access or
-egress check. Game's Blockout
-keeps its own walk controls, with player metrics and markers. Export opens the existing frozen-revision dialog and returns
+egress check. Dragging the scene,
+or Page Up and Page Down, looks round; F names what is ahead within 2.5 m. Walking
+off a deck is a fall, and in a game scene J or Space jumps by the game's own
+settings. Game's Blockout uses the same controller (`shared/lens/games/play.ts`)
+and adds a minimap, a route and markers. Export opens the existing frozen-revision dialog and returns
 focus to its opener. No generation or
 quote is fabricated. Rehearse opens the existing score dock and focuses its
 contents at desktop and phone widths. A score with playable cues remains a
