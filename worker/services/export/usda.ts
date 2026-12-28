@@ -7,6 +7,7 @@
  * shared cameras.usda. Each layer states its own provenance mark in
  * customLayerData; the manifest's fidelity for the file is the same mark.
  */
+import { equipmentText } from "../../../shared/equipment/record";
 import { surfaceMaterial, linearColor } from "../../../shared/materials";
 import type { Scene, SceneObject } from "../../../shared/scene";
 import { usdaStage, cameraPrim, uniqueNames, type UsdPrim } from "../../../shared/export/usd";
@@ -43,8 +44,13 @@ const ids = (o: SceneObject) => [
   { decl: "string scenographist:name", value: o.name },
   { decl: "string scenographist:provenance", value: o.provenance },
   { decl: "string scenographist:status", value: o.status },
+  ...(equipmentText(o) ? [{ decl: "custom string scenographist:equipment", value: equipmentText(o)! }] : []),
 ];
 
+/** A cable is a place with its settings and nothing drawn. */
+const cablePrims = (scene: Scene): UsdPrim[] => scene.objects.filter((o) => o.kind === "cable" && o.visible).map((o) => ({
+  type: "Xform", name: primName(o), attributes: [...ids(o), translate(o), { decl: "uniform token[] xformOpOrder", value: { raw: '["xformOp:translate"]' } }],
+}));
 export const layoutObjects = (scene: Scene) => drawnObjects(scene).filter((o) => !notBoxes.has(o.kind));
 export const assetObjects = (scene: Scene) => drawnObjects(scene).filter((o) => o.asset && o.kind !== "world");
 export const lightObjects = (scene: Scene) => drawnObjects(scene).filter((o) => o.kind === "fixture");
@@ -149,10 +155,10 @@ function wallMesh(cut: WallCut) {
   };
   const indices = faces.flatMap((f) => f.corners.map(at));
   const list = (values: number[][]) => `[${values.map((p) => `(${p.map((n) => Number(n.toPrecision(9))).join(", ")})`).join(", ")}]`;
-  const edge = (pick: (...n: number[]) => number) => [0, 1, 2].map((i) => pick(...points.map((p) => p[i])));
+  const edge = (pick: (a: number, b: number) => number) => [0, 1, 2].map((i) => points.reduce((m, p) => pick(m, p[i]), points[0][i]));
   return [
     { decl: "float3[] extent", value: { raw: list([edge(Math.min), edge(Math.max)]) } },
-    { decl: "int[] faceVertexCounts", value: { raw: `[${faces.map(() => 4).join(", ")}]` } },
+    { decl: "int[] faceVertexCounts", value: { raw: `[${faces.map((f) => f.corners.length).join(", ")}]` } },
     { decl: "int[] faceVertexIndices", value: { raw: `[${indices.join(", ")}]` } },
     { decl: "point3f[] points", value: { raw: list(points) } },
     { decl: "uniform token subdivisionScheme", value: "none" },
@@ -192,7 +198,7 @@ export function writeLayoutUsda(scene: Scene, look = false, cut = false): string
     }];
   }));
 
-  if (!names) return stage(scene, `Layout layer: every object as a box at its measured size${cuts?.walls.size ? ", walls cut by their openings" : ""}`, layerMarks.layout(scene), Array.from(prims.values()), "Layout");
+  if (!names) return stage(scene, `Layout layer: every object as a box at its measured size${cuts?.walls.size ? ", walls cut by their openings" : ""}`, layerMarks.layout(scene), [...Array.from(prims.values()), ...cablePrims(scene)], "Layout");
   const roots: string[] = [], children = new Map<string, string[]>();
   for (const o of objects) {
     if (o.parentId === null || !prims.has(o.parentId)) { roots.push(o.id); continue; }
@@ -209,7 +215,7 @@ export function writeLayoutUsda(scene: Scene, look = false, cut = false): string
       attributes: [{ decl: "custom string scenographist:groupFor", value: id }],
       children: [own, ...members.map(grouped)] };
   }
-  return stage(scene, "Layout boxes with authored hierarchy and palette preview", layerMarks.layout(scene), roots.map(grouped), "Layout");
+  return stage(scene, "Layout boxes with authored hierarchy and palette preview", layerMarks.layout(scene), [...roots.map(grouped), ...cablePrims(scene)], "Layout");
 }
 
 export function writeAssetsUsda(scene: Scene): string {

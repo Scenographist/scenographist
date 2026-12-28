@@ -1,3 +1,4 @@
+import { TYPED_EQUIPMENT } from "../../equipment/kinds";
 import { formatLengthIn, type DisplayUnits } from "../../units";
 // Plan, area table, section and clearances for the architecture and
 // interiors lens (#18). Pure; handoff-packages (#20) calls the same code.
@@ -338,7 +339,7 @@ function clipSegment(a: Vec2, b: Vec2, poly: Vec2[]): [number, number] | null {
 export function sectionCut(objects: SceneObject[], a: Vec2, b: Vec2) {
   const len = Math.hypot(b.x - a.x, b.z - a.z);
   const pieces: SectionPiece[] = [];
-  for (const o of objects.filter((o) => o.visible && o.kind !== "camera")) {
+  for (const o of objects.filter((o) => o.visible && o.kind !== "camera" && o.kind !== "cable")) {
     const hit = clipSegment(a, b, footprint(o));
     if (!hit) continue;
     const box = boxOf(o);
@@ -356,9 +357,9 @@ export function sectionCut(objects: SceneObject[], a: Vec2, b: Vec2) {
 }
 
 // --- Clearances ------------------------------------------------------------
-const structural = new Set([
+const structural = new Set<string>([
   "wall", "opening", "volume", "platform", "stair", "ramp", "column", "figure",
-  "camera", "fixture", "lighting_position", "seating_block", "masking", "led_wall", "part",
+  "camera", "fixture", "lighting_position", "seating_block", "masking", "led_wall", "part", ...TYPED_EQUIPMENT,
 ]);
 export const isFurniture = (o: SceneObject) =>
   !structural.has(o.kind) && !isWall(o) && !isRoom(o) && ["props", "set", "lights"].includes(o.group);
