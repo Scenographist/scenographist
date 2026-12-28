@@ -55,8 +55,8 @@ describe("metrics", () => {
     const { scores } = evaluate([rulesRunner], briefs());
     const by = Object.fromEntries(scores.map((s) => [s.briefId, s]));
     expect(by["heldout-venue-black-box"]).toMatchObject({ featuresRequested: 3, featuresCovered: 3, editSurvived: true, cueResiduals: [0] });
-    // A real baseline failure: the rules pack the platform and the seating with no gap.
-    expect(by["heldout-venue-black-box"].hardFailures).toEqual({ "min-clearance": 1 });
+    // Seating is placed in front of the stage since authored-rules/2; version 1 packed it against the platform.
+    expect(by["heldout-venue-black-box"].hardFailures).toEqual({});
     expect(by["heldout-game-corridor"]).toMatchObject({ featuresCovered: 3, hardFailures: {}, cueResiduals: [0] });
     expect(by["heldout-film-kitchen"]).toMatchObject({ featuresCovered: 3, cueResiduals: [0] });
     for (const s of scores) expect(s.editSurvived).toBe(true);
@@ -77,7 +77,7 @@ describe("metrics", () => {
     expect(scores.find((s) => s.briefId === "heldout-game-corridor")!.hardFailures).toEqual({ "route-order": 2 });
     expect(scores.find((s) => s.briefId === "heldout-film-kitchen")!.hardFailures).toEqual({ "missing-reference": 1 });
     expect(scores.find((s) => s.briefId === "heldout-film-kitchen")!.featuresCovered).toBe(2);
-    expect(summaries[0].hardFailures).toEqual({ "min-clearance": 1, "route-order": 2, "missing-reference": 1 });
+    expect(summaries[0].hardFailures).toEqual({ "route-order": 2, "missing-reference": 1 });
   });
 
   it("reports a cue timing residual in seconds against the fixture target", () => {
@@ -117,7 +117,7 @@ describe("pinned baseline (recorded responses)", () => {
   it("exports aggregates and a bounded set of sanitized failure examples", () => {
     const out = exportResults(evaluate([rulesRunner, pinned([])], briefs()), 2);
     expect(out).toMatchObject({ schema: "scenographist.corpus-evaluation/v1", fixtureOnly: true });
-    expect(out.summaries.map((s) => s.runner)).toEqual(["authored-rules/1", "recorded:@cf/example/pinned@2026-12-11.1"]);
+    expect(out.summaries.map((s) => s.runner)).toEqual(["authored-rules/2", "recorded:@cf/example/pinned@2026-12-11.1"]);
     expect(out.failureExamples.filter((f) => f.runner.startsWith("recorded:"))).toHaveLength(2);
     for (const f of out.failureExamples) expect(Object.keys(f).sort()).toEqual(["briefId", "domain", "kind", "message", "runner"]);
   });

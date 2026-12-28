@@ -15,6 +15,7 @@ import {
   type ProviderRun,
 } from "../services/capabilities";
 import { overrideProvider } from "../services/providers";
+import { quoteJob } from "../services/jobs";
 import { assistanceModel, overrideAssistanceModel, overrideRuntimePolicy, workersAiAllowedPolicy } from "../services/assistanceModels";
 import { COMMAND_MODEL } from "../services/sceneCommands";
 import { makeSuperAdmin, registerUser, request, requestAs, resetDatabase } from "./helpers";
@@ -240,6 +241,33 @@ describe("responses", () => {
       body: JSON.stringify({ mode: "3D", prompt: "a chair" }),
     });
     expect(generate.status).toBe(503);
+  });
+});
+
+describe("a provider with an end date (#1111)", () => {
+  const world = (at: string) => byId(evaluateCapabilities(envFor("staging"), [], new Date(at)).capabilities)["generation.world.worldlabs"];
+  it("is offered until that day and then names the alternative", () => {
+    expect(world("2027-01-07T23:59:59.999Z")).toMatchObject({ state: "available", reason: "ok" });
+    expect(world("2027-01-08T00:00:00.000Z")).toMatchObject({
+      state: "disabled", reason: "provider_ended", since: "2027-01-08", message: "World generation has ended. You can still add a scan of your own.",
+    });
+  });
+  it("refuses a new world and a retry's quote, and writes nothing", async () => {
+    await resetDatabase();
+    const user = await registerUser("world-ended@example.test"), scene = await createScene(user);
+    const restore = overrideProvider("worldlabs", { termsStatus: "confirmed", checkedOn: "2026-12-04", doc: "World Labs World API", endsOn: "2020-01-01" });
+    try {
+      const staging = envFor("staging");
+      const res = await app.fetch(new Request(`https://example.com/api/scenes/${scene.id}/worlds`, {
+        method: "POST", headers: { "Content-Type": "application/json", Cookie: user.cookie }, body: JSON.stringify({ source: "text", prompt: "a hall", quality: "draft" }),
+      }), staging);
+      expect(res.status).toBe(503);
+      expect(((await res.json()) as { details: unknown }).details).toEqual({ capability: "generation.world.worldlabs", reason: "provider_ended" });
+      expect(() => quoteJob(staging, { kind: "world", provider: "worldlabs", quality: "draft" } as never)).toThrow(/has ended/);
+      expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM generation_jobs").first("n")).toBe(0);
+    } finally {
+      restore();
+    }
   });
 });
 

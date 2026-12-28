@@ -11,7 +11,7 @@ import worker from "../index";
 import { registerAdapter, type PollResult, type ProviderAdapter } from "../services/adapters";
 import { evaluateCapabilities } from "../services/capabilities";
 import { jobEvidence, NO_RESERVATION, sweepJobCredits } from "../services/job-credits";
-import { cancelJob, insertJob, retryJob } from "../services/jobs";
+import { cancelJob, insertJob, retryJob, SCENE_GONE } from "../services/jobs";
 import { spendCeiling, studioJobs } from "../services/pricing";
 import { overrideProvider } from "../services/providers";
 import { recoveryReport } from "../services/recovery/consistency";
@@ -338,6 +338,16 @@ it("does not send a job that has no open reservation", async () => {
   expect(await deliver()).toEqual(["ack"]);
   expect(start).not.toHaveBeenCalled();
   expect(await env.DB.prepare("SELECT status, error, cost_credits FROM generation_jobs").first()).toEqual({ status: "failed", error: NO_RESERVATION, cost_credits: null });
+});
+
+it("ends a queued job whose scene was deleted for good, and gives its credits back once", async () => {
+  const { id } = await insert();
+  expect(await balance()).toEqual(HELD);
+  await env.DB.prepare("DELETE FROM scenes WHERE id = ?").bind(sceneId).run();
+  for (let i = 0; i < 2; i++) await deliver();
+  expect(start).not.toHaveBeenCalled();
+  expect(await env.DB.prepare("SELECT status, error FROM generation_jobs WHERE id = ?").bind(id).first()).toEqual({ status: "failed", error: SCENE_GONE });
+  expect([await balance(), await incurred(id)]).toEqual([FREE, 0]);
 });
 
 it("leaves a job finished by an earlier version as it is", async () => {
