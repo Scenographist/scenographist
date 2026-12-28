@@ -3,6 +3,8 @@ import { CLIENT_ERROR_LIMITS as LIMITS, CLIENT_ERROR_PATH, routeShape, type Clie
 /** Reports sent per page load; a crash loop must not become a request loop. */
 const MAX_REPORTS = 5;
 let sent = 0;
+/** Failures already sent: going back to a page whose file is missing is not a new one. */
+const seen = new Set<string>();
 
 /**
  * Which build of the app this page is running: the file name of its entry
@@ -44,12 +46,16 @@ export function clientErrorReport(error: unknown): ClientErrorReport {
  */
 export function reportClientError(error: unknown): void {
   if (sent >= MAX_REPORTS) return;
-  sent += 1;
   try {
+    const report = clientErrorReport(error);
+    const failure = JSON.stringify([report.name, report.message, report.stack]);
+    if (seen.has(failure)) return;
+    seen.add(failure);
+    sent += 1;
     void fetch(CLIENT_ERROR_PATH, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(clientErrorReport(error)),
+      body: JSON.stringify(report),
       credentials: "include",
       keepalive: true,
     }).catch(() => {});
@@ -61,4 +67,5 @@ export function reportClientError(error: unknown): void {
 /** For tests: start the per-page count again. */
 export function resetClientErrorReports(): void {
   sent = 0;
+  seen.clear();
 }

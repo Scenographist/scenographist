@@ -33,9 +33,11 @@ import materialRoutes from "./routes/materials";
 import authRoutes from "./routes/auth";
 import adminRoutes from "./routes/admin";
 import fleetRoutes from "./routes/fleet";
+import { requestSize } from "./middleware/bodyLimit";
 import { requireSameOriginJson, requireSuperAdmin } from "./middleware/admin";
 import { telemetry, pruneTelemetry } from "./middleware/telemetry";
 import { recoverExports } from "./services/export/dispatch";
+import { sweepJobCredits } from "./services/job-credits";
 import { sweepQuarantine } from "./services/quarantine-sweep";
 import { sweepRevocations } from "./services/withdrawals";
 import projectRoutes from "./routes/projects";
@@ -48,6 +50,7 @@ import billingRoutes from "./routes/billing";
 import generationRoutes from "./routes/generation";
 import dressRoutes from "./routes/dress";
 import takeRoutes from "./routes/takes";
+import sceneFromTakeRoutes from "./routes/scene-from-take";
 import publicationRoutes from "./routes/publications";
 import { createCommandRoutes } from "./routes/commands";
 import requests from "./routes/requests";
@@ -122,6 +125,7 @@ export function createApp(
    * unless someone remembered to add a check, and nobody ever did.
    */
   app.use("/api/*", requireAuth);
+  app.use("/api/*", requestSize);
   app.use("/api/*", requireShownAccount);
 
   /**
@@ -216,6 +220,7 @@ export function createApp(
   app.route("/", materialRoutes);
   app.route("/", dressRoutes);
   app.route("/", takeRoutes);
+  app.route("/", sceneFromTakeRoutes);
   app.route("/", publicationRoutes);
   app.route("/", createCommandRoutes(commandModel));
   app.route("/", requests);
@@ -264,6 +269,8 @@ export default {
     ctx.waitUntil(pruneTelemetry(env,controller.scheduledTime).catch(cronFailure("Telemetry retention failed","pruneTelemetry",run)));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
     ctx.waitUntil(recoverExports(env).catch(cronFailure("Export recovery sweep failed","recoverExports",run)));
+    // Jobs whose credit settlement was interrupted (#360).
+    ctx.waitUntil(sweepJobCredits(env,controller.scheduledTime).catch(cronFailure("Job credit sweep failed","sweepJobCredits",run)));
     // Private copies of uploads that nothing needs any more (#363).
     ctx.waitUntil(sweepQuarantine(env,controller.scheduledTime).catch(cronFailure("Quarantine sweep failed","sweepQuarantine",run)));
     ctx.waitUntil(sweepRevocations(env,controller.scheduledTime).catch(cronFailure("Withdrawal sweep failed","sweepRevocations",run)));

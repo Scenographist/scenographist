@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Scene, SceneObject } from "@shared/scene";
 import { EXPERIENCE_KEY, newExperience } from "@shared/lens/experience/saved";
+import { PLAYBACK_SETTINGS_KEY } from "@shared/playback/score";
+import { seconds } from "@shared/playback/ticks";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient } from "@/lib/queryClient";
 import { SceneWalk } from "./scene-walk";
@@ -25,7 +27,7 @@ const scene: Scene = { id: "walk-scene", projectId: "project", title: "Synthetic
 
 type Stop = { id: string; name: string; position: { x: number; y: number; z: number }; target: { x: number; y: number; z: number }; fov: number | null; takeId: null };
 const stop = (id: string, name: string, x: number, y: number, z: number, target = { x: x + 3, y, z }): Stop => ({ id, name, position: { x, y, z }, target, fov: null, takeId: null });
-let stored: Stop[], calls: { method: string; body?: { viewpoints: Partial<Stop>[] } }[], intercept: ((method: string) => Response | Promise<Response> | undefined) | null;
+let stored: Stop[], calls: { method: string; body?: { revision?: string; viewpoints: Partial<Stop>[] } }[], intercept: ((method: string) => Response | Promise<Response> | undefined) | null;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 beforeEach(() => {
@@ -41,7 +43,7 @@ beforeEach(() => {
     const instead = await intercept?.(method);
     if (instead) return instead;
     if (method === "PUT") stored = body.viewpoints.map((v: Stop, i: number) => ({ ...v, fov: v.fov ?? null, id: v.id ?? `vp-new-${i}`, takeId: null }));
-    return json({ viewpoints: stored, cameras: [] });
+    return json({ viewpoints: stored, cameras: [], revision: stored.map((v) => v.id).join() });
   }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -149,17 +151,21 @@ it("says who will see a view before saving it, then adds it after the others", a
   await standAt("From a seat");
 });
 
-it("says when another tab replaced the list, and saves on the next try", async () => {
+it("keeps the name when the list was changed somewhere else, and adds the view to the new list on the next try", async () => {
   walk();
   await waitFor(() => expect(calls).toHaveLength(1));
   fireEvent.click(screen.getByRole("button", { name: "Save this view for reviewers" }));
-  let written = false;
-  intercept = (method) => { if (written) { stored = []; written = false; intercept = null; } else if (method === "PUT") written = true; return undefined; };
+  fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "From a seat" } });
+  // Another tab saves between this walk's read and its write.
+  intercept = (method) => { if (method !== "PUT") return undefined; intercept = null; stored = [stop("vp-other", "From the other tab", 1, 1.6, 4)]; return json({ error: "The list was changed somewhere else in the meantime." }, 409); };
   fireEvent.click(screen.getByRole("button", { name: "Save view" }));
-  expect((await screen.findByRole("alert")).textContent).toContain("The view is missing");
+  expect((await screen.findByRole("alert")).textContent).toBe("The view was not saved. The list was changed somewhere else in the meantime. Save it again to add it to the new list.");
+  expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("From a seat");
   fireEvent.click(await screen.findByRole("button", { name: "Save view" }));
   await screen.findByText(/is saved\. Reviewers can choose it/);
-  expect(stored).toHaveLength(1);
+  expect(stored.map((v) => v.name)).toEqual(["From the other tab", "From a seat"]);
+  // Each save names the list it was made from.
+  expect(puts().map((c) => c.body!.revision)).toEqual(["", "vp-other"]);
 });
 
 it("never says a refused, unanswered or full save worked", async () => {
@@ -315,6 +321,22 @@ it("names what is ahead with F or its button, until the next step", async () => 
   expect(screen.queryByTestId("scene-walk-ahead")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "What is ahead?" }));
   expect(screen.getByTestId("scene-walk-ahead").textContent).toMatch(/Nothing is within reach|Ticket desk/);
+});
+
+it("walks where a cue has put things, not where the scene has them", async () => {
+  // The screen stands right in front, and the score begins with it 5 m to the side.
+  const score = { version: 1, frameRate: { num: 25, den: 1 }, durationTicks: seconds(60), loop: null,
+    tracks: [{ id: "aside", target: { kind: "object", id: "Screen" }, param: "move-x", base: 5 }],
+    cues: [{ id: "end", label: "End", order: 0, trigger: { type: "time", at: seconds(50) }, changes: [] }] };
+  walk({ scene: { ...scene, settings: { [PLAYBACK_SETTINGS_KEY]: score }, objects: [box("Screen", { position: { x: 0, y: 1, z: 4 }, size: { width: 4, height: 2, depth: 0.2 } })] } });
+  const start = view().position.z;
+  fireEvent.keyDown(window, { key: "w" });
+  await new Promise((r) => setTimeout(r, 900));
+  expect(view().position.z).toBeGreaterThan(4.3);
+  fireEvent.click(screen.getByRole("button", { name: "Play cues" }));
+  await waitFor(() => expect(view().position.z).toBeLessThan(3.8), { timeout: 3000 });
+  expect(start).toBe(5);
+  fireEvent.keyUp(window, { key: "w" });
 });
 
 it("jumps with J, Space off a button, and the Jump button, only in a game scene", async () => {

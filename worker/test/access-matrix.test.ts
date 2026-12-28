@@ -105,6 +105,8 @@ const ACCESS: Record<string, Access> = {
   "GET /api/admin/grants": "admin",
   "POST /api/admin/grants": "admin",
   "POST /api/admin/grants/:userId/revoke": "admin",
+  "GET /api/admin/credits/held": "admin",
+  "POST /api/admin/credits/settle": "admin",
   "POST /api/admin/users/:userId/end-access": "admin",
   "GET /api/admin/world-copies": "admin",
   "POST /api/admin/world-copies": "admin",
@@ -276,6 +278,7 @@ const ACCESS: Record<string, Access> = {
   "POST /api/deleted/scenes/:id/restore": "owner",
   "POST /api/takes/:id/restore": "owner",
   "POST /api/takes/:id/branch": "owner",
+  "POST /api/takes/:id/scene": "owner",
   "POST /api/takes/:id/approve": "owner",
   "GET /api/takes/:id/diff/:other": "owner",
   "GET /api/takes/:id/components/:other": "owner",
@@ -554,6 +557,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "PUT /api/tasks/:id/active-sprint": { sprintId: f.sprint },
     "PATCH /api/breakdowns/:id": { header: { period: "changed", mood: "", palette: [], performerCount: 0 } },
     "PATCH /api/takes/:id": { name: "changed" },
+    "POST /api/takes/:id/scene": { requestId: crypto.randomUUID(), title: "changed" },
     "PUT /api/scenes/:id": { baseRevision: revision, objects: [] },
     "POST /api/scenes/:id/ops": { baseRevision: revision, ops: [{ type: "remove", id: "wall" }] },
     "POST /api/scenes/:id/commands/propose": { instruction: "changed" },
@@ -767,6 +771,7 @@ describe("another user's ids inside an own request", () => {
       [`/api/takes/${mine.take}/components/${a.take}`],
       [`/api/takes/${a.take}/components/${mine.take}`],
       [`${own}/viewpoints?takeId=${a.take}`],
+      [`/api/dashboard/scenes?project=${a.project}`],
       [`${own}/calibrated-layout/preview`, json("POST", footprint(a.file))],
     ];
     const answered: string[] = [];
@@ -1027,7 +1032,8 @@ describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => 
     for (const table of KEPT)
       expect(back[table], table).toEqual(rows[table]);
     expect((await send(`/api/review/${a.linkToken}`)).status).toBe(200);
-  });
+    // Every owner route, one after another, twice over: 2 to 6 seconds on a CI machine.
+  }, 15_000);
 });
 
 describe("the owner, with the same requests", () => {
