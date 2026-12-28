@@ -8,6 +8,7 @@ import {
   type MutableRefObject,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { ErrorBoundary, lazyRoute, PartUnavailable } from "@/components/error-boundary";
 import { useLocation } from "wouter";
 import {
   Sheet,

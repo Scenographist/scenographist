@@ -71,6 +71,8 @@ interface CreditBalance {
   available: number | null;
   reserved: number | null;
   spent: number | null;
+  /** Requests whose outcome is unknown. Their credits stay reserved. */
+  held?: { count: number };
 }
 
 function WorkspaceCredits() {
@@ -85,6 +87,9 @@ function WorkspaceCredits() {
       <div><dt>Reserved</dt><dd>{creditAmount(balance.data.reserved)}</dd></div>
       <div><dt>Spent</dt><dd>{creditAmount(balance.data.spent)}</dd></div>
     </dl>}
+    {!!balance.data?.held?.count && <p className="text-sm text-muted-foreground" data-testid="text-held-credits">
+      {balance.data.held.count === 1 ? "1 request" : `${balance.data.held.count} requests`} did not finish. We do not know the outcome, so the credits stay reserved until it is checked. Nothing runs again.
+    </p>}
   </section>;
 }
 
@@ -473,7 +478,7 @@ export default function SettingsPage() {
             </Destination>
 
             <Destination title="Conversations" href="/projects" action="Open Projects" testId="link-manage-conversations">
-              Delete a conversation from its project, under Project options. It is deleted at once and cannot be restored.
+              From a project, choose Open conversations. Delete conversation is there, under Project options. It is deleted at once and cannot be restored.
             </Destination>
 
             <Separator />

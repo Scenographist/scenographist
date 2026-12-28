@@ -58,6 +58,17 @@ export function venueObjects(): SceneObjectInput[] {
   return out;
 }
 
+/** The same hall with chairs added in a grid until it holds `count` objects. */
+export function hallObjects(count: number): SceneObjectInput[] {
+  const out = venueObjects();
+  for (let i = 0; out.length < count; i++)
+    out.push(box(`chair-${i + 1}`, {
+      name: `Chair ${i + 1}`, group: 'props', role: 'seat',
+      position: { x: -13 + (i % 40) * 0.65, y: 0.4, z: 7.5 + Math.floor(i / 40) * 0.28 }, size: { width: 0.4, height: 0.8, depth: 0.2 },
+    }));
+  return out;
+}
+
 /**
  * A deliberately large GLB: an n × n height-field grid, 2n² triangles with
  * 32-bit indices. n = 700 gives 980,000 triangles and about 17.7 MB, under
