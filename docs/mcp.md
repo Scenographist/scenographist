@@ -62,9 +62,10 @@ can decide whether to proceed. This guard adds no 2026/OAuth conformance claim.
 ### Tools
 
 `tools/list` is built from the #11 registry in `shared/scene-tools.ts`: `move`,
-`resize`, `rotate`, `set_material` (with optional `partId`), `add`, `remove`
-and `regenerate`. The old name `set material` is still accepted in `tools/call`,
-in `submit_ops` and in stored proposals, but is not listed: some assistants
+`resize`, `rotate`, `set_material` (with optional `partId`), `add`,
+`place_equipment` (see [equipment](equipment.md)), `remove`
+and `regenerate`. The old names `set material` and `place equipment` are still accepted in `tools/call`,
+in `submit_ops` and in stored proposals, but are not listed: some assistants
 refuse a tool name with a space. The scene operation is still `set material`. Each tool's `inputSchema` is that tool's `jsonSchema` with one
 property added, `sceneId` (required); `worker/test/mcp.test.ts` checks the
 names and schemas are equal. The MCP tools beside them:

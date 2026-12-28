@@ -4,7 +4,7 @@
  * and the remote MCP server (#21) will expose the same list. Nothing here is
  * specific to the rail's interface.
  *
- * Six tools wrap the matching #3 operation from shared/scene.ts; regenerate is
+ * Seven tools wrap an #3 operation from shared/scene.ts; regenerate is
  * the only tool that is not an operation and starts a job through the #9 jobs
  * service. Lengths are metres and rotations degrees, as in the scene document.
  *
@@ -16,11 +16,13 @@ import { z } from "zod";
 import {
   blockoutKinds,
   operationSchema,
+  type Scene,
   type SceneObject,
   type SceneOp,
 } from "./scene";
 import { primitiveDefaults, primitiveGroup } from "./blockout-geometry";
 import { UNDRESSED_KINDS, qualitySchema } from "./dress";
+import { PLACEABLE, placeComponent, placeInputSchema, type PlaceInput } from "./equipment/place";
 
 type JsonSchema = Record<string, unknown>;
 
@@ -49,6 +51,8 @@ const sizeJson: JsonSchema = {
   required: ["width", "depth", "height"],
   additionalProperties: false,
 };
+const coordinate = { type: "number", minimum: -10000, maximum: 10000 };
+const span = { type: "number", exclusiveMinimum: 0, maximum: 1000 };
 const object = (properties: Record<string, unknown>, required: string[]) => ({
   type: "object",
   properties,
@@ -91,13 +95,13 @@ export interface SceneTool<S extends z.ZodTypeAny = z.ZodTypeAny, N extends stri
   spendsCredits: boolean;
   /** The #3 operation type it wraps; null for regenerate. */
   operation: SceneOp["type"] | null;
-  /** Build the #3 operation; absent for regenerate. */
-  toOp?: (input: z.infer<S>, newId: () => string) => SceneOp;
+  /** Build the #3 operation; absent for regenerate. Only placing equipment reads the scene. */
+  toOp?: (input: z.infer<S>, newId: () => string, scene: Pick<Scene, "objects" | "bounds">) => SceneOp;
 }
 
 /** Typed while declared; stored with its input erased so the list is uniform. */
 function tool<S extends z.ZodTypeAny, N extends string>(t: SceneTool<S, N>) {
-  return t as unknown as SceneTool<z.ZodTypeAny, N> & { toOp?: (input: any, newId: () => string) => SceneOp };
+  return t as unknown as SceneTool<z.ZodTypeAny, N> & { toOp?: (input: any, newId: () => string, scene: Pick<Scene, "objects" | "bounds">) => SceneOp };
 }
 
 export const sceneTools = [
@@ -192,6 +196,31 @@ export const sceneTools = [
     },
   }),
   tool({
+    name: "place_equipment",
+    title: "Place stage equipment",
+    description:
+      "Add one piece of stage equipment, audience or camera with working defaults. Everything but type is optional. Lights hang on a lighting bar or truss (on), next to the last one unless along is given. A projector goes square to its projection surface (on) at throw distance. A loudspeaker takes a side. Seating, standing areas, loudspeakers and cameras turn to face the object in on. A hoist goes over on; a cable runs from on to to. Give an id to a piece that a later call names in on or to.",
+    input: placeInputSchema,
+    jsonSchema: object(
+      {
+        type: { type: "string", enum: [...PLACEABLE], description: "truss is a horizontal truss that carries lights; truss-tower stands" },
+        id: idJson,
+        name: { type: "string", minLength: 1, maxLength: 200 },
+        on: { ...idJson, description: "Id of the object this one belongs to" },
+        to: { ...idJson, description: "Id of a cable's other end" },
+        side: { type: "string", enum: ["left", "right"], description: "As the audience sees it, for a loudspeaker or masking leg" },
+        along: { type: "number", minimum: 0, maximum: 1000, description: "Metres from the left end of the bar, for a light" },
+        position: { ...vectorJson("Box centre in metres"), properties: { x: coordinate, y: coordinate, z: coordinate } },
+        turn: { type: "number", minimum: -360, maximum: 360, description: "Degrees about the vertical; 0 faces the audience" },
+        size: { ...sizeJson, description: "Box size in metres, for a bar, truss, screen or standing area" , properties: { width: span, depth: span, height: span } },
+      },
+      ["type"],
+    ),
+    spendsCredits: false,
+    operation: "add",
+    toOp: (i: PlaceInput, newId, scene) => ({ type: "add", object: placeComponent(scene, i, i.id ?? newId()) }),
+  }),
+  tool({
     name: "remove",
     title: "Remove object",
     description: "Remove an object from the scene.",
@@ -222,10 +251,10 @@ export const sceneTools = [
 export type SceneToolName = (typeof sceneTools)[number]["name"];
 export const sceneToolNames = sceneTools.map((t) => t.name) as [SceneToolName, ...SceneToolName[]];
 /**
- * Names used before #1284. Tools that were set up earlier and proposals that
+ * Names with a space, used before #1284. Tools that were set up earlier and proposals that
  * were stored earlier still send them, so they keep working. They are not listed.
  */
-export const TOOL_ALIASES: Readonly<Record<string, SceneToolName>> = { "set material": "set_material" };
+export const TOOL_ALIASES: Readonly<Record<string, SceneToolName>> = { "set material": "set_material", "place equipment": "place_equipment" };
 const currentName = (name: unknown) =>
   typeof name === "string" && Object.hasOwn(TOOL_ALIASES, name) ? TOOL_ALIASES[name] : name;
 export function findTool(name: string): SceneTool | undefined {
@@ -258,7 +287,7 @@ export const generateObjectTool = tool({
   ),
   spendsCredits: true,
   operation: "add",
-  toOp: ({ prompt: _prompt, quality: _quality, ...shape }, newId) => sceneTools.find((t) => t.name === "add")!.toOp!(shape, newId),
+  toOp: ({ prompt: _prompt, quality: _quality, ...shape }, newId, scene) => sceneTools.find((t) => t.name === "add")!.toOp!(shape, newId, scene),
 });
 
 /** A tool call as the model, the rail and the MCP server send it. */
@@ -285,6 +314,10 @@ export function parseToolCall(raw: unknown, connector = false): { tool: SceneToo
 export function callTarget(input: Record<string, unknown>) {
   return typeof input.id === "string" ? input.id : null;
 }
+
+/** Every object a call depends on: the one it changes, and the ones it places something on or connects. */
+export const callRefs = (input: Record<string, unknown>) =>
+  [input.id, input.on, input.to].filter((v): v is string => typeof v === "string");
 
 /** Compact listing sent to the model: no assets, notes or params. */
 export function sceneListing(objects: SceneObject[]) {

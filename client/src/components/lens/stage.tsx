@@ -1,15 +1,19 @@
+import { placeEquipment } from "@shared/equipment/catalogue";
+import { fixtureAt, fixtureNext, lightingBar, maskingPiece, nextPatch, seatingBlock } from "@shared/equipment/place";
+import { LIGHT_NOTICE, centreLux } from "@shared/lens/stage/light";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 // Stage lens (#16): sightlines and a light plot, in Light mode.
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ComponentProps } from "react";
-import type { SceneObject } from "@shared/scene";
+import type { Scene, SceneObject, SceneObjectInput, SceneOp } from "@shared/scene";
 import {
   PATCH_LIMITS,
   fixtureTypes,
+  gobos,
+  type Gobo,
   stageSettings,
   type FixtureParams,
   type LightingPositionParams,
   type MaskingParams,
-  type SeatingBlockParams,
   type StageSettings,
 } from "@shared/lens/stage/schema";
 import {
@@ -17,15 +21,17 @@ import {
   fixtureOnBar,
   patchTable,
   poolDiameter,
-  seatingBlockSize,
   sightlines,
+  isAudience,
+  isScreen,
+  seatName,
   summaryLine,
   wingsLine,
   type SeatResult,
   type SightlineResult,
 } from "@shared/lens/stage/sightlines";
-import { defaultBar, envelopeExceptions, exceptionList, playingAreaText } from "@shared/lens/stage/envelope";
-import { modeChannels, occupiedPatch, patchProblems, rigMvr } from "@shared/export/mvr";
+import { envelopeExceptions, exceptionList, playingAreaText } from "@shared/lens/stage/envelope";
+import { modeChannels, patchProblems, rigMvr } from "@shared/export/mvr";
 import { stagePlanPdf, stageSectionPdf } from "@shared/export/plans";
 import { Button } from "@/components/ui/button";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
@@ -33,49 +39,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { HANG_DROP, mountProblems, rehangOps } from "@shared/lens/stage/mounting";
 import type { InspectorSectionProps, PanelProps } from "@/components/studio/mode-panels";
-import { Footprints, NumberField, PlanSvg, Section, addObject, download, pts, setSetting, slug, useOverlay, useView, selectedStroke } from "./common";
+import { newId, Footprints, NumberField, PlanSvg, Section, download, pts, setSetting, slug, useOverlay, useView, selectedStroke } from "./common";
 
-const fixtureDefaults: Record<FixtureParams["type"], { beamAngle: number; colour: string; mode: string }> = {
-  profile: { beamAngle: 26, colour: "#fff1d6", mode: "1ch" },
-  fresnel: { beamAngle: 40, colour: "#ffe4b5", mode: "1ch" },
-  wash: { beamAngle: 50, colour: "#ffffff", mode: "1ch" },
-  "moving head": { beamAngle: 18, colour: "#e0f2fe", mode: "3ch" },
-};
-/** Next free DMX address after every slot in use, with room for `footprint` channels in one universe. */
-export function nextPatch(fixtures: FixtureParams[], footprint = 1) {
-  let end = 0;
-  for (const f of fixtures) for (const s of occupiedPatch(f)) end = Math.max(end, (s.universe - 1) * 512 + s.slot);
-  const room = 512 - (end % 512);
-  const next = end + 1 + (room < footprint ? room : 0);
-  return {
-    channel: fixtures.reduce((m, f) => Math.max(m, f.channel), 0) + 1,
-    universe: Math.floor((next - 1) / 512) + 1,
-    address: ((next - 1) % 512) + 1,
-  };
-}
-export function hangFixture(bar: SceneObject, offset: number, type: FixtureParams["type"], existing: FixtureParams[], index: number) {
-  const at = fixtureOnBar(bar, offset);
-  const d = fixtureDefaults[type];
-  const params: FixtureParams = {
-    type,
-    mode: d.mode,
-    ...nextPatch(existing, modeChannels(type).length),
-    colour: d.colour,
-    purpose: "",
-    positionId: bar.id,
-    offset,
-    focus: { x: at.x, y: 0, z: 0 },
-    beamAngle: d.beamAngle,
-  };
-  return addObject({
-    kind: "fixture",
-    group: "lights",
-    name: `${type} ${index}`,
-    params,
-    position: { x: at.x, y: at.y - HANG_DROP, z: at.z },
-    size: { width: 0.3, depth: 0.3, height: 0.4 },
-  });
-}
+export { nextPatch };
+const adding = (object: SceneObjectInput): SceneOp => ({ type: "add", object });
+export const hangFixture = (bar: SceneObject, offset: number, type: FixtureParams["type"], existing: FixtureParams[], index: number) => adding(fixtureAt(bar, offset, type, existing, index, newId("fixture")));
+export const hangNext = (scene: Pick<Scene, "objects">, bar: SceneObject, type: FixtureParams["type"], offset?: number) => adding(fixtureNext(scene, bar, type, newId("fixture"), offset));
+export const barOp = (scene: Scene, type: LightingPositionParams["type"] = "bar") => adding(lightingBar(scene, type, newId("lighting-position")));
+export const seatingOp = (scene: Scene) => adding(seatingBlock(scene, newId("seating-block")));
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; reason: string };
 
@@ -253,24 +224,8 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
     },
     [fixtures, selected],
   );
-  const addBar = () => {
-    const { width, height, z } = defaultBar(scene, bars.length);
-    onEdit([
-      addObject({
-        kind: "lighting_position",
-        group: "lights",
-        name: `LX ${bars.length + 1}`,
-        params: { type: "bar", label: `LX${bars.length + 1}`, length: width, height } satisfies LightingPositionParams,
-        position: { x: 0, y: height, z },
-        size: { width, depth: 0.1, height: 0.1 },
-      }),
-    ]);
-  };
-  const hang = (bar: SceneObject, type: FixtureParams["type"], offset?: number) => {
-    const length = (bar.params as LightingPositionParams).length;
-    const onBar = params.filter((f) => f.positionId === bar.id).length;
-    onEdit([hangFixture(bar, offset ?? Math.max(0, Math.min(length - 0.15, 0.5 + onBar * 0.75)), type, params, fixtures.length + 1)]);
-  };
+  const addBar = () => onEdit([barOp(scene)]);
+  const hang = (bar: SceneObject, type: FixtureParams["type"], offset?: number) => onEdit([hangNext(scene, bar, type, offset)]);
   const dropOnBar = (bar: SceneObject, e: React.DragEvent<SVGElement>) => {
     const type = e.dataTransfer.getData("application/x-fixture-type") as FixtureParams["type"];
     if (!fixtureTypes.includes(type)) return;
@@ -420,10 +375,12 @@ function LightPlot({ scene, selected, onSelect, onEdit, disabled }: PanelProps) 
   );
 }
 
+/** What the check looks at, and what else may stand in the way. */
+export interface SightlineView { targetId: string | null; rig: boolean; audience: boolean }
 type Progress = { done: number; total: number } | null;
-function runSightlines(objects: SceneObject[], settings: StageSettings, spacing: number, onProgress: (p: Progress) => void): { promise: Promise<SightlineResult>; cancel: () => void } {
+function runSightlines(objects: SceneObject[], settings: StageSettings, spacing: number, view: SightlineView, onProgress: (p: Progress) => void): { promise: Promise<SightlineResult>; cancel: () => void } {
   if (typeof Worker === "undefined") {
-    return { promise: Promise.resolve(sightlines(objects, settings, { spacing })), cancel: () => {} };
+    return { promise: Promise.resolve(sightlines(objects, settings, { spacing, ...view })), cancel: () => {} };
   }
   const worker = new Worker(new URL("./sightlines.worker.ts", import.meta.url), { type: "module" });
   const promise = new Promise<SightlineResult>((resolve, reject) => {
@@ -439,7 +396,7 @@ function runSightlines(objects: SceneObject[], settings: StageSettings, spacing:
       worker.terminate();
     };
   });
-  worker.postMessage({ objects, settings, spacing });
+  worker.postMessage({ objects, settings, spacing, view });
   return { promise, cancel: () => worker.terminate() };
 }
 const heat = (v: number) => (v >= 0.999 ? "#34d399" : v >= 0.75 ? "#a3e635" : v >= 0.5 ? "#fbbf24" : v >= 0.25 ? "#fb923c" : "#f87171");
@@ -455,7 +412,7 @@ export function seatView(seat: SeatResult["seat"], target: { x: number; y: numbe
       z: 0,
     },
     fov: 50,
-    label: `Row ${seat.row}, seat ${seat.number} · eye ${formatLength(seat.eye.y, undefined, 2)}`,
+    label: `${seatName(seat).replace("row", "Row")} · eye ${formatLength(seat.eye.y, undefined, 2)}`,
   };
 }
 
@@ -471,11 +428,15 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
   const [ringed, setRinged] = useState<number | null>(null);
   const seatRefs = useRef<(SVGCircleElement | null)[]>([]);
   const cancel = useRef<() => void>();
-  const blocks = scene.objects.filter((o) => o.kind === "seating_block");
+  const blocks = scene.objects.filter(isAudience), screens = scene.objects.filter((o) => isScreen(o as SceneObject));
+  const [targetId, setTargetId] = useState(""), [rig, setRig] = useState(false), [audience, setAudience] = useState(false);
+  const screen = screens.find((o) => o.id === targetId), looksAt = screen ? screen.name : "the acting area";
+  const who = blocks.some((o) => o.kind === "standing_area") ? "people" : "seats";
   const centre = useMemo(() => {
+    if (screen) return screen.position;
     const a = settings.actingArea;
     return { x: a.reduce((s, p) => s + p.x, 0) / a.length, y: settings.targetHeight, z: a.reduce((s, p) => s + p.z, 0) / a.length };
-  }, [settings]);
+  }, [settings, screen]);
   useView(seat ? seatView(seat.seat, centre) : null);
   // Recompute when the scene changes; stale results are cleared, not shown.
   useEffect(() => {
@@ -484,7 +445,7 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
     if (!blocks.length) return;
     setError("");
     setProgress({ done: 0, total: 1 });
-    const job = runSightlines(scene.objects, settings, 1, setProgress);
+    const job = runSightlines(scene.objects, settings, 1, { targetId: screen?.id ?? null, rig, audience }, setProgress);
     cancel.current = job.cancel;
     job.promise.then(
       (r) => {
@@ -498,54 +459,19 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
     );
     return () => job.cancel();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scene.revision]);
-  const addBlock = () => {
-    const p: SeatingBlockParams = {
-      section: String.fromCharCode(65 + blocks.length),
-      rows: 8,
-      seatsPerRow: 12,
-      rowSpacing: 0.9,
-      seatSpacing: 0.55,
-      floorLevel: 0,
-      risePerRow: 0.2,
-      eyeHeight: 1.15,
-      firstRow: "A",
-      firstSeat: 1,
-    };
-    const size = seatingBlockSize(p);
-    onEdit([
-      addObject({
-        kind: "seating_block",
-        group: "set",
-        name: `Seating ${p.section}`,
-        params: p,
-        position: { x: 0, y: size.height / 2, z: scene.bounds.depth / 2 + 1 + size.depth / 2 },
-        size,
-      }),
-    ]);
-  };
-  const addMasking = (type: MaskingParams["type"]) => {
-    const p: MaskingParams = type === "border" ? { type, width: scene.bounds.width, height: Math.min(1.5, scene.bounds.height) } : { type, width: Math.min(1.5, scene.bounds.width), height: Math.min(scene.bounds.height, 6) };
-    onEdit([
-      addObject({
-        kind: "masking",
-        group: "set",
-        name: type === "border" ? "Border" : "Leg",
-        params: p,
-        position: type === "border" ? { x: 0, y: scene.bounds.height - p.height / 2, z: 0 } : { x: -scene.bounds.width / 2 + p.width / 2, y: p.height / 2, z: 0 },
-        size: { width: p.width, depth: 0.05, height: p.height },
-      }),
-    ]);
-  };
+  }, [scene.revision, screen?.id, rig, audience]);
+  const addBlock = () => onEdit([seatingOp(scene)]);
+  const addStanding = () => onEdit([{ type: "add", object: placeEquipment(scene, "standing-area", newId("standing-area")) }]);
+  const addMasking = (type: MaskingParams["type"]) => onEdit([adding(maskingPiece(scene, type, newId("masking")))]);
   const lostIds = new Set(seat?.blockers ?? []);
   // A selected set piece highlights the seats it blocks.
-  const pieces = scene.objects.filter((o) => selected.includes(o.id) && o.kind !== "seating_block");
+  const pieces = scene.objects.filter((o) => selected.includes(o.id) && !isAudience(o));
   const blockedBy = new Set(pieces.map((o) => o.id));
   const blockedSeats = result ? result.seats.filter((r) => r.blockers.some((id) => blockedBy.has(id))) : [];
   const value = (r: SeatResult) => (metric === "acting" ? r.visible : 1 - r.wings);
   const seatLabel = (r: SeatResult) =>
     `${r.seat.section} ${r.seat.row}${r.seat.number}: ${
-      metric === "acting" ? `${Math.round(r.visible * 100)}% of the acting area` : `sees ${Math.round(r.wings * 100)}% of the wings`
+      metric === "acting" ? `${Math.round(r.visible * 100)}% of ${looksAt}` : `sees ${Math.round(r.wings * 100)}% of the wings`
     }`;
   // Seats in rows, for arrow-key movement: Left/Right along a row, Up/Down between rows.
   const rows = useMemo(() => {
@@ -593,6 +519,7 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
     <div className="space-y-2">
       <div className="flex flex-wrap gap-1">
         <Button size="sm" variant="outline" disabled={disabled} onClick={addBlock}>Add seating block</Button>
+        <Button size="sm" variant="outline" disabled={disabled} onClick={addStanding}>Add standing area</Button>
         <Button size="sm" variant="outline" disabled={disabled} onClick={() => addMasking("border")}>Add border</Button>
         <Button size="sm" variant="outline" disabled={disabled} onClick={() => addMasking("leg")}>Add leg</Button>
         <Button size="sm" variant={drawing ? "default" : "ghost"} disabled={disabled} onClick={() => setDrawing(drawing ? null : [])}>
@@ -621,28 +548,39 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
         disabled={disabled}
         onCommit={(v) => onEdit([setSetting("lens-stage", { ...settings, targetHeight: v })])}
       />
+      <div className="flex flex-wrap items-end gap-3 text-xs">
+        <label>
+          Look at
+          <select aria-label="Look at" className="mt-1 block border bg-background p-2" value={screen?.id ?? ""} onChange={(e) => setTargetId(e.target.value)}>
+            <option value="">Acting area</option>
+            {screens.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </select>
+        </label>
+        <label className="flex min-h-9 items-center gap-2"><input type="checkbox" checked={audience} onChange={(e) => setAudience(e.target.checked)} />People block the view</label>
+        <label className="flex min-h-9 items-center gap-2"><input type="checkbox" checked={rig} onChange={(e) => setRig(e.target.checked)} />Rig blocks the view</label>
+      </div>
       {progress && (
         <p role="status" className="text-xs">
-          Checking sightlines… {progress.done}/{progress.total} seats{" "}
+          Checking sightlines… {progress.done}/{progress.total} {who}{" "}
           <Button size="sm" variant="ghost" onClick={() => (cancel.current?.(), setProgress(null))}>Stop</Button>
         </p>
       )}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-      {result && <p className="text-xs" data-testid="sightline-summary">{summaryLine(result)}</p>}
-      <PlayingAreaNote scene={scene} kinds={["seating_block"]} />
-      {!blocks.length && <p className="text-xs text-muted-foreground">Add a seating block to check sightlines.</p>}
+      {result && <p className="text-xs" data-testid="sightline-summary">{summaryLine(result, screen ? `all of ${screen.name}` : undefined, who)}</p>}
+      <PlayingAreaNote scene={scene} kinds={["seating_block", "standing_area"]} />
+      {!blocks.length && <p className="text-xs text-muted-foreground">Add a seating block or a standing area to check sightlines.</p>}
       {result && (
         <div className="flex items-center gap-1" role="radiogroup" aria-label="Heat map">
           {(["acting", "wings"] as const).map((m) => (
             <Button key={m} size="sm" role="radio" aria-checked={metric === m} variant={metric === m ? "default" : "ghost"} onClick={() => setMetric(m)}>
-              {m === "acting" ? "Acting area" : "Sees wings"}
+              {m === "acting" ? (screen?.name ?? "Acting area") : "Sees wings"}
             </Button>
           ))}
         </div>
       )}
       {result && metric === "wings" && <p className="text-xs" data-testid="wings-summary">{wingsLine(result)}</p>}
       <PlanSvg scene={scene} label="Seating plan" role={result?.seats.length ? "group" : "img"} onClick={drawing ? (p) => setDrawing([...drawing, p]) : undefined}>
-        <Footprints objects={scene.objects.filter((o) => o.kind !== "seating_block")} selected={selected} onSelect={drawing ? undefined : onSelect} highlight={lostIds} />
+        <Footprints objects={scene.objects.filter((o) => !isAudience(o))} selected={selected} onSelect={drawing ? undefined : onSelect} highlight={lostIds} />
         <polygon points={pts(drawing ?? settings.actingArea)} fill="#6ee7b7" fillOpacity={0.08} stroke="#6ee7b7" strokeDasharray="0.2 0.1" strokeWidth={0.04} />
         {result?.seats.map((r, i) => (
           <g key={i}>
@@ -678,23 +616,24 @@ function Sightlines({ scene, selected, onSelect, onEdit, disabled }: PanelProps)
           {[0, 0.25, 0.5, 0.75, 1].map((v) => (
             <span key={v} className="inline-block h-2 w-8" style={{ background: heat(v) }} title={`${Math.round((metric === "acting" ? v : 1 - v) * 100)}%`} />
           ))}
-          <span>{metric === "acting" ? "100% of the acting area seen" : "0% of the wings seen"}</span>
+          <span>{metric === "acting" ? `100% of ${looksAt} seen` : "0% of the wings seen"}</span>
         </div>
       )}
       {pieces.length > 0 && result && (
         <p className="text-xs text-[#f0806a]" data-testid="blocked-seats">
-          {pieces.map((o) => o.name).join(", ")} {pieces.length > 1 ? "block" : "blocks"} part of the view from {blockedSeats.length} seat{blockedSeats.length === 1 ? "" : "s"}.
+          {pieces.map((o) => o.name).join(", ")} {pieces.length > 1 ? "block" : "blocks"} part of the view from {blockedSeats.length} {who === "people" ? (blockedSeats.length === 1 ? "person" : "people") : blockedSeats.length === 1 ? "seat" : "seats"}.
         </p>
       )}
       {seat && (
         <p className="text-xs" data-testid="seat-detail">
-          Section {seat.seat.section}, row {seat.seat.row}, seat {seat.seat.number} · eye height {formatLength(seat.seat.eye.y, undefined, 2)} · sees{" "}
-          {Math.round(seat.visible * 100)}% of the acting area · {Math.round(seat.wings * 100)}% of the wings · to stage centre{" "}
+          Section {seat.seat.section}, {seatName(seat.seat)} · eye height {formatLength(seat.seat.eye.y, undefined, 2)} · sees{" "}
+          {Math.round(seat.visible * 100)}% of {looksAt} · {Math.round(seat.wings * 100)}% of the wings · to {screen ? "its centre" : "stage centre"}{" "}
           {formatLength(Math.hypot(centre.x - seat.seat.eye.x, centre.y - seat.seat.eye.y, centre.z - seat.seat.eye.z))} (geometric estimate).
           {seat.blockers.length > 0 && ` Blocked by ${seat.blockers.map((id) => scene.objects.find((o) => o.id === id)?.name ?? id).join(", ")}.`}
+          {seat.people && " Someone in the audience is in the way of part of it."}
         </p>
       )}
-      <p className="text-[11px] text-muted-foreground">Click a seat or use the arrow keys, then Enter to sit there; Esc leaves the seat view. Geometric estimates from the scene, not a sightline or accessibility certification. Occlusion uses each object's box; a result involving a generated object is visual only.</p>
+      <p className="text-[11px] text-muted-foreground">Click a seat or use the arrow keys, then Enter to sit there; Esc leaves the seat view. Geometric estimates from the scene, not a sightline or accessibility certification. Occlusion uses each object's box, the rig's too; people are upright cylinders 0.4 m wide. A result involving a generated object is visual only.</p>
     </div>
   );
 }
@@ -739,8 +678,9 @@ export function LightingPositionInspector({ scene, object, onEdit, disabled }: I
 export function FixtureInspector({ scene, object, onEdit, disabled }: InspectorSectionProps) {
   const p = object.params as FixtureParams;
   const bars = scene.objects.filter((o) => o.kind === "lighting_position");
-  const set = (patch: Partial<FixtureParams>) => onEdit([{ type: "set params", id: object.id, params: { ...p, ...patch } }]);
-  const throwDistance = Math.hypot(p.focus.x - object.position.x, p.focus.y - object.position.y, p.focus.z - object.position.z);
+  // An emptied setting is left out, so the fixture reads as one that never had it.
+  const set = (patch: Partial<FixtureParams>) => onEdit([{ type: "set params", id: object.id, params: Object.fromEntries(Object.entries({ ...p, ...patch }).filter(([, v]) => v !== undefined)) }]);
+  const throwDistance = Math.hypot(p.focus.x - object.position.x, p.focus.y - object.position.y, p.focus.z - object.position.z), lux = centreLux(p, throwDistance);
   return (
     <div className="space-y-2 border-t pt-2" data-testid="fixture-inspector">
       <p className="text-[11px] uppercase tracking-wider">Fixture</p>
@@ -775,7 +715,21 @@ export function FixtureInspector({ scene, object, onEdit, disabled }: InspectorS
         <PatchField label="Channel" value={p.channel} disabled={disabled} onCommit={(channel) => set({ channel })} />
         <PatchField label="Universe" value={p.universe} disabled={disabled} onCommit={(universe) => set({ universe })} />
         <PatchField label="Address" value={p.address} disabled={disabled} onCommit={(address) => set({ address })} />
-        <NumberField label="Beam angle (°)" value={p.beamAngle} step={1} min={1} max={120} disabled={disabled} onCommit={(v) => set({ beamAngle: v })} />
+        <NumberField label="Beam angle (°)" value={p.beamAngle} step={1} min={p.zoomMin ?? 1} max={p.zoomMax ?? 120} disabled={disabled} onCommit={(v) => set({ beamAngle: v, fieldAngle: p.fieldAngle === undefined ? undefined : Math.max(p.fieldAngle, v) })} />
+        <NumberField label="Field angle (0 if unknown)" value={p.fieldAngle ?? 0} step={1} min={0} max={170} disabled={disabled} onCommit={(v) => set({ fieldAngle: v > 0 ? Math.max(v, p.beamAngle) : undefined })} />
+        <NumberField label="Narrowest zoom (0 if none)" value={p.zoomMin ?? 0} step={1} min={0} max={p.beamAngle} disabled={disabled} onCommit={(v) => set(v >= 1 ? { zoomMin: v, zoomMax: p.zoomMax ?? p.beamAngle } : { zoomMin: undefined, zoomMax: undefined })} />
+        <NumberField label="Widest zoom (0 if none)" value={p.zoomMax ?? 0} step={1} min={0} max={120} disabled={disabled} onCommit={(v) => set(v >= 1 ? { zoomMax: Math.max(v, p.beamAngle), zoomMin: p.zoomMin ?? p.beamAngle } : { zoomMin: undefined, zoomMax: undefined })} />
+        <NumberField label="Level (%)" value={Number(((p.level ?? 1) * 100).toFixed(3))} step={5} min={0} max={100} disabled={disabled} onCommit={(v) => set({ level: v >= 100 ? undefined : v / 100 })} />
+        <NumberField label="Lumens (0 if unknown)" value={p.lumens ?? 0} step={500} min={0} max={1000000} disabled={disabled} onCommit={(v) => set({ lumens: v > 0 ? v : undefined })} />
+        <NumberField label="Kelvin (0 if unknown)" value={p.colourTemperature ?? 0} step={100} min={0} max={20000} disabled={disabled} onCommit={(v) => set({ colourTemperature: v > 0 ? Math.max(1700, v) : undefined })} />
+        <label className="block text-xs">
+          Gobo
+          <select aria-label="Gobo" className="mt-1 w-full border rounded-sm bg-background px-1 py-1" value={p.gobo ?? ""} disabled={disabled} onChange={(e) => set(e.target.value ? { gobo: e.target.value as Gobo } : { gobo: undefined, goboTurn: undefined })}>
+            <option value="">None</option>
+            {gobos.map((g) => <option key={g} value={g}>{g[0].toUpperCase() + g.slice(1)}</option>)}
+          </select>
+        </label>
+        {p.gobo && <NumberField label="Gobo turn (°)" value={p.goboTurn ?? 0} step={5} min={-360} max={360} disabled={disabled} onCommit={(v) => set({ goboTurn: v })} />}
         <label className="block text-xs">
           Colour
           <input type="color" aria-label="Colour" className="mt-1 w-full h-7" defaultValue={p.colour} disabled={disabled} onBlur={(e) => e.target.value !== p.colour && set({ colour: e.target.value })} />
@@ -797,6 +751,7 @@ export function FixtureInspector({ scene, object, onEdit, disabled }: InspectorS
       <p className="text-[11px] text-muted-foreground" data-testid="pool-size">
         Throw {formatLength(throwDistance, undefined, 2)} · pool ⌀ {formatLength(poolDiameter(throwDistance, p.beamAngle), undefined, 2)} · {modeChannels(p.type).length} DMX channel{modeChannels(p.type).length > 1 ? "s" : ""}
       </p>
+      {lux !== null && <p className="text-[11px] text-muted-foreground" data-testid="light-estimate">About {Math.round(lux).toLocaleString("en")} lux at the focus, facing the light. {LIGHT_NOTICE}</p>}
     </div>
   );
 }

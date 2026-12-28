@@ -6,7 +6,9 @@
  * to the scene's Durable Object as one batch with source "rail". Undo reads
  * the #3 log; no operation or inverse is stored here.
  */
+import { inputBytes, inputTooLarge, MODEL_INPUT_BYTES, sceneInput, type SceneInput } from "./model-input";
 import { z } from "zod";
+import { historyPage } from "../db/history";
 import type { Env } from "../env";
 import { ApiError, badRequest, notFound, serviceUnavailable } from "../lib/errors";
 import { id, now, objectId as newObjectId } from "../lib/ids";
@@ -31,13 +33,14 @@ import {
   type SceneViolation,
 } from "../../shared/scene";
 import {
+  callRefs,
   callTarget,
   parseToolCall,
-  sceneListing,
   sceneTools,
   type ConnectorCall,
 } from "../../shared/scene-tools";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
+import { pinPlacement, type PlaceInput } from "../../shared/equipment/place";
 import { UNDRESSED_KINDS, type Quality } from "../../shared/dress";
 
 /* ------------------------------------------------------------------ rows */
@@ -125,7 +128,7 @@ function changesOf(op: SceneOp, before: SceneObject | undefined, after: SceneObj
         {
           field: "added",
           before: null,
-          after: `${after!.kind} ${s.width.toFixed(1)} × ${s.depth.toFixed(1)} × ${s.height.toFixed(1)} m`,
+          after: `${after!.kind.replace(/_/g, " ")} ${s.width.toFixed(1)} × ${s.depth.toFixed(1)} × ${s.height.toFixed(1)} m`,
           unit: null,
         },
       ];
@@ -137,6 +140,12 @@ function changesOf(op: SceneOp, before: SceneObject | undefined, after: SceneObj
   }
 }
 
+const PLACE = "place_equipment";
+/** The planned operations in the order they were checked: placed equipment after everything it may depend on. */
+const orderedOps = (rows: PlanRow[]) => {
+  const ops = rows.filter((r): r is OperationRow & { op: SceneOp } => r.kind === "operation" && !!r.op);
+  return [...ops.filter((r) => r.tool !== PLACE), ...ops.filter((r) => r.tool === PLACE)].map((r) => r.op);
+};
 const violationKey = (v: SceneViolation) => `${v.code}:${v.message}`;
 
 /**
@@ -144,7 +153,10 @@ const violationKey = (v: SceneViolation) => `${v.code}:${v.message}`;
  * their tool schema are discarded; calls naming a missing object, or whose
  * result the shared validator refuses, become blocked rows carrying the typed
  * violation. Each call is checked on its own against the scene, so unchecking
- * one row never changes another.
+ * one row never changes another. Placed equipment is the exception: a piece may
+ * belong to one the request changes or places before it, such as a light on a bar
+ * it also moves, so it is checked last, on the scene those leave. Where it goes is then written into the call, so
+ * unchecking a row moves nothing, and a light whose bar was unchecked is refused.
  */
 export function planCommands(
   scene: Scene,
@@ -154,7 +166,7 @@ export function planCommands(
 ): { rows: PlanRow[]; discarded: number } {
   const rows: PlanRow[] = [];
   let discarded = 0;
-  const existing = new Set(validateScene(scene).map(violationKey));
+  let existing = new Set(validateScene(scene).map(violationKey));
   const byId = new Map(scene.objects.map((o) => [o.id, o]));
   const ambiguous = new Set<string>();
   if (ambiguity) {
@@ -169,9 +181,10 @@ export function planCommands(
     }
   }
   const newId = context.newId ?? newObjectId;
+  let placed = scene;
 
-  rawCalls.forEach((raw, index) => {
-    const parsed = parseToolCall(raw, !!context.generateCredits);
+  const calls = rawCalls.map((raw) => parseToolCall(raw, !!context.generateCredits));
+  const plan = (parsed: ReturnType<typeof parseToolCall>, index: number) => {
     if (!parsed) {
       discarded++;
       return;
@@ -179,7 +192,8 @@ export function planCommands(
     const { tool, input } = parsed;
     const call = { tool: tool.name, input } as ConnectorCall;
     const target = callTarget(input);
-    if (target && ambiguous.has(target)) {
+    const place = tool.name === PLACE ? (input as PlaceInput) : null, base = place ? placed : scene;
+    if (callRefs(input).some((ref) => ambiguous.has(ref))) {
       discarded++;
       return;
     }
@@ -233,8 +247,15 @@ export function planCommands(
       return;
     }
 
-    const op = tool.toOp!(input, newId);
-    if (op.type === "add") call.input = { ...input, id: op.object.id };
+    let op: SceneOp;
+    try {
+      op = tool.toOp!(input, newId, base);
+    } catch (e) {
+      if (!(e instanceof SceneValidationError)) throw e;
+      return blocked(target ?? "", (input.name as string) ?? (input.type as string), e.violations[0]);
+    }
+    if (place && op.type === "add") call.input = { ...pinPlacement(place, op.object) };
+    else if (op.type === "add") call.input = { ...input, id: op.object.id };
     const opId = op.type === "add" ? op.object.id : target!;
     if (op.type !== "add" && !object)
       return blocked(opId, opId, {
@@ -242,12 +263,15 @@ export function planCommands(
         message: `Object not found: ${opId}`,
         objectIds: [opId],
       });
+    // An object the scene has and the request removes: one id for both would leave undo nothing to put back.
+    if (place && byId.has(opId))
+      return blocked(opId, byId.get(opId)!.name, { code: "duplicate-id", message: "Object id already exists", objectIds: [opId] });
     let next: Scene;
     let along = 0;
     try {
-      const full = carryMounted(scene, [op]);
+      const full = carryMounted(base, [op]);
       along = new Set(full.slice(1).flatMap((o) => ("id" in o && o.id !== opId ? [o.id] : []))).size;
-      next = applyOps(scene, full);
+      next = applyOps(base, full);
     } catch (e) {
       if (e instanceof SceneValidationError) return blocked(opId, object?.name ?? opId, e.violations[0]);
       return blocked(opId, object?.name ?? opId, {
@@ -261,6 +285,7 @@ export function planCommands(
       const own = added.find((v) => v.objectIds?.includes(opId)) ?? added[0];
       return blocked(opId, object?.name ?? (op.type === "add" ? op.object.name : opId), own);
     }
+    if (place) placed = next;
     const after = next.objects.find((o) => o.id === opId);
     const changes = changesOf(op, object, after);
     // generate_object: the grey shape, then one job for its model.
@@ -288,7 +313,20 @@ export function planCommands(
       free: !tool.spendsCredits,
       summary: rowSummary({ tool: tool.name, objectName: along ? `${objectName} with ${along} fixture${along === 1 ? "" : "s"}` : objectName, changes, credits }),
     });
-  });
+  };
+  const places = (parsed: ReturnType<typeof parseToolCall>) => parsed?.tool.name === PLACE;
+  calls.forEach((c, i) => { if (!places(c)) plan(c, i); });
+  if (calls.some(places)) {
+    try {
+      placed = applyOps(scene, carryMounted(scene, orderedOps(rows)));
+    } catch {
+      // These changes cannot be made together, so applying them is refused whole.
+    }
+    existing = new Set(validateScene(placed).map(violationKey));
+    calls.forEach((c, i) => { if (places(c)) plan(c, i); });
+    const at = (r: PlanRow) => (r.kind === "choice" ? -1 : r.index);
+    rows.sort((a, b) => at(a) - at(b));
+  }
   return { rows, discarded };
 }
 
@@ -302,14 +340,23 @@ export interface CommandModelRequest {
     discipline: string;
     bounds: Scene["bounds"];
     structureLocked: boolean;
-    objects: ReturnType<typeof sceneListing>;
-  };
+  } & SceneInput;
   tools: { name: string; description: string; input_schema: Record<string, unknown> }[];
 }
-export type CommandModel = (env: Env, request: CommandModelRequest) => Promise<unknown>;
+/** Who asks, about which revision. `signal` aborts when the person has gone. */
+export interface CommandRun {
+  userId: string;
+  sceneId: string;
+  projectId: string;
+  baseRevision: number;
+  signal?: AbortSignal;
+}
+export type CommandModel = (env: Env, request: CommandModelRequest, run?: CommandRun) => Promise<unknown>;
 
 export const modelOutputSchema = z.object({
   calls: z.array(z.unknown()).max(50),
+  /** Objects from "others" the model needs in full before it can answer. */
+  read: z.array(z.string().max(100)).max(20).optional(),
   ambiguity: z
     .object({ phrase: z.string().min(1).max(200), candidates: z.array(z.string().max(100)).max(20) })
     .nullable()
@@ -334,6 +381,7 @@ export const COMMAND_JSON_SCHEMA = {
         })),
       },
     },
+    read: { type: "array", maxItems: 20, items: { type: "string" } },
     ambiguity: {
       type: ["object", "null"],
       properties: {
@@ -347,14 +395,18 @@ export const COMMAND_JSON_SCHEMA = {
   required: ["calls"],
   additionalProperties: false,
 };
-const COMMAND_SYSTEM = `You edit a 3D scene for a set designer by calling tools.
+export const COMMAND_SYSTEM = `You edit a 3D scene for a set designer by calling tools.
 Reply with JSON only: {"calls":[{"tool":name,"input":{...}}],"ambiguity":null}.
 Use only the listed tools and object ids from the scene listing. Lengths are metres,
 rotations degrees. position is the box centre; "height" of an object usually means
 its position.y. Give absolute values: to lower an object by 1.5 m, subtract 1.5 from
 its position.y. Objects in "mentions" are the ones the designer picked with @.
+Use "place_equipment" for sound, projection, lighting, screens, rigging, audience and
+cameras, one call each and what others hang on first; use "add" for plain shapes.
 If a phrase could mean more than one object, return no call for it and set
-"ambiguity" to {"phrase":the words,"candidates":[the matching ids]}.`;
+"ambiguity" to {"phrase":the words,"candidates":[the matching ids]}.
+In a large scene "others" lists more objects by role, as [role, [[id, name], ...]]. Never guess their
+position or size: reply {"calls":[],"read":[their ids]} and you get them in full.`;
 
 export const defaultCommandModel: CommandModel = async (env, request) => {
   if (!assistanceModelDecision(COMMAND_MODEL, "structured-text").ok || !env.AI)
@@ -417,31 +469,46 @@ export async function proposeCommand(
   sceneId: string,
   input: { instruction: string; mentions?: string[] },
   model: CommandModel = defaultCommandModel,
+  signal?: AbortSignal,
 ) {
   const scene = await readScene(env, userId, sceneId);
   const mentions = (input.mentions ?? []).filter((id) => scene.objects.some((o) => o.id === id));
-  let raw: unknown;
-  try {
-    raw = await model(env, {
+  const ask = async (full: ReadonlySet<string>) => {
+    const request = {
       instruction: input.instruction,
       mentions,
-      scene: {
-        discipline: scene.discipline,
-        bounds: scene.bounds,
-        structureLocked: blockoutSettings(scene).structureLocked,
-        objects: sceneListing(scene.objects),
-      },
+      scene: { discipline: scene.discipline, bounds: scene.bounds, structureLocked: blockoutSettings(scene).structureLocked },
       tools: modelTools(),
-    });
-  } catch (error) {
-    if (error instanceof ApiError) throw error;
-    throw serviceUnavailable("The command model is unavailable; try again");
-  }
-  const output = modelOutputSchema.safeParse(raw);
-  // A command never falls back to a guess.
-  if (!output.success) throw serviceUnavailable("The command model returned no usable plan; try again");
-  const context = await planContext(env, userId, scene, output.data.calls);
-  const plan = planCommands(scene, output.data.calls, output.data.ambiguity ?? null, context);
+    };
+    const room = MODEL_INPUT_BYTES - inputBytes(COMMAND_SYSTEM) - inputBytes(COMMAND_JSON_SCHEMA) - inputBytes(request);
+    const shown = sceneInput(scene.objects, full, room);
+    let raw: unknown;
+    try {
+      raw = await model(
+        env,
+        { ...request, scene: { ...request.scene, ...shown } },
+        { userId, sceneId, projectId: scene.projectId, baseRevision: scene.revision, signal },
+      );
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw serviceUnavailable("The command model is unavailable; try again");
+    }
+    const output = modelOutputSchema.safeParse(raw);
+    // A command never falls back to a guess.
+    if (!output.success) throw serviceUnavailable("The command model returned no usable plan; try again");
+    // Changes are absolute, so one for an object the model saw only by name would be a guess.
+    // So would a place on or beside one.
+    const seen = new Set(shown.objects.map((o) => o.id));
+    const targets = output.data.calls.flatMap((call) => callRefs(parseToolCall(call)?.input ?? {}));
+    const unseen = [...(output.data.read ?? []), ...targets].filter((id) => !seen.has(id) && scene.objects.some((o) => o.id === id));
+    return { ...output.data, unseen };
+  };
+  let output = await ask(new Set(mentions));
+  // One more look, with the objects it asked for or tried to change in full.
+  if (output.unseen.length) output = await ask(new Set([...mentions, ...output.unseen]));
+  if (output.unseen.length) throw inputTooLarge('This scene is too large to search in one request. Pick the objects to change with "@", then ask again.');
+  const context = await planContext(env, userId, scene, output.calls);
+  const plan = planCommands(scene, output.calls, output.ambiguity ?? null, context);
   return { revision: scene.revision, ...plan };
 }
 
@@ -580,7 +647,7 @@ export async function applyCommand(
       blocked.map((b) => b.violation ?? { code: "invalid-operation", message: b.reason, objectIds: [b.objectId] }),
     );
   const operations = rows.filter((r): r is OperationRow => r.kind === "operation");
-  const ops = carryMounted(scene, operations.flatMap((r) => (r.op ? [r.op] : [])));
+  const ops = carryMounted(scene, orderedOps(rows));
   const paid = operations.filter((r) => !r.free);
   // Refuse before any write when a provider is not configured.
   for (const r of paid) {
@@ -671,6 +738,11 @@ export async function listCommands(env: Env, userId: string, sceneId: string) {
     .bind(sceneId, userId)
     .all<CommandRow>();
   return results.map(toCommand);
+}
+/** Commands of a scene in pages, newest first (#1387). */
+export async function pageCommands(env: Env, userId: string, sceneId: string, page: { limit: number; cursor?: string }) {
+  const { rows, next, total } = await historyPage<CommandRow>(env.DB, "scene_commands", sceneId, userId, page);
+  return { commands: rows.map(toCommand), next, total };
 }
 
 /** Locks only refuse edits; replaying history ignores them. */

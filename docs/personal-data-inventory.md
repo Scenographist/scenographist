@@ -11,7 +11,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 - Files in object storage, logs, analytics and data held by outside services are not in this file.
 - No retention period has been set for any column.
 
-## Columns that can hold personal data (133)
+## Columns that can hold personal data (134)
 
 | Table | Column | Why it is personal | Retention |
 | --- | --- | --- | --- |
@@ -87,6 +87,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `password_resets` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `project_chats` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `project_chats` | `title` | free text typed by a person | retention to be decided |
+| `project_media_versions` | `verifier` | sign-in secret or token (or its hash) | retention to be decided |
 | `project_versions` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `project_versions` | `description` | free text typed by a person | retention to be decided |
 | `projects` | `user_id` | links the row to an account or names a person | retention to be decided |
@@ -149,7 +150,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `workspace_credit_reservations` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `workspace_credit_wallets` | `user_id` | links the row to an account or names a person | retention to be decided |
 
-## Every table (57)
+## Every table (58)
 
 | Table | Created in | Flagged columns | Columns not flagged |
 | --- | --- | --- | --- |
@@ -185,6 +186,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `oauth_refresh_tokens` | `migrations/0019_mcp_oauth.sql` | 1 | `token_id`, `expires_at`, `used_at`, `created_at` |
 | `password_resets` | `migrations/0037_password_resets.sql` | 2 | `created_at`, `expires_at`, `used_at` |
 | `project_chats` | `migrations/0001_initial_schema.sql` | 2 | `id`, `project_id`, `created_at`, `updated_at` |
+| `project_media_versions` | `migrations/0047_project_media_versions.sql` | 1 | `project_id`, `tenant_id`, `source_id`, `revision`, `digest`, `byte_length`, `policy_version`, `media_type`, `state`, `attempts`, `lease_until`, `created_at`, `updated_at` |
 | `project_versions` | `migrations/0001_initial_schema.sql` | 2 | `id`, `project_id`, `version`, `model_version`, `timestamp` |
 | `projects` | `migrations/0001_initial_schema.sql` | 6 | `id`, `category`, `chat_type`, `status`, `created_at`, `updated_at`, `deleted_at` |
 | `publication_acknowledgements` | `migrations/0062_connector_scopes.sql` | 1 | `id`, `take_id`, `token_id`, `publication_id`, `digest`, `receipt`, `created_at` |
@@ -208,5 +210,5 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `tasks` | `migrations/0001_initial_schema.sql` | 5 | `id`, `project_id`, `sprint_id`, `status`, `priority`, `due_date`, `story_points`, `created_at`, `updated_at` |
 | `telemetry_control` | `migrations/0016_telemetry_control.sql` | 1 | `enabled` |
 | `users` | `migrations/0001_initial_schema.sql` | 8 | `id`, `auth_provider`, `subscription_tier`, `subscription_status`, `created_at`, `updated_at`, `subscription_event_at` |
-| `workspace_credit_reservations` | `migrations/0029_workspace_credit_reservations.sql` | 1 | `job_id`, `quote_id`, `quote_version`, `cap_microcredits`, `settlement_event_id`, `settled_microcredits` |
+| `workspace_credit_reservations` | `migrations/0029_workspace_credit_reservations.sql` | 1 | `job_id`, `quote_id`, `quote_version`, `cap_microcredits`, `settlement_event_id`, `settled_microcredits`, `created_at`, `incurred_microcredits` |
 | `workspace_credit_wallets` | `migrations/0029_workspace_credit_reservations.sql` | 1 | `funded_microcredits` |

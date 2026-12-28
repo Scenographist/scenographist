@@ -13,7 +13,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { discoverHardware } from './local-runtime.mjs';
 import { modelAdmission, SCHEMA } from './model-admission.mjs';
-import { gpuBytes, launchRuntime, listeners, serverArguments } from './runtime-launch.mjs';
+import { gpuBytes, hasEnded, launchRuntime, listeners, serverArguments } from './runtime-launch.mjs';
 import { main, qualify, PUBLIC_CASES } from './runtime-qualification.mjs';
 import { recordDigest } from './schemas.mjs';
 
@@ -153,6 +153,14 @@ test('a program that ends before Node has heard of it is said to have ended', { 
   const gate = await modelAdmission({ admission: f.admission, licenseText: 'licence', registry: f.models, weightsRoot: f.root, runtimePath: join(f.root, 'server'), hardware, repository, killSwitch: () => false,
     isApproved: () => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500); return true; } });
   await refused(f.start({ gate }), /^Refused: runtime: the approved process has ended$/);
+});
+
+test('a process that the kernel is ending counts as ended, though it still says "running"', { skip }, () => {
+  const stat = (state, flags, name = 'server') => `4711 (${name}) ${state} 1 4711 4711 0 -1 ${flags} 120 0 0 0 0 0 0 0 20 0 1 0 99 0 0`;
+  for (const [state, flags] of [['R', 0x400004], ['D', 0x40000c], ['Z', 0x40000c], ['X', 0x4], ['Z', 0]]) assert.equal(hasEnded(stat(state, flags)), true, state);
+  for (const [state, flags] of [['R', 0x400000], ['S', 0x400100], ['T', 0]]) assert.equal(hasEnded(stat(state, flags)), false, state);
+  assert.equal(hasEnded(stat('S', 0x400000, 'a) Z 1 1 1 0 -1 4')), false, 'a name cannot look like a state');
+  assert.equal(hasEnded(readFileSync('/proc/self/stat', 'utf8')), false, 'this process runs');
 });
 
 test('another program at the endpoint is noticed before and during a run', { skip }, async (t) => {
