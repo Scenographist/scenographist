@@ -1069,7 +1069,8 @@ describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => 
     for (const table of KEPT)
       expect(back[table], table).toEqual(rows[table]);
     expect((await send(`/api/review/${a.linkToken}`)).status).toBe(200);
-  });
+    // It asks every route several times, so it grows with them. A busy CI machine took 5.2 s.
+  }, 20_000);
 });
 
 describe("the owner, with the same requests", () => {
