@@ -141,6 +141,14 @@ Sketching and speaking a brief are part of New scene (#155), and the old `/draw`
 
 The browser uses a fresh context with synthetic account and microphone fixtures. Application API access is intercepted: reads get empty fixtures, and any request that is not a read is stopped and fails the check, because none of these steps may send anything. The JSON report records only release identity and control names and states. It describes the served client with synthetic state. Real account, microphone and assistive-technology acceptance require their own observations.
 
+### Public guides readback
+
+```bash
+node --import tsx scripts/deployment/guide-links.mjs https://OWNER_APPROVED_PREVIEW_ORIGIN EXPECTED_BUILD_ID
+```
+
+Without an account, it presses Docs in the header and the footer, opens every chapter and checks its heading, at 1440 × 900 and 390 × 844. It also checks that `/help` leads to the guides. It first compares the build with the public manifest, and lets through only reads from that origin. It does not check Help after signing in.
+
 ## Reviewer connections during rollout
 
 SceneGraph stores each review connection's authenticated link/grant deadline in
