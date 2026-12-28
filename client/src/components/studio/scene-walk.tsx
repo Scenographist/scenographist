@@ -254,7 +254,6 @@ function SaveView({ sceneId, suggested, mobile, announce, onFailed }: { sceneId:
     const view = viewportBridge.get().view, wanted = name?.trim();
     if (!view || !wanted || saving) return;
     const url = viewsUrl(sceneId), turn = (view.rotation.y * Math.PI) / 180, tilt = (view.rotation.x * Math.PI) / 180, { x, y, z } = view.position;
-    const read = async () => ((await (await apiRequest("GET", url)).json()) as { viewpoints: ReviewViewpoint[] }).viewpoints;
     const fail = (text: string) => {
       // The walk can be over before the answer comes.
       if (!here.current) return void toast({ variant: "destructive", title: `“${wanted}” for reviewers`, description: text });
@@ -265,18 +264,15 @@ function SaveView({ sceneId, suggested, mobile, announce, onFailed }: { sceneId:
     setSaving(true);
     setSaid(null);
     try {
-      // The server replaces the whole list, so it is read just before and checked just after.
-      const before = await read();
+      // The server replaces the whole list, and refuses when it is no longer the one read here.
+      const { viewpoints: before, revision } = (await (await apiRequest("GET", url)).json()) as { viewpoints: ReviewViewpoint[]; revision?: string };
       if (before.length >= MOST_VIEWS) return fail(`A scene keeps at most ${MOST_VIEWS} saved views. Remove one under Viewpoints in Advanced, then save again.`);
       sent = true;
-      const answer = await apiRequest("PUT", url, { viewpoints: [
+      await apiRequest("PUT", url, { revision, viewpoints: [
         ...before.map(({ id, name, position, target, fov }) => ({ id, name, position, target, fov })),
         { name: wanted, position: { x, y, z }, target: { x: x - Math.sin(turn) * Math.cos(tilt) * 3, y: y + Math.sin(tilt) * 3, z: z - Math.cos(turn) * Math.cos(tilt) * 3 }, fov: view.fov },
       ] });
-      const id = ((await answer.json()) as { viewpoints: ReviewViewpoint[] }).viewpoints.at(-1)?.id;
-      const now = await read().catch(() => null);
-      if (now && !now.some((v) => v.id === id)) return fail("The view is missing: the list was changed somewhere else at the same moment. Save it again.");
-      const text = now ? `“${wanted}” is saved. Reviewers can choose it.` : `“${wanted}” was saved, but the list could not be checked afterwards.`;
+      const text = `“${wanted}” is saved. Reviewers can choose it.`;
       asked.current = true;
       setName(null);
       setSaid({ text, failed: false });
@@ -284,10 +280,9 @@ function SaveView({ sceneId, suggested, mobile, announce, onFailed }: { sceneId:
     } catch (error) {
       const reason = serverReason(error instanceof Error ? error.message : "");
       // With no answer, the list may have been stored all the same.
-      fail(sent && errorStatus(error) === undefined ? `${reason} The view may have been saved: look under Saved views before trying again.` : `The view was not saved. ${reason}`);
+      fail(sent && errorStatus(error) === undefined ? `${reason} The view may have been saved: look under Saved views before trying again.` : `The view was not saved. ${reason}${sent && errorStatus(error) === 409 ? " Save it again to add it to the new list." : ""}`);
     } finally {
       setSaving(false);
-      // The stop editor in Advanced would otherwise write its older list back.
       void queryClient.invalidateQueries({ predicate: ({ queryKey: [key] }) => typeof key === "string" && key.startsWith(url) });
     }
   }
@@ -307,8 +302,6 @@ function SaveView({ sceneId, suggested, mobile, announce, onFailed }: { sceneId:
             <Button type="submit" size="sm" className={cn(mobile && "min-h-11")} disabled={!name.trim()} aria-disabled={saving || undefined}>{saving ? "Saving…" : "Save view"}</Button>
             <Button type="button" size="sm" variant="ghost" className={cn(mobile && "min-h-11")} disabled={saving} onClick={() => { asked.current = true; setName(null); setSaid(null); }}>Cancel</Button>
           </div>
-          {/* Last, so that on a small phone who will see the view stays in sight. */}
-          <p>Do not edit saved views in another tab at the same time: the last one to save replaces the whole list.</p>
         </form>
       )}
       {said && <p ref={showNew} role={said.failed ? "alert" : undefined}>{said.text}</p>}
