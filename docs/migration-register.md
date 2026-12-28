@@ -32,8 +32,11 @@ Worker leaves the new schema in place. So for a while the previous Worker runs o
 
 - **Allowed:** new tables, new columns that may be empty or have a default, ordinary indexes.
 - **Not allowed:** removing or renaming a table or column, changing a column's type,
-  requiring a value, or a new unique index, check, reference or trigger on what the
-  previous Worker already writes.
+  requiring a value, a new unique index, check, reference or trigger on what the
+  previous Worker already writes, dropping one of its unique indexes (`ON CONFLICT`
+  needs it) or triggers, changing a view, or a reference to an existing table without
+  `ON DELETE CASCADE` (or `SET NULL` on a column that may be empty), which can stop the
+  previous Worker deleting.
 - **To remove something,** stop using it in one release, and drop it in a later one.
 
 `scripts/deployment/applied.test.ts` checks this for every migration in the register. When a
@@ -47,8 +50,8 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0041 | on `main`, recently deleted | Lists still work; deleting is refused | **Deleted projects and scenes show again.** Restore or purge them first |
 | 0044, 0045 | #960, fleet fixture | Fleet fixture routes fail | Safe |
 | 0046 | #977, fleet keys and shares | Fleet fixture routes fail | Safe for the schema; the earlier Worker does not read the new tables |
-| 0047 | #943, reservation time | No credit can be reserved | Safe |
-| 0048 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
+| 0047 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
+| 0048 | #943, reservation time | No credit can be reserved | Safe |
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. They were never used and stay
 empty. The next free number is 0049.

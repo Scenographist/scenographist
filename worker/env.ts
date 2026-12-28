@@ -107,8 +107,19 @@ export interface Env {
    */
   EXECUTION_POLICY?: string;
 
+  /** Hold uploads until a scanner passes them (#363). Unset or "off" means no scan. See services/file-scan.ts. */
+  FILE_SCANNING?: string;
+  /** The private scanner Worker, and the exact name it must answer with. None is approved yet. */
+  FILE_SCANNER?: Fetcher;
+  FILE_SCANNER_ID?: string;
+  /** Days to keep refused and unchecked files in quarantine. Unset keeps them until their project is deleted. */
+  QUARANTINE_RETENTION_DAYS?: string;
+
   /** Most bytes one account may store (#580). Unset means no limit. See services/storage-limit.ts. */
   ACCOUNT_STORAGE_LIMIT_BYTES?: string;
+
+  /** Storage the owner approved for keeping World API files (#1111), in bytes. Unset means none may be copied. See docs/world-copies.md. */
+  WORLD_COPY_MAX_BYTES?: string;
 
   /** Kill switch (#127): "off" stops request telemetry writes without a deploy. */
   TELEMETRY?: string;

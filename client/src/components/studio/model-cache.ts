@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { GLTFLoader, GLTF } from "three/addons/loaders/GLTFLoader.js";
 import { tagPartReferences } from "./part-mesh";
 import { validateGlb } from "./glb-validation";
-import { glbResponse } from "./glb-response";
+import { downloadModel } from "./model-download";
 export type MeasuredGLTF = GLTF & {
   loadMeasurement: { bytes: number; fetchMs: number; decodeMs: number };
 };
@@ -84,13 +84,9 @@ export function createModelCache(pipeline: {
       if (!model) {
         const started = performance.now();
         const entry: Entry = { retired: false, promise: undefined! };
-        entry.promise = fetch(url, {
-          credentials: "include",
-          signal: controller.signal,
-        })
-          .then(async (response) => {
-            const data = await glbResponse(response),
-              fetched = performance.now();
+        entry.promise = downloadModel(url, controller.signal)
+          .then(async (data) => {
+            const fetched = performance.now();
             validateGlb(data);
             if (entry.retired) throw new Error("Viewport closed");
             const gltf = await loader.parseAsync(data, "");

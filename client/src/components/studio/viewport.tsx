@@ -24,7 +24,7 @@ import { freePlaces, nameAndSize, overlaps, shortName, type CanvasName, type Rec
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { blockoutSettings } from "@shared/scene";
 import { planEdges, snapCoordinate } from "@shared/blockout-geometry";
-import { objectRenderers } from "./renderers";
+import { objectRenderers, sceneOverlays } from "./renderers";
 import { nativeCompositionMeshes } from "./native-starters";
 import { layoutFor, mountWorld } from "./world-renderer";
 import type { WorldLayout } from "@shared/world";
@@ -305,6 +305,8 @@ export function Viewport({
     renderer.domElement.addEventListener("webglcontextlost", onContextLost);
     renderer.domElement.addEventListener("webglcontextrestored", onContextRestored);
     setContextLost(false);
+    // A walk is looked round by dragging the 3D view, not the plan beside it.
+    renderer.domElement.dataset.view = view;
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
     const unregisterRenderer = isolatedPreview ? undefined : viewportBridge.registerRenderer(renderer);
@@ -474,6 +476,7 @@ export function Viewport({
     const worldDisposers: (() => void)[] = [];
     const native = isolatedId ? undefined : nativeCompositionMeshes(scene);
     if (native) world.add(native);
+    if (!isolatedId) sceneOverlays.forEach((draw) => { const overlay = draw(scene); if (overlay) world.add(overlay); });
     const ownedPartMaterials = new Set<THREE.Material>();
     const wantedAssets = new Map<string, string>();
     for (const object of scene.objects) {
