@@ -6,11 +6,12 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { planRules, type AccountEntitlements, type EntitlementKey, type PlanRefusal } from "../../shared/plans";
+import { giveOverride, removeOverride } from "../services/admin/plans";
 import { accountPlan } from "../services/entitlements";
 import { registerAdapter } from "../services/adapters";
 import { insertJob, insertJobs } from "../services/jobs";
 import { overrideProvider } from "../services/providers";
-import { json, makeSuperAdmin, registerUser, request, requestAs, resetDatabase, setPlanValue, type TestUser } from "./helpers";
+import { adminActor, googleSessionFor, json, makeSuperAdmin, registerUser, request, requestAs, resetDatabase, setPlanValue, type TestUser } from "./helpers";
 import { createScene, edit, primitive } from "./scene-fixtures";
 
 const T = Date.UTC(2027, 0, 20, 12) / 1000, DAY = 86_400, CUSTOMER = "cus_synthetic_period", MONTH = 31 * DAY;
@@ -308,6 +309,19 @@ describe("an operator's override", () => {
     for (const [body, status, to] of cases) expect((await give(body, to)).status, JSON.stringify(body)).toBe(status);
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM plan_overrides").first("n")).toBe(0);
     expect((await requestAs(user, `/api/admin/users/${user.id}/plan`)).status).toBeGreaterThanOrEqual(403);
+  });
+
+  it("changes nothing once the admin's session has ended, even for a request already let in", async () => {
+    planRules.overrideMaxDays = 30;
+    const subject = "108500000000000000050", input = { userId: user.id, plan: "studio", days: 7, reason: "Partner test" };
+    const { id } = await giveOverride(env, await adminActor(admin, subject), input);
+    const late = await adminActor(admin, subject), remove = { userId: user.id, overrideId: id, reason: "Test over" };
+    await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(admin.id).run();
+    await expect(giveOverride(env, late, input)).rejects.toMatchObject({ status: 403 });
+    await expect(removeOverride(env, late, remove)).rejects.toMatchObject({ status: 403 });
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n, COUNT(removed_at) AS removed FROM plan_overrides").first()).toEqual({ n: 1, removed: 0 });
+    // The same person, signed in again, still can.
+    expect(await removeOverride(env, await adminActor(await googleSessionFor(admin, subject), subject), remove)).toMatchObject({ id });
   });
 });
 

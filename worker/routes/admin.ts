@@ -8,9 +8,10 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
+import { currentSessionId } from "../auth/session";
 import { badRequest, notFound } from "../lib/errors";
 import { decodeCursor, listAudit } from "../services/admin/audit";
-import { endUserAccess, grantAdmin, listGrants, revokeAdmin } from "../services/admin/grants";
+import { ACTOR_AUTHORIZED, actorBinds, actorRevoked, endUserAccess, grantAdmin, listGrants, revokeAdmin } from "../services/admin/grants";
 import { buildOverview, findIncident } from "../services/admin/overview";
 import { findPrivateShape, privateShapeMessage } from "../../shared/admin";
 import { accountPlanView, giveOverride, removeOverride } from "../services/admin/plans";
@@ -18,19 +19,20 @@ import { listDeletions } from "../services/account-deletion";
 import { adjustCredits, HELD_OUTCOMES, listHeldCredits, settleHeldCredits, type HeldOutcome } from "../services/admin/credits";
 import { reconcileCredits } from "../services/credit-ledger";
 import { MAX_WORLDS_PER_RUN, planWorldCopies, runWorldCopies } from "../services/worldAssetCopy";
-import { writeAudit } from "../services/admin/audit";
+import { conditionalAuditStatement, writeAudit } from "../services/admin/audit";
 import { recoverySection } from "../services/recovery/consistency";
 
 const admin = new Hono<AppEnv>();
 
 /**
  * The acting admin: user id plus the Google subject this session was
- * authenticated as, so each mutation can recheck the actor's grant inside
- * its own statement (requireSuperAdmin has already required both).
+ * authenticated as and the session itself, so each mutation can recheck all of
+ * it inside its own statement (requireSuperAdmin has already required it).
  */
-const actorOf = (c: Context<AppEnv>) => ({
+const actorOf = async (c: Context<AppEnv>) => ({
   userId: c.get("userId"),
   googleSub: c.get("sessionAuth")?.subject ?? "",
+  sessionId: await currentSessionId(c),
   correlationId: c.get("correlationId"),
 });
 
@@ -119,7 +121,7 @@ admin.post("/api/admin/grants", async (c) => {
   if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
   const grant = await grantAdmin(
     c.env,
-    actorOf(c),
+    await actorOf(c),
     parsed.data.userId,
     parsed.data.reason,
   );
@@ -131,7 +133,7 @@ admin.post("/api/admin/grants/:userId/revoke", async (c) => {
   if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
   const grant = await revokeAdmin(
     c.env,
-    actorOf(c),
+    await actorOf(c),
     c.req.param("userId"),
     parsed.data.reason,
   );
@@ -147,14 +149,14 @@ admin.get("/api/admin/credits/held", async (c) => c.json(await listHeldCredits(c
 admin.post("/api/admin/credits/settle", async (c) => {
   const parsed = settleSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
-  return c.json({ settled: await settleHeldCredits(c.env, actorOf(c), parsed.data) });
+  return c.json({ settled: await settleHeldCredits(c.env, await actorOf(c), parsed.data) });
 });
 
 /** Add credits, or take unused ones back (#1078). Refused until the owner approves a limit. */
 admin.post("/api/admin/credits/adjust", async (c) => {
   const parsed = adjustSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
-  return c.json({ adjusted: await adjustCredits(c.env, actorOf(c), parsed.data) });
+  return c.json({ adjusted: await adjustCredits(c.env, await actorOf(c), parsed.data) });
 });
 
 /** Differences between the ledger, the balances, the reservations and the jobs (#1199). Changes nothing. */
@@ -167,20 +169,20 @@ admin.get("/api/admin/users/:userId/plan", async (c) => c.json(await accountPlan
 admin.post("/api/admin/users/:userId/plan-overrides", async (c) => {
   const parsed = overrideSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
-  return c.json({ override: await giveOverride(c.env, actorOf(c), { userId: c.req.param("userId"), ...parsed.data }) }, 201);
+  return c.json({ override: await giveOverride(c.env, await actorOf(c), { userId: c.req.param("userId"), ...parsed.data }) }, 201);
 });
 
 admin.post("/api/admin/users/:userId/plan-overrides/:overrideId/remove", async (c) => {
   const parsed = revokeSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
-  return c.json({ removed: await removeOverride(c.env, actorOf(c), { userId: c.req.param("userId"), overrideId: c.req.param("overrideId"), reason: parsed.data.reason }) });
+  return c.json({ removed: await removeOverride(c.env, await actorOf(c), { userId: c.req.param("userId"), overrideId: c.req.param("overrideId"), reason: parsed.data.reason }) });
 });
 
 /** Offboarding (#580): ends sign-ins and connected apps, not the account. */
 admin.post("/api/admin/users/:userId/end-access", async (c) => {
   const parsed = revokeSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
-  return c.json({ ended: await endUserAccess(c.env, actorOf(c), c.req.param("userId"), parsed.data.reason) });
+  return c.json({ ended: await endUserAccess(c.env, await actorOf(c), c.req.param("userId"), parsed.data.reason) });
 });
 
 /** #1111: which worlds still sit with the provider. A dry run: reads only. */
@@ -194,12 +196,14 @@ admin.post("/api/admin/world-copies", async (c) => {
   const parsed = copySchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw badRequest(parsed.error.issues[0]?.message ?? "Invalid request");
   const { digest, worlds, reason: why } = parsed.data;
-  const actor = actorOf(c);
+  const actor = await actorOf(c);
   const entry = { actorUserId: actor.userId, action: "world.copy" as const, target: `plan ${digest.slice(0, 12)}`, reason: why, correlationId: actor.correlationId };
   let begun = false;
   try {
     return c.json(await runWorldCopies(c.env, { digest, worlds }, async () => {
-      await writeAudit(c.env, { ...entry, outcome: "success" });
+      // The row is written only while the admin still has their session and grant.
+      const row = await conditionalAuditStatement(c.env.DB, { ...entry, outcome: "success" }, ACTOR_AUTHORIZED, actorBinds(actor)).run();
+      if (!row.meta.changes) throw actorRevoked();
       begun = true;
     }));
   } catch (error) {

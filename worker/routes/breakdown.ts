@@ -20,6 +20,7 @@ import { proposalIssues } from "../../shared/breakdown-proposal";
 import { parseBody, ownedProject } from "./projects";
 import { createScene } from "./scenes";
 import { sceneRequest, writeScene } from "../services/scene";
+import { ensureFirstTake } from "../services/takes";
 import { ApiError, capabilityRefused } from "../lib/errors";
 import { toBreakdown, type BreakdownRowRecord } from "../db/rows";
 import {
@@ -315,8 +316,10 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
     if (current.status === "confirmed" && current.sceneId &&
       !(await c.env.DB.prepare(`SELECT ${liveScene("s.id")} AS live FROM scenes s WHERE s.id = ? AND s.user_id = ?`).bind(current.sceneId, userId).first<number>("live")))
       throw new ApiError(409, "This breakdown was already confirmed. Its scene is in Recently deleted; restore it there.");
-    if (current.status === "confirmed" && current.sceneId)
+    if (current.status === "confirmed" && current.sceneId) {
+      await ensureFirstTake(c.env, userId, current.sceneId);
       return sceneRequest(c.env, userId, current.sceneId, "/snapshot");
+    }
     // Its scene was deleted after confirmation (scene_id is cleared). It is never rebuilt.
     if (current.status === "confirmed")
       throw new ApiError(
@@ -414,7 +417,6 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
       )
         .bind(scene.id, new Date().toISOString(), current.id, userId)
         .run();
-      return result;
     } catch (error) {
       if (sceneId)
         await sceneRequest(c.env, userId, sceneId, "/delete", "DELETE");
@@ -425,6 +427,11 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
         .run();
       throw error;
     }
+    // After the block above, which deletes the scene on an error: a take that
+    // cannot be saved must not cost the scene. Making it current adds a
+    // revision, so the scene is read again.
+    await ensureFirstTake(c.env, userId, sceneId);
+    return sceneRequest(c.env, userId, sceneId, "/snapshot");
   });
   return routes;
 }

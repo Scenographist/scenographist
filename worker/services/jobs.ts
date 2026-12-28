@@ -5,6 +5,7 @@
  * (#11) call these functions.
  */
 import { accountPlan, countGenerations, GENERATION_LIMITS, noRoom, requireJobs, room } from "./entitlements";
+import { publishJob } from "./feed";
 import type { Env } from "../env";
 import { RECONCILIATION_REQUIRED, type Quality } from "../../shared/dress";
 import type { GenerationMessage, GenerationRequest } from "../queue";
@@ -190,6 +191,7 @@ async function writeJobs(env: Env, userId: string, jobs: NewJob[], time: string)
       console.error(`Queue send deferred for ${jobId}`);
     }
   }
+  await Promise.all(jobs.map((job) => publishJob(env, userId, job.jobId)));
   return jobsById(env, userId, jobs.map((job) => job.jobId));
 }
 
@@ -312,6 +314,7 @@ export async function cancelJob(
       }, reason)
       .catch((e) => console.error(`Scene update after cancel of ${jobId} failed:`, e));
   await settleJobCredits(env, userId, jobId);
+  await publishJob(env, userId, jobId);
   return getJob(env, userId, jobId);
 }
 
