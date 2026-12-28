@@ -22,7 +22,7 @@ it("names each object without a usable file, and freezes them as boxes only when
     const body = init.body ? JSON.parse(init.body as string) as { proxies: string[] } : null;
     sent.push(body);
     return Promise.resolve(body
-      ? reply(200, { digest: "d", manifest: { scene: { objects: [
+      ? reply(200, { digest: "d", manifest: { definitions: [], composition: { definitions: [] }, scene: { objects: [
         { name: "Statue", fidelity: "proxy" }, { name: "Vase", fidelity: "proxy" }, { name: "Plinth", fidelity: "authored" }] } } })
       : reply(422, { error: "no", details: { reason: "frozen_files", objects } }));
   }));
@@ -35,6 +35,28 @@ it("names each object without a usable file, and freezes them as boxes only when
   expect(screen.getByText("Vase: needs a texture that is not in its file")).toBeTruthy();
   expect(sent).toEqual([null]);
   fireEvent.click(screen.getByRole("button", { name: "Freeze these as boxes" }));
-  expect(await screen.findByText("Frozen as boxes, without their files: Statue, Vase")).toBeTruthy();
+  expect((await screen.findByText("Frozen as boxes, without their files · 2")).nextElementSibling!.textContent).toBe("Statue, Vase");
+  expect(screen.getByText("Sizes and settings kept, no file needed · 1").nextElementSibling!.textContent).toBe("Plinth");
+  expect(screen.queryByText(/^Files kept/)).toBeNull();
+  expect(screen.queryByTestId("viewport")).toBeNull();
   expect(sent).toEqual([null, { proxies: ["a", "b"] }]);
+});
+
+it("shows what a take without native parts keeps, and nothing for an empty scene", async () => {
+  const objects = Array.from({ length: 8 }, (_, i) => ({ name: `Chair ${i + 1}`, fidelity: "file" }));
+  vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(reply(200, { digest: "d", manifest: {
+    definitions: [], composition: { definitions: [] }, scene: { objects }, score: { version: 2 },
+    cameraLighting: { cameras: [{ name: "Wide" }], fixtures: [{ name: "Key" }], positions: [] } } }))));
+  const plain = { ...take, snapshot: { ...take.snapshot!, settings: {}, objects: [{}] } } as unknown as Take;
+  const view = render(<QueryClientProvider client={new QueryClient()}><FrozenCells take={plain} /></QueryClientProvider>);
+  const details = screen.getByText("What this take keeps").closest("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  expect((await screen.findByText("Files kept · 9")).nextElementSibling!.textContent)
+    .toBe("Chair 1, Chair 2, Chair 3, Chair 4, Chair 5, Chair 6 and 3 more");
+  expect(screen.getByText("Sizes and settings kept, no file needed · 2").nextElementSibling!.textContent).toBe("Wide, Key");
+  expect(screen.getByText("This take cannot change. Looking at it does not change your scene.")).toBeTruthy();
+  view.rerender(<QueryClientProvider client={new QueryClient()}>
+    <FrozenCells take={{ ...plain, snapshot: { ...plain.snapshot!, objects: [] } }} /></QueryClientProvider>);
+  expect(screen.queryByText("What this take keeps")).toBeNull();
 });

@@ -2,7 +2,7 @@ import { paletteOf, type Scene } from '../../shared/scene';
 import { snapshotCameraLighting } from '../../shared/native/camera-lighting';
 import { NATIVE_COMPOSITION_KEY } from '../../shared/native/composition';
 import { freezeScene } from '../../shared/native/frozen-scene';
-import { buildFrozenNativeTake, compileFrozenNativeTake, NATIVE_TAKE_CONTRACT, readFrozenNativeScore, type FrozenNativeManifest } from '../../shared/native/frozen-take';
+import { buildFrozenNativeTake, compileFrozenNativeTake, NATIVE_TAKE_CONTRACT, NO_NATIVE_PARTS, readFrozenNativeScore, type FrozenNativeManifest } from '../../shared/native/frozen-take';
 import { nativeDigest } from '../../shared/native/recipe';
 import { PLAYBACK_SETTINGS_KEY } from '../../shared/playback/score';
 import { resolveTargets, snapshotTargets } from '../../shared/playback/targets';
@@ -65,14 +65,15 @@ export async function sealNativeTake(env: Env, userId: string, takeId: string, p
     return sealed;
   }
   const raw = context.snapshot.settings[NATIVE_COMPOSITION_KEY];
-  if (raw === undefined) throw new ApiError(422, 'This take has no saved native composition');
   const files = await freezeSceneFiles(env, userId, context.snapshot, chosen);
+  const scene = freezeScene(context.snapshot, files, chosen);
+  if (raw === undefined && !scene) throw new ApiError(422, 'This take has no objects to freeze');
   let result: Awaited<ReturnType<typeof buildFrozenNativeTake>>;
   try {
-    result = await buildFrozenNativeTake(context.source, raw, paletteOf(context.snapshot)?.materials ?? [], {
+    result = await buildFrozenNativeTake(context.source, raw ?? NO_NATIVE_PARTS, paletteOf(context.snapshot)?.materials ?? [], {
       cameraLighting: snapshotCameraLighting(context.snapshot.objects),
       score: context.snapshot.settings[PLAYBACK_SETTINGS_KEY],
-      scene: freezeScene(context.snapshot, files, chosen),
+      scene,
     });
     if (result.score) {
       const { targets } = snapshotTargets(context.snapshot);

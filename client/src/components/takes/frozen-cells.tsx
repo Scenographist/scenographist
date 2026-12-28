@@ -14,10 +14,11 @@ type Summary = NativeCells["objects"][number];
 
 export function FrozenCells({ take }: { take: Take }) {
   const [open, setOpen] = useState(false);
-  if (!take.snapshot?.settings[NATIVE_COMPOSITION_KEY]) return null;
+  const native = !!take.snapshot?.settings[NATIVE_COMPOSITION_KEY];
+  if (!take.snapshot || (!native && !take.snapshot.objects.length)) return null;
   return (
     <details open={open} onToggle={event => setOpen(event.currentTarget.open)} className="rounded border p-2">
-      <summary className="min-h-11 cursor-pointer py-3">Preview frozen cells</summary>
+      <summary className="min-h-11 cursor-pointer py-3">{native ? "Preview frozen cells" : "What this take keeps"}</summary>
       {open && <LoadManifest take={take} snapshot={take.snapshot} />}
     </details>
   );
@@ -67,11 +68,31 @@ function LoadManifest({ take, snapshot }: { take: Take; snapshot: Scene }) {
       <Button size="sm" variant={refused.length ? "outline" : "default"} disabled={manifest.isFetching} onClick={() => void manifest.refetch()}>Retry preview</Button>
     </div>;
   }
-  const boxes = manifest.data.scene?.objects.filter(object => object.fidelity === "proxy") ?? [];
   return <div className="space-y-2">
-    {boxes.length > 0 && <p>Frozen as boxes, without their files: {boxes.map(object => object.name).join(", ")}</p>}
-    <CellViewport take={take} snapshot={snapshot} manifest={manifest.data} />
+    <TakeContents manifest={manifest.data} />
+    {manifest.data.definitions.length > 0 && <CellViewport take={take} snapshot={snapshot} manifest={manifest.data} />}
   </div>;
+}
+
+const MOST_NAMES = 6;
+const named = (names: string[]) =>
+  names.length > MOST_NAMES ? `${names.slice(0, MOST_NAMES).join(", ")} and ${names.length - MOST_NAMES} more` : names.join(", ");
+
+/** Says in words what is stored with the take, what is only described, and what was left out. */
+function TakeContents({ manifest }: { manifest: FrozenNativeManifest }) {
+  const objects = manifest.scene?.objects ?? [], rig = manifest.cameraLighting;
+  const names = (fidelity: string) => objects.filter(object => object.fidelity === fidelity).map(object => object.name);
+  const rows = [
+    ["Files kept", [...manifest.composition.definitions.map(recipe => recipe.name), ...names("file"), ...(manifest.score ? ["Playback score"] : [])]],
+    ["Sizes and settings kept, no file needed", [...names("authored"), ...[rig?.cameras, rig?.fixtures, rig?.positions].flatMap(list => list?.map(item => item.name) ?? [])]],
+    ["Frozen as boxes, without their files", names("proxy")],
+  ] as const;
+  return <>
+    <p>This take cannot change. Looking at it does not change your scene.</p>
+    <dl aria-label="What this take keeps" className="space-y-1">{rows.map(([label, list]) => list.length > 0 && <div key={label}>
+      <dt className="text-muted-foreground">{label} · {list.length}</dt><dd className="break-words">{named([...list])}</dd>
+    </div>)}</dl>
+  </>;
 }
 
 function CellViewport({ take, snapshot, manifest }: { take: Take; snapshot: Scene; manifest: FrozenNativeManifest }) {
