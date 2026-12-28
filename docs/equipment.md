@@ -81,6 +81,22 @@ A package for a scene with visible cables holds `rigging/cable-schedule.csv`: on
 
 The code is `shared/equipment/rigging.ts` and `cable-schedule.ts`.
 
+## Lights (#1152)
+
+A light can now carry its output in lumens, a saved level, a field angle, a zoom range, a colour temperature and a gobo. All are optional. A light saved before them keeps its settings and its strength.
+
+- **Beam and field:** light is at half its peak at the beam angle and a tenth at the field angle. Without a field angle the beam is an even cone.
+- **Lux at the focus** is the peak divided by distance squared, times the level. It is an estimate, not photometry: lens, colour and dimmer losses are left out.
+- **In the 3D view,** lights with lumens compare as their figures say, to one fixed scale. A light without lumens has one generic strength.
+- **Gobos** (breakup, window, bars, dots) are drawn by our code. No maker's pattern is used.
+- **Shadows:** the four nearest lights that are on cast them, plus up to two more with a gobo, because a gobo needs its shadow map. A gobo beyond that shows as plain light. A device with 16 textures for a surface, the least WebGL 2 allows, gets fewer: four when all of them have gobos. Shadows refresh four times a second.
+- **Floor:** light, shadows and gobos show on the floor. Lights used to start 1 m above their fixture; they now start in it, so older scenes look slightly different.
+- **Cues:** once a rehearsal has started, the view shows its light levels. At its start, and after it closes, the view shows the saved levels.
+
+A pack names the lights whose new settings its lighting files leave out. Profile files from makers wait for [#1190](https://github.com/Scenographist/scenographist/issues/1190).
+
+The code is `shared/lens/stage/light.ts` and `client/src/components/lens/fixture-light.ts`.
+
 ## Tags
 
 An experience plan can tag a box as equipment. A box tagged projection, audio, LED screen, or audio and video offers the typed kinds it may stand for. The change keeps the object's ID, size, place and tag, and is one undo. A box with a generated model, parts or a lock gets no offer.
@@ -105,4 +121,4 @@ Cables are not drawn in any format, and the pack notes say so. Every format writ
 
 ## Rollback
 
-A scene that holds one of these kinds cannot be read by a build without them. Before rolling back past this change, remove the new objects or keep `shared/equipment/schema.ts` in the older build. Scenes without them are not affected, and there is no migration.
+A scene that holds one of these kinds, or a light with one of the #1152 settings, cannot be read by a build without them. Before rolling back past this change, remove the new objects or keep `shared/equipment/schema.ts` in the older build. Scenes without them are not affected, and there is no migration.

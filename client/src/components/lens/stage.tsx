@@ -1,3 +1,4 @@
+import { LIGHT_NOTICE, centreLux } from "@shared/lens/stage/light";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 // Stage lens (#16): sightlines and a light plot, in Light mode.
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ComponentProps } from "react";
@@ -5,6 +6,8 @@ import type { Scene, SceneObject } from "@shared/scene";
 import {
   PATCH_LIMITS,
   fixtureTypes,
+  gobos,
+  type Gobo,
   stageSettings,
   type FixtureParams,
   type LightingPositionParams,
@@ -741,8 +744,9 @@ export function LightingPositionInspector({ scene, object, onEdit, disabled }: I
 export function FixtureInspector({ scene, object, onEdit, disabled }: InspectorSectionProps) {
   const p = object.params as FixtureParams;
   const bars = scene.objects.filter((o) => o.kind === "lighting_position");
-  const set = (patch: Partial<FixtureParams>) => onEdit([{ type: "set params", id: object.id, params: { ...p, ...patch } }]);
-  const throwDistance = Math.hypot(p.focus.x - object.position.x, p.focus.y - object.position.y, p.focus.z - object.position.z);
+  // An emptied setting is left out, so the fixture reads as one that never had it.
+  const set = (patch: Partial<FixtureParams>) => onEdit([{ type: "set params", id: object.id, params: Object.fromEntries(Object.entries({ ...p, ...patch }).filter(([, v]) => v !== undefined)) }]);
+  const throwDistance = Math.hypot(p.focus.x - object.position.x, p.focus.y - object.position.y, p.focus.z - object.position.z), lux = centreLux(p, throwDistance);
   return (
     <div className="space-y-2 border-t pt-2" data-testid="fixture-inspector">
       <p className="text-[11px] uppercase tracking-wider">Fixture</p>
@@ -777,7 +781,21 @@ export function FixtureInspector({ scene, object, onEdit, disabled }: InspectorS
         <PatchField label="Channel" value={p.channel} disabled={disabled} onCommit={(channel) => set({ channel })} />
         <PatchField label="Universe" value={p.universe} disabled={disabled} onCommit={(universe) => set({ universe })} />
         <PatchField label="Address" value={p.address} disabled={disabled} onCommit={(address) => set({ address })} />
-        <NumberField label="Beam angle (°)" value={p.beamAngle} step={1} min={1} max={120} disabled={disabled} onCommit={(v) => set({ beamAngle: v })} />
+        <NumberField label="Beam angle (°)" value={p.beamAngle} step={1} min={p.zoomMin ?? 1} max={p.zoomMax ?? 120} disabled={disabled} onCommit={(v) => set({ beamAngle: v, fieldAngle: p.fieldAngle === undefined ? undefined : Math.max(p.fieldAngle, v) })} />
+        <NumberField label="Field angle (0 if unknown)" value={p.fieldAngle ?? 0} step={1} min={0} max={170} disabled={disabled} onCommit={(v) => set({ fieldAngle: v > 0 ? Math.max(v, p.beamAngle) : undefined })} />
+        <NumberField label="Narrowest zoom (0 if none)" value={p.zoomMin ?? 0} step={1} min={0} max={p.beamAngle} disabled={disabled} onCommit={(v) => set(v >= 1 ? { zoomMin: v, zoomMax: p.zoomMax ?? p.beamAngle } : { zoomMin: undefined, zoomMax: undefined })} />
+        <NumberField label="Widest zoom (0 if none)" value={p.zoomMax ?? 0} step={1} min={0} max={120} disabled={disabled} onCommit={(v) => set(v >= 1 ? { zoomMax: Math.max(v, p.beamAngle), zoomMin: p.zoomMin ?? p.beamAngle } : { zoomMin: undefined, zoomMax: undefined })} />
+        <NumberField label="Level (%)" value={Number(((p.level ?? 1) * 100).toFixed(3))} step={5} min={0} max={100} disabled={disabled} onCommit={(v) => set({ level: v >= 100 ? undefined : v / 100 })} />
+        <NumberField label="Lumens (0 if unknown)" value={p.lumens ?? 0} step={500} min={0} max={1000000} disabled={disabled} onCommit={(v) => set({ lumens: v > 0 ? v : undefined })} />
+        <NumberField label="Kelvin (0 if unknown)" value={p.colourTemperature ?? 0} step={100} min={0} max={20000} disabled={disabled} onCommit={(v) => set({ colourTemperature: v > 0 ? Math.max(1700, v) : undefined })} />
+        <label className="block text-xs">
+          Gobo
+          <select aria-label="Gobo" className="mt-1 w-full border rounded-sm bg-background px-1 py-1" value={p.gobo ?? ""} disabled={disabled} onChange={(e) => set(e.target.value ? { gobo: e.target.value as Gobo } : { gobo: undefined, goboTurn: undefined })}>
+            <option value="">None</option>
+            {gobos.map((g) => <option key={g} value={g}>{g[0].toUpperCase() + g.slice(1)}</option>)}
+          </select>
+        </label>
+        {p.gobo && <NumberField label="Gobo turn (°)" value={p.goboTurn ?? 0} step={5} min={-360} max={360} disabled={disabled} onCommit={(v) => set({ goboTurn: v })} />}
         <label className="block text-xs">
           Colour
           <input type="color" aria-label="Colour" className="mt-1 w-full h-7" defaultValue={p.colour} disabled={disabled} onBlur={(e) => e.target.value !== p.colour && set({ colour: e.target.value })} />
@@ -799,6 +817,7 @@ export function FixtureInspector({ scene, object, onEdit, disabled }: InspectorS
       <p className="text-[11px] text-muted-foreground" data-testid="pool-size">
         Throw {formatLength(throwDistance, undefined, 2)} · pool ⌀ {formatLength(poolDiameter(throwDistance, p.beamAngle), undefined, 2)} · {modeChannels(p.type).length} DMX channel{modeChannels(p.type).length > 1 ? "s" : ""}
       </p>
+      {lux !== null && <p className="text-[11px] text-muted-foreground" data-testid="light-estimate">About {Math.round(lux).toLocaleString("en")} lux at the focus, facing the light. {LIGHT_NOTICE}</p>}
     </div>
   );
 }

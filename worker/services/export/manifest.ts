@@ -3,6 +3,7 @@
  * contributors' loaded extras to the exact file tree, with fidelity per file
  * and inline warnings. Nothing is written here.
  */
+import { fixtureLightWarning } from "../../../shared/lens/stage/light";
 import { cableWarning, equipmentWarning } from "../../../shared/equipment/catalogue";
 import { effectiveMaterialKey } from "../../../shared/scene";
 import {experienceOf} from '../../../shared/lens/experience/saved';
@@ -136,6 +137,8 @@ export function planPackage(
   if(scene.objects.some(o=>effectiveMaterialKey(scene,o)!==null)) warnings.push(SOURCE_MATERIAL_WARNING);
   const equipment = equipmentWarning(scene);
   if (equipment) warnings.push(equipment);
+  const lights = fixtureLightWarning(scene.objects);
+  if (lights) warnings.push(lights);
   const cables = cableWarning(scene);
   if (cables) warnings.push(cables);
   const blockout = blockoutWarning(scene,kind);
