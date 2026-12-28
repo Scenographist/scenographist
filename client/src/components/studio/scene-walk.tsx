@@ -5,7 +5,7 @@
  */
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { Scene } from "@shared/scene";
+import type { Scene, SceneOp } from "@shared/scene";
 import { experienceOf } from "@shared/lens/experience/saved";
 import { aimedAt } from "@shared/lens/games/play";
 import { walkerFor, walkSolids, walkStart, type WalkPlace, type WalkSolid, type WalkStart } from "@shared/lens/games/walk";
@@ -25,6 +25,7 @@ import { viewportBridge } from "./viewport-bridge";
 import { eyesOf, startWalking, type WalkController, type Way } from "./walk-controller";
 import { WalkCues, type WalkCuesHandle } from "./walk-cues";
 import { WalkPads } from "./walk-pads";
+import { WalkReach } from "./walk-reach";
 
 const viewsUrl = (sceneId: string) => `/api/scenes/${sceneId}/viewpoints`;
 /** The server takes this many stops in one list. */
@@ -41,7 +42,7 @@ const middleOf = (room: { id: string; outline: { x: number; z: number }[] }) => 
   return [middle, ...outline.map((p, i) => ({ x: (p.x + outline[(i + 2) % n].x) / 2, z: (p.z + outline[(i + 2) % n].z) / 2 }))].find((p) => insideZone(room, p)) ?? middle;
 };
 
-export function SceneWalk({ scene, mobile, below = false, onStop, onStart, announce, stopRef }: {
+export function SceneWalk({ scene, mobile, below = false, onStop, onStart, announce, stopRef, onEdit, disabled = false }: {
   scene: Scene;
   mobile: boolean;
   /** Under the scene rather than on it: large text on a phone. */
@@ -51,6 +52,9 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
   onStart?: () => void;
   announce: (text: string) => void;
   stopRef?: RefObject<HTMLButtonElement>;
+  /** Without it the start point can be seen and checked, not set. */
+  onEdit?: (ops: SceneOp[]) => void;
+  disabled?: boolean;
 }) {
   useDisplayUnits();
   const who = useMemo(() => walkerFor(scene), [scene.discipline, scene.settings]);
@@ -217,6 +221,7 @@ export function SceneWalk({ scene, mobile, below = false, onStop, onStart, annou
           {seated && <p className="text-muted-foreground">Seated changes the view only: you still move as if standing.</p>}
           {saved.isError && <p>The saved views could not be loaded, so they are not in this list.</p>}
           <SaveView key={scene.id} sceneId={scene.id} suggested={(place.room || "Visitor").slice(0, LONGEST_NAME - ending.length) + ending} mobile={mobile} announce={announce} onFailed={() => setOpen(true)} />
+          <WalkReach key={`reach-${scene.id}`} scene={scene} mobile={mobile} disabled={disabled} onEdit={onEdit} announce={announce} at={() => walker.current?.at() ?? null} />
         </div>
       )}
       {!blocked && <WalkCues ref={cues} key={`cues-${scene.id}`} scene={scene} mobile={mobile} announce={announce} onState={showCued} feet={() => walker.current?.at() ?? null} />}
