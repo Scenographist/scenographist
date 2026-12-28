@@ -370,7 +370,8 @@ function ReviewPlan({ scene, after, shot, marks, mark, where, locked, movable, o
       {mark && where && <>
         {!same(mark.position, where) && <circle cx={mark.position.x} cy={mark.position.z} r={r} fill="none" stroke="currentColor" strokeWidth={0.05} strokeDasharray="0.15 0.1" />}
         <g tabIndex={locked ? undefined : 0} role="button" aria-disabled={locked || undefined} aria-label={`${mark.name} at X ${length(where.x)}, Z ${length(where.z)}. Arrow keys move it.`}
-          onKeyDown={onKeyDown} className="cursor-grab outline-none [&:focus-visible>circle:first-child]:opacity-100" data-testid="plan-mark">
+          // The page's own focus outline is in metres here and would cover the plan. The ring takes its place.
+          onKeyDown={onKeyDown} style={{ outline: "none" }} className="cursor-grab [&:focus-visible>circle:first-child]:opacity-100" data-testid="plan-mark">
           <circle cx={where.x} cy={where.z} r={r * 2} fill="none" stroke={SELECTION_COLOUR} strokeWidth={0.1} className="opacity-0" />
           <circle cx={where.x} cy={where.z} r={r} style={{ fill: SELECTION_COLOUR }} />
           <text x={where.x + r * 1.6} y={where.z} fontSize={r * 2.4} fill="currentColor">{mark.name}</text>
