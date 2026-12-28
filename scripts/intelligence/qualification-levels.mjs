@@ -9,6 +9,7 @@
 //
 //   node scripts/intelligence/qualification-levels.mjs [--commit <sha> --receipts receipts.json --accepted digests.json]
 //   node scripts/intelligence/qualification-levels.mjs --register     the text of docs/intelligence/programme-register.md
+//   node scripts/intelligence/qualification-levels.mjs --manifest     the text of docs/intelligence/acceptance-manifest.json
 // Exit 0 when every level is met, 1 when not, 2 for unusable input.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -127,12 +128,49 @@ export function register(doc) {
   ].join('\n');
 }
 
+export const MANIFEST_SCHEMA = 'sceno.intelligence.acceptance-manifest/v1';
+/** What a row is besides a rate. Each ID must exist, so a renamed row is noticed. */
+const REVIEW_ROWS = ['L0-restore', 'L2-tasks', 'L2-review', 'L3-approval', 'L5-repairs'];
+const SECURITY_ROWS = ['L0-rights', 'L1-stale', 'L2-gates', 'L2-checks', 'L3-security', 'L3-authority', 'L4-unauthorized', 'L5-recovery'];
+const BASELINE_ROWS = ['L3-baselines'];
+
+/** What each level asks for and how it stands without any receipt, as one closed record. `null` means that nobody has set it, not zero. */
+export function acceptanceManifest(doc) {
+  const levels = assess(doc);
+  const rows = doc.levels.flatMap((level) => level.requirements);
+  const lost = [...REVIEW_ROWS, ...SECURITY_ROWS, ...BASELINE_ROWS].filter((id) => !rows.some((row) => row.id === id));
+  if (lost.length) throw new Error(`no such requirement: ${lost.join(', ')}`);
+  const among = (level, ids) => level.requirements.filter((row) => ids.includes(row.id)).map((row) => row.id);
+  const body = {
+    schema: MANIFEST_SCHEMA, from: recordDigest(doc), thresholds: doc.thresholds,
+    // The same for every level: assess() refuses a receipt without them.
+    evidence: { kind: 'real', commit: 'exact', artifact: 'sha256', producerIsReviewer: false, expires: true, acceptedBy: 'owner', receipt: RECEIPT_SCHEMA },
+    levels: doc.levels.map((level, i) => ({
+      id: level.id, dependsOn: level.after,
+      requirements: level.requirements.map((row, k) => ({
+        id: row.id, text: row.text, kind: row.measure.kind, metric: row.measure.metric,
+        requiredRate: row.measure.kind === 'ratio' ? row.measure.min : row.measure.kind === 'none' ? 1 : null,
+        requiredCount: row.measure.kind === 'count' ? row.measure.min : null,
+        minimumTrials: row.measure.minTrials ?? null,
+        software: row.software, softwareState: row.softwareState,
+        result: { met: levels[i].requirements[k].met, receipts: 0 },
+        blockers: [...row.blockedBy, ...(row.external ? [`waits for: ${row.external}`] : [])], ownerQuestions: row.openQuestions,
+      })),
+      independentReview: among(level, REVIEW_ROWS), securityGates: among(level, SECURITY_ROWS),
+      performanceBaseline: among(level, BASELINE_ROWS)[0] ?? null,
+      result: { met: levels[i].met, requirementsMet: levels[i].requirements.filter((row) => row.met).length, of: level.requirements.length },
+    })),
+  };
+  return { ...body, digest: recordDigest(body) };
+}
+
 export function main(argv) {
   const option = (name) => { const at = argv.indexOf(`--${name}`); return at < 0 ? undefined : argv[at + 1]; };
   const json = (path) => JSON.parse(readFileSync(path, 'utf8'));
   try {
     const doc = json(new URL('../../docs/intelligence/qualification-levels.json', import.meta.url));
     if (argv.includes('--register')) { process.stdout.write(register(doc)); return 0; }
+    if (argv.includes('--manifest')) { process.stdout.write(`${JSON.stringify(acceptanceManifest(doc), null, 1)}\n`); return 0; }
     const accepted = new Set(option('accepted') ? json(option('accepted')) : []);
     const levels = assess(doc, { commit: option('commit'), receipts: option('receipts') ? json(option('receipts')) : [], isAccepted: (digest) => accepted.has(digest) });
     for (const level of levels) {

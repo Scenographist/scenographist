@@ -183,3 +183,53 @@ test('a cue-only comment survives retry and reconnect and compares the saved ins
     await reviewer.close();
   }
 });
+
+for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]])
+  test(`the client's answer says what it covers and can be changed at ${width}px`, async ({ browser, context, baseURL }, info) => {
+    test.setTimeout(120_000);
+    const f = await fixture(context, `journey-review-answer-${width}`, 24 * 30);
+    const reviewer = await browser.newContext({ baseURL, viewport: { width, height }, reducedMotion: 'reduce' });
+    try {
+      const page = await reviewer.newPage();
+      const settled = async (name: string) => {
+        expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await info.attach(name, { body: await page.screenshot({ path: info.outputPath(`${name}.png`) }), contentType: 'image/png' });
+      };
+      await page.goto(f.source.path);
+      await expect(page.getByText(/^This link works until \S/)).toBeVisible();
+      await page.getByLabel('Your name', { exact: true }).fill('Kim');
+      const bar = page.getByRole('region', { name: 'Decision' });
+      // A cancelled request leaves nothing behind for the approval.
+      await bar.getByRole('button', { name: 'Request changes', exact: true }).click();
+      await bar.getByLabel('Requested changes').fill('Cancelled words');
+      await bar.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await bar.getByRole('button', { name: 'Approve', exact: true }).focus();
+      await page.keyboard.press('Enter');
+      await expect(bar.getByRole('status')).toHaveText('Approved by Kim. This is for Source three-stop take only; a later take needs a new answer.');
+      await expect(bar).toBeFocused();
+      await settled(`review-approved-${width}`);
+      await page.keyboard.press('Tab');
+      await expect(bar.getByRole('button', { name: 'Change my answer', exact: true })).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(bar).toContainText('The newest answer counts.');
+      await bar.getByRole('button', { name: 'Request changes', exact: true }).click();
+      await bar.getByLabel('Requested changes').fill('Raise the rail');
+      await bar.getByRole('button', { name: 'Send request', exact: true }).click();
+      await expect(bar.getByRole('status')).toContainText('Changes requested by Kim');
+      await expect(bar.getByRole('status')).toContainText('“Raise the rail”');
+      await settled(`review-changes-${width}`);
+      const { decisions } = await (await reviewer.request.get(`/api/review/${f.source.token}/comments`)).json();
+      expect(decisions.map((d: { decision: string; note: string | null }) => [d.decision, d.note])).toEqual([
+        ['changes_requested', 'Raise the rail'],
+        ['approved', null],
+      ]);
+      // The answer is still explained, and still theirs to change, on the next visit.
+      await page.reload();
+      await expect(bar.getByRole('button', { name: 'Change my answer', exact: true })).toBeVisible();
+      expect((await f.api.delete(`/api/review-links/${f.source.link.id}`)).status()).toBe(204);
+      await expect(page.getByText('Comments and answers already given are kept.')).toBeVisible();
+    } finally {
+      await reviewer.close();
+    }
+  });

@@ -166,6 +166,10 @@
       "sha256": "c831dfcdf932b5a4f0ae4f65edd240a778fd0ff84fe086871bd280e9158d5baf"
     },
     {
+      "name": "0048_credit_reservation_time.sql",
+      "sha256": "20211f1c973993bc076dc1a4983256da80fd73f698f2c308ee922826f4346a39"
+    },
+    {
       "name": "0062_connector_scopes.sql",
       "sha256": "fc14a8ef5fd5dd2725a94cc254d485d8dd2d569e8889fbdb3d268df692ec653a"
     }

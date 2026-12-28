@@ -10,7 +10,7 @@ import { footprint, outlineExtent } from "./object-list-model";
 export function OutlinePlan({ scene, selected }: { scene: Scene; selected: string[] }) {
   useDisplayUnits();
   const extent = outlineExtent(scene);
-  const objects = scene.objects.filter((object) => object.kind !== "world" && object.kind !== "part" && object.visible);
+  const objects = scene.objects.filter((object) => object.kind !== "world" && object.kind !== "part" && object.kind !== "cable" && object.visible);
   const chosen = objects.filter((object) => selected.includes(object.id));
   const pad = Math.max(extent.width, extent.depth) * 0.04;
   const label = chosen.length === 1

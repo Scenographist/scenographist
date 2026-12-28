@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { assess, main, RECEIPT_SCHEMA, register, validateLevels } from './qualification-levels.mjs';
+import { acceptanceManifest, assess, main, RECEIPT_SCHEMA, register, validateLevels } from './qualification-levels.mjs';
 
 const doc = JSON.parse(readFileSync(new URL('../../docs/intelligence/qualification-levels.json', import.meta.url), 'utf8'));
 const rows = doc.levels.flatMap((level) => level.requirements);
@@ -76,6 +76,25 @@ test('every requirement of section 10 has a row, and what it leaves open is aske
 
 test('the register is the one this file gives', () => {
   assert.equal(readFileSync(new URL('../../docs/intelligence/programme-register.md', import.meta.url), 'utf8'), register(doc));
+});
+
+test('the acceptance manifest is the one this file gives, and says of each level what it needs and that it is not met', () => {
+  const manifest = acceptanceManifest(doc);
+  assert.equal(readFileSync(new URL('../../docs/intelligence/acceptance-manifest.json', import.meta.url), 'utf8'), `${JSON.stringify(manifest, null, 1)}\n`);
+  assert.deepEqual(manifest.levels.map((level) => level.dependsOn), [[], ['L0'], ['L1'], ['L2'], ['L3'], ['L4']]);
+  assert.equal(manifest.levels.flatMap((level) => level.requirements).length, rows.length);
+  for (const level of manifest.levels) {
+    assert.deepEqual([level.result.met, level.result.requirementsMet], [false, 0]);
+    assert.ok(level.requirements.every((row) => row.blockers.length && !row.result.met));
+    // A number that nobody has set is null and has its question. It is never filled in.
+    for (const row of level.requirements) if (['ratio', 'none'].includes(row.kind) && [row.requiredRate, row.minimumTrials].includes(null)) assert.ok(row.ownerQuestions.length, row.id);
+  }
+  const at = Object.fromEntries(manifest.levels.map((level) => [level.id, level]));
+  assert.deepEqual([at.L2.requirements[0].requiredCount, at.L2.requirements[1].requiredRate, at.L2.requirements[1].minimumTrials], [50, 0.85, 50]);
+  assert.deepEqual([at.L3.performanceBaseline, at.L2.performanceBaseline], ['L3-baselines', null]);
+  const renamed = structuredClone(doc);
+  renamed.levels[3].requirements.find((row) => row.id === 'L3-security').id = 'L3-safety';
+  assert.throws(() => acceptanceManifest(renamed), /no such requirement: L3-security/);
 });
 
 test('a failed receipt is not hidden by one that passed', () => {

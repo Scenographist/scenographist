@@ -120,7 +120,7 @@ export async function runWorkspaceTool(caller: Caller, name: WorkspaceTool, raw:
       parseArgs(workspaceInputs.list_projects, raw);
       if (caller.token.sceneId) await wholeAccount(caller, "list projects");
       const { projectId } = await tokenGrant(caller);
-      const projects = await listProjects(env, userId);
+      const { items: projects } = await listProjects(env, userId);
       return {
         projects: projects
           .filter((p) => !projectId || p.id === projectId)

@@ -107,7 +107,11 @@ const ACCESS: Record<string, Access> = {
   "GET /api/admin/grants": "admin",
   "POST /api/admin/grants": "admin",
   "POST /api/admin/grants/:userId/revoke": "admin",
+  "GET /api/admin/credits/held": "admin",
+  "POST /api/admin/credits/settle": "admin",
   "POST /api/admin/users/:userId/end-access": "admin",
+  "GET /api/admin/world-copies": "admin",
+  "POST /api/admin/world-copies": "admin",
   "GET /api/admin/fleet": "admin",
 
   "POST /api/logout": "session",
@@ -131,10 +135,13 @@ const ACCESS: Record<string, Access> = {
   "POST /api/stripe/portal": "session",
   "GET /api/dress/options": "session",
   "GET /api/breakdowns/price": "session",
+  // Browser crash report: logged only; names no record and answers nothing.
+  "POST /api/client-errors": "session",
   "POST /api/breakdowns": "session",
   "POST /api/breakdowns/manual": "session",
   "POST /api/breakdowns/deterministic": "session",
   "GET /api/dashboard/scenes": "session",
+  "GET /api/dashboard/scene-titles": "session",
   "GET /api/dashboard/needs-you": "session",
   "GET /api/usage/scenes": "session",
   "POST /api/generate": "session",
@@ -211,6 +218,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/scenes/:id/takes": "owner",
   "POST /api/scenes/:id/takes": "owner",
   "GET /api/scenes/:id/commands": "owner",
+  "POST /api/requests": "session",
   "POST /api/scenes/:id/commands/propose": "owner",
   "POST /api/scenes/:id/commands/apply": "owner",
   "POST /api/scenes/:id/workspace-edit/preview": "owner",
@@ -1023,7 +1031,8 @@ describe.each([["project", () => `/api/projects/${a.project}`], ["scene", () => 
     for (const table of KEPT)
       expect(back[table], table).toEqual(rows[table]);
     expect((await send(`/api/review/${a.linkToken}`)).status).toBe(200);
-  });
+    // Every owner route, one after another, twice over: 2 to 6 seconds on a CI machine.
+  }, 15_000);
 });
 
 describe("the owner, with the same requests", () => {
