@@ -955,7 +955,16 @@ for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [834, 1112],
       await expect(review.getByLabel('Scene viewport')).toBeVisible();
       const snapshot = await reviewer.request.get(`/api${reviewUrl.pathname}`);
       expect(snapshot.status()).toBe(200);
-      expect(await snapshot.json()).toMatchObject({ link: { takeId }, scene: saved.snapshot });
+      const sent = await snapshot.json();
+      // The link shows the saved geometry. The project, the working title and
+      // the designer's own settings stay with the designer.
+      const { projectId, title: workingTitle, settings, ...shown } = saved.snapshot;
+      expect(projectId).toBe(x);
+      expect(workingTitle).not.toBe('');
+      expect(settings).toHaveProperty('takes');
+      expect(sent).toMatchObject({ link: { takeId }, scene: { ...shown, projectId: '', title: '' } });
+      expect(Object.keys(sent.scene.settings)).toEqual(['blockout']);
+      expect(JSON.stringify(sent.scene)).not.toContain(x);
       await review.reload();
       await expect(review.getByLabel('Scene viewport')).toBeVisible();
       expect(await review.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
