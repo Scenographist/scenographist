@@ -14,7 +14,7 @@ import { creditEntry, openCaps } from "../credit-ledger";
 import { creditPolicy } from "../credit-policy";
 import { HELD, HELD_AFTER_SECONDS } from "../workspace-credits";
 import { conditionalAuditStatement, writeAudit } from "./audit";
-import { ACTOR_AUTHORIZED, actorAuthorized, actorRevoked, type Actor } from "./grants";
+import { ACTOR_AUTHORIZED, actorAuthorized, actorBinds, actorRevoked, type Actor } from "./grants";
 
 /**
  * What the provider's records show, and what each means for the two amounts.
@@ -71,7 +71,7 @@ export async function settleHeldCredits(
         WHERE user_id = ? AND job_id = ? AND substr(quote_id, 1, length(?)) = ? AND user_id <> ? AND ${HELD} AND ${ACTOR_AUTHORIZED}
         RETURNING settled_microcredits AS settled, cap_microcredits AS reserved`,
     ).bind(`review:${secureId()}`, Number(charged), Number(incurred), input.userId, input.jobId, FIXED_PRICE, FIXED_PRICE, actor.userId,
-      heldBefore(), actor.userId, actor.googleSub),
+      heldBefore(), ...actorBinds(actor)),
     conditionalAuditStatement(env.DB, { ...entry, target, outcome: "success" }, "changes() > 0", [], at),
   ]);
   const row = updated.results[0];
@@ -118,7 +118,7 @@ export async function adjustCredits(
     env.DB.prepare(`${entry.sql} AND u.id <> ? AND ${ACTOR_AUTHORIZED}
       AND (? > 0 OR EXISTS (SELECT 1 FROM workspace_credit_wallets w WHERE w.user_id = u.id
         AND w.funded_microcredits - w.spent_microcredits - ${openCaps("w.user_id")} + ? >= 0))`)
-      .bind(...entry.args, actor.userId, actor.userId, actor.googleSub, microcredits, microcredits),
+      .bind(...entry.args, actor.userId, ...actorBinds(actor), microcredits, microcredits),
     conditionalAuditStatement(env.DB, { ...audit, outcome: "success" }, "changes() > 0"),
   ]);
   const result = { userId: input.userId, credits: input.credits };
