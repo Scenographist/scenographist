@@ -13,8 +13,10 @@ import { packMasks } from '../../shared/reconstruction/integration';
 import { readWavInfo, readWavSamples } from '../../shared/sound/wav';
 import { synthesizeAmbience } from '../compute/ambience';
 import { fitMasks } from '../compute/fit';
-import { directLight } from '../compute/light';
+import { blocks, directLight } from '../compute/light';
 import { measureTake } from '../compute/measure';
+import { length, scale, sub, type Vec3 } from '../render/math';
+import type { Triangle } from '../render/scene';
 import { outputBackendRecord, selectBackend } from '../render/backend';
 import { encodeBundle, fileEntry, manifestDigest, type MeshFile } from '../render/take-manifest';
 import { fixtureTake } from '../render/testing/fixture';
@@ -66,6 +68,20 @@ test('simulation: direct light follows the inverse square and cosine laws, and s
   assert.deepEqual([points[3].lux, points[3].lights[0].blocked], [0, true]);
   assert.throws(() => directLight(take.bundle, { takeDigest: take.digest, points: [] }), /1 to 1024/);
   assert.throws(() => directLight(take.bundle, { takeDigest: take.digest, points: [point('a', [0, 0, 0], [0, 0, 0])] }), /direction/);
+});
+
+test('simulation: no light passes between the two triangles of a wall', () => {
+  // Every ray crosses the wall on its diagonal, well inside its border.
+  const y = 2.0999999999999996, low = [0.12, 1.2799999999999998], high = [1.12, 2.28];
+  const corner = (x: number, z: number): Vec3 => [x, y, z], [a, b, c, d] = [corner(low[0], low[1]), corner(high[0], low[1]), corner(high[0], high[1]), corner(low[0], high[1])];
+  const wall: Pick<Triangle, 'p'>[] = [{ p: [a, b, c] }, { p: [a, c, d] }];
+  let through = 0;
+  for (let lamp = 0; lamp < 200; lamp++) for (let i = 1; i < 200; i++) {
+    const at: Vec3 = [-2 + 0.031 * lamp, 3 + 0.017 * (lamp % 7), 0.5 + 0.011 * lamp], k = y / (at[1] - y), q = low.map((v, j) => v + (i / 200) * (high[j] - v));
+    const from: Vec3 = [q[0] - (at[0] - q[0]) * k, 0, q[1] - (at[2] - q[1]) * k], to = sub(at, from), reach = length(to), dir = scale(to, 1 / reach);
+    if (!wall.some(t => blocks(t, from, dir, reach))) through++;
+  }
+  assert.equal(through, 0);
 });
 
 test('audio: two seconds of mono 48 kHz sound at the asked level, with no jump at the seam and nothing below the band', () => {

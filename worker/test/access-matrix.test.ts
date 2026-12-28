@@ -19,6 +19,7 @@ import { AUTHENTICATORS, authenticatorFor } from "../middleware/auth";
 import { flushTelemetry } from "../middleware/telemetry";
 import { NATIVE_COMPOSITION_KEY } from "../../shared/native/composition";
 import { calibratedPhotoPng } from "./fixtures/calibrated-photo";
+import { providerGlb } from "./fixtures/provider-assets";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 import { TEST_ORIGIN, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 
@@ -226,6 +227,7 @@ const ACCESS: Record<string, Access> = {
   "GET /api/scenes/:id/takes": "owner",
   "POST /api/scenes/:id/takes": "owner",
   "GET /api/scenes/:id/commands": "owner",
+  "GET /api/feed": "session",
   "POST /api/requests": "session",
   "POST /api/scenes/:id/commands/propose": "owner",
   "POST /api/scenes/:id/commands/apply": "owner",
@@ -288,6 +290,7 @@ const ACCESS: Record<string, Access> = {
   "POST /api/deleted/scenes/:id/restore": "owner",
   "POST /api/takes/:id/restore": "owner",
   "POST /api/takes/:id/branch": "owner",
+  "POST /api/takes/:id/scene": "owner",
   "POST /api/takes/:id/approve": "owner",
   "GET /api/takes/:id/diff/:other": "owner",
   "GET /api/takes/:id/components/:other": "owner",
@@ -340,7 +343,7 @@ async function send(path: string, init: RequestInit = {}, user?: TestUser) {
 
 const MARK = "SYNTHETIC-OWNER-ONLY";
 const PNG = Uint8Array.from(atob(calibratedPhotoPng), (c) => c.charCodeAt(0));
-const GLB = new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]);
+const GLB = providerGlb();
 const NOTE = new TextEncoder().encode(`${MARK} file bytes`);
 const HEX = "a".repeat(64);
 
@@ -566,6 +569,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "PUT /api/tasks/:id/active-sprint": { sprintId: f.sprint },
     "PATCH /api/breakdowns/:id": { header: { period: "changed", mood: "", palette: [], performerCount: 0 } },
     "PATCH /api/takes/:id": { name: "changed" },
+    "POST /api/takes/:id/scene": { requestId: crypto.randomUUID(), title: "changed" },
     "PUT /api/scenes/:id": { baseRevision: revision, objects: [] },
     "POST /api/scenes/:id/ops": { baseRevision: revision, ops: [{ type: "remove", id: "wall" }] },
     "POST /api/scenes/:id/commands/propose": { instruction: "changed" },
@@ -779,6 +783,7 @@ describe("another user's ids inside an own request", () => {
       [`/api/takes/${mine.take}/components/${a.take}`],
       [`/api/takes/${a.take}/components/${mine.take}`],
       [`${own}/viewpoints?takeId=${a.take}`],
+      [`/api/dashboard/scenes?project=${a.project}`],
       [`${own}/calibrated-layout/preview`, json("POST", footprint(a.file))],
     ];
     const answered: string[] = [];
