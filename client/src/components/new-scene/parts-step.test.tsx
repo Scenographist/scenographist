@@ -30,7 +30,7 @@ function server(rows: PartRow[], { records = false, header = {} as object, confi
   const calls: { call: string; body: any }[] = [];
   const hold: { save?: Promise<void> } = {};
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input), method = init?.method ?? "GET", body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const url = String(input), method = init?.method ?? "GET", body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     if (method !== "GET") calls.push({ call: `${method} ${url}`, body });
     if (url.includes("/price")) return Response.json({ error: "No quote" }, { status: 503 });
     if (url === "/api/projects") return Response.json([{ id: "p", title: "Gallery study" }]);
@@ -50,6 +50,7 @@ function server(rows: PartRow[], { records = false, header = {} as object, confi
       if (!confirmBreakdownSchema.safeParse(body).success) return Response.json({ error: "Invalid request" }, { status: 400 });
       return confirm.shift() ?? Response.json({ id: "made", projectId: "p", title: brief.slice(0, 80) }, { status: 201 });
     }
+    if (url === "/api/assets") return Response.json({ key: "users/fixture/assets/plan.png" });
     if (url === "/api/scenes/made") return Response.json({ error: "Not now" }, { status: rename });
     return Response.json([]);
   }));
@@ -295,4 +296,23 @@ it("after a refused save it does not say edits are saved, and every refused Clos
   fireEvent.change(field("Element 1"), { target: { value: "Longer bench" } });
   await screen.findByText(/Edits are saved as you go/);
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("asks before Open the scene leaves a picture behind that nothing else holds", async () => {
+  const api = server([row("Bench")]);
+  await openList();
+  fireEvent.click(screen.getByRole("button", { name: "Back to the brief" }));
+  await screen.findByLabelText("Brief");
+  const files = [new File(["x"], "plan.png", { type: "image/png" })];
+  fireEvent.change(document.querySelector('[data-new-scene] input[type="file"]')!, { target: { files } });
+  await screen.findByRole("img", { name: "Reference 1" });
+  fireEvent.click(screen.getByRole("button", { name: "Open the unfinished parts list" }));
+  await screen.findByLabelText("Element 1");
+  fireEvent.click(openButton());
+  const ask = screen.getByRole("alertdialog", { name: "This would be lost" });
+  expect(ask.textContent).toContain("The picture you added.");
+  expect(api.count(CONFIRM)).toBe(0);
+  fireEvent.click(within(ask).getByRole("button", { name: "Open the scene anyway" }));
+  await opened();
+  expect(api.count(CONFIRM)).toBe(1);
 });

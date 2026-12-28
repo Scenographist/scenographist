@@ -74,6 +74,10 @@ test('Escape during an in-flight upload, then re-entry with another project, sho
   await expect(dialog.getByRole('status').filter({ hasText: 'Uploading images…' })).toBeVisible();
   await inSheet();
   await page.keyboard.press('Escape');
+  // The picture on its way would be lost, so closing asks first.
+  const ask = page.getByRole('alertdialog', { name: 'This would be lost' });
+  await expect(ask).toContainText('What is still uploading.');
+  await ask.getByRole('button', { name: 'Close anyway' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(brief).toBeFocused();
 

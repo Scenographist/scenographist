@@ -29,6 +29,7 @@ import type { Project } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import { shownAccount } from "@/lib/shown-account";
+import { useLeaveQuestion, type AskFirst } from "./leave-question";
 import { InterruptedCreation, type CreationStart, type DestinationState } from "./creation-panel";
 import { MAX_SCENE_SIZE, MIN_SCENE_SIZE } from "@shared/brief-policy";
 import { missingItems } from "./brief-check";
@@ -68,6 +69,8 @@ export interface NewSceneInput {
   brief?: string;
   discipline?: Discipline;
   referenceKeys?: string[];
+  /** What the person calls each of them, by key. */
+  referenceNames?: Record<string, string>;
   fixedDimensions?: { width: number; depth: number; height: number };
   /** Open on the review of this brief. It starts nothing: the paid reading is a button there. */
   startBreakdown?: boolean;
@@ -106,6 +109,8 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
   // Asked for again over a drawing that is not in the brief yet, the sheet stays as it
   // is: starting again would drop it. Commands, Help and keys all come through here.
   const drawn = useRef(false);
+  // Whatever else would go with the form is asked about by the form itself.
+  const askFirst = useRef<AskFirst>(() => false);
   const { toast } = useToast();
   useEffect(() => {
     const open = (e: Event) => {
@@ -114,7 +119,8 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
         toast({ title: "Your sketch is still open", description: "Add it to the brief or discard it, then start something else." });
         return;
       }
-      setInput({ value, id: ++sequence.current,accountId:activeAccount.current });
+      const start = () => setInput({ value, id: ++sequence.current,accountId:activeAccount.current });
+      if (!askFirst.current("again", start)) start();
     };
     window.addEventListener("scenographist:new-scene", open);
     return () => window.removeEventListener("scenographist:new-scene", open);
@@ -123,12 +129,12 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
     <Sheet
       open={input !== null && input.accountId===accountId}
       onOpenChange={(open) => {
-        if (!open) {
-          const closingId = input?.id;
-          void (beforeClose.current?.() ?? Promise.resolve(true)).then(saved => {
-            if (saved) setInput(current => current?.id === closingId ? null : current);
-          });
-        }
+        if (open) return;
+        const closingId = input?.id;
+        const close = () => void (beforeClose.current?.() ?? Promise.resolve(true)).then(saved => {
+          if (saved) setInput(current => current?.id === closingId ? null : current);
+        });
+        if (!askFirst.current("close", close)) close();
       }}
     >
       <SheetContent
@@ -160,11 +166,11 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
             scene from a parts list.
           </SheetDescription>
         </SheetHeader>
-        <RecoveredCreationRow onOpen={() => setInput(null)} />
+        <RecoveredCreationRow onOpen={() => setInput(null)} askFirst={(way, go) => askFirst.current(way, go)} />
         {input && input.accountId===accountId &&
           (children ?? (
             <BreakdownFlow key={input.id} initial={input.value}
-              beforeClose={beforeClose} drawn={drawn}
+              beforeClose={beforeClose} drawn={drawn} askFirst={askFirst}
               isCurrent={() => sequence.current === input.id && activeAccount.current===input.accountId}
               onClose={() => setInput(current => current?.id === input.id ? null : current)} />
           ))}
@@ -223,6 +229,8 @@ function useSceneForm(initial: NewSceneInput) {
       initial.discipline ?? "stage",
     ),
     [references, setReferences] = useState(initial.referenceKeys ?? []),
+    // What the person wrote that a picture shows. On this device only.
+    [pictureNames, setPictureNames] = useState(initial.referenceNames ?? {}),
     // Each may stay empty: what is not known is not asked for.
     [sizes, setSizes] = useState<Partial<Scene["bounds"]>>(initial.fixedDimensions ?? {}),
     // The template the size came from, until a size is typed.
@@ -273,23 +281,30 @@ function useSceneForm(initial: NewSceneInput) {
     const venue = projects.find((p) => p.id === inProject)?.spatialConstraints?.[axis];
     return venue && venue > 0 && venue <= MAX_SCENE_SIZE ? { value: venue, fromVenue: true } : { value: DEFAULT_SIZE[axis], fromVenue: false };
   };
+  /** Its name and its alt text. */
+  const pictureName = (key: string) => pictureNames[key] || `Reference ${references.indexOf(key) + 1}`;
   /**
-   * Another scene opens and the sheet closes with it: words that scene does not
-   * hold stay as this device's draft. Returns why they cannot, or nothing.
+   * The sheet closes, or another scene opens: words no scene holds stay as
+   * this device's draft. Returns why they cannot, or nothing.
    */
   const keepWords = (): string => {
     if (!brief.trim()) return "";
     const kept = readKeptBrief(user?.id);
     if (kept?.brief === brief) return "";
     // The draft this sheet was opened with follows its edit.
-    if (kept && kept.brief === keptText.current) { sendBrief(brief); return ""; }
+    if (kept?.brief.trim() && kept.brief === keptText.current) {
+      sendBrief(brief);
+      if (readKeptBrief(user?.id)?.brief === brief) return "";
+      return "This browser keeps no drafts";
+    }
     if (!kept && keepTypedBrief(user?.id, {
-      brief, discipline, references: references.map((key, i) => ({ key, name: `Reference ${i + 1}`, ref: { kind: "asset", key } })),
+      brief, discipline, references: references.map((key) => ({ key, name: pictureName(key), ref: { kind: "asset", key } })),
       projectId: destinationId === NEW_PROJECT ? "" : destinationId, newName: destinationId === NEW_PROJECT ? newProjectTitle : null,
       open: true, savedAt: new Date().toISOString(),
     })) { keptText.current = brief; return ""; }
-    return `${kept ? "Another draft is kept on this device" : "This browser keeps no drafts"}, so the brief you typed here would be lost. Start blank keeps it with a scene; or clear it first. Nothing was created.`;
+    return kept ? "Another draft is kept on this device" : "This browser keeps no drafts";
   };
+  const lostWords = (why: string) => `${why}, so the brief you typed here would be lost. Start blank keeps it with a scene; or clear it first. Nothing was created.`;
   const creating = useRef<Promise<string> | null>(null);
   /** The real project id, creating the described new project once if chosen. */
   const ensureProject = useCallback(async (): Promise<string> => {
@@ -324,10 +339,10 @@ function useSceneForm(initial: NewSceneInput) {
     void queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
   };
   return {
-    ...free, mounted, user, units, navigate, parameters, brief, setBrief, keptText, sendBrief, keepWords, view, setView,
+    ...free, mounted, user, units, navigate, parameters, brief, setBrief, keptText, sendBrief, keepWords, lostWords, view, setView,
     projectsQuery, projects, setProjectsMoved, refreshProjects, projectId, setProjectId, ensureProject,
     typedName, setTypedName, destination, destinationId, destinationReady, destinationMissing, destinationTouched, destinationRestored, destinationPicks, setDestinationPicks,
-    newProjectTitle, setNewProjectTitle, newProjectCategory, setNewProjectCategory, discipline, setDiscipline, references, setReferences,
+    newProjectTitle, setNewProjectTitle, newProjectCategory, setNewProjectCategory, discipline, setDiscipline, references, setReferences, pictureName, setPictureNames,
     sizes, setSizes, setSize, setTyped, keepSizes, given, roomSize, template, setTemplate, emptySize, invalidSizes, droppedSizes, sizeRefusal, partsSizeRefusal, projectsMoved,
     busy, setBusy, error, setError,
   };
@@ -338,6 +353,7 @@ function BreakdownFlow({
   isCurrent,
   beforeClose,
   drawn,
+  askFirst,
 }: {
   initial: NewSceneInput;
   onClose: () => void;
@@ -345,25 +361,32 @@ function BreakdownFlow({
   beforeClose: MutableRefObject<(() => Promise<boolean>) | null>;
   /** Whether the sketch board holds a drawing that is not in the brief. A ref: Escape right after a stroke must already see it. */
   drawn: MutableRefObject<boolean>;
+  /** Set here: asks before anything that is only in this form goes with it. */
+  askFirst: MutableRefObject<AskFirst>;
 }) {
   const recovery = useFreeSceneRecovery();
   useCreationSheetOpen();
   const form = useSceneForm(initial);
   const { mounted, units, brief, projectsQuery, view, setView, busy, error, setError, references } = form;
   const briefHelpId = useId();
-  const parts = usePartsDraft(form, { onClose, isCurrent, beforeClose });
+  const parts = usePartsDraft(form, { onClose, isCurrent, beforeClose, askFirst });
   const {
     breakdown, reading, closeRefused, discardEdits, price, priceQuery, priceReady, assistanceAvailable, assistanceReason, retry,
   } = parts;
-  const creation = useSceneCreation(form, { initial, onClose, isCurrent, recovery });
+  const creation = useSceneCreation(form, { initial, onClose, isCurrent, recovery, askFirst });
   const { pendingCreation, attempt, creationCheck, firstReplyDue, creationStart, canCreate, empty, startOver } = creation;
   const images = useReferenceImages(form);
-  const { uploading, upload } = images;
-  const board = useSketchBoard({ open: !!initial.sketch, drawn, mounted, upload });
-  // A recording ends whenever its Stop button is not on screen: another step or
-  // view, a creation that lost its reply, or the sketch board over the brief.
-  const speakShown = view === "write" && !board.sketching && !(pendingCreation && !firstReplyDue);
+  const { uploading } = images;
+  const board = useSketchBoard({ open: !!initial.sketch, drawn, mounted, images, onWords: (words, told) => speech.addWords(words, told) });
+  // A recording ends whenever its Stop button cannot be pressed: another step or
+  // view, a request on its way or without a reply, or the sketch board over the brief.
+  const speakShown = view === "write" && !board.sketching && !busy && !pendingCreation;
   const speech = useBriefSpeech(form, speakShown);
+  const leaveQuestion = useLeaveQuestion(askFirst, {
+    form, speech, drawn, uploading,
+    held: [initial.brief, breakdown?.brief, form.freeRequest?.input.brief, pendingCreation?.brief, ...recovery.refusedCreations.map(({ request }) => request.brief)],
+    heldPictures: [...(initial.referenceKeys ?? []), ...(breakdown?.referenceKeys ?? [])],
+  });
   // The control that led to another step is gone with its step: focus goes on to the new one.
   const heading = useRef<HTMLHeadingElement>(null), shown = useRef(view);
   useEffect(() => {
@@ -373,15 +396,17 @@ function BreakdownFlow({
   }, [view]);
   // While the form's own first request is on its way the form stays, busy: it
   // is not unconfirmed until the reply is known to be missing.
-  if (pendingCreation && !firstReplyDue) return (
+  if (pendingCreation && !firstReplyDue) return <>
     <InterruptedCreation request={pendingCreation} projects={projectsQuery.data} failure={attempt?.failure ?? null} failures={attempt?.failures ?? 0}
       check={creationCheck} busy={busy} error={busy ? "" : attempt?.error ?? ""} onRetry={() => void empty()} onStartOver={() => void startOver()} />
-  );
+    {leaveQuestion}
+  </>;
   // What Start blank does with what was filled in.
   const blankNote = `No model call for an empty scene${brief.trim() ? " · the brief is kept with it" : ""}${references.length ? ` · its ${references.length === 1 ? "reference image is" : `${references.length} reference images are`} not attached` : ""}`;
   const overlays = <>
     {speech.speechNote.note}
     <SketchDialog board={board} error={error} />
+    {leaveQuestion}
   </>;
   const refused = error && <><ErrorMessage message={error} />{closeRefused > 0 && <Button variant="outline" onClick={() => { discardEdits(); onClose(); }}>Discard unsaved edits and close</Button>}</>;
   if (view === "write") return (
@@ -389,7 +414,7 @@ function BreakdownFlow({
       <SceneFormFields form={form} creation={creation} parts={parts} images={images} speech={speech} helpId={briefHelpId} blankNote={blankNote}
         error={refused}
         focusStart={!!initial.start || !!initial.refusedRequestId || form.destinationRestored.current}
-        onSketch={() => { setError(""); board.setSketching(true); }} />
+        onSketch={(key) => { setError(""); board.openBoard(key); }} />
       {overlays}
     </>
   );
@@ -406,7 +431,7 @@ function BreakdownFlow({
     <div className="py-5 space-y-5 text-xs font-mono">
       {steps}
       <h2 ref={heading} data-step tabIndex={-1} className="font-serif text-2xl outline-none">Check your brief</h2>
-      <ReviewStep form={form} creation={creation} parts={parts} uploading={uploading} heading={heading} blankNote={blankNote} error={refused}
+      <ReviewStep form={form} creation={creation} parts={parts} uploading={uploading} heard={speech.heard?.trim()} heading={heading} blankNote={blankNote} error={refused}
         onBack={() => { form.keepSizes(); setView("write"); }} />
       {overlays}
     </div>
