@@ -138,6 +138,32 @@ describe("projects", () => {
     expect(await listed("completed")).toEqual([]);
     expect(await listed("active")).toHaveLength(3);
   });
+
+  it("answers a save with the project as it then reads", async () => {
+    const empty = await project("Empty", 1), worked = await project("Worked", 2), late = "2099-01-01 00:00:00";
+    const only = await scene(worked, "A", 4);
+    await env.DB.prepare("UPDATE scenes SET updated_at = ? WHERE id = ?").bind(late, only).run();
+    const save = async (id: string, change: object) => (await (await requestAs(user, `/api/projects/${id}`, json("PATCH", change))).json()) as Project;
+    const saved = await save(worked, { title: "Renamed" });
+    expect(saved).toMatchObject({ title: "Renamed", status: "active", updatedAt: late });
+    expect(saved).toEqual(await get<Project>(`/api/projects/${worked}`));
+    expect((await save(empty, { title: "Still empty" })).status).toBe("draft");
+    expect((await save(worked, { status: "completed" })).status).toBe("completed");
+    // Read as draft again once its only scene is gone.
+    await save(worked, { status: "draft" });
+    await env.DB.prepare("UPDATE scenes SET deleted_at = ? WHERE id = ?").bind(at(5), only).run();
+    expect((await save(worked, { title: "Again" })).status).toBe("draft");
+  });
+
+  it("can give a project twice when its newest scene is deleted between two pages", async () => {
+    const first = await project("First", 1), second = await project("Second", 5);
+    const newest = await scene(first, "A", 9);
+    const one = await get<Page<ProjectListItem>>("/api/projects?limit=1");
+    await env.DB.prepare("UPDATE scenes SET deleted_at = ? WHERE id = ?").bind(at(10), newest).run();
+    const two = await get<Page<ProjectListItem>>(`/api/projects?limit=5&cursor=${encodeURIComponent(one.next!)}`);
+    expect(one.items.map((p) => p.id)).toEqual([first]);
+    expect(two.items.map((p) => p.id)).toEqual([second, first]);
+  });
 });
 
 it.each(["limit=0", `limit=${PAGE_LIMIT + 1}`, "limit=x", "limit=5&cursor=nope", `limit=5&cursor=${btoa("[1,2]")}`, "status=lost"])("refuses %s", async (query) => {

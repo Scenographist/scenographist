@@ -11,7 +11,7 @@ import { toJob, type JobRow } from "../db/rows";
 import { id, now } from "../lib/ids";
 import { ApiError, notFound } from "../lib/errors";
 import { requiresReconciliation } from "../lib/job-reconciliation";
-import { assertProvider, isProviderId, type ProviderId } from "./providers";
+import { assertProvider, assertProviderOpen, isProviderId, type ProviderId } from "./providers";
 import { findAdapter, requireAdapter } from "./adapters";
 import { priceFor } from "./pricing";
 
@@ -39,6 +39,7 @@ export function quoteJob(env: Env, request: GenerationRequest) {
   if (!provider) throw new ApiError(400, "Generation requires an explicit provider");
   if (!isProviderId(provider))
     throw new ApiError(400, `Unknown provider ${provider}`);
+  assertProviderOpen(provider, kind);
   assertProvider(provider, undefined, kind);
   requireAdapter(env, kind, provider);
   const q = quality(request);
@@ -148,6 +149,8 @@ async function jobRow(env: Env, userId: string, jobId: string) {
   return row;
 }
 
+export const SCENE_GONE = "The scene of this job was deleted, so it cannot run";
+
 /**
  * A new row from the old row's request; the old row is marked superseded.
  * Other rows of the same batch are not touched and not charged again.
@@ -166,6 +169,10 @@ export async function retryJob(env: Env, userId: string, jobId: string) {
     throw new ApiError(409, `A ${old.status} job cannot be retried`);
   if (!old.request_json) throw new ApiError(409, "Job cannot be retried");
   const request = JSON.parse(old.request_json) as GenerationRequest;
+  // A scene deleted for good leaves the row without its id, but the stored
+  // request still names it. The result would have nowhere to go.
+  if (!old.scene_id && "sceneId" in request && request.sceneId)
+    throw new ApiError(409, SCENE_GONE);
   const next = await insertJob(env, {
     userId,
     request,

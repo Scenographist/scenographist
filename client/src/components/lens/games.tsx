@@ -24,7 +24,11 @@ import {
   snapPosition,
   walkableSurfaces,
 } from "@shared/lens/games/metrics";
-import { colliders, stepCapsule } from "@shared/lens/games/collision";
+import { colliders } from "@shared/lens/games/collision";
+import { aimedAt, type Player } from "@shared/lens/games/play";
+import { walkerFor, walkSolids, walkStart } from "@shared/lens/games/walk";
+import { eyesOf, startWalking, type WalkController } from "../studio/walk-controller";
+import { WalkPads } from "../studio/walk-pads";
 import { openingType, type Vec3 } from "@shared/lens/geometry";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -340,7 +344,7 @@ export function GamesBlockoutPanel({ scene, selected, onSelect, onEdit, disabled
           <p className="text-xs text-muted-foreground">Doors, gaps and heights fit the player capsule.</p>
         )}
       </Section>
-      <WalkMode scene={scene} m={m} />
+      <WalkMode scene={scene} m={m} onSelect={onSelect} />
       <LodTools scene={scene} selected={selected} m={m} disabled={disabled} task={lodTask} />
       <LodProgress task={lodTask} scene={scene} />
       <Section
@@ -418,78 +422,64 @@ export function BudgetStrip({ target }: { target: GamesSettings["target"] }) {
   );
 }
 
-// Walk mode captures its keys while walking; R drops a route waypoint at the player.
-const walkKeys = new Set(["w", "a", "s", "d", "q", "e", "r", "arrowup", "arrowdown", "arrowleft", "arrowright", "shift", "escape"]);
-function WalkMode({ scene, m }: { scene: PanelProps["scene"]; m: GamesSettings }) {
+/** This lens always walks as the game's player. */
+const gamePlayer = (scene: PanelProps["scene"]) => walkerFor({ discipline: "game", settings: scene.settings });
+// R drops a route waypoint at the player; the other keys are the walk controller's.
+function WalkMode({ scene, m, onSelect }: { scene: PanelProps["scene"]; m: GamesSettings; onSelect: PanelProps["onSelect"] }) {
   const [walking, setWalking] = useState(false);
-  const startWalking = useCallback(() => setWalking(true), []);
+  const beginWalk = useCallback(() => setWalking(true), []);
   const walkEnabled = useCallback(() => !walking, [walking]);
-  useShortcut({id:"games-walk",key:"",label:"Game: walk the current scene",run:startWalking,enabled:walkEnabled});
+  useShortcut({id:"games-walk",key:"",label:"Game: walk the current scene",run:beginWalk,enabled:walkEnabled});
   const [trace, setTrace] = useState<Vec3[]>([]);
   const [pos, setPos] = useState<Vec3 & { yaw: number }>({ x: 0, y: 0, z: 0, yaw: 0 });
   const [waypoints, setWaypoints] = useState<{ x: number; z: number }[]>([]);
   const route = useMemo(() => routeSegments(waypoints, scene.objects.filter((o) => o.visible), m), [waypoints, scene.objects, m]);
-  const dropAtPlayer = () => setWaypoints((w) => [...w, { x: state.current.x, z: state.current.z }]);
-  const list = useMemo(() => colliders(scene.objects), [scene.objects]);
-  const state = useRef({ ...pos, keys: new Set<string>() });
+  const dropAtPlayer = () => setWaypoints((w) => (walker.current ? [...w, { x: walker.current.at().x, z: walker.current.at().z }] : w));
+  const solids = useMemo(() => walkSolids(scene), [scene.objects, scene.settings]);
+  const walker = useRef<WalkController | null>(null);
+  const [note, setNote] = useState("");
+  const live = useRef({ scene, m, solids, onSelect });
+  live.current = { scene, m, solids, onSelect };
+  const seeAhead = () => {
+    if (!walker.current) return;
+    const seen = aimedAt(walker.current.at(), m.eyeHeight, scene.objects);
+    setNote(seen ? `Ahead: ${seen.object.name}, ${formatLength(seen.distance)} away. It is selected.` : "Nothing is within reach ahead.");
+    if (seen) onSelect(seen.object.id, false);
+  };
+  const look = useRef(seeAhead);
+  look.current = seeAhead;
   useEffect(() => {
     if (!walking) return;
-    const start = stepCapsule({ x: 0, y: 0, z: scene.bounds.depth / 2 - 1 }, { x: 0, z: 0 }, list, m);
-    Object.assign(state.current, start, { yaw: 0 });
-    setTrace([start]);
-    const down = (e: KeyboardEvent) => {
-      const k = e.key.toLowerCase();
-      if (!walkKeys.has(k)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (k === "escape") setWalking(false);
-      else if (k === "r") {
-        if (!e.repeat) setWaypoints((w) => [...w, { x: state.current.x, z: state.current.z }]);
-      } else state.current.keys.add(k);
-    };
-    const up = (e: KeyboardEvent) => state.current.keys.delete(e.key.toLowerCase());
-    window.addEventListener("keydown", down, true);
-    window.addEventListener("keyup", up, true);
-    let frame = 0,
-      last = performance.now(),
-      lastTrace = start;
-    const tick = (now: number) => {
-      frame = requestAnimationFrame(tick);
-      const dt = Math.min(0.1, (now - last) / 1000);
-      last = now;
-      const s = state.current,
-        k = s.keys;
-      const turn = (k.has("q") || k.has("arrowleft") ? 1 : 0) - (k.has("e") || k.has("arrowright") ? 1 : 0);
-      s.yaw += turn * 90 * dt;
-      const fwd = (k.has("w") || k.has("arrowup") ? 1 : 0) - (k.has("s") || k.has("arrowdown") ? 1 : 0);
-      const side = (k.has("d") ? 1 : 0) - (k.has("a") ? 1 : 0);
-      const speed = m.runSpeed * (k.has("shift") ? 1 : 0.5) * dt;
-      const y = (s.yaw * Math.PI) / 180;
-      if (fwd || side) {
-        const move = { x: (-Math.sin(y) * fwd + Math.cos(y) * side) * speed, z: (-Math.cos(y) * fwd - Math.sin(y) * side) * speed };
-        const next = stepCapsule(s, move, list, m);
-        Object.assign(s, next);
-        if (Math.hypot(next.x - lastTrace.x, next.z - lastTrace.z) > 0.25) {
-          lastTrace = next;
-          setTrace((t) => [...t.slice(-999), next]);
-        }
+    const start = walkStart(live.current.scene, live.current.solids, gamePlayer(live.current.scene));
+    let lastTrace: Vec3 = start ?? { x: 0, y: 0, z: 0 };
+    setNote(start ? "" : "There is no free place to stand in this scene.");
+    setTrace(start ? [start] : []);
+    const show = (at: Player) => {
+      if (Math.hypot(at.x - lastTrace.x, at.z - lastTrace.z) > 0.25) {
+        lastTrace = { x: at.x, y: at.y, z: at.z };
+        setTrace((t) => [...t.slice(-999), lastTrace]);
       }
-      viewportBridge.setView({
-        position: { x: s.x, y: s.y + m.eyeHeight, z: s.z },
-        rotation: { x: 0, y: s.yaw, z: 0 },
-        fov: 70,
-        label: "Walk · WASD move, Q/E turn, Shift run, Esc exit",
-      });
-      setPos({ x: s.x, y: s.y, z: s.z, yaw: s.yaw });
+      viewportBridge.setView({ ...eyesOf(at, live.current.m.eyeHeight), label: "Walk · WASD move, Q/E turn, drag to look, Shift run, J jump, F select, Esc exit" });
+      setPos({ x: at.x, y: at.y, z: at.z, yaw: at.yaw });
     };
-    frame = requestAnimationFrame(tick);
+    const walk = startWalking(start, {
+      world: () => ({ who: gamePlayer(live.current.scene), solids: live.current.solids, bounds: live.current.scene.bounds }),
+      moved: show, stop: () => setWalking(false), interact: () => look.current(),
+      key: (key, event) => {
+        if (key !== "r" || !start) return false;
+        event.preventDefault(); event.stopPropagation();
+        if (!event.repeat) setWaypoints((w) => [...w, { x: walk.at().x, z: walk.at().z }]);
+        return true;
+      },
+    });
+    walker.current = walk;
+    if (start) show(walk.at());
     return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener("keydown", down, true);
-      window.removeEventListener("keyup", up, true);
+      walk.end();
+      walker.current = null;
       viewportBridge.setView(null);
     };
-  }, [walking, list, m, scene.bounds.depth]);
+  }, [walking, scene.id]);
   const t = pathTrace(trace, m);
   return (
     <Section
@@ -528,6 +518,12 @@ function WalkMode({ scene, m }: { scene: PanelProps["scene"]; m: GamesSettings }
             Path {formatLength(t.length)} · {t.seconds.toFixed(1)} s at {m.runSpeed} m/s
             <Button size="sm" variant="ghost" onClick={() => setTrace(trace.slice(-1))}>Reset trace</Button>
           </p>
+          <div className="flex flex-wrap items-center gap-1">
+            <WalkPads press={(way, on) => walker.current?.press(way, on)} />
+            <Button size="sm" variant="outline" aria-keyshortcuts="J" onClick={() => walker.current?.jump()}>Jump</Button>
+            <Button size="sm" variant="outline" aria-keyshortcuts="F" onClick={seeAhead}>Select what is ahead</Button>
+          </div>
+          <p className="text-xs" role="status">{note}</p>
           <div className="space-y-1" data-testid="route">
             <div className="flex flex-wrap items-center gap-1">
               <span className="text-[11px] uppercase tracking-wider">Route · {waypoints.length} waypoint{waypoints.length === 1 ? "" : "s"}</span>

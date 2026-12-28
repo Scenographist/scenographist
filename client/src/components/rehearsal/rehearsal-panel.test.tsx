@@ -1,3 +1,4 @@
+import { lightLevels } from "@/lib/light-levels";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi, describe } from "vitest";
 import { RehearsalPanel, type Clock, type ReviewBoundary } from "./rehearsal-panel";
@@ -210,6 +211,22 @@ describe("#386 review continuity", () => {
     expect(changes.at(-1)!.loop).toEqual({ start: seconds(10), end: seconds(20) });
     press(start, "g");
     expect(screen.queryByText(/Fired|No cue is waiting/)).toBeNull();
+  });
+
+  it("gives the 3D view the light levels at the playhead, and lets go at the start and on closing", () => {
+    panel({ score: scored() });
+    openDetails();
+    expect(lightLevels.get()).toBeNull();
+    const scrub = (frame: number) => fireEvent.change(screen.getByRole("slider", { name: "Scrub playhead" }), { target: { value: String(frame) } });
+    scrub(25 * 6);
+    const said = screen.getByTestId("rehearsal-levels").textContent!, [id, value] = Array.from(lightLevels.get()!)[0];
+    expect(said).toContain(`${id} intensity ${value.toFixed(2)}`);
+    scrub(0);
+    expect(lightLevels.get()).toBeNull();
+    scrub(25);
+    expect(lightLevels.get()).not.toBeNull();
+    cleanup();
+    expect(lightLevels.get()).toBeNull();
   });
 
   it("pins a review comment to take, cue and tick through the review boundary", async () => {

@@ -72,7 +72,7 @@ test('routing: a measured specialist is chosen, with its evidence, digests and r
   assert.equal(d.roleId, 'audio');
   assert.equal(d.roleVersion, 1);
 const e = evals().results[6];
-  assert.deepEqual(d.evidence, [{ taskClass: 'routine', suiteId: 'fixture-audio-v1', suiteDigest: e.suiteDigest, planDigest: e.planDigest, runDigest: e.runDigest, startingSha: BASE, scorerId: 'scorer-independent', budget: e.budget, trials: 50, passes: 46, interventions: 5, lowerBound: 0.811615 }]);
+  assert.deepEqual(d.evidence, [{ taskClass: 'routine', suiteId: 'fixture-audio-v1', suiteDigest: e.suiteDigest, planDigest: e.planDigest, runDigest: e.runDigest, startingSha: BASE, scorerId: 'scorer-independent', model: e.model, runtime: e.runtime, budget: e.budget, trials: 50, passes: 46, interventions: 5, lowerBound: 0.811615 }]);
   assert.deepEqual(d.requiredReviewers, ['interop']);
   assert.equal(d.taskDigest, digest(task()));
   assert.equal(d.rolesDigest, digest(roles()));
@@ -165,6 +165,38 @@ test('budgets: results under different budgets are never ranked or combined', ()
     x.results[6].budget = budget;
     assert.deepEqual(validateEvaluations(x).map((p) => p.code), ['budget']);
   }
+});
+
+test('models: results of two models, two builds or two runtimes are never pooled', () => {
+  for (const edit of [(x) => { x.model.id = 'other'; }, (x) => { x.model.digest = digest('another file'); }, (x) => { x.runtime.version = '2'; }, (x) => { x.runtime.name = 'other'; }]) {
+    const e = evals();
+    const again = structuredClone(e.results[6]);
+    edit(again);
+    e.results.push({ ...again, runDigest: digest('a second run') });
+    assert.deepEqual(validateEvaluations(e), []);
+    assert.deepEqual(codes(route(task(), roles(), e)), ['mixed-models']);
+    // The results of the model that will run are enough on their own.
+    e.results.splice(6, 1);
+    const { model, runtime } = route(task(), roles(), e).evidence[0];
+    assert.deepEqual({ model, runtime }, { model: again.model, runtime: again.runtime });
+  }
+});
+
+test('models: two classes or two rival roles measured with different models do not route', () => {
+  const other = (match) => { const e = evals(); for (const x of e.results.filter(match)) x.model = { ...x.model, id: 'other' }; return e; };
+  const sound = task({ paths: ['client/src/components/sound/sound-panel.tsx'] }); // audio and frontend both own it
+  assert.equal(route(sound, roles(), evals()).decision, 'route');
+  assert.deepEqual(codes(route(sound, roles(), other((x) => x.roleId === 'frontend'))), ['mixed-models']);
+  // A path that security must review needs a security result as well.
+  const e = evals();
+  const [routine] = e.results.filter((x) => x.roleId === 'audio' && x.taskClass === 'routine');
+  e.results.push({ ...structuredClone(routine), taskClass: 'security', runDigest: digest('security'), passes: routine.trials });
+  const guarded = roles();
+  guarded.roles.find((r) => r.domain === 'security').mustReview.push('shared/sound/**');
+  const both = route(task(), guarded, e);
+  assert.equal(both.decision, 'route', JSON.stringify(both.reasons));
+  e.results.at(-1).model.id = 'other';
+  assert.deepEqual(codes(route(task(), guarded, e)), ['mixed-models']);
 });
 
 test('interventions: always recorded, and enforced once the owner sets a limit', () => {
