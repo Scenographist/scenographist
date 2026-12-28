@@ -1,19 +1,29 @@
 /** Deleting a chat or project removes the images its replies made (#1373). */
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import app from "../index";
 import type { Env } from "../env";
 import { DELETED_DAYS } from "../../shared/schema";
 import { deleteWithOutputs } from "../services/chat-outputs";
 import { sweepDeleted } from "../services/deletions";
+import { priceTable, spendCeiling } from "../services/pricing";
+import { workspaceCreditBalance } from "../services/workspace-credits";
 import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene } from "./scene-fixtures";
 
+// Synthetic: no price is approved, and an image needs one, a confirmation and credits (#838).
+const PRICE = { kind: "image", provider: "workersai", quality: "draft" as const, credits: 3, minutes: 1 }, FUNDS = 100_000_000;
+const fund = (who: TestUser) => env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, ?)").bind(who.id, FUNDS).run();
+
 let user: TestUser, other: TestUser;
+afterEach(() => { priceTable.splice(priceTable.indexOf(PRICE), 1); spendCeiling.approved = null; });
 beforeEach(async () => {
+  priceTable.push(PRICE);
+  spendCeiling.approved = { accountCredits: 1000, totalCredits: 1000, days: 30 };
   await resetDatabase();
   user = await registerUser("chat-files@example.test");
   other = await registerUser("chat-files-other@example.test");
+  await fund(user); await fund(other);
 });
 
 /** A synthetic image model: every reply gets new bytes. */
@@ -28,7 +38,7 @@ const model = (during: () => Promise<unknown> = async () => {}) => ({
 async function say(as: TestUser, chat: string, target = model()) {
   const context = createExecutionContext();
   const res = await app.fetch(new Request(`https://test/api/chats/${chat}/messages`, {
-    ...json("POST", { content: "A synthetic hall" }),
+    ...json("POST", { content: "A synthetic hall", confirm: { credits: PRICE.credits, operationId: crypto.randomUUID() } }),
     headers: { "Content-Type": "application/json", Origin: "https://test", Cookie: as.cookie },
   }), target, context);
   await waitOnExecutionContext(context);
@@ -60,6 +70,8 @@ it("removes a deleted chat's images and rows, and no other chat's or person's", 
   expect(await files(user)).toEqual([kept]);
   expect(await files(other)).toEqual([foreignFile]);
   expect(await messages()).toBe(4);
+  // What the deleted images cost stays on the account.
+  expect(await workspaceCreditBalance(env.DB, user.id)).toMatchObject({ reserved: 0, spent: 9_000_000 });
 });
 
 it("keeps a project's images while it can be restored, and removes them with it for good", async () => {
@@ -129,6 +141,7 @@ it("leaves no image when the chat is deleted while its reply is being made", asy
   const going = await chat(await project());
   const res = await say(user, going, model(() => remove(`/api/chats/${going}`)));
   expect(res.status).toBe(404);
+  expect(await workspaceCreditBalance(env.DB, user.id)).toEqual({ available: FUNDS, reserved: 0, spent: 0 });
   expect(await files(user)).toEqual([]);
   expect(await messages()).toBe(0);
   errors.mockRestore();
