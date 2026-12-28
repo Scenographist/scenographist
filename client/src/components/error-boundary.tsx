@@ -25,6 +25,8 @@ export function lazyRoute<T extends ComponentType<any>>(load: () => Promise<{ de
 interface Props {
   children: ReactNode;
   fallback?: ReactNode;
+  /** A change clears a shown error: what failed is no longer the page asked for. */
+  resetKey?: unknown;
 }
 
 interface State {
@@ -46,6 +48,11 @@ export class ErrorBoundary extends Component<Props, State> {
     console.error("Error caught by boundary:", error, errorInfo);
     // The cause of a failed route load says more than its wrapper.
     reportClientError(error instanceof RouteModuleLoadError && error.cause instanceof Error ? error.cause : error);
+  }
+
+  componentDidUpdate(before: Props, was: State) {
+    // Only an error that was already showing: a page that fails as it opens keeps its message.
+    if (was.hasError && this.state.hasError && before.resetKey !== this.props.resetKey) this.handleRetry();
   }
 
   handleRetry = () => {
@@ -86,6 +93,19 @@ export class ErrorBoundary extends Component<Props, State> {
 
     return this.props.children;
   }
+}
+
+/** For a part of a page that opens on demand: says so in its place, with a way back to the rest. */
+export function PartUnavailable({ part, reload = "Reload the page to try again. Unsaved changes in this tab may be lost.", back, onBack }: { part: string; /** What a reload does here. */ reload?: string; back: string; onBack: () => void }) {
+  return (
+    <div role="alert" className="space-y-4 p-4 text-sm">
+      <p>{`${part} could not load. ${reload}`}</p>
+      <div className="flex flex-wrap gap-2">
+        <Button className="min-h-11" onClick={onBack}>{back}</Button>
+        <Button className="min-h-11" variant="outline" onClick={() => window.location.reload()}>Reload page</Button>
+      </div>
+    </div>
+  );
 }
 
 export function withErrorBoundary<P extends object>(
