@@ -34,6 +34,13 @@ export async function openTools(page: Page) {
   if (await toolsButton(page).getAttribute('aria-expanded') !== 'true') await toolsButton(page).click();
   return page.getByRole('complementary', { name: 'Precision' }).or(page.getByRole('region', { name: 'Scene tools' }));
 }
+/** Into the scene at eye height: from the bar over the scene on a wide screen, from Scene tools on a phone. */
+export async function startWalk(page: Page) {
+  const visitor = page.getByRole('button', { name: 'Visitor', exact: true });
+  await expect(visitor.or(toolsButton(page)).first()).toBeVisible();
+  if (await visitor.isVisible()) await visitor.click();
+  else await (await openTools(page)).getByRole('button', { name: 'Walk', exact: true }).click();
+}
 const workspace = (page: Page, name: 'Guided' | 'Advanced') => page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name, exact: true });
 /** A phone has the switch on the scene; a wide screen has the last row of Precision, and the key everywhere. */
 export async function toAdvanced(page: Page) {
