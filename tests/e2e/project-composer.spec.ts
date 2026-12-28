@@ -187,7 +187,7 @@ test('sending again after a lost answer repeats the operation; a new message sta
     return answer === 'refused' ? route.fulfill({ status: 409, json: { error: 'This request was already submitted. It was not run again.' } })
       : route.fulfill({ status: 201, json: { userMessage: {}, assistantMessage: {} } });
   });
-  await page.goto(`/projects/${project.id}`);
+  await page.goto(`/projects/${project.id}/conversations`);
   const message = page.getByRole('textbox', { name: 'Message' }), use = page.getByRole('button', { name: 'Use 3 credits' });
   const send = async (n: number) => { await message.press('Enter'); await use.click(); await expect.poll(() => ids.length).toBe(n); await expect(use).toHaveCount(0); };
   await message.fill('A ring truss over an empty stage');
@@ -216,7 +216,7 @@ test('the first message of a project keeps its attachments, and repeating a lost
     bodies.push(route.request().postDataJSON());
     return route.abort();
   });
-  await page.goto(`/projects/${project.id}`);
+  await page.goto(`/projects/${project.id}/conversations`);
   const message = page.getByRole('textbox', { name: 'Message' }), use = page.getByRole('button', { name: 'Use 3 credits' });
   await page.getByTestId('input-file-upload').setInputFiles({ name: 'plan.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 synthetic') });
   const attached = page.locator('[data-testid^="pending-attachment-"]');
