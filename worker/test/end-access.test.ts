@@ -121,6 +121,16 @@ describe("a request let in just before the person's access ended", () => {
     }
   });
 
+  it("cannot give admin access once their session has run out", async () => {
+    const late = await second();
+    await google();
+    const grant = (between: () => Promise<unknown>) => whileHeld(late, "/api/admin/grants", { userId: other.id, reason: REASON }, between);
+    expect(await grant(() => env.DB.prepare("UPDATE sessions SET expires_at = unixepoch() - 1 WHERE user_id = ?").bind(late.id).run())).toBe(403);
+    expect(await rows(`SELECT id FROM admin_grants WHERE user_id = '${other.id}'`)).toEqual([]);
+    await env.DB.prepare("UPDATE sessions SET expires_at = unixepoch() + 3600 WHERE user_id = ?").bind(late.id).run();
+    expect(await grant(async () => {})).toBe(201);
+  });
+
   it("cannot make a review link", async () => {
     const project = (await (await requestAs(leaver, "/api/projects", json("POST", { title: "P", category: "stage-design", chatType: "concept" }))).json()) as { id: string };
     const scene = (await (await requestAs(leaver, `/api/projects/${project.id}/scenes`, json("POST", { title: "S" }))).json()) as { id: string };
