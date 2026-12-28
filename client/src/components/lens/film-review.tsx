@@ -11,31 +11,35 @@ import { cameraPrim, uniqueNames } from "@shared/export/usd";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ShotCard } from "@/components/ui/shot-card";
+import { OWN_KEYS } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 import { cn } from "@/lib/utils";
 import { Footprints, NumberField, PlanSvg, SELECTION_COLOUR, assetUrl, pts } from "./common";
 
 type Point = SceneObject["position"];
 type Move = { id: string; position: Point };
+/** The review moves a mark over the floor. The height stays whatever the scene has. */
+type Draft = { id: string; x: number; z: number };
 const length = (metres: number) => formatLength(metres, undefined, 2);
 const at = (scene: Scene, id: string | undefined) => scene.objects.find((o) => o.id === id);
 const same = (a: Point | undefined, b: Point) => !!a && Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 1e-6;
+const sameSpot = (a: Point | undefined, b: { x: number; z: number }) => !!a && Math.hypot(a.x - b.x, a.z - b.z) < 1e-6;
 /** The scene with one mark somewhere else: what a saved move would give. */
 const moved = (scene: Scene, move: Move | null): Scene =>
   move ? { ...scene, objects: scene.objects.map((o) => (o.id === move.id ? { ...o, position: move.position } : o)) } : scene;
 
 /** An unsaved move outlives the dialog, the panel and a reload of this tab. */
 const draftKey = (sceneId: string) => `film-review-move:${sceneId}`;
-function readDraft(sceneId: string): Move | null {
+function readDraft(sceneId: string): Draft | null {
   try {
     const v = JSON.parse(sessionStorage.getItem(draftKey(sceneId)) ?? "null");
-    return typeof v?.id === "string" && [v.position?.x, v.position?.y, v.position?.z].every(Number.isFinite)
-      ? { id: v.id, position: { x: v.position.x, y: v.position.y, z: v.position.z } } : null;
+    return typeof v?.id === "string" && [v.x, v.z].every(Number.isFinite)
+      ? { id: v.id, x: v.x, z: v.z } : null;
   } catch {
     return null;
   }
 }
-function keepDraft(sceneId: string, move: Move | null) {
+function keepDraft(sceneId: string, move: Draft | null) {
   try {
     if (move) sessionStorage.setItem(draftKey(sceneId), JSON.stringify(move));
     else sessionStorage.removeItem(draftKey(sceneId));
@@ -68,10 +72,10 @@ export function ShotReview({ scene, open, onOpenChange, onEdit, disabled }: {
   const [strip, setStrip] = useState(true);
   const [step, setStep] = useState(0.1);
   const [markId, setMarkId] = useState<string | null>(null);
-  const [draft, setDraftState] = useState<Move | null>(() => readDraft(scene.id));
+  const [draft, setDraftState] = useState<Draft | null>(() => readDraft(scene.id));
   const [saved, setSaved] = useState<{ id: string; from: Point; to: Point; reached: boolean } | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
-  const setDraft = (move: Move | null) => {
+  const setDraft = (move: Draft | null) => {
     setDraftState(move);
     keepDraft(scene.id, move);
     setRefused(null);
@@ -94,7 +98,10 @@ export function ShotReview({ scene, open, onOpenChange, onEdit, disabled }: {
   };
 
   const marks = Array.from(new Set(pair.flatMap((s) => (s.continuity?.marks ?? []).map((m) => m.objectId)))).flatMap((id) => at(scene, id) ?? []);
-  const live = draft && at(scene, draft.id) && !same(at(scene, draft.id)!.position, draft.position) ? draft : null;
+  const live = useMemo((): Move | null => {
+    const spot = draft && at(scene, draft.id)?.position;
+    return spot && !sameSpot(spot, draft) ? { id: draft.id, position: { ...spot, x: draft.x, z: draft.z } } : null;
+  }, [scene, draft]);
   // An unsaved move is always the mark in hand, also when neither shown shot uses it.
   const mark = (live && at(scene, live.id)) || marks.find((m) => m.id === markId) || marks[0];
   const choices = mark && !marks.includes(mark) ? [mark, ...marks] : marks;
@@ -106,7 +113,7 @@ export function ShotReview({ scene, open, onOpenChange, onEdit, disabled }: {
   const place = (position: Point) => {
     if (!mark) return;
     setSaved(null);
-    setDraft(same(mark.position, position) ? null : { id: mark.id, position });
+    setDraft(sameSpot(mark.position, position) ? null : { id: mark.id, x: position.x, z: position.z });
   };
   const nudge = (x: number, z: number, by = step) => {
     const round = (v: number) => Math.round(v * 1e6) / 1e6;
@@ -125,7 +132,7 @@ export function ShotReview({ scene, open, onOpenChange, onEdit, disabled }: {
   };
   // Follow a saved move into the scene, so one that comes back out can be tried again.
   const current = saved ? at(scene, saved.id)?.position : undefined;
-  const arrived = !!saved && same(current, saved.to), left = !!saved?.reached && same(current, saved.from);
+  const arrived = !!saved && sameSpot(current, saved.to), left = !!saved?.reached && sameSpot(current, saved.from);
   useEffect(() => {
     if (arrived && !saved!.reached) setSaved({ ...saved!, reached: true });
   }, [arrived, saved]);
@@ -161,7 +168,7 @@ export function ShotReview({ scene, open, onOpenChange, onEdit, disabled }: {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-dvh max-w-none flex-col gap-3 overflow-y-auto p-3 sm:h-[94vh] sm:max-w-[min(1320px,96vw)] sm:p-5" data-testid="shot-review">
+      <DialogContent {...OWN_KEYS} className="flex h-dvh max-w-none flex-col gap-3 overflow-y-auto p-3 sm:h-[94vh] sm:max-w-[min(1320px,96vw)] sm:p-5" data-testid="shot-review">
         <DialogHeader className="pr-8 text-left">
           <DialogTitle className="font-serif text-[24px] font-normal">Shot review</DialogTitle>
           <DialogDescription className="text-xs">Move a mark and see what changes in two shots. Nothing is saved until you choose Save move.</DialogDescription>
@@ -185,7 +192,7 @@ export function ShotReview({ scene, open, onOpenChange, onEdit, disabled }: {
             <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_340px]">
               <figure className="min-w-0 space-y-1">
                 {plan
-                  ? <ReviewPlan scene={scene} after={after} shot={shot} marks={choices} mark={mark} where={where} locked={!!locked} onPlace={(id, p) => { setMarkId(id); const m = at(scene, id)!; setSaved(null); setDraft({ id, position: { ...(live?.id === id ? live.position : m.position), x: p.x, z: p.z } }); }} movable={(id) => !live || live.id === id} onNudge={nudge} />
+                  ? <ReviewPlan scene={scene} after={after} shot={shot} marks={choices} mark={mark} where={where} locked={!!locked} onPlace={(id, p) => { setMarkId(id); setSaved(null); setDraft({ id, x: p.x, z: p.z }); }} movable={(id) => !live || live.id === id} onNudge={nudge} />
                   : <Framing scene={scene} after={after} shot={shot} mark={live ? mark : undefined} />}
                 <figcaption className="flex flex-wrap justify-between gap-x-3 text-[11px] text-muted-foreground">
                   <span>Shot {shot.number} · {cameraName(shot)}</span>
@@ -217,9 +224,9 @@ export function ShotReview({ scene, open, onOpenChange, onEdit, disabled }: {
                       <Button size="sm" variant="ghost" className="touch:min-h-11" disabled={!live} onClick={() => setDraft(null)}>Discard</Button>
                     </div>
                     {saved && arrived && <p role="status" className="text-xs">Move saved. <Button size="sm" variant="ghost" className="touch:min-h-11" disabled={disabled}
-                      onClick={() => { onEdit([{ type: "move", id: saved.id, position: saved.from }]); setSaved(null); }}>Undo move</Button></p>}
+                      onClick={() => { onEdit([{ type: "move", id: saved.id, position: { ...saved.from, y: current!.y } }]); setSaved(null); }}>Undo move</Button></p>}
                     {saved && left && <p role="alert" className="text-xs">The move is no longer in the scene. <Button size="sm" variant="ghost" className="touch:min-h-11"
-                      onClick={() => { setDraft({ id: saved.id, position: saved.to }); setSaved(null); }}>Try it again</Button></p>}
+                      onClick={() => { setDraft({ id: saved.id, x: saved.to.x, z: saved.to.z }); setSaved(null); }}>Try it again</Button></p>}
                   </>}
                 </section>
                 {readings.map((r) => (

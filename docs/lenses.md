@@ -65,7 +65,8 @@ ordered shot list.
 - **Review shots** (`Shift+Y`) opens two shots with one large outline framing. Moving a mark shows which
   eyeline, focus distance and wall edge changes, in words as well as colour. Nothing is
   written until **Save move**; **Undo move** puts it back. An unsaved move survives closing the review and
-  a reload of the tab. A move that the scene refuses stays in hand, with the reason.
+  a reload of the tab. A move that the scene refuses stays in hand, with the reason. It changes X and Z only, never the height.
+  While the review is open, Studio's keys and command list do nothing.
   - *In view first:* the framing, the two shots, Plan, the mark with its four direction buttons, Save and Discard, the
     readings, and the strip of all shots, which can be closed.
   - *Behind "Lens and exact position":* lens, gate, field of view, focus distance, the camera's USD name, X and Z as numbers, the

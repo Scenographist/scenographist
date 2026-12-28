@@ -56,6 +56,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     };
     await clean('before');
 
+    // Studio's keys and command list stay off the scene behind the review.
+    await review.getByRole('button', { name: 'Plan', exact: true }).focus();
+    for (const key of [']', 'Shift+A', 'ArrowRight', 'Delete', 'ControlOrMeta+z', 'ControlOrMeta+k']) await page.keyboard.press(key);
+    await expect(page.getByPlaceholder('Find a command')).toHaveCount(0);
+    expect((await saved()).revision).toBe(scene.revision);
+
     // Moved with the keyboard: the change is said in words, and nothing is saved.
     await review.getByRole('button', { name: /^Front by/ }).focus();
     for (let i = 0; i < 5; i++) await page.keyboard.press('Enter');

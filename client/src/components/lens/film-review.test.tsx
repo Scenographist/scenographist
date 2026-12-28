@@ -138,6 +138,19 @@ it("moves the mark on the plan with a pointer or the arrow keys", () => {
   expect(screen.getByText(/Ada moved 0.50 m. Not saved./)).toBeTruthy();
 });
 
+it("keeps the height somebody else gave the mark, when a move is saved and when it is undone", () => {
+  const raise = (s: Scene, y: number): Scene => ({ ...s, objects: s.objects.map((o) => o.id === "mark-a" ? { ...o, position: { ...o.position, y } } : o) });
+  let scene = reviewScene();
+  const { edits, show } = open(scene);
+  fireEvent.click(button("Right by 0.10 m"));
+  show(scene = raise(scene, 3.5));
+  fireEvent.click(button("Save move"));
+  expect(edits[0]).toEqual([{ type: "move", id: "mark-a", position: { x: 0.1, y: 3.5, z: -2 } }]);
+  show(scene = raise(accept(scene, edits[0]), 4));
+  fireEvent.click(button("Undo move"));
+  expect(edits[1]).toEqual([{ type: "move", id: "mark-a", position: { x: 0, y: 4, z: -2 } }]);
+});
+
 it("works with one shot, with none, and while editing is off", () => {
   const scene = reviewScene(), film = scene.settings["lens-film"] as { shots: unknown[] };
   film.shots = film.shots.slice(0, 1);
