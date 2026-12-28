@@ -1,0 +1,278 @@
+{
+  "about": "Who outside Scenographist can receive data through this code (#1335), and every secret the Worker reads (#1321). Checked by scripts/ci/outside-parties.test.mjs. Names only: never a value. location, agreement and approved are for the owner; null means not decided.",
+  "parties": [
+    {
+      "id": "cloudflare",
+      "name": "Cloudflare",
+      "purpose": "Runs the app and stores everything in it",
+      "data": "All account and project data, uploaded files, logs",
+      "sentWhen": "Always",
+      "hosts": [],
+      "bindings": [
+        "DB",
+        "BUCKET",
+        "GENERATION_QUEUE",
+        "SCENE_GRAPH",
+        "GENERATION_JOB",
+        "WITHDRAWAL_LOG",
+        "ASSETS",
+        "AI",
+        "AUTH_EMAIL"
+      ],
+      "providers": [
+        "workersai",
+        "workersai-vision"
+      ],
+      "location": null,
+      "agreement": null,
+      "approved": null
+    },
+    {
+      "id": "stripe",
+      "name": "Stripe",
+      "purpose": "Takes payments and runs the billing portal",
+      "data": "Email address, account id, chosen plan. Card details go to Stripe directly and never to the app",
+      "sentWhen": "Someone starts a payment or opens billing",
+      "hosts": [
+        "api.stripe.com"
+      ],
+      "bindings": [],
+      "providers": [],
+      "location": null,
+      "agreement": null,
+      "approved": null
+    },
+    {
+      "id": "google-sign-in",
+      "name": "Google sign-in",
+      "purpose": "Lets people sign in with a Google account",
+      "data": "Received: Google account id, email address, name, picture address. Sent: the sign-in request",
+      "sentWhen": "Someone chooses Google to sign in",
+      "hosts": [
+        "accounts.google.com",
+        "oauth2.googleapis.com",
+        "openidconnect.googleapis.com"
+      ],
+      "bindings": [],
+      "providers": [],
+      "location": null,
+      "agreement": null,
+      "approved": null
+    },
+    {
+      "id": "google-drive",
+      "name": "Google Drive",
+      "purpose": "Imports files a person selects",
+      "data": "Received: the selected files. Sent: their ids and a short-lived access token",
+      "sentWhen": "Never yet: the import has no route and is switched off",
+      "hosts": [
+        "www.googleapis.com"
+      ],
+      "bindings": [],
+      "providers": [],
+      "location": null,
+      "agreement": null,
+      "approved": null
+    },
+    {
+      "id": "x-sign-in",
+      "name": "X sign-in",
+      "purpose": "Lets people sign in with an X account",
+      "data": "Received: X account id, name, picture address. Sent: the sign-in request",
+      "sentWhen": "Someone chooses X to sign in",
+      "hosts": [
+        "twitter.com",
+        "api.twitter.com"
+      ],
+      "bindings": [],
+      "providers": [],
+      "location": null,
+      "agreement": null,
+      "approved": null
+    },
+    {
+      "id": "meshy",
+      "name": "Meshy",
+      "purpose": "Makes 3D objects from text or an image",
+      "data": "The prompt and, for an image request, the image",
+      "sentWhen": "Someone starts such a job, and a key is set",
+      "hosts": [
+        "api.meshy.ai"
+      ],
+      "bindings": [],
+      "providers": [
+        "meshy"
+      ],
+      "location": null,
+      "agreement": null,
+      "approved": null
+    },
+    {
+      "id": "tripo",
+      "name": "Tripo",
+      "purpose": "Makes 3D objects and splits them into parts",
+      "data": "The prompt, image or model of the job",
+      "sentWhen": "Someone starts such a job, and a key is set",
+      "hosts": [
+        "openapi.tripo3d.ai"
+      ],
+      "bindings": [],
+      "providers": [
+        "tripo"
+      ],
+      "location": null,
+      "agreement": null,
+      "approved": null
+    },
+    {
+      "id": "worldlabs",
+      "name": "World Labs",
+      "purpose": "Makes 3D worlds",
+      "data": "The prompt, any image of the job, and the name given to the world",
+      "sentWhen": "Someone starts such a job, and a key is set",
+      "hosts": [
+        "api.worldlabs.ai"
+      ],
+      "bindings": [],
+      "providers": [
+        "worldlabs"
+      ],
+      "location": null,
+      "agreement": null,
+      "approved": null
+    },
+    {
+      "id": "gpu-host",
+      "name": "GPU host for image to layout (RunPod in the code's comments)",
+      "purpose": "Runs the SAM 3D model on a rented machine",
+      "data": "The image of the job, through signed addresses that last two hours",
+      "sentWhen": "Never yet: refused until the owner confirms the provider and sets an endpoint",
+      "hosts": [
+        "api.runpod.ai"
+      ],
+      "bindings": [],
+      "providers": [
+        "sam3d"
+      ],
+      "location": null,
+      "agreement": null,
+      "approved": null
+    }
+  ],
+  "notContacted": {
+    "developers.cloudflare.com": "Link to documentation in a comment or a record",
+    "developers.tripo3d.ai": "Link to documentation in a comment",
+    "docs.stripe.com": "Link to documentation in a comment",
+    "docs.worldlabs.ai": "Link to documentation, opened by the person",
+    "model.internal": "Name used inside a call to our own private model Worker (MODEL_SERVICE), which is not set up; list whoever runs the models here before turning it on",
+    "scanner.internal": "Name used inside a call to our own private scanner Worker (FILE_SCANNER), which is not set up; list whoever runs the scanner here before turning it on",
+    "unset.invalid": "Placeholder that never resolves",
+    "x.com": "Link in the footer of a public page, opened by the person",
+    "www.linkedin.com": "Link in the footer of a public page, opened by the person",
+    "www.facebook.com": "Link in the footer of a public page, opened by the person",
+    "www.instagram.com": "Link in the footer of a public page, opened by the person"
+  },
+  "secrets": [
+    {
+      "name": "SESSION_SECRET",
+      "purpose": "Signs the pass a reviewer gets after typing a password, and file addresses for GPU jobs",
+      "rotate": "Two-key window: docs/deployment.md, Rotating SESSION_SECRET",
+      "ifLeaked": "Skip the window. Reviewers type the password again; running GPU jobs are retried"
+    },
+    {
+      "name": "SESSION_SECRET_PREVIOUS",
+      "purpose": "The value before the last rotation, for 12 hours",
+      "rotate": "Delete it after 12 hours",
+      "ifLeaked": "Delete it at once"
+    },
+    {
+      "name": "GOOGLE_CLIENT_SECRET",
+      "purpose": "Google sign-in",
+      "rotate": "Add a second secret in Google Cloud, set it here, then delete the old one",
+      "ifLeaked": "Delete the old one first; sign-in with Google stops until the new one is set"
+    },
+    {
+      "name": "X_CLIENT_SECRET",
+      "purpose": "X sign-in",
+      "rotate": "Regenerate at X and set it here; sign-in with X fails in between",
+      "ifLeaked": "Regenerate at once"
+    },
+    {
+      "name": "STRIPE_SECRET_KEY",
+      "purpose": "Payments and billing portal",
+      "rotate": "Roll the key in Stripe with an overlap, set it here, then expire the old one",
+      "ifLeaked": "Expire it in Stripe at once and remove it here, which stops new payments, then set a new key and review Stripe's request log"
+    },
+    {
+      "name": "STRIPE_WEBHOOK_SECRET",
+      "purpose": "Proves that a payment message comes from Stripe",
+      "rotate": "Roll it in Stripe with an overlap and set it here within that time",
+      "ifLeaked": "Roll without an overlap; Stripe sends refused messages again"
+    },
+    {
+      "name": "MESHY_API_KEY",
+      "purpose": "Meshy jobs",
+      "rotate": "New key there, set it here, then delete the old one",
+      "ifLeaked": "Delete at once; running jobs can no longer be read"
+    },
+    {
+      "name": "TRIPO_API_KEY",
+      "purpose": "Tripo jobs",
+      "rotate": "New key there, set it here, then delete the old one",
+      "ifLeaked": "Delete at once; running jobs can no longer be read"
+    },
+    {
+      "name": "WORLDLABS_API_KEY",
+      "purpose": "World Labs jobs",
+      "rotate": "New key there, set it here, then delete the old one",
+      "ifLeaked": "Delete at once; running jobs can no longer be read"
+    },
+    {
+      "name": "SAM3D_API_KEY",
+      "purpose": "GPU host for image to layout",
+      "rotate": "New key there, set it here, then delete the old one",
+      "ifLeaked": "Delete at once; running jobs can no longer be read"
+    },
+    {
+      "name": "SAM3D_ENDPOINT",
+      "purpose": "Address of that GPU host, kept private",
+      "rotate": "Only when the host changes",
+      "ifLeaked": "It opens nothing without the key"
+    },
+    {
+      "name": "SUPER_ADMIN_BOOTSTRAP_SHA256",
+      "purpose": "Lets the first operator in, once",
+      "rotate": "Delete it after the first grant: docs/super-admin.md",
+      "ifLeaked": "Delete it. It has no effect once a grant exists"
+    },
+    {
+      "name": "READINESS_SECRET",
+      "purpose": "Opens the deep readiness check",
+      "rotate": "Set a new one here and in the probe",
+      "ifLeaked": "Set a new one. It shows states only"
+    },
+    {
+      "name": "MAINTENANCE_TOKEN_SHA256",
+      "purpose": "Digest of the token that opens the maintenance Worker during a restore",
+      "rotate": "New token for every restore; delete the digest afterwards",
+      "ifLeaked": "A digest does not open anything. If the token leaked, set RESTORE_READS to off"
+    }
+  ],
+  "settings": [
+    "ENVIRONMENT",
+    "FLEET_REBALANCE",
+    "GOOGLE_CLIENT_ID",
+    "X_CLIENT_ID",
+    "AUTH_EMAIL_FROM",
+    "STRIPE_LIVE",
+    "STRIPE_PORTAL_CONFIGURATION",
+    "PUBLIC_ORIGIN",
+    "EXECUTION_POLICY",
+    "ACCOUNT_STORAGE_LIMIT_BYTES",
+    "WORLD_COPY_MAX_BYTES",
+    "TELEMETRY",
+    "WITHDRAWAL_RECORD",
+    "AI_GATEWAY_ID",
+    "RESTORE_READS", "FILE_SCANNING", "FILE_SCANNER_ID", "QUARANTINE_RETENTION_DAYS"
+  ]
+}
