@@ -103,7 +103,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: changes
     if: needs.changes.outputs.full == 'true'
-    timeout-minutes: 25
+    # Passing runs reach 24.9 minutes (docs/ci.md).
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,6 +123,7 @@ jobs:
       - run: node --import tsx --test scripts/device/release-gate.test.ts
       - run: node --test scripts/study/score.test.mjs
       # Offline repository graph and invalidation fixtures (SCENO-INT-23, #603).
+      - run: npm run check:intelligence
       - run: npm run test:intelligence
       # Intelligence ingestion API (SCENO-INT-19, #599): emulated D1 (node:sqlite) and R2, no network.
       - run: npm run test:intelligence-worker

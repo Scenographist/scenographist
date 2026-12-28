@@ -101,11 +101,20 @@ is not enforced while walking, and this is a preview walk, not a physics engine.
 
 ## Not run
 
-`gpu-renderer` (`GPU_RENDERERS` is empty), `shader-validation` (no shader
-source in the repository), `physics-integrator` (the product has none; the
-integrator oracles check the library and wait for a binding),
-and `physical-device`. These are fixture results on the CPU reference, not
-acceptance.
+- `gpu-renderer`: `GPU_RENDERERS` is empty.
+- `shader-validation`: this receipt compiles and runs no shader. The repository has two
+  kinds of shader source:
+  - The WGSL in `scripts/backend-spike/src/`. On 25 December 2026 all twelve kernels were
+    compared with `native/render/kernels/reference.ts` on a software device and passed. That
+    run was made by hand, not in CI, and is not GPU evidence ([backend-spike.md](../backend-spike.md)).
+  - The GLSL that `client/src/components/lens/fixture-light.ts` edits for the floor under
+    stage lights. A client test checks that both edits still find their place. Its light
+    values are not compared with this reference.
+- `physics-integrator`: the product has none. The integrator oracles check the library and
+  wait for a binding.
+- `physical-device`: no hardware is used.
+
+These are fixture results on the CPU reference, not acceptance.
 
 ## Shared contracts
 
