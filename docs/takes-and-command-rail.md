@@ -12,14 +12,30 @@ reports success only after the clipboard write resolves and otherwise leaves a
 selectable link. Tree rows are keyboard-focusable (↑ ↓ move the focused take),
 the first take of a branch names its parent, and Approve on the approved take is
 off with a visible reason. Current names the take last saved or restored, not the
-state of the working scene: when the two differ, the row says what changed and
-Restore asks before replacing it, with the choice to save the working scene as a
-take first (#846). Restore on the current take is off only while they match. The
-confirmed restore carries the scene revision the question was asked about, and the
-server refuses it (409) if the scene has changed since. The contact sheet
+state of the working scene: when the two differ, or cannot be compared, the
+current row says so, and Restore and Branch on any take ask before replacing the
+scene, with the choice to save the working scene as a take first (#846). Restore
+on the current take is off only while they match. Every restore and branch from
+the panel carries the scene revision it was chosen for, and the server refuses it
+(409) if the scene has changed since. Both are off, with the reason, while an
+edit made here is not saved. Afterwards the panel names the take the scene now is
+and offers Go back to the take that was current, or to the one just saved; that
+is a restore like any other. The contact sheet
 shows Current/Approved on tiles, a selected count, Clear and an explicit Compare
 selected that explains why it is off; Compare has compact A/B pickers, a
 difference count, an overlay colour legend and Home/End on the wipe.
+
+`POST /api/takes/:id/scene` with `{ requestId, title }` starts a separate scene
+from a take, in the same project. The take and its scene are only read. The new
+scene starts at revision 0 with the take's content as its Take 1; its files are
+referenced, not copied. It does not get review links, comments, the approval,
+saved viewpoints, jobs, export or CAD history, or the brief. A world that was
+still being generated when the take was saved is not shown as generating in the
+new scene. The request uses the receipt of `docs/free-scene-creation.md`: the same
+`requestId` returns the same scene, even after the take's own scene is deleted, a changed request is refused (409), and
+`GET /api/scene-creations/:requestId` answers after a lost reply. A take that
+breaks today's scene rules or limits is refused (422) and nothing is written.
+No screen offers this yet.
 
 The command rail pickers move with ↑ ↓ and pick with Enter; Escape closes a
 picker, then cancels planning (a late response is ignored), then clears the card.

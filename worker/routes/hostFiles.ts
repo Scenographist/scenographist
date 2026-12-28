@@ -16,6 +16,7 @@ import { verifySecrets } from "../lib/signingSecrets";
 import type { Env } from "../env";
 import { hostAssetBody } from "../lib/hostAsset";
 import { liveScene } from "../db/deleted";
+import { withoutDrawing } from "../../shared/drawing/document";
 
 export const MAX_HOST_UPLOAD_BYTES = 100 * 1024 * 1024;
 export const HOST_FILE_NAME = /^[A-Za-z0-9_-]{1,60}\.(glb|ply)$/;
@@ -69,11 +70,18 @@ hostFiles.get("/api/host-files/:token", async (c) => {
     throw new ApiError(403, "File link job is no longer active");
   const object = await c.env.BUCKET.get(grant.k);
   if (!object) throw new ApiError(404, "File not found");
-  return new Response(object.body, {
+  const type = object.httpMetadata?.contentType ?? "application/octet-stream";
+  // A drawing's PNG also holds its strokes, erased ones too. The worker gets only the picture.
+  const picture =
+    type === "image/png"
+      ? withoutDrawing(new Uint8Array(await object.arrayBuffer()))
+      : undefined;
+  if (picture === null)
+    throw new ApiError(422, "This drawing's file is damaged, so its picture cannot be sent. Save the drawing again.");
+  return new Response(picture ?? object.body, {
     headers: {
-      "Content-Type":
-        object.httpMetadata?.contentType ?? "application/octet-stream",
-      "Content-Length": String(object.size),
+      "Content-Type": type,
+      "Content-Length": String(picture?.length ?? object.size),
       "Cache-Control": "private, no-store",
     },
   });

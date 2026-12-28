@@ -19,6 +19,10 @@ import {
 import { Outliner } from "@/components/studio/outliner";
 import { Inspector } from "@/components/studio/inspector";
 import { Viewport, type ViewportTool } from "@/components/studio/viewport";
+import { StudioSound, joinExtras, soundExtras, type SoundView } from "@/components/sound/studio-sound";
+import { livePose } from "@/lib/live-pose";
+import { StageInventory } from "@/components/equipment/inventory";
+import { EquipmentPalette } from "@/components/equipment/palette";
 import { modePanels, type StudioMode } from "@/components/studio/mode-panels";
 import { StudioConsole, type ConsoleRow } from "@/components/studio/console";
 import {
@@ -144,6 +148,8 @@ export default function Studio() {
     [buildSheetFor, setBuildSheetFor] = useState<{ objectId: string | null } | null>(null),
     [goTo, setGoTo] = useState<(CameraPose & { key: string }) | undefined>();
   const pose = useRef<CameraPose | null>(null);
+  const trackPose = useCallback((p: CameraPose) => { pose.current = p; livePose.set(p); }, []);
+  const [soundView, setSoundView] = useState<SoundView>({ sources: true, coverage: false }), [soundOpen, setSoundOpen] = useState(false);
   const visit = useRef<StudioVisit>();
   useEffect(() => () => { if (visit.current) leaveStudio(visit.current); }, []);
   // #5: new users start in Guided; a stored choice is never reset by Studio.
@@ -429,6 +435,7 @@ export default function Studio() {
     setExplode(0);
     setGoTo(kept?.pose ? { ...kept.pose, key: `return-${Date.now()}` } : undefined);
     pose.current = kept?.pose ?? null;
+    livePose.set(pose.current);
     measuredJobs.current.clear();
   }, [id]);
   const restored = useRef<string | null>(null);
@@ -760,6 +767,8 @@ export default function Studio() {
           };
         }
       : (dressProgress ?? ghosts);
+  // The floor map is drawn only while its "geometric only" label is open beside it.
+  const drawnSound = isolated ? undefined : soundExtras(scene, { ...soundView, coverage: soundView.coverage && soundOpen }), sceneExtras = joinExtras(extras, drawnSound), blockoutExtras = joinExtras(ghosts, drawnSound);
   // The Console now shown may be another scene's by the time an undo answers.
   const undoRow = (row: ConsoleRow) => {
     if (shownScene.current === scene.id) setRailRows((rows) => [...rows, row]);
@@ -886,12 +895,12 @@ export default function Studio() {
           assetUrl={resolveAsset}
           onDress={() => changeMode("Dress")}
           estimate={<DressEstimateLine scene={scene} />}
-          extras={ghosts}
+          extras={blockoutExtras}
           refused={query.refused}
           onDismissRefused={query.dismissRefused}
           onNewScene={() => openNewScene({ projectId: scene.projectId })}
           goTo={goTo}
-          onCamera={(p) => (pose.current = p)}
+          onCamera={trackPose}
           view={blockoutView}
           onView={setBlockoutView}
           onJourneyCue={openJourneyCue}
@@ -912,10 +921,10 @@ export default function Studio() {
           disabled={query.pending}
           assetUrl={resolveAsset}
           transformLocked={blockoutSettings(scene).structureLocked}
-          extras={extras}
+          extras={sceneExtras}
           onMeasured={onMeasured}
           goTo={goTo}
-          onCamera={(p) => (pose.current = p)}
+          onCamera={trackPose}
           isolatedId={isolated}
           hoveredId={hovered}
           explode={explode}
@@ -953,7 +962,10 @@ export default function Studio() {
     </div>
   );
   const panelArea = (
-    <div className="p-2 border-t text-xs text-muted-foreground max-h-[45%] min-h-24 overflow-auto space-y-2">
+    // Closed rows share a line, so the scene gets the height. Anything open takes the full width
+    // and keeps at least 96 px to be read and used in, as do the two lines of rows on a phone.
+    // Closed rows are never cut off: on a tablet they can need two lines as well.
+    <div data-testid="studio-panels" className="flex max-h-[45%] min-h-24 md:min-h-fit md:[&:has(>:not(button,details,section),>details[open],>section>:not(h2,[hidden]))]:min-h-24 flex-wrap items-start gap-2 overflow-auto border-t p-2 text-xs text-muted-foreground *:w-full [&>button]:w-auto [&>details:not([open])]:w-auto [&>section:has(>*>button[aria-expanded=false],>button[aria-expanded=false])]:w-auto">
       {isolated && (
         <div className="flex items-center gap-3">
           <ExplodeSlider value={explode} onChange={setExplode} />
@@ -977,6 +989,9 @@ export default function Studio() {
             />
           ))
         : `There are no extra ${mode} tools for ${scene.discipline} scenes.`}
+      {!isolated && <EquipmentPalette scene={scene} selected={selected} onSelect={choose} onEdit={edit} disabled={query.pending} />}
+      {!isolated && <StageInventory scene={scene} onSelect={choose} />}
+      {!isolated && <StudioSound scene={scene} view={soundView} onView={setSoundView} open={soundOpen} onOpen={setSoundOpen} onEdit={edit} />}
     </div>
   );
   return (
@@ -988,7 +1003,7 @@ export default function Studio() {
         jobs={objectJobs} disabled={query.pending} assetUrl={resolveAsset}
         history={history} connection={query.connection} refused={query.refused?.message} savedAt={savedAt} take={sourceTake}
         view={guidedView} onViewChange={changeGuidedView} measurement={fieldMeasurement} onMeasurement={setFieldMeasurement}
-        notes={fieldNotes} onNote={setFieldNote} goTo={goTo} onCamera={(p) => (pose.current = p)}
+        notes={fieldNotes} onNote={setFieldNote} goTo={goTo} onCamera={trackPose}
         inspector={<Inspector scene={scene} object={selectedObject} selection={selection} mode={mode} onSelect={setSelected} onEdit={edit} disabled={query.pending} />}
       /> : <>{fieldReturn && <FieldReturnNotice scene={scene} selected={selected} view={guided ? guidedView : undefined}
         measurement={fieldMeasurement} drafts={Object.keys(fieldNotes).length} onDismiss={() => { setFieldReturn(false); focusFirstOf([fieldEntry.current, guidedButton.current]); }} />}
@@ -998,7 +1013,7 @@ export default function Studio() {
         history={history} connection={query.connection} refusedMessage={query.refused?.message} savedAt={savedAt} take={sourceTake}
         refusedBanner={query.refused ? <RefusedEditBanner scene={scene} refused={query.refused}
           onConsole={() => { applyWorkspace("advanced", null); openConsole(); }} onDismiss={query.dismissRefused} /> : undefined}
-        view={guidedView} onViewChange={changeGuidedView} goTo={goTo} onCamera={(p) => (pose.current = p)}
+        view={guidedView} onViewChange={changeGuidedView} goTo={goTo} onCamera={trackPose}
         onWorkspace={(value) => applyWorkspace(value)}
         onNext={(action) => {
           if (action.id === "export") openExport();
