@@ -15,6 +15,7 @@ import { assistanceModelDecision, MANUAL_NEXT_STEP, type AssistanceRole } from "
 import { gatewayOptions } from "./generation";
 import { assertProvider } from "./providers";
 import { sceneRequest } from "./scene";
+import { ensureFirstTake } from "./takes";
 import { CREDIT, priceFor } from "./pricing";
 import { validateBreakdownReferences } from "./breakdown-references";
 import { MAX_SCENE_OBJECTS } from "../../shared/scene";
@@ -410,6 +411,7 @@ export async function recoverBreakdown(
       const r = await env.DB.prepare(`UPDATE breakdowns SET status='confirmed', updated_at=? ${guard}`)
         .bind(time, record.id, record.user_id, record.updated_at)
         .run();
+      if (r.meta.changes) await ensureFirstTake(env, record.user_id, record.scene_id);
       return !!r.meta.changes;
     }
     if (scene) await sceneRequest(env, record.user_id, record.scene_id, "/delete", "DELETE");
