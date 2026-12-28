@@ -16,6 +16,7 @@ import { requiresReconciliation } from "../lib/job-reconciliation";
 import { assertProvider, assertProviderOpen, isProviderId, type ProviderId } from "./providers";
 import { findAdapter, requireAdapter } from "./adapters";
 import { priceFor } from "./pricing";
+import { filesNamed, requireUsableFiles } from "./file-scan";
 import { releaseUnwrittenJob, requireStudioPrice, reserveJobCredits, settleJobCredits } from "./job-credits";
 
 export interface JobInput {
@@ -56,6 +57,7 @@ export function quoteJob(env: Env, request: GenerationRequest) {
 
 export async function insertJob(env: Env, input: JobInput) {
   const { kind, provider, cost } = quoteJob(env, input.request);
+  await requireUsableFiles(env, input.userId, filesNamed(input.request));
   const jobId = id("job"),
     time = now();
   const priced = { kind, provider, quality: quality(input.request) };
