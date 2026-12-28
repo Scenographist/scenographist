@@ -7,6 +7,7 @@ Owner: Session 09. Code: `shared/playback/`. Tests: `worker/test/playback-*.test
   - A missing score is read as a virtual empty score (`status: "legacy"`).
   - Any other version is refused (`status: "unsupported"`) and the stored value is left as is.
 - **Tracks** target `{ kind, id }`. The kind is `object`, `zone`, `stop`, `light`, `camera` or `media`, and targets are matched by stable ID. Labels are display only.
+- **Track parameters:** `intensity`, `gain`, `level`, and for scene objects `visible` (in sight from 0.5 up), `move-x`, `move-y`, `move-z` (metres) and `turn` (degrees about the vertical, left is positive). Moves and turns are added to where the scene puts the object. An older build refuses a score that uses the last five and leaves it as stored.
 - **Cues** use stable IDs. Each has a trigger:
   - `time` at a tick;
   - `manual`, which holds at a tick until Go;
@@ -44,6 +45,18 @@ Scene operations accept both score versions under `playback-score`. The native f
 - **A record pins:** take ID and digest, score digest, asset digests, a seed, and the ordered inputs with `seq`, `pass`, `tick` and the optional recorded `wallMs`.
 - **Refusal:** `replay` refuses any mismatch.
 - **Driving:** replay drives the transport from simulated display updates at any rate. Inputs apply at their recorded project position, so cue order, resolved targets and sampled state at common ticks don't depend on the display rate.
+
+## Walking through a score (#1224)
+
+- **Where:** Guided's walk shows *Play cues* when the scene has cues. Nothing plays until it is pressed. *Reset cues*, or leaving the walk, puts the scene back. Nothing is saved.
+- **Presence:** `walk-through.ts` tests where the feet are with the same zone test as VR, and sends an input only when the rooms change. Pressing *Play cues* inside a room counts as entering it. While the cues are paused nothing fires and no cue is used up; the room somebody stands in when they play on counts as entered then. After the end nothing fires.
+- **Record:** every input is logged at its tick, so a walk replays to the same cues through `replay.ts`. Studio does not keep the log yet.
+- **State:** `scene-state.ts` turns track values into what each object shows. It is pure.
+  - An object goes with its parent, and a lamp with the bar it hangs on.
+  - A lamp gives its own level times its bar's. A bar with no lamps shows its level itself.
+- **Walking into things:** collisions and *What is ahead?* use the objects where the cues have put them. A floor that rises or sinks carries the person, up to one step at a time; a floor that goes lets them fall. A thing that moves sideways does not push or carry anybody. Somebody it covers can walk out towards the nearest free place, never through a wall that stands clear of them. A wall that a cue moves onto somebody counts as covering them, so they can come out on either side of it, also out of a closed room. Closed in by other things that stand clear, they stay where they are until something moves. On a slow device (about 10 frames a second) a lift that rises 3 m in a second or less leaves the person behind, and a room only 0.5 m deep can be missed at 6 m/s.
+- **Making a cue:** *Change an object*, under *Timing and cue details*, makes an object appear, go or move when a visitor enters the stop's room.
+- **Not yet:** no sound plays (#1114). Rehearse and the caption player still leave the view as it is.
 
 ## Rehearsal panel (#386)
 

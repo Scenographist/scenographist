@@ -31,6 +31,20 @@ commit, uncommitted changes and a failing verdict. Floating-point values may dif
 1e-12 between machines. A match shows that the receipt describes this source, not who
 made it: signing belongs to #584 and #586.
 
+## Work it out from the receipt alone
+
+Each case's `inputs` hold everything its expected value depends on. `recompute.py` reads only
+those inputs and works the expected value out again in Python, without the product or the
+JavaScript reference. A missing input is a failure that names the case:
+
+```bash
+python3 -I scripts/intelligence/domain/oracles/recompute.py RECEIPT.json
+```
+
+It also prints how many cases are true by definition, such as an error that must be zero.
+Those have nothing to work out. The check covers arithmetic only; `--verify` is what ties the
+actual values to a commit.
+
 ## What is checked
 
 | Area | Product code | Oracle | Tolerance |

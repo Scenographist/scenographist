@@ -33,7 +33,11 @@ async function setup(page: Page, context: BrowserContext, name: string) {
   const sent: string[] = [];
   page.on("request", (request) => { if (request.method() === "POST" && /\/commands\/|\/ops$/.test(request.url())) sent.push(request.url().split("/").pop()!); });
   const plan: { rows: object[] } = { rows: [move] };
-  await page.route("**/commands/propose", async (route) => route.fulfill({ json: { revision: (await read()).revision, discarded: 0, rows: plan.rows } }));
+  await page.route("**/commands/propose", async (route) => {
+    // The rows as they were when it was asked: a test sets the next ones right after.
+    const { rows } = plan;
+    await route.fulfill({ json: { revision: (await read()).revision, discarded: 0, rows } });
+  });
   await page.goto(`/studio/${made.id}`);
   const bar = page.getByRole("region", { name: "Ask for a change" });
   const command = bar.getByRole("combobox", { name: "Command" });

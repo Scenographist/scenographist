@@ -9,7 +9,7 @@ import type { NativeRecipe } from "@shared/native/recipe";
 import { canonicalRotation } from "./rotation";
 
 export type NativeInstance = NativeComposition["instances"][number];
-export type Dimensions = Partial<Record<"width" | "height" | "depth" | "openingWidth" | "openingHeight", number>>;
+export type Dimensions = Partial<Record<"width" | "height" | "depth" | "openingWidth" | "openingHeight" | "folds" | "thickness" | "topThickness" | "legSize" | "rows" | "seatsPerRow" | "rise" | "columns" | "arc", number>>;
 export type Placement = Pick<NativeInstance, "position" | "rotation">;
 
 const next = (saved: NativeComposition, change: Partial<NativeComposition>): NativeComposition =>

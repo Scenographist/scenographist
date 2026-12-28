@@ -45,6 +45,13 @@ export async function nextAction(page: Page, name: string | RegExp) {
   if (!await button.isVisible()) await openTools(page);
   return button;
 }
+/** Into the scene at eye height: from the bar over the scene on a wide screen, from Scene tools on a phone. */
+export async function startWalk(page: Page) {
+  const visitor = page.getByRole('button', { name: 'Visitor', exact: true });
+  await expect(visitor.or(toolsButton(page)).first()).toBeVisible();
+  if (await visitor.isVisible()) await visitor.click();
+  else await (await openTools(page)).getByRole('button', { name: 'Walk', exact: true }).click();
+}
 /** The switch is in the full workspace's header. In the simple Studio it is the last row of its tools, and the key. */
 export async function toAdvanced(page: Page) {
   await page.locator('body').press('Shift+G');

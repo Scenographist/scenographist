@@ -926,7 +926,7 @@ export function GuidedStudio({
             noticeInset={mobile ? large ? "inset-x-1 bottom-1 top-1" : "inset-x-1 bottom-1 top-14" : cn("inset-x-2 bottom-16", !precise && selected.length ? "top-36 max-[1199px]:top-52" : "top-16")}
           />
         </div>
-        {walking && <InSlot slot={large ? walkSlot : null}><SceneWalk scene={scene} mobile={mobile} below={large} onStop={stopWalking} onStart={startedWalking} announce={announce} stopRef={stopButton} /></InSlot>}
+        {walking && <InSlot slot={large ? walkSlot : null}><SceneWalk scene={scene} mobile={mobile} below={large} onStop={stopWalking} onStart={startedWalking} announce={announce} stopRef={stopButton} onEdit={onEdit} disabled={disabled} /></InSlot>}
         {!mobile && !walking && (
           <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex flex-col items-start gap-2 [&>*]:pointer-events-auto">
             <div role="toolbar" aria-label="Scene controls">{viewSwitch}</div>

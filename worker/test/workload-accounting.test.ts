@@ -46,7 +46,7 @@ it("requires cancellation evidence even when the provider ID and start time are 
     const row = await env.DB.prepare("SELECT finished_at FROM generation_jobs WHERE id=?").bind(id).first<{ finished_at: string }>();
     expect(await reconcileWorkspaceJob(env.DB, user.id, id, `event-${id}`, quote, {
       kind: "cancelled-before-start", finishedAt: row!.finished_at,
-    })).toBe(id === "queued" ? "settled" : "stale-evidence");
+    })).toBe(id === "queued" ? "conflict" : "stale-evidence"); // cancelling the queued one already settled it
     expect(await reconcileWorkspaceJob(env.DB, user.id, id, "late-accepted", quote, { ...accepted, finishedAt: row!.finished_at })).not.toBe("settled");
   }
   expect(await workspaceCreditBalance(env.DB, user.id)).toEqual({ available: 4_000_000, reserved: 8_000_000, spent: 0 });
