@@ -33,6 +33,7 @@ import { isOwnerSceneMedia } from "../lib/scene-media-access";
  * routes read provenance from the snapshot; they never compute or accept it.
  * Nothing here creates a generation job or calls a model.
  */
+import { reviewScene } from "../../shared/review-scene";
 import { carryStop, reviewStops, type TakeRef } from "../../shared/review-stops";
 import type { ReviewCueAnchor } from "../../shared/playback/review-pin";
 import { scoreOf } from "../../shared/playback/score";
@@ -44,9 +45,9 @@ import { ownedScene } from "../services/scene";
 import { createTake } from "../services/takes";
 import { cameraOptics, cameraRay } from "../../shared/lens/film/optics";
 import type { CameraParams } from "../../shared/lens/film/schema";
-import { generateToken, hashToken } from "../auth/session";
+import { currentSessionId, generateToken, hashToken } from "../auth/session";
 import { hashPassword, verifyPassword } from "../lib/password";
-import { ApiError, badRequest, forbidden, notFound } from "../lib/errors";
+import { ApiError, badRequest, forbidden, notFound, unauthorized } from "../lib/errors";
 import { noRoom, requireEntitlement, room } from "../services/entitlements";
 import { rateLimit } from "../middleware/rateLimit";
 import { id as newId } from "../lib/ids";
@@ -384,7 +385,8 @@ async function reviewMedia(env: Env, ownerId: string, take: { id: string; scene:
   return { ar, byKey };
 }
 
-function reviewSnapshot(scene: Scene, byKey: Map<string, string>): Scene {
+function reviewSnapshot(take: Scene, byKey: Map<string, string>): Scene {
+  const scene = reviewScene(take);
   // Stored and earlier take snapshots keep their original data. The review
   // response uses only references admitted for this take, including nested data.
   return JSON.parse(JSON.stringify(scene, (_field, value: unknown) =>
@@ -468,10 +470,12 @@ review.post("/api/scenes/:id/review-links", async (c) => {
   const token = generateToken();
   const linkId = newId("rvw");
   const expiresAt = hours === null ? null : new Date(Date.now() + hours * 3600_000).toISOString();
-  const added = await c.env.DB.prepare(
+  // As for an API token: a person whose access ended while this ran makes no new link.
+  const inserted = await c.env.DB.prepare(
     `INSERT INTO review_links (id, user_id, scene_id, take_id, take_name, scene_revision,
        token_hash, access, expires_at, password_hash, created_at)
-     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${free.sql}`,
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${free.sql}
+       AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)`,
   )
     .bind(
       linkId,
@@ -486,9 +490,11 @@ review.post("/api/scenes/:id/review-links", async (c) => {
       body.password ? await hashPassword(body.password) : null,
       new Date().toISOString(),
       ...free.args,
+      await currentSessionId(c),
+      userId,
     )
     .run();
-  if (!added.meta.changes) throw await noRoom(c.env, account, "review-link.count") ?? new ApiError(500, "The review link was not made");
+  if (!inserted.meta.changes) throw await noRoom(c.env, account, "review-link.count") ?? unauthorized();
   const link = await c.env.DB.prepare("SELECT * FROM review_links WHERE id = ?")
     .bind(linkId)
     .first<ReviewLinkRow>();

@@ -260,7 +260,7 @@ export async function verifyRemote(
     );
   // A production id copied into a preview config has the right id and the wrong name.
   const databaseName = c.d1_databases?.find((x: any) => x.binding === "DB")?.database_name;
-  if (database && database.result?.name !== databaseName)
+  if (database && (!databaseName || database.result?.name !== databaseName))
     add(
       "D1_NAME",
       "DB",

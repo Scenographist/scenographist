@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Scene } from "@shared/scene";
-import type { Take } from "@shared/takes";
+import { takesSettings, type Take } from "@shared/takes";
 import { displayUnitsFor, formatLengthIn, formatVolume } from "@shared/units";
 import { serverReason } from "@/lib/request-reason";
 import type { PackageSource } from "./types";
@@ -36,6 +36,18 @@ export function takeLabel(take: { number: number | null; name: string | null }) 
   return !take.name || take.name === plain ? plain : `${plain} “${take.name}”`;
 }
 
+/** " · Current, Approved, Latest", as Takes marks them. A single take needs no Latest. */
+function takeMarks(take: Take, takes: Take[], live: Scene) {
+  // The live scene holds both pointers; the list can be older.
+  const { currentTakeId, approvedTakeId } = takesSettings(live);
+  const marks = [
+    (currentTakeId ? take.id === currentTakeId : take.current) && "Current",
+    (currentTakeId ? take.id === approvedTakeId : take.approved) && "Approved",
+    takes.length > 1 && takes.every((t) => t.number <= take.number) && "Latest",
+  ].filter(Boolean);
+  return marks.length ? ` · ${marks.join(", ")}` : "";
+}
+
 /** The frozen source of a package that exists. */
 export function frozenLabel(source: PackageSource) {
   const { take } = source;
@@ -63,7 +75,7 @@ export function SourcePicker({
       <label className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="text-muted-foreground">Export from</span>
         <select
-          className="min-h-11 min-w-0 max-w-full flex-1 rounded-sm border bg-background px-2 font-mono sm:min-h-9"
+          className="min-h-11 w-0 min-w-[min(10rem,100%)] flex-1 rounded-sm border bg-background px-2 font-mono sm:min-h-9"
           value={value ?? ""}
           disabled={disabled}
           data-testid="export-source"
@@ -73,7 +85,7 @@ export function SourcePicker({
           {value && !source.takes.some((t) => t.id === value) && <option value={value}>{source.label}</option>}
           {[...source.takes].reverse().map((t) => (
             <option key={t.id} value={t.id}>
-              {takeLabel(t)} · revision {t.sceneRevision}
+              {takeLabel(t)} · revision {t.sceneRevision}{takeMarks(t, source.takes, live)}
             </option>
           ))}
         </select>

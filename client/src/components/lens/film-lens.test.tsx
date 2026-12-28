@@ -59,6 +59,19 @@ it("film: with no cameras the panel explains the empty state and adds Camera A",
   expect((screen.getByRole("button", { name: "Add camera" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
+it("film: no key reaches the scene behind an open shot review", () => {
+  const scene: Scene = { ...base("film", [camera("a", "Camera A", -2), camera("b", "Camera B", 2)]), settings: { "lens-film": { shots: [shot("s1", 1)] } } };
+  const m = mount(scene, "Shoot", ["a"]);
+  const press = (on: Element) => [{ key: "]" }, { key: "[" }, { key: "A", shiftKey: true }, { key: "ArrowRight" }].forEach((k) => fireEvent.keyDown(on, k));
+  fireEvent.click(screen.getByText("Review shots"));
+  press(screen.getByRole("button", { name: "Plan" }));
+  press(document.body);
+  expect([m.edits, m.selections]).toEqual([[], []]);
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  press(document.body);
+  expect([m.edits.length, m.selections]).toEqual([3, ["b"]]);
+});
+
 it("film: a failed export stays inline with Retry, makes no edit, and clears on success", async () => {
   const scene = base("film", [camera("a", "Camera A")]);
   exportsMock.shotList = async () => {
@@ -131,7 +144,7 @@ it("film: the Shoot keys appear in the shortcut list while the panel is open", (
   }
   render(<Spy />);
   mount(base("film"), "Shoot");
-  expect(list.filter((c) => c.id.startsWith("film-")).map((c) => c.key)).toEqual(["[", "]", "shift+a", "arrowleft", "arrowright"]);
+  expect(list.filter((c) => c.id.startsWith("film-")).map((c) => c.key)).toEqual(["[", "]", "shift+a", "arrowleft", "arrowright", "shift+y"]);
   cleanup();
   render(<Spy />);
   expect(list.some((c) => c.id.startsWith("film-"))).toBe(false);
