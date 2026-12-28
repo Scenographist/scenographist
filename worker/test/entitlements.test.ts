@@ -222,6 +222,8 @@ const FREE = new Set([
   "POST /api/review/:token/decision",
   "DELETE /api/mcp",
   "PUT /api/host-files/:token/:name",
+  // A short note on an estimate that is already stored. It counts as storage, like the estimate.
+  "POST /api/projects/:id/estimates/:estimateId/decisions",
   // Writing, editing, restoring and deleting one's own work.
   // Reads a written request and says what it asks for. It starts, prices and stores nothing.
   "POST /api/requests",
