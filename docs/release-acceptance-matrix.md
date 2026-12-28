@@ -1,7 +1,7 @@
 # Release acceptance matrix, 28 December 2026
 
 What is merged, what is live and what is proved, for the 32 issues of the production acceptance
-pass, on main `9a2099bd`. It closes nothing. Related pages: [how to release and go back](deployed-release-acceptance.md),
+pass, on main `5906cf26`. It closes nothing. Related pages: [how to release and go back](deployed-release-acceptance.md),
 [owner walkthroughs](studio-acceptance-walkthroughs.md), [device packet](devices/operator-packet.md).
 
 ## What production serves
@@ -18,6 +18,11 @@ pass, on main `9a2099bd`. It closes nothing. Related pages: [how to release and 
 The commit before it on main, `4489feba` (20:58), has the same client and Worker code and fits both facts.
 The site itself was not opened on 27 or 28 December: this environment does not allow its address.
 
+## Main is not ready to release
+
+At `5906cf26` the type check fails in `shared/review-scene.ts`, and a review link cannot draw a scene
+with a hoist or a cable. #1658 repairs both. Do not build a release from main before it is merged.
+
 ## The matrix
 
 "Independently verified" means checked on the served build by someone other than the author.
@@ -25,8 +30,8 @@ Nothing can be in that column, or in "deployed but unverified", before a release
 
 | State | Issues |
 | --- | --- |
-| Merged, not deployed. Software criteria met by tests | #47, #134, #135 (closed), #136, #138, #151, #156, #353, #355, #358, #384, #385, #386, #387, #416, #417, #550, #578, #836, #837, #841 |
-| Merged in part, not deployed. Software still open or waiting for review | #5, #157, #549, #551, #553, #554, #555, #556 |
+| Merged, not deployed. Software criteria met by tests | #47, #134, #135 (closed), #136, #138, #151, #156, #353, #355, #358, #384, #385, #386, #387, #416, #417, #550, #551, #578, #836, #837, #841 |
+| Merged in part, not deployed. Software still open or waiting for review | #5, #157, #549, #553, #554, #555, #556 |
 | Deployed but unverified | None |
 | Independently verified on production | None |
 | Not software | #6 (issue text), #147 (devices), #158 (artboards) |
@@ -35,7 +40,7 @@ Nothing can be in that column, or in "deployed but unverified", before a release
 
 | Issue | Last fix on main | Open software | Needs a person, a device or a release |
 | --- | --- | --- | --- |
-| #5 Studio | #891, #918, #966, #1581 | #1644 keeps closed rows in sight on a tablet. Advanced gives the scene 9 to 40% of the window | Owner: sizes to aim for |
+| #5 Studio | #891, #918, #966, #1581, #1644 | Advanced gives the scene 9 to 40% of the window | Owner: sizes to aim for |
 | #6 Brief to breakdown | #972 | None in the free, manual route | Owner: apply the proposed issue text; hosted breakdown stays off |
 | #47 Experience work | #759 | None | Owner: what a power point states |
 | #134 Brief | #707, #972 (#972 is not in `a182cc46`) | None | Owner: design sign-off |
@@ -45,7 +50,7 @@ Nothing can be in that column, or in "deployed but unverified", before a release
 | #147 Devices | #912 | None | Every device row |
 | #151 Draw by touch | #164, #194, #909 | None | Release. A phone and a pen: rows P3 to P6 |
 | #156 Field | #891 | None. The scene keeps 60 to 80% of the height at all 14 sizes, in landscape too | Release |
-| #157 Performance | #947, #1564, #1585, #1621 | Branch `claude/s39-157-panels-on-demand`: Export and three more panels load when they open, 43.6 kB less at each start | Phone rows, then budgets |
+| #157 Performance | #947, #1564, #1585, #1621 | #1662: Export and three more panels load when they open, 43.6 kB less at each start | Phone rows, then budgets |
 | #158 One site visit | #540 | None | Owner: confirm the artboards |
 | #353 First project | #901. #965 came later and improves it; acceptance does not need it | None | Release |
 | #355 Account and storage | #910, #958 | None | Release |
@@ -58,11 +63,11 @@ Nothing can be in that column, or in "deployed but unverified", before a release
 | #417 Doorway sound | #428, #737 | None. The preview stays hidden until the listening pass on #387 | A sound designer |
 | #549 Workflow catalogue | #713 | Runs are not stored, so reopening one on a retired version cannot be shown. #1634 is to store a request's plan and steps; a second store would need its own migration number | People comparing search methods |
 | #550 Guides and support | #713, #876, #919 | None found | Release. A learner |
-| #551 Reference regions | #816, #940, #1538 | #1575, a draft, shows the place in a PDF. Pictures already do | None |
-| #553 Typed proposals | #926 | #1565 reads more requests. It waits for #1535, a draft | An approved model, if one is wanted (#394) |
+| #551 Reference regions | #816, #940, #1538, #1575 | None known | None |
+| #553 Typed proposals | #926 | #1565 reads more requests. It waits for #1535. Both are in review | An approved model, if one is wanted (#394) |
 | #554 Units and directions | #861, #941 | French and Turkish requests are not read; numbers and units are. The reader they belong in is #1535 | Native readers |
 | #555 Scoring | #809 | #1565 has the new sealed results | A scorer who did not write the cases |
-| #556 Conflicts | #951, #973, #1577, #1626 | #1642, then branch `claude/s39-556-candidate-results`: tilted sizes, and a result for each value checked | A practitioner's review |
+| #556 Conflicts | #951, #973, #1577, #1626, #1642 | #1661: tilted sizes, and a result for each value checked | A practitioner's review |
 | #578 Audience journey | #871 | None: the criterion asks for a camera or an object path, and a camera path can be previewed. An object's cannot | A consented exercise |
 | #836 Brief and size rules | #903 | None | Release |
 | #837 Control names | #898 | None | Release. A screen reader: row P11 |
