@@ -12,10 +12,11 @@ export type Mat3 = [Vec3, Vec3, Vec3]; // rows
 
 /**
  * Objects drawn in geometry files: visible, not a part of another mesh, and
- * not a world (#12), which is a splat copied as its own file, never a box.
+ * not a world (#12), which is a splat copied as its own file, never a box. A
+ * cable (#1151) is a line between two objects: its box is only a handle.
  */
 export function drawnObjects(scene: Scene): SceneObject[] {
-  return scene.objects.filter((o) => o.visible && o.kind !== "part" && o.kind !== "world");
+  return scene.objects.filter((o) => o.visible && o.kind !== "part" && o.kind !== "world" && o.kind !== "cable");
 }
 
 export function fidelityOf(objects: Pick<SceneObject, "provenance">[]): Fidelity {

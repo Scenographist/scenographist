@@ -8,6 +8,7 @@
  * but no approved product-price row exists: the start route answers 503 and
  * writes nothing until the owner records that separate quote in pricing.ts.
  */
+import { publishJob } from "../services/feed";
 import { glbJson, glbParts } from "../../shared/glb-parts";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -247,6 +248,7 @@ export function createPartRoutes() {
       await c.env.GENERATION_JOB.get(c.env.GENERATION_JOB.idFromName(jobId))
         .fetch("https://do/cancel", { method: "POST" })
         .catch((e) => console.error(`Cancel of ${jobId} not delivered:`, e));
+      await publishJob(c.env, userId, jobId);
       return c.json({ cancelled: true });
     },
   );

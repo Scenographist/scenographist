@@ -12,6 +12,7 @@
  * One object per job (named by job id), so two pollers for the same job cannot
  * run concurrently.
  */
+import { publishChange } from "../services/feed";
 import type { Env } from "../env";
 import type { GenerationMessage } from "../queue";
 import { SubmissionUnknown } from "../lib/providerHttp";
@@ -256,7 +257,24 @@ export class GenerationJob implements DurableObject {
     return new Response("Not found", { status: 404 });
   }
 
+  /**
+   * The platform tries a failed alarm again only a few times, for minutes. A
+   * longer database outage would then leave the job queued or running for good,
+   * so while this object still holds work it arms the next alarm itself.
+   */
   async alarm(): Promise<void> {
+    try {
+      await this.advance();
+    } catch (error) {
+      const { storage } = this.state;
+      const held = await storage.get([STATE_KEY, ENQUEUE_KEY, UNADMITTED_KEY]);
+      if (!held.size) throw error;
+      console.error(`Job recovery deferred: ${error instanceof Error ? error.name : "unknown"}`);
+      if ((await storage.getAlarm()) === null) await storage.setAlarm(Date.now() + ENQUEUE_DELAY);
+    }
+  }
+
+  private async advance(): Promise<void> {
     const pendingExport =
       await this.state.storage.get<PendingExport>(EXPORT_KEY);
     if (pendingExport) return this.recoverExport(pendingExport);
@@ -953,13 +971,14 @@ export class GenerationJob implements DurableObject {
     return true;
   }
 
-  /** Tell open editors of the job's scene; never fails the job. */
+  /** Tell the owner's open pages and the editors of the job's scene; never fails the job. */
   private async notify(
     job: JobState,
     status: string,
     progress: number,
     error?: string,
   ) {
+    await publishChange(this.env, job.userId, { topic: "job", id: job.jobId, status, progress, sceneId: job.sceneId });
     if (!job.sceneId) return;
     try {
       await this.env.SCENE_GRAPH.get(

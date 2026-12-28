@@ -12,7 +12,7 @@ import { ApiError, notFound } from "../../lib/errors";
 import { now, secureId } from "../../lib/ids";
 import { HELD, HELD_AFTER_SECONDS } from "../workspace-credits";
 import { conditionalAuditStatement, writeAudit } from "./audit";
-import { ACTOR_AUTHORIZED, actorAuthorized, actorRevoked, type Actor } from "./grants";
+import { ACTOR_AUTHORIZED, actorAuthorized, actorBinds, actorRevoked, type Actor } from "./grants";
 
 /**
  * What the provider's records show, and what each means for the two amounts.
@@ -73,7 +73,7 @@ export async function settleHeldCredits(
         WHERE user_id = ? AND job_id = ? AND substr(quote_id, 1, length(?)) = ? AND user_id <> ? AND ${HELD} AND ${ACTOR_AUTHORIZED}
         RETURNING settled_microcredits AS settled, cap_microcredits AS reserved`,
     ).bind(`review:${secureId()}`, Number(charged), Number(incurred), input.userId, input.jobId, FIXED_PRICE, FIXED_PRICE, actor.userId,
-      heldBefore(), actor.userId, actor.googleSub),
+      heldBefore(), ...actorBinds(actor)),
     conditionalAuditStatement(env.DB, { ...entry, target, outcome: "success" }, "changes() > 0", [], at),
   ]);
   const row = updated.results[0];

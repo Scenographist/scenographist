@@ -364,7 +364,7 @@ export interface JobRow {
   /** #159: why a blocked, interrupted or cancelled job stopped. */
   status_reason?: string | null;
 }
-const assetUrl = (key: string | null) =>
+export const assetUrl = (key: string | null) =>
   key ? `/api/assets/${key.split("/").map(encodeURIComponent).join("/")}` : null;
 export function toJob(row: JobRow): import("../../shared/dress").GenerationJob {
   return {

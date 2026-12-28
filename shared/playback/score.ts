@@ -13,7 +13,20 @@ export const PLAYBACK_SETTINGS_KEY = "playback-score";
 
 export const targetKinds = ["object", "zone", "stop", "light", "camera", "media"] as const;
 export type TargetKind = (typeof targetKinds)[number];
-export const trackParams = ["intensity", "gain", "level"] as const;
+/**
+ * `visible` is on from one half up. `move-*` (metres, scene axes) and `turn`
+ * (degrees round the vertical, left is positive) are added to where the scene
+ * puts the object, so a cue still fits after the object is moved in the editor.
+ */
+export const trackParams = ["intensity", "gain", "level", "visible", "move-x", "move-y", "move-z", "turn"] as const;
+export type TrackParam = (typeof trackParams)[number];
+/** What the parameters that change an object may be; the older ones were never limited here. */
+const PARAM_RANGE: Partial<Record<TrackParam, readonly [number, number]>> = { visible: [0, 1], "move-x": [-1000, 1000], "move-y": [-1000, 1000], "move-z": [-1000, 1000], turn: [-3600, 3600] };
+/** Why a value cannot be used for a parameter, or null. */
+export function paramProblem(param: TrackParam, value: number): string | null {
+  const range = PARAM_RANGE[param];
+  return !Number.isFinite(value) ? "Values are finite numbers" : range && (value < range[0] || value > range[1]) ? `${param} runs from ${range[0]} to ${range[1]}` : null;
+}
 
 const stableId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/, "IDs are 1–200 letters, digits or . _ : / - and never change");
 const tick = z.number().refine(isTick, "Ticks are whole numbers in the playable range");
@@ -81,6 +94,16 @@ export const scoreSchema = z.object({
     list.forEach((item, i) => { if (ids.has(item.id)) ctx.addIssue({ code: "custom", message: `Duplicate ID: ${item.id}`, path: [kind, i, "id"] }); ids.add(item.id); });
   const tracks = new Set(s.tracks.map((t) => t.id));
   s.cues.forEach((cue, i) => cue.changes.forEach((c, j) => { if (!tracks.has(c.trackId)) ctx.addIssue({ code: "custom", message: `Unknown track: ${c.trackId}`, path: ["cues", i, "changes", j, "trackId"] }); }));
+  const params = new Map(s.tracks.map((t) => [t.id, t.param]));
+  s.tracks.forEach((t, i) => {
+    if (PARAM_RANGE[t.param] && !["object", "light", "camera"].includes(t.target.kind)) ctx.addIssue({ code: "custom", message: `${t.param} changes a scene object, not a ${t.target.kind}`, path: ["tracks", i, "target"] });
+    const problem = paramProblem(t.param, t.base);
+    if (problem) ctx.addIssue({ code: "custom", message: problem, path: ["tracks", i, "base"] });
+  });
+  s.cues.forEach((cue, i) => cue.changes.forEach((c, j) => c.points.forEach((p, k) => {
+    const param = params.get(c.trackId), problem = param && paramProblem(param, p.value);
+    if (problem) ctx.addIssue({ code: "custom", message: problem, path: ["cues", i, "changes", j, "points", k, "value"] });
+  })));
   if (s.loop && !(s.loop.start < s.loop.end && s.loop.end <= s.durationTicks)) ctx.addIssue({ code: "custom", message: "A loop needs start before end, within the score", path: ["loop"] });
 });
 export type Score = z.infer<typeof scoreSchema>;
