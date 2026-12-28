@@ -21,7 +21,7 @@ const under = (prefix: string) => filesUnder(env, prefix);
 const everything = () => under("users/");
 /** A message from before chats had folders. */
 async function old(u: TestUser, chatId: string, name: string, put = true) {
-  const key = `${userRoot(u.id)}2025-01-01/${name}.jpg`;
+  const key = `${userRoot(u.id)}2025-01-01/asset-${name}.jpg`;
   if (put) await env.BUCKET.put(key, new TextEncoder().encode(name), { httpMetadata: { contentType: "image/jpeg" }, customMetadata: { userId: u.id } });
   await env.DB.prepare("INSERT INTO chat_messages (id, chat_id, project_id, user_id, role, content, outputs, created_at) VALUES (?, ?, ?, ?, 'assistant', 'made', ?, ?)")
     .bind(`m-${name}`, chatId, project[u.id], u.id, JSON.stringify([{ id: name, type: "image", url: `/api/assets/${key}`, prompt: "about /sessions/ of old" }]), "2025-01-01T00:00:00.000Z").run();
@@ -66,6 +66,17 @@ describe("the folder of a chat", () => {
     expect((await requestAs(a, `/api/chats/${gone}`, { method: "DELETE" })).status).toBe(204);
     expect(await everything()).toEqual(before.filter((k) => !its.includes(k)));
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM chat_messages WHERE chat_id = ?").bind(gone).first("n")).toBe(0);
+  });
+
+  it("keeps a picture that a scene still uses, at the address the scene has", async () => {
+    const id = await chat(a), first = await old(a, id, "one");
+    await copyOldPictures(env);
+    await say(a, id);
+    const [copy, made] = (await under(sessionRoot(a.id, id))).sort((x) => (x.includes("/moved/") ? -1 : 1));
+    await env.DB.prepare("UPDATE scenes SET graph = json_set(graph, '$.settings.one', ?, '$.settings.two', ?) WHERE id = ?").bind(first, made, scene[a.id]).run();
+    expect((await requestAs(a, `/api/chats/${id}`, { method: "DELETE" })).status).toBe(204);
+    expect((await under(userRoot(a.id))).sort()).toEqual([first, made].sort());
+    expect(await env.BUCKET.head(copy)).toBeNull();
   });
 
   it("can be asked to go again after storage failed half way", async () => {
@@ -113,7 +124,7 @@ describe("pictures from before", () => {
     const id = await chat(a), key = await old(a, id, "one");
     expect(await copyOldPictures(env)).toEqual({ copied: 1, missing: 0 });
     const [output] = (await messages(a, id))[0].outputs!;
-    expect(output).toEqual({ id: "one", type: "image", url: `/api/assets/${sessionRoot(a.id, id)}moved/one.jpg`, prompt: "about /sessions/ of old" });
+    expect(output).toEqual({ id: "one", type: "image", url: `/api/assets/${sessionRoot(a.id, id)}moved/asset-one.jpg`, prompt: "about /sessions/ of old" });
     expect([await text(a, output.url), await text(a, `/api/assets/${key}`)]).toEqual(["one", "one"]);
     expect(await copyOldPictures(env)).toEqual({ copied: 0, missing: 0 });
     // Three bytes, not six.
@@ -171,6 +182,25 @@ describe("a work session", () => {
     const res = await requestAs(a, `/api/sessions/${id}`, { method: "DELETE" });
     expect(await res.json()).toMatchObject({ deleted: { removed: { files: 1 } } });
     expect([await under(sessionRoot(a.id, id)), await under(sessionRoot(a.id, other))]).toEqual([[], [`${sessionRoot(a.id, other)}loose.jpg`]]);
+  });
+
+  it("leaves a file that a scene still uses, and does not count it as removed; one only its own job used goes", async () => {
+    const id = await open(a), [used, asked] = ["used", "asked"].map((n) => `${sessionRoot(a.id, id)}${n}.jpg`);
+    for (const key of [used, asked]) await env.BUCKET.put(key, "x");
+    await env.DB.batch([
+      env.DB.prepare("UPDATE scenes SET graph = json_set(graph, '$.settings.one', ?) WHERE id = ?").bind(used, scene[a.id]),
+      env.DB.prepare("INSERT INTO generation_jobs (id, user_id, status, prompt, request_json, session_id) VALUES ('job-its', ?, 'succeeded', 'x', ?, ?)").bind(a.id, JSON.stringify({ image: asked }), id),
+    ]);
+    expect(await (await requestAs(a, `/api/sessions/${id}`, { method: "DELETE" })).json()).toMatchObject({ deleted: { removed: { files: 1 } } });
+    expect(await under(sessionRoot(a.id, id))).toEqual([used]);
+  });
+
+  it("does not keep a file because of a scene that goes with the same project", async () => {
+    const id = await open(a), used = `${sessionRoot(a.id, id)}used.jpg`;
+    await env.BUCKET.put(used, "x");
+    await env.DB.prepare("UPDATE scenes SET graph = json_set(graph, '$.settings.one', ?) WHERE id = ?").bind(used, scene[a.id]).run();
+    await store.removeProject(project[a.id], (files) => env.BUCKET.delete(files));
+    expect(await env.BUCKET.head(used)).toBeNull();
   });
 
   it("takes a file along that arrives while it is being deleted", async () => {

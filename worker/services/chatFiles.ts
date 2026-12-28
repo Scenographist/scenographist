@@ -1,4 +1,4 @@
-/** The pictures an old project chat made: where they are, and that they go with it (#1369, #1373). */
+/** Where the files of a chat or session are, and the move of older chat pictures there (#1369). Their deletion is in chat-outputs.ts. */
 import type { Env } from "../env";
 import type { AIOutput } from "../../shared/schema";
 import { movedRoot, ownsKey, sessionRoot } from "../lib/storage-keys";
@@ -30,23 +30,6 @@ export async function filesUnder(env: Files, prefix: string): Promise<string[]> 
 async function remove(env: Files, keys: string[]) {
   // R2 takes at most 1000 at once.
   for (let i = 0; i < keys.length; i += 1000) await env.BUCKET.delete(keys.slice(i, i + 1000));
-}
-export const removeChatFolder = async (env: Files, userId: string, chatId: string) => remove(env, await filesUnder(env, sessionRoot(userId, chatId)));
-
-/**
- * What was made for one chat, or for every chat of a project whoever owns it.
- * The caller has checked who asks. A file the person attached stays: it is
- * theirs, and another place can use it.
- */
-export async function removeChatFiles(env: Pick<Env, "DB" | "BUCKET">, of: { chatId: string } | { projectId: string }): Promise<void> {
-  const [column, id] = "chatId" in of ? ["id", of.chatId] : ["project_id", of.projectId];
-  const [chats, made] = await Promise.all([
-    env.DB.prepare(`SELECT id, user_id FROM project_chats WHERE ${column} = ? AND origin = 'chat'`).bind(id).all<{ id: string; user_id: string }>(),
-    env.DB.prepare(`SELECT m.user_id, m.outputs FROM chat_messages m JOIN project_chats c ON c.id = m.chat_id WHERE c.${column} = ? AND m.outputs IS NOT NULL`).bind(id).all<{ user_id: string; outputs: string }>(),
-  ]);
-  const keys = made.results.flatMap((m) => outputs(m.outputs).flatMap((o) => [keyOf(m.user_id, o?.url), keyOf(m.user_id, o?.was)])).filter((k) => k !== null);
-  await remove(env, Array.from(new Set(keys)));
-  for (const chat of chats.results) await removeChatFolder(env, chat.user_id, chat.id);
 }
 
 /**

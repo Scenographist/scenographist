@@ -129,8 +129,8 @@ What a turn may give a model, and its two routes: [session-context.md](session-c
 ## Files and jobs
 
 What a session or an old project chat makes is kept under `users/{userId}/sessions/{id}/`. Listing that folder gives exactly
-its own files. Deleting the session or chat removes the folder, also after a stop half way. A file somebody attached stays where it
-is, because another place can use it. So does a model that was made for a scene.
+its own files. Deleting the session or chat removes the folder, also after a stop half way. A file in it that a scene, a take, a render request or
+another chat still uses stays, and so does a file somebody attached. A model that was made for a scene stays too.
 
 **Older chat pictures** are copied into the folder by the hourly job, 25 messages at a time. The message then shows the copy (in
 `moved/`), and the record keeps the old address as `was`. The first copy stays until the chat is deleted, because a scene or a job may still

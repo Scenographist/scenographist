@@ -1,4 +1,3 @@
-import { removeChatFolder } from "../services/chatFiles";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
@@ -8,6 +7,7 @@ import { messageId, now } from "../lib/ids";
 import { parseBody } from "./projects";
 import { rateLimit } from "../middleware/rateLimit";
 import { generateChatResponse } from "../services/generation";
+import { removeOutputs } from "../services/chat-outputs";
 
 const messages = new Hono<AppEnv>();
 
@@ -96,6 +96,7 @@ messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (
 
   const aiResponse = await generateChatResponse(c, project, body.content, chat.id);
 
+  const outputs = aiResponse.outputs.length ? JSON.stringify(aiResponse.outputs) : null;
   const assistantMessage = await c.env.DB.prepare(
     `INSERT INTO chat_messages (id, chat_id, project_id, user_id, role, content, outputs, created_at)
      VALUES (?, ?, ?, ?, 'assistant', ?, ?, ?)
@@ -107,15 +108,16 @@ messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (
       project.id,
       userId,
       aiResponse.content,
-      aiResponse.outputs.length ? JSON.stringify(aiResponse.outputs) : null,
+      outputs,
       now(),
     )
     .first<ChatMessageRow>()
-    .catch(async (error: unknown) => {
-      // The chat was deleted meanwhile: its picture must not stay behind.
-      if (await c.env.DB.prepare("SELECT 1 FROM project_chats WHERE id = ? AND user_id = ?").bind(chat.id, userId).first()) throw error;
-      await removeChatFolder(c.env, userId, chat.id);
-      throw notFound("Chat not found");
+    // The chat may have been deleted meanwhile: its image must not outlive it.
+    .catch(async (error) => {
+      await removeOutputs(c.env, userId, { chat: chat.id }, [{ outputs }])
+        .catch((e) => console.error("The image of an unsaved reply was not removed:", e));
+      await ownedChat(c.env.DB, chat.id, userId);
+      throw error;
     });
 
   if (!assistantMessage) throw new ApiError(500, "Failed to save response");
