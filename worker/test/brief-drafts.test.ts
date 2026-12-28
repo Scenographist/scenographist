@@ -354,5 +354,5 @@ it("treats a file whose safety check was withdrawn as missing, and refuses it as
   // The draft can still be saved with it, as with a deleted file; another project cannot start using it.
   expect((await put(body(1, "withdrawn-check-2", { references: [ref] }))).status).toBe(200);
   const key = `users/${owner.id}/projects/${projectId}/files/${fileId}`;
-  await expect(validateBreakdownReferences(env, owner.id, [key])).rejects.toMatchObject({ status: 400 });
+  await expect(validateBreakdownReferences(env, owner.id, [key])).rejects.toMatchObject({ status: 422, details: { reason: "file_rejected" } });
 });
