@@ -267,7 +267,7 @@ export default function LoginPage({ resetToken = null, onResetEnd }: { resetToke
 
   if (resetToken || isRecovering) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 relative">
+      <main className="min-h-screen flex items-center justify-center p-4 relative">
         <PolygonBackground />
         <Card className="w-full max-w-sm p-8 backdrop-blur-sm bg-card/95">
           <img src={logoUrl} alt="Scenographist Logo" className="mx-auto mb-4 h-12 w-auto" />
@@ -290,13 +290,13 @@ export default function LoginPage({ resetToken = null, onResetEnd }: { resetToke
             <RequestRecovery email={email} onEmail={setEmail} returnTo={currentReturn(planIntent)} onBack={showEmailForm} />
           )}
         </Card>
-      </div>
+      </main>
     );
   }
 
   if (isEmailMode) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 relative">
+      <main className="min-h-screen flex items-center justify-center p-4 relative">
         <PolygonBackground />
         <Card className="w-full max-w-sm p-8 backdrop-blur-sm bg-card/95">
           <div className="text-center mb-6">
@@ -308,9 +308,9 @@ export default function LoginPage({ resetToken = null, onResetEnd }: { resetToke
                 data-testid="img-logo"
               />
             </div>
-            <p className="text-sm text-muted-foreground">
+            <h1 className="text-sm text-muted-foreground">
               {isRegisterMode ? "Create your account" : "Sign in with email"}
-            </p>
+            </h1>
             {planNote}
           </div>
 
@@ -425,12 +425,12 @@ export default function LoginPage({ resetToken = null, onResetEnd }: { resetToke
             </Button>
           </div>
         </Card>
-      </div>
+      </main>
     );
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 relative">
+    <main className="min-h-screen flex items-center justify-center p-4 relative">
       <PolygonBackground />
       <Card className="w-full max-w-sm p-8 backdrop-blur-sm bg-card/95">
         <div className="text-center mb-8">
@@ -442,7 +442,7 @@ export default function LoginPage({ resetToken = null, onResetEnd }: { resetToke
               data-testid="img-logo"
             />
           </div>
-          <p className="text-sm text-muted-foreground mt-1">Sign in to continue</p>
+          <h1 className="text-sm text-muted-foreground mt-1">Sign in to continue</h1>
           {providerError && (
             <p className="text-sm text-destructive mt-3" role="alert" data-testid="text-provider-error">{providerError}</p>
           )}
@@ -492,6 +492,6 @@ export default function LoginPage({ resetToken = null, onResetEnd }: { resetToke
           By continuing, you agree to our Terms of Service and Privacy Policy
         </p>
       </Card>
-    </div>
+    </main>
   );
 }

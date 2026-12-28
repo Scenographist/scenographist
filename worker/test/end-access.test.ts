@@ -3,6 +3,7 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import worker from "../index";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { endUserAccess } from "../services/admin/grants";
+import { reserveWorkspaceCredits, workspaceCreditBalance } from "../services/workspace-credits";
 import { adminActor, googleSessionFor, json, makeSuperAdmin, registerUser, requestAs, requestWithBearer, resetDatabase, type TestUser } from "./helpers";
 
 let admin: TestUser, leaver: TestUser, other: TestUser;
@@ -91,6 +92,33 @@ describe("a request let in just before the person's access ended", () => {
     expect(await rows("SELECT user_id FROM admin_grants WHERE revoked_at IS NULL ORDER BY user_id")).toEqual([admin.id, ended.id].sort().map((user_id) => ({ user_id })));
     expect(await session(other)).toBe(200);
     expect(await rows(`SELECT outcome FROM admin_audit WHERE actor_user_id = '${ended.id}'`)).toEqual([{ outcome: "refused" }]);
+  });
+
+  it("cannot settle credits that an unknown outcome left reserved", async () => {
+    const ended = await second(), jobId = "image:synthetic-operation";
+    await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, 10)").bind(other.id).run();
+    expect(await reserveWorkspaceCredits(env.DB, other.id, jobId, { id: "generation.image", version: "3:x", capMicrocredits: 5 })).toBe("reserved");
+    await env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - 3600").run();
+    const body = { userId: other.id, jobId, outcome: "delivered", evidence: "Checked the provider log" };
+    expect(await whileHeld(ended, "/api/admin/credits/settle", body, () => end(admin, ended.id))).toBe(403);
+    expect(await workspaceCreditBalance(env.DB, other.id)).toEqual({ available: 5, reserved: 5, spent: 0 });
+    expect(await rows(`SELECT outcome FROM admin_audit WHERE actor_user_id = '${ended.id}'`)).toEqual([{ outcome: "refused" }]);
+    expect(await whileHeld(admin, "/api/admin/credits/settle", body, async () => {})).toBe(200);
+  });
+
+  it("cannot start copying worlds", async () => {
+    const settings = env as unknown as Record<string, string | undefined>;
+    settings.WORLD_COPY_MAX_BYTES = "1000";
+    try {
+      const ended = await second();
+      const { digest } = (await (await requestAs(admin, "/api/admin/world-copies")).json()) as { digest: string };
+      const body = { digest, reason: "Owner approved on the issue" };
+      expect(await whileHeld(ended, "/api/admin/world-copies", body, () => end(admin, ended.id))).toBe(403);
+      expect(await rows(`SELECT outcome FROM admin_audit WHERE actor_user_id = '${ended.id}'`)).toEqual([{ outcome: "refused" }]);
+      expect(await whileHeld(admin, "/api/admin/world-copies", body, async () => {})).toBe(200);
+    } finally {
+      delete settings.WORLD_COPY_MAX_BYTES;
+    }
   });
 
   it("cannot make a review link", async () => {

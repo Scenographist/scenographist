@@ -53,6 +53,8 @@ const ADMIN_ROUTES: { method: "GET" | "POST"; path: string; body?: unknown }[] =
   { method: "POST", path: "/api/admin/grants", body: { userId: "someone", reason: "test" } },
   { method: "POST", path: "/api/admin/grants/someone/revoke", body: { reason: "test" } },
   { method: "POST", path: "/api/admin/users/someone/end-access", body: { reason: "test" } },
+  { method: "GET", path: "/api/admin/world-copies" },
+  { method: "POST", path: "/api/admin/world-copies", body: { digest: "0".repeat(64), reason: "test" } },
   { method: "GET", path: "/api/admin" },
   { method: "GET", path: "/api/admin/not-a-route" },
 ];

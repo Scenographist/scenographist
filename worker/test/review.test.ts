@@ -87,6 +87,15 @@ beforeEach(async () => {
   scene = await newScene(owner);
 });
 
+const vp = (name: string) => ({ name, position: { x: 0, y: 1.6, z: 10 }, target: { x: 0, y: 1, z: 0 } });
+type StopList = { viewpoints: { id: string; name: string }[]; revision: string; error?: string };
+const stops = async (takeId?: string) =>
+  (await (await requestAs(owner, `/api/scenes/${scene.id}/viewpoints${takeId ? `?takeId=${takeId}` : ""}`)).json()) as StopList;
+const putStops = async (body: { revision?: string; takeId?: string; viewpoints: object[] }) => {
+  const res = await requestAs(owner, `/api/scenes/${scene.id}/viewpoints`, json("PUT", body));
+  return { status: res.status, ...((await res.json()) as StopList) };
+};
+
 describe("owner routes", () => {
   it("only the owner can create, list and revoke links", async () => {
     expect((await request(`/api/scenes/${scene.id}/review-links`, json("POST", { access: "view" }))).status).toBe(401);
@@ -101,27 +110,51 @@ describe("owner routes", () => {
   });
 
   it("stores viewpoints in order and serves them to reviewers", async () => {
-    const vp = (name: string) => ({ name, position: { x: 0, y: 1.6, z: 10 }, target: { x: 0, y: 1, z: 0 } });
-    const res = await requestAs(
-      owner,
-      `/api/scenes/${scene.id}/viewpoints`,
-      json("PUT", { viewpoints: [vp("From the house"), vp("Upstage looking out")] }),
-    );
-    expect(res.status).toBe(200);
-    const saved = ((await res.json()) as { viewpoints: { id: string; name: string }[] }).viewpoints;
-    const reordered = await requestAs(
-      owner,
-      `/api/scenes/${scene.id}/viewpoints`,
-      json("PUT", { viewpoints: [{ ...vp(saved[1].name), id: saved[1].id }, { ...vp(saved[0].name), id: saved[0].id }] }),
-    );
-    expect(((await reordered.json()) as { viewpoints: { name: string }[] }).viewpoints.map((v) => v.name)).toEqual([
-      "Upstage looking out",
-      "From the house",
-    ]);
+    const { viewpoints: saved, revision, status } = await putStops({ revision: (await stops()).revision, viewpoints: [vp("From the house"), vp("Upstage looking out")] });
+    expect(status).toBe(200);
+    const reordered = await putStops({ revision, viewpoints: [{ ...vp(saved[1].name), id: saved[1].id }, { ...vp(saved[0].name), id: saved[0].id }] });
+    expect(reordered.viewpoints.map((v) => v.name)).toEqual(["Upstage looking out", "From the house"]);
     const { token } = await link();
     const snap = (await (await request(`/api/review/${token}`)).json()) as { viewpoints: { name: string }[] };
     expect(snap.viewpoints.map((v) => v.name)).toEqual(["Upstage looking out", "From the house"]);
     expect((await requestAs(other, `/api/scenes/${scene.id}/viewpoints`)).status).toBe(404);
+  });
+
+  it("refuses a list made from an older one, and leaves the stored stops alone", async () => {
+    const empty = (await stops()).revision;
+    const first = await putStops({ revision: empty, viewpoints: [vp("From the walk")] });
+    expect([first.status, first.revision]).toEqual([200, (await stops()).revision]);
+    // Another tab still has the empty list; an older page names no list at all.
+    const late = await putStops({ revision: empty, viewpoints: [vp("From the editor")] });
+    expect([late.status, late.error]).toEqual([409, "The list was changed somewhere else in the meantime."]);
+    const old = await putStops({ viewpoints: [] });
+    expect([old.status, old.error]).toEqual([409, "This page is out of date. Reload it, then save again."]);
+    expect(await stops()).toMatchObject({ viewpoints: first.viewpoints, revision: first.revision });
+    // A name, the order and an angle each make another list.
+    const [stop] = first.viewpoints, seen = new Set([empty, first.revision]);
+    let revision = first.revision;
+    for (const viewpoints of [[{ ...stop, name: "Renamed" }], [stop, vp("Second")], [vp("Second"), stop], [{ ...stop, fov: 40 }]]) {
+      const body = viewpoints.map((v: any) => ({ id: v.id, name: v.name, position: v.position, target: v.target, fov: v.fov }));
+      const next = await putStops({ revision, viewpoints: body });
+      expect(next.status).toBe(200);
+      revision = next.revision;
+      seen.add(revision);
+    }
+    expect(seen.size).toBe(6);
+  });
+
+  it("lets one of several saves at the same moment through", async () => {
+    const { revision } = await stops();
+    const answers = await Promise.all(["a", "b", "c", "d"].map((name) => putStops({ revision, viewpoints: [vp(name)] })));
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 409, 409, 409]);
+    expect((await stops()).viewpoints.map((v) => v.name)).toEqual(answers.find((a) => a.status === 200)!.viewpoints.map((v) => v.name));
+  });
+
+  it("keeps the revision of a take's stops apart from the scene-wide ones", async () => {
+    const take = await addObjects([object("a")]), mine = (await stops(take.id)).revision;
+    expect((await putStops({ revision: (await stops()).revision, viewpoints: [vp("Everywhere")] })).status).toBe(200);
+    expect((await stops(take.id)).revision).toBe(mine);
+    expect((await putStops({ takeId: take.id, revision: mine, viewpoints: [vp("Only here")] })).status).toBe(200);
   });
 
   it("pins the chosen take, defaulting to the latest", async () => {
@@ -162,14 +195,8 @@ describe("owner routes", () => {
     } as SceneObjectInput;
     const t1 = await addObjects([camera]);
     const t2 = await addObjects([object("a")]);
-    const vp = (name: string) => ({ name, position: { x: 0, y: 1.6, z: 10 }, target: { x: 0, y: 1, z: 0 } });
-    await requestAs(owner, `/api/scenes/${scene.id}/viewpoints`, json("PUT", { viewpoints: [vp("Everywhere")] }));
-    const put = await requestAs(
-      owner,
-      `/api/scenes/${scene.id}/viewpoints`,
-      json("PUT", { takeId: t1.id, viewpoints: [vp("Only take one")] }),
-    );
-    expect(put.status).toBe(200);
+    await putStops({ revision: (await stops()).revision, viewpoints: [vp("Everywhere")] });
+    expect((await putStops({ takeId: t1.id, revision: (await stops(t1.id)).revision, viewpoints: [vp("Only take one")] })).status).toBe(200);
     const listed = (await (await requestAs(owner, `/api/scenes/${scene.id}/viewpoints?takeId=${t1.id}`)).json()) as any;
     expect(listed.viewpoints.map((v: any) => v.name)).toEqual(["Only take one", "Everywhere"]);
     expect(listed.cameras).toHaveLength(1);
