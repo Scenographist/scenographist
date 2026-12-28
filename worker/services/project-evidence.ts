@@ -394,6 +394,8 @@ export async function chatSources(env: Env, scope: EvidenceScope, chatId: string
 
 export interface EvidenceQuery {
   text?: string;
+  /** Leaves nothing out, and puts the statements first that have most of these words. For a question, which has words that no statement has. */
+  near?: readonly string[];
   /** Only what this conversation chose, at the version it chose. */
   chatId?: string;
   /**
@@ -408,6 +410,8 @@ export interface EvidenceQuery {
 export async function findEvidence(env: Env, scope: EvidenceScope, query: EvidenceQuery): Promise<EvidenceSearch> {
   const terms = [...new Set(folded(query.text ?? "").split(/\s+/).filter(Boolean))];
   if (terms.length > 8 || (query.text ?? "").length > 200) throw badRequest("Search for up to 8 words");
+  const near = [...new Set((query.near ?? []).map(folded))].slice(0, 8);
+  const matching = near.length ? `${near.map((_, n) => `(instr(i.search, ?${terms.length + n + 4}) > 0)`).join(" + ")} DESC, ` : "";
   const { results: sources } = await env.DB.prepare(`${SOURCE} ORDER BY s.id LIMIT ${MAX_SOURCES}`).bind(scope.projectId, scope.userId).all<SourceRow>();
   const pins = query.chatId === undefined ? null : await chatSources(env, scope, query.chatId);
   let usable = pins ? sources.filter((s) => pins.some((p) => p.sourceId === s.id && p.pinned === s.version)) : sources;
@@ -435,7 +439,8 @@ export async function findEvidence(env: Env, scope: EvidenceScope, query: Eviden
   const ids = JSON.stringify(usable.map((s) => s.id));
   const [found, measured] = await env.DB.batch<ItemRow>([
     env.DB.prepare(`SELECT i.* ${from} ${terms.map((_, n) => `AND instr(i.search, ?${n + 4}) > 0`).join(" ")}
-      ORDER BY i.status = 'confirmed' DESC, i.updated_at DESC, i.id LIMIT ${MAX_EVIDENCE_RESULTS + 1}`).bind(scope.projectId, scope.userId, ids, ...terms),
+      ORDER BY i.status = 'confirmed' DESC, ${matching}i.updated_at DESC, i.id LIMIT ${MAX_EVIDENCE_RESULTS + 1}`)
+      .bind(scope.projectId, scope.userId, ids, ...terms, ...near),
     env.DB.prepare(`SELECT i.* ${from} AND json_extract(i.decision, '$.intent.role') = 'dimension' ORDER BY i.id`).bind(scope.projectId, scope.userId, ids),
   ]);
   const rows = found.results.slice(0, MAX_EVIDENCE_RESULTS);
