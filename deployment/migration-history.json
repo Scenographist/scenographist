@@ -168,6 +168,10 @@
     {
       "name": "0049_work_sessions.sql",
       "sha256": "c85172f1a30053cd7762a5598cfdd185135d551a730e4d350dcc637fa5a4eee5"
+    },
+    {
+      "name": "0057_job_sessions.sql",
+      "sha256": "7695af85109007c2224f13912c4378d5b4b25ff82b988df6e0df413a3c24c6ba"
     }
   ],
   "durableObjects": [

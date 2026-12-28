@@ -28,3 +28,6 @@ export function includingDeleted(db: D1Database): D1Database {
   return handle;
 }
 export const seesDeleted = (db: D1Database) => finalHandles.has(db);
+
+/** A work session, by the name of its table or alias, that is not being deleted and whose project is still there. */
+export const liveSession = (row: string) => `${row}.origin <> 'chat' AND ${row}.state <> 'deleting' AND ${liveProject(`${row}.project_id`)}`;

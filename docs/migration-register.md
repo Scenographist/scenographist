@@ -50,6 +50,7 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0047 | #791, upload versions | Quarantine sweep fails; uploads fail once scanning is on | Safe |
 | 0048 | #943, reservation time | No credit can be reserved | Safe |
 | 0049, provisional | #1555, work sessions | Project chats and the final deletion of projects fail | **Not possible**: the same release adds Durable Object `v5` |
+| 0057, provisional | session on jobs (#1369) | No job can be made or started | Safe: the earlier Worker does not write or read the column. Jobs asked in a session lose the check on it |
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. They were never used and stay
 empty. The next free number is 0050. Open pull requests hold later

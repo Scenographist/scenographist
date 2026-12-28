@@ -12,6 +12,7 @@ import { overrideProvider } from "../services/providers";
 import { insertJob } from "../services/jobs";
 import { priceTable } from "../services/pricing";
 import { userRoot } from "../lib/storage-keys";
+import { WorkSessions, workSessionId } from "../services/sessions";
 
 const SETTINGS = { TRIPO_API_KEY: "synthetic", WORLDLABS_API_KEY: "synthetic", SAM3D_API_KEY: "synthetic", SAM3D_ENDPOINT: "https://api.runpod.ai/v2/synthetic", PUBLIC_ORIGIN: "https://app.example.test" };
 let alice: TestUser, bob: TestUser, calls: string[], sent: GenerationMessage[], restore: (() => unknown)[];
@@ -91,6 +92,7 @@ describe.each(["object", "world", "segmentation", "image_layout"])("a forged %s 
       ["another user's scene", { sceneId: scenes.alice }],
       ["another scene of the same user", { sceneId: scenes.bobOther }],
       ["no scene", { sceneId: null }],
+      ["a work session it does not have", { sessionId: "ses_other" }],
       ["another user's account", { userId: alice.id }],
       ["another user's account and scene", { userId: alice.id, sceneId: scenes.alice }],
       ["another user's image", { referenceKey: image(alice) }],
@@ -120,6 +122,22 @@ it("control: the unchanged message reaches the provider once, and a replay does 
   for (const attempts of [1, 2, 3, 9]) expect(await deliver(message, attempts)).toEqual(["ack"]);
   expect(calls).toHaveLength(made);
   expect(await stored()).toEqual(before);
+});
+
+it("drops a message that names another work session than its job, and delivers the unchanged one", async () => {
+  const store = new WorkSessions(env), open = async (user: TestUser, sceneId: string) => {
+    const { project_id } = (await env.DB.prepare("SELECT project_id FROM scenes WHERE id = ?").bind(sceneId).first<{ project_id: string }>())!;
+    return (await store.create(user.id, { id: await workSessionId(user.id, crypto.randomUUID()), projectId: project_id, sceneId, title: "x" })).id;
+  };
+  const [own, other, theirs] = [await open(bob, scenes.bob), await open(bob, scenes.bob), await open(alice, scenes.alice)];
+  const { id, message } = await queueJob({ ...requests().object, sessionId: own });
+  const before = await stored();
+  for (const sessionId of [theirs, other, "never", undefined]) {
+    expect(await deliver({ ...message, sessionId } as unknown as QueueBody, 3), String(sessionId)).toEqual(["ack"]);
+    expect([calls, await stored()], String(sessionId)).toEqual([[], before]);
+  }
+  await deliver(message);
+  expect(await env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ?").bind(id).first("status")).toBe("running");
 });
 
 it("ends a job whose own stored request names another user's file, without a call", async () => {

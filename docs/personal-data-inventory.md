@@ -11,7 +11,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 - Files in object storage, logs, analytics and data held by outside services are not in this file.
 - No retention period has been set for any column.
 
-## Columns that can hold personal data (134)
+## Columns that can hold personal data (135)
 
 | Table | Column | Why it is personal | Retention |
 | --- | --- | --- | --- |
@@ -70,6 +70,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `generation_jobs` | `request_json` | structured data that can contain text a person typed | retention to be decided |
 | `generation_jobs` | `output_keys` | reference to a stored or uploaded file | retention to be decided |
 | `generation_jobs` | `status_reason` | free text typed by a person | retention to be decided |
+| `generation_jobs` | `session_id` | links the row to a work session | retention to be decided |
 | `mcp_proposals` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `mcp_proposals` | `calls` | structured data that can contain text a person typed | retention to be decided |
 | `mcp_proposals` | `rows` | structured data that can contain text a person typed | retention to be decided |
@@ -178,7 +179,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `fleet_releases` | `migrations/0044_fleet_control.sql` | 0 | `environment`, `digest`, `state` |
 | `fleet_revoked_keys` | `migrations/0046_fleet_keys_and_shares.sql` | 0 | `environment`, `key_id` |
 | `fleet_sweep_events` | `migrations/0045_fleet_receipts.sql` | 1 | `environment`, `at_ms`, `resource_id`, `action`, `kind` |
-| `generation_jobs` | `migrations/0014_job_cancel_statuses.sql` | 10 | `id`, `project_id`, `chat_id`, `kind`, `mode`, `status`, `provider`, `provider_job_id`, `scene_id`, `object_id`, `quality`, `cost_credits`, `candidate_index`, `batch_id`, `progress`, `triangle_count`, `bbox_width`, `bbox_depth`, `bbox_height`, `started_at`, `finished_at`, `created_at`, `updated_at`, `dedupe_key`, `retry_of`, `cancellation_disposition` |
+| `generation_jobs` | `migrations/0014_job_cancel_statuses.sql` | 11 | `id`, `project_id`, `chat_id`, `kind`, `mode`, `status`, `provider`, `provider_job_id`, `scene_id`, `object_id`, `quality`, `cost_credits`, `candidate_index`, `batch_id`, `progress`, `triangle_count`, `bbox_width`, `bbox_depth`, `bbox_height`, `started_at`, `finished_at`, `created_at`, `updated_at`, `dedupe_key`, `retry_of`, `cancellation_disposition` |
 | `mcp_proposals` | `migrations/0009_mcp.sql` | 3 | `id`, `scene_id`, `token_id`, `client_kind`, `credits`, `revision`, `status`, `command_id`, `created_at`, `decided_at` |
 | `oauth_audit` | `migrations/0019_mcp_oauth.sql` | 2 | `id`, `at`, `client_id`, `token_id`, `event`, `outcome` |
 | `oauth_clients` | `migrations/0019_mcp_oauth.sql` | 2 | `id`, `created_at` |

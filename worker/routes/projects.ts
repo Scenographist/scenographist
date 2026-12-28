@@ -11,6 +11,7 @@ import type { ProjectListItem } from "../../shared/schema";
 import { toProject, toProjectChat, toProjectVersion, type ProjectRow, type ProjectChatRow, type ProjectVersionRow } from "../db/rows";
 import { liveProject, liveScene, seesDeleted } from "../db/deleted";
 import { badRequest, notFound, ApiError } from "../lib/errors";
+import { removeChatFiles, removeChatFolder } from "../services/chatFiles";
 import { projectId, chatId, versionId, now } from "../lib/ids";
 
 const projects = new Hono<AppEnv>();
@@ -239,6 +240,7 @@ projects.delete("/api/projects/:id", async (c) => {
       if (!res.ok && res.status !== 404) throw new ApiError(503,"Could not clear scene state; retry deletion");
     }
     await deleteProjectFiles(c.env, userId, projectId);
+    await removeChatFiles(c.env, { projectId });
     await deleteProjectCadMeshes(c.env, userId, projectId);
     // #134: the project's brief draft lives beside its files.
     await c.env.BUCKET.delete(briefDraftKey(userId, projectId));
@@ -311,7 +313,10 @@ projects.delete("/api/chats/:chatId", async (c) => {
     throw notFound("Chat not found");
   // Its messages go with it (ON DELETE CASCADE). The project also keeps the
   // start of its latest message, so that follows what is left.
-  await withdraw(c.env, userId, { kind: "chat", id }, () => db.batch([
+  await withdraw(c.env, userId, { kind: "chat", id }, async () => {
+    // Files first: while the rows are there, a deletion that stops can be asked for again.
+    await removeChatFiles(c.env, { chatId: id });
+    await db.batch([
     db.prepare(
       `UPDATE projects SET last_message = (
          SELECT substr(content, 1, 200) FROM chat_messages
@@ -320,7 +325,10 @@ projects.delete("/api/chats/:chatId", async (c) => {
        WHERE user_id = ?2 AND id = (SELECT project_id FROM project_chats WHERE id = ?1 AND user_id = ?2)`,
     ).bind(id, userId),
     db.prepare("DELETE FROM project_chats WHERE id = ? AND user_id = ?").bind(id, userId),
-  ]));
+    ]);
+    // A picture that was being made for it. No message can name it any more.
+    await removeChatFolder(c.env, userId, id);
+  });
   return c.body(null, 204);
 });
 

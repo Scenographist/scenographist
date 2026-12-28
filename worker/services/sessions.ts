@@ -12,11 +12,13 @@ import { liveProject, liveScene } from "../db/deleted";
 import { now } from "../lib/ids";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { SessionError, type Session, type SessionMessage, type SessionPage, type SessionPin, type SessionProposal, type SessionStore, type SessionSummary, type Turn } from "../../shared/sessions";
+import { sessionRoot } from "../lib/storage-keys";
+import { filesUnder } from "./chatFiles";
 import type { ContextManifest } from "../../shared/session-context";
 import { ledgerEntry, type LedgerEntry } from "../../shared/session-ledger";
 import type { DeletedSession, SessionList } from "../../shared/session-api";
 
-type SessionEnv = Pick<Env, "DB" | "WORK_SESSION">;
+type SessionEnv = Pick<Env, "DB" | "WORK_SESSION" | "BUCKET">;
 type Stub = DurableObjectStub<WorkSession>;
 interface Row {
   id: string; project_id: string; scene_id: string | null; title: string; origin: Session["origin"];
@@ -230,9 +232,13 @@ export class WorkSessions implements SessionStore {
   private async clearAway(owner: string, id: string, removeFiles: RemoveFiles) {
     await this.account(owner).forget(id);
     await this.env.DB.prepare("UPDATE project_chats SET state = 'deleting' WHERE id = ? AND user_id = ?").bind(id, owner).run();
-    const erased = await this.object(owner, id).erase(owner);
+    const folder = await filesUnder(this.env, sessionRoot(owner, id));
+    const erased = await this.object(owner, id).erase(owner, folder);
     // R2 takes at most 1000 at once.
     for (let i = 0; i < erased.files.length; i += 1000) await removeFiles(erased.files.slice(i, i + 1000));
+    // What arrived in its folder since the list was made.
+    const late = await filesUnder(this.env, sessionRoot(owner, id));
+    for (let i = 0; i < late.length; i += 1000) await removeFiles(late.slice(i, i + 1000));
     await this.env.DB.prepare("DELETE FROM project_chats WHERE id = ? AND user_id = ?").bind(id, owner).run();
     return erased;
   }

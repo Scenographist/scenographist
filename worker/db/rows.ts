@@ -162,7 +162,8 @@ export interface ChatMessageRow {
 
 export function toChatMessage(row: ChatMessageRow): ChatMessage {
   const attachments = parseJson<FileAttachment[] | null>(row.attachments, null);
-  const outputs = parseJson<AIOutput[] | null>(row.outputs, null);
+  // `was` is where the picture was before its chat had a folder.
+  const outputs = parseJson<(AIOutput & { was?: string })[] | null>(row.outputs, null)?.map(({ was: _was, ...output }) => output);
   return {
     id: row.id,
     projectId: row.project_id,

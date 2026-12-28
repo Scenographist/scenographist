@@ -17,6 +17,7 @@ import sceneRoutes from "../routes/scenes";
 import { CANCELLED_FILE } from "./export/handler";
 import { cancelJob } from "./jobs";
 import { ownedScene } from "./scene";
+import { copyOldPictures } from "./chatFiles";
 import { WorkSessions } from "./sessions";
 
 const PERIOD = DELETED_DAYS * 86_400_000;
@@ -197,6 +198,7 @@ async function reviveWorkedOn(env: Env) {
 export async function sweepDeleted(env: Env, now: number): Promise<{ deleted: number; failed: number }> {
   await migrated(() => reviveWorkedOn(env), () => undefined);
   await new WorkSessions(env).finishRemovals((files) => env.BUCKET.delete(files)).catch(() => console.error("Deletions of work sessions were not looked for"));
+  await copyOldPictures(env).catch(() => console.error("Older chat pictures were not looked for"));
   const due = await migrated(async () => (await env.DB.prepare(
     `SELECT * FROM (SELECT 'projects' AS kind, id, user_id FROM projects WHERE deleted_at <= ?1
      UNION ALL SELECT 'scenes', id, user_id FROM scenes WHERE deleted_at <= ?1 AND deleted_with_project = 0)

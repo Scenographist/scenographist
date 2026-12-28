@@ -1,3 +1,4 @@
+import { removeChatFolder } from "../services/chatFiles";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
@@ -93,7 +94,7 @@ messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (
 
   if (!userMessage) throw new ApiError(500, "Failed to save message");
 
-  const aiResponse = await generateChatResponse(c, project, body.content);
+  const aiResponse = await generateChatResponse(c, project, body.content, chat.id);
 
   const assistantMessage = await c.env.DB.prepare(
     `INSERT INTO chat_messages (id, chat_id, project_id, user_id, role, content, outputs, created_at)
@@ -109,7 +110,13 @@ messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (
       aiResponse.outputs.length ? JSON.stringify(aiResponse.outputs) : null,
       now(),
     )
-    .first<ChatMessageRow>();
+    .first<ChatMessageRow>()
+    .catch(async (error: unknown) => {
+      // The chat was deleted meanwhile: its picture must not stay behind.
+      if (await c.env.DB.prepare("SELECT 1 FROM project_chats WHERE id = ? AND user_id = ?").bind(chat.id, userId).first()) throw error;
+      await removeChatFolder(c.env, userId, chat.id);
+      throw notFound("Chat not found");
+    });
 
   if (!assistantMessage) throw new ApiError(500, "Failed to save response");
 

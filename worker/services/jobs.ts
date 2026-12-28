@@ -8,6 +8,7 @@ import type { Env } from "../env";
 import { RECONCILIATION_REQUIRED, type Quality } from "../../shared/dress";
 import type { GenerationMessage, GenerationRequest } from "../queue";
 import { toJob, type JobRow } from "../db/rows";
+import { liveSession } from "../db/deleted";
 import { id, now } from "../lib/ids";
 import { ApiError, notFound } from "../lib/errors";
 import { requiresReconciliation } from "../lib/job-reconciliation";
@@ -52,7 +53,11 @@ export function quoteJob(env: Env, request: GenerationRequest) {
 export async function insertJob(env: Env, input: JobInput) {
   const { kind, provider, cost } = quoteJob(env, input.request);
   const jobId = id("job"),
-    time = now();
+    time = now(),
+    sessionId = input.request.sessionId ?? null;
+  // Someone else's session and one that never was look the same.
+  if (sessionId && !(await env.DB.prepare(`SELECT 1 FROM project_chats WHERE id = ? AND user_id = ? AND ${liveSession("project_chats")}`).bind(sessionId, input.userId).first()))
+    throw notFound("Session not found");
   // Register durable recovery before INSERT, closing the insert-to-send
   // interruption window. Only a small identity is stored in the coordinator.
   const recovery = await env.GENERATION_JOB.get(
@@ -71,8 +76,8 @@ export async function insertJob(env: Env, input: JobInput) {
     await env.DB.prepare(
       `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, refined_prompt,
        provider, scene_id, object_id, quality, cost_credits, candidate_index, batch_id,
-       request_json, created_at, updated_at, dedupe_key, retry_of)
-     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       request_json, created_at, updated_at, dedupe_key, retry_of, session_id)
+     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         jobId,
@@ -94,6 +99,7 @@ export async function insertJob(env: Env, input: JobInput) {
         time,
         dedupeKey,
         input.retryOf ?? null,
+        sessionId,
       )
       .run();
   } catch (error) {

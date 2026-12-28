@@ -14,7 +14,7 @@
 import type { Env } from "../env";
 import { ApiError, serviceUnavailable } from "../lib/errors";
 import { quarantinePrefix } from "./project-quarantine";
-import { userRoot, estimateRoot } from "../lib/storage-keys";
+import { userRoot, estimateRoot, isMovedCopy } from "../lib/storage-keys";
 
 const full = (limitBytes: number) =>
   new ApiError(413, "This file does not fit in your account's storage. Delete files you no longer need, then try again.", {
@@ -39,7 +39,7 @@ export async function requireStorageRoom(
     do {
       if (used > limit) throw full(limit);
       const page = await env.BUCKET.list({ prefix, cursor });
-      for (const object of page.objects) if (replaces === undefined || object.key !== replaces) used += object.size;
+      for (const object of page.objects) if ((replaces === undefined || object.key !== replaces) && !isMovedCopy(object.key)) used += object.size;
       cursor = page.truncated ? page.cursor : undefined;
     } while (cursor);
   }

@@ -125,6 +125,23 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
 
 What a turn may give a model, and its two routes: [session-context.md](session-context.md). No screen uses these yet.
 
+
+## Files and jobs
+
+What a session or an old project chat makes is kept under `users/{userId}/sessions/{id}/`. Listing that folder gives exactly
+its own files. Deleting the session or chat removes the folder, also after a stop half way. A file somebody attached stays where it
+is, because another place can use it. So does a model that was made for a scene.
+
+**Older chat pictures** are copied into the folder by the hourly job, 25 messages at a time. The message then shows the copy (in
+`moved/`), and the record keeps the old address as `was`. The first copy stays until the chat is deleted, because a scene or a job may still
+use it. It takes the space twice until then, but counts once in the person's storage allowance. A picture whose file is gone is marked and
+not looked for again.
+
+**A job** can carry the session it was asked in (`generation_jobs.session_id`, `sessionId` in the queue message). It must be a
+session of the same person, or nothing is written. A message that names another session than its stored job is dropped before any
+write or call. A job stops when its session is deleted. No screen makes such a job yet. Export messages belong to a scene and carry
+no session.
+
 ## The ledger
 
 `shared/session-ledger.ts`: what must never be lost or reworded. Prices, approvals and their use, reserved and settled credits,

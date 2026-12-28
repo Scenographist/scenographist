@@ -28,6 +28,8 @@ interface Base {
   jobId: string;
   userId: string;
   prompt: string;
+  /** The work session it was asked in (#1369). It must be the stored job's. */
+  sessionId?: string;
 }
 /** Whole-prompt 3D/CAD job from /api/generate or /api/iterate. */
 export interface PromptMessage extends Base {
@@ -271,10 +273,10 @@ export async function startJob(
   env: Env,
 ): Promise<"started" | "capped" | "skipped"> {
   const row = await env.DB.prepare(
-    "SELECT status,cost_credits,kind,provider,scene_id,object_id,request_json FROM generation_jobs WHERE id = ? AND user_id = ?",
+    "SELECT status,cost_credits,kind,provider,scene_id,object_id,session_id,request_json FROM generation_jobs WHERE id = ? AND user_id = ?",
   )
     .bind(job.jobId, job.userId)
-    .first<{ status: string; cost_credits: number | null; kind: string; provider: string | null; scene_id: string | null; object_id: string | null; request_json: string | null }>();
+    .first<{ status: string; cost_credits: number | null; kind: string; provider: string | null; scene_id: string | null; object_id: string | null; session_id: string | null; request_json: string | null }>();
   // A duplicate delivery, or a job removed with its owner: nothing to start.
   if (!row || row.status !== "queued") return "skipped";
 
@@ -287,7 +289,7 @@ export async function startJob(
   // The same for what it reads and where the result goes (#1372): only the
   // stored job's own scene, object and the owner's files, before any write.
   const named = job as { sceneId?: string | null; objectId?: string | null };
-  if ((named.sceneId ?? null) !== row.scene_id || (named.objectId ?? null) !== row.object_id) return "skipped";
+  if ((named.sceneId ?? null) !== row.scene_id || (named.objectId ?? null) !== row.object_id || (job.sessionId ?? null) !== row.session_id) return "skipped";
   const foreign = filesNamed(job as object).filter((key) => !ownsKey(job.userId, key));
   if (foreign.length) {
     // The stored request itself is wrong: end the job. Otherwise only the message is.
