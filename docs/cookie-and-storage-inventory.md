@@ -31,6 +31,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | --- | --- | --- | --- | --- |
 | `breakdown-draft:<draft.projectId>` | sessionStorage | `client/src/components/new-scene/new-scene-sheet.tsx` | purpose to be confirmed | until the tab is closed |
 | `breakdown-draft:<id>` | sessionStorage | `client/src/components/new-scene/new-scene-sheet.tsx` | purpose to be confirmed | until the tab is closed |
+| `film-review-move:<sceneId>` | sessionStorage | `client/src/components/lens/film-review.tsx` | An unsaved move outlives the dialog, the panel and a reload of this tab. | until the tab is closed |
 | `free-breakdown-request:<user?.id ?? "unknown">` | sessionStorage | `client/src/components/new-scene/new-scene-sheet.tsx` | purpose to be confirmed | until the tab is closed |
 | `free-scene-creation:<user?.id??'unknown'>` | sessionStorage | `client/src/lib/free-scene-recovery.ts` | purpose to be confirmed | until the tab is closed |
 | `package-grant:<token>` | sessionStorage | `client/src/pages/package.tsx` | purpose to be confirmed | until the tab is closed |
