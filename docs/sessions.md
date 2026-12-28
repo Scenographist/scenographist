@@ -120,7 +120,30 @@ else's session is always 404. A refusal by the rules above is 409 with `details.
 | `GET /api/sessions/:id/turns/:operationId` | One question and what became of it |
 | `POST /api/sessions/:id/turns/:operationId/cancel` | Stops a question that is queued or running. One that ended is answered as it is |
 
-No screen uses these five yet.
+| `GET`, `POST /api/sessions/:id/pins`, `DELETE /api/sessions/:id/pins/:pinId` | The person's pins: a message copied as it was, or a fact in their own words. 409 `full` when one does not fit; none is shortened |
+| `GET /api/sessions/:id/ledger` | What still holds in the ledger. There is no route that adds to it |
+
+No screen uses these yet.
+
+## The ledger
+
+`shared/session-ledger.ts`: what must never be lost or reworded. Prices, approvals and their use, reserved and settled credits,
+refusals, locks, rights and the plan. The server only adds to it. Each entry stays the exact text it was saved as.
+
+- **A sentence that says "approved" approves nothing**, whoever wrote it: only an approval entry for a live price does.
+- An approval is for one price, digest and scene revision. One operation can use it, once; the same operation may ask again
+  after a lost answer. An expired or used one never holds again.
+- A copy of the session gets the refusals, locks, rights and plan, and nothing about prices.
+- The credit tables stay the authority on credits. Whoever spends still checks the price and the balance as they are then.
+- Nothing in a session costs credits yet, so nothing writes prices here yet.
+
+## Pins and memory
+
+- **A pin** belongs to one session. Clear and archive leave it. A copy gets the pins up to its last message. At most 20, and
+  8,000 bytes together. Limits per plan wait for the owner (#1411).
+- **Project memory** (`shared/project-memory.ts`) is rules and an interface, tested on a fixture. It has no storage and no route:
+  whether it belongs to a project only, or also to an account, waits for the owner (#1412). What a model or an imported file
+  proposes is used only after a person accepts it. Entries that contradict each other are both shown.
 
 ## Turns
 

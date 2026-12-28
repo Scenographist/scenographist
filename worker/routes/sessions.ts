@@ -13,13 +13,15 @@ import { WorkSessions, workSessionId } from "../services/sessions";
 import { applyInSession, askInSession, recheckInSession, rejectInSession } from "../services/sessionRequests";
 import {
   applyProposalInput, askInput, changeSessionInput, createSessionInput, listMessagesQuery, listSessionsQuery, proposalInput, rejectProposalInput, saveDraftInput, sessionCursor,
-  clearSessionInput, forkSessionInput, type MessageList, type OpenSession, type SessionList,
+  clearSessionInput, forkSessionInput, pinInput, type MessageList, type OpenSession, type SessionList,
 } from "../../shared/session-api";
-import { SessionError } from "../../shared/sessions";
+import { liveEntries, type LedgerEntry } from "../../shared/session-ledger";
+import { PIN_LIMITS, SessionError } from "../../shared/sessions";
 
 const REFUSED = {
   archived: "This session is archived. Bring it back first.",
   conflict: "This changed in the meantime. Load it again.",
+  full: "There is no room for this pin. Remove one, or pin something shorter.",
   busy: "Something is still running in this session. Try again when it is done.",
 };
 const sessions = new Hono<AppEnv>();
@@ -63,6 +65,20 @@ sessions.post("/api/sessions/:id/fork", async (c) => {
   const { operationId, through } = await parseBody(await body(c), forkSessionInput), userId = c.get("userId");
   const session = await new WorkSessions(c.env).fork(userId, c.req.param("id"), { id: await workSessionId(userId, operationId), through });
   return c.json({ session }, 201);
+});
+/** Prices, approvals, locks and rights that still hold. Only the server adds to it. */
+sessions.get("/api/sessions/:id/ledger", async (c) => {
+  const entries = (await new WorkSessions(c.env).ledger(c.get("userId"), c.req.param("id"))).map((value) => JSON.parse(value) as LedgerEntry);
+  return c.json({ live: liveEntries(entries, Date.now()) });
+});
+sessions.get("/api/sessions/:id/pins", async (c) => c.json({ pins: await new WorkSessions(c.env).pins(c.get("userId"), c.req.param("id")), limits: PIN_LIMITS }));
+sessions.post("/api/sessions/:id/pins", async (c) => {
+  const pin = await parseBody(await body(c), pinInput);
+  return c.json({ pin: await new WorkSessions(c.env).pin(c.get("userId"), c.req.param("id"), pin) }, 201);
+});
+sessions.delete("/api/sessions/:id/pins/:pinId", async (c) => {
+  await new WorkSessions(c.env).unpin(c.get("userId"), c.req.param("id"), c.req.param("pinId"));
+  return c.body(null, 204);
 });
 /** A question that is still worked on, for another device or after a lost answer. */
 sessions.get("/api/sessions/:id/turns/:operationId", async (c) => {

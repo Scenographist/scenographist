@@ -1,8 +1,9 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env";
+import { FORKED, usableApproval, type LedgerEntry } from "../../shared/session-ledger";
 import {
-  REPLY_LIMIT_MS, SessionError, type Finish, type NewMessage, type ProposalOutcome, type RunningOperation, type Session, type SessionDraft,
-  type SessionEvent, type SessionMessage, type SessionProblem, type SessionProposal, type SessionRef, type Turn, type TurnError,
+  PIN_LIMITS, REPLY_LIMIT_MS, SessionError, type Finish, type NewMessage, type ProposalOutcome, type RunningOperation, type Session, type SessionDraft,
+  type SessionEvent, type SessionMessage, type SessionPin, type SessionProblem, type SessionProposal, type SessionRef, type Turn, type TurnError,
 } from "../../shared/sessions";
 
 /**
@@ -21,6 +22,8 @@ type State = { owner: string; asked: string; session: Omit<Session, "running">; 
 type Operation = { id: string; state: "queued" | "running" | "succeeded" | "failed" | "cancelled"; started: number; value: string };
 /** What a turn keeps besides its operation. */
 type Ended = Pick<Turn, "endedAt" | "runs" | "error" | "usage">;
+/** What a copy of a session gets besides its messages. */
+export interface Carried { pins: SessionPin[]; ledger: string[] }
 type Saved = Omit<SessionMessage, "seq" | "createdAt">;
 
 /** What a creation was asked for. The same again is a repeat, not a second session. A fork takes its parent's title, which may change. */
@@ -36,6 +39,9 @@ export class WorkSession extends DurableObject<Env> {
     // `started` is this object's own time: what a caller calls the start is not trusted.
     sql.exec("CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, state TEXT NOT NULL, started INTEGER NOT NULL, value TEXT NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS turns (id TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    sql.exec("CREATE TABLE IF NOT EXISTS pins (id TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    // Only ever added to. `value` is the entry's own text, which is never written again.
+    sql.exec("CREATE TABLE IF NOT EXISTS ledger (id TEXT PRIMARY KEY, value TEXT NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS forgotten (id TEXT PRIMARY KEY)");
   }
   private rows<T extends Record<string, SqlStorageValue>>(query: string, ...values: SqlStorageValue[]) {
@@ -150,7 +156,7 @@ export class WorkSession extends DurableObject<Env> {
   }
 
   /** A new session. The same again gives the one already made; a deleted one is never made again. */
-  make(owner: string, session: Session, messages: SessionMessage[]): Reply<Session> {
+  make(owner: string, session: Session, messages: SessionMessage[], { pins, ledger }: Carried = { pins: [], ledger: [] }): Reply<Session> {
     this.prepare();
     if (this.read("deleted")) return { problem: "conflict" };
     const { running: _, ...made } = session;
@@ -161,6 +167,8 @@ export class WorkSession extends DurableObject<Env> {
     this.write("session", made);
     this.write("draft", { version: 0, text: "", refs: [] });
     for (const { seq, ...message } of messages) this.save(seq, message);
+    for (const pin of pins) this.rows("INSERT INTO pins VALUES (?, ?)", pin.id, JSON.stringify(pin));
+    for (const value of ledger) this.rows("INSERT INTO ledger VALUES (?, ?)", (JSON.parse(value) as LedgerEntry).id, value);
     return this.run(owner, false, (s) => s);
   }
   get(owner: string) { return this.run(owner, false, (s) => s); }
@@ -248,6 +256,53 @@ export class WorkSession extends DurableObject<Env> {
       return this.touch();
     });
   }
+  private pinned() { return this.rows<{ value: string }>("SELECT value FROM pins ORDER BY rowid").map((r): SessionPin => JSON.parse(r.value)); }
+  pins(owner: string) { return this.run(owner, false, () => this.pinned()); }
+  pin(owner: string, pin: { id: string; text: string } | { id: string; messageId: string }) {
+    return this.run(owner, true, () => {
+      const pins = this.pinned(), before = pins.find((p) => p.id === pin.id);
+      const message = "messageId" in pin ? this.rows<{ value: string }>("SELECT value FROM messages").map((r): SessionMessage => JSON.parse(r.value)).find((m) => m.id === pin.messageId) : null;
+      if (message === undefined) throw new SessionError("not-found");
+      const text = message ? message.text : (pin as { text: string }).text;
+      if (before) {
+        if (before.text !== text || (before.message?.id ?? null) !== (message?.id ?? null)) throw new SessionError("conflict");
+        return before;
+      }
+      const saved: SessionPin = { id: pin.id, text, message: message && { id: message.id, seq: message.seq }, createdAt: new Date().toISOString() };
+      const size = [...pins, saved].reduce((n, p) => n + new TextEncoder().encode(p.text).byteLength, 0);
+      if (text.length > 2000 || pins.length >= PIN_LIMITS.entries || size > PIN_LIMITS.bytes) throw new SessionError("full");
+      this.rows("INSERT INTO pins VALUES (?, ?)", saved.id, JSON.stringify(saved));
+      return saved;
+    });
+  }
+  unpin(owner: string, id: string) { return this.run(owner, true, () => { this.rows("DELETE FROM pins WHERE id = ?", id); return null; }); }
+
+  private recorded() { return this.rows<{ value: string }>("SELECT value FROM ledger ORDER BY rowid").map((r) => r.value); }
+  private append(entry: LedgerEntry) {
+    const value = JSON.stringify(entry), before = this.rows<{ value: string }>("SELECT value FROM ledger WHERE id = ?", entry.id)[0];
+    if (before && before.value !== value) throw new SessionError("conflict");
+    if (!before) this.rows("INSERT INTO ledger VALUES (?, ?)", entry.id, value);
+  }
+  ledger(owner: string) { return this.run(owner, false, () => this.recorded()); }
+  /** Also while archived: a price that is settled, or a refusal, happened whether or not anybody may write here. */
+  record(owner: string, entry: LedgerEntry) { return this.run(owner, false, () => { this.append(entry); return null; }); }
+  useApproval(owner: string, use: { approvalId: string; operationId: string; digest: string; revision: number }) {
+    return this.run(owner, true, () => {
+      const entries = this.recorded().map((value): LedgerEntry => JSON.parse(value)), { approvalId, operationId } = use;
+      const before = entries.find((e) => e.kind === "used" && e.approvalId === approvalId);
+      if (before?.kind === "used") return before.operationId === operationId;
+      if (!usableApproval(entries, use, Date.now())) return false;
+      this.append({ kind: "used", id: `used-${approvalId}`.slice(0, 100), at: new Date().toISOString(), approvalId, operationId });
+      return true;
+    });
+  }
+  /** What a copy up to `through` keeps: its own pins, and of the ledger what is not about a price. */
+  carried(owner: string, through: number) {
+    return this.run(owner, false, (): Carried => ({
+      pins: this.pinned().filter((p) => !p.message || p.message.seq <= through),
+      ledger: this.recorded().filter((value) => FORKED.has((JSON.parse(value) as LedgerEntry).kind)),
+    }));
+  }
   draft(owner: string) { return this.run(owner, false, () => this.read("draft")!); }
   saveDraft(owner: string, draft: SessionDraft) {
     return this.run(owner, true, () => {
@@ -284,7 +339,7 @@ export class WorkSession extends DurableObject<Env> {
     const messages = this.count();
     const files = this.rows<{ value: string }>("SELECT value FROM messages ORDER BY seq").flatMap((r) => (JSON.parse(r.value) as SessionMessage).files);
     this.ctx.storage.transactionSync(() => {
-      for (const table of ["messages", "operations", "turns", "state"]) this.rows(`DELETE FROM ${table}`);
+      for (const table of ["messages", "operations", "turns", "pins", "ledger", "state"]) this.rows(`DELETE FROM ${table}`);
       this.write("owner", owner);
       this.write("deleted", files);
       this.write("erased", messages);

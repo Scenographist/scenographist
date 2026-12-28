@@ -7,11 +7,12 @@
  * "Work session", because `sessions` and X-Session-Id already mean the sign-in.
  */
 import type { Env } from "../env";
-import type { Reply, WorkSession } from "../durable/WorkSession";
+import type { Carried, Reply, WorkSession } from "../durable/WorkSession";
 import { liveProject, liveScene } from "../db/deleted";
 import { now } from "../lib/ids";
 import { sha256Hex } from "../../shared/export/take-publication";
-import { SessionError, type Session, type SessionMessage, type SessionPage, type SessionProposal, type SessionStore, type SessionSummary, type Turn } from "../../shared/sessions";
+import { SessionError, type Session, type SessionMessage, type SessionPage, type SessionPin, type SessionProposal, type SessionStore, type SessionSummary, type Turn } from "../../shared/sessions";
+import { ledgerEntry, type LedgerEntry } from "../../shared/session-ledger";
 import type { DeletedSession, SessionList } from "../../shared/session-api";
 
 type SessionEnv = Pick<Env, "DB" | "WORK_SESSION">;
@@ -74,7 +75,7 @@ export class WorkSessions implements SessionStore {
   private session = async (owner: string, id: string, act: (object: Stub) => Promise<Reply<Session>>) => (await this.open(owner, id, act)).session;
 
   /** The row comes first, hidden, so that private text always has a row that leads to it. */
-  private async place(owner: string, session: Session, messages: SessionMessage[] = []): Promise<Session> {
+  private async place(owner: string, session: Session, messages: SessionMessage[] = [], carried?: Carried): Promise<Session> {
     const { DB } = this.env, { id, projectId, sceneId } = session;
     // A repeat finds its own row, and a fork its parent's.
     await this.has(owner, projectId, sceneId, session.parent ? [id, session.parent.sessionId] : [id]);
@@ -88,7 +89,7 @@ export class WorkSessions implements SessionStore {
         AND (title = ? OR state <> 'starting' OR origin = 'fork') AND scene_id IS ? AND origin = ?`)
       .bind(id, owner, projectId, session.title, sceneId, session.origin).first();
     if (!mine) throw new SessionError("conflict");
-    const reply = await this.object(owner, id).make(owner, session, messages) as Reply<Session>;
+    const reply = await this.object(owner, id).make(owner, session, messages, carried) as Reply<Session>;
     if ("problem" in reply) {
       if (added.meta.changes) await DB.prepare("DELETE FROM project_chats WHERE id = ? AND user_id = ? AND state = 'starting'").bind(id, owner).run();
       throw new SessionError(reply.problem);
@@ -174,6 +175,12 @@ export class WorkSessions implements SessionStore {
   settleProposal(owner: string, id: string, proposalId: string, outcome: Parameters<SessionStore["settleProposal"]>[3], message?: Parameters<SessionStore["settleProposal"]>[4]) {
     return this.session(owner, id, (o) => o.settleProposal(owner, proposalId, outcome, message));
   }
+  pins(owner: string, id: string) { return this.value(owner, id, (o) => o.pins(owner) as Promise<Reply<SessionPin[]>>); }
+  pin(owner: string, id: string, pin: Parameters<SessionStore["pin"]>[2]) { return this.value(owner, id, (o) => o.pin(owner, pin) as Promise<Reply<SessionPin>>); }
+  async unpin(owner: string, id: string, pinId: string) { await this.open(owner, id, (o) => o.unpin(owner, pinId)); }
+  ledger(owner: string, id: string) { return this.value(owner, id, (o) => o.ledger(owner)); }
+  async record(owner: string, id: string, entry: LedgerEntry) { const checked = ledgerEntry.parse(entry); await this.open(owner, id, (o) => o.record(owner, checked)); }
+  useApproval(owner: string, id: string, use: Parameters<SessionStore["useApproval"]>[2]) { return this.value(owner, id, (o) => o.useApproval(owner, use)); }
   draft(owner: string, id: string) { return this.value(owner, id, (o) => o.draft(owner)); }
   saveDraft(owner: string, id: string, draft: Parameters<SessionStore["saveDraft"]>[2]) { return this.value(owner, id, (o) => o.saveDraft(owner, draft)); }
   archive(owner: string, id: string) { return this.session(owner, id, (o) => o.archive(owner)); }
@@ -181,12 +188,13 @@ export class WorkSessions implements SessionStore {
   clear(owner: string, id: string, generation?: number) { return this.session(owner, id, (o) => o.clear(owner, generation)); }
   async fork(owner: string, id: string, input: Parameters<SessionStore["fork"]>[2]) {
     const { session, value } = await this.open(owner, id, (o) => o.messages(owner, { before: input.through + 1, limit: -1 })), at = now();
+    const carried = await this.value(owner, id, (o) => o.carried(owner, input.through) as Promise<Reply<Carried>>);
     // Files stay with the parent, and a proposal waits in one session only.
     const copy = value.reverse().map((m) => ({ ...m, files: [], operationId: null,
       event: m.event?.kind === "proposal" ? { ...m.event, outcome: m.event.outcome ?? "set-aside" as const } : m.event }));
     return this.place(owner, { ...session, id: input.id, origin: "fork", state: "active", createdAt: at, lastActiveAt: at, running: [], waiting: false,
       clearedThrough: Math.min(session.clearedThrough, copy.length), parent: { sessionId: id, through: copy.length },
-      usage: { turns: 0, inputTokens: 0, outputTokens: 0, credits: 0, bytes: 0 } }, copy);
+      usage: { turns: 0, inputTokens: 0, outputTokens: 0, credits: 0, bytes: 0 } }, copy, carried);
   }
 
   /** For the shared rules: the caller removes the files. */
