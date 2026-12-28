@@ -74,6 +74,22 @@ describe("estimate lines from the components of a take (#572)", () => {
     expect(estimateSchema.parse(loose).lines.every((line) => line.componentId === undefined)).toBe(true);
   });
 
+  it("asks for a new price when a cable gets longer, and not when it only moves", () => {
+    const box = (id: string, x: number) => obj(id, { name: id, kind: "distribution", params: { version: 1, type: "power", outlets: 6 }, position: { x, y: 0.5, z: 0 } });
+    const cable = obj("feed", { name: "Feed", kind: "cable", params: { version: 1, type: "power", fromId: "near", toId: "far", level: 0.5, bend: false, allowance: 1 } });
+    const a: Scene = { ...sceneA(), objects: [box("near", 0), box("far", 10), cable] };
+    const start = priced(moveToTake(blank(), delta(["A", a], ["A", a]), ALL, newId).estimate);
+    const move = (edit: (objects: Scene["objects"]) => void) => { const b = structuredClone(a); edit(b.objects); return moveToTake(start, delta(["A", a], ["B", b]), ALL, newId); };
+    expect(move((o) => { o[1].position.x = 35; })).toMatchObject({ kept: 2, reprice: ["Feed"] });
+    expect(move((o) => { o[2].params = { ...o[2].params, allowance: 20 }; })).toMatchObject({ kept: 2, reprice: ["Feed"] });
+    expect(move((o) => { o[1].position.x = 13; o[2].visible = false; }).reprice).toEqual(["Feed"]);
+    // Both ends 4 m along, and a cable that is only hidden: the same length of the same cable.
+    expect(move((o) => { o[0].position.x = 4; o[1].position.x = 14; })).toMatchObject({ kept: 3, reprice: [] });
+    expect(move((o) => { o[2].visible = false; })).toMatchObject({ kept: 3, reprice: [] });
+    // An end that is gone leaves nothing to measure, so the old length does not stand.
+    expect(move((o) => { o.splice(1, 1); })).toMatchObject({ kept: 1, reprice: ["Feed"], removed: ["far"] });
+  });
+
   it("refuses more lines than an estimate holds, and an empty choice, and changes nothing", () => {
     const big: Scene = { ...sceneA(), objects: Array.from({ length: 101 }, (_, i) => ({ ...chairs[0], id: `c${i}` })) };
     const before = blank();
