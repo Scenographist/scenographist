@@ -54,7 +54,8 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #379 | Old world files keep their placement | Checked | `world-placement`, `world-export-placement` |
 | #379 | Exhibition, corridor and film set layouts to start from | Checked | `native-layouts`, `native-layouts.spec.ts` at two sizes |
 | #380 | 60 second replay at 30 and 90 updates, pause, seek, loop | Checked | `playback-score48`, `playback-replay`, `playback-engine`, `playback-continuity`, `playback-score` |
-| #380 | One clock in the whole app, and a frame rate the designer can change | Open | Studio and `native/render` still use the first tick rate, and nothing changes a score's frame rate. |
+| #380 | A frame rate the designer can change, with a duration choice and the rounding shown | Checked | `playback-frame-rate`, `tests/e2e/rehearsal-dock.spec.ts` at two sizes |
+| #380 | One clock in the whole app | Open | Studio's stored score and `native/render` still use the first tick rate, 705,600,000 a second. |
 | #381 | Compatible scheduling and expired leases | Part | `fleet-leases`, `fleet-fairness`, `fleet-recovery` against a local fixture. No machine was used. |
 | #382 | Volume, diameter, tangent and size refusals, mesh budget | Checked | Kit: 512 valid round parts match the circle formulas, 12 invalid refused. `native-cad-kernel`, `cad-bore-editor.spec.ts` |
 | #382 | A material-only edit reuses the stored mesh, a finer mesh keeps the exact hole | Checked | `cad-persistence` |
@@ -124,7 +125,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #572 | One of five finishes, quotes, currencies | Checked | `revision-components`, `project-estimates`, `take-components.spec.ts` |
 | #572 | A kept, guest files hide internal terms | Checked | `project-estimates`, `project-estimates.spec.ts` |
 | #572 | Cost difference between two versions of an estimate | Checked | `project-estimates` |
-| #572 | Cost lines tied to the components of a take, and an approval step for production | Open | Not built. |
+| #572 | Cost lines tied to the components of a take, and an approval step for production | Checked | `estimate-components`, `estimate-take.spec.ts` at two sizes |
 | #573 | Reconnect, one finding, smaller venue | Checked | `scripts/venue/field.test.mts`, `venue-operations` |
 | #573 | A second operator's reinstall | Open | A person and the installation. |
 | #574 | Pending review, changed conditions, consent | Checked | `venue-operations` |
