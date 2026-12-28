@@ -306,3 +306,24 @@ it("does not reconstruct a missing stored provider during durable enqueue recove
   expect(await env.DB.prepare("SELECT status, error FROM generation_jobs WHERE id = ?")
     .bind(job.id).first()).toMatchObject({ status: "failed", error: "Stored generation request is invalid" });
 });
+it("keeps trying through a database outage, then sends a queued job", async () => {
+  const job = await insertJob(env, { userId, request: request() });
+  messages = [];
+  const away = vi.spyOn(env.DB, "prepare").mockImplementation(() => { throw new Error("D1 is away"); });
+  // More failures than the platform would try again by itself.
+  for (let i = 0; i < 8; i++) expect(await runDurableObjectAlarm(stub(job.id))).toBe(true);
+  expect(messages).toHaveLength(0);
+  away.mockRestore();
+  expect(await runDurableObjectAlarm(stub(job.id))).toBe(true);
+  expect(messages).toHaveLength(1);
+});
+it("keeps following a running job through a database outage", async () => {
+  const job = await insertJob(env, { userId, request: request() });
+  await startJob(messages[0], env);
+  const away = vi.spyOn(env.DB, "prepare").mockImplementation(() => { throw new Error("D1 is away"); });
+  for (let i = 0; i < 8; i++) expect(await runDurableObjectAlarm(stub(job.id))).toBe(true);
+  away.mockRestore();
+  expect(await runDurableObjectAlarm(stub(job.id))).toBe(true);
+  expect((await getJob(env, userId, job.id))?.status).toBe("running");
+  expect(start).toHaveBeenCalledOnce();
+});

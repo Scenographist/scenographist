@@ -44,6 +44,8 @@ export interface TakeInstance {
   rotation_deg: Xyz;
   scale: Xyz;
   materialId: string;
+  /** The scene object's kind (deck, truss, screen …), for segmentation. Takes frozen before this field have none. */
+  kind?: string;
 }
 export interface TakeCamera { id: string; revision: number; name: string; position_m: Xyz; target_m: Xyz; verticalFovDeg: number; near_m: number }
 export interface TakeLight { id: string; revision: number; kind: 'point'; position_m: Xyz; colorLinear: [number, number, number]; intensityCd: number }
@@ -150,6 +152,7 @@ export function readTake(bundleBytes: Uint8Array, expectedDigest: string): Verif
     if (!matIds.has(i.materialId)) throw new TakeError('reference', `Instance ${i.id} refers to unknown material ${i.materialId}`, i.materialId);
     if (i.parentId !== null && !instIds.has(i.parentId)) throw new TakeError('reference', `Instance ${i.id} has unknown parent ${i.parentId}`, i.parentId);
   }
+  for (const i of m.instances) if (i.kind !== undefined && !(typeof i.kind === 'string' && /^[\x21-\x7e]{1,100}$/.test(i.kind))) throw new TakeError('reference', `Instance ${i.id} has an unusable kind`, i.id);
   for (const t of m.tracks ?? []) {
     const known = t.target.kind === 'instance' ? instIds.has(t.target.id) : m.lights.some(l => l.id === t.target.id);
     if (!known) throw new TakeError('reference', `Track ${t.id} targets unknown ${t.target.kind} ${t.target.id}`, t.target.id);

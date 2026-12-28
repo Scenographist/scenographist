@@ -19,6 +19,8 @@ import { syntheticOffer } from '../fixtures/offer';
 import { FakeClock, FakeProvider } from '../lifecycle';
 import { emptyTag, reconcileSpending, type Bill, type CleanUp, type RentalRecord, type SpendingReport } from '../reconcile';
 import { offerDigest, provisioningPlan, type Approvals } from '../offer';
+import { awsCloud } from './fake-aws';
+import { googleCloud } from './fake-google';
 import { SecondProviderService, secondInventory, secondProvider } from './second-provider';
 
 const START = Date.UTC(2026, 11, 26, 8), HOUR = 3_600_000, TAG = 'commissioning';
@@ -57,6 +59,9 @@ export const CLOUDS = {
     const service = new SecondProviderService(clock);
     return { history: () => [...service.history].map(([id, h]) => ({ id, ...h })), providerName: 'second-synthetic-provider', provider: secondProvider(service, clock.now), inventory: secondInventory(service), loseAnswers: n => { service.loseAnswers = n; } };
   },
+  /** The real adapters, each against a stand-in that answers in the provider's shapes. */
+  aws(clock: FakeClock): Cloud { return awsCloud(clock, TAG); },
+  google(clock: FakeClock): Cloud { return googleCloud(clock, TAG); },
 };
 
 export async function rehearse(name: keyof typeof CLOUDS, { fleet, order = syntheticOrder(), change = s => s, loseAnswers = 0 }: { fleet: FleetService; order?: Order; change?: (site: Site & Cloud) => Site; loseAnswers?: number }): Promise<CommissionRecord> {

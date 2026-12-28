@@ -13,7 +13,7 @@ const run = runOfflineFixture();
 
 describe("offline spatial fixture", () => {
   it("re-renders to exactly the committed record (59: replay)", () => {
-    expect({ date: "2026-12-11", ...run }).toEqual(record);
+    expect({ date: "2026-12-27", ...run }).toEqual(record);
     expect(run.replay).toEqual({
       toleranceAbs: 0,
       maxDifferenceLeft: 0,

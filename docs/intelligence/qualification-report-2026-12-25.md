@@ -2,7 +2,7 @@
 
 **No level from L0 to L5 is met.** Most of the software exists. Not one task has been run by an approved real model, so there is no evidence yet of what any agent can do.
 
-The [programme register](programme-register.md) holds the current state of all 32 requirements and is checked by a test. This page is a dated summary. The session that wrote it also wrote part of the software, so it is not an independent qualification.
+The [programme register](programme-register.md) holds the current state of all 32 requirements and is checked by a test. This page is a dated summary; a [later one](readiness-report-2026-12-27.md) is from 27 December. The session that wrote it also wrote part of the software, so it is not an independent qualification.
 
 ## Software and qualification are two different things
 
