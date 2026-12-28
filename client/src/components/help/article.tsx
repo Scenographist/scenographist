@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "wouter";
-import type { HelpArticle, HelpBlock } from "@/lib/help-articles";
+import type { HelpArticle, HelpBlock } from "@shared/help-article";
 
 /** **bold** for a name on screen, `code` for text to type, and [links](/help). */
 function inline(text: string): ReactNode[] {
@@ -24,6 +24,11 @@ function Block({ block }: { block: HelpBlock }) {
 /** The text of an article; the page around it gives the title. */
 export function ArticleBody({ article }: { article: HelpArticle }) {
   return <>{article.blocks.map((block, i) => <Block key={i} block={block} />)}</>;
+}
+
+/** Who the article is for, and how old it is. */
+export function ArticleNote({ article }: { article: HelpArticle }) {
+  return <p className="text-xs text-muted-foreground">For: {article.audience}. Updated {new Date(article.updated).toLocaleDateString(undefined, { dateStyle: "long", timeZone: "UTC" })}.</p>;
 }
 
 /** An article's list items alone, for a page that shows them as a panel. */

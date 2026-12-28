@@ -2,7 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { creativeWorkflows } from "@shared/creative-workflows";
-import { articleText, HELP_SECTIONS, HELP_SHORTCUTS, helpArticles, parseHelpArticle, searchHelp } from "./help-articles";
+import { HELP_SECTIONS, isPublicArticle, LIVE_CAPABILITIES, parseHelpArticle } from "@shared/help-article";
+import { articleText, HELP_SHORTCUTS, helpArticles, searchHelp } from "./help-articles";
 
 const client = path.resolve(import.meta.dirname, "..");
 const code = (readdirSync(client, { recursive: true }) as string[])
@@ -46,6 +47,28 @@ describe("article files", () => {
     for (const [, name] of Array.from(text.matchAll(/\*\*([^*]+)\*\*/g))) expect(source.includes(name), name).toBe(true);
     // Whatever the small reader did not understand would show as marks.
     expect(articleText(article)).not.toMatch(/\*\*|`|\]\(|(^|\s)(#+|\d+\.|-) /);
+  });
+});
+
+describe("public Help", () => {
+  it("leaves out an article about a capability that is off", () => {
+    const about = (capability: string) => parseHelpArticle("one", valid.replace("title: One", `title: One\ncapability: ${capability}`));
+    expect(isPublicArticle(parseHelpArticle("one", valid))).toBe(true);
+    expect(isPublicArticle(about("generation.video"))).toBe(false);
+    for (const id of LIVE_CAPABILITIES) expect(isPublicArticle(about(id)), id).toBe(true);
+  });
+
+  it("names only capabilities that the Worker reports", () => {
+    // worker/test/capabilities.test.ts holds this file to the Worker's own list.
+    const contract = JSON.parse(readFileSync(path.resolve(client, "../../docs/contracts/capabilities.v1.json"), "utf8"));
+    const known = contract.environments.production.capabilities.map((capability: { id: string }) => capability.id);
+    for (const id of [...LIVE_CAPABILITIES, ...helpArticles.flatMap((article) => article.capability ?? [])]) expect(known).toContain(id);
+  });
+
+  it("moved the guides: old addresses redirect, and nothing in the app links to them", () => {
+    const redirects = readFileSync(path.resolve(client, "../public/_redirects"), "utf8").split("\n").filter((line) => line && !line.startsWith("#"));
+    expect(redirects).toEqual(["/guides /knowledge 301", "/guides/:chapter /knowledge/exhibition/:chapter 301"]);
+    expect(source).not.toMatch(/["'`]\/guides/);
   });
 });
 

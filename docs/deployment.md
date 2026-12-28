@@ -83,6 +83,8 @@ npm run deploy -- --target production --intent deployment/production.local.json 
 npm run smoke:deployment -- https://OWNER_APPROVED_PRODUCTION_ORIGIN production
 ```
 
+A production deploy gives its build the origin from the intent, and only then does the build write `sitemap.xml` ([help-articles.md](help-articles.md#what-is-public)). `client/public/_redirects` moves `/guides` to `/knowledge` with a permanent redirect, which browsers remember: after a rollback to a build without `/knowledge`, people who followed it signed out see the sign-in form there.
+
 Use `--secrets-file` only for an explicitly reviewed secret change/initial Worker. A read-scoped token passing preflight does not prove deployment write permission. CI does not contain such a token or a deploy trigger. GET-only smoke checks health's environment, anonymous API denial, the application shell, the build id, the entry script and a hydrated deep link (see "Runtime smoke" below); it does **not** register users, write data, call models, submit provider tasks or establish complete binding/provider functionality. Owner-approved authenticated preview acceptance is separate. Review error rates, queue state and resource telemetry before ending the change window.
 
 ## Runtime smoke (#474)

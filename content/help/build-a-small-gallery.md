@@ -21,4 +21,4 @@ In Studio, choose a room and compare its **Length**, **Depth** and **Height** wi
 
 The boxes stand in for the rooms. Their sizes are the ones you typed, not a survey.
 
-To look at a finished scene first, press **Open the free sample** in [Help](/help).
+To look at a finished scene first, open [New scene](/projects/new) and choose **Try a sample**.

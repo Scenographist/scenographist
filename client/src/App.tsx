@@ -49,9 +49,7 @@ const GalleryPage = import.meta.env.DEV ? lazy(() => import("@/pages/gallery")) 
 // Development-only #156 field-mode prototype; not shipped until #158 is signed off.
 const FieldModePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/field-mode-prototype")) : null;
 const HelpPage = lazyRoute(() => import("@/pages/help"));
-// Lazy, so the article files are not part of the first download.
-const GuideOrSignIn = lazyRoute(() => import("@/components/help/guide-or-sign-in"));
-const GuidesPage = lazy(() => import("@/pages/guides"));
+const KnowledgePage = lazyRoute(() => import("@/pages/knowledge"));
 const QueuePausePrototype = import.meta.env.DEV ? lazy(() => import("@/pages/queue-pause-prototype")) : null;
 const ReviewPage = lazyRoute(() => import("@/pages/review"));
 // Operations console (#129): loaded only when /admin is opened.
@@ -290,9 +288,12 @@ function AppContent() {
   }, []);
   const [location] = useLocation();
 
-  // Public guides and review links are matched before the session and sidebar.
+  // Public Help and review links are matched before the session and sidebar.
+  // client/public/_redirects moves the old guide addresses too, but a step inside the app never reaches it.
   const guide = /^\/guides(?:\/([a-z0-9-]+))?\/?$/.exec(location);
-  if (guide) return <ErrorBoundary><Suspense fallback={<p role="status">Opening guide…</p>}><GuidesPage chapter={guide[1]} /></Suspense></ErrorBoundary>;
+  if (guide) return <Redirect to={guide[1] ? `/knowledge/exhibition/${guide[1]}` : "/knowledge"} replace />;
+  const knowledge = /^\/knowledge(?:\/(.+?))?\/?$/.exec(location);
+  if (knowledge) return <ErrorBoundary><Suspense fallback={<p role="status">Opening help…</p>}><KnowledgePage article={knowledge[1]?.split("/").pop()} /></Suspense></ErrorBoundary>;
 
   const review = /^\/review\/([^/]+)\/?$/.exec(location);
   if (review) {
@@ -381,13 +382,10 @@ function AppContent() {
     // and every other path keep the existing sign-in form, so deep links still
     // land on login as before.
     if (location === "/" && !resetToken) return <LandingPage />;
-    // Help without an account is the public guides, not a sign-in form.
-    if (/^\/help\/?$/.test(location) && !resetToken) return <Redirect to="/guides" replace />;
-    const signIn = <LoginPage resetToken={resetToken} onResetEnd={() => setResetToken(null)} />;
-    const article = /^\/help\/([a-z0-9-]+)\/?$/.exec(location);
-    if (article && !resetToken)
-      return <ErrorBoundary><Suspense fallback={<p role="status">Opening help…</p>}><GuideOrSignIn article={article[1]}>{signIn}</GuideOrSignIn></Suspense></ErrorBoundary>;
-    return signIn;
+    // Help without an account is the public pages, not a sign-in form.
+    const help = /^\/help(\/[a-z0-9-]+)?\/?$/.exec(location);
+    if (help && !resetToken) return <Redirect to={`/knowledge${help[1] ?? ""}`} replace />;
+    return <LoginPage resetToken={resetToken} onResetEnd={() => setResetToken(null)} />;
   }
 
   return (
