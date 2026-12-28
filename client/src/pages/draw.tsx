@@ -460,10 +460,10 @@ export default function DrawPage({ sketch }: { sketch?: SketchUse } = {}) {
         sessionStorage.setItem(`project_${source.projectId}_initial_output`, type === "vector" ? "cad" : "image");
       } catch {
         // The markup is saved; only the hand-off to the project's chat failed.
-        toast({ title: "Markup saved", description: "Open the project to generate from it.", variant: "destructive" });
+        toast({ title: "Markup saved", description: "Open the project's conversations to generate from it.", variant: "destructive" });
         return;
       }
-      window.location.href = `/projects/${encodeURIComponent(source.projectId)}`;
+      window.location.href = `/projects/${encodeURIComponent(source.projectId)}/conversations`;
     } finally {
       setIsGenerating(false);
     }

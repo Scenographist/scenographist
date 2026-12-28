@@ -94,10 +94,10 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogFooter,
   DialogDescription,
 } from "@/components/ui/dialog";
 import { DeleteConversation, lastUsed, type OpenConversation } from "@/components/project/delete-conversation";
+import { EditProject } from "@/components/project/edit-project";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { ApiResponseError, apiRequest, queryClient } from "@/lib/queryClient";
@@ -149,7 +149,8 @@ const sameRequest = (a: Omit<OutgoingMessage, "confirm">, b: Omit<OutgoingMessag
   a.content === b.content && JSON.stringify(a.attachments) === JSON.stringify(b.attachments);
 
 export default function ProjectDetail() {
-  const [, params] = useRoute("/projects/:id");
+  const [, params] = useRoute("/projects/:id/conversations");
+  const [asked] = useState(() => new URLSearchParams(window.location.search));
   const projectId = params?.id;
   const { toast } = useToast();
   const { setHeaderActions } = useAppContext();
@@ -157,6 +158,7 @@ export default function ProjectDetail() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const attachButton = useRef<HTMLButtonElement>(null);
   const optionsButton = useRef<HTMLButtonElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
   const connectHeading = useRef<HTMLHeadingElement>(null);
   const [connectOpen, setConnectOpen] = useState(false);
   
@@ -178,9 +180,7 @@ export default function ProjectDetail() {
   const [lightboxItem, setLightboxItem] = useState<{ url: string; name: string; type: string } | null>(null);
   
   // Edit project state
-  const [editDialogOpen, setEditDialogOpen] = useState(false);
-  const [editTitle, setEditTitle] = useState("");
-  const [editInstructions, setEditInstructions] = useState("");
+  const [editDialogOpen, setEditDialogOpen] = useState(asked.get("instructions") === "1");
   
   // The conversation a person is asked about before it is deleted
   const [deleting, setDeleting] = useState<OpenConversation | null>(null);
@@ -299,22 +299,6 @@ export default function ProjectDetail() {
     },
   });
 
-  const updateProjectMutation = useMutation({
-    mutationFn: async ({ title, instructions }: { title: string; instructions: string }) => {
-      const response = await apiRequest("PATCH", `/api/projects/${projectId}`, { title, instructions });
-      return response.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/projects", projectId] });
-      queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
-      setEditDialogOpen(false);
-      toast({ title: "Project updated", description: "Your changes have been saved." });
-    },
-    onError: () => {
-      toast({ title: "Error", description: "Failed to update project.", variant: "destructive" });
-    },
-  });
-
   // Load uploaded files from localStorage on mount
   useEffect(() => {
     if (projectId) {
@@ -323,19 +307,22 @@ export default function ProjectDetail() {
     }
   }, [projectId]);
 
-  // Initialize edit form when project loads
-  useEffect(() => {
-    if (project) {
-      setEditTitle(project.title);
-      setEditInstructions(project.instructions || "");
-      setSelectedStyles(project.designIntent?.styles || []);
-    }
-  }, [project]);
+  // Only when the saved styles change: reading the project again keeps the ones being picked.
+  const savedIntent = project?.designIntent;
+  useEffect(() => setSelectedStyles(savedIntent?.styles || []), [projectId, savedIntent]);
 
+  // Asked for once: a reload does not open the dialog again.
+  useEffect(() => {
+    if (!project || !asked.has("instructions")) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("instructions");
+    window.history.replaceState(window.history.state, "", url);
+  }, [!project, asked]);
 
   useEffect(() => {
     if (projectChats.length > 0 && !selectedChatId) {
-      setSelectedChatId(projectChats[0].id);
+      // The one its link names, unless it is gone.
+      setSelectedChatId((projectChats.find((chat) => chat.id === asked.get("chat")) ?? projectChats[0]).id);
     }
   }, [projectChats, selectedChatId]);
 
@@ -801,6 +788,7 @@ export default function ProjectDetail() {
               <span className="text-sm font-medium">Instructions</span>
             </div>
             <Button 
+              ref={editButton}
               variant="ghost" 
               size="icon" 
               aria-label="Edit instructions"
@@ -1029,6 +1017,7 @@ export default function ProjectDetail() {
       )}
       
       <div className="flex-1 flex flex-col overflow-hidden">
+        <Link href={`/projects/${project.id}`} className="inline-flex min-h-11 shrink-0 items-center self-start px-4 text-sm underline underline-offset-4">Back to project</Link>
         <div className="flex-1 flex flex-col overflow-hidden">
           {messages.length > 0 && selectedChatId ? (
             <ScrollArea className="flex-1 p-4">
@@ -1743,54 +1732,13 @@ export default function ProjectDetail() {
         returnFocus={() => optionsButton.current?.focus()}
       />
 
-      {/* Edit Project Dialog */}
-      <Dialog open={editDialogOpen} onOpenChange={setEditDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Edit Project</DialogTitle>
-            <DialogDescription>Update your project title and instructions</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="edit-title">Project Title</Label>
-              <Input
-                id="edit-title"
-                value={editTitle}
-                onChange={(e) => setEditTitle(e.target.value)}
-                placeholder="Enter project title"
-                data-testid="input-edit-title"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-instructions">Instructions</Label>
-              <Textarea
-                id="edit-instructions"
-                value={editInstructions}
-                onChange={(e) => setEditInstructions(e.target.value)}
-                placeholder="Notes to keep with this project"
-                rows={4}
-                data-testid="input-edit-instructions"
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setEditDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button 
-              onClick={() => updateProjectMutation.mutate({ title: editTitle, instructions: editInstructions })}
-              disabled={updateProjectMutation.isPending}
-              data-testid="button-save-project"
-            >
-              {updateProjectMutation.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                "Save Changes"
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Opened from a link, no button here has it to take focus back. */}
+      <EditProject
+        projectId={project.id}
+        open={editDialogOpen}
+        onOpenChange={setEditDialogOpen}
+        returnFocus={() => (editButton.current ?? optionsButton.current)?.focus()}
+      />
       
       {/* Share sheet: review links to one take (#19) */}
       <ShareSheet open={shareDialogOpen} onOpenChange={setShareDialogOpen} projectId={projectId} />

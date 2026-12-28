@@ -41,6 +41,7 @@ import { isSuperAdmin } from "@/components/admin/api";
 const Studio = lazyRoute(() => import("@/pages/studio"));
 // Each of these loads when it is opened, so the other pages do not carry it.
 const RenderQueue = lazyRoute(() => import("@/pages/render-queue"));
+const ProjectPage = lazyRoute(() => import("@/pages/project"));
 const ProjectDetail = lazyRoute(() => import("@/pages/project-detail"));
 const FilesPage = lazyRoute(() => import("@/pages/files"));
 const TasksPage = lazyRoute(() => import("@/pages/tasks"));
@@ -114,7 +115,8 @@ function Router() {
         <Route path="/projects/:id/estimates">
           <Suspense fallback={<p role="status" className="p-8">Opening project estimates…</p>}><ProjectEstimates /></Suspense>
         </Route>
-        <Route path="/projects/:id"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening the project…</p>}><ProjectDetail /></Suspense></Route>
+        <Route path="/projects/:id/conversations"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening the project…</p>}><ProjectDetail /></Suspense></Route>
+        <Route path="/projects/:id"><Suspense fallback={<p role="status" className="p-6 text-sm">Opening the project…</p>}><ProjectPage /></Suspense></Route>
         <Route path="/studio/:id">
           <Suspense
             fallback={
