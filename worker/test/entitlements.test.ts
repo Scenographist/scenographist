@@ -208,6 +208,7 @@ const FREE = new Set([
   "POST /api/admin/users/:userId/plan-overrides",
   "POST /api/admin/users/:userId/plan-overrides/:overrideId/remove",
   "POST /api/admin/users/:userId/end-access",
+  "POST /api/admin/world-copies",
   "POST /api/logout",
   "POST /api/client-errors",
   // Paying. A plan never stops an account from buying, changing or cancelling one.
@@ -223,6 +224,8 @@ const FREE = new Set([
   "DELETE /api/mcp",
   "PUT /api/host-files/:token/:name",
   // Writing, editing, restoring and deleting one's own work.
+  // Reads a written request and says what it asks for. It starts, prices and stores nothing.
+  "POST /api/requests",
   "POST /api/tasks",
   "POST /api/breakdowns/manual",
   "POST /api/breakdowns/deterministic",
