@@ -68,3 +68,20 @@ test("missing Studio and Review chunks hold the tab until an explicit reload", a
     await anonymous.close();
   }
 });
+
+test("a missing page file leaves the other pages usable without a reload", async ({ context, page }) => {
+  await fixtureOwner(context, "release-chunk-others");
+  await page.route(/\/assets\/tasks-[^/]+\.js$/i, (route) => route.abort("failed"));
+  await page.goto("/tasks");
+  const failed = page.getByRole("heading", { name: "This view could not load" });
+  await expect(failed).toBeVisible();
+  await page.evaluate(() => { (window as unknown as { sameTab?: boolean }).sameTab = true; });
+  await page.getByTestId("link-logo").click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(failed).toHaveCount(0);
+  await expect(page.getByRole("main")).toBeVisible();
+  await page.goBack();
+  await expect(failed).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reload page" })).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { sameTab?: boolean }).sameTab)).toBe(true);
+});

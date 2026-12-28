@@ -1,8 +1,10 @@
 import { cleanup, render, screen } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { Suspense } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CLIENT_ERROR_LIMITS, CLIENT_ERROR_PATH } from "@shared/client-error";
 import { resetClientErrorReports } from "@/lib/report-client-error";
-import { ErrorBoundary } from "./error-boundary";
+import { ErrorBoundary, lazyRoute } from "./error-boundary";
 
 function Crash({ message }: { message: string }): never {
   throw new TypeError(message);
@@ -72,4 +74,27 @@ it("never sends the first half of a value the limit cuts through", () => {
   }
   expect(sentReports()).toHaveLength(3);
   for (const { body } of sentReports()) expect(body.message).not.toContain("sk_live");
+});
+
+const Gone = lazyRoute<() => null>(() => Promise.reject(new Error("offline")));
+const at = (path: string) => (
+  <ErrorBoundary resetKey={path}><Suspense fallback="Opening">{path === "/gone" ? <Gone /> : <p>Page {path}</p>}</Suspense></ErrorBoundary>
+);
+
+it("a page that could not load does not take the others with it, and is reported once", async () => {
+  const view = render(at("/gone"));
+  await screen.findByRole("heading", { name: "This view could not load" });
+  view.rerender(at("/gone"));
+  expect(screen.getByRole("button", { name: "Reload page" })).toBeTruthy();
+  view.rerender(at("/scenes"));
+  expect(screen.getByText("Page /scenes")).toBeTruthy();
+  // Its file is still missing, so going back says so again instead of waiting for ever.
+  view.rerender(at("/gone"));
+  expect(await screen.findByRole("button", { name: "Reload page" })).toBeTruthy();
+  expect(sentReports().map(({ body }) => body.message)).toEqual(["offline"]);
+});
+
+it("every page that loads on demand offers a reload when its file is missing", () => {
+  // React keeps a failed plain lazy() import, so "Try Again" could never work for it.
+  expect(readFileSync("client/src/App.tsx", "utf8")).not.toMatch(/(?<![A-Za-z])lazy\(/);
 });
