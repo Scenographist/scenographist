@@ -32,13 +32,13 @@ export function fromHalf(h: number): number {
   return s * (1 + m / 1024) * 2 ** (e - 15);
 }
 
-const attr = (name: string, type: string, value: Buffer) => {
+export const attr = (name: string, type: string, value: Buffer) => {
   const head = Buffer.from(`${name}\0${type}\0`, 'latin1'), size = Buffer.alloc(4);
   size.writeInt32LE(value.length);
   return Buffer.concat([head, size, value]);
 };
-const i32s = (...v: number[]) => { const b = Buffer.alloc(4 * v.length); v.forEach((x, i) => b.writeInt32LE(x, i * 4)); return b; };
-const f32s = (...v: number[]) => { const b = Buffer.alloc(4 * v.length); v.forEach((x, i) => b.writeFloatLE(x, i * 4)); return b; };
+export const i32s = (...v: number[]) => { const b = Buffer.alloc(4 * v.length); v.forEach((x, i) => b.writeInt32LE(x, i * 4)); return b; };
+export const f32s = (...v: number[]) => { const b = Buffer.alloc(4 * v.length); v.forEach((x, i) => b.writeFloatLE(x, i * 4)); return b; };
 const CHANNELS = ['B', 'G', 'R'] as const; // alphabetical, as OpenEXR stores them
 
 export function writeExr(linear: Float32Array, width: number, height: number, text: Record<string, string> = {}): Uint8Array {
@@ -71,9 +71,8 @@ export function writeExr(linear: Float32Array, width: number, height: number, te
   return out;
 }
 
-export interface ExrImage { width: number; height: number; dataWindow: number[]; displayWindow: number[]; channels: string[]; compression: number; text: Record<string, string>; linear: Float32Array }
-/** Bounded reader for flat, uncompressed RGB HALF scanlines. */
-export function readExr(bytes: Uint8Array): ExrImage {
+/** The attributes of a flat scanline file. `off` is where the line offset table starts. */
+export function readExrHeader(bytes: Uint8Array) {
   if (bytes.byteLength > 64 * 1024 * 1024) throw new Error('EXR exceeds the render byte budget');
   const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (b.length < 8 || b.readUInt32LE(0) !== 20000630) throw new Error('Not an OpenEXR file');
@@ -105,6 +104,13 @@ export function readExr(bytes: Uint8Array): ExrImage {
       throw new Error(`Invalid EXR ${name}`);
     return entry.value;
   };
+  return { b, off, attributes: a, attrValue };
+}
+
+export interface ExrImage { width: number; height: number; dataWindow: number[]; displayWindow: number[]; channels: string[]; compression: number; text: Record<string, string>; linear: Float32Array }
+/** Bounded reader for flat, uncompressed RGB HALF scanlines. */
+export function readExr(bytes: Uint8Array): ExrImage {
+  const { b, off, attributes: a, attrValue } = readExrHeader(bytes);
   const box = (name: string) => {
     const value = attrValue(name, 'box2i', 16);
     return [0, 1, 2, 3].map(k => value.readInt32LE(k * 4));

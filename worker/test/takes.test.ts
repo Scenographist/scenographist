@@ -154,6 +154,20 @@ describe("restore, approve and rename", () => {
     expect((await requestAs(user, `/api/takes/${saved.id}/restore`, json("POST", { baseRevision: -1 }))).status).toBe(400);
   });
 
+  it("a branch chosen for an older revision is refused and changes nothing", async () => {
+    const [first] = (await list()).body!.takes;
+    await edit(user, scene.id, [{ type: "add", object: truss() }]);
+    const before = await getScene(user, scene.id), takes = (await list()).body!.takes;
+    const branch = (body: unknown) => requestAs(user, `/api/takes/${first.id}/branch`, json("POST", body));
+    const refused = await branch({ baseRevision: before.revision - 1 });
+    expect(refused.status).toBe(409);
+    // The same refusal answers Restore and Branch, so it names neither.
+    expect(((await refused.json()) as { error: string }).error).toBe("The working scene changed after you chose this take");
+    expect(await getScene(user, scene.id)).toEqual(before);
+    expect((await list()).body!.takes).toEqual(takes);
+    expect((await branch({ baseRevision: before.revision })).status).toBe(201);
+  });
+
   it("the current take of a scene with a changed locked object is refused with the violation", async () => {
     await edit(user, scene.id, [{ type: "add", object: truss() }]);
     const saved = await save();

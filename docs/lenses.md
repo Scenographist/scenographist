@@ -160,9 +160,15 @@ snap, and LOD keys per object.
 - **Line of sight:** click two points on the plan. Each eye stands at eye
   height above the walkable surface under it; the result reads "Clear" or
   "Blocked by" the objects in the way, which are outlined.
-- **Walk mode:** WASD to move, Q/E or arrows to turn, Shift to run, Esc to
-  stop. The capsule steps up anything no higher than the step height and is
-  stopped by anything taller. A minimap shows the path; its length and time
+- **Walk mode:** WASD to move, Q/E or arrows to turn, drag the 3D view or Page
+  Up and Page Down to look, Shift to run, J or Space to jump, F to select what
+  is ahead within 2.5 m, Esc to stop. Guided walk uses the same controller
+  (`shared/lens/games/play.ts`, `walk-controller.ts`). Space presses a button
+  that has the focus, so J always jumps. The capsule steps up anything no higher
+  than the step height and is stopped by anything taller. At run speed a jump
+  clears a gap, edge to edge, up to the jump distance, and rises to the jump
+  height; gravity follows from those two and the run speed. Stairs are walked
+  step by step here, while the exported collider is still one box. A minimap shows the path; its length and time
   at run speed are reported.
 - **Budget strip:** triangles, materials, texture memory and draw calls for
   the target platform. Measured in the browser from loaded geometry.
