@@ -25,6 +25,42 @@ shows Current/Approved on tiles, a selected count, Clear and an explicit Compare
 selected that explains why it is off; Compare has compact A/B pickers, a
 difference count, an overlay colour legend and Home/End on the wipe.
 
+`POST /api/takes/:id/scene` with `{ requestId, title }` starts a separate scene
+from a take, in the same project. The take and its scene are only read. The new
+scene starts at revision 0 with the take's content as its Take 1; its files are
+referenced, not copied. It does not get review links, comments, the approval,
+saved viewpoints, jobs, export or CAD history, or the brief. A world that was
+still being generated when the take was saved is not shown as generating in the
+new scene. The request uses the receipt of `docs/free-scene-creation.md`: the same
+`requestId` returns the same scene, even after the take's own scene is deleted, a changed request is refused (409), and
+`GET /api/scene-creations/:requestId` answers after a lost reply. A take that
+breaks today's scene rules or limits is refused (422) and nothing is written.
+Separate design… on a take's row asks for it. It says that this scene does not
+change and what is not carried over, then offers to open the new scene; it never
+opens it by itself. One request id is kept in the tab (`separate-design:<take id>`)
+until the server answers, so trying again after a lost reply, a closed panel or a
+reload gives the same scene. After a refusal (400, 409, 422) the name can be changed
+and a new request sent. A 409 can also mean that the scene was made and has been
+deleted since, so only the server's sentence is shown for it.
+
+Compare… on a take's row opens it against the current take, and the current take
+against the scene as it is now. Either side can be changed, and the contact sheet
+still picks two takes. "The scene as it is now" is the document on screen, with
+edits that are not saved yet, and is compared in the browser; components and
+sightlines need two takes. The plan draws outlines in place: the first side dashed,
+the second filled, and an arrow with the distance for a piece that moved across the
+floor. Moves and sizes under 5 cm are not listed, so "Only … differ" and "Nothing
+differs" are said only when the two documents are otherwise equal. A change to the
+scene's own size is said in the sentence and listed first.
+
+History lists what `GET /api/scenes/:id/ops` still holds: at most the last 100
+changes, fewer when they are large. It says where the list starts. Rows that only
+set the Current and Approved marks are left out, and "Saved as Take N" stands beside
+a change only when that take was saved at that revision. A take saved at a left-out
+row stands beside the change before it, with its own revision. A restore names its
+take only when the mark after it moved nothing but Current. It does not say which
+session or person made a change.
+
 The command rail pickers move with ↑ ↓ and pick with Enter; Escape closes a
 picker, then cancels planning (a late response is ignored), then clears the card.
 A failed propose keeps the text and the previous card (labelled as kept) and

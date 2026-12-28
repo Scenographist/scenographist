@@ -47,6 +47,7 @@ import billingRoutes from "./routes/billing";
 import generationRoutes from "./routes/generation";
 import dressRoutes from "./routes/dress";
 import takeRoutes from "./routes/takes";
+import sceneFromTakeRoutes from "./routes/scene-from-take";
 import publicationRoutes from "./routes/publications";
 import { createCommandRoutes } from "./routes/commands";
 import worldRoutes from "./routes/worlds";
@@ -213,6 +214,7 @@ export function createApp(
   app.route("/", materialRoutes);
   app.route("/", dressRoutes);
   app.route("/", takeRoutes);
+  app.route("/", sceneFromTakeRoutes);
   app.route("/", publicationRoutes);
   app.route("/", createCommandRoutes(commandModel));
   app.route("/", worldRoutes);
