@@ -65,8 +65,8 @@ class Scenes(unittest.TestCase):
         self.assertEqual((path, authorization, body["method"], body["params"]["name"]), ("/api/mcp", f"Bearer {TOKEN}", "tools/call", "list_scenes"))
 
     def test_the_address_and_tool_are_the_workers_own(self):
-        server = (support.ROOT / "worker/services/mcp/server.ts").read_text()
-        self.assertIn('name: "list_scenes"', server)
+        tools = (support.ROOT / "worker/services/mcp/tools.ts").read_text()
+        self.assertIn('name: "list_scenes"', tools)
         self.assertIn('{ prefix: "/api/mcp", name: "bearer"', (support.ROOT / "worker/middleware/auth.ts").read_text())
 
     def test_a_refused_token_never_appears_in_the_message(self):
