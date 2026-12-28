@@ -14,10 +14,13 @@ import { diagnose, type Problem, type Rule } from "./constraint-diagnosis";
 import { resized, restingHeight } from "./resize";
 import { boxesOverlap, mayCollide, objectBox, outsideBounds, takesBounds, type Scene, type SceneObject, type SceneOp } from "./scene";
 import { spatialMetres } from "./spatial-intent";
-import { writeLength } from "./spatial-meaning";
-import { workspacePlan, type WorkspaceAction } from "./workspace-edit";
+import { EIGHTH_M, inFeet, writeFeet, writeLength } from "./spatial-meaning";
+import { offsetMeaning, workspacePlan, type WorkspaceAction } from "./workspace-edit";
 
-/** `op` is the change itself, so the plan can draw it. Apply plans the action again. */
+/**
+ * `op` is the change itself, so the plan can draw it. Apply plans the action again.
+ * `after` is the new value; for a move in a direction it is the distance as it was asked for.
+ */
 export interface WorkspaceAlternative { action: WorkspaceAction; after: number; op: SceneOp }
 export type WorkspaceHelp =
   | { state: "alternatives"; requested: number; alternatives: WorkspaceAlternative[] }
@@ -36,7 +39,7 @@ export type WorkspaceHelp =
   | { state: "unknown"; requirements: string[] }
   /** The search ran out before it could answer. */
   | { state: "inconclusive" }
-  /** This kind of change moves along more than one axis, so no other value was tried. */
+  /** A size of a tilted object whose centre does not move the way the requirements are measured. */
   | { state: "not-searched" };
 
 const BUDGET = 4_000;
@@ -45,19 +48,45 @@ const PASSES = 100;
 const LIMIT = 10_000_000_000;
 const um = (metres: number) => Math.round(metres * 1e6);
 
-type Target = { before: number; after: number; field: "x" | "y" | "z" | "width" | "depth"; min: number; max: number; write: (after: number) => number;
+type Target = { before: number; after: number; field: "x" | "y" | "z" | "width" | "depth" | "along"; min: number; max: number; write: (after: number) => number;
   /** A height is searched as the centre it gives, `base + height / 2`, because the base stays where it is. */
   base?: number;
+  /** The plan reports a distance between centres; the search uses the distance as asked, such as a gap. This is the difference. */
+  shift?: number;
   /** The object as it would be at this value, in metres. */
   place: (after: number) => SceneObject };
 
 /** The one number this action changes, its allowed range in micrometres, and how to say a new result in the action's own terms. */
 function targetOf(scene: Scene, action: WorkspaceAction): Target | null {
-  // A move in a direction can change two axes at once, so no single number can be searched.
-  if (action.kind === "offset") return null;
   const o = scene.objects.find(x => x.id === action.target), metres = spatialMetres(action.quantity);
   if (!o || metres === null) return null;
   const bounded = takesBounds(o.kind), { bounds } = scene;
+  if (action.kind === "offset") {
+    const plan = offsetMeaning(scene, action);
+    if (plan.state === "clarify") return null;
+    // Every distance puts the object somewhere on one straight line.
+    const { from, to, world } = plan.meaning, line = world!, start = scene.objects.find(x => x.id === action.anchor)?.position ?? from;
+    const along = (p: typeof from) => (p.x - start.x) * line.x + (p.y - start.y) * line.y + (p.z - start.z) * line.z;
+    const shift = along(to) - metres;
+    const place = (value: number): SceneObject => ({ ...o, position: { x: to.x + (value - metres) * line.x, y: to.y + (value - metres) * line.y, z: to.z + (value - metres) * line.z } });
+    let min = action.measure === "clear-gap" ? 0 : 1, max = LIMIT;
+    if (bounded) {
+      const box = objectBox(place(metres)), low = { x: -bounds.width / 2, y: 0, z: -bounds.depth / 2 }, high = { x: bounds.width / 2, y: bounds.height, z: bounds.depth / 2 };
+      for (const k of ["x", "y", "z"] as const) {
+        if (Math.abs(line[k]) < 1e-9) {
+          // The line never comes inside on this axis.
+          if (box.min[k] < low[k] - 1e-6 || box.max[k] > high[k] + 1e-6) max = -1;
+          continue;
+        }
+        const ends = [(low[k] - box.min[k]) / line[k], (high[k] - box.max[k]) / line[k]];
+        // Turned round for a line that runs the other way. An object too big for the venue keeps its first end above its second.
+        if (line[k] < 0) ends.reverse();
+        min = Math.max(min, Math.ceil((metres + ends[0]) * 1e6 - 1e-3));
+        max = Math.min(max, Math.floor((metres + ends[1]) * 1e6 + 1e-3));
+      }
+    }
+    return { before: along(from) - shift, after: metres, field: "along", min, max, write: after => after, shift, place };
+  }
   if (action.kind === "resize") {
     const before = o.size[action.axis], delta = action.mode === "delta";
     const turned = Object.values(o.rotation).some(r => r % 360 !== 0);
@@ -94,10 +123,9 @@ export function workspaceHelp(scene: Scene, action: WorkspaceAction): WorkspaceH
   const plan = workspacePlan(scene, action);
   if (plan.state !== "blocked") return null;
   if (plan.violations.some(v => v.code === "object-locked" || v.code === "structure-locked")) return { state: "locked" };
-  if (action.kind === "offset") return { state: "not-searched" };
   const target = targetOf(scene, action);
   if (!target) return null;
-  const { before, after: requested, field, min, max, base, place } = target;
+  const { before, after: requested, field, min, max, base, place, shift = 0 } = target;
   const placed = (value: number) => base === undefined ? value : base + value / 2;
 
   const parsed = authoringRules.safeParse(scene.settings[AUTHORING_REQUIREMENTS] ?? []);
@@ -120,7 +148,8 @@ export function workspaceHelp(scene: Scene, action: WorkspaceAction): WorkspaceH
     return r.kind === "minimum-width" ? { ...base, kind: "size", object: r.object, size: "width" } : { ...base, kind: "centre-distance", objects: r.objects };
   });
   const search = (from: number, to: number, asked: number) => {
-    if (!rules.length) return { state: "feasible" as const, value: asked };
+    // On a line in any direction, the requirements are treated below like objects in the way.
+    if (!rules.length || field === "along") return { state: "feasible" as const, value: asked };
     const low = Math.ceil(placed(from)), high = Math.floor(placed(to));
     if (low > high) return { state: "inconclusive" as const };
     const near = Math.min(high, Math.max(low, Math.round(placed(asked))));
@@ -140,20 +169,26 @@ export function workspaceHelp(scene: Scene, action: WorkspaceAction): WorkspaceH
   // Everything that can be in the way: the boundary (null) and the objects the scene checks this one against.
   const boundary = takesBounds(o.kind);
   const siblings = scene.objects.filter(x => x.id !== o.id && mayCollide(o, x)).map(x => ({ name: x.name, box: objectBox(x) }));
-  type Obstacle = (typeof siblings)[number] | null;
+  type Obstacle = (typeof siblings)[number] | { rule: string } | null;
+  // Two centres are too close over one unbroken stretch of a line. A width does not change along it.
+  const spacing = field === "along" ? parsed.data.map(r => ({ rule: r.id })) : [];
+  const falls = (rule: string, placedAt: SceneObject) => assessAuthoringRules({ settings: scene.settings, objects: scene.objects.map(x => x.id === o.id ? placedAt : x) })
+    .rules.some(r => r.ruleId === rule && r.status !== "satisfied");
   const hits = (obstacle: Obstacle, value: number) => {
-    const box = objectBox(place(value / 1e6));
+    const at = place(value / 1e6);
+    if (obstacle && "rule" in obstacle) return falls(obstacle.rule, at);
+    const box = objectBox(at);
     return obstacle ? boxesOverlap(box, obstacle.box) : boundary && outsideBounds(box, scene.bounds);
   };
   const inTheWay = new Set<string>(), unmet = new Set<string>();
   /** The first value from `value` towards `limit` that nothing is in the way of, or null when there is none. */
   const clear = (value: number, limit: number): number | null => {
     for (;;) {
-      const blocking = ([null, ...siblings] as Obstacle[]).filter(x => hits(x, value));
+      const blocking = ([null, ...siblings, ...spacing] as Obstacle[]).filter(x => hits(x, value));
       if (!blocking.length) return value;
       let next = value;
       for (const obstacle of blocking) {
-        if (obstacle) inTheWay.add(obstacle.name);
+        if (obstacle) "rule" in obstacle ? unmet.add(obstacle.rule) : inTheWay.add(obstacle.name);
         if (hits(obstacle, limit)) return null;
         // It is in the way at `inside` and not at `outside`, and there is one edge between them.
         let inside = value, outside = limit;
@@ -181,21 +216,28 @@ export function workspaceHelp(scene: Scene, action: WorkspaceAction): WorkspaceH
     return { state: "inconclusive" as const };
   };
 
+  // A request in feet is answered in feet. Its steps count from where the number as written is zero,
+  // so a distance or a change comes out whole. `write` only shifts the value and may turn it round.
+  const feet = inFeet(action.quantity), eighth = um(EIGHTH_M), zero = um(-target.write(0) * (target.write(1) - target.write(0)));
   const alternatives: WorkspaceAlternative[] = [], refused = new Set<string>();
   let keepsCurrent = false, undecided = false;
   for (const [from, to, outward] of [[min, start, Math.floor], [start, max, Math.ceil]] as const) {
     const hit = closest(from, to, outward === Math.floor);
     if (hit.state === "inconclusive") undecided = true;
     if (hit.state !== "feasible") continue;
-    // A whole millimetre is easier to build to. The exact value is the fallback.
-    for (const value of [outward(hit.value / 1000) * 1000, hit.value]) {
+    // A whole millimetre, or eighth of an inch, is easier to build to. The exact value is the fallback.
+    const millimetre = outward(hit.value / 1000) * 1000;
+    for (const [value, write] of [
+      ...(feet ? [[outward((hit.value - zero) / eighth) * eighth + zero, writeFeet] as const] : []),
+      [millimetre, writeLength] as const, [hit.value, writeLength] as const,
+    ]) {
       if (value < from || value > to) continue;
       const after = value / 1e6;
       if (Math.abs(after - before) <= 1e-6) { keepsCurrent = true; break; }
-      const next: WorkspaceAction = { ...action, quantity: { ...action.quantity, text: writeLength(target.write(after), action.quantity.locale), evidence: "checked-alternative" } };
+      const next: WorkspaceAction = { ...action, quantity: { ...action.quantity, text: write(target.write(after), action.quantity.locale), evidence: "checked-alternative" } };
       const checked = workspacePlan(scene, next);
-      if (checked.state === "ready" && Math.abs(checked.after - after) < 1e-6) {
-        if (!alternatives.some(a => Math.abs(a.after - checked.after) < 1e-6)) alternatives.push({ action: next, after: checked.after, op: checked.op });
+      if (checked.state === "ready" && Math.abs(checked.after - shift - after) < 1e-6) {
+        if (!alternatives.some(a => Math.abs(a.after + shift - checked.after) < 1e-6)) alternatives.push({ action: next, after: checked.after - shift, op: checked.op });
         break;
       }
       if (checked.state === "blocked") checked.violations.forEach(v => refused.add(v.message));
@@ -208,6 +250,7 @@ export function workspaceHelp(scene: Scene, action: WorkspaceAction): WorkspaceH
   if (undecided) return { state: "inconclusive" };
   const named = (ids: Iterable<string>) => Array.from(ids, id => parsed.data.find(r => r.id === id)!.requirement);
   if (inTheWay.size) return { state: "in-the-way", objects: Array.from(inTheWay), requirements: named(unmet) };
+  if (field === "along") return unmet.size ? { state: "conflict", requested, requirements: named(unmet) } : { state: "inconclusive" };
   const whole = search(min, max, start);
   if (whole.state !== "infeasible") return { state: "inconclusive" };
   return { state: "conflict", requested, requirements: named(whole.conflict) };
