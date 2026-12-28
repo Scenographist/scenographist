@@ -18,6 +18,7 @@ import {
 } from "../services/modelContract";
 import { callSceneTool, type FrozenScene } from "../services/modelSceneTools";
 import { firstPartyBreakdownModel, firstPartyCommandModel, type ModelService } from "../services/modelService";
+import { MODEL_INPUT_BYTES } from "../services/model-input";
 import type { PlanRow } from "../services/sceneCommands";
 import { sha256Hex } from "../../shared/export/take-publication";
 import type { Breakdown } from "../../shared/breakdown";
@@ -149,6 +150,7 @@ describe("the command rail with a first-party model", () => {
     expect((await getScene(user, scene.id)).revision).toBe(scene.revision);
     const [sent] = requests;
     expect(sent.scene).toMatchObject({ sceneId: scene.id, baseRevision: scene.revision });
+    expect(sent.tools).toHaveLength(4);
     expect(sent.caller).toEqual({ accountId: expect.any(String), projectId: scene.projectId, sessionId: null });
     expect(sent.context.find((c) => c.ref === "instruction")?.text).toBe("lower the ring truss by 1.5 m");
     expect(JSON.parse(sent.context.find((c) => c.ref === "scene-tools")!.text).mentions).toEqual(["truss"]);
@@ -157,6 +159,31 @@ describe("the command rail with a first-party model", () => {
   it("the plan is checked against the scene, whatever the model claims", async () => {
     answer = JSON.stringify({ calls: [{ tool: "move", input: { id: "truss", position: { x: 0, y: 900, z: 0 } } }, { tool: "move", input: { id: "gone", position: { x: 0, y: 1, z: 0 } } }] });
     expect((await propose()).body.rows.map((r) => r.kind)).toEqual(["blocked", "blocked"]);
+  });
+
+  it("shows an object of a large scene in full before it may be changed, within the byte limit", async () => {
+    const riser = (i: number) => primitive("platform", `riser-${`${i}`.padStart(40, "0")}`, { name: `Riser ${i}`, position: { x: 1 + (i % 25) / 3, y: 2, z: -3 + Math.floor(i / 25) / 3 }, size: { width: 0.1, depth: 0.1, height: 0.1 } });
+    for (let from = 0; from < 300; from += 100)
+      expect((await edit(user, scene.id, Array.from({ length: 100 }, (_, i) => ({ type: "add" as const, object: riser(from + i) })))).status).toBe(200);
+    scene = await getScene(user, scene.id);
+    const target = riser(7).id;
+    const guess = JSON.stringify({ calls: [{ tool: "move", input: { id: target, position: { x: 0, y: 1, z: 5 } } }] });
+    for (const first of [guess, JSON.stringify({ calls: [], read: [target] })]) {
+      requests = [];
+      answer = first;
+      change = (r) => ((answer = guess), r); // for the second look
+      expect(await propose()).toMatchObject({ status: 200, body: { rows: [{ kind: "operation", objectId: target }] } });
+      const shown = requests.map((r) => JSON.parse(r.context.find((c) => c.kind === "scene")!.text) as FrozenScene);
+      expect(shown.map((s) => s.objects.map((o) => o.id).sort())).toEqual([["truss"], [target, "truss"].sort()]);
+      for (const r of requests) {
+        expect(r.scene).toMatchObject({ sceneId: scene.id, baseRevision: scene.revision });
+        expect(r.caller.projectId).toBe(scene.projectId);
+        // Questions about the scene would be answered from the part that was sent.
+        expect([r.tools, r.budget.maxToolCalls]).toEqual([[], 0]);
+        const texts = [...r.context.map((c) => c.text), r.output.schemaText];
+        expect(texts.reduce((sum, t) => sum + new TextEncoder().encode(t).byteLength, 0)).toBeLessThanOrEqual(MODEL_INPUT_BYTES);
+      }
+    }
   });
 
   it("accepts a receipt that the scene confirms, and refuses one that it does not", async () => {
