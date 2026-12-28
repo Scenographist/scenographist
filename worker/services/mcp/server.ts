@@ -13,7 +13,7 @@
 import type { Env, Variables } from "../../env";
 import type { Scene, SceneLog } from "../../../shared/scene";
 import {
-  callTarget,
+  callRefs,
   findTool,
   sceneTools,
   toolCallSchema,
@@ -357,7 +357,8 @@ async function runCalls(caller: Caller, sceneId: string, calls: ToolCall[]) {
       sceneId,
       tokenId: caller.token.id,
       clientKind: caller.token.clientKind,
-      calls,
+      // As previewed: a placed piece keeps the place it was shown at, whatever is approved with it or changes later.
+      calls: planned.map((r) => r.call),
       rows: planned,
       revision: scene.revision,
     });
@@ -482,7 +483,7 @@ async function callTool(
         baseRevision,
         currentRevision: scene.revision,
       });
-    const touched = [...new Set(calls.map((c) => callTarget(c.input)).filter((v): v is string => !!v))];
+    const touched = [...new Set(calls.flatMap((c) => callRefs(c.input)))];
     const conflicts: { objectId: string; objectName: string }[] = [];
     if (baseRevision < scene.revision)
       for (const objectId of touched)

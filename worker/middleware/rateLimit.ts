@@ -4,8 +4,9 @@
  * Two things this fixes versus the Express version:
  *
  *  1. That limiter kept counters in a per-process Map, so they reset on every
- *     restart and were not shared across instances. These bindings are enforced
- *     at the edge across every colo.
+ *     restart. These bindings survive one. Each Cloudflare location counts for
+ *     itself and not to the unit, so they slow abuse down; they are not an
+ *     exact quota. An exact limit is counted in the database.
  *  2. It derived the client IP from the `X-Forwarded-For` header, which a
  *     client can simply set to a fresh value per request to get a new bucket.
  *     `cf-connecting-ip` is stamped by Cloudflare itself and cannot be spoofed
@@ -31,9 +32,9 @@ export type LimiterName =
 
 /**
  * Prefixes that never spend the global RL_DEFAULT budget; each applies its own
- * limiter instead (review links key by link id + IP, MCP by user).
+ * limiter instead (review links key by link id + IP, MCP and the live channel by user).
  */
-export const DEFAULT_LIMIT_EXEMPT = ["/api/review/", "/api/mcp"];
+export const DEFAULT_LIMIT_EXEMPT = ["/api/review/", "/api/mcp", "/api/feed"];
 
 export function exemptFromDefaultLimit(pathname: string) {
   return DEFAULT_LIMIT_EXEMPT.some(
@@ -42,6 +43,9 @@ export function exemptFromDefaultLimit(pathname: string) {
       (p.endsWith("/") || pathname.length === p.length || pathname[p.length] === "/"),
   );
 }
+
+/** The window of every limiter in wrangler.toml. After it, a request has room again. */
+export const PERIOD_SECONDS = 60;
 
 /**
  * `scope` gives a route its own counters inside a shared limiter, so it has
@@ -58,10 +62,10 @@ export function rateLimit(binding: LimiterName, scope?: string) {
 export async function countRequest(c: Context<AppEnv>, binding: LimiterName, scope?: string) {
   const limiter = c.env[binding as keyof Env] as Env["RL_DEFAULT"] | undefined;
 
-  // Local and test configurations may run without the binding. In production
-  // a missing one is a release mistake: refuse rather than run without a limit.
+  // Only local development and tests may run without the binding. Anywhere else a
+  // missing one is a release mistake: refuse rather than run without a limit.
   if (!limiter?.limit) {
-    if (c.env.ENVIRONMENT === "production") {
+    if (!["development", "test"].includes(c.env.ENVIRONMENT)) {
       console.error(`Rate limiter ${binding} is not bound`);
       throw serviceUnavailable("This is not available right now. Please try again later.");
     }
@@ -82,6 +86,7 @@ export async function countRequest(c: Context<AppEnv>, binding: LimiterName, sco
   const { success } = await limiter.limit({ key: `${binding}:${scope ? `${scope}:` : ""}${key}` });
   if (!success) {
     // Counted by limiter name only (#127); the key never leaves this function.
+    c.header("Retry-After", String(PERIOD_SECONDS));
     // A scoped route is not counted: the count would read as the routes it
     // shares the limiter with (the admin overview shows RL_AUTH as refused
     // sign-ins), and the table accepts no other names.

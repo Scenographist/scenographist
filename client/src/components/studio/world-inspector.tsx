@@ -29,6 +29,7 @@ import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { uploadFailure } from "@/lib/upload-failure";
 import { apiRequest } from "@/lib/queryClient";
 import { outcomeUnknown, refusalDetails, serverReason } from "@/lib/request-reason";
+import { useCapability } from "@/hooks/use-assistance-availability";
 import { registerShortcut } from "@/lib/shortcuts";
 import { formatLength } from "@/lib/units";
 import { postAsset } from "@/lib/post-asset";
@@ -101,7 +102,11 @@ export function WorldInspector({
 }) {
   const params = object.params as WorldParams;
   const client = useQueryClient();
-  const [source, setSource] = useState<WorldSource>(params.source);
+  // The server's date decides, not this computer's (#1111).
+  const generation = useCapability("generation.world.worldlabs");
+  const ended = generation?.reason === "provider_ended";
+  const [picked, setSource] = useState<WorldSource>(params.source);
+  const source = ended ? "scan" : picked;
   const [prompt, setPrompt] = useState(params.prompt ?? "");
   const [quality, setQuality] = useState(params.quality);
   const [referenceKey, setReferenceKey] = useState<string | null>(null);
@@ -191,8 +196,14 @@ export function WorldInspector({
         {BAKED_LIGHTING}
       </p>
 
+      {ended && (
+        <p role="note" className="text-xs text-muted-foreground" data-testid="world-ended">
+          {generation.message}
+          {params.source !== "scan" && params.state === "succeeded" ? " Adding a scan here replaces this world." : ""}
+        </p>
+      )}
       <div role="radiogroup" aria-label="World source" className="flex flex-wrap gap-1">
-        {SOURCES.map((s) => (
+        {SOURCES.filter((s) => !ended || s.id === "scan").map((s) => (
           <button
             key={s.id}
             role="radio"
@@ -298,7 +309,7 @@ export function WorldInspector({
       {params.state === "failed" && (
         <div className="text-xs border border-destructive p-2 space-y-2" data-testid="world-failed">
           <p>{!jobs.data ? "Not finished" : latestFailed?.reconciliationRequired ? "Result not known" : "Generation failed"}: {params.error ?? "no reason given"}</p>
-          {latestFailed && !latestFailed.reconciliationRequired && (
+          {!ended && latestFailed && !latestFailed.reconciliationRequired && (
             <Button size="sm" variant="outline" disabled={disabled || busy || unresolved || !priceReady} onClick={() => void retry(latestFailed.id)}>
               Retry{!priceVerified ? " · price unavailable" : retryPrice && !estimate.isError ? ` · ${retryPrice.credits} ${estimate.data!.unit}` : " · estimate unavailable"}
             </Button>

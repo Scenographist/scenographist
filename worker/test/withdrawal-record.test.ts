@@ -1,7 +1,7 @@
 /** #548: deletions and revocations are recorded where a database restore cannot reach them. */
 import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { adminActor, json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene } from "./scene-fixtures";
 import { DELETED_DAYS } from "../../shared/schema";
 import { sweepDeleted } from "../services/deletions";
@@ -202,7 +202,7 @@ it("records admin access that is taken away, against the person who had it", asy
       env.DB.prepare("INSERT INTO admin_grants (id, user_id, google_sub, granted_by, granted_at, reason) VALUES (?, ?, ?, ?, ?, 'test')")
         .bind(`grant-${sub}`, who.id, sub, who === user ? null : user.id, new Date().toISOString()),
     ]);
-  await revokeAdmin(env, { userId: user.id, googleSub: "sub-1", correlationId: "c" } as Parameters<typeof revokeAdmin>[1], other.id, "left");
+  await revokeAdmin(env, { ...(await adminActor(user, "sub-1")), correlationId: "c" }, other.id, "left");
   expect(await brief(other.id)).toEqual(["1 withdrawn admin-grant grant-sub-2"]);
   expect(await brief()).toEqual([]);
 });

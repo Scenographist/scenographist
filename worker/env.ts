@@ -18,6 +18,8 @@ export interface Env {
   SCENE_GRAPH: DurableObjectNamespace;
   /** Deletions and revocations, one object per account, outside D1 (#548). */
   WITHDRAWAL_LOG: DurableObjectNamespace<import("./durable/WithdrawalLog").WithdrawalLog>;
+  /** Live progress, one object per account (#1144). Absent until its release; pages then only poll. */
+  USER_FEED?: DurableObjectNamespace<import("./durable/UserFeed").UserFeed>;
   DB: D1Database;
   BUCKET: R2Bucket;
   AI: Ai;
@@ -117,6 +119,9 @@ export interface Env {
 
   /** Most bytes one account may store (#580). Unset means no limit. See services/storage-limit.ts. */
   ACCOUNT_STORAGE_LIMIT_BYTES?: string;
+
+  /** Storage the owner approved for keeping World API files (#1111), in bytes. Unset means none may be copied. See docs/world-copies.md. */
+  WORLD_COPY_MAX_BYTES?: string;
 
   /** Kill switch (#127): "off" stops request telemetry writes without a deploy. */
   TELEMETRY?: string;

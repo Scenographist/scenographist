@@ -3,7 +3,7 @@ import { Link } from "wouter";
 import { HardDrive } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { measuredBytes } from "@/lib/file-totals";
-import { formatBytes } from "@/pages/files";
+import { formatBytes } from "@/lib/format-bytes";
 import type { ProjectFile } from "@shared/files";
 import type { Project } from "@shared/schema";
 

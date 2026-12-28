@@ -1,4 +1,5 @@
 import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { drawingDocument, withDrawing } from "../../shared/drawing/document";
 import { providerGlb, providerSpz } from "./fixtures/provider-assets";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
@@ -70,6 +71,7 @@ function configure() {
   restore.push(overrideProvider("worldlabs", { termsStatus: "confirmed", checkedOn: "2026-12-04", doc: "World Labs World API" }));
   (env as { WORLDLABS_API_KEY?: string }).WORLDLABS_API_KEY = "wlt-test";
 }
+const PIXEL = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQkAAAAASUVORK5CYII="), (c) => c.charCodeAt(0));
 const create = (body: Record<string, unknown>, as = user) =>
   requestAs(as, `/api/scenes/${scene.id}/worlds`, json("POST", { source: "text", prompt: "a city at dusk", quality: "draft", ...body }));
 const jobRows = async () =>
@@ -220,6 +222,20 @@ describe("generation", () => {
       world_prompt: { type: "image", is_pano: true, image_prompt: { source: "data_base64", extension: "jpg" } },
     });
     expect((await create({ source: "image", referenceKey: `users/${other.id}/x.jpg` })).status).toBe(400);
+  });
+
+  it("sends a drawing as its picture, without its strokes, and sends nothing when they cannot be taken out (#1231)", async () => {
+    configure();
+    const key = `users/${user.id}/ref/sketch.png`, drawn = withDrawing(PIXEL, drawingDocument([], null))!;
+    await env.BUCKET.put(key, drawn, { httpMetadata: { contentType: "image/png" } });
+    expect((await create({ source: "image", referenceKey: key })).status).toBe(202);
+    await run(sent[0]);
+    expect(worldApi[0].body).toMatchObject({ world_prompt: { image_prompt: { data_base64: btoa(String.fromCharCode(...PIXEL)) } } });
+    await env.BUCKET.put(key, drawn.slice(0, -12), { httpMetadata: { contentType: "image/png" } });
+    expect((await create({ source: "image", referenceKey: key })).status).toBe(202);
+    const calls = worldApi.length;
+    await run(sent[1]);
+    expect(worldApi).toHaveLength(calls);
   });
 });
 

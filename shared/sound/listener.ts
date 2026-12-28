@@ -125,7 +125,8 @@ export function spatialise(
   const x = dot(rel, listener.right);
   const f = dot(rel, listener.forward);
   const h = Math.hypot(x, f);
-  const pan = h > EPS ? x / h : 0;
+  // Even in angle from side to side, as the Web Audio panner is, so a render matches its preview.
+  const pan = h > EPS ? (Math.atan2(x, Math.abs(f)) * 2) / Math.PI : 0;
   const gain = distanceGain(distanceM, model);
   const { left, right } = equalPowerPan(pan);
   return { distanceM, pan, gain, left: left * gain, right: right * gain };

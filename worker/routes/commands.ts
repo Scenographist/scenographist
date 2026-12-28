@@ -8,6 +8,7 @@ import { z } from "zod";
 import type { AppEnv } from "../env";
 import { parseBody } from "./projects";
 import { countRequest, rateLimit } from "../middleware/rateLimit";
+import { historyQuery } from "../db/history";
 import { ownedScene, sceneRequest } from "../services/scene";
 import { workspaceApproval, workspacePreviewInput } from "../../shared/workspace-edit";
 import { bodyLimit } from "hono/body-limit";
@@ -15,6 +16,7 @@ import {
   applyCommand,
   defaultCommandModel,
   listCommands,
+  pageCommands,
   proposeCommand,
   undoCommand,
   type CommandModel,
@@ -63,7 +65,7 @@ export function createCommandRoutes(model: CommandModel = defaultCommandModel) {
   commands.post("/api/scenes/:id/commands/propose", async (c) => {
     const input = await parseBody(await c.req.json().catch(() => null), proposeSchema);
     await ownedScene(c.env.DB, c.req.param("id"), c.get("userId"));
-    return c.json(await proposeCommand(c.env, c.get("userId"), c.req.param("id"), input, model));
+    return c.json(await proposeCommand(c.env, c.get("userId"), c.req.param("id"), input, model, c.req.raw.signal));
   });
 
   commands.post("/api/scenes/:id/commands/apply", async (c) => {
@@ -76,7 +78,9 @@ export function createCommandRoutes(model: CommandModel = defaultCommandModel) {
   });
 
   commands.get("/api/scenes/:id/commands", async (c) => {
+    const { limit, cursor } = await parseBody(c.req.query(), historyQuery);
     await ownedScene(c.env.DB, c.req.param("id"), c.get("userId"));
+    if (limit) return c.json(await pageCommands(c.env, c.get("userId"), c.req.param("id"), { limit, cursor }));
     return c.json({ commands: await listCommands(c.env, c.get("userId"), c.req.param("id")) });
   });
 

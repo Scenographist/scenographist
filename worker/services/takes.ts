@@ -1,8 +1,9 @@
 /**
- * Takes (#10). createTake is the only code that inserts a takes row; the takes
- * routes, the scene POST route, the command rail (#11) and the MCP server (#21)
- * all call it. Restore and branch go through the scene Durable Object's
- * replace entry, so validation and the lock rules run and clients are told.
+ * Takes (#10). createTake inserts a takes row for the takes routes, the scene
+ * POST route, the command rail (#11) and the MCP server (#21); ensureFirstTake
+ * does for a scene built from a parts list. Restore and branch go through the
+ * scene Durable Object's replace entry, so validation and the lock rules run
+ * and clients are told.
  */
 import type { Env } from "../env";
 import { toTake, type TakeRow } from "../db/rows";
@@ -30,7 +31,8 @@ export async function readScene(env: Env, userId: string, sceneId: string): Prom
   return response.json();
 }
 
-/** Set scene.settings.takes through the scene operation; retries once on a revision race. */
+/** Set scene.settings.takes through the scene operation; retries once on a
+ * revision race. A `change` that returns the same object writes nothing. */
 export async function setTakePointers(
   env: Env,
   userId: string,
@@ -40,7 +42,9 @@ export async function setTakePointers(
 ) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const scene = await readScene(env, userId, sceneId);
-    const value = change(takesSettings(scene));
+    const current = takesSettings(scene);
+    const value = change(current);
+    if (value === current) return scene;
     const response = await writeScene(
       env,
       userId,
@@ -104,6 +108,32 @@ export async function createTake(
   return getTake(env, userId, id, false);
 }
 
+/**
+ * Take 1 for a scene built from a parts list, so its first command can be
+ * undone. Only at the first saved version (revision 1): a later state is not
+ * where the scene started. Safe to repeat, also at the same time: the insert
+ * makes at most one take, and a repeat points the scene at a take left without
+ * its pointer. A failure is only logged, because the scene is already built.
+ */
+export async function ensureFirstTake(env: Env, userId: string, sceneId: string): Promise<void> {
+  try {
+    const scene = await readScene(env, userId, sceneId);
+    if (scene.revision !== 1) return;
+    await env.DB.prepare(
+      `INSERT INTO takes (id, scene_id, user_id, number, name, summary, snapshot, scene_revision, created_at)
+       SELECT ?, ?, ?, 1, 'Take 1', 'first take', ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM takes WHERE scene_id = ?)`,
+    )
+      .bind(takeId(), sceneId, userId, JSON.stringify(scene), scene.revision, now(), sceneId)
+      .run();
+    const first = (await env.DB.prepare("SELECT id FROM takes WHERE scene_id = ? ORDER BY number LIMIT 1")
+      .bind(sceneId)
+      .first<{ id: string }>())!;
+    await setTakePointers(env, userId, sceneId, (p) => (p.currentTakeId ? p : { ...p, currentTakeId: first.id }));
+  } catch (error) {
+    console.error(`First take of ${sceneId} not saved:`, error);
+  }
+}
+
 export async function ownedTake(env: Env, userId: string, id: string) {
   const row = await env.DB.prepare(`SELECT * FROM takes WHERE id = ? AND user_id = ? AND ${liveScene("takes.scene_id")}`)
     .bind(id, userId)
@@ -163,7 +193,7 @@ export async function restoreTake(env: Env, userId: string, id: string, baseRevi
   const snapshot = JSON.parse(take.snapshot) as Scene;
   const live = await readScene(env, userId, take.scene_id);
   if (baseRevision !== undefined && baseRevision !== live.revision)
-    throw new ApiError(409, "The working scene changed after you chose to restore", { revision: live.revision });
+    throw new ApiError(409, "The working scene changed after you chose this take", { revision: live.revision });
   const objects: SceneObjectInput[] = snapshot.objects.map(({ provenance: _p, ...o }) => o);
   const settings = { ...snapshot.settings, takes: takesSettings(live) };
   const response = await sceneRequest(
@@ -184,12 +214,12 @@ export async function restoreTake(env: Env, userId: string, id: string, baseRevi
   return readScene(env, userId, take.scene_id);
 }
 
-/** Restore the take, then save a new take as its child: a new branch. */
-export async function branchTake(env: Env, userId: string, id: string, name?: string) {
+/** Restore the take, then save a new take as its child: a new branch. `baseRevision` guards it as it does a restore. */
+export async function branchTake(env: Env, userId: string, id: string, input: { name?: string; baseRevision?: number }) {
   const take = await ownedTake(env, userId, id);
-  await restoreTake(env, userId, id);
+  await restoreTake(env, userId, id, input.baseRevision);
   return createTake(env, userId, take.scene_id, {
-    name,
+    name: input.name,
     summary: `branched from ${take.name}`,
   });
 }

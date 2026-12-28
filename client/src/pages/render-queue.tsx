@@ -1,4 +1,6 @@
 // #14: jobs grouped by scene, with per-object children, retries and cost.
+import { useLive } from "@/hooks/use-live-feed";
+import { pollEvery } from "@/lib/live-feed";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearch } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -410,6 +412,7 @@ export default function RenderQueue() {
   const search = new URLSearchParams(useSearch());
   const { toast } = useToast();
   const client = useQueryClient();
+  useLive();
   const [view, setView] = useState<"tree" | "flat">("tree");
   const [filters, setFilters] = useState<Filters>({ ...noFilters, status: search.get("status") ?? "" });
   const [cursor, setCursor] = useState<string | null>(null);
@@ -423,8 +426,8 @@ export default function RenderQueue() {
   const tree = useQuery<JobTree>({
     queryKey: [`/api/jobs/tree${query ? `?${query}` : ""}`],
     staleTime: 0,
-    // The default client never refetches; poll only while something is live.
-    refetchInterval: (q) => (q.state.data?.active ? 3000 : false),
+    // The default client never refetches. The live channel says when something changed; without it, poll.
+    refetchInterval: (q) => (q.state.data?.active ? pollEvery(3000) : false),
     enabled: view === "tree",
   });
   // The unfiltered first page gives the "of <total>" count while filters are set.
