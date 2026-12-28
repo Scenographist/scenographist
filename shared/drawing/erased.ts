@@ -22,8 +22,8 @@ function lineOf({ type, points, endPoint: end }: DrawAction): Point[] {
   return Array.from({ length: n + 1 }, (_, i) => ({ x: a.x + r * Math.cos(2 * Math.PI * i / n), y: a.y + r * Math.sin(2 * Math.PI * i / n) }));
 }
 
-/** Marks each pixel of the sheet whose middle is within `reach` of the line. */
-function mark(mask: Uint8Array, width: number, height: number, line: readonly Point[], reach: number) {
+/** Marks each pixel of the sheet whose middle is within `reach` of the line, and each row that gains one as stale. */
+function mark(mask: Uint8Array, stale: Uint8Array, width: number, height: number, line: readonly Point[], reach: number) {
   if (reach <= 0) return;
   for (let i = 0; i < line.length; i++) {
     const a = line[i], b = line[i + 1] ?? (i ? null : a);
@@ -34,7 +34,7 @@ function mark(mask: Uint8Array, width: number, height: number, line: readonly Po
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
       if (mask[y * width + x]) continue; // Strokes overlap a lot, and a marked pixel stays marked.
       const px = x + 0.5 - a.x, py = y + 0.5 - a.y, t = long ? Math.max(0, Math.min(1, (px * dx + py * dy) / long)) : 0;
-      if ((px - t * dx) ** 2 + (py - t * dy) ** 2 <= reach * reach) mask[y * width + x] = 1;
+      if ((px - t * dx) ** 2 + (py - t * dy) ** 2 <= reach * reach) mask[y * width + x] = stale[y] = 1;
     }
   }
 }
@@ -42,22 +42,22 @@ function mark(mask: Uint8Array, width: number, height: number, line: readonly Po
 /** A sheet of marked pixels that can say how many are marked near a point. */
 function sheetOf(width: number, height: number) {
   const mask = new Uint8Array(width * height), before = new Int32Array((width + 1) * height);
-  let counted = true;
+  const stale = new Uint8Array(height);
   return {
-    mark(line: readonly Point[], reach: number) {
-      mark(mask, width, height, line, reach);
-      counted = false;
-    },
+    mark: (line: readonly Point[], reach: number) => mark(mask, stale, width, height, line, reach),
     /** How many pixels of the sheet are within `reach` of a point, and how many of those are marked. */
     around({ x: cx, y: cy }: Point, reach: number) {
-      // Each row keeps how many are marked before each pixel, so a row takes two lookups however wide the stroke is.
-      if (!counted) for (let y = 0; y < height; y++) for (let x = 0, at = y * (width + 1); x < width; x++) before[at + x + 1] = before[at + x] + mask[y * width + x];
-      counted = true;
       const x0 = Math.max(0, Math.floor(cx - reach)), x1 = Math.min(width - 1, Math.ceil(cx + reach)), y1 = Math.min(height - 1, Math.ceil(cy + reach));
       let all = 0, marked = 0;
       for (let y = Math.max(0, Math.floor(cy - reach)); y <= y1; y++) {
         const down = (y + 0.5 - cy) ** 2, left = reach * reach - down;
         if (left < 0) continue;
+        // Each row keeps how many are marked before each pixel, so it takes two lookups however wide the stroke is.
+        // Only a row that changed is counted again: a drawing can hold thousands of short strokes.
+        if (stale[y]) {
+          for (let x = 0, at = y * (width + 1); x < width; x++) before[at + x + 1] = before[at + x] + mask[y * width + x];
+          stale[y] = 0;
+        }
         // One pixel wider than the root gives, then back to where the distance itself says, so rounding can't move an edge.
         let from = Math.max(x0, Math.floor(cx - Math.sqrt(left) - 0.5) - 1), to = Math.min(x1, Math.ceil(cx + Math.sqrt(left) - 0.5) + 1);
         while (from <= to && (from + 0.5 - cx) ** 2 + down > reach * reach) from++;
