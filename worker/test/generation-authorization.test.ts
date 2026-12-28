@@ -57,6 +57,12 @@ afterEach(() => { spendCeiling.approved = null; unprice(); vi.restoreAllMocks();
 describe.each(names)("%s", (name) => {
   const send = routes[name];
 
+  it("counts one request against the rate limit once", async () => {
+    const limit = vi.spyOn(env.RL_GENERATION, "limit").mockResolvedValue({ success: true });
+    await send();
+    expect(limit).toHaveBeenCalledTimes(1);
+  });
+
   it("is refused with no approved price, even when confirmed and funded", async () => {
     await fund(100);
     for (const body of [{}, { confirm: confirm() }]) {
@@ -323,7 +329,9 @@ describe("the spend ceiling (#547)", () => {
       await env.DB.prepare("INSERT OR IGNORE INTO project_chats (id, project_id, user_id, title) VALUES (?, ?, ?, 'C')").bind(goneChat, gone, user.id).run();
       seen.push((await routes[name]({ confirm: confirm() })).status);
     }
-    expect(seen).toEqual([500, 500, 429]);
+    // A message says that its chat is gone; its image goes too (chat-outputs.test.ts).
+    const lost = name === "message" ? 404 : 500;
+    expect(seen).toEqual([lost, lost, 429]);
     expect(await balance()).toEqual({ available: 100 * MICRO, reserved: 0, spent: 0 });
   });
 

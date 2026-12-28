@@ -11,7 +11,7 @@ import worker from "../index";
 import { registerAdapter, type PollResult, type ProviderAdapter } from "../services/adapters";
 import { evaluateCapabilities } from "../services/capabilities";
 import { jobEvidence, NO_RESERVATION, sweepJobCredits } from "../services/job-credits";
-import { cancelJob, insertJob, retryJob } from "../services/jobs";
+import { cancelJob, insertJob, retryJob, SCENE_GONE } from "../services/jobs";
 import { spendCeiling, studioJobs } from "../services/pricing";
 import { overrideProvider } from "../services/providers";
 import { recoveryReport } from "../services/recovery/consistency";
@@ -132,6 +132,40 @@ describe("when the database goes away while the result is put in the scene", () 
     await sweepJobCredits(env, Date.now() + HOUR);
     await alarm(job.id);
     expect([await status(), await balance(), await incurred(job.id)]).toEqual(["failed", FREE, PRICE]);
+  });
+
+  it("delivers and charges once when the row was saved but the answer was lost", async () => {
+    const finish = vi.fn<NonNullable<ProviderAdapter["finish"]>>(async () => {});
+    undo.push(registerAdapter({ kind: "object", provider: "tripo", secret: "TRIPO_API_KEY", start, poll, finish, cancel: async () => {} }));
+    const job = await running();
+    poll.mockResolvedValue(done);
+    const prepare = env.DB.prepare.bind(env.DB);
+    let lost = false;
+    const answers = vi.spyOn(env.DB, "prepare").mockImplementation((sql) => {
+      const statement = prepare(sql);
+      if (lost || !sql.includes("SET status = 'succeeded'")) return statement;
+      lost = true;
+      const bind = statement.bind.bind(statement);
+      statement.bind = (...values: unknown[]) => {
+        const bound = bind(...values), run = bound.run.bind(bound);
+        bound.run = (async () => { await run(); throw new Error("The answer was lost"); }) as typeof bound.run;
+        return bound;
+      };
+      return statement;
+    });
+    await alarm(job.id);
+    answers.mockRestore();
+    expect([lost, finish.mock.calls.length]).toEqual([true, 0]);
+    // Saved but not delivered: a sweep a day later charges nothing yet.
+    await sweepJobCredits(env, Date.now() + 24 * HOUR);
+    expect(await balance()).toEqual(HELD);
+    await alarm(job.id);
+    expect([finish.mock.calls.length, await balance()]).toEqual([1, PAID]);
+    const row = await env.DB.prepare("SELECT status, r2_key FROM generation_jobs WHERE id = ?").bind(job.id).first<{ status: string; r2_key: string }>();
+    expect(row!.status).toBe("succeeded");
+    expect(await env.BUCKET.head(row!.r2_key)).not.toBeNull();
+    await sweepJobCredits(env, Date.now() + 24 * HOUR); await alarm(job.id);
+    expect([finish.mock.calls.length, await balance()]).toEqual([1, PAID]);
   });
 
   it("keeps the credits reserved while the job itself does not answer", async () => {
@@ -304,6 +338,43 @@ it("does not send a job that has no open reservation", async () => {
   expect(await deliver()).toEqual(["ack"]);
   expect(start).not.toHaveBeenCalled();
   expect(await env.DB.prepare("SELECT status, error, cost_credits FROM generation_jobs").first()).toEqual({ status: "failed", error: NO_RESERVATION, cost_credits: null });
+});
+
+it("ends a queued job whose scene was deleted for good, and gives its credits back once", async () => {
+  const { id } = await insert();
+  expect(await balance()).toEqual(HELD);
+  await env.DB.prepare("DELETE FROM scenes WHERE id = ?").bind(sceneId).run();
+  for (let i = 0; i < 2; i++) await deliver();
+  expect(start).not.toHaveBeenCalled();
+  expect(await env.DB.prepare("SELECT status, error FROM generation_jobs WHERE id = ?").bind(id).first()).toEqual({ status: "failed", error: SCENE_GONE });
+  expect([await balance(), await incurred(id)]).toEqual([FREE, 0]);
+});
+
+it("leaves a job finished by an earlier version as it is", async () => {
+  // That version reserved nothing.
+  studioJobs.charge = false;
+  const job = await insert();
+  expect(await deliver()).toEqual(["ack"]);
+  studioJobs.charge = true;
+  await env.DB.prepare("UPDATE generation_jobs SET status = 'succeeded', finished_at = '2026-12-01T00:00:00.000Z' WHERE id = ?").bind(job.id).run();
+  await alarm(job.id);
+  expect(await env.DB.prepare("SELECT status, error FROM generation_jobs WHERE id = ?").bind(job.id).first()).toEqual({ status: "succeeded", error: null });
+  expect(await (await stub(job.id).fetch("https://job/status")).json()).toEqual({ job: null });
+  expect(await balance()).toEqual(FREE);
+});
+
+it("never sends work without a price, even when it was queued before prices were required", async () => {
+  const send = vi.fn(async () => started);
+  undo.push(registerAdapter({ kind: "prompt", provider: "tripo", secret: "TRIPO_API_KEY", start: send, poll, cancel: async () => {} }));
+  const old = { userId: user.id, prompt: "Synthetic", provider: "tripo" as const };
+  studioJobs.charge = false;
+  const job = await insertJob(env, { userId: user.id, request: old });
+  studioJobs.charge = true;
+  for (let attempt = 1; attempt <= 3; attempt++) await deliver(sent[0], attempt);
+  expect(send).not.toHaveBeenCalled();
+  expect(await env.DB.prepare("SELECT status, provider_job_id FROM generation_jobs WHERE id = ?").bind(job.id).first()).toEqual({ status: "failed", provider_job_id: null });
+  await expect(insertJob(env, { userId: user.id, request: old })).rejects.toMatchObject({ status: 503, details: { reason: "price_missing" } });
+  expect([await balance(), await jobs()]).toEqual([FREE, 1]);
 });
 
 it("keeps accounts apart: the same job id elsewhere is another reservation", async () => {

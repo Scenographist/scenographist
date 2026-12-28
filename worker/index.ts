@@ -15,6 +15,7 @@ import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import type { AppEnv } from "./env";
 import { onError, unauthorized } from "./lib/errors";
+import { cronFailure } from "./lib/error-log";
 import { requireAuth } from "./middleware/auth";
 import { requireShownAccount } from "./lib/shown-account";
 import { rateLimit, exemptFromDefaultLimit } from "./middleware/rateLimit";
@@ -50,9 +51,11 @@ import dressRoutes from "./routes/dress";
 import takeRoutes from "./routes/takes";
 import publicationRoutes from "./routes/publications";
 import { createCommandRoutes } from "./routes/commands";
+import requests from "./routes/requests";
 import worldRoutes from "./routes/worlds";
 import { createPartRoutes } from "./routes/parts";
 import hostFileRoutes from "./routes/hostFiles";
+import clientErrorRoutes from "./routes/clientErrors";
 import type { CommandModel } from "./services/sceneCommands";
 import { handleQueueBatch, type QueueBody } from "./queue";
 import type { Env } from "./env";
@@ -216,8 +219,10 @@ export function createApp(
   app.route("/", takeRoutes);
   app.route("/", publicationRoutes);
   app.route("/", createCommandRoutes(commandModel));
+  app.route("/", requests);
   app.route("/", worldRoutes);
   app.route("/", hostFileRoutes);
+  app.route("/", clientErrorRoutes);
 
   // Unmatched /api/* is a 404 as JSON, never the SPA shell — otherwise a typo'd
   // endpoint returns index.html with a 200 and the client parses HTML as JSON.
@@ -253,16 +258,18 @@ export { WithdrawalLog } from "./durable/WithdrawalLog";
 export default {
   fetch: app.fetch,
   scheduled: (controller: ScheduledController, env: Env, ctx: ExecutionContext) => {
+    // One id per run, so the failures of one tick can be read together.
+    const run = crypto.randomUUID();
     // Recently deleted: what is past its 30 days goes for good.
-    ctx.waitUntil(sweepDeleted(env,controller.scheduledTime).catch(()=>{console.warn("Final deletion sweep failed");}));
-    ctx.waitUntil(pruneTelemetry(env,controller.scheduledTime).catch(()=>{console.warn("Telemetry retention failed");}));
+    ctx.waitUntil(sweepDeleted(env,controller.scheduledTime).catch(cronFailure("Final deletion sweep failed","sweepDeleted",run)));
+    ctx.waitUntil(pruneTelemetry(env,controller.scheduledTime).catch(cronFailure("Telemetry retention failed","pruneTelemetry",run)));
     // Backstop for the per-package alarm: pending dispatches and open repairs (#469, #470).
-    ctx.waitUntil(recoverExports(env).catch(()=>{console.warn("Export recovery sweep failed");}));
+    ctx.waitUntil(recoverExports(env).catch(cronFailure("Export recovery sweep failed","recoverExports",run)));
     // Jobs whose credit settlement was interrupted (#360).
-    ctx.waitUntil(sweepJobCredits(env,controller.scheduledTime).catch(()=>{console.warn("Job credit sweep failed");}));
+    ctx.waitUntil(sweepJobCredits(env,controller.scheduledTime).catch(cronFailure("Job credit sweep failed","sweepJobCredits",run)));
     // Private copies of uploads that nothing needs any more (#363).
-    ctx.waitUntil(sweepQuarantine(env,controller.scheduledTime).catch(()=>{console.warn("Quarantine sweep failed");}));
-    ctx.waitUntil(sweepRevocations(env,controller.scheduledTime).catch(()=>{console.warn("Withdrawal sweep failed");}));
+    ctx.waitUntil(sweepQuarantine(env,controller.scheduledTime).catch(cronFailure("Quarantine sweep failed","sweepQuarantine",run)));
+    ctx.waitUntil(sweepRevocations(env,controller.scheduledTime).catch(cronFailure("Withdrawal sweep failed","sweepRevocations",run)));
   },
   /** Queue consumer: 3D generation, and one file per message for exports (#20). */
   queue: (batch: MessageBatch<QueueBody>, env: Env) => handleQueueBatch(batch, env),

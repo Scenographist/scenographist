@@ -1,6 +1,7 @@
 import { openDelete, openRename } from "@/components/lists/item-dialogs";
 import { ParameterChoices } from "@/components/studio/generate-controls";
 import { ShareSheet, useShareShortcut } from "@/components/review/share-sheet";
+import { LoadFailed } from "@/components/no-access";
 import { ConnectDirectory } from "@/components/connect/directory";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useRoute, Link } from "wouter";
@@ -105,6 +106,7 @@ import { planAction, planActionMessage, runPlanAction, type BillingUser, type Pl
 import { usePlanPrices } from "@/components/billing/plan-prices";
 import { ApiResponseError, apiRequest, queryClient } from "@/lib/queryClient";
 import { serverReason } from "@/lib/request-reason";
+import { INSTRUCTIONS_READ } from "@shared/project-parameters";
 import { categoryInfo, chatTypeInfo, styleOptions, materialOptions, lightingOptions, cameraOptions, colorPaletteOptions, densityOptions } from "@shared/schema";
 import { Download, Eye, Link as LinkIcon, Copy, Upload } from "lucide-react";
 import type { Project, ProjectChat, ChatMessage as ChatMessageType, ProjectVersion, ProjectCategory, FileAttachment, ChatType, AIOutput, InsertChatMessage } from "@shared/schema";
@@ -230,7 +232,7 @@ export default function ProjectDetail() {
   const recognitionRef = useRef<any>(null);
   const finalTranscriptRef = useRef<string>("");
 
-  const { data: project, isLoading: projectLoading } = useQuery<Project>({
+  const { data: project, isLoading: projectLoading, error: projectError, refetch: readProject } = useQuery<Project>({
     queryKey: ["/api/projects", projectId],
     enabled: !!projectId,
   });
@@ -798,15 +800,12 @@ export default function ProjectDetail() {
 
   if (!project) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center p-8">
-        <h2 className="text-xl font-semibold mb-2">Project not found</h2>
-        <p className="text-muted-foreground mb-4">
-          The project you're looking for doesn't exist.
-        </p>
-        <Link href="/projects">
-          <Button data-testid="button-back-to-projects">Back to Projects</Button>
-        </Link>
-      </div>
+      <LoadFailed
+        thing="project"
+        error={projectError}
+        onRetry={() => void readProject()}
+        others={<Link href="/projects" className="inline-flex items-center underline touch:min-h-11">All projects</Link>}
+      />
     );
   }
 
@@ -833,7 +832,7 @@ export default function ProjectDetail() {
             </Button>
           </div>
           <div className="px-3 py-2 text-sm text-muted-foreground">
-            Notes saved with this project. Generation does not read them yet.
+            Notes saved with this project. Image replies here read the first {INSTRUCTIONS_READ} characters.
           </div>
           
           <div className="border-b">
