@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
 import { blankButton, form, sampleButton } from './new-scene';
+import { sizePanel } from './simple-studio';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 
 // #543 F9–F11: on a phone the status line, the primary actions and every
@@ -263,7 +264,7 @@ for (const size of phones) test(`Studio targets are 44 px, on screen and clear o
     if (height > 500) {
       // The open size sheet covers none of its own controls.
       await page.getByRole('option', { name: 'Bench', exact: true }).tap();
-      const sheet = page.getByRole('complementary', { name: 'Bench size and position' });
+      const sheet = sizePanel(page, 'Bench');
       await expect(sheet).toBeVisible();
       const place = sheet.getByRole('button', { name: /^Place/ });
       for (const control of [sheet.getByRole('button', { name: 'Close' }), ...await sheet.locator('input').all(), ...await sheet.getByRole('button', { name: /^Move / }).all(), place])

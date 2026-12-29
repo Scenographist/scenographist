@@ -8,6 +8,7 @@ import type { Scene } from '../../shared/scene';
 import { event, gallery, type ManualProject } from '../fixtures/commercial/manual';
 import { expertWorkspace } from './expert-workspace';
 import { authSlot } from './fixture-auth';
+import { kind, openForm, projectName, sizeField, startBlank } from './new-scene';
 import { checkedScene } from './scene-read';
 
 // Scenographist/model#424: one person makes a project by hand, from signing up
@@ -97,17 +98,11 @@ test(`a ${project.id} is made by hand, exported and reopened with AI and payment
   expect(paid.filter(c => !['unconfigured', 'disabled'].includes(c.state))).toEqual([]);
 
   // 2. An empty scene of the declared size.
-  await page.goto('/projects/new');
-  const sheet = page.getByRole('dialog', { name: 'New scene' });
-  await sheet.getByLabel('Project name', { exact: true }).fill(project.title);
-  await act(sheet.getByText('More options'));
-  await sheet.getByRole('combobox', { name: 'Discipline', exact: true }).selectOption(project.discipline);
-  const sized = sheet.getByRole('checkbox', { name: 'Set scene size' });
-  if (keyboard) { await sized.focus(); await sized.press('Space'); } else await sized.check();
-  for (const [label, value] of [['width', project.bounds.width], ['depth', project.bounds.depth], ['height', project.bounds.height]] as const)
-    await sheet.getByLabel(`Scene ${label}`).fill(String(value));
-  await expect(sheet.getByText('One saved scene · 0 credits')).toBeVisible();
-  await act(sheet.getByRole('button', { name: /^Create project and scene/ }));
+  await openForm(page);
+  await projectName(page).fill(project.title);
+  await (await kind(page)).selectOption(project.discipline);
+  for (const axis of ['width', 'depth', 'height'] as const) await sizeField(page, axis).fill(String(project.bounds[axis]));
+  await startBlank(page, act);
   await expect(page).toHaveURL(/\/studio\//);
   const sceneId = new URL(page.url()).pathname.split('/').pop()!;
   const read = async (from = api): Promise<Scene> => checkedScene(await from.get(`/api/scenes/${sceneId}`), sceneId);
@@ -270,6 +265,8 @@ test(`a ${project.id} is made by hand, exported and reopened with AI and payment
   await takes.getByLabel('Take name').fill(takeName);
   await takes.getByLabel('Take name').press('Enter'); steps++;
   await expect.poll(async () => (await listed()).find(t => t.number === number)?.name).toBe(takeName);
+  // Escape in an open rename field cancels the rename and leaves the panel open.
+  await expect(takes.getByLabel('Take name')).toBeHidden();
   const take = (await listed()).find(t => t.number === number)!;
   expect(take.sceneRevision).toBe(designed.revision);
   // Saving a take marks it as the current one: one revision, nothing else.

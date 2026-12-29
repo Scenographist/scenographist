@@ -12,7 +12,7 @@ import { ActionFailed } from "./grants";
 import { LoadingState, RequestFailed, Timestamp } from "./parts";
 import { currentAdminError, useVerifiedAdminData } from "./verified-read";
 
-interface HeldCredit { userId: string; jobId: string; capability: string; reserved: number; since: string | null }
+interface HeldCredit { userId: string; jobId: string; capability: string; reserved: number; since: string | null; notPlaced?: boolean; returnsAt?: string | null; returnPaused?: boolean }
 interface HeldCredits { count: number; items: HeldCredit[] }
 interface Settled { userId: string; jobId: string; outcome: string; charged: number; released: number }
 
@@ -64,6 +64,18 @@ function HeldRow({ item, onDenied }: { item: HeldCredit; onDenied: () => void })
         <dd>{safeText(item.capability)}</dd>
         <dt className="text-muted-foreground">Since</dt>
         <dd>{item.since === null ? "before times were recorded" : <Timestamp iso={item.since} />}</dd>
+        {item.notPlaced && <>
+          <dt className="text-muted-foreground">Result</dt>
+          <dd data-testid="held-credit-not-placed">Made and stored, but it could not be put in the scene. The person was told.</dd>
+          {(item.returnsAt || item.returnPaused) && <>
+            <dt className="text-muted-foreground">Goes back</dt>
+            <dd data-testid="held-credit-returns">
+              {item.returnPaused
+                ? "Not while its scene is in Recently deleted. That time does not count towards the 7 days."
+                : <><Timestamp iso={item.returnsAt} />, unless it reaches the scene or you settle it first.</>}
+            </dd>
+          </>}
+        </>}
       </dl>
       {settled ? (
         <p ref={done} tabIndex={-1} role="status" className="text-xs outline-none" data-testid="held-credit-done">
@@ -140,8 +152,9 @@ export function CreditsView({ onDenied }: { onDenied: () => void }) {
         </Button>
       </div>
       <p className="max-w-2xl text-xs text-muted-foreground">
-        These requests stopped before we knew whether the provider ran them. Find each one in the provider&apos;s own
-        records first. If the records do not say, leave it held.
+        Most of these requests stopped before we knew whether the provider ran them. Find each one in the
+        provider&apos;s own records first. If the records do not say, leave it held. A result that was made but never
+        reached the scene says so. Its credits go back by themselves after 7 days of failed tries.
       </p>
       {error ? (
         <RequestFailed what="The held credits" error={error} onRetry={() => void refetch()} retrying={isFetching} />

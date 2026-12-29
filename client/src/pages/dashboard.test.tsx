@@ -200,7 +200,7 @@ it("offers a newcomer Try a sample first, then Start blank and From brief, with 
   expect(within(firstRun).getByText("Sample · 3 rooms · 1 route · 3 stops")).toBeTruthy();
   expect(within(screen.getByRole("list", { name: "First scene steps" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
     "1Open the sample · Try a sample · ↵",
-    "2One edit: widen Opening B to 2.20 m · Adjust · Length",
+    "2One edit: widen Opening B to 2.20 m · Pick it · Width",
     "3Undo it · Undo scene edit · ⌘Z",
     "4Saved as you go · Studio header",
     "5Reopen from Scenes · Resume",
