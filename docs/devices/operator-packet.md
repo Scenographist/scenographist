@@ -154,7 +154,7 @@ The wire counter can serve HTTPS itself, with a certificate from a certificate a
 
 Rehearsed on 10 December 2026 in iPhone 15 emulation in a cloud container, with a throwaway CA of the same shape. On `https://<LAN address>:4443` the page was a secure context, and `crypto.randomUUID` existed inside the app frame. Sign-in and a full collector sample worked, measured at 393×659, with 1,009,327 wire bytes for venue cold. Over `http://<LAN address>:4190` the same page was not secure and `crypto.randomUUID` was missing. That is not an iPhone run: trusting the CA on the phone is the step only a device can show.
 
-**Microphone: expect no prompt on any origin.** The app sends `Permissions-Policy: camera=(), microphone=()` (`worker/index.ts`). Under it, the browser refuses the microphone to the page without asking, even over HTTPS; desktop Chromium reported `allowsFeature('microphone') === false` on both origins. The voice brief's speech recognition therefore cannot get the microphone on any device until that header changes. Its owner decides; this packet does not change it. Record `microphone` as `prompt: "not-shown"` with what Speak in New scene said (`/voice` opens it). A browser that reports the header says "Speech input is turned off on this site."; any other says the microphone was refused. Step 3 is not affected: it takes the photo through the file picker's camera (`capture="environment"`), which that policy does not block.
+**Microphone: expect no prompt on any origin.** The app sends `Permissions-Policy: camera=(), microphone=()` (`worker/index.ts`). Under it, the browser refuses the microphone to the page without asking, even over HTTPS; desktop Chromium reported `allowsFeature('microphone') === false` on both origins. The voice brief's speech recognition therefore cannot get the microphone on any device until that header changes. Its owner decides; this packet does not change it. Record `microphone` as `prompt: "not-shown"` with what Voice in New scene said (`/voice` opens it). A browser that reports the header says "Speech input is turned off on this site."; any other says the microphone was refused. Step 3 is not affected: it takes the photo through the file picker's camera (`capture="environment"`), which that policy does not block.
 
 ## 5. Open the collector
 
@@ -744,7 +744,7 @@ Screen reader rows, text only, with the same rules as [section 9](#9-spoken-assi
 | --- | --- | --- | --- |
 | P8 | `/draw` | The tool buttons | "Select tool", "Pen tool", "Eraser tool", "Line tool", "Rectangle tool" and "Circle tool", with the chosen one spoken as pressed or selected |
 | P9 | `/draw` | Colour, width, then the actions | "Stroke colour: Black" (or the current colour), "Stroke width: … px", "Undo", "Redo", "Download drawing as PNG to this device", "Clear drawing" |
-| P10 | `/voice` | The brief field and its buttons in New scene | "Design brief or script page", "Speak", "Sketch" |
+| P10 | `/voice` | The brief field and its buttons in New scene | "Design brief or script page", "Voice", "Draw" |
 | P11 | `/projects`, then a project | The view buttons and every button around the brief | Each has a name that says what it does. None is only "button" |
 
 P7 and P11 need [#903](https://github.com/Scenographist/scenographist/pull/903) and [#898](https://github.com/Scenographist/scenographist/pull/898); P1 needs [#891](https://github.com/Scenographist/scenographist/pull/891). Until each merges, run its rows on that pull request and set `build.ref` to match, as [section 8](#which-build-each-check-needs) explains.
