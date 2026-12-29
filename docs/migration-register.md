@@ -57,10 +57,11 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 | 0076 | #1500, plan periods | **New projects, jobs, uploads and exports fail** | Safe; use is not counted meanwhile |
 | 0077 | #1507, measured use | **Paid requests do not start** | Safe; new reservations carry no price version |
 | 0078 | #1515, account deletion | **Signed-in requests, tokens and review links fail** | A waiting account gets full access again; nothing is deleted meanwhile |
+| 0079 | #1517, storage | Uploads fail once a storage limit is set | None: the table is no longer used |
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. 0049 to 0071
 were handed out before 0072 merged. None of them was used, and they stay empty. 0075
-belongs to #1498. The next free number is 0079.
+belongs to #1498. The next free number is 0080.
 
 **Before 0073.** It stops, and changes nothing, when an account was charged more than its
 wallet holds. Only a wallet lowered by hand can be like that. This lists them; it should

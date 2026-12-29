@@ -11,7 +11,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 - Files in object storage, logs, analytics and data held by outside services are not in this file.
 - No retention period has been set for any column.
 
-## Columns that can hold personal data (153)
+## Columns that can hold personal data (154)
 
 | Table | Column | Why it is personal | Retention |
 | --- | --- | --- | --- |
@@ -140,6 +140,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `sprints` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `sprints` | `name` | free text typed by a person | retention to be decided |
 | `sprints` | `goal` | free text typed by a person | retention to be decided |
+| `storage_holds` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `stripe_pending_events` | `customer_id` | account identifier at an outside service | retention to be decided |
 | `stripe_pending_events` | `subscription_id` | account identifier at an outside service | retention to be decided |
 | `take_publications` | `user_id` | links the row to an account or names a person | retention to be decided |
@@ -169,7 +170,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `workspace_credit_reservations` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `workspace_credit_wallets` | `user_id` | links the row to an account or names a person | retention to be decided |
 
-## Every table (69)
+## Every table (70)
 
 | Table | Created in | Flagged columns | Columns not flagged |
 | --- | --- | --- | --- |
@@ -231,6 +232,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `service_notices` | `migrations/0074_service_operations.sql` | 3 | `id`, `severity`, `area`, `starts_at`, `ends_at`, `created_at`, `ended_at` |
 | `sessions` | `migrations/0001_initial_schema.sql` | 3 | `expires_at`, `created_at`, `auth_method` |
 | `sprints` | `migrations/0001_initial_schema.sql` | 3 | `id`, `start_date`, `end_date`, `status`, `created_at` |
+| `storage_holds` | `migrations/0079_storage_holds.sql` | 1 | `id`, `bytes`, `expires_at` |
 | `stripe_events` | `migrations/0018_stripe_event_ledger.sql` | 0 | `id`, `type`, `created`, `processed_at`, `claim` |
 | `stripe_pending_events` | `migrations/0024_stripe_pending_events.sql` | 2 | `seq`, `event_id`, `created`, `tier`, `status`, `received_at`, `plan`, `period_start`, `period_end`, `ends_at` |
 | `take_publications` | `migrations/0022_take_publications.sql` | 2 | `take_id`, `scene_id`, `publication_id`, `digest`, `manifest`, `package_id`, `receipt`, `created_at` |
