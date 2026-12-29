@@ -27,6 +27,7 @@ The limits in `tolerances.json` were committed before either candidate was built
 | all, as ids | reference still geometry, 320×180 | 0.5% of pixels, within 1 px of a boundary | 41 px (0.071%) | 34 px (0.059%) |
 
 - Every case passed on both candidates.
+- The still's scene became a compiled take in #445. On 29 December 2026 both candidates ran again with it, on another software device (llvmpipe, Mesa 25.2.8). Every case passed. The still had 0 wrong pixels of 57,600, and the 7 edge pixels were the same.
 - The 7 edge pixels are the expected fill-rule difference. The CPU reference includes every edge; both candidates leave out some pixels whose centre lies exactly on one.
 - The last row checks instance ids only. Lighting, proxy hatching, sample accumulation and display encoding are not covered; they belong to #446.
 - The depth cases compare only pixels that both images cover (10 per case).

@@ -16,8 +16,8 @@ npx tsc -p tsconfig.native.json
 ```
 
 **Fixture results are not acceptance.** Everything here runs on the CPU
-reference renderer. The still also runs on real compiled takes (below); the
-other recipes run against a synthetic take and local adapters.
+reference renderer, on a compiled take of an authored scene (`testing/fixture.ts`)
+and local adapters for the services listed as unpublished below.
 
 ## Ownership and adapters
 
@@ -27,30 +27,29 @@ other recipes run against a synthetic take and local adapters.
 | Score tracks and manual cues in a take | #374, #445 | a compiled take's own score, played by `shared/playback/engine.ts` | `score-state.ts` |
 | Release gate and validated storage (A2) | S05 | unpublished | `release.ts`, a `ReleaseGate` port with `LocalReleaseGate` |
 | Claim, lease, settlement (F1, F2, F7) | S06, #376 #381 | unpublished | the agent's `MockControlPlane` |
-| Score clock and ticks (T1) | S09, #380 | merged (#397) | `timebase.ts` re-exports `shared/playback/ticks`; tracks still sampled locally (#392) |
+| Score clock and ticks (T1) | S09, #380 | merged (#397) | `timebase.ts` re-exports `shared/playback/ticks` |
 | Settlement (F7) and shot publication | S06, S05 | unpublished | `settlement.ts`: `MockSettlement`, `LocalShotPublications` |
-| Shared acceptance fixture | S12, #150 Q1 | identities only | `testing/fixture.ts` |
+| Shared acceptance fixture | S12, #150 Q1 | its names and opening | `testing/fixture.ts` |
 
 Each adapter carries only what these recipes read. None is a proposal for
 the owner's protocol. When the owner publishes, replace the adapter.
 
 ## Still recipe `render.still@1`
 
-**Inputs.** One input, `take`: the frozen manifest plus every file it lists.
+**Inputs.** One input, `take`: the compiled take plus every file it names.
 Parameters: `takeDigest`, `cameraId`, optional `cameraRevision`, `profile`,
 optional size and samples, `seed`, and optional `approvedProxies` (preview
 only).
 
 **Verification before rendering.**
-- The manifest digest matches the job's.
-- The take is in `SOURCE_FRAME`.
-- The colour configuration matches.
+- The compiled file's digest matches the job's.
+- The take is in metres and in `SOURCE_FRAME`.
 - Every file matches its length and SHA-256.
 - Every mesh, material, texture and parent reference resolves.
 
 Missing or corrupt inputs name the affected asset.
 
-**A compiled take (#445).** `encodeCompiledBundle(compiled bytes, files)` packs the file described in
+**The compiled take (#445)** is the only scene input. `encodeCompiledBundle(compiled bytes, files)` packs the file described in
 `docs/native-compiled-take.md` with the meshes it names, and `readTake` reads it. Nothing else is looked up.
 - `takeDigest` in the job is the SHA-256 of the compiled file. The output also names the frozen take it came from, as `frozenTakeDigest`.
 - Each part is its own object, `<instance>/<feature>`, with its own material. A part without one is the grey of its mesh.
@@ -68,11 +67,10 @@ Missing or corrupt inputs name the affected asset.
 - The compiled take does not hold a camera's parent. A camera moves only with its own cues.
 - `light.direct@1` and `geometry.measure@1` read the same take, with the same beams and the same `notShown`.
 
-There are no shadows, reflections or bounced light, for either kind of take.
+There are no shadows, reflections or bounced light.
 
-**Units.** Mesh units are converted to metres once per vertex, in
-`scene.ts`. Instance transforms compose with their parents, and scale
-composes too, as in glTF.
+**Units.** Everything is in metres. Instance transforms compose with their
+parents, and scale composes too, as in glTF.
 
 **Profiles.**
 
@@ -87,7 +85,7 @@ allocated.
 **Colour.**
 - Working space: `lin_rec709`.
 - Output: display `sRGB`, view `Standard` (clamp, then the sRGB encoding, once).
-- The configuration digest is pinned in the take and written into each PNG and its metadata.
+- The configuration digest is written into each PNG and its metadata, and pinned in each shot plan.
 
 **Outputs.**
 - `still`: the PNG. Its `tEXt` chunks carry take, camera, frame, renderer and colour. The file holds no timestamps, so equal inputs give equal bytes.
@@ -114,7 +112,8 @@ See `FILM-RECEIVING.md`.
   comparison. A screenshot review is a separate field that never changes the
   verdict.
 - `fixtures/reference-still.json` pins the take A preview and final digests
-  (camera `cam-1` revision 3, seed 7).
+  (camera `cam-1` revision 7, seed 7). The decoded picture is pinned on every machine, the
+  PNG bytes only on the runtime it names. No macOS run has been made of it yet.
 - Frames and sequence manifests record `backend`, and mixed backends are refused.
   `renderSequence(..., { foreign: 'exclude' })` sets aside journal records from
   another plan or build (kept in `journal.excluded.jsonl`) and renders those
@@ -126,7 +125,7 @@ Only the finish recipe below uses these. Stills and shots are unchanged.
 
 - `passes.ts` gives depth, normal, base colour, object, kind and motion for one view, one sample at each pixel's centre. The object pass equals the renderer's own id buffer.
 - `exr-layers.ts` writes the picture and its passes to one ZIP-compressed OpenEXR file, and reads it back. The labels are in the header. The #392 masters keep their own writer and bytes.
-- A take may now record each object's `kind`. Older takes read as before and their objects are labelled `unlabelled`. The product does not write the field yet.
+- Each object carries the `kind` it has in the scene. A native part has none and is labelled `unlabelled`.
 - `layout-check.ts` looks for each object's outline in a finished picture and says `kept`, `changed` (with what moved, and how far) or `undecided`.
 
 Limits of the layout check: it sees outlines only, not depth, added objects or quality. Its limits were set on two views of one authored scene. There it found every shifted, mirrored and empty picture, but 3 of 8 cases in which one object had moved 15 cm went unseen (in two of them the object moved mostly along the view). **It is not qualified on generated pictures, as there are none.**

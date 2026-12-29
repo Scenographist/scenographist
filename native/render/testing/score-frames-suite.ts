@@ -12,7 +12,7 @@ import { frameTimes, takeAt, validatePlan, type RecordedTrace, type ShotPlan } f
 import { renderStill } from '../still';
 import { readTake, TakeError } from '../take-manifest';
 import { TICKS_PER_SECOND as S } from '../timebase';
-import { h2Plan } from './shot-plan';
+import { planFor } from './shot-plan';
 
 type V = [number, number, number];
 const point = ([x, y, z]: V) => ({ x, y, z });
@@ -36,7 +36,7 @@ async function compiled(playing: object, objects: object[] = [object('block', [0
   return { ...result, bundle, sealed, take: readTake(bundle, result.digest) };
 }
 type Compiled = Awaited<ReturnType<typeof compiled>>;
-const planOf = (t: Compiled, inputs: RecordedTrace['inputs'] = [], over: Partial<ShotPlan> = {}): ShotPlan => ({ ...h2Plan('engine').plan, take: { takeId: 'take', takeDigest: t.digest, sceneRevision: 3 }, camera: { id: 'cam', revision: 3 }, lighting: [{ id: 'lamp', revision: 3 }],
+const planOf = (t: Compiled, inputs: RecordedTrace['inputs'] = [], over: Partial<ShotPlan> = {}): ShotPlan => ({ ...planFor(t.digest, 'engine'), take: { takeId: 'take', takeDigest: t.digest, sceneRevision: 3 }, camera: { id: 'cam', revision: 3 }, lighting: [{ id: 'lamp', revision: 3 }],
   frames: { first: 0, last: 239 }, shutter: { angleDeg: 0, samples: 1 }, trace: { takeDigest: t.digest, inputs }, ...over });
 const go = (cueId: string, at: number, seconds: number, seq = 1) => ({ seq, kind: 'go' as const, cueId, tick: at * S, wallMs: seconds * 1000 });
 /** The project time and the take at a time in seconds. Whole frames at 24 fps only. */

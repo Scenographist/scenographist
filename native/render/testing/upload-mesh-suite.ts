@@ -222,5 +222,5 @@ test('a model file is checked against the take', async () => {
   const other = await take([object('sign', [0, 0, -5], [1, 1, 1], file)], [{ file, textures: [png(1, 2, 3, RED)] }]);
   refuses('file', () => readTake(other.bundle, other.digest));
   assert.deepEqual(still(t).png, still(t).png);
-  assert.ok(readTake(t.bundle, t.digest).manifest.files.some(f => f.sha256 === hash));
+  assert.ok(readTake(t.bundle, t.digest).files.has(hash));
 });

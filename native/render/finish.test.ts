@@ -10,7 +10,7 @@ import { encodePng, inspectPng } from './png';
 import { LocalReleaseGate } from './release';
 import { renderStill, type StillMetadata } from './still';
 import { FAKE_ADAPTER, FAKE_MODEL, fakeFinish } from './testing/fake-finish';
-import { frozenFixture } from './testing/frozen-fixture';
+import { frozenFixture } from './testing/fixture';
 
 const take = await frozenFixture();
 const job = (over: Partial<Record<keyof FinishRequest, unknown>> = {}) => ({
@@ -52,7 +52,7 @@ describe('#1166 generative finish', () => {
     let c!: Conditioning;
     const fake = fakeFinish();
     const { metadata } = await finishStill(take.bundle, job(), { ...fake, runs: 0, run: async function (this: unknown, x: Conditioning, r: FinishRequest) { c = structuredClone(x); x.kind.fill(0); x.base.fill(0); return fake.run(c, r); } } as FinishBackend, 'engine');
-    assert.deepEqual(c.kinds, ['platform', 'unlabelled', 'volume', 'wall']);
+    assert.deepEqual(c.kinds, ['platform', 'prop', 'unlabelled', 'volume', 'wall']);
     // The bottom row looks at the floor in front: nearest there, and facing up more than towards the camera.
     const at = (x: number, y: number) => y * c.width + x, floor = at(160, 178), screen = at(120, 60), sky = at(2, 2);
     assert.deepEqual([floor, screen].map(p => c.kinds[c.kind[p] - 1]), ['platform', 'wall']);

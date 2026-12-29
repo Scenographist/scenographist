@@ -25,7 +25,7 @@ const triangle = (indices: [number, number, number], instance: number, z: number
 };
 const mat: ResolvedScene['materials'][number] = { id: 'white', version: 1, base: [1, 1, 1], texture: null, unlit: true };
 const scene = (triangles: Triangle[], materials = [mat]): ResolvedScene => ({
-  takeId: 'cpu-corpus', takeDigest: 'cpu-only', unitConversions: 0, lights: [], materials, triangles,
+  takeId: 'cpu-corpus', takeDigest: 'cpu-only', lights: [], materials, triangles,
   instances: [{ id: 'first', name: 'First', proxy: false }, { id: 'second', name: 'Second', proxy: false }],
 });
 

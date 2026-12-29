@@ -15,7 +15,7 @@ import { projectPoint, rasterize, type CameraParams } from '../../native/render/
 import { resolveScene, type ResolvedScene, type Triangle } from '../../native/render/scene';
 import { readTake } from '../../native/render/take-manifest';
 import { cameraOf } from '../../native/render/still';
-import { fixtureTake } from '../../native/render/testing/fixture';
+import { frozenFixture } from '../../native/render/testing/fixture';
 import type { Vec3 } from '../../native/render/math';
 
 export const tolerances = JSON.parse(readFileSync(new URL('./tolerances.json', import.meta.url), 'utf8')) as {
@@ -31,7 +31,7 @@ const camera: CameraParams = { id: 'spike', revision: 1, position: [0, 0, 0], ta
 const white = { id: 'white', version: 1, base: [1, 1, 1] as Vec3, texture: null, unlit: true };
 const four = { ...white, texture: { width: 2, height: 2, linear: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0.25, 0.5, 0.75]) } };
 const sceneOf = (triangles: Triangle[], material: ResolvedScene['materials'][number] = white): ResolvedScene => ({
-  takeId: 'spike', takeDigest: 'spike', unitConversions: 0, lights: [], materials: [material], triangles,
+  takeId: 'spike', takeDigest: 'spike', lights: [], materials: [material], triangles,
   instances: [0, 1].map(i => ({ id: `i${i}`, name: `i${i}`, proxy: false })),
 });
 /** Half of a square whose sides are `half` of the view half-width, at depth z, as in kernel-corpus.test.ts. */
@@ -41,10 +41,10 @@ function triangle(indices: [number, number, number], instance: number, z: number
 }
 const square = (z: number, half?: number) => [triangle([0, 1, 2], 0, z, half), triangle([0, 2, 3], 1, z, half)];
 
-export function cases(): Case[] {
+export async function cases(): Promise<Case[]> {
   const small = { camera, width: 8, height: 8 };
   const [first, same, closer] = [triangle([0, 1, 2], 0, -25), triangle([0, 1, 2], 1, -25), triangle([0, 1, 2], 1, -2)];
-  const take = fixtureTake(), read = readTake(take.bundle, take.digest);
+  const take = await frozenFixture(), read = readTake(take.bundle, take.digest);
   return [
     { ...small, name: 'square with a shared diagonal', kernel: 'coverage', scene: sceneOf(square(-2)) },
     // Sides at 2.5 and 5.5 px: they run exactly through pixel centres.
@@ -54,7 +54,7 @@ export function cases(): Case[] {
     { ...small, name: 'nearer surface drawn last', kernel: 'depth-test', scene: sceneOf([first, closer]) },
     { ...small, name: 'nearer surface drawn first', kernel: 'depth-test', scene: sceneOf([closer, first]) },
     { ...small, name: 'four texels over a square', kernel: 'texture-nearest', scene: sceneOf(square(-2), four) },
-    { name: 'reference still geometry', kernel: 'scene', scene: resolveScene(read), camera: cameraOf(read, 'cam-1', 3), width: 320, height: 180 },
+    { name: 'reference still geometry', kernel: 'scene', scene: resolveScene(read), camera: cameraOf(read, 'cam-1'), width: 320, height: 180 },
   ];
 }
 
@@ -117,8 +117,8 @@ export function judge(c: Case, seen: Pixels, expected: Pixels = rasterize(c.scen
   return { name, kernel, pass: far === 0 && fraction <= tolerances.scene.maxIdMismatchFraction, measured: { idMismatches: wrong.length, idMismatchFraction: fraction, awayFromBoundary: far, comparedPixels: size } };
 }
 
-export function compare(binary: string, candidate: string) {
-  const list = cases();
+export async function compare(binary: string, candidate: string) {
+  const list = await cases();
   const out = execFileSync(binary, [candidate], { input: JSON.stringify(list.map(jobOf)), maxBuffer: 256 * 1024 * 1024 });
   const { device, images } = JSON.parse(out.toString()) as { device: { type: string }; images: Pixels[] };
   if (device.type !== 'cpu') throw new Error('Expected a software device');
@@ -126,7 +126,7 @@ export function compare(binary: string, candidate: string) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [binary, candidate, file] = process.argv.slice(2), report = compare(binary, candidate);
+  const [binary, candidate, file] = process.argv.slice(2), report = await compare(binary, candidate);
   if (file) writeFileSync(file, JSON.stringify(report, null, 2) + '\n');
   console.log(JSON.stringify(report.device));
   for (const o of report.outcomes) console.log(`${o.pass ? 'pass' : 'FAIL'}  ${o.kernel}: ${o.name}  ${JSON.stringify(o.measured)}`);

@@ -18,7 +18,7 @@ import { probeIsolation } from '../agent/isolation';
 import { startFleetService, type FleetService } from '../agent/testing/fleet-service';
 import { tempConfig, waitFor } from '../agent/testing/harness';
 import type { StillMetadata } from '../render/still';
-import { frozenFixture } from '../render/testing/frozen-fixture';
+import { frozenFixture } from '../render/testing/fixture';
 import { assemble, buildFromMirror, fillMirror, lockedPackages, packageFiles } from './bundle-pack';
 import { reviewBundle } from './bundle-review';
 
