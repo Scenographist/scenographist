@@ -197,6 +197,46 @@ describe("after issue", () => {
     expect((await read(second, 1, `?claimsFrom=${first}/1`)).claims).toMatchObject([{ state: "expired", reasons: ["the export settings have changed"] }]);
   });
 
+  it("states rights for named files, and expires only the claims on those when they change or end (#559)", async () => {
+    const id = await pack(), ifc = "bim/scene.ifc", rights = (statement: string, validUntil?: string) => ({ rights: [{ files: [ifc], statement, ...(validUntil && { validUntil }) }] });
+    const plain = await issued(id);
+    // Unchanged for a receipt that states none, so its digest is what an earlier release gives.
+    expect("rights" in plain.receipt).toBe(false);
+    const licensed = await issued(id, rights("Licence 12, tour only", "2099-06-30"));
+    expect(licensed).toMatchObject({ reprint: false, receipt: { sequence: 2, rights: [{ files: [ifc], statement: "Licence 12, tour only", validUntil: "2099-06-30" }] } });
+    expect(await issued(id, rights("Licence 12, tour only", "2099-06-30"))).toMatchObject({ reprint: true, digest: licensed.digest });
+    for (const n of [1, 2]) for (const c of [claim(), claim({ aspect: "schedule", files: ["bim/schedule.csv"] })])
+      expect((await post(`/api/exports/${id}/receipts/${n}/claims`, c)).status).toBe(201);
+    const states = async (n: number, query = "") => (await read(id, n, query)).claims.map((c) => [c.request.aspect, c.state, ...c.reasons]);
+    const schedule = ["schedule", "current"];
+    // First stated after the check on receipt 1: that check was made without them.
+    expect(await states(1)).toEqual([["geometry", "expired", `receipt 2 states other rights for ${ifc}`], schedule]);
+    expect(await states(2)).toEqual([["geometry", "current"], schedule]);
+    expect(await states(2, `?claimsFrom=${id}/1`)).toEqual([["geometry", "current"], schedule, ["geometry", "expired", `the rights stated for ${ifc} have changed`], schedule]);
+
+    // Another recipient's terms are their own. The same recipient's new terms count until they are revoked.
+    await issued(id, { ...rights("Licence 40"), recipient: "Venue" });
+    expect(await states(2)).toEqual([["geometry", "current"], schedule]);
+    await issued(id, rights("Licence 12 withdrawn, preview only"));
+    expect(await states(2)).toEqual([["geometry", "expired", `receipt 4 states other rights for ${ifc}`], schedule]);
+    await post(`/api/exports/${id}/receipts/4/revoke`, { reason: "Typed in error" });
+    expect(await states(2)).toEqual([["geometry", "current"], schedule]);
+
+    const made = packageClaimSchema.parse({ request: claim(), recordedAt: "2026-12-27T00:00:00.000Z", basis: { receipt: licensed.digest, files: { [ifc]: licensed.receipt.files.find((f) => f.path === ifc)!.sha256 }, settingsSha256: licensed.receipt.writer.settingsSha256, profile: licensed.receipt.writer.profile } });
+    expect(claimExpiry(made, licensed.receipt, "2099-06-30")).toEqual([]);
+    expect(claimExpiry(made, licensed.receipt, "2099-07-01")).toEqual([`the rights stated for ${ifc} ended on 2099-06-30`]);
+    expect(claimExpiry(made, plain.receipt, "2026-12-27", licensed.receipt)).toEqual([`the rights stated for ${ifc} have changed`]);
+  });
+
+  it("covers every file when none are named, and refuses rights that ended, name nothing or name another file (#559)", async () => {
+    const id = await pack(), { receipt } = await issued(id, { rights: [{ statement: "Our own work" }] });
+    expect(receipt.rights).toEqual([{ statement: "Our own work", files: receipt.files.map((f) => f.path).sort() }]);
+    const refused = async (rights: object[]) => { const res = await issue(id, { rights }); return [res.status, ((await res.json()) as { error: string }).error]; };
+    expect(await refused([{ statement: "Licence 1", validUntil: "2020-01-01" }])).toEqual([409, "No receipt: the rights stated ended on 2020-01-01."]);
+    expect(await refused([{ statement: "Licence 1", files: ["bim/plan.pdf"] }])).toEqual([409, "No receipt: rights are stated for bim/plan.pdf, which is not in the package."]);
+    expect((await refused([{ statement: " ", validUntil: "2099-01-01" }]))[0]).toBe(400);
+  });
+
   it("revokes once, keeps the record, and issues a new receipt afterwards", async () => {
     const id = await pack(), first = await issued(id);
     expect((await post(`/api/exports/${id}/receipts/1/revoke`, {})).status).toBe(400);

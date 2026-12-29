@@ -24,7 +24,7 @@ Create a regular take, then use these owner-scoped endpoints.
 
 | Method and suffix under `/api/takes/{id}/native-world/v1` | Result |
 | --- | --- |
-| POST with an empty object, or `{ "proxies": [objectId] }` | Seal the saved native composition, the other scene objects with their files, and the optional playback score. Stores canonical recipe, GLB and score files by SHA-256, then writes the immutable manifest conditionally. Replays read the same seal. |
+| POST with an empty object, or `{ "proxies": [objectId] }` | Seal the saved native composition if there is one, the other scene objects with their files, and the optional playback score. Stores canonical recipe, GLB and score files by SHA-256, then writes the immutable manifest conditionally. Replays read the same seal. |
 | GET | Read the manifest and its digest. |
 | GET `/files/{sha256}` | Read a listed recipe, GLB or score after checking its frozen length and SHA-256. |
 | GET `/score` | Read the verified score and its take digest. A manifest without a score returns a virtual empty v2 score with `source: "legacy"`. |
@@ -43,11 +43,25 @@ The optional score entry records the score version, tick rate, byte length and f
 
 A new seal also lists every other scene object under `scene`: pose, kind, params, material and collision shapes. A file an object needs is copied once for the project, under its SHA-256, so takes A and B share a mesh they both use. Deleting or replacing the upload afterwards does not change the take. For a GLB the seal also lists each texture inside it with its own digest.
 
-A missing or damaged file, or a GLB that needs a texture outside it, stops the seal with HTTP 422. `details.objects` names each object and the reason, and nothing is copied. The designer can then send the IDs of those objects in `proxies`. Each becomes a box of its saved size, marked `proxy` in the manifest. A sealed take cannot change its boxes; save a new take instead.
+A missing or damaged file, or a GLB that needs a texture outside it, stops the seal with HTTP 422. So does a world without a file, because it is empty, still being made or failed. `details.objects` names each object and the reason, and nothing is copied. The designer can then send the IDs of those objects in `proxies`. Each becomes a box of its saved size, marked `proxy` in the manifest. A sealed take cannot change its boxes; save a new take instead.
 
 One take holds at most 100 files, 512 MiB and 400 textures. The copies count towards the account's storage. Collision shapes are the ones the engine package writes for scene objects. Native parts are not among them: their boxes follow from each feature's `center` and `size` and the instance's `worldMatrix`. Pictures named in scene settings, such as shot thumbnails, are not copied.
 
+A scene without native parts can be sealed too. Its manifest has an empty composition with the ID `no-native-parts`, and `/cells` answers HTTP 422 because there is nothing to divide. A take with only cameras or lights can be sealed. A take with no objects at all is refused with HTTP 422.
+
 This version covers authored native compositions, scene objects and their files, camera and lighting definitions, and the optional playback score. The existing publication ZIP and v1 receipt path remain available. Material textures outside a mesh, Studio authoring, CPU/GPU renderer adoption, live viewport cell attachment and nominated-device measurements require their own integration and verification. The analytical starter geometry is authored and unreviewed.
+
+## What a take keeps, in Takes
+
+Select a saved take and open **Preview frozen cells**, or **What this take keeps** when the scene has no native parts. Opening it seals the take if that has not been done. It then lists, in words:
+
+- **Files kept:** native shapes, objects with an uploaded or generated file, and the playback score. Their bytes are stored with the take.
+- **Sizes and settings kept, no file needed:** objects drawn from their kind and size, cameras and lights.
+- **Only a record kept, the source is in another program:** elements placed from Speckle. The take has their box and source ID, not their geometry.
+- **Frozen as boxes, without their files:** objects whose file could not be used, after the designer chose a box.
+- **Not in this frozen take:** objects or a score that the take was saved with but its seal does not hold. This happens in takes sealed before the seal covered them, and for a part whose parent mesh is not kept.
+
+An object whose file is missing or damaged is named before anything is sealed. Looking at a take does not change the scene.
 
 ## Frozen cell preview in Takes
 
