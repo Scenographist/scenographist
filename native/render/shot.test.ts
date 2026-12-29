@@ -4,7 +4,13 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
+import { displayTransform, makeProof, proofFrames, proofProblems, transformDigest } from './proof';
+import { readExr } from './exr';
+import { manifestDigestOf, renderSequence, sequenceManifest } from './sequence';
 import { renderFrame } from './frame';
 import { frameTimes, holdsOf, planDigest, projectTickAt, SHOT_RECIPE, ShotError, shutterOffsets, validatePlan, type ShotPlan } from './shot';
 import { readTake } from './take-manifest';
@@ -111,5 +117,57 @@ describe('71–80 Shot specification', () => {
     assert.ok(last.samples.every(s => s.outputTick < TICKS_PER_SECOND), 'every sample of the last frame is before 1 s');
     assert.equal((plan.frames.last - plan.frames.first + 1) * FRAME, TICKS_PER_SECOND, '24 frames are exactly one second');
     assert.throws(() => renderFrame(take, plan, 24, ENGINE), /outside 0–23/);
+  });
+});
+
+describe('Display proof (#568)', () => {
+  it('goes out of date when the display transform changes, and nothing else does', async () => {
+    const { take, plan } = h2({ frames: { first: 11, last: 12 } }), dir = await mkdtemp(path.join(os.tmpdir(), 'proof-'));
+    try {
+      const read = async () => {
+        const run = await renderSequence(dir, take, plan, ENGINE);
+        const masters = await Promise.all(run.frames.map(async f => ({ index: f.index, exr: new Uint8Array(await readFile(path.join(dir, 'frames', f.file))) })));
+        return { run, masters, sequence: manifestDigestOf(sequenceManifest(plan, run.frames)) };
+      };
+      const before = await read(), normal = displayTransform(), darker = displayTransform(-2);
+      const proof = makeProof(take.digest, before.masters, normal);
+      assert.deepEqual(proofProblems(proof, take.digest, before.masters, normal), []);
+      assert.deepEqual(proofProblems(proof, take.digest, before.masters, darker), ['the display transform has changed']);
+
+      // Everything the proof was made from still stands: no frame is rendered again, and every digest is the same.
+      const second = makeProof(take.digest, before.masters, darker), after = await read();
+      assert.deepEqual([after.run.kept, after.run.rendered, after.run.repaired], [[11, 12], [], []]);
+      assert.equal(after.sequence, before.sequence);
+      assert.deepEqual(after.masters, before.masters);
+      validatePlan(plan, take);
+      assert.deepEqual(second.frames.map(f => f.masterSha256), proof.frames.map(f => f.masterSha256));
+      assert.ok(second.frames.every((f, i) => f.displaySha256 !== proof.frames[i].displaySha256));
+      assert.deepEqual(proofProblems(second, take.digest, after.masters, darker), []);
+      // The first proof is still good for the transform it names.
+      assert.deepEqual(proofProblems(proof, take.digest, after.masters, normal), []);
+
+      // The beacon is scene-linear 4, 2, 1. Codes worked out from the sRGB formula, not from this renderer.
+      const { x, y } = after.run.frames[1].landmarks.beacon, at = (y! * plan.render.width + x!) * 3;
+      const linear = readExr(after.masters[1].exr).linear.subarray(at, at + 3);
+      [4, 2, 1].forEach((v, c) => assert.ok(Math.abs(linear[c] - v) < 0.01));
+      const codes = (stops: number) => Array.from(proofFrames(after.masters, displayTransform(stops))[1].rgb.subarray(at, at + 3));
+      assert.deepEqual(codes(0), [255, 255, 255]);
+      assert.deepEqual(codes(-2), [255, 188, 137]);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+  it('names a changed, missing or added master, another take and an altered record', () => {
+    const { take, plan } = h2(), t = displayTransform();
+    const [a, b, c] = [11, 12, 13].map(index => ({ index, exr: renderFrame(take, plan, index, ENGINE).exr })), proof = makeProof(take.digest, [a, b], t);
+    const why = (masters: { index: number; exr: Uint8Array }[], digest = take.digest, p = proof) => proofProblems(p, digest, masters, t);
+    assert.deepEqual(why([a, { index: 12, exr: c.exr }]), ['frame 12 has changed']);
+    assert.deepEqual(why([a]), ['frame 12 is missing']);
+    assert.deepEqual(why([a, b, c]), ['frame 13 is not in the proof']);
+    assert.deepEqual(why([a, b], '0'.repeat(64)), ['it shows another take']);
+    assert.deepEqual(why([a, b], take.digest, { ...proof, transform: displayTransform(1) }), ['the proof does not match its own record']);
+    assert.deepEqual(why([a, b], take.digest, { ...proof, frames: [proof.frames[0], { ...proof.frames[1], displaySha256: '0'.repeat(64) }] }), ['frame 12 does not look like this']);
+    assert.throws(() => makeProof(take.digest, [b, a], t), /in frame order/);
+    assert.throws(() => makeProof(take.digest, [], t), /in frame order/);
+    for (const stops of [NaN, Infinity, 11]) assert.throws(() => displayTransform(stops), RangeError);
+    assert.equal(transformDigest(displayTransform(-0)), transformDigest(displayTransform(0)));
   });
 });
