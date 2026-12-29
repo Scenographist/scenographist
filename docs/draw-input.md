@@ -101,7 +101,30 @@ scene adds to a brief holds its strokes too.
   A picture sent to a model goes without them (`withoutDrawing`): scene briefs,
   worlds, objects and layout from an image. If a damaged file still holds strokes
   that cannot be taken out, nothing is sent.
-- Not built yet: reading rooms from the strokes, and lengths and labels.
+- Not built yet: labels, and the controls in New scene for the rooms below.
+
+### Rooms from a plan
+
+`shared/drawing/rooms.ts` reads rooms from the strokes by fixed rules, without a model.
+**No screen uses it yet.**
+
+| | |
+|---|---|
+| Read as a room | A rectangle, or four *Line* strokes that close at right angles (within 12 px and 5 degrees), also turned on the page |
+| Left alone, and counted | Circles, pen strokes, open or slanted shapes, sides under 12 px, a rectangle that lost a wall to the eraser |
+| Not read | A wall drawn once for two rooms counts for one of them. Doors, windows and L-shapes are not recognised. |
+| More than 500 lines | Only rectangles are read |
+| Over a photo | Nothing is read: a photo has perspective |
+
+- **Size** comes only from a length the designer gives for one side of one room. That
+  side is `confirmed`. The others follow from the drawing and are `suggested`. Without
+  a length every size is `unresolved`.
+- **Height** is always `unresolved` until the designer sets it. A room becomes a row
+  only when all three sizes are there, and the row marks a suggested size as assumed.
+- **Taking back** (`withoutRooms`) removes the added rooms and keeps every other edit.
+- Where a room sits on the page is not kept: a breakdown has no place for it.
+
+Tests: `worker/test/drawing-rooms.test.ts`.
 
 ## Acceptance evidence
 
