@@ -34,6 +34,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { CompareButton, type PutIn } from "./finish-compare";
 import type { ViewportExtras } from "./viewport";
 
 interface Options {
@@ -266,10 +267,15 @@ export function DressControls({
   scene,
   object,
   measured,
+  putIn = {},
+  onCompare,
 }: {
   scene: Scene;
   object: SceneObject;
   measured?: { width: number; depth: number; height: number } | null;
+  putIn?: PutIn;
+  /** Opens a finished candidate beside what is there now. */
+  onCompare?: (jobId: string) => void;
 }) {
   const style = dressSettings(scene).style;
   const defaultPrompt = [object.role || object.name, style ? `${style} style` : ""]
@@ -526,6 +532,7 @@ export function DressControls({
                     />{" "}
                     compare
                   </label>
+                  {onCompare && <CompareButton object={object} job={job} putIn={putIn} onCompare={onCompare} className="h-auto min-h-11 w-full whitespace-normal px-1 py-1 text-[10px] leading-tight" />}
                 </>
               )}
               {job.status === "failed" && (
