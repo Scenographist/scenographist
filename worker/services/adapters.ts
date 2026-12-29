@@ -625,14 +625,20 @@ export const worldlabsWorld: ProviderAdapter = {
         meshKey: stored.byRole.mesh ?? null,
         byteSize: splatKey ? (stored.bytes[splatKey] ?? null) : null,
         pointCount,
-        metricScale:
-          scale !== null && scale > 0 && scale <= 100000 ? scale : null,
-        groundOffset:
-          offset !== null && Math.abs(offset) <= 1000 ? offset : null,
+        // Without meta the provider's placement is unknown: keep the node's own.
+        ...(result.meta
+          ? {
+              metricScale:
+                scale !== null && scale > 0 && scale <= 100000 ? scale : null,
+              groundOffset:
+                offset !== null && Math.abs(offset) <= 1000 ? offset : null,
+              flipY: true,
+            }
+          : {}),
         // Kept apart from the editable groundOffset for "Align ground" (#162).
+        // Never a person's edit, so an earlier run's value is not kept.
         providerGroundOffset:
           offset !== null && Math.abs(offset) <= 1000 ? offset : null,
-        flipY: true,
       },
       job.quality ?? "draft",
       job.jobId,

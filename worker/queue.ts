@@ -16,11 +16,11 @@ import { executionRefused, HOSTED_OFF } from "./services/executionPolicy";
 import { adapterConfig, adapterProblem, findAdapter, type StartInput } from "./services/adapters";
 import { hostAccess } from "./lib/hostUrls";
 import type { ProviderId } from "./services/providers";
-import { quoteJob, SCENE_GONE } from "./services/jobs";
+import { quoteJob, refuseQueuedJob, SCENE_GONE } from "./services/jobs";
 import { SubmissionBusy, SubmissionUnknown } from "./lib/providerHttp";
 import { PROVIDER_OUTCOME_UNKNOWN } from "./lib/job-reconciliation";
 import { assertJobSource } from "./services/jobSource";
-import { assertReserved, settleJobCredits } from "./services/job-credits";
+import { sendRefusal, settleJobCredits } from "./services/job-credits";
 import { ApiError } from "./lib/errors";
 import { ownsKey } from "./lib/storage-keys";
 import { filesNamed, requireUsableFiles } from "./services/file-scan";
@@ -275,10 +275,10 @@ export async function startJob(
   env: Env,
 ): Promise<"started" | "capped" | "skipped"> {
   const row = await env.DB.prepare(
-    "SELECT status,cost_credits,kind,provider,scene_id,object_id,request_json FROM generation_jobs WHERE id = ? AND user_id = ?",
+    "SELECT status,cost_credits,kind,provider,scene_id,object_id,quality,request_json FROM generation_jobs WHERE id = ? AND user_id = ?",
   )
     .bind(job.jobId, job.userId)
-    .first<{ status: string; cost_credits: number | null; kind: string; provider: string | null; scene_id: string | null; object_id: string | null; request_json: string | null }>();
+    .first<{ status: string; cost_credits: number | null; kind: string; provider: string | null; scene_id: string | null; object_id: string | null; quality: Quality | null; request_json: string | null }>();
   // A duplicate delivery, or a job removed with its owner: nothing to start.
   if (!row || row.status !== "queued") return "skipped";
 
@@ -306,17 +306,13 @@ export async function startJob(
   // Checked again here: a check can be withdrawn while the job waits.
   await requireUsableFiles(env, job.userId, filesNamed(job));
 
-  if (executionRefused(env, provider)) {
-    // Decided before the cap and the retry budget, so a redelivered or
-    // replayed message ends here. A row with no recorded start keeps no quote.
-    const time = new Date().toISOString();
-    await env.DB.prepare(
-      `UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ?,
-         cost_credits = CASE WHEN started_at IS NULL AND provider_job_id IS NULL THEN NULL ELSE cost_credits END
-       WHERE id = ? AND user_id = ? AND status = 'queued'`,
-    )
-      .bind(HOSTED_OFF, time, time, job.jobId, job.userId)
-      .run();
+  // Decided before the cap and the retry budget, so a redelivered or
+  // replayed message ends here.
+  const refusal = executionRefused(env, provider)
+    ? HOSTED_OFF
+    : await sendRefusal(env, job.userId, job.jobId, { kind, provider, quality: row.quality });
+  if (refusal) {
+    await refuseQueuedJob(env, { jobId: job.jobId, userId: job.userId, kind, provider, sceneId: row.scene_id, objectId: row.object_id }, refusal);
     await publishJob(env, job.userId, job.jobId);
     return "skipped";
   }
@@ -339,8 +335,6 @@ export async function startJob(
       409,
       "The recorded quote changed; request a new estimate",
     );
-  const quality = "quality" in job ? (job.quality ?? null) : null;
-  await assertReserved(env, job.userId, job.jobId, { kind, provider, quality });
   await assertJobSource(env, { ...job, kind });
   const key = env[adapter.secret] as string;
 

@@ -165,7 +165,7 @@ export function standDrawingShapes(scene: Scene, plan: SavedExperiencePlan): Sta
     units,
   };
 }
-export function standDrawingPdf(scene: Scene, source: PackSource, sheet: { scale?: number; paper?: PaperSize } = {}) {
+export function standDrawingPdf(scene: Scene, source: PackSource, sheet: { scale?: number; paper?: PaperSize; date?: string } = {}) {
   const plan = experienceOf(scene);
   if (!plan) throw new Error("No saved experience preset");
   const d = standDrawingShapes(scene, plan);
@@ -175,6 +175,7 @@ export function standDrawingPdf(scene: Scene, source: PackSource, sheet: { scale
     subtitle: `Units: ${unitsLabel} · Source: ${sourceText(source)} · Venue grid C/R from the saved origin`,
     scale: sheet.scale ?? 50,
     ...(sheet.paper ? { paper: sheet.paper } : {}),
+    date: sheet.date,
     units: d.units,
     shapes: d.shapes,
     mark: provenanceMark(standObjects(scene, plan)),

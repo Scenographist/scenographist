@@ -1,7 +1,8 @@
-import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { json, registerUser, request, requestAs, type TestUser, resetDatabase } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
+import { registerAdapter, tripoSegmentation } from "../services/adapters";
 import { handleGenerationBatch, type GenerationMessage } from "../queue";
 import { priceTable } from "../services/pricing";
 import { glbJson, glbParts } from "../../shared/glb-parts";
@@ -144,6 +145,97 @@ describe("GLB part reader", () => {
     expect(() => splitOps(scene.objects, chair, [], "k", String)).toThrow(/no parts/);
     const many = Array.from({ length: MAX_PARTS + 1 }, (_, i) => ({ meshIndex: i, name: `P${i}`, parentName: null, min: [0, 0, 0] as [number, number, number], max: [1, 1, 1] as [number, number, number] }));
     expect(() => splitOps(scene.objects, chair, many, "k", String)).toThrow(/more than/);
+  });
+});
+
+/** Leave a finished job as the release before #943 does when it stops there: still held, with no delivery record. */
+async function heldByEarlierRelease(jobId: string, finish: () => Promise<unknown>) {
+  const stub = env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(jobId));
+  const held = await runInDurableObject(stub, (_i, state) => state.storage.get("job"));
+  await finish();
+  await runInDurableObject(stub, async (_i, state) => {
+    await state.storage.put("job", held);
+    await state.storage.setAlarm(Date.now() + 60_000);
+  });
+  return () => runInDurableObject(stub, async (_i, state) => ({ job: await state.storage.get("job"), alarm: await state.storage.getAlarm() }));
+}
+
+describe("a split the release before #943 left held after it succeeded", () => {
+  const start = async (deliver: boolean) => {
+    configure();
+    const { job } = (await (await split()).json()) as { job: { id: string } };
+    await run(sent[0]);
+    await poll(job.id);
+    const undo = deliver ? () => {} : registerAdapter({ ...tripoSegmentation, finish: async () => {} });
+    const state = await heldByEarlierRelease(job.id, () => poll(job.id));
+    undo();
+    expect(await row(job.id)).toMatchObject({ status: "succeeded" });
+    return { job, state, saved: await row(job.id) };
+  };
+
+  it("puts the parts in the scene from the stored file, and the job stays succeeded", async () => {
+    const { job, state, saved } = await start(false);
+    expect(partsOf(await getScene(user, scene.id))).toHaveLength(0);
+    await poll(job.id);
+    const after = await getScene(user, scene.id);
+    expect(after.objects.find((o) => o.id === "chair")!.asset).toBe(`users/${user.id}/models/${job.id}.glb`);
+    expect(partsOf(after).map((p) => p.name)).toEqual(["Seat", "Back", "Legs"]);
+    expect([await row(job.id), await state()]).toEqual([saved, { job: undefined, alarm: null }]);
+  });
+
+  it.each(["moved a part", "went back to the unsplit model"])("changes nothing when it had arrived and the person %s", async (what) => {
+    const { job, state, saved } = await start(true);
+    const [seat] = partsOf(await getScene(user, scene.id));
+    const change = what === "moved a part"
+      ? { type: "move" as const, id: seat.id, position: { ...seat.position, y: seat.position.y + 0.2 } }
+      : { type: "set asset" as const, id: "chair", asset: ASSET() };
+    expect((await edit(user, scene.id, [change])).status).toBe(200);
+    const before = await getScene(user, scene.id);
+    await poll(job.id);
+    expect(await getScene(user, scene.id)).toEqual(before);
+    expect([await row(job.id), await state()]).toEqual([saved, { job: undefined, alarm: null }]);
+  });
+
+  it("stays succeeded and tells the person why when its parts cannot be put in the scene", async () => {
+    const { job, state, saved } = await start(false);
+    const reason = "This was made, but it could not be put in the scene.";
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const told: unknown[] = [], real = env.SCENE_GRAPH.get.bind(env.SCENE_GRAPH);
+    vi.spyOn(env.SCENE_GRAPH, "get").mockImplementation((id) => {
+      const stub = real(id);
+      return { fetch: (url: string, init?: RequestInit) => {
+        if (String(url).endsWith("/notify")) told.push(JSON.parse(String(init!.body)));
+        return stub.fetch(url, init);
+      } } as unknown as ReturnType<typeof real>;
+    });
+    await env.BUCKET.delete(`users/${user.id}/models/${job.id}.glb`);
+    for (let i = 0; i < 4; i++) await poll(job.id);
+    expect([await row(job.id), told]).toEqual([saved, []]);
+    // The reason must reach the row, so a database fault here means another try.
+    const prepare = env.DB.prepare.bind(env.DB);
+    const fault = vi.spyOn(env.DB, "prepare").mockImplementation((sql) => {
+      if (sql.startsWith("UPDATE generation_jobs SET error")) throw new Error("D1 is away");
+      return prepare(sql);
+    });
+    await poll(job.id);
+    fault.mockRestore();
+    expect([await row(job.id), told, (await state()).alarm]).toEqual([saved, [], expect.any(Number)]);
+    await poll(job.id);
+    expect(partsOf(await getScene(user, scene.id))).toHaveLength(0);
+    const { jobs } = (await (await requestAs(user, `/api/scenes/${scene.id}/objects/chair/split/jobs`)).json()) as { jobs: unknown[] };
+    expect(jobs[0]).toMatchObject({ id: job.id, status: "succeeded", error: reason });
+    expect(told).toEqual([expect.objectContaining({ type: "job", jobId: job.id, status: "succeeded", error: reason })]);
+    expect(await state()).toEqual({ job: expect.objectContaining({ jobId: job.id }), alarm: null });
+    // The credit sweep arms it again: another failure is not told twice, and a delivery takes the reason away.
+    const arm = () => env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(job.id)).fetch("https://job/undelivered", { method: "POST" });
+    await arm();
+    await poll(job.id);
+    expect(told).toHaveLength(1);
+    await env.BUCKET.put(`users/${user.id}/models/${job.id}.glb`, makeGlb(CHAIR));
+    await arm();
+    await poll(job.id);
+    expect(partsOf(await getScene(user, scene.id))).toHaveLength(3);
+    expect([await row(job.id), await state()]).toEqual([{ ...saved, updated_at: expect.any(String) }, { job: undefined, alarm: null }]);
   });
 });
 
