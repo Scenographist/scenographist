@@ -23,24 +23,28 @@ export function LengthInput({ value, onCommit, onDraft, typed, noteId, onEmpty, 
   const ref = useRef<HTMLInputElement>(null);
   const goesOn = useRef(typed !== undefined);
   const [draft, setDraft] = useState(typed ?? initial), [error, setError] = useState('');
+  // A phone's number keys have no minus, no letters and no foot marks: only for a size in metres. In many
+  // languages their one decimal mark is a comma.
+  const digits = units === 'metric' && !!positive;
+  const parse = (text: string) => parseLength(digits ? text.trim().replace(/^(\d*),(\d*)$/, '$1.$2') : text, units);
   const outside = (v: number) => (positive && v <= 0) || (min !== undefined && v < min) || (max !== undefined && v > max);
   const read = (text: string) => {
     if (!text.trim() && onEmpty) return undefined;
-    const v = parseLength(text, units);
+    const v = parse(text);
     // As on blur, the shown length written another way still means the stored value.
     if (value !== undefined && (text === initial || (v !== null && v === parseLength(initial, units)))) return value;
     return v === null || outside(v) ? null : v;
   };
   useEffect(() => { if (goesOn.current) { goesOn.current = false; return; } setDraft(initial); setError(''); ref.current?.setCustomValidity(''); }, [initial, units]);
   return <>
-    <Input {...props} ref={ref} type="text" inputMode="text" value={draft} aria-invalid={!!error} aria-describedby={error ? noteId ?? id : props['aria-describedby']}
+    <Input {...props} ref={ref} type="text" inputMode={digits ? 'decimal' : 'text'} value={draft} aria-invalid={!!error} aria-describedby={error ? noteId ?? id : props['aria-describedby']}
       title={units === 'imperial' ? 'Feet & inches; bare numbers are feet. Explicit m, cm, mm, ft and in are accepted.' : 'Metres; explicit m, cm, mm, ft and in are accepted.'}
       onChange={e => { setDraft(e.target.value); onDraft?.(read(e.target.value)); setError(''); e.currentTarget.setCustomValidity(''); }}
       onBlur={e => {
         const text = e.target.value;
         if (text === initial) return;
         if (!text.trim() && onEmpty) { onEmpty(); setError(''); return; }
-        const v = parseLength(text, units);
+        const v = parse(text);
         // The same length written another way ("3" and "3.00 m") is not an edit.
         if (v !== null && v === parseLength(initial, units)) { setDraft(initial); setError(''); return; }
         if (v === null || outside(v)) {

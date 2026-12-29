@@ -4,7 +4,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { openBrief } from './brief-destination';
 import { fixtureOwner } from './fixture-auth';
 import { blankButton, brief as briefInSheet, chooseProject, expectProject, expectStart, listParts, openForm, projectPicker, sceneName, sheet as sheetOf, startBlank, trySample } from './new-scene';
-import { closeSizes, pickObject, toolsButton } from './simple-studio';
+import { closeSizes, pickObject, simpleStudio, toolsButton } from './simple-studio';
 
 // Starting a scene (#353, #362, #514): the sample takes every step the page
 // names, a brief stays with its scene and with this device, Start is in
@@ -461,7 +461,7 @@ test('the proposed scene name is free in the chosen project, and a typed name is
   await expect(page).toHaveURL(/\/studio\//);
   expect((await scene(context, sceneId(page))).title).toBe('Scene 2');
   // The next one, from Studio, counts on.
-  await expect(page.getByRole('region', { name: 'Guided Studio' })).toBeVisible();
+  await expect(simpleStudio(page)).toBeVisible();
   await page.keyboard.press('n');
   await sceneName(page);
   await expect(name).toHaveValue('Scene 3');

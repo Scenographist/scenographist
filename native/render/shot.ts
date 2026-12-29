@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from './canonical';
 import { COLOR_CONFIG, COLOR_CONFIG_DIGEST } from './color';
 import { exactRate, framesToTicks, frameRateProblem, msToTicks, TICKS_PER_SECOND, type FrameRate } from './timebase';
+import { scoreAt } from './score-state';
 import type { TakeInstance, TakeLight, TakeTrack, VerifiedTake } from './take-manifest';
 
 export const SHOT_RECIPE = 'scenographist.native-shot/v1' as const;
@@ -67,6 +68,7 @@ export function validatePlan(p: ShotPlan, take?: VerifiedTake): void {
     if (canonicalJson(lights) !== canonicalJson([...p.lighting].sort((a, b) => (a.id < b.id ? -1 : 1)))) throw new ShotError('Shot lighting revisions differ from the take');
     if (p.trace && p.trace.takeDigest !== take.digest) throw new ShotError('Trace was recorded against a different take');
     for (const input of p.trace?.inputs ?? []) if (!m.manualCues?.some(c => c.id === input.cueId && c.tick === input.tick)) throw new ShotError(`Trace input ${input.seq} releases an unknown hold ${input.cueId}`);
+    if (take.playback) momentAt(take, p.trace, Math.max(0, ...(p.trace?.inputs ?? []).map(i => msToTicks(i.wallMs))));
   }
 }
 
@@ -104,12 +106,15 @@ export function holdsOf(take: VerifiedTake, trace: RecordedTrace | null) {
   });
 }
 
+/** The score of a compiled take at an output tick, with the trace's Go inputs. */
+export const momentAt = (take: VerifiedTake, trace: RecordedTrace | null, outputTick: number) => scoreAt(take.playback!.score, trace?.inputs ?? [], outputTick, m => new ShotError(m));
+
 export interface FrameTime { index: number; frameId: string; outputTick: number; samples: { outputTick: number; projectTick: number }[]; timeSeconds: string }
 export function frameTimes(p: ShotPlan, take: VerifiedTake): FrameTime[] {
-  const holds = holdsOf(take, p.trace), offsets = shutterOffsets(p), out: FrameTime[] = [];
+  const holds = take.playback ? [] : holdsOf(take, p.trace), offsets = shutterOffsets(p), out: FrameTime[] = [];
   for (let i = p.frames.first; i <= p.frames.last; i++) {
     const t = framesToTicks(i, p.rate, 'nearest');
-    out.push({ index: i, frameId: frameId(p, i), outputTick: t, samples: offsets.map(o => ({ outputTick: t + o, projectTick: projectTickAt(t + o, holds) })), timeSeconds: `${i * p.rate.den}/${p.rate.num}` });
+    out.push({ index: i, frameId: frameId(p, i), outputTick: t, samples: offsets.map(o => ({ outputTick: t + o, projectTick: take.playback ? momentAt(take, p.trace, t + o).projectTick : projectTickAt(t + o, holds) })), timeSeconds: `${i * p.rate.den}/${p.rate.num}` });
   }
   return out;
 }
@@ -125,6 +130,10 @@ const sampleTrack = (t: TakeTrack, tick: number) => {
   // BigInt-free: ticks are exact integers; the ratio is the only float.
   return k[i].value + ((k[i + 1].value - k[i].value) * (tick - k[i].tick)) / (k[i + 1].tick - k[i].tick);
 };
+/** The take as it is at one shutter sample. */
+export function takeAt(take: VerifiedTake, trace: RecordedTrace | null, s: { outputTick: number; projectTick: number }): VerifiedTake {
+  return take.playback ? take.playback.at(momentAt(take, trace, s.outputTick).values) : { ...take, manifest: { ...take.manifest, ...stateAt(take, s.projectTick) } };
+}
 /** Instance and light state at a project tick. Local stand-in for T1's sampleTracks (#397) over the take's frozen tracks. */
 export function stateAt(take: VerifiedTake, projectTick: number): { instances: TakeInstance[]; lights: TakeLight[] } {
   const m = take.manifest, tracks = m.tracks ?? [];

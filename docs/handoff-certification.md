@@ -56,7 +56,7 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #379 | Exhibition, corridor and film set layouts to start from | Checked | `native-layouts`, `native-layouts.spec.ts` at two sizes |
 | #380 | 60 second replay at 30 and 90 updates, pause, seek, loop | Checked | `playback-score48`, `playback-replay`, `playback-engine`, `playback-continuity`, `playback-score` |
 | #380 | A frame rate the designer can change, with a duration choice and the rounding shown | Checked | `playback-frame-rate`, `tests/e2e/rehearsal-dock.spec.ts` at two sizes |
-| #380 | One clock in the whole app | Open | Studio's stored score and `native/render` still use the first tick rate, 705,600,000 a second. |
+| #380 | One clock in the whole app | Accepted difference | The issue asks for 48,000 ticks a second. On 29 December 2026 the owner chose to keep Studio's 705,600,000. See [playback](playback.md#time). |
 | #381 | Compatible scheduling and expired leases | Part | `fleet-leases`, `fleet-fairness`, `fleet-recovery` against a local fixture. No machine was used. |
 | #382 | Volume, diameter, tangent and size refusals, mesh budget | Checked | Kit: 512 valid round parts match the circle formulas, 12 invalid refused. `native-cad-kernel`, `cad-bore-editor.spec.ts` |
 | #382 | A material-only edit reuses the stored mesh, a finer mesh keeps the exact hole | Checked | `cad-persistence` |
@@ -66,7 +66,8 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #445 | Compiled take: fields, IDs, repeat build, corners | Checked | `native-q1-opening`, `native-frozen-take` |
 | #445 | The CPU still reads a compiled take, and shows the opening of takes A and B at its frozen corners | Checked | `native/render/testing/compiled-take-suite.ts`, run by `kernel-corpus.test.ts` |
 | #445 | The CPU still draws the walls, openings, floors, columns and ramps of a compiled take | Checked | `native/render/testing/scene-objects-suite.ts`, run by `kernel-corpus.test.ts` |
-| #445 | The synthetic take is removed from `native/render` | Open | The renderer reads uploaded models with PNG textures. JPEG textures and compressed models are still stand-ins, and frames cannot follow a score. |
+| #445 | Frames of a compiled take follow its score | Checked | `native/render/testing/score-frames-suite.ts`, run by `kernel-corpus.test.ts` |
+| #445 | The synthetic take is removed from `native/render` | Open | The renderer reads uploaded models with PNG textures. JPEG textures and compressed models are still stand-ins. Most render tests still start from the synthetic take. |
 
 Wall, door and window placement: 44 cases in four readers, 24 random walls with up to 499 openings, turned and tilted walls, and a wall far from the origin. A part's own origin may be at most 100 m away, and a larger value is refused.
 
@@ -91,7 +92,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #560 | Missing, ambiguous or oversized files are held | Checked | `portable-handoff`, `portable-usdz` |
 | #560 | A visual-only return is not an editable round trip | Checked | `external-return` |
 | #560 | A real export is held by these checks | Checked | `exports`: five kinds of mesh stop the package and are named; `portable-usdz` for a USDZ |
-| #560 | FBX and binary USD copies from a provider are held when they need another file | Part | They cannot be read here. The package names them as unchecked (`exports`). |
+| #560 | FBX and binary USD copies from a provider are held when they need another file | Accepted difference | They cannot be read here. On 29 December 2026 the owner chose that the export goes out and names them as unchecked, and is not stopped (`exports`). |
 | #561 | Rename, local and outside edits, no silent delete | Checked | `external-return`, `review-return.spec.ts` |
 | #561 | Conflicts held, second import adds nothing | Checked | `external-return` |
 | #561 | A return from a real editor through the screen | Open | A person with Blender or another editor. |
@@ -171,7 +172,9 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 
 No issue was closed by this pass, and none is ready to close on this page alone.
 
-An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #378, #382 and #563 were completed, read against their full text and closed.
+An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #374, #378, #382, #559, #563 and #572 were completed, read against their full text and closed. #380 and #560 each have an accepted difference and wait for an independent reading.
+
+#373, #379 and #568 are closed too. #568 was closed with its unrun cases named: Unity, Unreal, a calibrated screen and measured light.
 
 On 28 December five more were read against their full text. #847 and #849 were met and closed, as was #592 after an independent review of its receipt. #840 and #842 still need a look at the served build. So does #552, which was read in full on 29 December. #619 and #620 stay open until the limits stated in their receipts are corrected.
 

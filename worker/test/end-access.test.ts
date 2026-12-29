@@ -4,7 +4,7 @@ import worker from "../index";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { endUserAccess } from "../services/admin/grants";
 import { reserveWorkspaceCredits, workspaceCreditBalance } from "../services/workspace-credits";
-import { adminActor, googleSessionFor, json, makeSuperAdmin, registerUser, requestAs, requestWithBearer, resetDatabase, type TestUser } from "./helpers";
+import { ageReservations, adminActor, googleSessionFor, json, makeSuperAdmin, registerUser, requestAs, requestWithBearer, resetDatabase, type TestUser } from "./helpers";
 
 let admin: TestUser, leaver: TestUser, other: TestUser;
 beforeEach(async () => {
@@ -98,7 +98,7 @@ describe("a request let in just before the person's access ended", () => {
     const ended = await second(), jobId = "image:synthetic-operation";
     await env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?, 10)").bind(other.id).run();
     expect(await reserveWorkspaceCredits(env.DB, other.id, jobId, { id: "generation.image", version: "3:x", capMicrocredits: 5 })).toBe("reserved");
-    await env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - 3600").run();
+    await ageReservations(3600);
     const body = { userId: other.id, jobId, outcome: "delivered", evidence: "Checked the provider log" };
     expect(await whileHeld(ended, "/api/admin/credits/settle", body, () => end(admin, ended.id))).toBe(403);
     expect(await workspaceCreditBalance(env.DB, other.id)).toEqual({ available: 5, reserved: 5, spent: 0 });

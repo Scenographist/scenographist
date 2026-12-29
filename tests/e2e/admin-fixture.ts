@@ -39,6 +39,6 @@ export async function seedOperator(context: BrowserContext, baseURL: string) {
 
 /** An hour-old synthetic reservation of 3 credits that nobody settled (#547). */
 export const holdCredits = (userId: string, jobId: string) => localD1([
-  `INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES ('${userId}', 10000000)`,
+  `INSERT INTO credit_ledger (user_id, kind, microcredits, source_id, created_at) VALUES ('${userId}', 'signup_grant', 10000000, 'e2e:${userId}', unixepoch())`,
   `INSERT INTO workspace_credit_reservations (user_id, job_id, quote_id, quote_version, cap_microcredits, created_at) VALUES ('${userId}', '${jobId}', 'generation.image', '3:e2e', 3000000, unixepoch() - 3600)`,
 ].join('; '));

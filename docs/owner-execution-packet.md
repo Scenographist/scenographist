@@ -63,7 +63,7 @@ spending limits are approved. [#943](https://github.com/Scenographist/scenograph
 28 December, so **the next deployment brings the stop**. Until then those starts are not checked against any credits.
 No price or limit is approved by this.
 
-**Before the credit ledger is applied** (migration 0049, [#1465](https://github.com/Scenographist/scenographist/pull/1465)): the
+**Before the credit ledger is applied** (migration 0073, [#1465](https://github.com/Scenographist/scenographist/pull/1465)): the
 migration register gives one query that must return no rows. A row means that an account was charged more than it holds,
 and the migration would stop without changing anything.
 

@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
 import { blankButton, form, sampleButton } from './new-scene';
-import { sizePanel } from './simple-studio';
+import { sizePanel, studioActions } from './simple-studio';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 
 // #543 F9–F11: on a phone the status line, the primary actions and every
@@ -256,7 +256,7 @@ for (const size of phones) test(`Studio targets are 44 px, on screen and clear o
     const views = page.getByRole('group', { name: 'View', exact: true });
     for (const name of ['Plan', '3D']) await thumb(views.getByRole('button', { name, exact: true }), name);
     // Undo and Redo end before Scene tools starts, letters included.
-    const actions = page.getByRole('navigation', { name: 'Guided actions' });
+    const actions = studioActions(page);
     const text = (name: string) => actions.getByRole('button', { name }).evaluate((e) => { const r = document.createRange();r.selectNodeContents(e);const b = r.getBoundingClientRect();return [b.left, b.right]; });
     const spans = [await text('Undo scene edit'), await text('Redo scene edit'), await text('Scene tools')];
     expect(spans[0][1]).toBeLessThanOrEqual(spans[1][0]);expect(spans[1][1]).toBeLessThanOrEqual(spans[2][0]);
@@ -270,9 +270,8 @@ for (const size of phones) test(`Studio targets are 44 px, on screen and clear o
       for (const control of [sheet.getByRole('button', { name: 'Close' }), ...await sheet.locator('input').all(), ...await sheet.getByRole('button', { name: /^Move / }).all(), place])
         await thumb(control, (await control.getAttribute('aria-label')) ?? 'sheet control');
       await info.attach('adjust', { body: await page.screenshot(), contentType: 'image/png' });
-      const advanced = sheet.getByRole('button', { name: /Advanced$/ });
-      await advanced.scrollIntoViewIfNeeded();await inView(advanced, 'Rotation, material and history');
-      for (const button of await page.getByRole('group', { name: 'Studio workspace' }).getByRole('button').all()) await inView(button, 'workspace switch');
+      const fields = sheet.getByRole('button', { name: /All fields$/ });
+      await fields.scrollIntoViewIfNeeded();await inView(fields, 'Rotation, material and history');
 
       // Placing leaves plan to tap; Place stays in reach.
       await place.tap();
