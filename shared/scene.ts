@@ -3,6 +3,7 @@ import { AUTHORING_REQUIREMENTS, authoringRules, authoringViolations } from "./a
 import { objectParts as meshPartsOf } from "./part-tree";
 export { objectParts as meshPartsOf } from "./part-tree";
 import { z } from "zod";
+import { ASSUMED_SIZES_KEY, assumedSizesSchema } from "./assumed-sizes";
 import { dressSettingsSchema } from "./dress";
 import { takesSettingsSchema } from "./takes";
 import { worldParamsSchema } from "./world";
@@ -147,6 +148,7 @@ export const defaultBlockoutSettings: BlockoutSettings = {
 registerSceneSetting("blockout", blockoutSettingsSchema);
 registerSceneSetting("dress", dressSettingsSchema);
 registerSceneSetting("takes", takesSettingsSchema);
+registerSceneSetting(ASSUMED_SIZES_KEY, assumedSizesSchema);
 export function blockoutSettings(scene: { settings: Record<string, unknown> }) {
   const parsed = blockoutSettingsSchema.safeParse(scene.settings.blockout);
   return parsed.success ? parsed.data : defaultBlockoutSettings;

@@ -25,7 +25,7 @@ import { attachToNote, COMMENT_LIMIT, type FieldNotes } from "./field-notes";
 import { gapBetween, measuredBetween, measuredHow, measuredLength, measuredText, objectName, type Measured, type Point } from "./measure-model";
 
 export type FieldView = "perspective" | "plan";
-type History = { pending: boolean; canUndo: boolean; canRedo: boolean; undo: () => Promise<void>; redo: () => Promise<void>; unsaved?: string | null };
+type History = { pending: boolean; canUndo: boolean; canRedo: boolean; undo: () => Promise<void>; redo: () => Promise<void>; unsaved?: string | null; undoNote?: string; redoNote?: string };
 
 export type FieldPanel = "select" | "measure" | "note" | "more" | "inspect" | "dimensions" | null;
 const origin: Point = { x: 0, y: 0, z: 0 };
