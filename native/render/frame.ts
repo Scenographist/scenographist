@@ -11,7 +11,7 @@ import { writeExr } from './exr';
 import { rasterize, type RasterResult } from './raster';
 import { resolveScene } from './scene';
 import { frameFile, frameTimes, planDigest, stateAt, validatePlan, type ShotPlan } from './shot';
-import { cameraOf } from './still';
+import { cameraOf, checkAspect } from './still';
 import type { VerifiedTake } from './take-manifest';
 
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
@@ -59,6 +59,8 @@ export function renderFrame(take: VerifiedTake, plan: ShotPlan, index: number, e
   const time = frameTimes(plan, take).find(f => f.index === index);
   if (!time) throw new RangeError(`Frame ${index} is outside ${plan.frames.first}–${plan.frames.last}`);
   const camera = cameraOf(take, plan.camera.id, plan.camera.revision), { width, height, samples, seed } = plan.render;
+  checkAspect(camera, width, height);
+  if (take.hasScore) throw new Error('This take has a score, and frames of a compiled take cannot follow its cues yet');
   const sum = new Float32Array(width * height * 3);
   let first: RasterResult | null = null, ids: string[] = [];
   for (const s of time.samples) {
