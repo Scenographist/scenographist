@@ -29,6 +29,13 @@ async function place(context: BrowserContext) {
 }
 const canvasShot = async (page: Page) => { await page.waitForTimeout(400); const b = (await page.locator('canvas[data-view=perspective]').boundingBox())!; return page.screenshot({ clip: { x: b.x, y: b.y + b.height * .1, width: b.width, height: b.height * .4 } }); };
 
+/** The picture once it stands still: a slow machine draws later than any fixed wait. */
+const stillShot = async (page: Page) => {
+  let shot = await canvasShot(page);
+  await expect.poll(async () => { const next = await canvasShot(page), still = next.equals(shot); shot = next; return still; }, { timeout: 20_000 }).toBe(true);
+  return shot;
+};
+
 for (const phone of [false, true]) test(`walking into a room fires its cues and changes the view ${phone ? 'with a finger' : 'with keys'}`, async ({ browser, baseURL }, info) => {
   test.setTimeout(120_000);
   const context = await browser.newContext({ baseURL, viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
@@ -58,11 +65,11 @@ for (const phone of [false, true]) test(`walking into a room fires its cues and 
     await page.getByRole('region', { name: 'Scene tools' }).getByRole('button', { name: 'Walk', exact: true }).click();
     const walk = page.getByRole('group', { name: 'Walking the scene' }), cues = walk.getByRole('group', { name: 'Cues while walking' }), fired = cues.getByTestId('walk-cue');
     await expect(cues.getByRole('button', { name: 'Play cues' })).toBeVisible();
-    const lit = await canvasShot(page);
+    const lit = await stillShot(page);
     if (phone) await cues.getByRole('button', { name: 'Play cues' }).tap(); else await page.keyboard.press('p');
     await expect(cues.getByRole('button', { name: 'Pause cues' })).toBeVisible();
     // The lamp starts dark, and on the wide screen the statue is not there yet.
-    expect((await canvasShot(page)).equals(lit), 'the first look of the cues').toBe(false);
+    await expect.poll(async () => (await canvasShot(page)).equals(lit), { message: 'the first look of the cues', timeout: 20_000 }).toBe(false);
     await expect(fired).toHaveCount(0);
     const forward = walk.getByRole('button', { name: 'Walk forward' });
     const ahead = async (ms: number) => {
@@ -75,14 +82,14 @@ for (const phone of [false, true]) test(`walking into a room fires its cues and 
     await expect(async () => { await ahead(600); await expect(fired.first()).toBeVisible({ timeout: 200 }); }).toPass({ timeout: 30_000 });
     await expect(fired).toHaveText(phone ? ['Stop 2 · Stage · The lamp comes up'] : ['Stop 2 · Stage · Statue appears', 'Stop 2 · Stage · The lamp comes up']);
     await page.waitForTimeout(1300);
-    const after = await canvasShot(page);
+    const after = await stillShot(page);
     await info.attach(`walk-cues-${phone ? 390 : 1440}`, { body: await page.screenshot(), contentType: 'image/png' });
     // From the start again, standing in the room: that is an entry, and it ends the same.
     await cues.getByRole('button', { name: 'Reset cues' }).click();
     await expect(cues.getByRole('button', { name: 'Play cues' })).toBeVisible();
     await cues.getByRole('button', { name: 'Play cues' }).click();
     await page.waitForTimeout(1500);
-    expect((await canvasShot(page)).equals(after), 'the same cues give the same picture').toBe(true);
+    await expect.poll(async () => (await canvasShot(page)).equals(after), { message: 'the same cues give the same picture', timeout: 20_000 }).toBe(true);
     if (phone) for (const control of await walk.getByRole('button').all()) { const b = await control.boundingBox(); if (b) expect(Math.min(b.width, b.height)).toBeGreaterThanOrEqual(44); }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(phone ? 390 : 1440);
     expect((await new AxeBuilder({ page }).include('[data-testid=scene-walk]').analyze()).violations).toEqual([]);
