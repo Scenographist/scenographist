@@ -7,7 +7,7 @@ what the code does once the owner approves those, and what they must still decid
 
 ## The ledger
 
-Every movement of credits is one row in `credit_ledger` (migration 0049). Rows are
+Every movement of credits is one row in `credit_ledger` (migration 0073). Rows are
 never changed, replaced or deleted; the database refuses it. Writing the row is all the code
 does. Triggers in the same transaction update the rest:
 
@@ -136,7 +136,7 @@ Owner decisions:
 3. Whether one or two people settle held credits ([settlement-approval.md](settlement-approval.md)). Worlds cost up to 124 credits, so the reason given there for one person, one small fixed price, no longer holds once worlds are sold.
 4. Whether hosted providers are allowed at all (D1 in #439).
 
-**Going back past the ledger.** The release before migration 0049 still gets the right
+**Going back past the ledger.** The release before migration 0073 still gets the right
 balance, reserves and settles, but it knows nothing of expiry, debt or disputes. Stop
 paid work first (`studioJobs.approved = false`, no image price).
 
