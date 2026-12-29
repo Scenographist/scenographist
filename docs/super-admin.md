@@ -211,8 +211,18 @@ When a request stops between reserving credits and settling them, or the image
 service fails without an answer, nobody here
 knows whether the provider ran, so the credits stay reserved (#547).
 
-- `GET /api/admin/credits/held` lists those older than 15 minutes, oldest first
-  (at most 100, with the full count). `notPlaced` marks a result that was made
+- `GET /api/admin/credits/held` lists those older than 15 minutes, oldest first, 50 at a
+  time. `count` is the number of all of them; `nextCursor` is the `?cursor=` of the next page,
+  or null.
+- `reference` is the server's own name for a request, also in the audit target. `jobId` can be
+  chosen by the person's page, and the console hides one that is shaped like a secret.
+- `provider`, `providerJobId`, `startedAt` (accepted by the provider), `status` and `endedAt`
+  come from the job's row, and are null where it has none. For an image the app knows no
+  request id: use the provider and the time.
+- `waits` is null when an admin can settle it. Otherwise it still ends by itself: `reason` is
+  `ending`, `placing`, `used-elsewhere`, `scene-deleted` or `unanswered`, and `until` is when an
+  admin can settle it if it is still held, or null while that is not known.
+- `notPlaced` marks a result that was made
   and stored but could not be put in the scene; `returnsAt` is when its credits go
   back by themselves, and `returnPaused` says that its scene is in Recently deleted,
   where that time does not count.
@@ -223,7 +233,8 @@ knows whether the provider ran, so the credits stay reserved (#547).
   balances, the reservations and the jobs. It changes nothing ([credit-lifecycle.md](credit-lifecycle.md#the-ledger)).
 - `GET /api/admin/credits/stripe-comparison?days=2` compares the ledger with Stripe. It changes nothing.
 - `POST /api/admin/credits/settle` `{"userId","jobId","outcome","evidence"}`
-  settles one. First find the request in the provider's own records.
+  settles one. First find the request in the provider's own records. 409 with
+  `details.reason` while it still ends by itself.
 
 | `outcome`: what the provider's records show | Charged to the person | Counts towards the spend ceiling |
 | --- | --- | --- |

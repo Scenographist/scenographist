@@ -21,7 +21,7 @@ function usdz(files: [string, Uint8Array | string][], { method = 0, align = 64 }
     };
     n(parts, 4, 0x04034b50); shared(parts, extra); parts.push(...raw);
     if (extra) { n(parts, 2, 0x1986); n(parts, 2, extra - 4); for (let i = 4; i < extra; i++) parts.push(0); }
-    parts.push(...data);
+    for (let i = 0; i < data.length; i++) parts.push(data[i]);
     n(directory, 4, 0x02014b50); n(directory, 2, 20); shared(directory, 0); n(directory, 2, 0); n(directory, 2, 0); n(directory, 2, 0); n(directory, 4, 0); n(directory, 4, at); directory.push(...raw);
   }
   const start = parts.length;
@@ -104,4 +104,23 @@ it("passes on a USDZ it cannot follow, which the package names as unchecked", ()
   expect(packageDependencies("models/chair.usdz", usdz([["scene.usdc", "PXR-USDC"]]))).toEqual([]);
   expect(packageDependencies("models/chair.usdz", usdz([["scene.usda", layer("asset a = @./wood.png@")]], { align: 1 }))).toEqual([]);
   expect(packageDependencies("models/chair.usdz", new Uint8Array(20))).toEqual([]);
+});
+
+it("reads a layer in time that grows with its size, alone and inside a USDZ", () => {
+  const MB = 1024 * 1024, label = "asset scenographist:sourceMesh";
+  const hard: Record<string, string> = {
+    "blank lines": "\n".repeat(MB), "blank Windows lines": "\r\n".repeat(MB / 2), "lines of spaces": " \n".repeat(MB / 2), "one long gap": `${" ".repeat(MB)}def`,
+    "a gap after a label": `${label} = @../a.glb@${" ".repeat(MB)}`, "a gap inside a label": `${label}${" ".repeat(MB)}def`, "labels without a value": `${label}\n`.repeat(MB / 32),
+  };
+  for (const [name, body] of Object.entries(hard)) for (const [file, bytes] of [["a.usda", enc(`#usda 1.0\n${body}\n`)], ["a.usdz", usdz([["a.usda", `#usda 1.0\n${body}\n`]])]] as const) {
+    const start = performance.now();
+    expect(packageDependencies(file, bytes)).toEqual([]);
+    // It takes a few hundredths of a second. Reading each blank line again from every other took minutes.
+    expect(performance.now() - start, `${name} in ${file}`).toBeLessThan(2000);
+  }
+});
+
+it("reads past a very long text value", () => {
+  const long = "a".repeat(24 * 1024 * 1024);
+  for (const quote of ['"', "'"]) expect(packageDependencies("a.usda", enc(`#usda 1.0\nstring note = ${quote}${long}\\${quote} @no.png@${quote}\nasset a = @yes.png@\n`))).toEqual(["yes.png"]);
 });

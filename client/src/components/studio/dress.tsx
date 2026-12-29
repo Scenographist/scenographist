@@ -34,6 +34,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { CompareButton, type PutIn } from "./finish-compare";
 import type { ViewportExtras } from "./viewport";
 
 interface Options {
@@ -62,7 +63,7 @@ export function useDressOptions() {
 }
 export function useEstimate(
   sceneId: string,
-  objects: { objectId: string; quality: Quality; provider?: string }[],
+  objects: { objectId: string; quality: Quality; provider?: string; reference?: boolean }[],
   /** Changes when the same objects need a new answer. */
   version = "",
 ) {
@@ -266,10 +267,15 @@ export function DressControls({
   scene,
   object,
   measured,
+  putIn = {},
+  onCompare,
 }: {
   scene: Scene;
   object: SceneObject;
   measured?: { width: number; depth: number; height: number } | null;
+  putIn?: PutIn;
+  /** Opens a finished candidate beside what is there now. */
+  onCompare?: (jobId: string) => void;
 }) {
   const style = dressSettings(scene).style;
   const defaultPrompt = [object.role || object.name, style ? `${style} style` : ""]
@@ -289,6 +295,7 @@ export function DressControls({
       objectId: object.id,
       quality,
       ...(provider ? { provider } : {}),
+      ...(reference ? { reference: true } : {}),
     })),
   );
   const candidates = useQuery<GenerationJob[]>({
@@ -338,13 +345,16 @@ export function DressControls({
   // The provider is the job's own, also when another one is chosen above.
   const matches = (job: GenerationJob) => (o: Estimate["objects"][number]) =>
     o.quality === (job.quality ?? "draft") && o.provider === (job.provider ?? o.provider);
-  const others = useEstimate(
-    scene.id,
-    jobs.filter((j) => priced.data && !priced.data.objects.some(matches(j)))
-      .map((j) => ({ objectId: object.id, quality: j.quality ?? "draft", provider: j.provider! })),
-  );
+  // Work from a picture has its own price. The two are asked for apart, so that a missing one leaves the other known.
+  const others = (picture: boolean) =>
+    jobs.filter((j) => !!j.fromReference === picture &&
+      (picture !== !!reference || (priced.data && !priced.data.objects.some(matches(j)))))
+      .map((j) => ({ objectId: object.id, quality: j.quality ?? "draft", provider: j.provider!, ...(picture ? { reference: true } : {}) }));
+  const fromText = useEstimate(scene.id, others(false)), fromPicture = useEstimate(scene.id, others(true));
+  const quotesFor = (job: GenerationJob) =>
+    [...(!!job.fromReference === !!reference ? [priced] : []), job.fromReference ? fromPicture : fromText];
   const quoteFor = (job: GenerationJob) =>
-    priced.data?.objects.find(matches(job)) ?? others.data?.objects.find(matches(job));
+    quotesFor(job).flatMap((q) => q.data?.objects ?? []).find(matches(job));
   const repeat = (verb: "retry" | "regenerate", job: GenerationJob) => {
     const quote = quoteFor(job);
     if (!quote) return;
@@ -356,8 +366,8 @@ export function DressControls({
   const priceLabel = (verb: string, job: GenerationJob) => {
     const quote = quoteFor(job);
     return quote
-      ? `${verb} · ${quote.credits} ${priced.data!.unit}`
-      : priced.error || others.error
+      ? `${verb} · ${quote.credits} ${quotesFor(job).find((q) => q.data)!.data!.unit}`
+      : quotesFor(job).some((q) => q.error)
         ? `${verb} · price unavailable`
         : `${verb} · pricing…`;
   };
@@ -526,6 +536,7 @@ export function DressControls({
                     />{" "}
                     compare
                   </label>
+                  {onCompare && <CompareButton object={object} job={job} putIn={putIn} onCompare={onCompare} className="h-auto min-h-11 w-full whitespace-normal px-1 py-1 text-[10px] leading-tight" />}
                 </>
               )}
               {job.status === "failed" && (
