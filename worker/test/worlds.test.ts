@@ -2,6 +2,7 @@ import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { drawingDocument, withDrawing } from "../../shared/drawing/document";
 import { providerGlb, providerSpz } from "./fixtures/provider-assets";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { pricePictures } from "./fixtures/picture-prices";
 import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 import { updateWorldNode } from "../services/adapters";
@@ -214,6 +215,7 @@ describe("generation", () => {
 
   it("sends an image or panorama as inline base64 with is_pano", async () => {
     configure();
+    restore.push(pricePictures());
     const key = `users/${user.id}/ref/pano.jpg`;
     await env.BUCKET.put(key, new Uint8Array([0xff, 0xd8, 0xff]), { httpMetadata: { contentType: "image/jpeg" } });
     expect((await create({ source: "panorama", prompt: undefined, referenceKey: key })).status).toBe(202);
@@ -226,6 +228,7 @@ describe("generation", () => {
 
   it("sends a drawing as its picture, without its strokes, and sends nothing when they cannot be taken out (#1231)", async () => {
     configure();
+    restore.push(pricePictures());
     const key = `users/${user.id}/ref/sketch.png`, drawn = withDrawing(PIXEL, drawingDocument([], null))!;
     await env.BUCKET.put(key, drawn, { httpMetadata: { contentType: "image/png" } });
     expect((await create({ source: "image", referenceKey: key })).status).toBe(202);

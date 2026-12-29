@@ -28,11 +28,19 @@ export interface SpendLimit {
 /** What counts towards the spend ceilings, bound with SpendLimit.since. */
 const COUNTED = `SELECT COALESCE(SUM(MAX(COALESCE(s.settled_microcredits, s.cap_microcredits), s.incurred_microcredits)), 0)
   FROM workspace_credit_reservations s
-  WHERE (s.settlement_event_id IS NULL OR s.created_at IS NULL OR s.created_at > ?)`;
+  WHERE (s.created_at > ?`;
+/**
+ * The account's own unresolved credits always count, however old. For everyone
+ * together they count in their own period, like all others: one account's must
+ * not stop the rest for good. Without a time that period is not known, so they
+ * count for everyone only once they are settled.
+ */
+const ACCOUNT = `${COUNTED} OR s.created_at IS NULL OR s.settlement_event_id IS NULL)`,
+  TOTAL = `${COUNTED} OR (s.created_at IS NULL AND s.settlement_event_id IS NOT NULL))`;
 
 /** Whether `microcredits` more would pass a ceiling. For checking a whole run first; the reservation checks again. */
 export async function passesSpendLimit(db: D1Database, userId: string, microcredits: number, limit: SpendLimit): Promise<boolean> {
-  const row = await db.prepare(`SELECT (${COUNTED} AND s.user_id = ?) AS account, (${COUNTED}) AS total`)
+  const row = await db.prepare(`SELECT (${ACCOUNT} AND s.user_id = ?) AS account, (${TOTAL}) AS total`)
     .bind(limit.since, userId, limit.since).first<{ account: number; total: number }>();
   return row!.account + microcredits > limit.accountMicrocredits || row!.total + microcredits > limit.totalMicrocredits;
 }
@@ -59,9 +67,8 @@ function reservation(db: D1Database, userId: string, jobId: string) {
  * The calling job must have one stable ID shared by every delivery and retry.
  *
  * With `limit`, the same statement also checks both spend ceilings, so requests
- * at the same moment cannot pass them together. An unresolved reservation always
- * counts, however old it is, and so does work the provider delivered but the
- * account was not charged for.
+ * at the same moment cannot pass them together. Work the provider delivered but
+ * the account was not charged for counts too.
  */
 export async function reserveWorkspaceCredits(
   db: D1Database,
@@ -72,7 +79,7 @@ export async function reserveWorkspaceCredits(
 ): Promise<ReservationStatus> {
   if (!Number.isSafeInteger(quote.capMicrocredits) || quote.capMicrocredits <= 0) throw new RangeError('Invalid credit cap');
   if (limit && ![limit.accountMicrocredits, limit.totalMicrocredits, limit.since].every(Number.isSafeInteger)) throw new RangeError('Invalid spend limit');
-  const withinLimit = limit ? `AND (${COUNTED} AND s.user_id = w.user_id) + ? <= ? AND (${COUNTED}) + ? <= ?` : '';
+  const withinLimit = limit ? `AND (${ACCOUNT} AND s.user_id = w.user_id) + ? <= ? AND (${TOTAL}) + ? <= ?` : '';
   const limitBinds = limit
     ? [limit.since, quote.capMicrocredits, limit.accountMicrocredits, limit.since, quote.capMicrocredits, limit.totalMicrocredits]
     : [];

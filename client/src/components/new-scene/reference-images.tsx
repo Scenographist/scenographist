@@ -3,7 +3,8 @@ import { Button } from "@/components/ui/button";
 import { shownAccount } from "@/lib/shown-account";
 import { serverReason } from "@/lib/request-reason";
 import { uploadFailure } from "@/lib/upload-failure";
-import { REFERENCE_IMAGE_TYPES, MAX_REFERENCE_IMAGE_BYTES, MAX_REFERENCE_TOTAL_BYTES } from "@shared/breakdown";
+import { pictureRefusal } from "@/lib/picture-rule";
+import { REFERENCE_IMAGE_TYPES } from "@shared/breakdown";
 import type { Sketch } from "@/pages/draw";
 import type { SceneForm } from "./new-scene-sheet";
 /** The brief's reference images: chosen files and sketches are uploaded the same way. */
@@ -28,14 +29,8 @@ export function useReferenceImages({ user, references, setReferences, pictureNam
     setUploading(true);
     setError("");
     try {
-      if (files.reduce((total, file) => total + file.size, 0) > MAX_REFERENCE_TOTAL_BYTES)
-        throw new Error("Reference images must total at most 15 MB");
-      for (const file of files) {
-        if (!(REFERENCE_IMAGE_TYPES as readonly string[]).includes(file.type))
-          throw new Error("Use PNG, JPEG or WebP images");
-        if (!file.size || file.size > MAX_REFERENCE_IMAGE_BYTES)
-          throw new Error("Each reference image must be non-empty and at most 5 MB");
-      }
+      const refused = pictureRefusal(files);
+      if (refused) throw new Error(refused);
       for (const file of files) {
         const res = await fetch("/api/assets", {
           method: "POST",

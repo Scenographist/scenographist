@@ -9,11 +9,11 @@ import { fleetAssignmentSchema, sha256Hex } from '../../shared/fleet';
 import { inspectPng } from '../render/png';
 import { LocalReleaseGate } from '../render/release';
 import type { StillMetadata } from '../render/still';
-import { fixtureTake } from '../render/testing/fixture';
+import { frozenFixture } from '../render/testing/frozen-fixture';
 import { HttpControlPlane } from './http-client';
 import { startFleetService, SERVICE, type FleetService } from './testing/fleet-service';
 
-const take = fixtureTake();
+const take = await frozenFixture();
 let fleet: FleetService;
 before(async () => { fleet = await startFleetService(); });
 after(() => fleet?.stop());
@@ -21,7 +21,7 @@ after(() => fleet?.stop());
 async function admit(jobId: string, profile: 'preview' | 'final', maxAttempts = 2) {
   const res = await fleet.admit(jobId, fleetAssignmentSchema.parse({
     schema: 'scenographist.fleet-assignment/v1', device: 'cpu', recipe: { id: 'render.still', version: '1' },
-    params: { takeDigest: take.digest, cameraId: 'cam-1', cameraRevision: 3, profile, seed: 7 },
+    params: { takeDigest: take.digest, cameraId: 'cam-1', cameraRevision: 7, profile, seed: 7 },
     inputs: [{ name: 'take', kind: 'scene-package', bytes: take.bundle.length, sha256: await sha256Hex(take.bundle) }],
     outputs: [{ name: 'still', maxBytes: 8 * 1024 * 1024, mediaType: 'image/png' }, { name: 'still-meta', maxBytes: 64 * 1024, mediaType: 'application/json' }],
     limits: { wallClockMs: 20_000, scratchBytes: 48 * 1024 * 1024, inputBytes: 4 * 1024 * 1024 },
