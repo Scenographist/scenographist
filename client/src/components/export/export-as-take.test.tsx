@@ -19,7 +19,7 @@ const live = {
 } as unknown as Scene;
 const old = { ...live, revision: 4, objects: live.objects.slice(0, 1) } as Scene;
 
-function setup({ snapshot = old, first = undefined as Scene | undefined, currentTakeId = "take-2", failExport = false, failSave = 0, saveGate = Promise.resolve() } = {}) {
+function setup({ snapshot = old, first = undefined as Scene | undefined, currentTakeId = "take-2", failExport = false, failSave = 0, saveGate = Promise.resolve(), onShare = undefined as ((takeId: string | null) => void) | undefined } = {}) {
   const scene = { ...live, settings: { takes: { currentTakeId, approvedTakeId: "take-1", camera } } } as unknown as Scene;
   const row = (number: number, revision: number) => ({ id: `take-${number}`, sceneId: live.id, number, name: `Take ${number}`, sceneRevision: revision, current: false, approved: false });
   const takes = [row(1, 2), row(2, snapshot.revision)];
@@ -48,7 +48,7 @@ function setup({ snapshot = old, first = undefined as Scene | undefined, current
     return new Response("{}", { status: 404 });
   }));
   const client = new QueryClient({ defaultOptions: { queries: { queryFn: getQueryFn({ on401: "throw" }), retry: false, staleTime: Infinity } } });
-  const sheet = (open: boolean) => <QueryClientProvider client={client}><ExportDialog scene={scene} open={open} onOpenChange={() => {}} /></QueryClientProvider>;
+  const sheet = (open: boolean) => <QueryClientProvider client={client}><ExportDialog scene={scene} open={open} onOpenChange={() => {}} onShare={onShare} /></QueryClientProvider>;
   const { rerender } = render(sheet(true));
   return { creates, server, show: (open: boolean) => rerender(sheet(open)) };
 }
@@ -167,4 +167,24 @@ it("marks the takes, and says what goes out unfinished and what is not checked",
   expect(screen.getByTestId("export-not-checked").textContent).toBe("Whether the receiver’s program opens it. Also loads, fixings, exits and local rules");
   fireEvent.click(screen.getByTestId("pack-engine"));
   expect(screen.getByTestId("export-not-checked").textContent).toBe("Whether the receiver’s program opens it");
+});
+
+it("hands the chosen take, or the live scene, to Share once it has closed", async () => {
+  const onShare = vi.fn();
+  const s = setup({ onShare });
+  await ready("Save as Take 3 and export it");
+  fireEvent.click(button("Share a link instead"));
+  expect(onShare).not.toHaveBeenCalled();
+  s.show(false);
+  await waitFor(() => expect(onShare).toHaveBeenLastCalledWith(null));
+  s.show(true);
+  await ready("Save as Take 3 and export it");
+  fireEvent.change(screen.getByTestId("export-source"), { target: { value: "take-1" } });
+  fireEvent.click(button("Share a link instead"));
+  s.show(false);
+  await waitFor(() => expect(onShare).toHaveBeenLastCalledWith("take-1"));
+  // Closed without that button, nothing opens.
+  s.show(true); s.show(false);
+  await new Promise((done) => setTimeout(done, 20));
+  expect(onShare).toHaveBeenCalledTimes(2);
 });
