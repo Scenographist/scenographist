@@ -257,7 +257,7 @@
       "name": "MAINTENANCE_TOKEN_SHA256",
       "purpose": "Digest of the token that opens the maintenance Worker during a restore",
       "rotate": "New token for every restore; delete the digest afterwards",
-      "ifLeaked": "A digest does not open anything. If the token leaked, set RESTORE_READS to off"
+      "ifLeaked": "A digest does not open anything. If the token leaked, set RESTORE_READS and RESTORE_RAISES to off"
     }
   ],
   "settings": [
@@ -275,6 +275,6 @@
     "TELEMETRY",
     "WITHDRAWAL_RECORD",
     "AI_GATEWAY_ID",
-    "RESTORE_READS", "FILE_SCANNING", "FILE_SCANNER_ID", "QUARANTINE_RETENTION_DAYS"
+    "RESTORE_READS", "RESTORE_RAISES", "FILE_SCANNING", "FILE_SCANNER_ID", "QUARANTINE_RETENTION_DAYS"
   ]
 }

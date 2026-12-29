@@ -32,7 +32,7 @@ These block the most other work.
 | --- | --- | --- | --- | --- |
 | P5 | How long withdrawal records are kept, and how far back a restore may reach | Turning recording on (#548, [#939](https://github.com/Scenographist/scenographist/pull/939)) | 90 days, as built. A restore can never reach further back than the records | |
 | P6 | Who approves reopening after a restore, and who is second | #548 | Three different people: one prepares, one verifies, one approves. Built that way ([#1035](https://github.com/Scenographist/scenographist/pull/1035)) | |
-| P7 | A maintenance Worker that answers while the app is closed for a restore | #548 | Yes. Built, off, with no address ([#1035](https://github.com/Scenographist/scenographist/pull/1035)). It only reads the records; it is not a page for visitors | |
+| P7 | A maintenance Worker that answers while the app is closed for a restore | #548 | Yes. Built, off, with no address ([#1035](https://github.com/Scenographist/scenographist/pull/1035)). It reads the records and, with a second switch, raises the highest revision of restored scenes; it is not a page for visitors | |
 | P8 | May someone be suspended, by whom, and how is it appealed? | Account suspension; not built (#580) | Decide before building | |
 | P9 | What account deletion removes, and how long records and backups outlive it | Account deletion; not built (#580) | Decide before building | |
 | P10 | Which other admin actions are allowed: retry a job, pause a queue, revoke one token or review link | #130 | Revoking first; it cannot spend money | |
@@ -61,7 +61,7 @@ session and connector token of that account.
 | P20 | Prices for Studio objects and worlds. They use hosted services too, so P16's question applies | #360 | Keep them off. Reserving and settling is built ([#1061](https://github.com/Scenographist/scenographist/pull/1061)) | No, not with hosted services (D1) |
 | P21 | Plan prices and what each plan includes, then Stripe **test-mode** prices and webhook | #132, #361 | Test mode first. Live is a separate decision: a live key does nothing until `STRIPE_LIVE` is `"on"` ([#1043](https://github.com/Scenographist/scenographist/pull/1043)) | |
 | P28 | Is a provider's own failure free to the person, although the provider may charge us? | #360, #547 | Yes, and count it towards the spend limit, as images do | |
-| P29 | Who compares credits with the provider's and Stripe's records after a restore? A restore does not repair them | #548, #360 | One named person who did not run the restore | |
+| P29 | After a restore, who compares credits and plans with the provider's and Stripe's records, and who settles passwords and Google links changed since the backup? A restore repairs none of them | #548, #360 | One named person who did not run the restore | |
 | P22 | A measured staging run, and the dated tariff to cost it with | #577 | After P1 | |
 
 ## Connections and email

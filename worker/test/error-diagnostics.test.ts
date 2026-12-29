@@ -128,6 +128,96 @@ describe("describeError", () => {
     expect(safeText(text, 500)).not.toContain(secret);
   });
 
+  // Email addresses in any alphabet: nothing of the name or the domain stays.
+  it.each([
+    ["maria@müller.test failed", "[redacted] failed"],
+    ["josé.garcía@example.test failed", "[redacted] failed"],
+    ["jose\u0301.garci\u0301a@example.test failed", "[redacted] failed"],
+    ["maria@mu\u0308ller.test failed", "[redacted] failed"],
+    ["мария@пример.испытание failed", "[redacted] failed"],
+    ["denied (josé@example.test), retry", "denied ([redacted]), retry"],
+    ['to "Garcia" <josé.garcía@mail.example.test>.', 'to "Garcia" <[redacted]>.'],
+    ["mailto:josé+news@example.test?", "mailto:[redacted]?"],
+    ["GET /people?email=jos%C3%A9.garc%C3%ADa%40example.test failed", "GET /people?email=[redacted] failed"],
+    ["josé@example.test,maria@müller.test", "[redacted],[redacted]"],
+    ["seán.o'brien@example.test failed", "[redacted] failed"],
+    ["seán.o’brien@example.test failed", "[redacted] failed"],
+    ["se%C3%A1n.o'brien%40example.test failed", "[redacted] failed"],
+    ["no user 'josé@example.test'", "no user '[redacted]'"],
+  ])("removes the whole email address from %s", (text, expected) => {
+    expect(safeText(text, 500)).toBe(expected);
+  });
+
+  it("still finds a password in an address when it has an accented letter", () => {
+    const logged = safeText("fetch https://admin:hunter2/pässword@files.example.test/a failed", 500);
+    expect(logged).not.toMatch(/hunter2|ssword/);
+    expect(safeText("run --password hunter2é@example.test/Tr0ub4", 500)).not.toMatch(/hunter2|Tr0ub4/);
+  });
+
+  // The name of the credential must survive the email step, or its value is not recognised.
+  it.each([
+    ["body email%3Djos%C3%A9%40example.test%26password%3DTr0ub4!dour99 failed", "body [redacted]%26password%3D[redacted] failed"],
+    ["password%3Dhunter2é@example.test/Tr0ub4dour", "password%3D[redacted]"],
+    ["josé@example.test_password=hunter22 x", "[redacted]_password=[redacted] x"],
+    ["https://jos%C3%A9%40example.test:Tr0ub4!dour99@host.test/a failed", "https://[redacted][redacted]/a failed"],
+    ["josé@example.test.password=hunter22 x", "[redacted]=[redacted] x"],
+    ["josé@example.test.session=hunter22 x", "[redacted]=[redacted] x"],
+    ["password='abc def'é@example.test x", "password='[redacted]'[redacted] x"],
+  ])("hides the credential next to an accented address in %s", (text, expected) => {
+    expect(safeText(text, 500)).toBe(expected);
+  });
+
+  it.each([
+    ["connect to 2001:db8:85a3::8a2e:370:7334 failed", "connect to [redacted] failed"],
+    ["connect to 2001:0DB8:85A3:0000:0000:8A2E:0370:7334 failed", "connect to [redacted] failed"],
+    ["connect ECONNREFUSED 2001:db8:0:0:0:0:0:1:5432", "connect ECONNREFUSED [redacted]:5432"],
+    ["connect ECONNREFUSED ::1", "connect ECONNREFUSED [redacted]"],
+    ["connect ECONNREFUSED ::1:54321", "connect ECONNREFUSED [redacted]:54321"],
+    ["connect to fe80::1%eth0 failed", "connect to [redacted] failed"],
+    ["connect to ::ffff:203.0.113.77 failed", "connect to [redacted] failed"],
+    ["connect to 0:0:0:0:0:ffff:203.0.113.77 failed", "connect to [redacted] failed"],
+    ["GET http://[2001:db8::1]:8080/x failed", "GET http://[[redacted]]:8080/x failed"],
+    ["bad peer (2001:db8::1), 2001:db8::2; 2001:db8::3.", "bad peer ([redacted]), [redacted]; [redacted]."],
+    ["2001:db8::1: timed out", "[redacted]: timed out"],
+    ["address:2001:db8::1", "address:[redacted]"],
+    ["range 2001:db8::/32", "range [redacted]/32"],
+    ["line\\n2001:db8::1 failed", "line\\n[redacted] failed"],
+    ["fdab:cdef::abc failed", "[redacted] failed"],
+    ["%5B2001:db8:85a3:0:0:8a2e:370:7334%5D x", "%5B[redacted] x"],
+    ["x%202001:db8:85a3:0:0:8a2e:370:7334 x", "x%20[redacted] x"],
+    ["\x1b[31m2001:db8:85a3:0:0:8a2e:370:7334\x1b[0m x", "\x1b[31m[redacted]\x1b[0m x"],
+    ["\\u001b[31m2001:db8::1\\u001b[0m x", "\\u001b[31m[redacted]\\u001b[0m x"],
+    ["peer_2001:db8:85a3:0:0:8a2e:370:7334", "peer_[redacted]"],
+    ["peer_2001:db8::1_port", "peer_[redacted]_port"],
+    ["ip=2001%3Adb8%3A85a3%3A0%3A0%3A8a2e%3A370%3A7334", "ip=[redacted]"],
+    ["ip=2001%3Adb8%3A%3A1&page=2", "ip=[redacted]&page=2"],
+    ["peer::fe80::1", "peer::[redacted]"],
+    // Cannot be told from an address, so it goes too.
+    ["c3::d3 and vec[1::2]", "[redacted] and vec[[redacted]]"],
+  ])("removes the IPv6 address from %s", (text, expected) => {
+    expect(safeText(text, 500)).toBe(expected);
+  });
+
+  it.each([
+    "failed at 12:34:56, again at 2026-12-27T12:34:56.789Z",
+    "at a (index.js:12:34)",
+    "at index.js:12:34: unexpected end",
+    "Foo::bar and std::dec::add in ::before, a::after, ::add and a::b",
+    "at std::a1::b, f32::a1::go, e2::add_one and vec_2::push",
+    "at 12%3A34%3A56",
+    "commit 412d861b, colour ::, ratio 16:9 or 4:3:2",
+    "from 00:1a:2b:3c:4d:5e",
+    "ask @oncall about @scope/name and naïve@oncall",
+    "café: déjà vu à 50%, größe@2",
+    "función@https://app.example/x",
+  ])("keeps what only resembles an address: %s", (text) => {
+    expect(safeText(text, 500)).toBe(text);
+  });
+
+  it("reads a package name with a version as before: the shared redactor takes it for an address", () => {
+    expect(safeText("cannot load @scope/name@1.2.3 now", 500)).toBe("cannot load @scope/[redacted] now");
+  });
+
   it("removes every one of the app's own tokens, whatever separators they happen to hold", () => {
     const token = () => {
       const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -303,6 +393,16 @@ describe("browser error reports", () => {
     expect(record.error.stack).not.toContain("u_91");
     expect(record.error.stack).not.toContain("set.zip");
     expect(record.error.stack).not.toContain("4f9aK2mPq8Zx71LbT0cW");
+  });
+
+  it("removes accented and IPv6 addresses, and keeps Firefox frames of accented functions", async () => {
+    const user = await registerUser("accents@example.com");
+    const stack = `función@${TEST_ORIGIN}/assets/studio-Dk3f9aB2.js:3:77\nb@${TEST_ORIGIN}/assets/studio-Dk3f9aB2.js:4:7`;
+    const res = await requestAs(user, CLIENT_ERROR_PATH, json("POST", report({ message: "josé.garcía@example.test via 2001:db8::1 failed", stack })));
+    expect(res.status).toBe(204);
+    const [record] = logged("Client error report");
+    expect(record.error.message).toBe("[redacted] via [redacted] failed");
+    expect(record.error.stack).toBe("función studio-Dk3f9aB2.js:3:77\nb studio-Dk3f9aB2.js:4:7");
   });
 
   it("cuts long fields to their caps", async () => {

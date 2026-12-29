@@ -46,8 +46,16 @@
       "workerRollback": "Safe for the schema. The older Worker does not record when a credit was reserved; the ceiling counts those reservations always."
     },
     {
-      "number": 49,
-      "name": "0049_credit_ledger.sql",
+      "number": 72,
+      "name": "0072_generation_plans.sql",
+      "pr": 1634,
+      "summary": "Adds generation_plans and generation_plan_steps, and the plan of a job and of a breakdown.",
+      "workerFirst": "Plans cannot be saved or read. Nothing else reads them.",
+      "workerRollback": "Safe. The older Worker does not read them and leaves the new columns empty."
+    },
+    {
+      "number": 73,
+      "name": "0073_credit_ledger.sql",
       "pr": 1465,
       "summary": "Adds the append-only credit ledger with its lots, and triggers that keep them in step with the balance.",
       "workerFirst": "The credit balance, history and adjustments, every reservation and the hourly credit sweep fail. No paid request starts and no credit can be granted.",
@@ -64,16 +72,16 @@
       ]
     },
     {
-      "number": 52,
-      "name": "0052_plan_periods.sql",
+      "number": 76,
+      "name": "0076_plan_periods.sql",
       "pr": 1500,
       "summary": "Adds billing periods and the grace start to users, use per period, and plans given by an operator.",
       "workerFirst": "Every request that checks a plan fails: new projects, jobs, exports, uploads, tokens, and subscription events, which Stripe sends again.",
       "workerRollback": "Safe. The older Worker does not read the new columns or tables. Use is not counted, and plans given by an operator do not apply, while it runs."
     },
     {
-      "number": 53,
-      "name": "0053_usage_events.sql",
+      "number": 77,
+      "name": "0077_usage_events.sql",
       "pr": 1507,
       "summary": "Adds measured use per attempt, and the price version, priced units and project of each credit reservation.",
       "workerFirst": "Every credit reservation fails, so no paid request starts.",
