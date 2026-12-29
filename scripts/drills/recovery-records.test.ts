@@ -139,9 +139,9 @@ test("stays closed while admin access that was revoked works again", () => {
   const restore = verified([...usual, entry(6, "admin-grant", "g")]);
   assert(restore.state === "verified");
   const state = (adminGrants: string[]): RestoredState => ({ scenes: [], chats: [], tasks: [], media: { [file("b")]: "x" }, grants: [], adminGrants,
-    unfinishedJobs: [], unfinishedExports: [], sessions: 0, recoveryLinks: 0, briefDraft: null });
+    unfinishedJobs: [], unfinishedExports: [], fileChecks: [], proposals: [], sessions: 0, recoveryLinks: 0, briefDraft: null });
   const plan = planReopen(restore, state(["g", "other"]), { [file("b")]: "x" },
-    { sceneRevisions: {}, briefDraftVersion: 0, briefDraftDiscarded: false, neverDispatched: [], revokedAdminGrants: out.adminGrants }, day(21));
+    { sceneRevisions: {}, briefDraftVersion: 0, briefDraftDiscarded: false, neverDispatched: [], revokedChecks: [], revokedAdminGrants: out.adminGrants }, day(21));
   assert(plan.state === "ready");
   assert.deepEqual(reopenProblems(plan, state(["g", "other"])), ["admin grant g still works"]);
   assert.deepEqual(reopenProblems(plan, state(["other"])), []);

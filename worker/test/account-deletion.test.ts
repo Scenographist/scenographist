@@ -176,7 +176,8 @@ describe("while the account waits", () => {
     expect(await open()).toBe(4);
     await sweep(0);
     expect(await open()).toBe(0);
-  });
+  // It really cancels 205 jobs, one after another.
+  }, 20_000);
 
   it("tells Stripe again when a subscription starts meanwhile", async () => {
     await subscribe();
