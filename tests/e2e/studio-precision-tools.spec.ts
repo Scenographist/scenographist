@@ -2,6 +2,8 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import type { Scene, SceneObjectInput, SceneOp } from '../../shared/scene';
 import { exhibitionBounds, seedExhibition } from '../fixtures/experience/second-revision';
+import { PLAYBACK_SETTINGS_KEY, type Score } from '../../shared/playback/score';
+import { seconds } from '../../shared/playback/ticks';
 import { fixtureOwner } from './fixture-auth';
 import { openRow, openTools, toolsButton, unobstructedScene } from './simple-studio';
 
@@ -45,6 +47,12 @@ const shot = async (page: Page, name: string) => { if (process.env.STUDIO_SHOTS)
 /** The row at the top of what scrolls, without moving the page around it. */
 const toTop = (row: Element) => { const box = row.closest('[class*=overflow-y-auto]')!; box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top; };
 const settle = (sheet: Locator) => sheet.evaluate(async (el) => { await Promise.all(el.getAnimations().map((animation) => animation.finished)); });
+/** The cue comes after a minute, so playback still runs when a slow machine looks. */
+const lateCue = seedExhibition().map((op): SceneOp => {
+  if (op.type !== 'set scene setting' || op.key !== PLAYBACK_SETTINGS_KEY) return op;
+  const score = op.value as Score;
+  return { ...op, value: { ...score, durationTicks: seconds(90), cues: score.cues.map((cue) => ({ ...cue, trigger: { type: 'manual', at: seconds(60) } })) } };
+});
 const pieces: SceneOp[] = [box('bench-1', 'Bench 1', -2.5), box('bench-2', 'Bench 2', 2.5), { ...box('plinth', 'Plinth', 0), kind: 'column', size: { width: 0.6, height: 1, depth: 0.6 }, position: { x: 0, y: 0.5, z: -2 } }].map((object) => ({ type: 'add', object }));
 
 for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]] as const) test(`Finish at ${width} × ${height}: one object with its own price, or Dress all, and nothing starts by itself`, async ({ page, context }) => {
@@ -113,7 +121,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`Lights a
   test.setTimeout(120_000);
   await page.setViewportSize({ width, height });
   const focus = { x: 0, y: 1, z: -1 };
-  const { read, sent } = await open(page, context, `lights-${width}`, [...seedExhibition(), { type: 'add', object: { ...box('spot', 'Spot', 0), kind: 'fixture', group: 'lights', position: { x: -0.5, y: 2.75, z: 3 }, size: { width: 0.3, height: 0.4, depth: 0.3 },
+  const { read, sent } = await open(page, context, `lights-${width}`, [...lateCue, { type: 'add', object: { ...box('spot', 'Spot', 0), kind: 'fixture', group: 'lights', position: { x: -0.5, y: 2.75, z: 3 }, size: { width: 0.3, height: 0.4, depth: 0.3 },
     params: { type: 'profile', mode: '1ch', channel: 2, universe: 1, address: 2, colour: '#fff1d6', purpose: 'Opening', positionId: 'gallery-bar', offset: 0.5, focus, beamAngle: 26 } } }], { bounds: exhibitionBounds });
   const phone = width < 768, bar = (await read()).objects.find((o) => o.id === 'gallery-bar')!;
   await openRow(page, 'Lights and cues');
@@ -150,7 +158,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`Lights a
   await tools.getByRole('button', { name: /^Lights and cues/ }).click();
   await expect(row).toBeHidden();
   await tools.getByRole('button', { name: /^Lights and cues/ }).click();
-  await expect(row.getByTestId('rehearsal-status')).toHaveText(/^(Paused at|Holding for Go)/);
+  await expect(row.getByTestId('rehearsal-status')).toHaveText(/^Paused at/);
   expect(sent.filter((path) => path !== 'ops' && path !== 'undo')).toEqual([]);
 });
 
