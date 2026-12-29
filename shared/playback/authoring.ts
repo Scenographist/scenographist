@@ -50,17 +50,18 @@ export class EditHistory {
   redo() { const next = this.future.pop(); if (!next) return false; this.past.push({ score: this.present, label: next.label }); this.present = next.score; return true; }
 }
 
-function unusedId(score: Score, base: string) {
-  const ids = new Set([...score.cues.map((c) => c.id), ...score.tracks.map((t) => t.id)]);
+function unusedId(score: Score, base: string, taken: string[] = []) {
+  const ids = new Set([...taken, ...score.cues.map((c) => c.id), ...score.tracks.map((t) => t.id)]);
   for (let n = 1; ; n++) if (!ids.has(`${base}-${n}`)) return `${base}-${n}`;
 }
 const safe = (s: string) => s.replace(/[^A-Za-z0-9._:/-]/g, "-");
 
-/** Add a light fade at a stop: a manual cue held at `at` that fades the light to `level` over `frames`. */
-export function addStopFade(score: Score, opts: { stopId: string; stopLabel?: string; lightId: string; at: number; level: number; frames: number }): EditResult {
+/** Add a light fade at a stop: a manual cue held at `at` that fades the light to `level` over `frames`.
+ * `taken`: ids of cues that are in the stored score and not in this one. */
+export function addStopFade(score: Score, opts: { stopId: string; stopLabel?: string; lightId: string; at: number; level: number; frames: number; taken?: string[] }): EditResult {
   const trackId = `trk-${safe(opts.lightId)}-intensity`;
   const tracks = score.tracks.some((t) => t.id === trackId) ? score.tracks : [...score.tracks, { id: trackId, target: { kind: "light" as const, id: opts.lightId }, param: "intensity" as const, base: 0 }];
-  const cue: Cue = { id: unusedId(score, `cue-${safe(opts.stopId)}`), label: opts.stopLabel ? `Fade at ${opts.stopLabel}` : undefined, order: 0, stopId: opts.stopId,
+  const cue: Cue = { id: unusedId(score, `cue-${safe(opts.stopId)}`, opts.taken), label: opts.stopLabel ? `Fade at ${opts.stopLabel}` : undefined, order: 0, stopId: opts.stopId,
     trigger: { type: "manual", at: opts.at },
     changes: [{ trackId, curve: "linear", points: [{ at: framesToTicks(Math.max(0, opts.frames), score.frameRate) || 0, value: opts.level }] }] };
   if (cue.changes[0].points[0].at === 0) cue.changes[0].curve = "step";

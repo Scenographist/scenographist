@@ -646,7 +646,7 @@ function openBar(memory: { current: RailMemory | null } = { current: null }) {
   };
   const said = () => screen.getByTestId("ask-status").textContent;
   const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
-  return { ...view, calls, answer, ghosts, applied, outside, input, ask, button, set: (next: Parameters<typeof set>[0]) => set(next), said, say: (text: string) => act(() => tell({ text })) };
+  return { ...view, client, calls, answer, ghosts, applied, outside, input, ask, button, set: (next: Parameters<typeof set>[0]) => set(next), said, say: (text: string) => act(() => tell({ text })) };
 }
 const drawn = (ghosts: (ViewportExtras | undefined)[]) => {
   const world = new THREE.Scene();
@@ -705,6 +705,45 @@ it("bar: when the scene moves on the preview is stale, its outlines go, and only
   fireEvent.click(button("Ask again"));
   await waitFor(() => expect(calls).toHaveLength(2));
   expect(calls[1]).toEqual(calls[0]);
+});
+
+it("bar: a stale preview lists the edits since, newest first, and offers Ask again and Reject", async () => {
+  const time = "2026-12-27T10:00:00Z", id = "ring-truss", rail = openBar();
+  const entry = (revision: number, ops: object[]) => ({ revision, ops, time, userId: "u", source: "drawn", provenance: {} });
+  await rail.ask("lower the truss", one);
+  expect(screen.queryByTestId("what-changed")).toBeNull();
+  const known = scene.objects.find((o) => o.name === "Ring truss")!;
+  rail.client.setQueryData([`/api/scenes/${scene.id}/ops?since=3`], [
+    entry(3, [{ type: "remove", id }]),
+    entry(4, [{ type: "rotate", id: known.id, rotation: { x: 0, y: 90, z: 0 } }, { type: "set locked", id: known.id, locked: false }]),
+    // Gone from the scene, and still named.
+    entry(5, [{ type: "remove", id: known.id }]),
+  ]);
+  rail.set({ scene: { ...scene, revision: 5, objects: scene.objects.filter((o) => o !== known) } });
+  const list = within(screen.getByRole("region", { name: "What changed since revision 3 · 2 edits" }));
+  expect(list.getAllByRole("listitem").map((li) => li.textContent!.replace(/, .*? · /, " · "))).toEqual(["Revision 5 · Remove Ring truss", "Revision 4 · Rotate Ring truss to 90°; Unlock Ring truss"]);
+  expect(list.queryByText(/not in the list/)).toBeNull();
+  expect(rail.button("Ask again")).toBeTruthy();
+  expect(rail.button(/^Apply/).disabled).toBe(true);
+  fireEvent.click(rail.button("Reject"));
+  expect(rail.said()).toBe("Rejected. Nothing was applied.");
+  expect(screen.queryByTestId("what-changed")).toBeNull();
+  // Only the request itself was ever sent.
+  expect(rail.calls).toHaveLength(1);
+});
+
+it("bar: what changed names an object that came and went after the preview", async () => {
+  const time = "2026-12-27T10:00:00Z", rail = openBar(), lamp = { ...scene.objects[0], id: "9f1c-uuid", name: "Lamp" };
+  const entry = (revision: number, ops: object[]) => ({ revision, ops, time, userId: "u", source: "drawn", provenance: {} });
+  await rail.ask("lower the truss", one);
+  rail.client.setQueryData([`/api/scenes/${scene.id}/ops?since=3`], [
+    entry(4, [{ type: "add", object: lamp }]), entry(5, [{ type: "set visible", id: lamp.id, visible: false }]), entry(6, [{ type: "remove", id: lamp.id }]),
+  ]);
+  rail.set({ scene: { ...scene, revision: 6 } });
+  const list = screen.getByTestId("what-changed").textContent;
+  expect(list).toContain("Remove Lamp");
+  expect(list).toContain("Hide Lamp");
+  expect(list).not.toContain(lamp.id);
 });
 
 it("bar: a preview the server calls stale is stale here too", async () => {

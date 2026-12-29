@@ -125,6 +125,8 @@ it("shows a rolled-back edit over the viewport with the server reason", () => {
   expect(onConsole).toHaveBeenCalled();
   expect(onDismiss).toHaveBeenCalled();
   expect(describeOp(s, { type: "set scene setting", key: "blockout", value: {} })).toBe("Change scene setting blockout");
+  // The scene keeps degrees.
+  expect(describeOp(s, { type: "rotate", id: "box", rotation: { x: 0, y: 90, z: 0 } })).toBe("Rotate Platform to 90°");
   expect(describeOp(s, { type: "set scene setting", key: "assumed-sizes", value: {} })).toBe("Update assumed sizes");
   expect(serverReason('422: {"error":"Object lies outside the footprint"}')).toBe("Object lies outside the footprint");
   expect(serverReason("503: Store unavailable")).toBe("Store unavailable");

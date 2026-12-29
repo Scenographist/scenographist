@@ -26,12 +26,16 @@ export interface ReviewBoundary { pin(pin: PlaybackPin): Promise<void> }
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 type FiredCue = Extract<PlaybackEvent, { type: "cue" }>;
 
-export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreChange, review, openAt, visitCue, clock = browserClock, initialStopId, onStopChange }: {
+export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreChange, review, openAt, visitCue, clock = browserClock, initialStopId, onStopChange, active = true, skipped }: {
   scene: Scene; score: Score; takeId?: string | null; onScoreChange?: (score: Score, label: string) => void;
   review?: ReviewBoundary; openAt?: PlaybackPin; clock?: Clock;
   visitCue?: JourneyCue;
   /** A stop chosen earlier, kept by the host across reopening; ignored if the scene no longer has it. */
   initialStopId?: string | null; onStopChange?: (stopId: string) => void;
+  /** False while the host keeps it out of sight: nothing goes on playing there. */
+  active?: boolean;
+  /** Ids of the cues the host leaves out here and keeps in the score, so that a new cue takes none of them. */
+  skipped?: string[];
 }) {
   const history = useRef(new EditHistory(initial));
   const [score, setScore] = useState(initial);
@@ -103,6 +107,12 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
   });
 
   useEffect(() => {
+    if (active || !playback.current.playing) return;
+    playback.current.apply({ kind: "pause" });
+    sync();
+  }, [active]);
+
+  useEffect(() => {
     if (!openAt) return;
     const opened = reopenPin(openAt, takeId ? { id: takeId, score } : null);
     if (!opened.ok) { setMessage({ text: opened.error, kind: "alert" }); return; }
@@ -149,7 +159,7 @@ export function RehearsalPanel({ scene, score: initial, takeId = null, onScoreCh
     const light = lightFor();
     if (!light) { setMessage({ text: "No light to fade. Add a lighting position in the Stage lens, then add the cue.", kind: "alert" }); addRef.current?.focus(); return; }
     const at = snapTick(playback.current.tick, score.frameRate, snapping);
-    commit(addStopFade(score, { stopId: stop.id, stopLabel: `stop ${stop.number} (${stop.zoneName})`, lightId: light.id, at, level: 1, frames: 48 }), "add light fade", addRef.current);
+    commit(addStopFade(score, { stopId: stop.id, stopLabel: `stop ${stop.number} (${stop.zoneName})`, lightId: light.id, at, level: 1, frames: 48, taken: skipped }), "add light fade", addRef.current);
   };
   const toggle = () => {
     if (document.visibilityState === "hidden") return;

@@ -23,6 +23,7 @@ import { outcomeUnknown, serverReason } from "@/lib/request-reason";
 import { runOutcome, type NotStarted } from "@/lib/run-outcome";
 import { formatLength } from "@/lib/units";
 import { postAsset } from "@/lib/post-asset";
+import { useDraft } from "@/lib/drafts";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -281,10 +282,13 @@ export function DressControls({
   const defaultPrompt = [object.role || object.name, style ? `${style} style` : ""]
     .filter(Boolean)
     .join(", ");
-  const [prompt, setPrompt] = useState<string | null>(null),
-    [reference, setReference] = useState<string | null>(null),
+  // Each object has its own, also after another one was selected.
+  const draft = `dress:${scene.id}:${object.id}`;
+  const [prompt, setPrompt] = useDraft<string>(`${draft}:prompt`),
+    [reference, setReference] = useDraft<string>(`${draft}:reference`),
     [uploading, setUploading] = useState(false),
-    [provider, setProvider] = useState<string>(""),
+    [chosen, setProvider] = useDraft<string>(`${draft}:provider`),
+    provider = chosen ?? "",
     [compare, setCompare] = useState<string[]>([]),
     [error, setError] = useState("");
   const options = useDressOptions();
@@ -645,7 +649,7 @@ export function DressAllSheet({
   const retries = useEstimate(scene.id, retryable.map((j) => ({ objectId: j.objectId!, quality: j.quality ?? "draft", ...(j.provider ? { provider: j.provider } : {}) })));
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-[640px] sm:max-w-[640px] overflow-auto font-mono">
+      <SheetContent side="right" className="w-full sm:max-w-[640px] overflow-auto font-mono touch:[&_select]:min-h-11 touch:[&_button:not([role=checkbox])]:min-h-11">
         <SheetHeader>
           <SheetTitle>Dress all</SheetTitle>
         </SheetHeader>
@@ -697,7 +701,7 @@ export function DressAllSheet({
                     <td>
                       <select
                         aria-label={`${o.name} provider`}
-                        className="bg-background border"
+                        className="bg-background border max-sm:w-[5.5rem]"
                         value={r.provider}
                         onChange={(e) => set({ provider: e.target.value })}
                       >
