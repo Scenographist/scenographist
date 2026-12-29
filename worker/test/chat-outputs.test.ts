@@ -77,6 +77,18 @@ it("removes a deleted chat's images and rows, and no other chat's or person's", 
   expect(await workspaceCreditBalance(env.DB, user.id)).toMatchObject({ reserved: 0, spent: 9_000_000 });
 });
 
+it("leaves nothing a person wrote behind in Queue, also for a picture that failed", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const going = await chat(await project());
+  await made(await say(user, going));
+  await say(user, going, model(async () => { throw new Error("no picture"); }));
+  expect(await remove(`/api/chats/${going}`)).toBe(204);
+  const { results } = await env.DB.prepare("SELECT * FROM generation_jobs WHERE user_id = ?").bind(user.id).all();
+  expect(results.map((r) => r.status).sort()).toEqual(["failed", "succeeded"]);
+  expect(JSON.stringify(results)).not.toContain("synthetic hall");
+  errors.mockRestore();
+});
+
 it("keeps a project's images while it can be restored, and removes them with it for good", async () => {
   const here = await project(), elsewhere = await project();
   await made(await say(user, await chat(here)));

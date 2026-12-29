@@ -152,7 +152,8 @@ charges for it, so it is never called while work is charged.
 Each job in Queue carries `charge`, from its reservation: `none`, `reserved`, `settled` or
 `released`, with the credits and the reason (#1080). `none` means that there is no record, for
 example for a job from before reservations; it is not shown as free. An image gets its row when
-it has ended. It cannot be retried there. Deleting its chat removes the file and keeps the row.
+it has ended. It cannot be retried there. The row holds none of what the person wrote. Deleting its chat removes the
+file and keeps the row.
 
 ## Held credits
 

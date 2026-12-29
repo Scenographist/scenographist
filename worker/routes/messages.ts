@@ -217,7 +217,7 @@ messages.post("/api/chats/:chatId/messages", rateLimit("RL_GENERATION"), async (
   const earlier = seen === undefined || !confirm ? null : await unseenExchange(c, chat, request, seen);
   const { userMessage, assistantMessage, applied, replayed } = earlier ?? await runConfirmedImage(
     c, userId, { route: "message", chatId: chat.id, ...request }, confirm,
-    { prompt: request.content, projectId: project.id },
+    { projectId: project.id },
     () => exchange(c, chat, project, request, id), (saved) => imageKeys(toChatMessage(saved.assistantMessage).outputs),
     () => savedExchange(c, id),
   );
