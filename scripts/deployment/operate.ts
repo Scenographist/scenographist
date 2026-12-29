@@ -34,6 +34,8 @@ export function plan(operation: string, argv: string[], root = process.cwd()) {
             {
               file: process.execPath,
               args: [resolve(root, "node_modules/vite/bin/vite.js"), "build"],
+              // For the sitemap (help-pages.ts); search engines have no business in preview.
+              env: options.target === "production" ? { PUBLIC_ORIGIN: options.intent.publicOrigin } : {},
             },
             {
               file: process.execPath,
@@ -92,7 +94,7 @@ export async function operate(operation: string, argv: string[]) {
         const child = spawn(command.file, command.args, {
           cwd: p.options.root,
           stdio: ["inherit", "pipe", "pipe"],
-          env: operationEnvironment(process.env, p.options.intent!.accountId),
+          env: { ...operationEnvironment(process.env, p.options.intent!.accountId), ...command.env },
         });
         // Wrangler may print config/parser input. Never forward that output,
         // including on failure; the caller gets only a fixed stage result.

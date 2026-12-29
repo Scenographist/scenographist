@@ -61,7 +61,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width);
     if (phone) await walk.getByRole('button', { name: 'Stop walking' }).tap(); else await page.keyboard.press('Escape');
     await expect(walk).toHaveCount(0);
-    await expect(page.getByTestId('guided-object-list')).toBeVisible();
+    await expect(phone ? page.getByTestId('guided-object-list') : page.getByRole('toolbar', { name: 'Scene controls' })).toBeVisible();
     // The camera is back, and the handoff is the next thing to do.
     const after = await shot(page);
     expect(after.equals(before)).toBe(true);
@@ -77,11 +77,10 @@ test('keys walk, turn and stop; letters keep their use in a field and after the 
   await fixtureOwner(context, 'guided-walk-keys');
   const scene = await stage(context, 'interior');
   await page.goto(`/studio/${scene.id}?workspace=guided`);
-  // Not a stage: the handoff stays the main action, and Walk is in Scene tools, from Plan too.
+  // Not a stage: the handoff stays the main action, and Visitor walks, from Plan too.
   await expect(page.getByRole('button', { name: 'Export handoff' })).toBeVisible();
   await page.getByRole('button', { name: 'Plan', exact: true }).click();
-  await page.getByRole('button', { name: 'Scene tools', exact: true }).click();
-  await page.getByRole('region', { name: 'Scene tools' }).getByRole('button', { name: 'Walk', exact: true }).click();
+  await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Visitor', exact: true }).click();
   const walk = page.getByRole('group', { name: 'Walking the scene' });
   await expect(walk.getByRole('button', { name: 'Stop walking' })).toBeFocused();
   await expect(page.getByTestId('guided-announcer')).toContainText('Walking');
