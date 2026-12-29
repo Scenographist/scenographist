@@ -254,7 +254,7 @@ test('a scene made without writing a brief has none to show', async ({ page, con
   const sheet = await openForm(page);
   await chooseProject(page, id);
   await listParts(page, 'manual');
-  await expect(sheet.getByText('Draft breakdown · every cell is editable')).toBeVisible();
+  await expect(sheet.getByText('Every part and size can be changed. Edits are saved as you go.')).toBeVisible();
   await expect(sheet.getByText('Manual scene elements')).toHaveCount(0);
   await expect(sheet.getByText('No model call for an empty scene', { exact: true })).toBeVisible();
   await startBlank(page);

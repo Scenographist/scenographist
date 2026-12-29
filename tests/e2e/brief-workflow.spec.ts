@@ -1,6 +1,6 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
-import { brief, chooseProject, listParts, openForm, reviewParts, toReview } from './new-scene';
+import { brief, chooseProject, listParts, openForm, openSceneButton, toReview } from './new-scene';
 
 /**
  * #6: the versioned brief workflow in one run, by keyboard and without a hosted
@@ -71,7 +71,7 @@ for (const width of [1440, 390]) test(`three rooms from an incomplete brief to o
   await expect(sheet.getByLabel('Element 2', { exact: true })).toHaveValue('Projection hall');
 
   // Confirm once, lose the reply, confirm again: one scene with three rooms.
-  const draftBlockout = await reviewParts(page, press);
+  const draftBlockout = openSceneButton(page);
   let lost = false;
   await page.route('**/confirm', async (route) => {
     if (lost) return route.continue();

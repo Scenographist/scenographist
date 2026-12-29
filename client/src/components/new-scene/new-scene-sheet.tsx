@@ -18,7 +18,6 @@ import {
   SheetDescription,
 } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
-import { CostLine } from "@/components/ui/cost-line";
 import { useWholeSceneParameters } from "@/components/studio/whole-scene-parameters";
 import { formatLength, useDisplayUnits } from "@/lib/units";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -31,11 +30,12 @@ import type { Project } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import { shownAccount } from "@/lib/shown-account";
+import { useLeaveQuestion, type AskFirst } from "./leave-question";
 import { InterruptedCreation, type CreationStart, type DestinationState } from "./creation-panel";
 import { MAX_SCENE_SIZE, MIN_SCENE_SIZE } from "@shared/brief-policy";
 import { missingItems } from "./brief-check";
 import { useBriefSpeech } from "./brief-field";
-import { PartsTable } from "./parts-table";
+import { PartsStep } from "./parts-step";
 import { useReferenceImages } from "./reference-images";
 import { PriceAlert, ReviewStep } from "./review-step";
 import { SceneFormFields } from "./scene-form";
@@ -70,6 +70,8 @@ export interface NewSceneInput {
   brief?: string;
   discipline?: Discipline;
   referenceKeys?: string[];
+  /** What the person calls each of them, by key. */
+  referenceNames?: Record<string, string>;
   fixedDimensions?: { width: number; depth: number; height: number };
   /** Open on the review of this brief. It starts nothing: the paid reading is a button there. */
   startBreakdown?: boolean;
@@ -108,6 +110,8 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
   // Asked for again over a drawing that is not in the brief yet, the sheet stays as it
   // is: starting again would drop it. Commands, Help and keys all come through here.
   const drawn = useRef(false);
+  // Whatever else would go with the form is asked about by the form itself.
+  const askFirst = useRef<AskFirst>(() => false);
   const { toast } = useToast();
   useEffect(() => {
     const open = (e: Event) => {
@@ -116,7 +120,8 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
         toast({ title: "Your sketch is still open", description: "Add it to the brief or discard it, then start something else." });
         return;
       }
-      setInput({ value, id: ++sequence.current,accountId:activeAccount.current });
+      const start = () => setInput({ value, id: ++sequence.current,accountId:activeAccount.current });
+      if (!askFirst.current("again", start)) start();
     };
     window.addEventListener("scenographist:new-scene", open);
     return () => window.removeEventListener("scenographist:new-scene", open);
@@ -125,12 +130,12 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
     <Sheet
       open={input !== null && input.accountId===accountId}
       onOpenChange={(open) => {
-        if (!open) {
-          const closingId = input?.id;
-          void (beforeClose.current?.() ?? Promise.resolve(true)).then(saved => {
-            if (saved) setInput(current => current?.id === closingId ? null : current);
-          });
-        }
+        if (open) return;
+        const closingId = input?.id;
+        const close = () => void (beforeClose.current?.() ?? Promise.resolve(true)).then(saved => {
+          if (saved) setInput(current => current?.id === closingId ? null : current);
+        });
+        if (!askFirst.current("close", close)) close();
       }}
     >
       <SheetContent
@@ -158,15 +163,15 @@ export function NewSceneSheet({ children }: { children?: ReactNode }) {
           <SheetTitle>New scene</SheetTitle>
           <SheetDescription>
             Fill in what you know; the rest can stay empty. No scene is made
-            until you press Start blank, open the free sample or confirm a
-            parts list.
+            until you press Start blank, open the free sample or open the
+            scene from a parts list.
           </SheetDescription>
         </SheetHeader>
-        <RecoveredCreationRow onOpen={() => setInput(null)} />
+        <RecoveredCreationRow onOpen={() => setInput(null)} askFirst={(way, go) => askFirst.current(way, go)} />
         {input && input.accountId===accountId &&
           (children ?? (
             <BreakdownFlow key={input.id} initial={input.value}
-              beforeClose={beforeClose} drawn={drawn}
+              beforeClose={beforeClose} drawn={drawn} askFirst={askFirst}
               isCurrent={() => sequence.current === input.id && activeAccount.current===input.accountId}
               onClose={() => setInput(current => current?.id === input.id ? null : current)} />
           ))}
@@ -182,6 +187,8 @@ function useSceneForm(initial: NewSceneInput) {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+  // Null until the person names the scene. The parts list shows the same name.
+  const [typedName, setTypedName] = useState<string | null>(null);
   const [newProjectTitle, setNewProjectTitle] = useState(initial.newProject?.title ?? "My first project");
   const [newProjectCategory, setNewProjectCategory] = useState(initial.newProject?.category ?? categoryFor[initial.discipline ?? "stage"]);
   const units = useDisplayUnits();
@@ -194,9 +201,9 @@ function useSceneForm(initial: NewSceneInput) {
     queryKey: ["/api/projects"],
   });
   const projects = projectsQuery.data ?? [];
-  // One form, its review, then the steps of a parts list. A brief written on the
+  // One form, its review, then its parts list. A brief written on the
   // Scenes page, or an unacknowledged free draft, opens past the form.
-  const [view, setView] = useState<"write" | "review" | "parts" | "confirm">(() =>
+  const [view, setView] = useState<"write" | "review" | "parts">(() =>
     initial.startBreakdown || (free.freeRequest && !initial.speak && !initial.sketch) ? "review" : "write");
   // The brief kept on this device that this sheet was opened with; it follows
   // an edit made here once that text is sent (#514).
@@ -223,6 +230,8 @@ function useSceneForm(initial: NewSceneInput) {
       initial.discipline ?? "stage",
     ),
     [references, setReferences] = useState(initial.referenceKeys ?? []),
+    // What the person wrote that a picture shows. On this device only.
+    [pictureNames, setPictureNames] = useState(initial.referenceNames ?? {}),
     // Each may stay empty: what is not known is not asked for.
     [sizes, setSizes] = useState<Partial<Scene["bounds"]>>(initial.fixedDimensions ?? {}),
     // The template the size came from, until a size is typed.
@@ -273,23 +282,30 @@ function useSceneForm(initial: NewSceneInput) {
     const venue = projects.find((p) => p.id === inProject)?.spatialConstraints?.[axis];
     return venue && venue > 0 && venue <= MAX_SCENE_SIZE ? { value: venue, fromVenue: true } : { value: DEFAULT_SIZE[axis], fromVenue: false };
   };
+  /** Its name and its alt text. */
+  const pictureName = (key: string) => pictureNames[key] || `Reference ${references.indexOf(key) + 1}`;
   /**
-   * Another scene opens and the sheet closes with it: words that scene does not
-   * hold stay as this device's draft. Returns why they cannot, or nothing.
+   * The sheet closes, or another scene opens: words no scene holds stay as
+   * this device's draft. Returns why they cannot, or nothing.
    */
   const keepWords = (): string => {
     if (!brief.trim()) return "";
     const kept = readKeptBrief(user?.id);
     if (kept?.brief === brief) return "";
     // The draft this sheet was opened with follows its edit.
-    if (kept && kept.brief === keptText.current) { sendBrief(brief); return ""; }
+    if (kept?.brief.trim() && kept.brief === keptText.current) {
+      sendBrief(brief);
+      if (readKeptBrief(user?.id)?.brief === brief) return "";
+      return "This browser keeps no drafts";
+    }
     if (!kept && keepTypedBrief(user?.id, {
-      brief, discipline, references: references.map((key, i) => ({ key, name: `Reference ${i + 1}`, ref: { kind: "asset", key } })),
+      brief, discipline, references: references.map((key) => ({ key, name: pictureName(key), ref: { kind: "asset", key } })),
       projectId: destinationId === NEW_PROJECT ? "" : destinationId, newName: destinationId === NEW_PROJECT ? newProjectTitle : null,
       open: true, savedAt: new Date().toISOString(),
     })) { keptText.current = brief; return ""; }
-    return `${kept ? "Another draft is kept on this device" : "This browser keeps no drafts"}, so the brief you typed here would be lost. Start blank keeps it with a scene; or clear it first. Nothing was created.`;
+    return kept ? "Another draft is kept on this device" : "This browser keeps no drafts";
   };
+  const lostWords = (why: string) => `${why}, so the brief you typed here would be lost. Start blank keeps it with a scene; or clear it first. Nothing was created.`;
   const creating = useRef<Promise<string> | null>(null);
   /** The real project id, creating the described new project once if chosen. */
   const ensureProject = useCallback(async (): Promise<string> => {
@@ -324,10 +340,10 @@ function useSceneForm(initial: NewSceneInput) {
     void queryClient.invalidateQueries({ queryKey: ["/api/projects"] });
   };
   return {
-    ...free, mounted, user, units, navigate, parameters, brief, setBrief, keptText, sendBrief, keepWords, view, setView,
+    ...free, mounted, user, units, navigate, parameters, brief, setBrief, keptText, sendBrief, keepWords, lostWords, view, setView,
     projectsQuery, projects, setProjectsMoved, refreshProjects, projectId, setProjectId, ensureProject,
-    destination, destinationId, destinationReady, destinationMissing, destinationTouched, destinationRestored, destinationPicks, setDestinationPicks,
-    newProjectTitle, setNewProjectTitle, newProjectCategory, setNewProjectCategory, discipline, setDiscipline, references, setReferences,
+    typedName, setTypedName, destination, destinationId, destinationReady, destinationMissing, destinationTouched, destinationRestored, destinationPicks, setDestinationPicks,
+    newProjectTitle, setNewProjectTitle, newProjectCategory, setNewProjectCategory, discipline, setDiscipline, references, setReferences, pictureName, setPictureNames,
     sizes, setSizes, setSize, setTyped, keepSizes, given, roomSize, template, setTemplate, emptySize, invalidSizes, droppedSizes, sizeRefusal, partsSizeRefusal, projectsMoved,
     busy, setBusy, error, setError,
   };
@@ -338,6 +354,7 @@ function BreakdownFlow({
   isCurrent,
   beforeClose,
   drawn,
+  askFirst,
 }: {
   initial: NewSceneInput;
   onClose: () => void;
@@ -345,26 +362,32 @@ function BreakdownFlow({
   beforeClose: MutableRefObject<(() => Promise<boolean>) | null>;
   /** Whether the sketch board holds a drawing that is not in the brief. A ref: Escape right after a stroke must already see it. */
   drawn: MutableRefObject<boolean>;
+  /** Set here: asks before anything that is only in this form goes with it. */
+  askFirst: MutableRefObject<AskFirst>;
 }) {
   const recovery = useFreeSceneRecovery();
   useCreationSheetOpen();
   const form = useSceneForm(initial);
   const { mounted, units, brief, projectsQuery, view, setView, busy, error, setError, references } = form;
   const briefHelpId = useId();
-  const parts = usePartsDraft(form, { onClose, isCurrent, beforeClose });
+  const parts = usePartsDraft(form, { onClose, isCurrent, beforeClose, askFirst });
   const {
-    breakdown, saving, closeRefused, summary, typeCounts, saveNow,
-    price, priceQuery, priceReady, assistanceAvailable, assistanceReason, retry, confirm, confirmButton,
+    breakdown, reading, closeRefused, discardEdits, price, priceQuery, priceReady, assistanceAvailable, assistanceReason, retry,
   } = parts;
-  const creation = useSceneCreation(form, { initial, onClose, isCurrent, recovery });
+  const creation = useSceneCreation(form, { initial, onClose, isCurrent, recovery, askFirst });
   const { pendingCreation, attempt, creationCheck, firstReplyDue, creationStart, canCreate, empty, startOver } = creation;
   const images = useReferenceImages(form);
-  const { uploading, upload } = images;
-  const board = useSketchBoard({ open: !!initial.sketch, drawn, mounted, upload });
-  // A recording ends whenever its Stop button is not on screen: another step or
-  // view, a creation that lost its reply, or the sketch board over the brief.
-  const speakShown = view === "write" && !board.sketching && !(pendingCreation && !firstReplyDue);
+  const { uploading } = images;
+  const board = useSketchBoard({ open: !!initial.sketch, drawn, mounted, images, onWords: (words, told) => speech.addWords(words, told) });
+  // A recording ends whenever its Stop button cannot be pressed: another step or
+  // view, a request on its way or without a reply, or the sketch board over the brief.
+  const speakShown = view === "write" && !board.sketching && !busy && !pendingCreation;
   const speech = useBriefSpeech(form, speakShown);
+  const leaveQuestion = useLeaveQuestion(askFirst, {
+    form, speech, drawn, uploading,
+    held: [initial.brief, breakdown?.brief, form.freeRequest?.input.brief, pendingCreation?.brief, ...recovery.refusedCreations.map(({ request }) => request.brief)],
+    heldPictures: [...(initial.referenceKeys ?? []), ...(breakdown?.referenceKeys ?? [])],
+  });
   // The control that led to another step is gone with its step: focus goes on to the new one.
   const heading = useRef<HTMLHeadingElement>(null), shown = useRef(view);
   useEffect(() => {
@@ -374,31 +397,33 @@ function BreakdownFlow({
   }, [view]);
   // While the form's own first request is on its way the form stays, busy: it
   // is not unconfirmed until the reply is known to be missing.
-  if (pendingCreation && !firstReplyDue) return (
+  if (pendingCreation && !firstReplyDue) return <>
     <InterruptedCreation request={pendingCreation} projects={projectsQuery.data} failure={attempt?.failure ?? null} failures={attempt?.failures ?? 0}
       check={creationCheck} busy={busy} error={busy ? "" : attempt?.error ?? ""} onRetry={() => void empty()} onStartOver={() => void startOver()} />
-  );
+    {leaveQuestion}
+  </>;
   // What Start blank does with what was filled in.
   const blankNote = `No model call for an empty scene${brief.trim() ? " · the brief is kept with it" : ""}${references.length ? ` · its ${references.length === 1 ? "reference image is" : `${references.length} reference images are`} not attached` : ""}`;
   const overlays = <>
     {speech.speechNote.note}
     <SketchDialog board={board} error={error} />
+    {leaveQuestion}
   </>;
-  const refused = error && <><ErrorMessage message={error} />{closeRefused && <Button variant="outline" onClick={onClose}>Discard unsaved edits and close</Button>}</>;
+  const refused = error && <><ErrorMessage message={error} />{closeRefused > 0 && <Button variant="outline" onClick={() => { discardEdits(); onClose(); }}>Discard unsaved edits and close</Button>}</>;
   if (view === "write") return (
     <>
       <SceneFormFields form={form} creation={creation} parts={parts} images={images} speech={speech} helpId={briefHelpId} blankNote={blankNote}
         error={refused}
         focusStart={!!initial.start || !!initial.refusedRequestId || form.destinationRestored.current}
-        onSketch={() => { setError(""); board.setSketching(true); }} />
+        onSketch={(key) => { setError(""); board.openBoard(key); }} />
       {overlays}
     </>
   );
   const steps = (
     <nav className="flex flex-wrap gap-x-6 gap-y-1 border-b pb-3" aria-label="New scene steps">
-      {(["write", "review", "parts", "confirm"] as const).map((step, i) => (
+      {(["write", "review", "parts"] as const).map((step, i) => (
         <span key={step} aria-current={view === step ? "step" : undefined} className={view === step ? "text-primary" : "text-muted-foreground"}>
-          {i + 1} / {["Brief", "Review", "Breakdown", "Confirm"][i]}
+          {i + 1} / {["Brief", "Review", "Parts and sizes"][i]}
         </span>
       ))}
     </nav>
@@ -407,109 +432,54 @@ function BreakdownFlow({
     <div className="py-5 space-y-5 text-xs font-mono">
       {steps}
       <h2 ref={heading} data-step tabIndex={-1} className="font-serif text-2xl outline-none">Check your brief</h2>
-      <ReviewStep form={form} creation={creation} parts={parts} uploading={uploading} heading={heading} blankNote={blankNote} error={refused}
+      <ReviewStep form={form} creation={creation} parts={parts} uploading={uploading} heard={speech.heard?.trim()} heading={heading} blankNote={blankNote} error={refused}
         onBack={() => { form.keepSizes(); setView("write"); }} />
       {overlays}
     </div>
   );
   return (
-    <div className="max-w-5xl py-5 space-y-5 text-xs font-mono">
+    <div className="py-5 space-y-5 text-xs font-mono">
       {steps}
-      <h2 ref={heading} tabIndex={-1} className="font-serif text-2xl outline-none">{view === "confirm" ? "Confirm blockout" : "Breakdown"}</h2>
-      {view === "parts" && <PriceAlert parts={parts} />}
-      {refused && <div role="alert" className="border border-destructive p-3 whitespace-pre-wrap break-words">{refused}</div>}
+      <h2 ref={heading} tabIndex={-1} className="font-serif text-2xl outline-none">Parts and sizes</h2>
       {overlays}
-      {view === "parts" && (
-        <>
-          {busy || breakdown?.status === "working" ? (
-            <p role="status">Working · extracting scene elements…</p>
-          ) : breakdown?.status === "draft" ? (
-            <PartsTable parts={parts} breakdown={breakdown} brief={writtenBrief(breakdown.brief)} units={units} onReview={() => setView("confirm")} />
-          ) : (
-            <div data-testid="breakdown-failed" className="space-y-3">
-              <div>No breakdown available. {breakdown?.error && <ErrorMessage message={breakdown.error} />}</div>
-              <p className="text-sm text-muted-foreground">
-                Nothing was added to a scene. {assistanceAvailable
-                  ? "A model or validation failure can be retried as is; a brief that is too short needs editing first."
-                  : assistanceReason} The review has the free ways to go on.
-              </p>
-              <div className="flex flex-col sm:flex-row gap-3">
-                <Button variant="outline" onClick={() => setView("write")}>
-                  Edit brief and retry
-                </Button>
-                <Button variant="outline" onClick={() => setView("review")}>Back to the review</Button>
-                {breakdown?.status === "failed" && assistanceAvailable && price && !priceQuery.isError && (
-                  <Button disabled={busy || !priceReady} onClick={() => void retry()} data-testid="button-retry-breakdown">
-                    Retry this brief · {price.credits} {price.unit}
-                  </Button>
-                )}
-              </div>
-            </div>
-          )}
-        </>
-      )}
-      {view === "confirm" && breakdown && (
-        <>
-          <p>
-            {summary?.elementCount ?? 0} elements · footprint{" "}
-            {formatLength(summary?.width ?? 0)} ×{" "}
-            {formatLength(summary?.depth ?? 0)} · height{" "}
-            {formatLength(summary?.height ?? 0)}
-          </p>
-          <ul className="flex flex-wrap gap-2" aria-label="Blockout summary">
-            <li className="border px-2 py-0.5" data-testid="confirm-type-counts">
-              {typeCounts.map(([t, n]) => `${n} ${t}`).join(" · ") || "no units"}
-            </li>
-            <li className="border px-2 py-0.5 capitalize">{breakdown.discipline}</li>
-            <li className="border px-2 py-0.5">
-              {breakdown.fixedDimensions
-                ? `fixed ${formatLength(breakdown.fixedDimensions.width)} × ${formatLength(breakdown.fixedDimensions.depth)} × ${formatLength(breakdown.fixedDimensions.height)}`
-                : "footprint from brief"}
-            </li>
-          </ul>
-          {(breakdown.header.period || breakdown.header.mood || breakdown.header.palette.length > 0 || breakdown.header.performerCount > 0) && (
-            <p className="flex flex-wrap items-center gap-2 text-muted-foreground" data-testid="confirm-header">
-              {[breakdown.header.period, breakdown.header.mood].filter(Boolean).join(" · ")}
-              {breakdown.header.palette.length > 0 && (
-                <span className="flex gap-1" aria-hidden>
-                  {breakdown.header.palette.map((colour, i) => (
-                    <span key={i} className="h-3 w-3 border" style={{ backgroundColor: colour }} />
-                  ))}
-                </span>
-              )}
-              {breakdown.header.palette.length > 0 && <span className="sr-only">Palette: {breakdown.header.palette.join(", ")}</span>}
-              {breakdown.header.performerCount > 0 && (
-                <span>· {breakdown.header.performerCount} performer{breakdown.header.performerCount === 1 ? "" : "s"}</span>
-              )}
+      {!reading && breakdown?.status === "draft" ? (
+        <PartsStep form={form} creation={creation} parts={parts} breakdown={breakdown} brief={writtenBrief(breakdown.brief)} blankNote={blankNote} error={refused} />
+      ) : <>
+        <PriceAlert parts={parts} />
+        {refused && <div role="alert" className="border border-destructive p-3 whitespace-pre-wrap break-words">{refused}</div>}
+        {reading || breakdown?.status === "working" ? (
+          <p role="status">Working · extracting scene elements…</p>
+        ) : (
+          <div data-testid="breakdown-failed" className="space-y-3">
+            <div>No breakdown available. {breakdown?.error && <ErrorMessage message={breakdown.error} />}</div>
+            <p className="text-sm text-muted-foreground">
+              Nothing was added to a scene. {assistanceAvailable
+                ? "A model or validation failure can be retried as is; a brief that is too short needs editing first."
+                : assistanceReason} The review has the free ways to go on.
             </p>
-          )}
-          <p className="text-muted-foreground">
-            One measured box per unit. Materials and confirmed dimensions are
-            retained. No meshes are generated.
-          </p>
-          {/* Confirm makes no model call: boxes are validated and saved. */}
-          <CostLine state="known" amount={0} unit={price?.unit ?? "credits"} />
-          <p>Time estimate · under a minute · validation and save only, no model call</p>
-          <div className="flex flex-col sm:flex-row gap-3">
-            <Button variant="outline" onClick={() => setView("parts")}>
-              Back to breakdown
-            </Button>
-            <Button ref={confirmButton} disabled={busy || saving} onClick={() => void confirm()}>
-              {busy ? "Saving blockout…" : "Draft blockout"}{" "}
-              <kbd className="ml-3">⌘↵</kbd>
-            </Button>
+            <div className="flex flex-col sm:flex-row gap-3">
+              <Button variant="outline" onClick={() => setView("write")}>
+                Edit brief and retry
+              </Button>
+              <Button variant="outline" onClick={() => setView("review")}>Back to the review</Button>
+              {breakdown?.status === "failed" && assistanceAvailable && price && !priceQuery.isError && (
+                <Button disabled={busy || !priceReady} onClick={() => void retry()} data-testid="button-retry-breakdown">
+                  Retry this brief · {price.credits} {price.unit}
+                </Button>
+              )}
+            </div>
           </div>
-        </>
-      )}
-      <div className="border-t pt-4 flex flex-col sm:flex-row gap-3 sm:justify-between sm:items-center">
-        <Button variant="outline" disabled={busy || saving} onClick={async () => { if (await saveNow()) setView("write"); }}>
-          Back to the brief
-        </Button>
-        <span className="text-muted-foreground sm:ml-auto">{blankNote}</span>
-        <Button variant="outline" disabled={!canCreate("blank")} onClick={() => void empty()}>
-          {firstReplyDue && creationStart === "blank" ? "Creating…" : "Start blank · free"}
-        </Button>
-      </div>
+        )}
+        <div className="border-t pt-4 flex flex-col sm:flex-row gap-3 sm:justify-between sm:items-center">
+          <Button variant="outline" disabled={busy} onClick={() => setView("write")}>
+            Back to the brief
+          </Button>
+          <span className="text-muted-foreground sm:ml-auto">{blankNote}</span>
+          <Button variant="outline" disabled={!canCreate("blank")} onClick={() => void empty()}>
+            {firstReplyDue && creationStart === "blank" ? "Creating…" : "Start blank · free"}
+          </Button>
+        </div>
+      </>}
     </div>
   );
 }

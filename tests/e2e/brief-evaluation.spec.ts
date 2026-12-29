@@ -89,9 +89,9 @@ test('brief references and keyboard attribution remain usable at desktop, tablet
     expect((await element.boundingBox())!.width).toBeGreaterThanOrEqual(120);
     const source=page.getByRole('region',{name:'Brief source',exact:true});
     await expect(source.locator('mark')).toHaveText(rows[0].sourcePhrase);
-    await page.getByLabel('Performers',{exact:true}).focus();await expect(source.locator('mark')).toHaveCount(0);
+    await sheet(page).locator('summary').filter({hasText:/^Details/}).click();await page.getByLabel('Performers',{exact:true}).focus();await expect(source.locator('mark')).toHaveCount(0);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
-    if(viewport.name==='phone'){const table=page.getByRole('region',{name:'Breakdown elements',exact:true});await table.focus();await table.press('ArrowRight');await expect.poll(()=>table.evaluate(element=>element.scrollLeft)).toBeGreaterThan(0);}
+    if(viewport.name==='phone'){const parts=page.getByTestId('part');await expect(parts).toHaveCount(rows.length);for(const card of await parts.all()){const box=(await card.boundingBox())!;expect(box.x).toBeGreaterThanOrEqual(0);expect(box.x+box.width).toBeLessThanOrEqual(viewport.width);}expect(await sheet(page).evaluate(element=>element.scrollWidth-element.clientWidth)).toBeLessThanOrEqual(0);}
     await testInfo.attach(`brief-${viewport.name}-recorded-response`,{body:await page.screenshot(),contentType:'image/png'});
   }
 });
