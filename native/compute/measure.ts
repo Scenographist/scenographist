@@ -1,4 +1,9 @@
-/** Geometry recipe `geometry.measure@1` (#372): size, area and volume of every object in a frozen take, on the CPU in float64. */
+/**
+ * Geometry recipe `geometry.measure@1` (#372): size, area and volume of every
+ * object with a surface in a frozen take, on the CPU in float64. A group has
+ * none, and its parts are listed one by one. `notShown` names what the take
+ * holds that is not measured, or is measured as a box.
+ */
 import { cross, dot, length, sub, type Vec3 } from '../render/math';
 import { resolveScene, type Triangle } from '../render/scene';
 import { readTake } from '../render/take-manifest';
@@ -31,9 +36,10 @@ function measure(id: string, triangles: Triangle[]): Measured {
   return { id, triangles: triangles.length, bounds_m: { min, max }, area_m2: area, volume_m3: [...edges.values()].every(n => n === 0) ? Math.abs(volume) : null };
 }
 export function measureTake(take: Uint8Array, takeDigest: string) {
-  const scene = resolveScene(readTake(take, takeDigest));
+  const read = readTake(take, takeDigest), scene = resolveScene(read);
   return {
     schema: 'scenographist.geometry-measure/1' as const, evidence: 'cpu-reference' as const, takeDigest, units: 'metres' as const, weld_m: WELD_M,
-    objects: scene.instances.map(({ id }, index) => { const own = scene.triangles.filter(t => t.instance === index); if (!own.length) throw new Error(`Object ${id} has no triangles`); return measure(id, own); }),
+    objects: scene.instances.flatMap(({ id }, index) => { const own = scene.triangles.filter(t => t.instance === index); return own.length ? [measure(id, own)] : []; }),
+    ...(read.notShown?.length ? { notShown: read.notShown } : {}),
   };
 }

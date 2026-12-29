@@ -11,6 +11,7 @@
  */
 import { env } from "cloudflare:test";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { pricePictures } from "./fixtures/picture-prices";
 import app from "../index";
 import { handleQueueBatch, type QueueBody } from "../queue";
 import { flushTelemetry } from "../middleware/telemetry";
@@ -201,7 +202,7 @@ beforeAll(async () => {
   restore.push(overrideRuntimePolicy(workersAiAllowedPolicy), ...assistanceModels.map((m) => overrideAssistanceModel({ ...m, status: "available", retiredOn: null })));
   // Test prices and spend ceiling: the owner has approved none.
   spendCeiling.approved = { accountCredits: 1000, totalCredits: 1000, days: 30 };
-  restore.push(() => { spendCeiling.approved = null; });
+  restore.push(() => { spendCeiling.approved = null; }, pricePictures());
   for (const [kind, provider] of [["segmentation", "tripo"], ["image_layout", "sam3d"], ["image", "workersai"]]) {
     const price = { kind, provider, quality: "draft" as const, credits: 1, minutes: 1 };
     priceTable.push(price);

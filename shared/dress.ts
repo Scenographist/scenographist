@@ -60,6 +60,8 @@ export interface GenerationJob {
   /** #159: why a blocked, interrupted or cancelled job stopped; absent otherwise. */
   reason?: string | null;
   reconciliationRequired?: true;
+  /** Made from a picture, which has its own price. */
+  fromReference?: true;
 }
 
 export interface Estimate {

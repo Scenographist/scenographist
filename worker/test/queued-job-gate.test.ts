@@ -6,7 +6,8 @@
  * are stand-ins.
  */
 import { env, runDurableObjectAlarm } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { pricePictures } from "./fixtures/picture-prices";
 import { json, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 import { handleQueueBatch, type GenerationRequest, type QueueBody } from "../queue";
@@ -229,6 +230,8 @@ describe("a World that cannot be started", () => {
   }
 
   it("shows why in the scene, and costs nothing, when its picture is missing", async () => {
+    // Work that starts from a picture has a price of its own.
+    onTestFinished(pricePictures(13));
     const { jobId, message } = await waiting({ referenceKey: `${userRoot(user.id)}2026-01-01/gone.png` });
     expect(await deliver(message)).toEqual(["ack"]);
     expect(await row(jobId)).toEqual(refused("Reference image not found"));

@@ -115,7 +115,10 @@ export function WorldInspector({
   // A Generate without a known result: only that same request can be sent, under its own id.
   const [unresolved, setUnresolved] = useState(false);
   const operation = useRef<string>();
-  const estimate = useQuery<Estimate>({ queryKey: [`/api/scenes/${scene.id}/worlds/estimate`], staleTime: 0 });
+  // A World from a picture has its own price. Its picture is only sent, and only priced, for these sources.
+  const picture = source === "image" || source === "panorama";
+  const estimatePath = `/api/scenes/${scene.id}/worlds/estimate`;
+  const estimate = useQuery<Estimate>({ queryKey: [picture ? `${estimatePath}?reference=1` : estimatePath], staleTime: 0 });
   const jobs = useQuery<GenerationJob[]>({
     queryKey: [`/api/scenes/${scene.id}/worlds/${object.id}/jobs`],
     enabled: params.state === "failed",
@@ -143,7 +146,7 @@ export function WorldInspector({
         worldId: object.id,
         name: object.name,
         ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
-        ...(referenceKey ? { referenceKey } : {}),
+        ...(picture && referenceKey ? { referenceKey } : {}),
       });
     } catch (e) {
       const reason = errorText(e instanceof Error ? e.message : "Could not start the world");
@@ -157,15 +160,15 @@ export function WorldInspector({
     }
   }
   async function retry(jobId: string) {
-    if (!priceReady || !estimate.data || !retryPrice) return;
+    if (!retryReady || !retryEstimate.data || !retryPrice) return;
     setBusy(true);
     setMessage("");
     try {
-      await apiRequest("POST", `/api/jobs/${jobId}/retry`, { prices: [{ credits: retryPrice.credits, provider: estimate.data.provider }] });
+      await apiRequest("POST", `/api/jobs/${jobId}/retry`, { prices: [{ credits: retryPrice.credits, provider: retryEstimate.data.provider }] });
       await client.invalidateQueries({ queryKey: [`/api/scenes/${scene.id}/worlds/${object.id}/jobs`] });
     } catch (e) {
       setMessage(errorText(e instanceof Error ? e.message : "Retry failed"));
-      void estimate.refetch();
+      void retryEstimate.refetch();
     } finally {
       setBusy(false);
     }
@@ -185,7 +188,12 @@ export function WorldInspector({
   }
 
   const latestFailed = jobs.data?.find((j) => j.status === "failed" && !j.supersededBy);
-  const retryPrice = estimate.data?.[latestFailed?.quality === "final" ? "final" : "draft"];
+  // A retry repeats its own request, whatever source is chosen above.
+  const retryEstimate = useQuery<Estimate>({
+    queryKey: [latestFailed?.fromReference ? `${estimatePath}?reference=1` : estimatePath], staleTime: 0, enabled: !!latestFailed,
+  });
+  const retryPrice = retryEstimate.isError ? undefined : retryEstimate.data?.[latestFailed?.quality === "final" ? "final" : "draft"];
+  const retryReady = priceVerified && !!retryPrice && !retryEstimate.isFetching;
   return (
     <section aria-label="World" className="space-y-4" data-testid="world-inspector">
       <div className="flex justify-between items-center">
@@ -221,7 +229,7 @@ export function WorldInspector({
         <ScanUpload scene={scene} object={object} disabled={disabled} />
       ) : (
         <>
-          {(source === "image" || source === "panorama") && (
+          {picture && (
             <label className="block text-xs">
               {source === "panorama" ? "Panorama image" : "Reference image"}
               <Input
@@ -292,7 +300,7 @@ export function WorldInspector({
               busy ||
               working ||
               (source === "text" && !prompt.trim()) ||
-              ((source === "image" || source === "panorama") && !referenceKey)
+              (picture && !referenceKey)
             }
             onClick={() => void generate()}
           >
@@ -310,8 +318,8 @@ export function WorldInspector({
         <div className="text-xs border border-destructive p-2 space-y-2" data-testid="world-failed">
           <p>{!jobs.data ? "Not finished" : latestFailed?.reconciliationRequired ? "Result not known" : "Generation failed"}: {params.error ?? "no reason given"}</p>
           {!ended && latestFailed && !latestFailed.reconciliationRequired && (
-            <Button size="sm" variant="outline" disabled={disabled || busy || unresolved || !priceReady} onClick={() => void retry(latestFailed.id)}>
-              Retry{!priceVerified ? " · price unavailable" : retryPrice && !estimate.isError ? ` · ${retryPrice.credits} ${estimate.data!.unit}` : " · estimate unavailable"}
+            <Button size="sm" variant="outline" disabled={disabled || busy || unresolved || !retryReady} onClick={() => void retry(latestFailed.id)}>
+              Retry{!priceVerified ? " · price unavailable" : retryPrice ? ` · ${retryPrice.credits} ${retryEstimate.data!.unit}` : " · estimate unavailable"}
             </Button>
           )}
         </div>
