@@ -225,6 +225,12 @@ const FREE = new Set([
   // Writing, editing, restoring and deleting one's own work.
   // Reads a written request and says what it asks for. It starts, prices and stores nothing.
   "POST /api/requests",
+  // Stores what the request asks for, its missing values and the scene it is about. No step starts or is priced here.
+  "POST /api/plans",
+  "PATCH /api/plans/:id/steps/:step",
+  "POST /api/plans/:id/scene",
+  // Compares a stored proposal with the scene as it is now. It asks no model and changes nothing.
+  "POST /api/scenes/:id/commands/recheck",
   "POST /api/tasks",
   // Another scene in a project one already has, from one's own take. It copies no file and starts no job.
   "POST /api/takes/:id/scene",
