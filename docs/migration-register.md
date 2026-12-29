@@ -61,7 +61,7 @@ the reviewer sees it. The check does not see a change of meaning or rewritten da
 
 0038 to 0040, 0042 and 0043 were handed out before 0041 merged. 0049 to 0071
 were handed out before 0072 merged. None of them was used, and they stay empty. 0074 and 0075
-belong to #1497 and #1498. The next free number is 0057.
+belong to #1497 and #1498. The next free number is 0081.
 
 **Before 0073.** It stops, and changes nothing, when an account was charged more than its
 wallet holds. Only a wallet lowered by hand can be like that. This lists them; it should
