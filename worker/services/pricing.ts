@@ -51,8 +51,8 @@ export const priceTable: PriceRow[] = [
  * be enough for any account to spend without limit. It stays false until the
  * owner approves the prices.
  *
- * `charge` makes every priced job reserve its credits within the approved spend
- * ceiling (job-credits.ts). Only tests of what a job does turn it off.
+ * `charge` makes every job need an approved price and reserve its credits within
+ * the approved spend ceiling (job-credits.ts). Only tests of what a job does turn it off.
  */
 export const studioJobs = { approved: false, charge: true };
 
