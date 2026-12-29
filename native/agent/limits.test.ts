@@ -15,7 +15,7 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { engineDigest } from '../render/engine';
 import { renderStill } from '../render/still';
-import { fixtureTake } from '../render/testing/fixture';
+import { frozenFixture } from '../render/testing/frozen-fixture';
 import { validateConfig, type AgentConfig } from './config';
 import { preflight } from './execute';
 import { limitedGroup, needsEnforcedLimits, probeLimits } from './limits';
@@ -200,7 +200,7 @@ describe(`limits enforced by control groups, version ${cgroupVersion}`, { skip: 
     assert.ok(lines.length < 400, `${lines.length} log lines`);
   });
   it('a real render gives the same bytes under the limits', async () => {
-    const take = fixtureTake(), params = { takeDigest: take.digest, cameraId: 'cam-1', cameraRevision: 3, profile: 'preview', seed: 7 };
+    const take = await frozenFixture(), params = { takeDigest: take.digest, cameraId: 'cam-1', cameraRevision: 7, profile: 'preview', seed: 7 };
     const { agent, mock } = await node({ memoryBytes: 600 * MiB });
     mock.enqueue({ ...copyJob(mock, 'still', take.bundle, params, { scratchBytes: 48 * MiB }), recipe: { id: 'render.still', version: '1' }, inputs: [mock.addBlob('take', take.bundle)],
       outputs: [{ name: 'still', maxBytes: 8 * MiB, mediaType: 'image/png' }, { name: 'still-meta', maxBytes: 65_536, mediaType: 'application/json' }] });
