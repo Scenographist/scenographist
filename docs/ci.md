@@ -509,6 +509,15 @@ Waits varied with load, not with the change. Heads created between 15:00 and
 18:00 UTC mostly waited more than 20 minutes for their first job; those created
 after 18:00 waited under two.
 
+**Weights measured again, 29 December 2026: 24:20:25:31.** Still four shards of 35
+minutes. Tests added since 27 December fell mostly into the first shard: on eight
+complete runs of 29 December (869 to 890 cases) it had 30 to 33 minutes of tests
+and the others 22 to 28. In one of those runs all 248 of its cases passed, and
+the job was cancelled at 35 minutes. Replayed from the times of the same eight
+runs, the new weights put the slowest shard at 29 minutes at most. All shards
+together are about 108 minutes of tests, so weights cannot go much below 28: when
+the suite grows further, it needs another shard, a longer limit or faster tests.
+
 **Decision, 27 December 2026: four shards, still 35 minutes each.** Owner
 approved. On eight pull requests of 26 December the first two of the three shards
 took 27 to 34 minutes and the third 23 to 28, and one shard was cancelled at 35
