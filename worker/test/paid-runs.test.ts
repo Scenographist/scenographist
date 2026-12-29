@@ -74,6 +74,7 @@ describe("Dress all", () => {
     await env.DB.prepare("INSERT INTO credit_disputes (id, user_id, payment_ref, status, opened_at) VALUES ('dp_1', ?, 'pi_1', 'open', 1)").bind(user.id).run();
     expect(await dressAll()).toMatchObject({ status: 402, body: { error: expect.stringContaining("disputed"), details: { reason: "frozen" } } });
     await env.DB.prepare("UPDATE credit_disputes SET status = 'won', closed_at = 2").run();
+    await fund(0);
     await env.DB.prepare("UPDATE workspace_credit_wallets SET debt_microcredits = 1").run();
     expect(await dressAll()).toMatchObject({ status: 402, body: { error: expect.stringContaining("refunded"), details: { reason: "debt" } } });
     expect([await jobs(), await count("workspace_credit_reservations")]).toEqual([[], 0]);
