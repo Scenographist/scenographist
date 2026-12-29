@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Activity, Box, Clapperboard, FileCheck2, Plug, PenLine } from "lucide-react";
 import { Link } from "wouter";
 import logoImage from "@assets/logo-light@2x_1768752514901.webp";
@@ -15,6 +15,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { useAuth } from "@/hooks/use-auth";
+import { useMedia } from "@/hooks/use-media";
 import { isSuperAdmin } from "@/components/admin/api";
 import { onScenes, workspace, workspaceHref, type WorkspaceId } from "@/lib/workspaces";
 import { useLastWorkspace, useShellLocation } from "@/components/app-shell-nav";
@@ -29,25 +30,23 @@ const icons: Record<WorkspaceId, React.ComponentType<{ className?: string }>> = 
 
 const SHORT_LANDSCAPE = "(max-height: 500px) and (orientation: landscape)";
 
-/** #156: Field on a phone on its side needs the rail's width for the scene. The
- * rail closes on entry and comes back on rotation or on leaving Field; its
- * button and shortcut still open it meanwhile. */
-function useFieldRail(field: boolean) {
+/** Closes the rail while a screen needs its width, and brings it back afterwards, only if this
+ * closed it; its button and shortcut still open it meanwhile. True while it is closed by this. */
+export function useRailFold(active: boolean) {
   const { open, setOpen } = useSidebar();
   const now = useRef({ open, setOpen });
   now.current = { open, setOpen };
-  const closed = useRef(false);
+  const [folded, setFolded] = useState(false), closed = useRef(false);
+  const mark = (value: boolean) => { closed.current = value; setFolded(value); };
+  // The person opened it meanwhile: from here on it is theirs.
+  useEffect(() => { if (open && closed.current) mark(false); }, [open]);
   useEffect(() => {
-    const query = window.matchMedia(SHORT_LANDSCAPE);
-    const apply = () => {
-      if (field && query.matches) {
-        if (now.current.open) { closed.current = true; now.current.setOpen(false); }
-      } else if (closed.current) { closed.current = false; now.current.setOpen(true); }
-    };
-    apply();
-    query.addEventListener("change", apply);
-    return () => query.removeEventListener("change", apply);
-  }, [field]);
+    if (!active || !now.current.open) return;
+    now.current.setOpen(false);
+    mark(true);
+    return () => { if (closed.current) { mark(false); now.current.setOpen(true); } };
+  }, [active]);
+  return folded;
 }
 
 /**
@@ -57,7 +56,9 @@ function useFieldRail(field: boolean) {
  */
 export function AppSidebar() {
   const { location, search, current, sceneId } = useShellLocation();
-  useFieldRail(current === "studio" && new URLSearchParams(search).get("field") === "1");
+  // #156: Field on a phone on its side needs the rail's width for the scene.
+  const short = useMedia(SHORT_LANDSCAPE);
+  useRailFold(short && current === "studio" && new URLSearchParams(search).get("field") === "1");
   const last = useLastWorkspace();
   const { user } = useAuth();
   const operator = isSuperAdmin(user);

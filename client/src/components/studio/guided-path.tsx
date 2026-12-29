@@ -236,7 +236,7 @@ export function GuidedPath({ dock = null, scene, mobile, sideways = false, step,
     },
     visit: {
       title: "Visit",
-      content: <>{hasVisit ? <div ref={onVisitSlot} data-testid="guided-path-visit" /> : <p>No visit is written for this scene yet. Rehearse, in Scene tools, writes its cues.</p>}</>,
+      content: <>{hasVisit ? <div ref={onVisitSlot} data-testid="guided-path-visit" /> : <p>No visit is written for this scene yet. {mobile ? "Rehearse, in Scene tools," : "Rehearsal, in Precision,"} writes its cues.</p>}</>,
       action: main("Continue to hand off", () => go("visit", "handoff")),
     },
     handoff: {
