@@ -28,7 +28,7 @@ import {
   workspacePreviewInput, workspaceApproval, workspacePlan, WORKSPACE_ADAPTER, WORKSPACE_VALIDATOR,
   type WorkspaceAction,
 } from "../../shared/workspace-edit";
-import { workspaceHelp } from "../../shared/workspace-repairs";
+import { workspaceHelp, type TriedValue } from "../../shared/workspace-repairs";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { CAD_KIND, cadApplySchema, type CadApplyReceipt } from "../../shared/native-cad/saved";
 import { prepareCadApply } from "../services/cad-design";
@@ -364,12 +364,12 @@ export class SceneGraph implements DurableObject {
         ? { ...input.action, quantity: { ...input.action.quantity, evidence: "designer-supplied" as const } } : input.action;
       const plan = workspacePlan(scene, action);
       if (plan.state !== "ready") {
-        const help = workspaceHelp(scene, action);
+        const tried: TriedValue[] = [], help = workspaceHelp(scene, action, tried);
         if (help?.state === "alternatives") {
           const made = await Promise.all(help.alternatives.map(a => offerDigest(a.action)));
           await this.state.storage.put(WORKSPACE_OFFERS, [...offers.filter(d => !made.includes(d)), ...made].slice(-32));
         }
-        return Response.json({ ...plan, revision: scene.revision, quotedCredits: 0, help });
+        return Response.json({ ...plan, revision: scene.revision, quotedCredits: 0, help, tried });
       }
       const id = crypto.randomUUID();
       const expires = Date.now() + APPROVAL_TTL;
