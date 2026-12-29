@@ -11,7 +11,7 @@ What each step of the renderer must do, on any backend, for [#446](https://githu
 | `native/render/kernels/qualify.ts` | Runs a candidate within limits and writes the receipt |
 | `scripts/backend-spike/` | The two candidates, for comparison only |
 
-The CPU kernels, run in order, give the same image as the renderer, bit for bit. [Results for both candidates](backend-spike.md#all-twelve-kernels).
+The CPU kernels, run in order, give the same image as the renderer, bit for bit, for point lights and clamped textures. **They do not cover a lamp's beam yet, and every lamp in a real take has one.** Nor do they cover repeated or mirrored textures. Both must be added before a GPU backend can draw a real take. [Results for both candidates](backend-spike.md#all-twelve-kernels).
 
 ## Common rules
 

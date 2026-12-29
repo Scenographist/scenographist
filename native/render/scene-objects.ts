@@ -29,14 +29,14 @@ const cube = unitCube(), corners = Array.from(cube.positions), order = Array.fro
 type Box = { center: [number, number, number]; size: [number, number, number] };
 
 const boxes = (list: Box[]): MeshFile => ({
-  units: 'metres', uvs: [],
+  uvs: [],
   positions: list.flatMap(({ center, size }) => corners.map((v, i) => v * size[i % 3] + center[i % 3])),
   indices: list.flatMap((_, n) => order.map(i => i + n * (corners.length / 3))),
 });
 /** Rises along its own +Z, as in Studio's walk and the frozen collision shapes. */
 const wedge = ({ width, height, depth }: FrozenObject['size']): MeshFile => {
   const x = width / 2, y = height / 2, z = depth / 2;
-  return { units: 'metres', uvs: [],
+  return { uvs: [],
     positions: [-x, -y, -z, x, -y, -z, x, -y, z, -x, -y, z, -x, y, z, x, y, z],
     indices: [0, 1, 2, 0, 2, 3, 3, 2, 5, 3, 5, 4, 0, 4, 5, 0, 5, 1, 0, 3, 4, 1, 5, 2] };
 };

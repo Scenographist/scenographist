@@ -1,12 +1,10 @@
 /**
- * Resolves a verified take into world-space triangles (#391). Mesh units are
- * converted to metres here and nowhere else; instance transforms compose with
- * their parents in SOURCE_FRAME (R = Rz · Ry · Rx, degrees).
+ * Resolves a verified take into world-space triangles (#391), in metres.
+ * Instance transforms compose with their parents in SOURCE_FRAME
+ * (R = Rz · Ry · Rx, degrees).
  */
 import { add, cross, mulVec, normalize, rotationXYZ, sub, type Mat3, type Vec3 } from './math';
 import type { TakeInstance, TakeLight, TextureWrap, VerifiedTake } from './take-manifest';
-
-export const UNIT_TO_METRES = { metres: 1, millimetres: 0.001 } as const;
 
 export interface Triangle { p: [Vec3, Vec3, Vec3]; uv: [[number, number], [number, number], [number, number]]; normal: Vec3; instance: number; material: number }
 export interface ResolvedScene {
@@ -15,8 +13,6 @@ export interface ResolvedScene {
   materials: { id: string; version: number; base: Vec3; unlit: boolean; texture: { width: number; height: number; linear: Float32Array; wrap?: [TextureWrap, TextureWrap] } | null }[];
   lights: { id: string; revision: number; position: Vec3; color: Vec3; intensityCd: number; beam?: { direction: Vec3; beamAngle: number; fieldAngle?: number } }[];
   triangles: Triangle[];
-  /** Units are applied exactly once per mesh vertex; recorded so a test can prove it. */
-  unitConversions: number;
 }
 
 const v = (p: { x: number; y: number; z: number }): Vec3 => [p.x, p.y, p.z];
@@ -34,17 +30,13 @@ export function resolveScene(take: VerifiedTake, options: { allowProxies?: reado
   const instances = [...m.instances].sort((a, b) => (a.id < b.id ? -1 : 1));
   const materials = [...m.materials].sort((a, b) => (a.id < b.id ? -1 : 1));
   const matIndex = new Map(materials.map((x, i) => [x.id, i]));
-  let unitConversions = 0;
-  // Each mesh is converted to metres once, then shared by every instance that uses it.
-  const meshMetres = new Map<string, { pos: Vec3[]; uv: [number, number][]; idx: number[]; faces?: string[] }>();
+  const meshes = new Map<string, { pos: Vec3[]; uv: [number, number][]; idx: number[]; faces?: string[] }>();
   for (const [id, data] of Array.from(take.meshes)) {
-    const k = UNIT_TO_METRES[data.units];
-    if (k === undefined) throw new Error(`Mesh ${id} declares unknown units`);
     const pos: Vec3[] = [];
-    for (let i = 0; i < data.positions.length; i += 3) { pos.push([data.positions[i] * k, data.positions[i + 1] * k, data.positions[i + 2] * k]); unitConversions++; }
+    for (let i = 0; i < data.positions.length; i += 3) pos.push([data.positions[i], data.positions[i + 1], data.positions[i + 2]]);
     const uv: [number, number][] = [];
     for (let i = 0; i < data.uvs.length; i += 2) uv.push([data.uvs[i], data.uvs[i + 1]]);
-    meshMetres.set(id, { pos, uv, idx: data.indices, faces: data.faceMaterials });
+    meshes.set(id, { pos, uv, idx: data.indices, faces: data.faceMaterials });
   }
   const chain = (inst: TakeInstance): Transform[] => {
     const out: Transform[] = [];
@@ -56,7 +48,7 @@ export function resolveScene(take: VerifiedTake, options: { allowProxies?: reado
   };
   const triangles: Triangle[] = [];
   instances.forEach((inst, index) => {
-    const mesh = meshMetres.get(inst.meshId)!;
+    const mesh = meshes.get(inst.meshId)!;
     const proxy = meshById.get(inst.meshId)!.fidelity === 'proxy';
     if (proxy && !options.allowProxies?.includes(inst.meshId)) throw Object.assign(new Error(`Mesh ${inst.meshId} is a proxy; a full render needs the exact asset or an approved proxy preview`), { code: 'proxy', assetId: inst.meshId });
     const xs = chain(inst);
@@ -77,6 +69,6 @@ export function resolveScene(take: VerifiedTake, options: { allowProxies?: reado
       return { id: x.id, version: x.version, base: [...x.baseColorLinear] as Vec3, unlit: !!x.unlit, texture: tex ? { width: tex.width, height: tex.height, linear: Float32Array.from(tex.rgb, srgbToLinear), ...(x.texture!.wrap ? { wrap: x.texture!.wrap } : {}) } : null };
     }),
     lights: [...m.lights].sort((a, b) => (a.id < b.id ? -1 : 1)).map(lightParams),
-    triangles, unitConversions,
+    triangles,
   };
 }

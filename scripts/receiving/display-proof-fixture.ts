@@ -5,7 +5,7 @@ import { COLOR_CONFIG_DIGEST } from "../../native/render/color";
 import { fromHalf, writeExr } from "../../native/render/exr";
 import { displayTransform, makeProof, proofFrames } from "../../native/render/proof";
 import { renderStill } from "../../native/render/still";
-import { fixtureTake } from "../../native/render/testing/fixture";
+import { frozenFixture } from "../../native/render/testing/fixture";
 
 const [out] = process.argv.slice(2);
 if (!out) throw new Error("Usage: node --import tsx scripts/receiving/display-proof-fixture.ts OUTPUT");
@@ -15,7 +15,7 @@ const every = Float32Array.from({ length: 65536 * 3 }, (_, i) => {
   const value = fromHalf((Math.floor(i / 3) + (i % 3) * 21845) % 65536);
   return Number.isFinite(value) ? value : 0;
 });
-const take = fixtureTake(), rendered = renderStill(take.bundle, { takeDigest: take.digest, cameraId: take.manifest.cameras[0].id, profile: "preview", seed: 7 }, "display-proof-fixture").raster;
+const take = await frozenFixture(), rendered = renderStill(take.bundle, { takeDigest: take.digest, cameraId: "cam-1", profile: "preview", seed: 7 }, "display-proof-fixture").raster;
 const masters = [
   { index: 0, exr: writeExr(every, 256, 256) },
   { index: 1, exr: writeExr(rendered.linear, rendered.width, rendered.height) },

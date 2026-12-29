@@ -39,8 +39,8 @@ export interface StillMetadata {
   evidence: 'cpu-fixture';
   renderer: { name: string; version: string; engineDigest: string };
   backend: { kind: 'cpu-reference'; platform: string; arch: string; runtime: string; cpu: string };
-  /** For a compiled take, `takeDigest` is the compiled file's and `frozenTakeDigest` the take's it came from. */
-  take: { takeId: string; takeDigest: string; sceneRevision: number; frozenTakeDigest?: string };
+  /** `takeDigest` is the compiled file's and `frozenTakeDigest` the take's it came from. */
+  take: { takeId: string; takeDigest: string; sceneRevision: number; frozenTakeDigest: string };
   camera: { id: string; revision: number };
   lights: { id: string; revision: number }[];
   materials: { id: string; version: number }[];
@@ -103,7 +103,7 @@ export function renderStill(bundle: Uint8Array, req: StillRequest, engineDigest:
   const t4 = performance.now();
   const ms = (x: number) => Math.round(x * 10) / 10;
   const base = {
-    take: { takeId: m.source.takeId, takeDigest: take.digest, sceneRevision: m.source.sceneRevision, ...(take.frozenTakeDigest ? { frozenTakeDigest: take.frozenTakeDigest } : {}) },
+    take: { takeId: m.source.takeId, takeDigest: take.digest, sceneRevision: m.source.sceneRevision, frozenTakeDigest: take.frozenTakeDigest },
     camera: { id: camera.id, revision: camera.revision }, frameIndex,
     output: { mediaType: 'image/png' as const, bytes: png.length, sha256: sha(png) },
   };
@@ -117,7 +117,7 @@ export function renderStill(bundle: Uint8Array, req: StillRequest, engineDigest:
     profile: size.profile, width: size.width, height: size.height, samples: size.samples, seed: req.seed,
     color: { configDigest: COLOR_CONFIG_DIGEST, working: COLOR_CONFIG.working, display: COLOR_CONFIG.display, view: COLOR_CONFIG.view },
     proxies: scene.instances.filter(i => i.proxy).map(i => i.id),
-    ...(req.exposure === undefined ? {} : { exposure }), ...(take.notShown?.length ? { notShown: take.notShown } : {}),
+    ...(req.exposure === undefined ? {} : { exposure }), ...(take.notShown.length ? { notShown: take.notShown } : {}),
     elapsedMs: { verify: ms(t1 - t0), prepare: ms(t2 - t1), raster: ms(t3 - t2), encode: ms(t4 - t3), total: ms(t4 - t0) },
     binding: bindingOf(base),
   };

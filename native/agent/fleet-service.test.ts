@@ -9,7 +9,7 @@ import { fleetAssignmentSchema, sha256Hex } from '../../shared/fleet';
 import { inspectPng } from '../render/png';
 import { LocalReleaseGate } from '../render/release';
 import type { StillMetadata } from '../render/still';
-import { frozenFixture } from '../render/testing/frozen-fixture';
+import { frozenFixture } from '../render/testing/fixture';
 import { HttpControlPlane } from './http-client';
 import { startFleetService, SERVICE, type FleetService } from './testing/fleet-service';
 

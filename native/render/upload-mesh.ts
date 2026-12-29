@@ -162,7 +162,7 @@ export function fitUpload(upload: Upload, size: { width: number; height: number;
   if (Math.min(...extent) <= 0) throw new Error('it has no thickness in one direction');
   const scale = Math.min(size.width / extent[0], size.height / extent[1], size.depth / extent[2]);
   const lift = [0, (extent[1] * scale - size.height) / 2, 0], centre = min.map((v, k) => (v + max[k]) / 2);
-  const out: Required<MeshFile> = { units: 'metres', positions: [], uvs: [], indices: [], faceMaterials: [] };
+  const out: Required<MeshFile> = { positions: [], uvs: [], indices: [], faceMaterials: [] };
   for (const s of drawn) {
     const first = out.positions.length / 3, id = materialId(s.material);
     s.positions.forEach((v, i) => { out.positions.push((v - centre[i % 3]) * scale + lift[i % 3]); });

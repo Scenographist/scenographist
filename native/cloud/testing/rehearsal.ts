@@ -12,7 +12,7 @@ import { displayByte } from '../../render/color';
 import { RENDER_DEFAULTS } from '../../render/raster';
 import { renderStill } from '../../render/still';
 import type { StillMetadata } from '../../render/still';
-import { frozenFixture } from '../../render/testing/frozen-fixture';
+import { frozenFixture } from '../../render/testing/fixture';
 import { estimateBound } from '../budget';
 import { commission, type CommissionRecord, type Order, type Site, type Still } from '../commission';
 import { syntheticOffer } from '../fixtures/offer';

@@ -51,6 +51,6 @@ export function directLight(take: Uint8Array, params: { takeDigest: string; poin
       });
       return { id: point.id, lux: lights.reduce((n, l) => n + l.lux, 0), lights };
     }),
-    ...(read.notShown?.length ? { notShown: read.notShown } : {}),
+    ...(read.notShown.length ? { notShown: read.notShown } : {}),
   };
 }

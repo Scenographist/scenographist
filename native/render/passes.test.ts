@@ -9,9 +9,9 @@ import { cameraBasis, projectPoint, rasterize } from './raster';
 import { resolveScene } from './scene';
 import { cameraOf, renderStill } from './still';
 import { readTake } from './take-manifest';
-import { frozenFixture } from './testing/frozen-fixture';
+import { frozenFixture } from './testing/fixture';
 
-const KIND: Record<string, string> = { floor: 'platform', screen: 'wall', stand: 'platform', 'exhibit-1': 'volume', 'exhibit-2': 'volume', graphic: 'wall', speaker: 'volume' };
+const KIND: Record<string, string> = { floor: 'platform', screen: 'wall', stand: 'platform', 'exhibit-1': 'volume', 'exhibit-2': 'volume', graphic: 'prop', speaker: 'volume' };
 const size = { width: 160, height: 90 };
 async function scene(move = 0) {
   const t = await frozenFixture({ objects: xs => xs.map(o => (o.id === 'exhibit-2' ? { ...o, position: { ...o.position, x: o.position.x + move } } : o)) });
@@ -48,7 +48,7 @@ test('base colour has no light in it', () => {
 });
 
 test('labels follow the kind in the take, and say when a part has none', async () => {
-  assert.deepEqual(passes.kinds, ['platform', UNLABELLED, 'volume', 'wall']);
+  assert.deepEqual(passes.kinds, ['platform', 'prop', UNLABELLED, 'volume', 'wall']);
   passes.object.forEach((o, p) => assert.equal(o ? passes.kinds[passes.kind[p] - 1] : 0, o ? KIND[passes.objects[o - 1]] ?? UNLABELLED : 0));
   // The opening is a native part, and those have no kind.
   assert.ok(passes.object.some(o => o && passes.objects[o - 1].startsWith('opening/')));

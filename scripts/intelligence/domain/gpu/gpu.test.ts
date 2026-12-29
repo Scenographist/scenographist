@@ -12,7 +12,7 @@ import { compareStills, DEFAULT_TOLERANCES, type ComparisonRecord } from '../../
 import { displayByte } from '../../../../native/render/color';
 import { RENDER_DEFAULTS } from '../../../../native/render/raster';
 import { renderStill } from '../../../../native/render/still';
-import { frozenFixture } from '../../../../native/render/testing/frozen-fixture';
+import { frozenFixture } from '../../../../native/render/testing/fixture';
 import { buildGpuVisualReceipt, type GpuVisualReceipt, type RenderOutput } from './receipt';
 import { classifyDevice } from './classify.mjs';
 import { verifyGpuVisualReceipt } from './verify';

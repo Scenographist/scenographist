@@ -8,7 +8,7 @@ import { describe, it } from 'node:test';
 import { MockControlPlane, sha256 } from '../agent/testing/mock-control-plane';
 import { enrolledAgent } from '../agent/testing/harness';
 import { inspectPng } from './png';
-import { frozenFixture } from './testing/frozen-fixture';
+import { frozenFixture } from './testing/fixture';
 import { LocalReleaseGate } from './release';
 import type { StillMetadata } from './still';
 
