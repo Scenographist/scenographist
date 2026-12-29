@@ -41,6 +41,9 @@ it('a late availability response starts nothing over rows chosen by hand',async(
  await waitFor(()=>expect(screen.getByRole('button',{name:'List the parts yourself · free'})).toHaveProperty('disabled',false));
  fireEvent.click(screen.getByRole('button',{name:'List the parts yourself · free'}));
  await screen.findByLabelText('Element 1');
+ // The starting box says of itself that nobody gave its size.
+ const sent=vi.mocked(fetch).mock.calls.find(([path])=>path==='/api/breakdowns/manual')![1]!.body as string;
+ expect(JSON.parse(sent).rows).toMatchObject([{size:{width:1,depth:1,height:1},assumedSize:{width:1,depth:1,height:1}}]);
  await act(async()=>release(Response.json({contract:'scenographist.capabilities/v1',capabilities:[{id:'analysis.breakdown',state:'available',message:'Synthetic test only'}]})));
  await waitFor(()=>expect(client.getQueryState(['/api/capabilities'])?.status).toBe('success'));
  expect(writes).toEqual(['/api/breakdowns/manual']);expect(screen.getByLabelText('Element 1')).toHaveProperty('value','New element');

@@ -86,9 +86,18 @@ no longer in the scene are ignored. This is separate from `provenance`, which sa
 whether a shape is measured, not who chose the number.
 
 Takes keep the setting. Review links do not: `reviewScene` sends only the
-settings a client needs, and no export writer reads it. **Nothing in the app writes it yet.** A Worker from before
-this setting refuses every edit to a scene that holds it and would send it to
-review links, so once the app writes marks, do not go back past this version.
+settings a client needs, and no export writer reads it. No screen shows it yet.
+
+The server writes it, together with the scene's objects, so Take 1 has the same marks:
+
+- **A parts list.** One entry for each row that still has an assumed size. A room that
+  nobody gave was worked out from the parts, so its three sizes are marked.
+- **A blank scene.** Each size that the request names in `assumedBounds`, only where it
+  is the default (24 × 18 × 12 m) and not the project's own size.
+- **The free sample** gets no marks.
+
+A Worker from before this setting refuses every edit to a scene that holds it and
+would send it to review links, so do not go back past the version that reads it.
 
 ## Brief breakdown
 
@@ -113,10 +122,11 @@ each (15 MB in all) are sent; other images are skipped. An element seen only in
 an image has no source phrase, so it is tagged assumed like any other inference.
 That tag, `assumed`, is about the phrase. A row's optional `assumedSize` is about
 its sizes: the assumed value of each axis nobody gave. Missing means not recorded,
-`{}` means checked and nothing assumed. The server drops an axis whose size no
-longer matches, and a model answer that contains the field is refused as invalid.
-Confirm also takes an optional `title`; it is checked, but does not name the scene
-yet.
+`{}` means checked and nothing assumed, as for listed sizes. After a model run the
+server marks each axis whose value the brief does not state in the row's phrase,
+after it, or in its listed line (`unstatedSizes`). It drops an axis whose size no longer matches, and a model answer
+that contains the field is refused as invalid. Confirm also takes an optional
+`title`, which names the scene.
 Source phrases are verified as verbatim substrings and offsets recomputed,
 including after edits. Unverified or missing phrases become assumed rows. Confirm
 expands quantity one object per unit, including people, under the 500-object
