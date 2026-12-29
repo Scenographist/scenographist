@@ -10,6 +10,8 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  PLANS,
+  planInfo,
   ENTITLEMENTS, ENTITLEMENT_KEYS, PLAN_IDS, PLAN_MATRIX_VERSION, planLine, planLines, planMatrix, planOf, valueProblem,
   type AccountEntitlements, type EntitlementKey, type LimitKey, type PlanId, type PlanRefusal,
 } from "../../shared/plans";
@@ -67,6 +69,8 @@ beforeEach(async () => {
   const ai = env.AI;
   env.AI = { run: model } as unknown as typeof env.AI;
   undo.push(() => { env.AI = ai; });
+  // Production is not open today. The rules for a plan that is are tested as well.
+  const { open } = planInfo.production; planInfo.production.open = true; undo.push(() => { planInfo.production.open = open; });
   undo.push(registerAdapter({ kind: "object", provider: "tripo", secret: "TRIPO_API_KEY", start, poll: async () => ({ status: "running", progress: 1 }) } as never));
   sent = [];
   vi.spyOn(env.GENERATION_QUEUE as unknown as Queue<GenerationMessage>, "send").mockImplementation(async (body) => { sent.push(body); return undefined as never; });
@@ -100,6 +104,16 @@ describe("the matrix", () => {
       }
     expect(planLines("concept")).toEqual([{ key: "project.modes", text: "Concept projects" }]);
     expect(planLines("production")).toEqual([{ key: "project.modes", text: "Concept, Studio and Production projects" }]);
+  });
+
+  it("has cards whose own words do not contradict it, and no lines for a plan that is not open", () => {
+    const [concept, studio, production] = PLANS;
+    expect(concept.includes).toEqual([...planInfo.concept.words, "Concept projects"]);
+    expect(production).toMatchObject({ open: false, includes: [] });
+    // Written by hand. Whoever decides one of these values changes the words too.
+    expect([studio.description, studio.includes]).toEqual(["For regular work. Today it has the same tools as Concept.",
+      ["Everything in Concept", "No monthly tokens yet", "Concept and Studio projects"]]);
+    expect([planMatrix.studio["credits.monthly"], planMatrix.studio["generation.kinds"], planMatrix.concept["review-link.count"]]).toEqual([null, null, null]);
   });
 
   it("writes a line for every value it can hold, and none for undecided or excluded ones", () => {
@@ -367,6 +381,8 @@ describe("a counted limit", () => {
     expect((await refusal(await newProject())).upgradeTo).toBe("production");
     set("studio", "project.count", 1);
     expect((await refusal(await newProject())).upgradeTo).toBe("production");
+    planInfo.production.open = false;
+    expect((await refusal(await newProject())).upgradeTo).toBeNull();
     set("studio", "project.count", 2);
     expect((await refusal(await newProject())).upgradeTo).toBe("studio");
   });

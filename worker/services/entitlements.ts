@@ -64,9 +64,9 @@ function includes(values: PlanValues, key: ChoiceKey, name: string): boolean {
   return value === "unlimited" || value.includes(name);
 }
 
-/** The cheapest higher plan with a decided value that allows it. An undecided one is not advertised. */
+/** The cheapest higher plan that is open and has a decided value that allows it. An undecided or closed one is not advertised. */
 function upgrade(plan: PlanId, key: EntitlementKey, allows: (values: PlanValues) => boolean): PlanId | null {
-  return PLAN_IDS.find((id) => planRank(id) > planRank(plan) && planMatrix[id][key] !== null && allows(planMatrix[id])) ?? null;
+  return PLAN_IDS.find((id) => planInfo[id].open && planRank(id) > planRank(plan) && planMatrix[id][key] !== null && allows(planMatrix[id])) ?? null;
 }
 
 const STATUS: Partial<Record<EntitlementKey, 413 | 429>> = { "storage.bytes": 413, "jobs.running": 429, "jobs.open": 429 };

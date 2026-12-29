@@ -9,7 +9,8 @@ plan name, or writes out what a plan includes.
 
 Every other value is `null`. That is on purpose: the numbers are for the owner
 ([#1304](https://github.com/Scenographist/scenographist/issues/1304), #1241, #1310).
-An undecided value is never shown on a card. What it means until then is written
+The cards also carry a few words written by hand, in `planInfo`: read them again when a value
+is decided. An undecided value is never shown on a card. What it means until then is written
 beside each entitlement:
 
 - **as before**: no limit from the plan. Limits for everyone still apply (four
@@ -77,8 +78,8 @@ The same on every route, in `details`:
 
 - `reason`: `not_included` (the plan does not have it, 403) or `plan_limit` (it is used
   up: 403, or 429 for jobs and 413 for storage).
-- `upgradeTo`: the cheapest higher plan whose **decided** value allows the request, or
-  null. It does not say that the plan is on sale; read the prices for that.
+- `upgradeTo`: the cheapest higher plan that is `open` and whose **decided** value allows the
+  request, or null. It does not say that Stripe has a price for it; read the prices for that.
 - A connected app gets it as a JSON-RPC error, code `-32001`, with the same `data`.
 - An export or job already running is never stopped by a plan change.
 
