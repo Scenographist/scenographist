@@ -17,6 +17,7 @@ import type { Scene } from "../../shared/scene";
 export type Kind = "bim" | "engine" | "previs" | "stage";
 type Files = Record<string, string>;
 
+const ASKED = "2026-03-04T23:59:00.000Z";
 let user: TestUser, scene: Scene, sent: ExportMessage[];
 let takes: { A: string; B: string };
 let alone: Record<Kind, { A: Files; B: Files }>;
@@ -60,7 +61,10 @@ async function create(kind: Kind, takeId: string) {
   sent = [];
   const res = await requestAs(user, `/api/scenes/${scene.id}/exports`, json("POST", { kind, options }));
   expect(res.status, await res.clone().text()).toBe(202);
-  return { id: ((await res.json()) as { id: string }).id, messages: [...sent] };
+  const { id } = (await res.json()) as { id: string };
+  // Drawings print the day their package was asked for. One day for all, so a run may pass midnight.
+  await env.DB.prepare("UPDATE export_packages SET created_at = ? WHERE id = ?").bind(ASKED, id).run();
+  return { id, messages: [...sent] };
 }
 /** One delivery. Returns whether the queue would send the message again. */
 async function deliver(body: QueueBody) {
@@ -210,6 +214,24 @@ it("a package cancelled while it is being settled keeps nothing stored after the
   const written = await env.DB.prepare("SELECT path FROM export_files WHERE package_id = ? AND status = 'succeeded'").bind(pkg.id).all<{ path: string }>();
   expect(written.results.length).toBeGreaterThan(1);
   expect(Object.keys(await stored(pkg.id)).sort()).toEqual(written.results.map((row) => row.path).sort());
+});
+
+it("a package finished after midnight has the same files", async () => {
+  for (const kind of scenario.kinds) {
+    const pkg = await create(kind, takes.B), half = Math.ceil(pkg.messages.length / 2);
+    for (const message of pkg.messages.slice(0, half)) await deliver(message);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 86_400_000 });
+    try {
+      for (const message of pkg.messages.slice(half)) await deliver(message);
+      // Written again from the start, as after a lost file: still the same bytes.
+      const again = await create(kind, takes.B);
+      for (const message of again.messages) await deliver(message);
+      expect(await stored(again.id), kind).toEqual(alone[kind].B);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await stored(pkg.id), kind).toEqual(alone[kind].B);
+  }
 });
 
 it("negative control: a package that reads the other take's scene is noticed", async () => {

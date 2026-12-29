@@ -45,15 +45,18 @@ function pathOf(value: string, owner?: string) {
   return scoped.join("/");
 }
 
-function glbJson(bytes: Uint8Array, path: string) {
+function glbJson(bytes: Uint8Array, path: string, limit = MAX_TEXT, extraChunks = false) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length < 20 || view.getUint32(0, true) !== 0x46546c67 || view.getUint32(4, true) !== 2 ||
     view.getUint32(8, true) !== bytes.length || view.getUint32(16, true) !== 0x4e4f534a) bad(path, "invalid GLB 2 header");
   const length = view.getUint32(12, true), end = 20 + length;
-  if (!length || length % 4 || length > MAX_TEXT || end > bytes.length) bad(path, "invalid or oversized GLB JSON chunk");
-  if (end < bytes.length && (end + 8 > bytes.length || view.getUint32(end + 4, true) !== 0x004e4942 ||
-    view.getUint32(end, true) % 4 || end + 8 + view.getUint32(end, true) !== bytes.length)) bad(path, "unsupported GLB chunk layout");
-  return { json: text(bytes.subarray(20, end)), bin: end < bytes.length ? bytes.subarray(end + 8) : null };
+  if (!length || length % 4 || length > limit || end > bytes.length) bad(path, "invalid or oversized GLB JSON chunk");
+  if (end >= bytes.length) return { json: text(bytes.subarray(20, end)), bin: null };
+  const binEnd = end + 8 > bytes.length ? Infinity : end + 8 + view.getUint32(end, true);
+  // glTF lets a file carry further chunks after its binary one; a reader skips the ones it does not know.
+  if (binEnd > bytes.length || view.getUint32(end + 4, true) !== 0x004e4942 || view.getUint32(end, true) % 4 ||
+    (!extraChunks && binEnd !== bytes.length)) bad(path, "unsupported GLB chunk layout");
+  return { json: text(bytes.subarray(20, end)), bin: bytes.subarray(end + 8, binEnd) };
 }
 
 const references = z.object({
@@ -107,7 +110,7 @@ function gltfDeps(path: string, bytes: Uint8Array): Dependency[] {
 }
 
 /** Accepts the single-line asset tokens used by the USDA writer. Strings and comments have no file semantics here. */
-function usdaDeps(path: string, bytes: Uint8Array): Dependency[] {
+function usdaDeps(path: string, bytes: Uint8Array, limit = MAX_FILES): Dependency[] {
   const source = text(bytes);
   if (!source.startsWith("#usda 1.0")) bad(path, "unsupported USD encoding");
   // Value clips name numbered files by a text template, not an asset path, so what it needs cannot be listed here.
@@ -118,7 +121,7 @@ function usdaDeps(path: string, bytes: Uint8Array): Dependency[] {
   while ((token = tokens.exec(source))) {
     if (token[1]) found.push({ value: token[1] });
     else if (token[0].length === 1 && token[0] !== "#") bad(path, "unsupported or malformed USD asset token");
-    if (found.length > MAX_FILES) bad(path, "too many USD dependency references");
+    if (found.length > limit) bad(path, "too many USD dependency references");
   }
   return found;
 }
@@ -210,6 +213,88 @@ export async function readPortableApproval(raw: unknown, expectedDigest: string)
   if (pinned !== digest.parse(expectedDigest)) throw new Error("Untrusted portable inventory");
   for (const file of plan.files) pathOf(file.path);
   return plan;
+}
+
+const webpSize = (bytes: Uint8Array): [number, number] => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), tag = bytes.length < 30 ? "" : String.fromCharCode(...Array.from(bytes.subarray(0, 4)), ...Array.from(bytes.subarray(8, 16)));
+  if (tag === "RIFFWEBPVP8X") return [1 + (view.getUint32(24, true) & 0xffffff), 1 + (view.getUint32(26, true) >>> 8)];
+  if (tag === "RIFFWEBPVP8L") return [1 + (view.getUint32(21, true) & 0x3fff), 1 + ((view.getUint32(21, true) >>> 14) & 0x3fff)];
+  if (tag === "RIFFWEBPVP8 ") return [view.getUint16(26, true) & 0x3fff, view.getUint16(28, true) & 0x3fff];
+  return [0, 0];
+};
+/** What the first bytes say a picture is. Its label can be wrong, and a reader may go by either. */
+const pictureType = (bytes: Uint8Array) => {
+  const at = (from: number, ...value: number[]) => value.every((byte, i) => bytes[from + i] === byte);
+  if (at(0, 0x89, 0x50, 0x4e, 0x47)) return "png";
+  if (at(0, 0xff, 0xd8, 0xff)) return "jpeg";
+  if (at(0, 0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb)) return "ktx2";
+  return at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50) ? "webp" : null;
+};
+const LABELLED: Record<string, string> = { "image/png": "png", "image/jpeg": "jpeg", "image/ktx2": "ktx2", "image/webp": "webp" };
+const EXPORT_REFERENCES = 8192, EXPORT_TEXT = 32 * 1024 * 1024;
+const dataUri = /^data:/i;
+/** Marks which mesh a box stands for. The package says when that mesh is not in it, and no reader has to open it. */
+const sourceMeshLabel = /^\s*(?:custom\s+)?asset\s+scenographist:sourceMesh\s*=\s*@[^@\r\n]*@\s*$/gm;
+
+/**
+ * What one file of a real export needs a reader to open (#560), as package
+ * paths. Throws with the file and the reason when a reference leaves the
+ * package, uses the network, or announces more pixels than any reader should
+ * decode. Nothing is decoded or fetched. A USDZ must hold what its text layers
+ * name. Formats that name no other file give an empty list, and so do the
+ * provider copies that cannot be read here: an FBX, a binary USD layer, or a
+ * USDZ this reader does not follow. The package says so (`uncheckedCopies`).
+ */
+export function packageDependencies(path: string, bytes: Uint8Array): string[] {
+  const kind = suffix(path), found = new Set<string>();
+  const need = (value: string) => {
+    if (found.size >= EXPORT_REFERENCES) bad(path, "too many file references");
+    found.add(pathOf(value, path));
+  };
+  if (kind === "usda") {
+    if (bytes.length > EXPORT_TEXT) bad(path, "too large to check its file references");
+    usdaDeps(path, new TextEncoder().encode(text(bytes).replace(sourceMeshLabel, "")), EXPORT_REFERENCES).forEach(ref => need(ref.value));
+  } else if (kind === "usdz") {
+    let members: Map<string, Uint8Array>;
+    try { members = usdzMembers(bytes); } catch { return []; }
+    for (const [name, data] of Array.from(members)) {
+      const layer = `${path}[${name}]`;
+      if (!["usda", "usd"].includes(suffix(name)) || new TextDecoder().decode(data.subarray(0, 5)) !== "#usda") { textureBudget(layer, data, suffix(name)); continue; }
+      if (data.length > EXPORT_TEXT) bad(layer, "too large to check its file references");
+      for (const ref of usdaDeps(layer, new TextEncoder().encode(text(data).replace(sourceMeshLabel, "")), EXPORT_REFERENCES)) {
+        // `@tiles.<UDIM>.png@` stands for numbered pictures; one of them is enough to show they are inside.
+        const [head, tail] = pathOf(ref.value, name).split("<UDIM>");
+        const held = tail === undefined ? members.has(head) : Array.from(members.keys()).some((member) => member.startsWith(head) && member.endsWith(tail));
+        if (!held) bad(layer, `it needs ${ref.value}, which is not in this USDZ`);
+      }
+    }
+  } else if (kind === "glb" || kind === "gltf") {
+    const { json, bin } = kind === "glb" ? glbJson(bytes, path, EXPORT_TEXT, true) : { json: text(bytes), bin: null };
+    const doc = JSON.parse(json) as Record<string, unknown>;
+    const list = (name: string) => Array.isArray(doc[name]) ? doc[name] as Record<string, unknown>[] : [];
+    // Any `uri` counts, also one inside an extension this code does not know. `extras` holds labels, not files.
+    const pending: unknown[] = [doc];
+    while (pending.length) {
+      const current = pending.pop();
+      if (!current || typeof current !== "object") continue;
+      for (const [key, value] of Object.entries(current)) {
+        if (key === "uri" && typeof value === "string") { if (!dataUri.test(value)) need(value); }
+        else if (key !== "extras") pending.push(value);
+      }
+    }
+    for (const image of list("images")) {
+      if (typeof image.bufferView !== "number") continue;
+      const view = list("bufferViews")[image.bufferView], from = Number(view?.byteOffset ?? 0), length = Number(view?.byteLength ?? 0);
+      if (!view || !bin || view.buffer !== 0 || !(from >= 0 && length > 0 && from + length <= bin.length)) bad(path, "a texture lies outside the file");
+      const picture = bin!.subarray(from, from + length);
+      const type = pictureType(picture) ?? LABELLED[String(image.mimeType)];
+      if (type === "webp") {
+        const [width, height] = webpSize(picture);
+        if (!width || !height || width * height > 64 * 1024 * 1024) bad(path, "invalid texture header or decoded size budget exceeded");
+      } else if (type) textureBudget(path, picture, type);
+    }
+  }
+  return Array.from(found);
 }
 
 /** Verification has no resolver or network callback. The caller supplies only bytes already scoped to this approved inventory. */

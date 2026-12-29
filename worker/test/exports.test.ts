@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import { env } from "cloudflare:test";
+import { providerGlb } from "./fixtures/provider-assets";
 import { resetDatabase, registerUser, request, requestAs, json, type TestUser } from "./helpers";
 import { writeScene } from "../services/scene";
 import type { Scene, SceneObjectInput } from "../../shared/scene";
@@ -22,6 +23,7 @@ import { unzipSync } from "fflate";
 import { PDFDocument } from "pdf-lib";
 import { stagePlanPdf, stagePlanShapes } from "../../shared/export/plans";
 import { layout } from "../../shared/export/drawing";
+import { packGlb } from "../../shared/export/box-glb";
 
 const object = (id: string, x: number, extra: Partial<SceneObjectInput> = {}): SceneObjectInput => ({
   id,
@@ -77,7 +79,7 @@ beforeEach(async () => {
   expect(res.status).toBe(200);
   // One generated object with a stored mesh: visual only.
   const key = `users/${user.id}/models/job-1.glb`;
-  await env.BUCKET.put(key, new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]));
+  await env.BUCKET.put(key, providerGlb());
   res = await writeScene(
     env,
     user.id,
@@ -247,7 +249,7 @@ describe("export jobs", () => {
     expect(gltf.nodes.find((n: { extras: { id: string } }) => n.extras.id === "wall").scale).toEqual([1, 1, 2]);
     expect(gltf.extras.units).toBe("metres");
     const copied = new Uint8Array(await (await requestAs(user, `/api/exports/${id}/files/models/chair.glb`)).arrayBuffer());
-    expect(copied.byteLength).toBe(12);
+    expect(copied).toEqual(providerGlb());
     // No generation job was created.
     const jobs = await env.DB.prepare("SELECT COUNT(*) AS n FROM generation_jobs").first<{ n: number }>();
     expect(jobs!.n).toBe(0);
@@ -289,6 +291,31 @@ describe("export jobs", () => {
     expect(s.files.find((f) => f.path === "models/chair.glb")!.error).toMatch(/stored mesh for Object chair is missing/);
     const job = await env.DB.prepare("SELECT status, error FROM generation_jobs WHERE id = 'job-x'").first();
     expect(job).toEqual({ status: "running", error: null });
+  });
+
+  // #560: a package never reads as finished when a file in it points at something it does not hold.
+  const picture = (width: number) => {
+    const png = new Uint8Array(33), view = new DataView(png.buffer);
+    [0x89504e47, 0x0d0a1a0a, 13, 0x49484452, width, 16].forEach((word, i) => view.setUint32(i * 4, word));
+    return png;
+  };
+  const chair = (extra: object, bin = new Uint8Array(4)) => packGlb({ asset: { version: "2.0" }, buffers: [{ byteLength: bin.length }], ...extra }, bin);
+  it.each([
+    ["a texture beside the file", () => chair({ images: [{ uri: "wood.png" }] }), "it needs models/wood.png, which is not in this package"],
+    ["a file named inside an extension", () => chair({ extensions: { VENDOR_sound: { clips: [{ uri: "../sound/creak.wav" }] } } }), "it needs sound/creak.wav, which is not in this package"],
+    ["a texture on the network", () => chair({ images: [{ uri: "https://example.invalid/wood.png" }] }), "unsupported or unscoped dependency path"],
+    ["a texture too large to decode", () => chair({ images: [{ bufferView: 0, mimeType: "image/png" }], bufferViews: [{ buffer: 0, byteLength: 33 }] }, picture(1_000_000)), "decoded size budget exceeded"],
+    ["a damaged file", () => providerGlb().subarray(0, 60), "invalid GLB 2 header"],
+  ])("holds a package whose mesh needs %s, and names it", async (_name, mesh, reason) => {
+    await env.BUCKET.put(`users/${user.id}/models/job-1.glb`, mesh());
+    const id = await createPackage("engine");
+    await handleQueueBatch(batch(sent.map((m) => m.body)), env);
+    const s = (await (await status(id)).json()) as { status: string; error: string; files: { path: string; status: string; error: string | null }[] };
+    expect(s.status).toBe("failed");
+    expect(s.error).toContain("Could not write models/chair.glb: ");
+    expect(s.error).toContain(reason);
+    expect(s.files.filter((f) => f.status === "failed").map((f) => f.path)).toEqual(["models/chair.glb"]);
+    expect((await requestAs(user, `/api/exports/${id}/archive`)).status).toBe(409);
   });
 
   it("keeps packages and files private to their owner", async () => {
@@ -435,12 +462,14 @@ describe("lens writers and stored variants in packages", () => {
       collision: { node: "chair-convcolonly", fidelity: "visual_only" },
     });
     expect(((await written("models/chair.fbx", plan, "engine")) as Uint8Array).byteLength).toBe(30);
+    expect(plan.warnings).toContain("1 FBX copy is as the generation provider returned it, and its links to textures are not checked. If a texture is missing, use the GLB of the same object.");
   });
 
   it("bim: copies the provider's USDZ and drops the boxes-only warning for it", async () => {
     const plan = await planned("bim");
     expect(plan.files.find((f) => f.path === "models/chair.usdz")).toMatchObject({ fidelity: "visual_only", estimatedBytes: 20 });
     expect(plan.warnings.some((w) => w.includes("no generated mesh is written"))).toBe(false);
+    expect(plan.warnings).toContain("1 USDZ copy is as the generation provider returned it. Links in binary USD layers are not checked, so open it before you send the package.");
   });
 
   it.each(['unbound','changed'])('engine: omits %s LODs from files and manifest with a visible warning',async(reason)=>{
@@ -621,7 +650,7 @@ describe("ZIP entry names", () => {
   it("never lets an object id escape the folder the ZIP is unpacked into", async () => {
     const evil = "../../../../tmp/evil";
     const key = `users/${user.id}/models/job-evil.glb`;
-    await env.BUCKET.put(key, new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]));
+    await env.BUCKET.put(key, providerGlb());
     const res = await writeScene(
       env,
       user.id,
@@ -642,7 +671,7 @@ describe("ZIP entry names", () => {
     // The renamed mesh is still the object's own bytes, and the manifest points at it.
     const mesh = s.files.find((f) => f.path === `models/${stem}.glb`)!;
     expect(new Uint8Array(await (await requestAs(user, mesh.url)).arrayBuffer())).toEqual(
-      new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]),
+      providerGlb(),
     );
     const archive = await requestAs(user, `/api/exports/${id}/archive`);
     expect(archive.status).toBe(200);
