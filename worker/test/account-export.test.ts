@@ -54,6 +54,10 @@ it("gives every record of the account, no secret, and nothing of anyone else", a
   await reserveWorkspaceCredits(env.DB, other.id, "job-other", { id: "q", version: "v", capMicrocredits: 1 });
   await recordCredit(env.DB, { userId: user.id, kind: "adjustment", microcredits: 1, sourceId: "adjustment:x", actorUserId: "operator-id", reason: "Typed by an operator" });
   EXPORTED.workspace_credit_reservations.page = 2;
+  for (const [who, plan] of [[user, "plan-mine"], [other, "plan-other"]] as const) await env.DB.batch([
+    env.DB.prepare("INSERT INTO generation_plans (id, user_id, request_id, request_sha256, plan_json, created_at, updated_at) VALUES (?1, ?2, ?1, 'x', '{}', ?3, ?3)").bind(plan, who.id, at),
+    env.DB.prepare("INSERT INTO generation_plan_steps (plan_id, step_id, user_id, updated_at) VALUES (?, 'image', ?, ?)").bind(plan, who.id, at),
+  ]);
   const res = await requestAs(user, (await links()).records.url);
   expect(res.headers.get("Cache-Control")).toBe("private, no-store");
   const archive = await unzip(res), all = Object.values(archive).map((b) => strFromU8(b)).join("\n");
@@ -65,8 +69,10 @@ it("gives every record of the account, no secret, and nothing of anyone else", a
   expect(read("review_links")).toHaveLength(1);
   expect(read("workspace_credit_reservations").map((r) => r.job_id)).toEqual(jobs);
   expect(read("credit_ledger")).toHaveLength(2);
+  expect(read("generation_plans").map((r) => r.id)).toEqual(["plan-mine"]);
+  expect(read("generation_plan_steps").map((r) => r.plan_id)).toEqual(["plan-mine"]);
   expect(read("sprints")).toEqual([]);
-  for (const hidden of ["Typed by an operator", "operator-id", "job-other", other.id, other.email, "Not mine", "_row", await hashToken(user.cookie.split("=")[1])]) expect([hidden, all.includes(hidden)]).toEqual([hidden, false]);
+  for (const hidden of ["Typed by an operator", "operator-id", "job-other", "plan-other", other.id, other.email, "Not mine", "_row", await hashToken(user.cookie.split("=")[1])]) expect([hidden, all.includes(hidden)]).toEqual([hidden, false]);
   for (const { password_hash, token_hash } of [await env.DB.prepare("SELECT password_hash FROM users WHERE id = ?").bind(user.id).first<Record<string, string>>(), await env.DB.prepare("SELECT token_hash FROM review_links").first<Record<string, string>>()].map((r) => ({ password_hash: "", token_hash: "", ...r })))
     expect(all).not.toContain(password_hash || token_hash);
 });
