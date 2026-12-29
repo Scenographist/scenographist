@@ -26,7 +26,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-type Body = { requestId: string; project: { kind: string; id?: string; title?: string; category?: string }; title: string; sample?: string; discipline: string; brief?: string; bounds: object };
+type Body = { requestId: string; project: { kind: string; id?: string; title?: string; category?: string }; title: string; sample?: string; discipline: string; brief?: string; bounds: object; assumedBounds?: string[] };
 function setup(projects: unknown | (() => Promise<Response>), create: (body: Body, n: number) => Promise<Response> | Response, scenes: () => Promise<Response> | Response = () => Response.json([]), reads: Record<string, unknown> = {}) {
   const writes: string[] = [];
   const bodies: Body[] = [];
@@ -174,6 +174,28 @@ it("each empty size is said before the press: the project's venue, else the usua
   fireEvent.click(blank());
   await waitFor(() => expect(navigate).toHaveBeenCalled());
   expect(bodies[0].bounds).toEqual({ width: 9, depth: 5, height: 12 });
+  // Only the usual size is nobody's: not the venue's, and not the typed one.
+  expect(bodies[0].assumedBounds).toEqual(["height"]);
+});
+
+it("a typed size is never named as assumed, also after a refusal, and a retry names the same ones", async () => {
+  const { bodies } = setup(projects, (_body, n) => n === 1 ? Response.json({ error: "Refused" }, { status: 422 })
+    : n === 2 ? Promise.reject(new TypeError("Failed to fetch")) : created());
+  await opened();
+  // The usual width, but this time a person gave it.
+  fireEvent.change(screen.getByRole("textbox", { name: "Scene width" }), { target: { value: "24" } });
+  fireEvent.click(blank());
+  await screen.findByRole("alert");
+  // The page behind the closed sheet fills the form again from the request alone.
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByTestId("creation-panel")).toBeNull());
+  await opened({ refusedRequestId: bodies[0].requestId });
+  expect(["width", "depth", "height"].map((axis) => screen.getByRole<HTMLInputElement>("textbox", { name: `Scene ${axis}` }).value)).toEqual(["24", "", ""]);
+  fireEvent.click(blank());
+  fireEvent.click(within(await screen.findByTestId("creation-interrupted")).getByRole("button", { name: "Retry once" }));
+  await waitFor(() => expect(bodies).toHaveLength(3));
+  for (const body of bodies) expect(body).toMatchObject({ bounds: { width: 24, depth: 18, height: 12 }, assumedBounds: ["depth", "height"] });
+  expect(bodies[2]).toEqual(bodies[1]);
 });
 
 it("a template fills size and kind only; typing a size ends it, and a new project follows the kind", async () => {
@@ -189,7 +211,7 @@ it("a template fills size and kind only; typing a size ends it, and a new projec
   expect(button(/^Gallery room/).getAttribute("aria-pressed")).toBe("false");
   fireEvent.click(blank());
   await waitFor(() => expect(navigate).toHaveBeenCalled());
-  expect(bodies[0]).toMatchObject({ project: { kind: "new", title: "New hall", category: "interior-design" }, discipline: "interior", bounds: { width: 12, depth: 8, height: 3 } });
+  expect(bodies[0]).toMatchObject({ project: { kind: "new", title: "New hall", category: "interior-design" }, discipline: "interior", bounds: { width: 12, depth: 8, height: 3 }, assumedBounds: [] });
 });
 
 it("Enter in a field creates nothing, and Ctrl+Enter in the brief only goes on", async () => {
@@ -264,7 +286,8 @@ it("a refused request's empty sizes come back empty, and its brief never replace
   await waitFor(() => expect(document.activeElement).toBe(blank()));
   fireEvent.click(blank());
   await waitFor(() => expect(bodies).toHaveLength(1));
-  expect({ ...bodies[0], requestId: refused.requestId }).toEqual(refused);
+  // Sent again with the same sizes. It now also says which of them nobody gave.
+  expect({ ...bodies[0], requestId: refused.requestId }).toEqual({ ...refused, assumedBounds: ["width", "height"] });
 
   cleanup();
   store();
@@ -468,6 +491,7 @@ it("the free sample fits after every template, and in a small venue", async () =
     fireEvent.click(sample());
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0].bounds).toEqual(bounds);
+    expect(bodies[0]).not.toHaveProperty("assumedBounds");
     expect(() => sampleContent("harbour-light", bounds)).not.toThrow();
     expect(said).toContain("in a room of at least 18.0 m × 8.0 m × 3.0 m");
     cleanup();

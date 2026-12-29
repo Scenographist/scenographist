@@ -11,6 +11,7 @@ import compatibility from "../../evals/breakdown/compatibility.json";
 import { createApp } from "../index";
 import { decodeBreakdownResponse } from "../services/breakdown";
 import { unitName, type Breakdown } from "../../shared/breakdown";
+import { assumedSizes } from "../../shared/assumed-sizes";
 import { validateScene, type Scene } from "../../shared/scene";
 import { expireDeleted, json, registerUser, resetDatabase, type TestUser } from "./helpers";
 
@@ -113,7 +114,7 @@ it("refuses a confirmation the venue cannot hold without writing a scene, then c
 });
 
 it("answers a retry after a lost acknowledgement, and a concurrent confirm, with the one scene and the same object ids", async () => {
-  const draft = await draftWith((rows) => { rows[0].quantity = 4; });
+  const draft = await draftWith((rows) => { rows[0].quantity = 4; rows[0].assumedSize = { height: rows[0].size.height }; });
   const [a, b] = await Promise.all([
     call(`/api/breakdowns/${draft.id}/confirm`, json("POST", {})),
     call(`/api/breakdowns/${draft.id}/confirm`, json("POST", {})),
@@ -132,6 +133,9 @@ it("answers a retry after a lost acknowledgement, and a concurrent confirm, with
   expect(again.id).toBe(winner.id);
   expect(again.objects.map((o) => o.id)).toEqual(winner.objects.map((o) => o.id));
   expect(again.revision).toBe(winner.revision);
+  // One scene with its marks: the retry neither loses nor repeats them.
+  expect(assumedSizes(again)!.parts.map((part) => part.ids)).toEqual([again.objects.slice(0, 4).map((o) => o.id)]);
+  expect(assumedSizes(again)).toEqual(assumedSizes(winner));
   expect(await scenesInProject()).toBe(1);
   expect(await opsFor(winner.id)).toBe(BUILT_OPS);
 });

@@ -105,7 +105,7 @@ export const patchBreakdownSchema = z
   })
   .strict();
 /** Confirm body: optionally the updatedAt of the draft the user reviewed, and a
- * name for the scene, which is read but not used yet. */
+ * name for the scene. */
 export const confirmBreakdownSchema = z
   .object({
     expectedUpdatedAt: z.string().max(40).optional(),

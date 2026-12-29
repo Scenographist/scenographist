@@ -26,6 +26,7 @@ import { holdsWork, keptProjectMade, ownProject, readKeptBrief, type BriefConten
 import { useKeptBrief } from "@/hooks/use-kept-brief";
 import { categoryFor } from "@/lib/project-category";
 import { RecoveredCreationRow } from "./creation-notice";
+import { DEFAULT_SCENE_BOUNDS } from "@shared/scene-creation";
 import type { Discipline, Scene } from "@shared/scene";
 import type { Project } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
@@ -86,8 +87,6 @@ export interface NewSceneInput {
 }
 export const axes = ["width", "depth", "height"] as const;
 export type Axis = (typeof axes)[number];
-/** What an empty size field gives a scene when its project names no venue size. */
-const DEFAULT_SIZE: Scene["bounds"] = { width: 24, depth: 18, height: 12 };
 export function openNewScene(input: NewSceneInput = {}) {
   window.dispatchEvent(
     new CustomEvent("scenographist:new-scene", { detail: input }),
@@ -297,7 +296,7 @@ function useSceneForm(initial: NewSceneInput) {
   /** What an empty size field gives a scene in this project. */
   const emptySize = (axis: Axis, inProject = destinationId) => {
     const venue = projects.find((p) => p.id === inProject)?.spatialConstraints?.[axis];
-    return venue && venue > 0 && venue <= MAX_SCENE_SIZE ? { value: venue, fromVenue: true } : { value: DEFAULT_SIZE[axis], fromVenue: false };
+    return venue && venue > 0 && venue <= MAX_SCENE_SIZE ? { value: venue, fromVenue: true } : { value: DEFAULT_SCENE_BOUNDS[axis], fromVenue: false };
   };
   /** Its name and its alt text. */
   const pictureName = (key: string) => pictureNames[key] || `Reference ${references.indexOf(key) + 1}`;
