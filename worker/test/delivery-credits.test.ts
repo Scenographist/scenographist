@@ -5,7 +5,7 @@
  */
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { expireDeleted, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { ageReservations, expireDeleted, fundWallet, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 import { providerGlb, providerSpz } from "./fixtures/provider-assets";
 import { makeGlb } from "./fixtures/parts-glb";
@@ -35,7 +35,7 @@ const free = { available: FUNDED, reserved: 0, spent: 0 };
 const held = (price: number) => ({ available: FUNDED - price, reserved: price, spent: 0 });
 const paid = (price: number) => ({ available: FUNDED - price, reserved: 0, spent: price });
 const balance = () => workspaceCreditBalance(env.DB, user.id);
-const fund = (amount: number) => env.DB.prepare("INSERT INTO workspace_credit_wallets (user_id, funded_microcredits) VALUES (?1, ?2) ON CONFLICT(user_id) DO UPDATE SET funded_microcredits = ?2").bind(user.id, amount).run();
+const fund = (amount: number) => fundWallet(user.id, amount);
 const incurred = (id: string) => env.DB.prepare("SELECT incurred_microcredits AS n FROM workspace_credit_reservations WHERE job_id = ?").bind(id).first<number>("n");
 const count = async (table: string) => (await env.DB.prepare(`SELECT count(*) AS n FROM ${table}`).first<number>("n"))!;
 const row = (id: string) => env.DB.prepare("SELECT status, error, r2_key, output_keys FROM generation_jobs WHERE id = ?").bind(id).first<{ status: string; error: string | null; r2_key: string | null; output_keys: string }>();
@@ -498,7 +498,7 @@ describe("a result reported as not in the scene", () => {
     // Its files are not removed: what happens with it is for an admin to settle.
     expect(await files(id)).not.toEqual([]);
     const admin = await makeSuperAdmin(await registerUser("delivery-admin@example.test"), "sub-admin");
-    await env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - 7200").run();
+    await ageReservations(7200);
     const list = await (await requestAs(admin, "/api/admin/credits/held")).json();
     expect(list).toMatchObject({ count: 1, items: [{ jobId: id, reserved: WORLD, notPlaced: true }] });
   });
