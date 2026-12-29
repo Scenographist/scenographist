@@ -1,3 +1,4 @@
+import { revokeProjectFile } from "../services/file-scan";
 import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { drawingDocument, withDrawing } from "../../shared/drawing/document";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -848,6 +849,19 @@ describe("host capability integration matrix",()=>{
     const token=await signHostGrant(env.SESSION_SECRET,{m:"GET",k:key,u:user.id,j:access.jobId,e:Date.now()+60_000});
     expect((await request(`/api/host-files/${token}`)).status).toBe(403);
     expect((await request(new URL(access.imageUrl).pathname)).status).toBe(200);
+  });
+  it("stops serving a project file whose safety check is withdrawn",async()=>{
+    const access=await accessForJob(),digest="b".repeat(64);
+    const project=(await env.DB.prepare("SELECT s.project_id FROM scenes s JOIN generation_jobs g ON g.scene_id=s.id WHERE g.id=?").bind(access.jobId).first<string>("project_id"))!;
+    const key=`users/${user.id}/projects/${project}/files/${digest}`;
+    await env.BUCKET.put(key,new Uint8Array([1,2,3]));
+    await env.DB.prepare("UPDATE generation_jobs SET request_json=json_set(request_json,'$.referenceKey',?) WHERE id=?").bind(key,access.jobId).run();
+    await env.DB.prepare(`INSERT INTO project_media_versions (project_id,tenant_id,source_id,revision,digest,byte_length,policy_version,verifier,media_type,state,attempts,created_at,updated_at)
+      VALUES (?,?,'project-file:synthetic:image/png',?,?,3,'v','synthetic','image/png','released',1,1,1)`).bind(project,user.id,digest,digest).run();
+    const path=`/api/host-files/${await signHostGrant(env.SESSION_SECRET,{m:"GET",k:key,u:user.id,j:access.jobId,e:Date.now()+60_000})}`;
+    expect((await request(path)).status).toBe(200);
+    await revokeProjectFile(env,user.id,project,digest);
+    expect((await request(path)).status).toBe(404);
   });
   it("rejects malformed lengths, wrong content types and unsafe names",async()=>{
     const access=await accessForJob();

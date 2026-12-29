@@ -329,6 +329,9 @@ export function toBreakdown(
 }
 
 export interface JobRow {
+  /** From migration 0072. */
+  plan_id?: string | null;
+  plan_operation_id?: string | null;
   id: string;
   user_id: string;
   project_id: string | null;

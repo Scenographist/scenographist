@@ -139,6 +139,9 @@ scene, so trying again after a lost reply does not save a second take
 edits are not on the server. If the take is saved and the export fails, the
 sheet stays on that take.
 
+**Share a link instead** closes the sheet and opens Share on the same take, or on
+the scene as it is now ([review-links.md](review-links.md)).
+
 **Check files** holds the units paragraph, the pack description, the plan notes,
 the file table with each file's units (`shared/export/file-units.ts`, the same
 table the readiness report uses), size and exact/visual-only geometry, and the

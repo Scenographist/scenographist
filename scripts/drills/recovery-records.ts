@@ -41,7 +41,7 @@ function toWithdrawal(entry: WithdrawalEntry, projectId: string, userId: string)
   const owner = kind === "project" ? id : entry.projectId ?? projectId;
   switch (kind) {
     case "file": return { sequence, returned, projectId: owner, target: "media", id: `users/${userId}/projects/${owner}/files/${id}` };
-    case "review-link": case "api-token": case "admin-grant": return { sequence, returned, projectId: owner, target: "grant", id: `${kind}:${id}` };
+    case "review-link": case "api-token": case "admin-grant": case "file-check": return { sequence, returned, projectId: owner, target: "grant", id: `${kind}:${id}` };
     default: return { sequence, returned, projectId: owner, target: kind, id };
   }
 }
@@ -123,5 +123,7 @@ export function fromRecords(
     sceneRevisions,
     /** For `planReopen`: the environment stays closed while one of these works. */
     adminGrants: withdrawals.filter(w => w.id.startsWith("admin-grant:")).map(w => w.id.slice("admin-grant:".length)),
+    /** For `planReopen`: files of this project whose safety check was withdrawn, by digest. */
+    revokedChecks: withdrawals.filter(w => w.projectId === backup.projectId && w.id.startsWith("file-check:")).map(w => w.id.slice("file-check:".length)),
   };
 }

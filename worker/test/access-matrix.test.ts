@@ -114,6 +114,8 @@ const ACCESS: Record<string, Access> = {
   "GET /api/admin/fleet": "admin",
 
   "POST /api/logout": "session",
+  "GET /api/account/sessions": "session",
+  "POST /api/account/sessions/end-others": "session",
   "GET /api/projects": "session",
   "POST /api/projects": "session",
   "POST /api/scenes/create": "session",
@@ -166,6 +168,8 @@ const ACCESS: Record<string, Access> = {
   "GET /api/projects/:id/estimates": "owner",
   "POST /api/projects/:id/estimates": "owner",
   "GET /api/projects/:id/estimates/:estimateId": "owner",
+  "GET /api/projects/:id/estimates/:estimateId/decisions": "owner",
+  "POST /api/projects/:id/estimates/:estimateId/decisions": "owner",
   "GET /api/projects/:id/estimates/:estimateId/handoff/:format": "owner",
   "GET /api/projects/:id/brief-draft": "owner",
   "PUT /api/projects/:id/brief-draft": "owner",
@@ -219,7 +223,13 @@ const ACCESS: Record<string, Access> = {
   "GET /api/scenes/:id/commands": "owner",
   "GET /api/feed": "session",
   "POST /api/requests": "session",
+  "POST /api/plans": "session",
+  "GET /api/plans/:id": "owner",
+  "GET /api/scenes/:id/plans": "owner",
+  "PATCH /api/plans/:id/steps/:step": "owner",
+  "POST /api/plans/:id/scene": "owner",
   "POST /api/scenes/:id/commands/propose": "owner",
+  "POST /api/scenes/:id/commands/recheck": "owner",
   "POST /api/scenes/:id/commands/apply": "owner",
   "POST /api/scenes/:id/workspace-edit/preview": "owner",
   "POST /api/scenes/:id/workspace-edit/apply": "owner",
@@ -492,8 +502,11 @@ async function ownerFixture(user: TestUser) {
   await ok(await send("/api/scenes/create", json("POST", {
     requestId: creation, project: { kind: "existing", id: project }, title: MARK, discipline: "stage",
   }), user), "creation receipt");
+  const plan = (await ok<{ plan: { id: string } }>(await send("/api/plans", json("POST", {
+    requestId: crypto.randomUUID(), text: "Create the lighting and a 20 second video", sceneId: scene.id,
+  }), user), "plan")).plan.id;
   return {
-    creation,
+    creation, plan,
     edit: { id: edit1.id, digest: edit1.digest, quotedCredits: 0 }, publicationFile: publication.files[0].url, dimension: sheet.dimensions[0].key,
     project, estimate: estimateId, scene: scene.id, take, take2, cadObject, chat, task, sprint: "sprint-a", token: token.id, secret: token.token,
     file: file.id, asset: asset.key, mesh, breakdown: breakdown.id, failedBreakdown: failedBreakdown.id,
@@ -525,7 +538,7 @@ function ownerPath(route: string, f: Ids): string {
     ["/api/projects/", f.project], ["/api/scenes/", f.scene], ["/api/scene-creations/", f.creation], ["/api/takes/", f.take], ["/api/tasks/", f.task],
     ["/api/sprints/", f.sprint], ["/api/tokens/", f.token], ["/api/live-links/proposals/", "prop-a"],
     ["/api/breakdowns/", f.breakdown], ["/api/commands/", f.command], ["/api/exports/", f.pkg],
-    ["/api/generate/jobs/", "job-done"], ["/api/jobs/", "job-done"], ["/api/review-links/", f.link], ["/api/chats/", f.chat],
+    ["/api/generate/jobs/", "job-done"], ["/api/jobs/", "job-done"], ["/api/review-links/", f.link], ["/api/chats/", f.chat], ["/api/plans/", f.plan],
   ];
   const id = first.find(([prefix]) => path.startsWith(prefix))?.[1];
   if (!id) throw new Error(`No fixture for ${route}`);
@@ -533,7 +546,7 @@ function ownerPath(route: string, f: Ids): string {
     .replace(/:(id|sceneId|chatId)\b/, id)
     .replace(":sequence", "1").replace(":fileId", f.file).replace(":objectId", "deck").replace(":worldId", "deck")
     .replace(":jobId", "job-layout").replace(":other", f.take2).replace(":digest", f.nativeFile)
-    .replace(":estimateId", f.estimate).replace(":format", "csv");
+    .replace(":estimateId", f.estimate).replace(":format", "csv").replace(":step", "video");
 }
 
 /** A body the route accepts, so a refusal is not a validation error. */
@@ -544,6 +557,7 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "POST /api/projects/:id/versions": { description: "changed" },
     "POST /api/projects/:id/scenes": { title: "changed" },
     "POST /api/projects/:id/estimates": estimate("changed"),
+    "POST /api/projects/:id/estimates/:estimateId/decisions": { number: 1, decision: "returned", note: "changed" },
     "PUT /api/projects/:id/brief-draft": { baseVersion: 1, mutationId: "draft-two", brief: "changed", discipline: null, references: [] },
     "POST /api/projects/:id/brief-draft/assertions": {
       baseVersion: 1, mutationId: crypto.randomUUID(),
@@ -563,6 +577,9 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "PUT /api/scenes/:id": { baseRevision: revision, objects: [] },
     "POST /api/scenes/:id/ops": { baseRevision: revision, ops: [{ type: "remove", id: "wall" }] },
     "POST /api/scenes/:id/commands/propose": { instruction: "changed" },
+    "POST /api/scenes/:id/commands/recheck": {
+      instruction: "changed", calls: [{ tool: "remove", input: { id: "wall" } }], reader: "model", baseRevision: revision,
+    },
     "POST /api/scenes/:id/commands/apply": { instruction: "changed", calls: [{ tool: "remove", input: { id: "wall" } }] },
     "POST /api/scenes/:id/workspace-edit/preview": { baseRevision: revision, action: widen },
     "POST /api/scenes/:id/materials/init": { baseRevision: revision },
@@ -599,6 +616,8 @@ function ownerBody(route: string, f: Ids, revision = f.revision): unknown {
     "POST /api/scenes/:id/worlds/scans": { key: `users/${alice.id}/worlds/scans/scan.ply` },
     "POST /api/scenes/:id/review-links": { access: "view" },
     "PUT /api/scenes/:id/viewpoints": { viewpoints: [] },
+    "PATCH /api/plans/:id/steps/:step": { version: 1, values: { seconds: 10 } },
+    "POST /api/plans/:id/scene": { version: 1, revision },
   };
   if (/workspace-edit\/(apply|cancel|undo)$/.test(route)) return f.edit;
   return bodies[route] ?? {};

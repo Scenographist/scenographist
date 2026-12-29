@@ -159,7 +159,7 @@ const TEST_LANES: { match: RegExp; command: (f: string) => string; ciNeedle: str
   { match: /^gpu\/sam3d\/test_[^/]*\.py$/, command: (f) => `python -m unittest discover -s gpu/sam3d -p ${posix.basename(f)}`, ciNeedle: "unittest discover -s gpu/sam3d" },
 ];
 
-const decoder = new TextDecoder("utf-8", { fatal: true });
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
 
 export function tsExtract(path: string, text: string, unknowns: Unknown[]) {
   const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
