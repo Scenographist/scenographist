@@ -8,7 +8,7 @@ Nothing here authorizes a deployment or a real restore. What a restore does is i
 
 | Part | What it does | Why it is safe to have |
 | --- | --- | --- |
-| `worker/maintenance/index.ts` | Reads the withdrawal record and scene coordinators from the live objects | Changes nothing. Refuses everything unless `RESTORE_READS` is `"on"` and the token matches |
+| `worker/maintenance/index.ts` | Reads the withdrawal record and scene coordinators from the live objects, and raises the highest revision of restored scenes | Refuses everything unless `RESTORE_READS` is `"on"` and the token matches. The raise also needs `RESTORE_RAISES`, and can never lower a number |
 | `deployment/maintenance.wrangler.toml` | Its configuration, with placeholder ids | No address, no schedule, no workflow uses it |
 | `scripts/drills/restore-run.ts` | Plans every project, applies, reads back, and says whether a person may open | Refuses any target except `"local"`. Never opens anything |
 
@@ -24,6 +24,14 @@ the records must be read from the live objects, not from a copy.
 - **Credits are not restored.** Charges made after the backup come back as credits, and credits
   bought since are missing. The runner holds for every account with a wallet until
   `creditsCheckedBy` names the person who compared it with the provider's and Stripe's records.
+- **The copy is the backup, unchanged.** It holds when a scene is not at the revision the backup has.
+- **The copy has the Worker's schema.** `migration` names the last migration the Worker was built with.
+  Another one in the copy holds the restore: apply the missing migrations to the copy first, or use the matching Worker.
+- **Two more people's answers are required:** `signInsCheckedBy` (passwords and Google links changed
+  since the backup) and `plansCheckedBy` (every plan compared with Stripe).
+- **Files of an account or project that the copy does not have** are named, and held for a decision by hand.
+- **Coordinators are raised before anything else changes,** and the live records are read again at the
+  end. A run that stops leaves a number that is too high, which is safe.
 - **Something in Recently deleted does not come back live.** See [below](#recently-deleted).
 - **One account at a time is possible only in an isolated copy** from which the other
   accounts were removed first. The live objects of other accounts are not read or changed.
@@ -60,7 +68,7 @@ the deletion has it live, with its review links and project tokens working.
 4. Replace the placeholder ids. `script_name` names the Worker whose objects are read.
 5. Rehearse on staging. Allow another target in the runner only after that, in a reviewed change.
 
-Afterwards set `RESTORE_READS` to `"off"`, or delete this Worker. It owns no objects, so
+Afterwards set `RESTORE_READS` and `RESTORE_RAISES` to `"off"`, or delete this Worker. It owns no objects, so
 deleting it loses nothing.
 **Do not add a class or a migration to it**: it must only ever borrow the main Worker's.
 The database binding can technically write. Cloudflare has no read-only binding for D1; this

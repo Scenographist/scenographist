@@ -1,12 +1,12 @@
 /** What the withdrawal record (#548) says, shared by the Worker that keeps it and the restore plan that reads it. */
 export const WITHDRAWAL_KINDS = [
-  "project", "scene", "file", "chat", "task", "review-link", "api-token", "admin-grant",
+  "project", "scene", "file", "file-check", "chat", "task", "review-link", "api-token", "admin-grant",
 ] as const;
 
 export interface WithdrawalTarget {
   kind: (typeof WITHDRAWAL_KINDS)[number];
   id: string;
-  /** Required for a file: its id is a hash of its bytes, so two projects can share one. */
+  /** Required for a file and for its withdrawn safety check: the id is a hash of its bytes, so two projects can share one. */
   projectId?: string;
 }
 export interface WithdrawalEntry extends WithdrawalTarget {

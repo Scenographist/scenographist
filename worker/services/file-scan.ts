@@ -16,6 +16,7 @@ import { MAX_PROJECT_FILE_BYTES } from "../../shared/files";
 import { projectMediaDigest, verifyProjectMedia, type FileVerifier } from "./project-media-policy";
 import { deleteStagedProjectMedia, stagedMediaKey } from "./project-quarantine";
 import { MAX_ATTEMPTS, stageProjectMediaVersion, verifyProjectMediaVersion, type ProjectMediaPolicy } from "./project-media-versions";
+import { recordRevoked, type WithdrawalEnv } from "./withdrawals";
 
 type ScanEnv = Pick<Env, "DB" | "BUCKET" | "FILE_SCANNING" | "FILE_SCANNER" | "FILE_SCANNER_ID">;
 const TIMEOUT_MS = 20_000;
@@ -126,11 +127,13 @@ export async function requireUsableFiles(env: Pick<Env, "DB">, userId: string, k
 }
 
 /** Withdraw every passed or pending check of one project file. Internal: no route calls it yet. */
-export async function revokeProjectFile(env: Pick<Env, "DB">, userId: string, projectId: string, digest: string): Promise<number> {
+export async function revokeProjectFile(env: WithdrawalEnv, userId: string, projectId: string, digest: string): Promise<number> {
   const { meta } = await env.DB.prepare(`
     UPDATE project_media_versions SET state = 'revoked', lease_until = NULL, updated_at = ?
     WHERE project_id = ? AND tenant_id = ? AND revision = ? AND state <> 'revoked' AND substr(source_id, 1, ?) = ?
   `).bind(Date.now(), projectId, userId, digest, PROJECT_FILE_SOURCE.length, PROJECT_FILE_SOURCE).run();
+  // A restore from an older backup must not make the file available again (#548).
+  if (meta.changes) await recordRevoked(env, userId, { kind: "file-check", id: digest, projectId });
   return meta.changes;
 }
 
