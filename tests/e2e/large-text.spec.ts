@@ -182,9 +182,9 @@ test('Settings, the queue and Export keep their words on a 320 px phone at 200%'
   /** Nothing wider than what it is in, so nothing is cut or needs a pan. */
   const wide = (where: Locator) => where.evaluate((el) => [el, ...Array.from(el.querySelectorAll('*'))].filter((e) => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).textOverflow !== 'ellipsis' && !e.classList.contains('overflow-x-auto') && !e.closest('.sr-only')).map((e) => e.outerHTML.slice(0, 160)));
   await page.goto('/settings');await textSize(page, 200);
-  await expect(page.getByTestId('settings-modal')).toBeVisible();
+  await expect(page.getByTestId('settings-page')).toBeVisible();
   await expect(page.getByRole('button', { name: /^Try loading prices/ }).or(page.getByText('Current Plan')).first()).toBeAttached();
-  expect(await wide(page.getByTestId('settings-modal'))).toEqual([]);
+  expect(await wide(page.getByTestId('settings-page'))).toEqual([]);
   await page.goto('/queue');await textSize(page, 200);
   await expect(page.getByText('No failed jobs to retry')).toBeVisible();
   expect(await wide(page.getByRole('main'))).toEqual([]);
