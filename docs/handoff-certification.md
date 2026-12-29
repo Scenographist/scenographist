@@ -77,7 +77,9 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #148 | No pass on file validity alone | Checked | The receipt states what kind of program each reader is. |
 | #552 | Two points, 3 m minimum, either order | Checked | `workspace-edit` |
 | #552 | Duplicate delivery, two tabs, reconnect | Checked | `workspace-edit`, `studio-conflict-recovery.spec.ts` |
+| #552 | An edit that meets someone else's revision is kept for a choice, online or offline | Checked | `use-scene-recovery.test.tsx`, `studio-conflict-recovery.spec.ts`, `studio-unsaved-edits.spec.ts` |
 | #552 | Undo makes a new revision, frozen bytes stay | Checked | `workspace-edit`, `workspace-edit.spec.ts` |
+| #552 | Undo checks the rules again: refused when the other point has since moved closer | Checked | `commands` |
 | #552 | Undo and redo from the page, found in Studio (23 December report) | Checked | `free-first-scene.spec.ts`, `keyboard-focus-return.spec.ts`, `use-scene.test.tsx`. Open on the served build. |
 | #559 | Rename, replay, same-size substitution, tied times | Checked | `export-receipts`, `export-take-identity` |
 | #559 | A claim covers its own aspect only | Checked | `export-receipts` |
@@ -87,7 +89,8 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #560 | Moved offline, nested layers, same file names | Checked | `portable-usdz`, `portable-handoff`, OpenUSD, OpenTimelineIO |
 | #560 | Missing, ambiguous or oversized files are held | Checked | `portable-handoff`, `portable-usdz` |
 | #560 | A visual-only return is not an editable round trip | Checked | `external-return` |
-| #560 | A real export is held by these checks | Checked | `exports`: five kinds of mesh stop the package and are named. FBX and USDZ copies from a provider are not read. |
+| #560 | A real export is held by these checks | Checked | `exports`: five kinds of mesh stop the package and are named; `portable-usdz` for a USDZ |
+| #560 | FBX and binary USD copies from a provider are held when they need another file | Part | They cannot be read here. The package names them as unchecked (`exports`). |
 | #561 | Rename, local and outside edits, no silent delete | Checked | `external-return`, `review-return.spec.ts` |
 | #561 | Conflicts held, second import adds nothing | Checked | `external-return` |
 | #561 | A return from a real editor through the screen | Open | A person with Blender or another editor. |
@@ -115,7 +118,8 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #567 | Venue drift record | Open | A venue. |
 | #568 | 128 as data and as colour, materials kept | Checked | `check_usd_look.py`, `usd-look` |
 | #568 | 200 cd at 1, 2 and 4 m | Checked | `engine-portability`: 200, 50 and 12.5 lx |
-| #568 | A changed transform makes only the display proof out of date | Checked | `native/render/shot.test.ts`, Display proof: the masters, plan and manifest keep their digests and nothing is rendered again. Software only. No OCIO, no calibrated screen. |
+| #568 | A changed transform makes only the display proof out of date | Checked | `native/render/shot.test.ts`, Display proof: the masters, plan and manifest keep their digests and nothing is rendered again. Software only, no calibrated screen. |
+| #568 | The display proof against an OCIO configuration, with its digest | Checked | `check_display_proof.py`, OpenColorIO 2.6.0: every finite 16-bit float value at three exposures, within one 8-bit step. Record in `receiving/2026-12-29-display-proof.json`. Not part of CI. |
 | #569 | Interruption, restarts, competing sources, seam | Checked | `playback-offline-rehearsal`: 20 restarts |
 | #569 | Second operator, venue record | Open | A person and a venue. |
 | #570 | Section kept, reissue against reprint | Checked | `print-proof` |
@@ -167,7 +171,7 @@ No issue was closed by this pass, and none is ready to close on this page alone.
 
 An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #378, #382 and #563 were completed, read against their full text and closed.
 
-On 28 December five more were read against their full text. #847 and #849 were met and closed, as was #592 after an independent review of its receipt. #840 and #842 still need a look at the served build. So does #552, which has not been read in full yet. #619 and #620 stay open until the limits stated in their receipts are corrected.
+On 28 December five more were read against their full text. #847 and #849 were met and closed, as was #592 after an independent review of its receipt. #840 and #842 still need a look at the served build. So does #552, which was read in full on 29 December. #619 and #620 stay open until the limits stated in their receipts are corrected.
 
 ## Run the open receivers
 
