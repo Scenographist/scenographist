@@ -34,8 +34,10 @@ export const imageJobId = async (userId: string, operationId: string) =>
 export const imageKeys = (outputs: AIOutput | AIOutput[] | undefined) =>
   (Array.isArray(outputs) ? outputs : outputs ? [outputs] : []).map((o) => o.url.replace(/^\/api\/assets\//, ""));
 
-/** What Queue shows about an image. Written when it has ended: nothing polls, retries or cancels it. */
-export interface ImageRecord { prompt: string; projectId: string | null }
+/**
+ * What Queue shows about an image. Written when it has ended: nothing polls, retries or cancels it.
+ * The words stay in the chat or project, so deleting that removes them. */
+export interface ImageRecord { projectId: string | null }
 
 async function recordImage(env: Env, userId: string, id: string, image: ImageRecord, credits: number, startedAt: string,
   end: { asked: boolean; known: boolean; outputs: string[] }) {
@@ -44,8 +46,8 @@ async function recordImage(env: Env, userId: string, id: string, image: ImageRec
     await env.DB.prepare(
       `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, provider, cost_credits, r2_key, output_keys,
          error, status_reason, created_at, started_at, finished_at, updated_at)
-       VALUES (?, ?, ?, 'image', 'Image', ?, ?, 'workersai', ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
-    ).bind(id, userId, image.projectId, done ? "succeeded" : "failed", image.prompt.slice(0, 2000), credits, end.outputs[0] ?? null,
+       VALUES (?, ?, ?, 'image', 'Image', ?, '', 'workersai', ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+    ).bind(id, userId, image.projectId, done ? "succeeded" : "failed", credits, end.outputs[0] ?? null,
       JSON.stringify(end.outputs), done ? null : end.known ? "No image was made" : "The image service did not answer",
       end.known ? null : "provider-outcome-unknown", startedAt, end.asked ? startedAt : null, at, at).run();
   } catch {
