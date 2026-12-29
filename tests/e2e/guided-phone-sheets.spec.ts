@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Scene } from '../../shared/scene';
 import { exhibitionBounds, exhibitionTitle, seedExhibition } from '../fixtures/experience/second-revision';
 import { fixtureOwner } from './fixture-auth';
-import { sizePanel } from './simple-studio';
+import { openObjects, sizePanel, studioActions } from './simple-studio';
 
 // Guided's sheets on a phone (#5, #137, #543): over the object list, with the
 // scene whole above them, and closed with a swipe. Synthetic scene, Chromium's touch.
@@ -33,7 +33,7 @@ test('on a phone the size panel, Scene tools and the revision path leave the sce
     const page = await context.newPage();
     const shot = (name: string) => page.screenshot().then(body => info.attach(name, { body, contentType: 'image/png' }));
     await page.goto(`/studio/${scene.id}?workspace=guided`);
-    const area = page.getByTestId('guided-scene'), dock = page.getByTestId('guided-sheet'), list = page.getByTestId('guided-object-list'), nav = page.getByRole('navigation', { name: 'Guided actions' });
+    const area = page.getByTestId('guided-scene'), dock = page.getByTestId('guided-sheet'), list = page.getByTestId('guided-object-list'), nav = studioActions(page);
     const panel = sizePanel(page, 'Arrival graphic'), tools = page.getByRole('region', { name: 'Scene tools' }), path = page.getByTestId('guided-path');
     /** The scene is above the sheet, not under it, and what is beside the sheet still answers. */
     const whole = async (sheet: Locator, share: number) => {
@@ -99,10 +99,11 @@ test('what is typed, said and focused survives a sheet: refusal, 3D restart, tur
 
     // A tablet turned while a size is typed: still typing, in the sheet or in the bar on the scene, nothing saved.
     await page.setViewportSize({ width: 900, height: 1200 });
+    await openObjects(page);
     await page.getByRole('option', { name: 'Welcome graphic', exact: true }).tap();
     const revision = (await read()).revision;
     await length.fill('3.7');
-    for (const size of [{ width: 1200, height: 900 }, { width: 900, height: 1200 }]) { await page.setViewportSize(size); await expect(page.getByTestId('guided-sheet')).toBeVisible({ visible: size.width < 1024 }); await expect(length).toBeFocused(); await expect(length).toHaveValue('3.7'); }
+    for (const size of [{ width: 1200, height: 900 }, { width: 700, height: 1100 }, { width: 900, height: 1200 }]) { await page.setViewportSize(size); await expect(page.getByTestId('guided-sheet')).toBeVisible({ visible: size.width < 768 }); await expect(length).toBeFocused(); await expect(length).toHaveValue('3.7'); }
     expect((await read()).revision).toBe(revision);
 
     // A refused size on a small phone: the whole message and its buttons are in reach over the sheet.

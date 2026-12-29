@@ -36,6 +36,8 @@ export const SizeFields = forwardRef<HTMLFieldSetElement, {
   saving: boolean;
   /** Labels beside the fields, in one row. */
   inline?: boolean;
+  /** Under 16 px an iPhone zooms the page in on the field. */
+  mobile?: boolean;
   /** The line that says what is typed, where there is one. */
   noteId?: string;
   onSet: (change: SizeChange) => void;
@@ -45,7 +47,7 @@ export const SizeFields = forwardRef<HTMLFieldSetElement, {
   /** The field somebody is in. */
   onIn: (axis: SizeAxis | null) => void;
   children?: ReactNode;
-}>(function SizeFields({ object, axes, fixed, saving, inline = false, noteId, onSet, draft, onDraft, onIn, children }, ref) {
+}>(function SizeFields({ object, axes, fixed, saving, inline = false, mobile = false, noteId, onSet, draft, onDraft, onIn, children }, ref) {
   const text = useRef("");
   return (
     <fieldset ref={ref} disabled={fixed} onBlur={() => onIn(null)}
@@ -58,7 +60,7 @@ export const SizeFields = forwardRef<HTMLFieldSetElement, {
           <label key={`${object.id}-${axis}`} className={inline ? "flex items-center gap-2 text-muted-foreground" : "space-y-1"}>
             <span>{NAMES[axis]}</span>
             <LengthInput aria-label={NAMES[axis]} value={was} positive={axis !== "floor"}
-              className={cn("min-h-11", inline && "w-20 text-foreground")} readOnly={saving || undefined} noteId={noteId}
+              className={cn("min-h-11", inline && "w-20 text-foreground", mobile && "text-base")} readOnly={saving || undefined} noteId={noteId}
               data-axis={axis} onFocus={() => onIn(axis)} typed={draft?.axis === axis ? draft.text : undefined}
               onDraft={(value) => onDraft(value === was ? null : { axis, was, value, text: text.current })}
               onCommit={(value) => {

@@ -4,7 +4,7 @@ import { placeEquipment } from '../../shared/equipment/catalogue';
 import { DEFAULT_DISTANCE, emptySoundLayout } from '../../shared/sound/layout';
 import '../../shared/registrations';
 import { fixtureOwner } from './fixture-auth';
-import { toAdvanced } from './simple-studio';
+import { simpleStudio, toAdvanced } from './simple-studio';
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1600, height: 1000 } });
 async function payload<T>(reply: APIResponse, status = 200): Promise<T> {
@@ -28,7 +28,7 @@ test('sound opens in Studio, shows labelled coverage and links a source to a spe
   ];
   await payload(await api.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops } }));
   await page.goto(`/studio/${scene.id}`);
-  await expect(page.getByRole('region', { name: 'Guided Studio' })).toBeVisible();
+  await expect(simpleStudio(page)).toBeVisible();
   await toAdvanced(page);
   const sound = page.getByTestId('studio-sound');
   await sound.getByText('Sound', { exact: true }).first().click();
