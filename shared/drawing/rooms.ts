@@ -163,14 +163,16 @@ export function withRoomHeight({ rows, proposal }: RoomDraft, id: string, metres
 
 /** The draft without these rows. The proposal keeps pointing at the right ones, and a drawn room without its row waits for a height again. */
 export function withoutRows({ rows, proposal }: RoomDraft, gone: readonly number[]): RoomDraft {
-  if (!proposal) return { rows: rows.filter((_, i) => !gone.includes(i)), proposal };
+  const left = rows.filter((_, i) => !gone.includes(i));
+  if (!proposal) return { rows: left, proposal };
   const open = proposal.objects.filter((o) => gone.includes(o.row)).map((o) => o.roomId);
   return {
-    rows: rows.filter((_, i) => !gone.includes(i)),
+    rows: left,
     proposal: {
       ...proposal,
       rooms: proposal.rooms.map((r) => (r.id.startsWith(DRAWN) && open.includes(r.id) ? { ...r, height: unresolved } : r)),
-      objects: proposal.objects.filter((o) => !gone.includes(o.row)).map((o) => ({ ...o, row: o.row - gone.filter((i) => i < o.row).length })),
+      // One stored earlier can point past the end, which would keep the scene from opening.
+      objects: proposal.objects.filter((o) => o.row < rows.length && !gone.includes(o.row)).map((o) => ({ ...o, row: o.row - gone.filter((i) => i < o.row).length })),
     },
   };
 }

@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { LengthInput } from "@/components/ui/length-input";
 import { formatLengthIn, type DisplayUnits } from "@shared/units";
-import { DRAWING_SIZE, type DrawAction, type DrawingDocument } from "@shared/drawing/document";
+import { DRAWING_SIZE, drawingDocument, type DrawAction } from "@shared/drawing/document";
 import { drawnIn, drawnRooms, withDrawnRooms, withoutDrawnRooms, withRoomHeight, type DrawingScale, type RoomDraft } from "@shared/drawing/rooms";
 
 const field = "h-11 sm:h-9 touch:min-h-11";
@@ -22,15 +22,21 @@ function Stroke({ type, points, endPoint }: DrawAction) {
  * until the designer gives one length, a room joins the list only with its
  * height, and all of it can be taken back. No model reads the drawing.
  */
-export function DrawnRooms({ drawing, draft, units, disabled = false, onChange }: {
-  drawing: DrawingDocument;
+export function DrawnRooms({ sketches, draft, units, disabled = false, onChange }: {
+  /** The sketches whose strokes are still at hand. None after a reload: rooms added before stay changeable. */
+  sketches: { key: string; name: string; strokes: DrawAction[] }[];
   draft: RoomDraft;
   units: DisplayUnits;
   disabled?: boolean;
   onChange: (next: RoomDraft) => void;
 }) {
   const id = useId();
-  const found = useMemo(() => drawnRooms(drawing), [drawing]);
+  const [chosen, setChosen] = useState("");
+  const sketch = sketches.find(({ key }) => key === chosen) ?? sketches[0], strokes = sketch?.strokes;
+  const plan = useMemo(() => {
+    const drawing = strokes && drawingDocument(strokes, null);
+    return drawing && { drawing, ...drawnRooms(drawing)! };
+  }, [strokes]);
   const [room, setRoom] = useState(0), [side, setSide] = useState<DrawingScale["side"]>("width");
   /** The length as typed, so Add can be pressed straight from the field. */
   const [metres, setMetres] = useState<number | null>(null), [given, setGiven] = useState<number | undefined>();
@@ -43,6 +49,8 @@ export function DrawnRooms({ drawing, draft, units, disabled = false, onChange }
     if (at && at !== document.body && at.isConnected) return;
     (box.current?.querySelector<HTMLElement>("input:not(:disabled)") ?? box.current)?.focus();
   });
+  // Taken back with no sketch at hand, the block has nothing left to offer but says what it did.
+  const [gone, setGone] = useState(false);
   const change = (next: RoomDraft) => { refocus.current = true; onChange(next); };
   const length = (value: number | null) => (value === null ? "not known" : formatLengthIn(value, units));
 
@@ -50,7 +58,7 @@ export function DrawnRooms({ drawing, draft, units, disabled = false, onChange }
     if (added.length) {
       const parts = added.filter(({ row }) => row !== null).length, only = parts > 0 && parts === draft.rows.length;
       return <>
-        <p>A plan shows no height. Give a room its height, and it joins the parts list as one plain box.</p>
+        <p>A plan shows no height. Give a room its height, and it joins the parts list as one plain box. A room without a height stays out of the scene.</p>
         <ul className="space-y-2">
           {added.map(({ room: { id: key, label, width, depth }, row }) => (
             <li key={key} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-2">
@@ -66,19 +74,23 @@ export function DrawnRooms({ drawing, draft, units, disabled = false, onChange }
         </ul>
         {/* A list needs at least one part. */}
         {only && <p id={`${id}-only`}>Add another part first: the list cannot be empty.</p>}
-        <Button type="button" variant="outline" className={`${field} whitespace-normal leading-tight`} disabled={disabled || only} aria-describedby={only ? `${id}-only` : undefined} onClick={() => change(withoutDrawnRooms(draft))}>
+        <Button type="button" variant="outline" className={`${field} whitespace-normal leading-tight`} disabled={disabled || only} aria-describedby={only ? `${id}-only` : undefined} onClick={() => { setGone(true); change(withoutDrawnRooms(draft)); }}>
           {parts ? `Take back these rooms and their ${parts === 1 ? "part" : `${parts} parts`}` : "Take back these rooms"}
         </Button>
       </>;
     }
-    if (!found) return <p>Rooms are not read from marks over a photo. A photo has perspective, so its lines have no true size.</p>;
-    const { rooms, unread } = found;
-    if (!rooms.length) return <p>No rooms found. A room is a rectangle, or four lines that close at right angles.</p>;
+    if (!plan) return <p>The rooms are taken back.</p>;
+    const { rooms, unread, drawing } = plan;
+    const choose = sketches.length > 1 && <label className="block">Drawing
+      <select className={select} value={sketch.key} disabled={disabled} onChange={(e) => { setChosen(e.target.value); setRoom(0); }}>{sketches.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}</select>
+    </label>;
+    if (!rooms.length) return <>{choose}<p>No rooms found. A room is a rectangle, or four lines that close at right angles.</p></>;
     const at = Math.min(room, rooms.length - 1);
     let made: ReturnType<typeof withDrawnRooms> | null = null, refusal = "";
     if (metres !== null) try { made = withDrawnRooms(draft.proposal, rooms, { room: at, side, metres }); } catch (e) { refusal = e instanceof Error ? e.message : "These rooms cannot be added"; }
     const sizes = made?.proposal.rooms.slice(-rooms.length);
     return <>
+      {choose}
       <p>{rooms.length === 1 ? "One room" : `${rooms.length} rooms`} found{unread ? ` · ${unread} other ${unread === 1 ? "mark is" : "marks are"} left out` : ""}. A drawing has no size of its own, so give the length of one side. The other sides follow from the drawing and stay marked as assumed.</p>
       <div className="grid gap-4 sm:grid-cols-2">
         <svg role="img" aria-label={`The plan, with its rooms numbered 1 to ${rooms.length}`} viewBox={`0 0 ${DRAWING_SIZE.width} ${DRAWING_SIZE.height}`} className="w-full border bg-background">
@@ -97,7 +109,7 @@ export function DrawnRooms({ drawing, draft, units, disabled = false, onChange }
           </label>
           <label className="block">Its real length ({units === "imperial" ? "ft & in" : "m"})
             <LengthInput className={field} placeholder="Not set" units={units} positive max={10000} disabled={disabled} value={given}
-              onDraft={setMetres} onCommit={(v) => { setGiven(v); setMetres(v); }} onEmpty={() => { setGiven(undefined); setMetres(null); }} />
+              onDraft={(v) => setMetres(v ?? null)} onCommit={(v) => { setGiven(v); setMetres(v); }} onEmpty={() => { setGiven(undefined); setMetres(null); }} />
           </label>
         </div>
       </div>
@@ -108,6 +120,7 @@ export function DrawnRooms({ drawing, draft, units, disabled = false, onChange }
       </Button>
     </>;
   };
+  if (!plan && !added.length && !gone) return null;
   return (
     <section ref={box} tabIndex={-1} aria-labelledby={`${id}-title`} className="space-y-3 border p-3 outline-none" data-testid="drawn-rooms">
       <h3 id={`${id}-title`} className="font-medium">Rooms from your drawing</h3>

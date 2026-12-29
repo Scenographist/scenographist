@@ -2,21 +2,22 @@ import { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { drawingDocument, type DrawAction } from "@shared/drawing/document";
-import type { RoomDraft } from "@shared/drawing/rooms";
+import { drawnRooms, withDrawnRooms, type RoomDraft } from "@shared/drawing/rooms";
 import { DrawnRooms } from "./drawn-rooms";
 
 afterEach(cleanup);
 const box = (x: number, y: number, ex: number, ey: number): DrawAction => ({ type: "rectangle", points: [{ x, y }], endPoint: { x: ex, y: ey }, color: "#000000", strokeWidth: 3, erase: false });
 const circle: DrawAction = { ...box(700, 500, 720, 500), type: "circle" };
-const plan = drawingDocument([box(0, 0, 200, 100), box(300, 0, 600, 150), circle], null);
+const plan = [box(0, 0, 200, 100), box(300, 0, 600, 150), circle];
+const sketch = (key: string, strokes = plan) => ({ key, name: `Sketch ${key}`, strokes });
 const plinth: RoomDraft["rows"][number] = { element: "Plinth", type: "set", quantity: 1, size: { width: 1, depth: 1, height: 1 }, material: "", sourcePhrase: null, source: null, assumed: true };
 const start: RoomDraft = { rows: [plinth], proposal: null };
 
-function show({ drawing = plan, draft = start, disabled = false } = {}) {
+function show({ sketches = [sketch("a")], draft = start, disabled = false } = {}) {
   const seen = vi.fn<(next: RoomDraft) => void>();
   function Page() {
     const [now, setNow] = useState(draft);
-    return <DrawnRooms drawing={drawing} draft={now} units="metric" disabled={disabled} onChange={(next) => { seen(next); setNow(next); }} />;
+    return <DrawnRooms sketches={sketches} draft={now} units="metric" disabled={disabled} onChange={(next) => { seen(next); setNow(next); }} />;
   }
   render(<Page />);
   return { seen, last: () => seen.mock.lastCall![0] };
@@ -51,14 +52,25 @@ describe("finding rooms", () => {
       if (alert) expect(screen.getByRole("alert").textContent).toMatch(alert);
     }
   });
-  it("says why there is nothing to add over a photo, or without a room", () => {
-    show({ drawing: drawingDocument([box(0, 0, 200, 100)], "a".repeat(64)) });
-    expect(screen.getByText(/A photo has perspective/)).toBeTruthy();
-    expect(screen.queryByRole("button")).toBeNull();
-    cleanup();
-    show({ drawing: drawingDocument([circle], null) });
+  it("says when a drawing has no room, and offers the other one", () => {
+    show({ sketches: [sketch("b", [circle]), sketch("a")] });
     expect(screen.getByText(/No rooms found/)).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Drawing"), { target: { value: "a" } });
+    expect(screen.getByText(/2 rooms found/)).toBeTruthy();
+  });
+  it("is not there without a sketch, but keeps rooms added before a reload changeable", () => {
+    const { seen } = show({ sketches: [] });
+    expect(screen.queryByTestId("drawn-rooms")).toBeNull();
+    cleanup();
+    const drawn = withDrawnRooms(null, drawnRooms(drawingDocument(plan, null))!.rooms, { room: 0, side: "width", metres: 10 }).proposal;
+    const { last } = show({ sketches: [], draft: { rows: [plinth], proposal: drawn } });
+    enter(type("Height of Drawn room 1", "3"));
+    expect(last().rows).toHaveLength(2);
+    press(/Take back/);
+    expect(last().rows).toEqual([plinth]);
+    expect(screen.getByText("The rooms are taken back.")).toBeTruthy();
+    expect(seen).not.toHaveBeenCalled();
   });
 });
 
