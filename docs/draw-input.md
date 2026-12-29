@@ -8,9 +8,33 @@ In New scene, Cancel and Escape ask before they discard a drawing, and asking fo
 New scene again keeps it. While a sketch is being added the board takes no
 changes, and one discarded meanwhile stays out of the brief.
 
-**Voice**, beside Draw, adds spoken words to the same brief. Its first press in a
-visit says that the browser turns speech into text and may send it to the company
-that makes the browser. Nothing listens until **Start listening**. **Cancel** and
+Under the board, **What it shows, in words** becomes the picture's name and alt
+text on this device; it is not sent. With nothing drawn, **Add these words to the
+brief** puts them in the brief. A sketch has **Edit** while the form is open: the
+board gets its strokes back, and the new picture takes the old one's place only
+once it is stored, also with six pictures. The strokes are held in memory, so
+after a reload or in another form only **Remove** is offered. The old upload
+stays in storage; nothing in the app removes it yet.
+
+**Voice**, beside Draw, writes what is heard in a box of its own, *What was
+heard*, where it can be changed. **Add to the brief** puts it after the sentence
+the cursor was in; **Discard** drops it. Typing in the brief or in the box, or
+Escape, stops the recording. The words wait while the person draws or reviews, and the review
+lists them as not in the brief yet.
+
+Closing the sheet, Start blank, the free sample, Open the scene and opening New
+scene again ask first when something in the form is held nowhere else: heard
+words, a typed brief, a picture, or an upload on its way. A typed brief is kept
+as this device's draft when there is room for it, so closing asks about it only
+when another draft is there or the browser keeps none. The kind of
+scene and the project are kept with it. A reload gets the browser's own question.
+
+While a request is on its way, such as Start blank or the free sample, a
+recording ends and the form cannot be changed: the reply closes the form, and
+what was added meanwhile would go with it. After a refusal it can be used again.
+
+The first press of Voice in a visit says that the browser turns speech into text
+and may send it to the company that makes the browser. Nothing listens until **Start listening**. **Cancel** and
 Escape go back, and the next press asks again. A visit lasts until the page is
 loaded again; another account signed in on the same page is asked too. Dictation
 in the project chat shows the same note, once for both. A browser without speech
@@ -77,7 +101,30 @@ scene adds to a brief holds its strokes too.
   A picture sent to a model goes without them (`withoutDrawing`): scene briefs,
   worlds, objects and layout from an image. If a damaged file still holds strokes
   that cannot be taken out, nothing is sent.
-- Not built yet: reading rooms from the strokes, and lengths and labels.
+- Not built yet: labels, and the controls in New scene for the rooms below.
+
+### Rooms from a plan
+
+`shared/drawing/rooms.ts` reads rooms from the strokes by fixed rules, without a model.
+**No screen uses it yet.**
+
+| | |
+|---|---|
+| Read as a room | A rectangle, or four *Line* strokes that close at right angles (within 12 px and 5 degrees), also turned on the page |
+| Left alone, and counted | Circles, pen strokes, open or slanted shapes, sides under 12 px, a rectangle that lost a wall to the eraser |
+| Not read | A wall drawn once for two rooms counts for one of them. Doors, windows and L-shapes are not recognised. |
+| More than 500 lines | Only rectangles are read |
+| Over a photo | Nothing is read: a photo has perspective |
+
+- **Size** comes only from a length the designer gives for one side of one room. That
+  side is `confirmed`. The others follow from the drawing and are `suggested`. Without
+  a length every size is `unresolved`.
+- **Height** is always `unresolved` until the designer sets it. A room becomes a row
+  only when all three sizes are there, and the row marks a suggested size as assumed.
+- **Taking back** (`withoutRooms`) removes the added rooms and keeps every other edit.
+- Where a room sits on the page is not kept: a breakdown has no place for it.
+
+Tests: `worker/test/drawing-rooms.test.ts`.
 
 ## Acceptance evidence
 

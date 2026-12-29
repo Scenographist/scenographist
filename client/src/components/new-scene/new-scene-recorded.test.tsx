@@ -83,6 +83,12 @@ function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: getQueryFn({ on401: "throw" }) } } });
   render(<StrictMode><QueryClientProvider client={client}><NewSceneSheet /></QueryClientProvider></StrictMode>);
 }
+/** The review opens first and sends nothing; the paid reading is its own button, with its price. */
+const readBrief = async () => {
+  const read = await screen.findByRole("button", { name: "Read the brief · 1 credits" });
+  await waitFor(() => expect(read).toHaveProperty("disabled", false));
+  fireEvent.click(read);
+};
 const sourcePane = () => screen.getByRole("region", { name: "Brief source" });
 const rowOf = (n: number) => screen.getByLabelText(`Element ${n}`).closest("tr")!;
 
@@ -90,6 +96,7 @@ it("drafts the recorded response from one request, polling working to draft, and
   const api = fakeApi("draft");
   mount();
   act(() => openNewScene({ projectId: "recorded", brief, startBreakdown: true }));
+  await readBrief();
   expect(await screen.findByText("Working · extracting scene elements…")).toBeTruthy();
   const first = await screen.findByLabelText("Element 1", {}, { timeout: 4000 });
   expect(api.count("POST /api/breakdowns")).toBe(1);
@@ -111,22 +118,22 @@ it("drafts the recorded response from one request, polling working to draft, and
   expect(mark.parentElement!.firstChild!.textContent).toBe("INT. RIVERSIDE THEATRE, NIGHT. Upstage, ");
   fireEvent.mouseLeave(rowOf(2));
 
-  // The invented phrase and the omitted one are assumed and mark nothing.
+  // The invented phrase and the omitted one are not in the words, and mark nothing.
   for (const n of [5, 6]) {
-    expect(within(rowOf(n)).getByText("assumed")).toBeTruthy();
+    expect(within(rowOf(n)).getByText("Not in your words")).toBeTruthy();
     fireEvent.mouseEnter(rowOf(n));
     expect(sourcePane().querySelector("mark")).toBeNull();
     expect(sourcePane().querySelector(`[data-source-row="${n}"]`)).toBeNull();
     fireEvent.mouseLeave(rowOf(n));
   }
-  for (const n of [1, 2, 3, 4]) expect(within(rowOf(n)).queryByText("assumed")).toBeNull();
+  for (const n of [1, 2, 3, 4]) expect(within(rowOf(n)).queryByText("Not in your words")).toBeNull();
 
-  // Review shows the zero-credit confirmation and still no scene or confirm call.
-  fireEvent.click(screen.getByRole("button", { name: "Review confirmation" }));
+  // The same step opens the scene, for free, and only when it is pressed.
   await screen.findByRole("list", { name: "Blockout summary" });
-  expect(screen.getByRole("button", { name: /Draft blockout/ })).toBeTruthy();
+  // This recording says nothing about the sizes, so the step does not either.
+  expect(screen.getByTestId("size-count").textContent).toBe("6 parts · where the sizes come from is not recorded");
   expect(api.calls.filter((c) => /confirm|\/scenes/.test(c))).toEqual([]);
-  fireEvent.click(screen.getByRole("button", { name: /Draft blockout/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Open the scene · free" }));
   await waitFor(() => expect(api.count("POST /api/breakdowns/bd-recorded/confirm")).toBe(1));
   expect(api.count("POST /api/breakdowns")).toBe(2); // the create and the confirm
   expect(api.calls.filter((c) => c.includes("/scenes"))).toEqual([]);
@@ -136,6 +143,7 @@ it("keeps a designer's edit and the verified attribution after closing and re-en
   const api = fakeApi("draft");
   mount();
   act(() => openNewScene({ projectId: "recorded", brief, startBreakdown: true }));
+  await readBrief();
   fireEvent.change(await screen.findByLabelText("Element 2", {}, { timeout: 4000 }), { target: { value: "Ladder, stage right" } });
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   await waitFor(() => expect(screen.queryByLabelText("Element 1")).toBeNull());
@@ -144,7 +152,7 @@ it("keeps a designer's edit and the verified attribution after closing and re-en
   act(() => openNewScene({ projectId: "recorded" }));
   expect(await screen.findByLabelText("Element 2")).toHaveProperty("value", "Ladder, stage right");
   expect(api.count("POST /api/breakdowns")).toBe(1);
-  expect(within(rowOf(5)).getByText("assumed")).toBeTruthy();
+  expect(within(rowOf(5)).getByText("Not in your words")).toBeTruthy();
   const marked = Array.from(sourcePane().querySelectorAll("[data-source-row]")).map((e) => e.getAttribute("data-source-row"));
   expect(marked).toEqual(["1", "3", "4"]);
   // The names already in use are read (#353); nothing is confirmed or created.
@@ -155,6 +163,7 @@ it("moves working to failed through polling without spending a second request", 
   const api = fakeApi("failed");
   mount();
   act(() => openNewScene({ projectId: "recorded", brief, startBreakdown: true }));
+  await readBrief();
   await screen.findByText("Working · extracting scene elements…");
   expect(await screen.findByTestId("breakdown-failed", {}, { timeout: 4000 })).toBeTruthy();
   expect(screen.getByTestId("button-retry-breakdown")).toBeTruthy();
@@ -165,11 +174,11 @@ it("moves working to failed through polling without spending a second request", 
   expect(api.calls.filter((c) => /confirm|\/scenes/.test(c))).toEqual([]);
 });
 
-it("shows the unavailable quote for a prefilled brief and starts exactly once after the quote returns", async () => {
+it("shows the unavailable quote for a prefilled brief, and reads it once when asked after the quote returns", async () => {
   const api = fakeApi("draft", { priceDown: true });
   mount();
   act(() => openNewScene({ projectId: "recorded", brief, startBreakdown: true }));
-  // The prefilled entry opens on the Breakdown step: no number, no call, a retry.
+  // The prefilled entry opens on the review: no number, no call, a retry.
   expect(await screen.findByText("Breakdown price unavailable. Retry before starting a model call.")).toBeTruthy();
   expect(screen.queryByTestId("breakdown-price")).toBeNull();
   expect(document.body.textContent).not.toMatch(/\d+ credits/);
@@ -177,6 +186,10 @@ it("shows the unavailable quote for a prefilled brief and starts exactly once af
   expect(api.count("POST /api/breakdowns")).toBe(0);
   api.restorePrice();
   fireEvent.click(screen.getByRole("button", { name: "Retry price" }));
+  // The quote's return starts nothing by itself.
+  await screen.findByRole("button", { name: "Read the brief · 1 credits" });
+  expect(api.count("POST /api/breakdowns")).toBe(0);
+  await readBrief();
   await screen.findByLabelText("Element 1", {}, { timeout: 4000 });
   expect(api.count("POST /api/breakdowns")).toBe(1);
 });

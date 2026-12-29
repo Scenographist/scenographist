@@ -31,5 +31,5 @@ it("offers a named new project only for a confirmed empty list", () => {
   expect(briefDestination({ data: [], fetching: false }, "p9", "Harbour light", "anything")).toEqual({ state: "new", name: "Harbour light" });
   const unnamed = briefDestination({ data: [], fetching: false }, "", " ", "anything");
   expect(destinationKnown(unnamed)).toBe(false);
-  expect(destinationReason(unnamed)).toBe("Name the new project before starting.");
+  expect(destinationReason(unnamed)).toBe("Name the new project first.");
 });
