@@ -156,7 +156,7 @@ export function GuidedStudio({
   scene, selected, tool, mobile, onSelect, setSelected, onEdit, disabled, assetUrl, history,
   connection, refusedMessage, refusedBanner, restored, view, onViewChange, goTo, onCamera, onWorkspace, onNext,
   project, precision, onPrecision, panels, parts, onMenu, moved,
-  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, notice, first, measured = null, onMeasured, savedAt, take, ask, askRef, askWaiting = false, askFailed = null, extras,
+  tools, placeKeyAvailable, guidedRef, edited = new Set<string>(), noted, fieldDrafts, finished, notice, first, measured = null, onMeasured, savedAt, take, ask, askRef, askWaiting = false, askFailed = null, extras,
 }: {
   scene: Scene;
   selected: string[];
@@ -200,6 +200,8 @@ export function GuidedStudio({
   noted?: ReadonlySet<string>;
   /** #156: what Field left in this browser, for one object or for the scene. */
   fieldDrafts?: (objectId?: string) => ReactNode;
+  /** A finished result for the selected object, with the way to compare it. */
+  finished?: ReactNode;
   /** #5: what was kept on return from Advanced. */
   notice?: ReactNode;
   /** When the scene was last saved, and the take it came from. */
@@ -937,7 +939,7 @@ export function GuidedStudio({
                 {object ? `Selected ${nameOf(object)} ${object.status}` : selected.length > 1 ? `${selected.length} selected` : objects.length ? "Nothing selected" : "Empty scene · place a platform to start"}
               </p>
               {!precise && object && (
-                <ObjectBar object={object} name={nameOf(object)} note={sizeNote} noteId={`${ids}-size`} applied={appliedLine} placing={placing} placeKey={placeKeyAvailable} fixed={fixed} held={held}
+                <ObjectBar object={object} name={nameOf(object)} note={sizeNote} noteId={`${ids}-size`} applied={appliedLine} finished={finished} placing={placing} placeKey={placeKeyAvailable} fixed={fixed} held={held}
                   fields={sizable && <SizeFields ref={sizeFields} inline noteId={`${ids}-size`} object={object} axes={standsUpright(object) ? ["width", "height", "floor"] : ["width", "height"]} fixed={fixed} saving={disabled}
                     onSet={setSize(object.id)} draft={typed} onDraft={setDraft} onIn={(axis) => { inField.current = axis; }} />}
                   placeButton={placeButton} moreButton={moreButton} onPlace={startPlacing} onLock={setLocked} onMore={() => openMore(sizable ? "top" : "fields")} />
@@ -1008,6 +1010,7 @@ export function GuidedStudio({
               <Button size="sm" variant="ghost" type="button" className="min-h-11" onClick={closePanel}>Close</Button>
             </div>
             <div className="flex [@media(max-height:619px)]:absolute [@media(max-height:619px)]:right-3 [@media(max-height:619px)]:top-14"><ProvenanceTag value={object.provenance} /></div>
+            {finished}
             <SizeFields key={backs} ref={sizeFields} object={object} axes={["width", "height", "depth"]} mobile fixed={fixed} saving={disabled} onSet={setSize(object.id)} draft={typed} onDraft={setDraft} onIn={(axis) => { inField.current = axis; }} />
             {appliedLine}
             {moveGroup}
@@ -1062,6 +1065,7 @@ export function GuidedStudio({
               </p>
               {room && <p className="text-muted-foreground" data-testid="guided-room">{room}</p>}
             </div>
+            {finished}
             {sizable ? (<>
               <SizeFields ref={sizeFields} object={object} axes={standsUpright(object) ? ["width", "height", "depth", "floor"] : ["width", "height", "depth"]} noteId={`${ids}-size`} fixed={fixed} saving={disabled}
                 onSet={setSize(object.id)} draft={typed} onDraft={setDraft} onIn={(axis) => { inField.current = axis; }}>

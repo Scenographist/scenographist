@@ -14,6 +14,7 @@ import { deterministicBreakdown } from "@shared/deterministic-breakdown";
 import { breakdownSummary, type Breakdown, type BreakdownRow } from "@shared/breakdown";
 import { briefLongEnough } from "@shared/brief-policy";
 import { NO_BRIEF_TEXT } from "@shared/scene-creation";
+import { withoutRows, type RoomDraft } from "@shared/drawing/rooms";
 import type { Scene } from "@shared/scene";
 import type { User } from "@shared/schema";
 import { NEW_PROJECT, refusal } from "./use-scene-creation";
@@ -102,6 +103,8 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
   const price = priceQuery.data;
   const priceReady = !!price && !priceQuery.isError && !priceQuery.isFetching;
   const dirty = useRef(false),
+    // Sent only when it was changed here: one stored earlier may not be valid, and would hold up every other edit.
+    proposalDirty = useRef(false),
     savingPromise = useRef<Promise<boolean> | null>(null);
   // What an answer that arrives late finds in the form.
   const now = useRef({ words: false, writing: false, brief });
@@ -140,7 +143,8 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
     }
     const current = latest.current;
     if (!dirty.current || !current) return true;
-    dirty.current = false;
+    const proposal = proposalDirty.current ? current.proposal : null;
+    dirty.current = proposalDirty.current = false;
     setSaving(true);
     const task = (async () => {
       try {
@@ -150,7 +154,7 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
           `/api/breakdowns/${current.id}`,
           // #6: the stamp of the draft as this sheet last saw it from the
           // Worker; another tab's later edit is refused, not overwritten.
-          { rows, header: current.header, expectedUpdatedAt: current.updatedAt },
+          { rows, header: current.header, ...(proposal ? { proposal } : {}), expectedUpdatedAt: current.updatedAt },
         );
         const saved = (await result.json()) as Breakdown;
         if (!dirty.current) {
@@ -170,6 +174,7 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
         return true;
       } catch (e) {
         dirty.current = true;
+        if (proposal) proposalDirty.current = true;
         setUnsaved(true);
         setError(e instanceof Error ? errorText(e.message) : "Could not save edits");
         return false;
@@ -181,11 +186,11 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
     savingPromise.current = task;
     return task;
   }, []);
-  // The parts list on screen, whose size fields hold what is typed until they are left.
-  const table = useRef<HTMLDivElement>(null);
+  // The parts list and the drawn rooms on screen, whose size fields hold what is typed until they are left.
+  const table = useRef<HTMLDivElement>(null), roomsBox = useRef<HTMLDivElement>(null);
   /** Take the size being typed, as leaving its field does. One that cannot be read stops the way on and gets the focus. */
   const takeSizes = useCallback(() => {
-    const fields = Array.from(table.current?.querySelectorAll("input") ?? []);
+    const fields = [table, roomsBox].flatMap(({ current }) => Array.from(current?.querySelectorAll("input") ?? []));
     fields.find((field) => field === document.activeElement)?.blur();
     const unread = fields.find((field) => field.validity.customError);
     unread?.focus();
@@ -212,6 +217,7 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
     450,
   );
   function change(next: Breakdown) {
+    if (next.proposal !== latest.current?.proposal) proposalDirty.current = true;
     latest.current = next;
     setBreakdown(next);
     dirty.current = true;
@@ -457,9 +463,15 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
   };
   const deleteRow = (index: number) => {
     if (!breakdown || breakdown.rows.length <= 1) return;
-    keys.current.splice(index, 1);
+    changeRooms(withoutRows(breakdown, [index]));
+  };
+  /** Rows and proposal together: rows that stay are the same objects, and keep their keys. */
+  const changeRooms = (next: RoomDraft) => {
+    if (!breakdown) return;
+    const had = breakdown.rows.map((_, i) => rowKey(i));
+    keys.current = next.rows.map((row) => had[breakdown.rows.indexOf(row)] ?? nextKey.current++);
     setHover(null);
-    change({ ...breakdown, rows: breakdown.rows.filter((_, i) => i !== index) });
+    change({ ...breakdown, ...next });
   };
   const typeCounts = breakdown
     ? breakdownTypes
@@ -480,7 +492,7 @@ export function usePartsDraft(form: SceneForm, { onClose, isCurrent, beforeClose
     });
   };
   return {
-    breakdown, saving, unsaved, reading, hover, setHover, closeRefused, discardEdits: () => { dirty.current = false; }, summary, typeCounts, change, rowKey, addRow, deleteRow, editRow,
+    breakdown, saving, unsaved, reading, hover, setHover, closeRefused, discardEdits: () => { dirty.current = proposalDirty.current = false; }, summary, typeCounts, change, rowKey, addRow, deleteRow, editRow, changeRooms, roomsBox,
     price, priceQuery, priceReady, assistanceAvailable, assistanceReason, assistanceRead: !assistance.isPending || assistance.fetchStatus === "paused", start, retry, startFree, table, leave, confirm,
     unfinished: !!unfinishedId, startedList, openUnfinished,
   };

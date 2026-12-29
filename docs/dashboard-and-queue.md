@@ -145,10 +145,10 @@ after Generate, because the message box reads the text Draw leaves.
   return them.
 - Retry, "Retry all failed" and the toolbar "Retry all eligible · n" ask for
   confirmation with the cost line first. Only failed, non-superseded jobs are
-  eligible, matching the API. While a provider or kind filter is set, the
-  group retries post each shown job to `POST /api/jobs/:id/retry` instead of
-  the scene's retry-failed route, which would also retry the hidden jobs the
-  estimate does not cover.
+  eligible, matching the API. The group retries name exactly the shown jobs with
+  their prices, so a job hidden by a filter, or one that failed since, is never
+  sent under an estimate that does not cover it. A message names the jobs that
+  started and those that did not, with the reason.
 - Keys while `/queue` is mounted (registered in `client/src/lib/shortcuts.ts`,
   ignored while typing): T tree/flat, X clear filters, R retry the open or
   selected job (or reload after a load error), Shift+R retry all eligible,
@@ -162,7 +162,7 @@ Endpoints:
 | --- | --- |
 | `GET /api/jobs/tree` | Filters `scene`, `status`, `provider`, `kind`; `limit` ≤ 100; offset cursor. |
 | `GET /api/scenes/:sceneId/jobs` | One scene's group; 404 for another user's scene. |
-| `POST /api/scenes/:sceneId/jobs/retry-failed` | Rate limited as generation. Retries the scene's failed or interrupted, non-superseded jobs. |
+| `POST /api/scenes/:sceneId/jobs/retry-failed` | Rate limited as generation. Retries the scene's failed or interrupted, non-superseded jobs, or only `jobs: [{ id, price }]`. Price, balance and limits are checked for all of them first, together with `later`: the jobs of a run's other scenes, which are only checked here and sent in requests of their own. |
 | `POST /api/jobs/:id/cancel` | #159. Owner only (404 otherwise). Cancels a queued or running job; optional body `{ "reason": "…" }` (≤ 200 chars). Idempotent: a cancelled job answers 200 with the same state. Any other status answers 409. Rate limited with `RL_GENERATION`, like the other job mutations. |
 | `GET /api/generate/jobs/:id/detail` | Request, outputs and timings for one job. |
 

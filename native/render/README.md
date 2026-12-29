@@ -66,7 +66,7 @@ Missing or corrupt inputs name the affected asset.
 - **Frames follow the take's score.** Each shutter sample plays the score from the start with the shot's recorded Go inputs, by the same engine and cue rules as a visit in Studio. Objects, lamps, bars and cameras move, turn, fade, and come into or leave sight; what belongs to one goes with it. Doors and windows are cut where the cues have them.
 - A cue that waits for a visitor to enter a zone does not fire. The frame lists it, and any cue that changes something the take does not hold. A Go that does not release its cue at its recorded time is refused.
 - The compiled take does not hold a camera's parent. A camera moves only with its own cues.
-- `light.direct@1` refuses a light with a beam.
+- `light.direct@1` and `geometry.measure@1` read the same take, with the same beams and the same `notShown`.
 
 There are no shadows, reflections or bounced light, for either kind of take.
 

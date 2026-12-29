@@ -98,7 +98,7 @@ Free calls apply in one step and report `cost: "free"` per row.
 ### Paid calls (regenerate) and who confirms them
 
 A call list containing `regenerate` is two-step. The first call plans and
-prices it with the #9 price table (`candidateCredits` in `pricing.ts`), stores
+prices it with the #9 price table (`candidatePrice` in `services/dress.ts`), stores
 an `mcp_proposals` row and returns `{ applied: false, proposalId, cost: {
 credits }, rows }`. The scene does not change and no job starts.
 
@@ -109,12 +109,23 @@ Who may make the second step (decided here):
 - Any other token cannot. `apply_proposal` returns a 403 tool error with
   `approval: "pending"`; the signed-in user sees the proposal in the Live link
   tokens panel and approves (`POST /api/live-links/proposals/:id/approve`,
-  optional `{ rows }`) or rejects it. Afterwards `apply_proposal` reports
+  optional `{ rows, prices }`) or rejects it. Afterwards `apply_proposal` reports
   `status: "applied"` or a 409 for a rejected proposal.
 
 Either way the apply goes through `applyCommand` with source `mcp`, so the job
-starts through the #9 jobs service (`newCandidate`) and the credits charged
-are the server's price at apply time. A proposal applies once (409 after).
+starts through the #9 jobs service (`newCandidate`), and it counts once towards
+the limit for generation requests. The credits charged are the ones the proposal
+showed: when the price or provider changed, nothing starts. The app then shows
+the new price for a new approval, and a token makes the call again for a new
+proposal.
+
+A proposal applies once (409 after), also when it is approved several times at
+once. It waits again only when it was refused before anything started. When a
+part started, `notStarted` names the other paid rows with the reason, and those
+wait as a new proposal (`restProposalId`) that needs an approval of its own;
+`null` means it could not be saved. A row that may have started after all is
+named, and not offered again. Asking again gives the same account. An object
+whose earlier result is unknown blocks the whole proposal before anything starts.
 
 When `since` is older than the capped log (100 entries / 1 MB), `changes_since`
 returns `{ resync: true }`: re-read the scene with `get_scene`.
