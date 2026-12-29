@@ -174,6 +174,39 @@ test('text handed over from Draw or Voice waits in the composer and survives a r
   expect(sent).toEqual([]);
 });
 
+test('dictation says where speech goes before it first listens', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.starts = 0;
+    w.SpeechRecognition = class { onend: any; start() { w.starts++; } stop() { queueMicrotask(() => this.onend?.()); } };
+  });
+  const { project } = await open(page);
+  await page.goto(`/projects/${project.id}/conversations`);
+  const dictate = page.getByTestId('button-voice-record'), message = page.getByRole('textbox', { name: 'Message' });
+  const note = page.getByRole('alertdialog', { name: 'Where your speech goes' }), starts = () => page.evaluate(() => (window as any).starts);
+  await message.fill('A bare stage');
+  await dictate.click();
+  await expect(note.getByRole('button', { name: 'Start listening' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(note).toHaveCount(0);
+  await expect(dictate).toBeFocused();
+  expect(await starts()).toBe(0);
+  await dictate.click();
+  await note.getByRole('button', { name: 'Start listening' }).click();
+  await expect(dictate).toHaveAccessibleName('Stop dictation');
+  await expect(dictate).toBeFocused();
+  expect(await starts()).toBe(1);
+  await dictate.click();
+  await expect(dictate).toHaveAccessibleName('Dictate the message');
+  await expect(message).toHaveValue('A bare stage');
+  // Agreed once in a visit: the next press listens at once.
+  await dictate.click();
+  await expect(dictate).toHaveAccessibleName('Stop dictation');
+  await expect(note).toHaveCount(0);
+  expect(await starts()).toBe(2);
+});
+
 test('sending again after a lost answer repeats the operation; a new message starts another', async ({ page }) => {
   const { project } = await open(page);
   await declareImage(page, () => 3);

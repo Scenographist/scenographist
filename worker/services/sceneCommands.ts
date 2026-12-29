@@ -42,6 +42,7 @@ import {
   sceneTools,
   type ToolCall,
 } from "../../shared/scene-tools";
+import { resized } from "../../shared/resize";
 import { canonicalJson, sha256Hex } from "../../shared/export/take-publication";
 import { RECONCILIATION_REQUIRED, UNDRESSED_KINDS, type Quality } from "../../shared/dress";
 import { pinPlacement, type PlaceInput } from "../../shared/equipment/place";
@@ -65,6 +66,8 @@ interface RowBase {
 export interface OperationRow extends RowBase {
   kind: "operation";
   op: SceneOp | null;
+  /** Every operation of this row, when it takes more than `op`. They are saved and undone together. */
+  ops?: SceneOp[];
   changes: Change[];
   credits: number;
   free: boolean;
@@ -110,6 +113,9 @@ export function rowSummary(row: Pick<OperationRow, "tool" | "objectName" | "chan
   return [`${row.tool} ${row.objectName}`, ...changes, row.credits ? `${row.credits} credits` : "free"].join(", ");
 }
 
+/** What a row saves. Empty for a row that starts a job instead. */
+export const rowOps = (row: Pick<OperationRow, "op" | "ops">): SceneOp[] => row.ops ?? (row.op ? [row.op] : []);
+
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-9;
 function changesOf(op: SceneOp, before: SceneObject | undefined, after: SceneObject | undefined): Change[] {
   switch (op.type) {
@@ -150,8 +156,8 @@ function changesOf(op: SceneOp, before: SceneObject | undefined, after: SceneObj
 const PLACE = "place equipment";
 /** The planned operations in the order they were checked: placed equipment after everything it may depend on. */
 const orderedOps = (rows: PlanRow[]) => {
-  const ops = rows.filter((r): r is OperationRow & { op: SceneOp } => r.kind === "operation" && !!r.op);
-  return [...ops.filter((r) => r.tool !== PLACE), ...ops.filter((r) => r.tool === PLACE)].map((r) => r.op);
+  const ops = rows.filter((r): r is OperationRow => r.kind === "operation");
+  return [...ops.filter((r) => r.tool !== PLACE), ...ops.filter((r) => r.tool === PLACE)].flatMap(rowOps);
 };
 const violationKey = (v: SceneViolation) => `${v.code}:${v.message}`;
 
@@ -275,10 +281,15 @@ export function planCommands(
     // An object the scene has and the request removes: one id for both would leave undo nothing to put back.
     if (place && byId.has(opId))
       return blocked(opId, byId.get(opId)!.name, { code: "duplicate-id", message: "Object id already exists", objectIds: [opId] });
+    let ops = [op];
+    if (op.type === "resize" && input.keepBase) {
+      const { position } = resized(object!, op.size);
+      if (position.y !== object!.position.y) ops = [op, { type: "move", id: opId, position }];
+    }
     let next: Scene;
     let along = 0;
     try {
-      const full = carryMounted(base, [op]);
+      const full = carryMounted(base, ops);
       along = new Set(full.slice(1).flatMap((o) => ("id" in o && o.id !== opId ? [o.id] : []))).size;
       next = applyOps(base, full);
     } catch (e) {
@@ -306,6 +317,7 @@ export function planCommands(
       objectId: opId,
       objectName,
       op,
+      ...(ops.length > 1 ? { ops } : {}),
       changes,
       credits: 0,
       free: true,
