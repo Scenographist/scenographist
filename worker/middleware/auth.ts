@@ -31,6 +31,7 @@ const PUBLIC_PATHS = new Set([
   "/api/release",
   "/api/capabilities",
   "/api/notices",
+  "/api/pricing",
   "/api/auth/login",
   "/api/auth/register",
   "/api/auth/password/forgot",

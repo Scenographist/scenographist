@@ -66,6 +66,7 @@
     {"name": "tasks", "holds": "Tasks: title, description, points and dates", "readers": ["owner"], "goesWith": ["users"], "deletedIn": ["worker/routes/tasks.ts"]},
     {"name": "telemetry_control", "holds": "One switch for telemetry", "readers": ["super admin"], "goesWith": [], "deletedIn": []},
     {"name": "usage_counters", "holds": "How much of each plan limit an account used per period", "readers": ["owner"], "goesWith": ["users"], "deletedIn": ["worker/services/entitlements.ts"]},
+    {"name": "usage_events", "holds": "What each attempt of a job used, and on which model", "readers": ["the Worker only"], "goesWith": [], "deletedIn": [], "note": "Append-only by a database trigger. It stays after its account is deleted."},
     {"name": "users", "holds": "Accounts: email, name, password hash and plan", "readers": ["owner", "super admin"], "goesWith": [], "deletedIn": [], "note": "No route deletes an account yet (#1117)."},
     {"name": "workspace_credit_reservations", "holds": "Credits held and spent per job", "readers": ["owner", "super admin"], "goesWith": [], "deletedIn": [], "note": "A database trigger refuses to delete one. It stays after its account is deleted."},
     {"name": "workspace_credit_wallets", "holds": "Credit balance", "readers": ["owner"], "goesWith": [], "deletedIn": [], "note": "Accounting that stays after its account is deleted."}

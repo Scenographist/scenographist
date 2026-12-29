@@ -11,7 +11,9 @@ import { cancelFixtureJob } from "../services/fleet/leases";
 import { admitRenderJob, attemptReceipt, openRenderOutput, storeOutput } from "../services/fleet/transfer";
 import { authenticateFleetNode } from "../services/fleet/registry";
 import { createReceiptKey, signReceipt, type ReceiptKey } from "../../native/agent/receipt";
-import { json, request } from "./helpers";
+import { heldReservations, reserveWorkspaceCredits, workspaceCreditBalance } from "../services/workspace-credits";
+import { tariffs } from "../../shared/pricing/tariff";
+import { ageReservations, fundWallet, json, registerUser, request, requestAs, resetDatabase } from "./helpers";
 
 const v1 = "/api/fleet/v1", runtime = "a".repeat(64);
 const take = new TextEncoder().encode("synthetic scene package"), image = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -243,4 +245,46 @@ it("does not release bytes that are not the assigned kind of file", async () => 
   expect((await finish(node, lease, [await file("still", image), await file("meta", script)])).status).toBe(422);
   await expect(openRenderOutput(env, "tenant-a", "one", "still")).rejects.toMatchObject({ status: 404 });
   expect((await finish(node, lease, [await file("still", image), await file("meta", json)])).status).toBe(200);
+});
+
+it("charges a reserved job from the use its node signed, and from nothing else", async () => {
+  await resetDatabase();
+  const user = await registerUser("metered@example.test"), M = 1_000_000;
+  await env.DB.prepare("INSERT INTO fleet_fixture_quotas VALUES ('test',?,5,86400000)").bind(user.id).run();
+  await fundWallet(user.id, 10 * M);
+  tariffs.push({ version: "fixture", effectiveFrom: "2026-01-01T00:00:00.000Z", approval: null, failedAttempts: "operator",
+    rows: [{ model: "still", unit: "gpu-millisecond", per: 1, credits: "0.5" }] });
+  try {
+    expect(await reserveWorkspaceCredits(env.DB, user.id, "metered", { id: "q", version: "v", capMicrocredits: 8 * M, rateVersion: "fixture", usageLimits: { "still gpu-millisecond": 16 } })).toBe("reserved");
+    const key = createReceiptKey(), node = await rig(key.publicKey);
+    await admit(user.id, "metered");
+    const usage = (quantity: number) => ({ model: "still", modelVersion: "1", startedMs: 0, endedMs: 0, meters: [{ unit: "gpu-millisecond" as const, quantity }] });
+    const send = (lease: Lease, result: FleetReceipt["result"], signed = result) => post(node, `${at(lease)}/result`, { ...result,
+      signature: signReceipt({ schema: "scenographist.fleet-receipt/v1", nodeId: node.id, jobId: lease.jobId, attemptId: lease.attemptId,
+        assignmentSha256: (lease as unknown as { manifestSha256: string }).manifestSha256, runtimeSha256: runtime, result: signed }, key) });
+    const rows = async () => (await env.DB.prepare("SELECT outcome, quantity, reported_by FROM usage_events WHERE user_id=? ORDER BY outcome").bind(user.id).all()).results;
+    // The lease is moved back so that both attempts have held the job for a while.
+    const age = (lease: Lease) => env.DB.prepare("UPDATE fleet_fixture_attempts SET started_ms=started_ms-1000 WHERE id=?").bind(lease.attemptId).run();
+
+    const first = await claim(node); await age(first);
+    expect((await send(first, { status: "failed", failure: "memory", outputs: [], usage: usage(6) })).status).toBe(200);
+    expect(await workspaceCreditBalance(env.DB, user.id)).toEqual({ available: 2 * M, reserved: 8 * M, spent: 0 });
+
+    // Waiting for its second attempt: old, but not held, so no admin can settle it.
+    await ageReservations(3600);
+    expect((await heldReservations(env.DB, user.id)).count).toBe(0);
+    const second = await claim(node), output = await still(); await age(second);
+    await put(node, second, "still", image, output.sha256);
+    const result = { status: "succeeded" as const, outputs: [output], usage: usage(4) };
+    // Changed after signing, or longer than the attempt itself.
+    expect((await send(second, { ...result, usage: usage(5) }, result)).status).toBe(422);
+    expect((await send(second, { ...result, usage: usage(60_000_000) })).status).toBe(422);
+    // A signed-in person has no way in, not even for their own job.
+    expect((await requestAs(user, `${v1}${at(second)}/result`, json("POST", result))).status).toBe(401);
+    expect(await rows()).toHaveLength(1);
+
+    expect((await Promise.all([send(second, result), send(second, result)])).map(r => r.status)).toEqual([200, 200]);
+    expect(await rows()).toEqual([{ outcome: "completed", quantity: 4, reported_by: `node:${node.id}` }, { outcome: "failed", quantity: 6, reported_by: `node:${node.id}` }]);
+    expect(await workspaceCreditBalance(env.DB, user.id)).toEqual({ available: 8 * M, reserved: 0, spent: 2 * M });
+  } finally { tariffs.length = 0; }
 });

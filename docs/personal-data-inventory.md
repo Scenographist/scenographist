@@ -11,7 +11,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 - Files in object storage, logs, analytics and data held by outside services are not in this file.
 - No retention period has been set for any column.
 
-## Columns that can hold personal data (150)
+## Columns that can hold personal data (152)
 
 | Table | Column | Why it is personal | Retention |
 | --- | --- | --- | --- |
@@ -155,6 +155,8 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `tasks` | `tags` | structured data that can contain text a person typed | retention to be decided |
 | `telemetry_control` | `name` | free text typed by a person | retention to be decided |
 | `usage_counters` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `usage_events` | `user_id` | links the row to an account or names a person | retention to be decided |
+| `usage_events` | `reported_by` | links the row to an account or names a person | retention to be decided |
 | `users` | `email` | email address | retention to be decided |
 | `users` | `password_hash` | sign-in secret or token (or its hash) | retention to be decided |
 | `users` | `first_name` | a person's name | retention to be decided |
@@ -166,7 +168,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `workspace_credit_reservations` | `user_id` | links the row to an account or names a person | retention to be decided |
 | `workspace_credit_wallets` | `user_id` | links the row to an account or names a person | retention to be decided |
 
-## Every table (67)
+## Every table (68)
 
 | Table | Created in | Flagged columns | Columns not flagged |
 | --- | --- | --- | --- |
@@ -234,6 +236,7 @@ This is an engineering list for legal review, not a policy. What it covers and w
 | `tasks` | `migrations/0001_initial_schema.sql` | 5 | `id`, `project_id`, `sprint_id`, `status`, `priority`, `due_date`, `story_points`, `created_at`, `updated_at` |
 | `telemetry_control` | `migrations/0016_telemetry_control.sql` | 1 | `enabled` |
 | `usage_counters` | `migrations/0076_plan_periods.sql` | 1 | `entitlement`, `period`, `used` |
+| `usage_events` | `migrations/0077_usage_events.sql` | 2 | `job_id`, `attempt_id`, `unit`, `quantity`, `model`, `model_version`, `outcome`, `started_ms`, `ended_ms` |
 | `users` | `migrations/0001_initial_schema.sql` | 8 | `id`, `auth_provider`, `subscription_tier`, `subscription_status`, `created_at`, `updated_at`, `subscription_event_at`, `plan_period_start`, `plan_period_end`, `plan_ends_at`, `past_due_since`, `past_due_tier` |
-| `workspace_credit_reservations` | `migrations/0073_credit_ledger.sql` | 1 | `job_id`, `quote_id`, `quote_version`, `cap_microcredits`, `settlement_event_id`, `settled_microcredits`, `created_at`, `incurred_microcredits` |
+| `workspace_credit_reservations` | `migrations/0073_credit_ledger.sql` | 1 | `job_id`, `quote_id`, `quote_version`, `cap_microcredits`, `settlement_event_id`, `settled_microcredits`, `created_at`, `incurred_microcredits`, `rate_version`, `usage_scope`, `project_id` |
 | `workspace_credit_wallets` | `migrations/0073_credit_ledger.sql` | 1 | `funded_microcredits`, `spent_microcredits`, `debt_microcredits` |

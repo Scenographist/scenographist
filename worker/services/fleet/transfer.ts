@@ -16,6 +16,8 @@ import {
 } from "../../../shared/fleet";
 import { admitFixtureJob, approvedRelease, completeFixtureLease, credential, validCredential } from "./leases";
 import { requireLocalFleet, type FleetIdentity } from "./registry";
+import { recordUsage, settleUsage } from "../usage";
+import type { UsageReport } from "../../../shared/usage";
 import { fleetRoot } from "../../lib/storage-keys";
 
 const tenantRoot = (env: Env, tenant: string) => fleetRoot(env.ENVIRONMENT, tenant);
@@ -109,11 +111,25 @@ export async function finishAttempt(env: Env, node: FleetIdentity, jobId: string
   const receipt: FleetReceipt = { schema: "scenographist.fleet-receipt/v1", nodeId: node.id, jobId, attemptId,
     assignmentSha256: attempt.manifest_digest, runtimeSha256: attempt.runtime_digest, result };
   if (!signature || !await verifyFleetReceipt(receipt, attempt.receipt_key, signature)) throw new ApiError(422, "Result is not signed by this node");
+  if (result.usage) await checkUsage(env, attemptId, result.usage, now);
   const settled = await settleAttempt(env, node, attempt, result, now);
   // Only an accepted result keeps its receipt. A lost reply is repeated, and so is this.
   await env.DB.prepare("UPDATE fleet_fixture_attempts SET receipt=? WHERE id=? AND receipt IS NULL")
     .bind(JSON.stringify({ receipt, publicKey: attempt.receipt_key, signature }), attemptId).run();
+  // Stored only now, so an attempt that was not accepted is never charged for. A repeated result stores it if this was cut short.
+  if (result.usage) await recordUsage(env.DB, { userId: attempt.tenant_id, jobId, attemptId, reportedBy: `node:${node.id}`,
+    outcome: result.status === "succeeded" ? "completed" : result.status }, result.usage);
+  const ended = await env.DB.prepare("SELECT status FROM fleet_fixture_jobs WHERE id=?").bind(jobId).first<string>("status");
+  if (ended === "succeeded" || ended === "exhausted")
+    await settleUsage(env.DB, attempt.tenant_id, jobId, ended === "succeeded" ? "completed" : "failed");
   return settled;
+}
+
+/** A signature shows which node answered, not that it counted well: it cannot claim more time than it held the job. */
+async function checkUsage(env: Env, attemptId: string, usage: UsageReport, now: number) {
+  const held = await env.DB.prepare("SELECT coalesce(finished_ms, ?) - started_ms AS ms FROM fleet_fixture_attempts WHERE id=?").bind(now, attemptId).first<number>("ms");
+  const gpu = usage.meters.find(m => m.unit === "gpu-millisecond")?.quantity ?? 0;
+  if (Math.max(gpu, usage.endedMs - usage.startedMs) > (held ?? 0)) throw new ApiError(422, "Usage is longer than the attempt");
 }
 
 /** First bytes of each binary kind; null matches any byte (a WAV file holds its length there). */
