@@ -24,7 +24,7 @@ other recipes run against a synthetic take and local adapters.
 | Need | Owner | Status | Here |
 | --- | --- | --- | --- |
 | Compiled take, v1 and v2 | #374, #445 | published | `compiled-take.ts`, and `scene-objects.ts` for the objects of v2 |
-| Uploaded meshes, textures, score tracks and manual cues in a take | #374, #445 | not read from a compiled take yet | `take-manifest.ts`, contract `local-adapter:a1-take-manifest/0` (read only) |
+| Score tracks and manual cues in a take | #374, #445 | not read from a compiled take yet | `take-manifest.ts`, contract `local-adapter:a1-take-manifest/0` (read only) |
 | Release gate and validated storage (A2) | S05 | unpublished | `release.ts`, a `ReleaseGate` port with `LocalReleaseGate` |
 | Claim, lease, settlement (F1, F2, F7) | S06, #376 #381 | unpublished | the agent's `MockControlPlane` |
 | Score clock and ticks (T1) | S09, #380 | merged (#397) | `timebase.ts` re-exports `shared/playback/ticks`; tracks still sampled locally (#392) |
@@ -58,8 +58,10 @@ Missing or corrupt inputs name the affected asset.
 - A light uses its lumens, level, beam and field angles, colour and colour temperature. The candela figure is the planning estimate of `shared/lens/stage/light.ts`, not photometry.
 - Stage lights are bright. `exposure` scales the light before the display transform, and is recorded. There is no automatic exposure.
 - In a `v2` take, walls are drawn with their doors and windows cut out, and platforms, columns, volumes and ramps in their saved shape. Any other kind is a box of its saved size, and is listed in `notShown`.
-- An object whose picture is an uploaded or generated file is a stand-in, `object:<id>`. So is one the designer froze as a box. A still refuses it, unless a preview approves it.
-- **`notShown` lists what the picture leaves out:** a light whose output is not known, a gobo, metal, a scanned world, a cable, and the score's cues.
+- An uploaded or generated model is read from its GLB, checked against its frozen length and SHA-256. It is fitted as Studio fits it: centred, one scale for all axes, resting on the base of its saved box. Parts split from it are drawn in their own boxes, once.
+- A model shows its base colours and its colour textures: 8-bit PNG up to 4096 texels a side, with the wrap the file asks for, and the nearest texel. Every triangle is flat shaded.
+- A model this renderer cannot draw faithfully is a stand-in, `object:<id>`, and `notShown` says why: a JPEG, WebP or KTX2 colour texture, compressed geometry, a skeleton, shape keys, lines or points, or more than a million triangles. So is an object the designer froze as a box. A still refuses a stand-in, unless a preview approves it.
+- **`notShown` lists what the picture leaves out:** a light whose output is not known, a gobo, metal, a model's glow, relief and see-through areas, a scanned world, a cable, and the score's cues.
 - Frames of a take that has a score are refused, and so is `light.direct@1` for a light with a beam.
 
 There are no shadows, reflections or bounced light, for either kind of take.

@@ -13,8 +13,9 @@ import { kelvinRgb, peakCandela } from '../../shared/lens/stage/light';
 import { COMPILED_NATIVE_TAKE, COMPILED_NATIVE_TAKE_V2, type compileFrozenNativeTake } from '../../shared/native/frozen-take';
 import { canonicalJson } from './canonical';
 import { COLOR_CONFIG, COLOR_CONFIG_DIGEST, srgbDecode } from './color';
-import { sceneShapes } from './scene-objects';
-import { checkNumbers, fileEntry, TakeError, TAKE_ADAPTER, type MeshFile, type TakeInstance, type TakeLight, type TakeManifest, type TakeMesh, type VerifiedTake, type Xyz } from './take-manifest';
+import { modelFiles, sceneShapes, uploadMaterialId } from './scene-objects';
+import { readUpload, type Upload } from './upload-mesh';
+import { checkNumbers, fileEntry, TakeError, TAKE_ADAPTER, type MeshFile, type TextureFile, type TakeInstance, type TakeLight, type TakeManifest, type TakeMesh, type VerifiedTake, type Xyz } from './take-manifest';
 
 type Compiled = Awaited<ReturnType<typeof compileFrozenNativeTake>>['compiled'];
 export const COMPILED_BUNDLE = 'scenographist.compiled-take-bundle/0' as const;
@@ -23,8 +24,8 @@ export interface CompiledBundle { contract: typeof COMPILED_BUNDLE; compiled: st
 
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 export function encodeCompiledBundle(compiled: Uint8Array, files: ReadonlyMap<string, Uint8Array>): Uint8Array {
-  const { definitions } = JSON.parse(Buffer.from(compiled).toString('utf8')) as Compiled;
-  const wanted = Array.from(new Set(definitions.map(d => d.mesh.sha256)));
+  const { definitions, scene } = JSON.parse(Buffer.from(compiled).toString('utf8')) as Compiled;
+  const wanted = Array.from(new Set([...definitions.map(d => d.mesh.sha256), ...Array.from(modelFiles(scene?.objects ?? []))]));
   const missing = wanted.find(hash => !files.has(hash));
   if (missing) throw new TakeError('missing', `Mesh file ${missing} is missing`, missing);
   return Buffer.from(canonicalJson({
@@ -110,7 +111,26 @@ export function readCompiledTake(bundle: CompiledBundle, expectedDigest: string)
       instances.push({ id: `${i.id}/${p.featureId}`, name: p.name, meshId, parentId: i.id, ...own, materialId: material });
     }
   }
-  const shapes = sceneShapes(c.scene?.objects ?? [], id => palette.has(id) ? id : null, PLAIN), standIns = new Map<string, TakeMesh>();
+  // Uploaded and generated models, checked against their frozen length and SHA-256 before anything is read.
+  const uploads = new Map<string, Upload | string>(), textures = new Map<string, TextureFile>(), textureId = (hash: string, image: number) => `${hash}#image${image}`;
+  for (const hash of Array.from(modelFiles(c.scene?.objects ?? []))) {
+    const entry = c.scene!.files.find(f => f.sha256 === hash), b64 = bundle.files?.[hash];
+    if (!entry || b64 === undefined) throw new TakeError('missing', `The model file ${hash} is missing`, hash);
+    const data = Buffer.from(b64, 'base64');
+    if (data.length !== entry.byteLength || sha(data) !== hash) throw new TakeError('file', `The model file ${hash} does not match its frozen length and SHA-256`, hash);
+    files.set(hash, data);
+    let upload: Upload;
+    try { upload = readUpload(data); } catch (e) { uploads.set(hash, (e as Error).message); continue; }
+    for (const [image, t] of Array.from(upload.textures)) if (entry.textures.find(x => x.image === image)?.sha256 !== t.sha256) throw new TakeError('file', `Texture ${image} of the model file ${hash} is not the frozen one`, hash);
+    uploads.set(hash, upload);
+  }
+  const shapes = sceneShapes(c.scene?.objects ?? [], id => palette.has(id) ? id : null, PLAIN, uploads), standIns = new Map<string, TakeMesh>();
+  for (const hash of Array.from(shapes.drawn)) {
+    const upload = uploads.get(hash) as Upload, name = uploadMaterialId(hash);
+    for (const [image, t] of Array.from(upload.textures)) textures.set(textureId(hash, image), t);
+    for (const m of Array.from(upload.materials.values())) materials.push({ id: name(m.index), version, baseColorLinear: m.baseColorLinear, ...(m.unlit ? { unlit: true } : {}),
+      ...(m.texture ? { texture: { file: textureId(hash, m.texture.image), version, wrap: m.texture.wrap } } : {}) });
+  }
   for (const { mesh, data } of shapes.meshes) {
     if (meshes.has(mesh.id)) throw new TakeError('reference', `Two parts of the take have the same ID ${mesh.id}`, mesh.id);
     meshes.set(mesh.id, data);
@@ -149,5 +169,5 @@ export function readCompiledTake(bundle: CompiledBundle, expectedDigest: string)
     files: Array.from(files, ([hash, data]) => fileEntry(hash, 'model/gltf-binary', data)),
   };
   checkNumbers(manifest, meshes);
-  return { manifest, digest, files, meshes, textures: new Map(), frozenTakeDigest: c.takeDigest, hasScore: !!c.score, notShown };
+  return { manifest, digest, files, meshes, textures, frozenTakeDigest: c.takeDigest, hasScore: !!c.score, notShown };
 }
