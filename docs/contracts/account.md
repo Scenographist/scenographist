@@ -24,6 +24,7 @@ microcredits has `unit: "microcredits"`. Model tokens are never credits.
 | Payment pending | `GET /api/billing/status` | `pendingCheckout`: `none`, `open`, `confirming`, `unknown` |
 | Balance | `GET /api/billing/credits` | `status`: `funded` or `unfunded`; `available`, `reserved`, `spent`; when funded also `held`: `count`, `items[]` |
 | History | `GET /api/billing/credits/history?before=` | `items[]`: `kind`, `microcredits`, `at`, `jobId`, `expiresAt`; `nextBefore` |
+| Monthly statement | `GET /api/billing/credits/statement?month=2026-12` | `opening`, `closing`, `movements[]`, `work[]`, `ended`. Add `&format=csv` for the file |
 | Credits to buy | `GET /api/billing/credits/top-ups` | `offered`, `reason`, `packs[]`, `expiresAfterDays`. Hide the button unless `offered` |
 | Prices of work | `GET /api/pricing` (public) | `fixed.approved`, `fixed.prices`, `metered` (null until approved) |
 | What can be used here | `GET /api/capabilities` | [capabilities.md](../capabilities.md) |

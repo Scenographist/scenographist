@@ -1,6 +1,7 @@
 import { renewsWhileLeaving } from "../services/account-deletion";
 import { heldReservations } from "../services/workspace-credits";
 import { creditAccount, creditHistory } from "../services/credit-ledger";
+import { creditStatement } from "../services/credit-statement";
 import { isMonthlyPlanPrice, planOnSale } from "../../shared/billing-sale";
 import { FREE_PLAN, paidPlan, planRank, type PlanId } from "../../shared/plans";
 import { pendingCheckout, startBillingCheckout } from "../services/billing-checkout";
@@ -60,6 +61,17 @@ billing.get("/api/billing/credits/history", async c => {
   const before = raw === undefined ? undefined : Number(raw);
   if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) throw badRequest("Invalid cursor");
   return c.json(await creditHistory(c.env.DB, c.get("userId"), before));
+});
+
+/** One month (UTC) from the ledger: `?month=2026-12`, and `&format=csv` for a file (#1201). */
+billing.get("/api/billing/credits/statement", async (c) => {
+  c.header("Cache-Control", "private, no-store");
+  const { statement, csv } = await creditStatement(c.env.DB, c.get("userId"), c.req.query("month"));
+  if (c.req.query("format") !== "csv") return c.json(statement);
+  return c.body(csv(), 200, {
+    "Content-Type": "text/csv; charset=utf-8",
+    "Content-Disposition": `attachment; filename="scenographist-credits-${statement.month}.csv"`,
+  });
 });
 
 const topUpUnavailable = () => capabilityRefused("Credits are not for sale yet. Nothing was charged.", "billing.top-up", "price_missing");
