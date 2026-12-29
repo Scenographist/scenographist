@@ -13,7 +13,7 @@ export interface ResolvedScene {
   takeId: string; takeDigest: string;
   instances: { id: string; name: string; proxy: boolean; kind?: string }[];
   materials: { id: string; version: number; base: Vec3; unlit: boolean; texture: { width: number; height: number; linear: Float32Array } | null }[];
-  lights: { id: string; revision: number; position: Vec3; color: Vec3; intensityCd: number }[];
+  lights: { id: string; revision: number; position: Vec3; color: Vec3; intensityCd: number; beam?: { direction: Vec3; beamAngle: number; fieldAngle?: number } }[];
   triangles: Triangle[];
   /** Units are applied exactly once per mesh vertex; recorded so a test can prove it. */
   unitConversions: number;
@@ -25,7 +25,7 @@ interface Transform { r: Mat3; s: Vec3; t: Vec3 }
 const apply = (x: Transform, p: Vec3): Vec3 => add(mulVec(x.r, [p[0] * x.s[0], p[1] * x.s[1], p[2] * x.s[2]]), x.t);
 
 /** Lights become renderer parameters: position in metres, linear colour, intensity in candela. */
-export const lightParams = (l: TakeLight) => ({ id: l.id, revision: l.revision, position: v(l.position_m), color: [...l.colorLinear] as Vec3, intensityCd: l.intensityCd });
+export const lightParams = (l: TakeLight) => ({ id: l.id, revision: l.revision, position: v(l.position_m), color: [...l.colorLinear] as Vec3, intensityCd: l.intensityCd, ...(l.beam ? { beam: { ...l.beam, direction: v(l.beam.direction) } } : {}) });
 
 export function resolveScene(take: VerifiedTake, options: { allowProxies?: readonly string[] } = {}): ResolvedScene {
   const m = take.manifest;
