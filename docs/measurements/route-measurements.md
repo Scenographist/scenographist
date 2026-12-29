@@ -334,3 +334,24 @@ Part of the scene is below the fold in Advanced at 568 × 320 (49% of it) and 32
 ```sh
 npx playwright test -c playwright.measure.config.ts --trace off
 ```
+
+## 2026-12-28 · Main, and with four panels loaded when they open
+
+Main is `e3018d78`. "On demand" is `7028d6a6`: Export, the build sheet, the shot review and the sound controls download the first time they open. Same machine, method and fixtures as [27 December](#2026-12-27--main-with-and-without-the-pdf-writer-at-start-208-and-500-objects): medians of five loads, software graphics. **None of this is phone, GPU or production evidence.**
+
+| Route | Cold transfer, main / on demand | Warm | First editable, cold, main / on demand | Peak JS heap on main, cold / warm | Long tasks on main, total / longest | Orbit p50 / p95 on main |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Field, 208 | 1,064,653 / 1,021,095 B | 22.9 / 21.3 kB | see the repeats below | 42.4 / 63.3 MB | 5,883 / 569 ms | 83 / 100 ms |
+| Field, 500 | 1,067,253 / 1,023,693 B | 25.5 / 23.9 kB | 3,890 / 3,927 ms | 62.0 / 90.2 MB | 6,262 / 579 ms | 83 / 117 ms |
+| Studio, 208 | 1,108,500 / 1,064,950 B | 28.2 / 26.6 kB | 3,572 / 3,639 ms | 62.4 / 77.8 MB | 2,882 / 906 ms | 50 / 67 ms |
+| Studio, 500 | 1,114,869 / 1,071,310 B | 34.5 / 32.9 kB | 3,702 / 3,735 ms | 84.7 / 135.9 MB | 3,934 / 916 ms | 50 / 67 ms |
+| Studio, 980,000-triangle GLB | 18.81 / 18.77 MB | 25.7 / 24.2 kB | 2,316 / 2,285 ms | 24.8 / 28.9 MB | 4,190 / 208 ms | 67 / 67 ms |
+
+- **Main grew by 24 kB in Field and 27 kB in Studio since `1c99ee59`,** although #1585 took code out. Landing and Projects fell by 42 kB. The new code at Studio's start is mostly equipment (about 17 kB), the shot review (7 kB), walks and cues (about 10 kB) and sound (about 6 kB), gzip, shared out by source map.
+- **Loading four panels on demand saves 43.6 kB (4%) on every Field and Studio start.** Bytes don't vary between runs, so this is certain.
+- **It is not faster here, and may be slightly slower.** The first Field run looked 0.8 s slower, so both builds were run six more times, in both orders. Over 30 loads each, first editable went from 3,949 to 4,002 ms cold and from 3,849 to 4,017 ms warm. The ranges overlap almost entirely, and five of the six warm pairs were slower. No cause was found: it loads two files fewer, in the same way. Software drawing takes most of this time, so a phone has to settle it.
+- **A panel that cannot download** says so, keeps the tab's work and opens on the next try: `panels-on-demand.spec.ts`.
+- **Studio keeps more memory than on 27 December.** After a forced clean-up, with 208 objects at 1440 × 900, it holds 28.7 MB, against 23.7 MB on `1c99ee59` (four loads each, within 0.5 MB). Most of the rise is lamps: each is now drawn from seven or eight parts, and every part had its own material. Parts of one colour in a lamp now share one, which brings it to 26.9 MB. The rest of the higher peak in the table is garbage not yet collected. The table was measured before this change.
+- The differences in time from 27 December are a different day on a shared machine, not an improvement.
+
+Raw reports: main [Field](2026-12-28-field-main.json), [Studio](2026-12-28-desktop-main.json); on demand [Field](2026-12-28-field-panels-on-demand.json), [Studio](2026-12-28-desktop-panels-on-demand.json); [the repeats](2026-12-28-field-repeats.json).
