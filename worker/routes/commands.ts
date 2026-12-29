@@ -9,8 +9,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env";
 import { parseBody } from "./projects";
+import { countRequest, rateLimit } from "../middleware/rateLimit";
 import { historyQuery } from "../db/history";
-import { rateLimit } from "../middleware/rateLimit";
 import { ownedScene, sceneRequest } from "../services/scene";
 import { workspaceApproval, workspacePreviewInput } from "../../shared/workspace-edit";
 import { bodyLimit } from "hono/body-limit";
@@ -23,6 +23,7 @@ import {
   undoCommand,
   type CommandModel,
 } from "../services/sceneCommands";
+import { shownPriceSchema } from "../services/job-credits";
 import { recheckProposal } from "../services/proposalRecheck";
 import { toolCallSchema } from "../../shared/scene-tools";
 
@@ -54,6 +55,8 @@ const applySchema = z
       .object({ operationId: z.string().uuid(), baseRevision: z.number().int().nonnegative() })
       .strict()
       .optional(),
+    /** What the preview showed for each paid call, in order. */
+    prices: z.array(shownPriceSchema).max(50).optional(),
   })
   .strict();
 const empty = z.object({}).strict();
@@ -92,7 +95,9 @@ export function createCommandRoutes(model: CommandModel = defaultCommandModel) {
   commands.post("/api/scenes/:id/commands/apply", async (c) => {
     const input = await parseBody(await c.req.json().catch(() => null), applySchema);
     await ownedScene(c.env.DB, c.req.param("id"), c.get("userId"));
-    const applied = await applyCommand(c.env, c.get("userId"), c.req.param("id"), input);
+    const applied = await applyCommand(c.env, c.get("userId"), c.req.param("id"), input, {
+      admit: () => countRequest(c, "RL_GENERATION"),
+    });
     return c.json(applied, applied.replayed ? 200 : 201);
   });
 

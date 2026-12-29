@@ -16,6 +16,7 @@ import { executionRefused, HOSTED_OFF } from "./services/executionPolicy";
 import { adapterConfig, adapterProblem, findAdapter, type StartInput } from "./services/adapters";
 import { hostAccess } from "./lib/hostUrls";
 import type { ProviderId } from "./services/providers";
+import { startsFromPicture } from "./services/pricing";
 import { quoteJob, refuseQueuedJob, SCENE_GONE, showStopped } from "./services/jobs";
 import { SubmissionBusy, SubmissionUnknown } from "./lib/providerHttp";
 import { PROVIDER_OUTCOME_UNKNOWN } from "./lib/job-reconciliation";
@@ -316,7 +317,7 @@ export async function startJob(
   // replayed message ends here.
   const refusal = executionRefused(env, provider)
     ? HOSTED_OFF
-    : await sendRefusal(env, job.userId, job.jobId, { kind, provider, quality: row.quality });
+    : await sendRefusal(env, job.userId, job.jobId, { kind, provider, quality: row.quality, reference: startsFromPicture(row.request_json) });
   if (refusal) {
     await refuseQueuedJob(env, { jobId: job.jobId, userId: job.userId, kind, provider, sceneId: row.scene_id, objectId: row.object_id }, refusal);
     await publishJob(env, job.userId, job.jobId);

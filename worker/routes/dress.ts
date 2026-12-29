@@ -16,6 +16,8 @@ import { ownedScene, writeScene } from "../services/scene";
 import {
   dressableObject,
   dressObject,
+  dressOperation,
+  earlierDress,
   nextCandidate,
   objectJob,
   providerFor,
@@ -28,11 +30,13 @@ import {
   quoteJob,
   regenerateObject,
   retryJob,
+  startRun,
   MAX_CANDIDATES,
 } from "../services/jobs";
 import { estimate, CREDIT } from "../services/pricing";
 import { filesNamed, requireUsableFiles } from "../services/file-scan";
-import { requireBalance } from "../services/job-credits";
+import { requireBalance, requireShownPrices, shownPriceSchema } from "../services/job-credits";
+import { confirmationSchema } from "../services/generation-authorization";
 import { providers, type ProviderId } from "../services/providers";
 import { findAdapter } from "../services/adapters";
 import { qualitySchema } from "../../shared/dress";
@@ -49,8 +53,15 @@ const objectRequest = z
     referenceKey: z.string().max(1024).nullable().optional(),
   })
   .strict();
+/** The prices the person saw, one per paid item in the request's order, and one id per action, repeated on a retry. */
+const paidAction = z
+  .object({
+    prices: z.array(shownPriceSchema).max(500).optional(),
+    operationId: confirmationSchema.shape.operationId.optional(),
+  })
+  .strict();
 const dressAllSchema = z
-  .object({ objects: z.array(objectRequest).min(1).max(500) })
+  .object({ objects: z.array(objectRequest).min(1).max(500), prices: paidAction.shape.prices })
   .strict();
 const estimateSchema = z
   .object({
@@ -61,6 +72,7 @@ const estimateSchema = z
             objectId: z.string().min(1).max(100),
             quality: qualitySchema,
             provider: providerSchema.optional(),
+            reference: z.boolean().optional(),
           })
           .strict(),
       )
@@ -119,28 +131,34 @@ dress.get("/api/dress/options", (c) =>
 
 dress.post("/api/scenes/:id/estimate", async (c) => {
   const body = await parseBody(await c.req.json().catch(() => null), estimateSchema);
-  const scene = await loadScene(c.env, c.req.param("id"), c.get("userId"));
-  return c.json(
-    estimate(
-      body.objects.map((o) => {
-        sceneObject(scene, o.objectId);
-        return {
-          objectId: o.objectId,
-          kind: "object",
-          provider: providerFor(o.quality, o.provider),
-          quality: o.quality,
-        };
-      }),
-    ),
+  const userId = c.get("userId");
+  const scene = await loadScene(c.env, c.req.param("id"), userId);
+  const find = await earlierDress(c.env, userId, scene.id);
+  const equal = body.objects.map((o) => !!find(objectJob(userId, scene, sceneObject(scene, o.objectId), o, null).request));
+  const quote = estimate(
+    body.objects.map((o) => ({
+      objectId: o.objectId,
+      kind: "object",
+      provider: providerFor(o.quality, o.provider),
+      quality: o.quality,
+      reference: o.reference,
+    })),
   );
+  return c.json({ ...quote, objects: quote.objects.map((o, i) => (equal[i] ? { ...o, already: true } : o)) });
 });
 
 dress.post("/api/scenes/:id/dress", async (c) => {
-  const body = await parseBody(await c.req.json().catch(() => null), objectRequest);
+  const { prices, operationId, ...body } = await parseBody(await c.req.json().catch(() => null), objectRequest.merge(paidAction));
   const userId = c.get("userId");
   const scene = await loadScene(c.env, c.req.param("id"), userId);
   const object = sceneObject(scene, body.objectId);
-  const job = await dressObject(c.env, userId, scene, object, body);
+  // Sent again while it is still being made: show that job.
+  const earlier = (await earlierDress(c.env, userId, scene.id))(objectJob(userId, scene, object, body, null).request);
+  if (earlier?.status === "queued" || earlier?.status === "running") return c.json(toJob(earlier), 202);
+  const job = await dressObject(c.env, userId, scene, object, body, {
+    confirm: { prices },
+    ...(operationId ? { operation: `action:${operationId}` } : {}),
+  });
   return c.json(job, 202);
 });
 
@@ -153,22 +171,38 @@ dress.post("/api/scenes/:id/dress-all", async (c) => {
   const planned = body.objects.map((input) =>
     objectJob(userId, scene, sceneObject(scene, input.objectId), input, null),
   );
-  // Refuse the whole run before any row when a provider is not configured, a file is withdrawn or the credits do not reach.
-  const quotes = planned.map((p) => ({ ...quoteJob(c.env, p.request), quality: p.request.quality }));
-  for (const p of planned) await requireUsableFiles(c.env, userId, filesNamed(p.request), sceneObject(scene, p.objectId));
-  await requireBalance(c.env, userId, quotes);
+  const run = [];
+  for (const p of planned) {
+    const { kind, provider, reference, cost } = quoteJob(c.env, p.request);
+    run.push({
+      ...p,
+      quote: { kind, provider, quality: p.request.quality, reference },
+      price: { credits: cost!, provider },
+      candidateIndex: await nextCandidate(c.env, userId, scene.id, p.objectId),
+    });
+  }
+  // Refuse the whole run before any row: another price than the one shown, a withdrawn file, or a balance or limit that cannot cover it.
+  requireShownPrices(run.map((p) => p.price), body.prices);
+  const find = await earlierDress(c.env, userId, scene.id);
+  const already = run.flatMap((p) => find(p.request) ?? []);
+  const fresh = run.filter((p) => !find(p.request));
+  for (const p of fresh) await requireUsableFiles(c.env, userId, filesNamed(p.request), sceneObject(scene, p.objectId));
+  await requireBalance(c.env, userId, fresh.map((p) => p.quote));
   const batchId = id("batch");
-  const jobs = [];
-  for (const p of planned)
-    jobs.push(
-      await insertJob(c.env, {
-        ...p,
-        batchId,
-        candidateIndex: await nextCandidate(c.env, userId, scene.id, p.objectId),
-      }),
-    );
+  const result = await startRun(fresh, ({ quote: _quote, price, ...p }) =>
+    insertJob(c.env, { ...p, batchId, operation: dressOperation(p), confirm: { prices: [price] } }));
+  if (result.error && result.nothing && !already.length) throw result.error;
+  const jobs = result.started.map((s) => s.job);
+  const name = (objectId: string | null) => scene.objects.find((o) => o.id === objectId)?.name ?? objectId!;
   return c.json(
-    { batchId, jobs, totalCredits: jobs.reduce((s, j) => s + (j.costCredits ?? 0), 0) },
+    {
+      batchId,
+      jobs,
+      /** Asked for before with the same object, size, prompt and quality. Not paid again. */
+      already: already.map((r) => ({ jobId: r.id, objectId: r.object_id, objectName: name(r.object_id), status: r.status })),
+      notStarted: result.notStarted.map(({ item, ...n }) => ({ objectId: item.objectId, objectName: name(item.objectId), ...n })),
+      totalCredits: jobs.reduce((s, j) => s + (j.costCredits ?? 0), 0),
+    },
     202,
   );
 });
@@ -243,16 +277,21 @@ dress.post("/api/jobs/:id/choose", async (c) => {
   return response;
 });
 
-dress.post("/api/jobs/:id/retry", async (c) =>
-  c.json(await retryJob(c.env, c.get("userId"), c.req.param("id")), 202),
-);
+dress.post("/api/jobs/:id/retry", async (c) => {
+  const { prices } = await parseBody((await c.req.json().catch(() => ({}))) ?? {}, paidAction);
+  return c.json(await retryJob(c.env, c.get("userId"), c.req.param("id"), { prices }), 202);
+});
 
 dress.post("/api/jobs/:id/regenerate", async (c) => {
+  const { prices, operationId } = await parseBody((await c.req.json().catch(() => ({}))) ?? {}, paidAction);
   const userId = c.get("userId");
   const job = await getJob(c.env, userId, c.req.param("id"));
   if (!job.sceneId || !job.objectId) throw badRequest("Job is not an object candidate");
   await ownedScene(c.env.DB, job.sceneId, userId);
-  return c.json(await regenerateObject(c.env, userId, job.sceneId, job.objectId), 202);
+  return c.json(await regenerateObject(c.env, userId, job.sceneId, job.objectId, {}, {
+    confirm: { prices },
+    ...(operationId ? { operation: `action:${operationId}` } : {}),
+  }), 202);
 });
 
 /** The client measures the loaded mesh and records it; the Worker measures nothing. */

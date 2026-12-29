@@ -54,7 +54,7 @@ const lockStructure = { type: "set scene setting", key: "blockout", value: { str
 async function deliver(message = sent.at(-1)!) {
   await handleGenerationBatch({ messages: [{ id: message.jobId, timestamp: new Date(), body: message, attempts: 1, ack() {}, retry() {} }] } as unknown as MessageBatch<GenerationMessage>, env);
 }
-const ask = (body: object = {}) => requestAs(user, `/api/scenes/${sceneId}/worlds`, json("POST", { source: "text", prompt: "a city at dusk", quality: "draft", ...body }));
+const ask = (body: object = {}) => requestAs(user, `/api/scenes/${sceneId}/worlds`, json("POST", { source: "text", prompt: "a city at dusk", quality: "draft", prices: [{ credits: 13, provider: "worldlabs" }], ...body }));
 /** A World the provider has accepted. */
 async function world(body: object = {}) {
   const res = await ask(body);
@@ -208,8 +208,10 @@ describe("a refused World request", () => {
   it("changes nothing in the scene, and the World that is being made is finished and charged", async () => {
     const { id, worldId } = await world(), before = await scene();
     await fund(WORLD);
-    const answers = await Promise.all([ask({ worldId }), ask({ worldId, prompt: "a harbour" }), ask()]);
+    const answers = await Promise.all([ask({ worldId, prompt: "a desert" }), ask({ worldId, prompt: "a harbour" }), ask()]);
     expect(answers.map((r) => r.status)).toEqual([402, 402, 402]);
+    // The same request again is no new one: it finds the World that is being made.
+    expect(((await (await ask({ worldId })).json()) as { job: { id: string } }).job.id).toBe(id);
     expect([await scene(), await count("generation_jobs"), await count("workspace_credit_reservations")]).toEqual([before, 1, 1]);
     await alarm(id);
     expect((await object(worldId)).params).toMatchObject({ state: "succeeded", prompt: "a city at dusk" });
@@ -590,7 +592,7 @@ describe("a result reported as not in the scene", () => {
   });
 
   it.each(["take", "other scene"])("never gives them back, or removes a file, when it is in a %s", async (where) => {
-    const { id } = await reported(), key = (await row(id))!.r2_key!;
+    const { id } = await reported(), key = (await row(id))!.r2_key!, { item, settle } = await admin();
     if (where === "take") {
       expect((await requestAs(user, `/api/scenes/${sceneId}/takes`, json("POST", {}))).status).toBe(201);
       await env.DB.prepare("UPDATE takes SET snapshot = json_set(snapshot, '$.settings.reference', ?)").bind(key).run();
@@ -601,18 +603,38 @@ describe("a result reported as not in the scene", () => {
     await hourly(id); await alarm(id);
     again();
     expect([(await row(id))!.status, await env.BUCKET.head(key)]).toEqual(["succeeded", expect.anything()]);
+    if (where !== "take") expect(await item()).toMatchObject({ notPlaced: true, waits: null, returnsAt: null });
     // In a take of its own scene it had arrived, and is charged. Anywhere else an admin decides.
     expect(await balance()).toEqual(where === "take" ? paid(WORLD) : held(WORLD));
+    expect((await settle(id, "delivered")).status).toBe(where === "take" ? 409 : 200);
+    expect(await balance()).toEqual(paid(WORLD));
+  });
+
+  it("cannot be settled while it can still reach its own scene, also when it is in another one, and is charged once when it does", async () => {
+    const { id, worldId } = await reported(), { item, settle } = await admin();
+    await env.DB.prepare("UPDATE scenes SET graph = json_set(graph, '$.settings.reference', ?) WHERE id = ?").bind((await row(id))!.r2_key, (await createScene(user)).id).run();
+    const until = new Date((await kept(id)).notPlacedSince! + 8 * DAY).toISOString();
+    expect(await item()).toMatchObject({ waits: { reason: "used-elsewhere", until }, returnsAt: null, returnPaused: false });
+    // Restoring its scene would deliver it too.
+    expect((await requestAs(user, `/api/scenes/${sceneId}`, { method: "DELETE" })).status).toBe(204);
+    expect(await item()).toMatchObject({ waits: { reason: "scene-deleted", until: null }, returnsAt: null, returnPaused: false });
+    expect((await settle(id, "made-not-delivered")).status).toBe(409);
+    expect((await requestAs(user, `/api/deleted/scenes/${sceneId}/restore`, { method: "POST" })).status).toBe(204);
+    await sweep();
+    expect((await settle(id, "made-not-delivered")).status).toBe(409);
+    await alarm(id);
+    expect([(await object(worldId)).params.state, (await row(id))!.error, await balance()]).toEqual(["succeeded", null, paid(WORLD)]);
   });
 
   it("does not count the time in Recently deleted, and still delivers after a restore", async () => {
-    const { id, worldId } = await reported(), { item } = await admin();
+    const { id, worldId } = await reported(), { item, settle } = await admin();
     await pass(id, 6 * DAY);
     expect((await requestAs(user, `/api/scenes/${sceneId}`, { method: "DELETE" })).status).toBe(204);
     await hourly(id);
     await pass(id, 20 * DAY);
     await hourly(id); await alarm(id);
-    expect([(await row(id))!.status, await balance(), await item()]).toEqual(["succeeded", held(WORLD), expect.objectContaining({ returnsAt: null, returnPaused: true })]);
+    expect([(await row(id))!.status, await balance(), await item()]).toEqual(["succeeded", held(WORLD), expect.objectContaining({ returnsAt: null, returnPaused: true, waits: { reason: "scene-deleted", until: null } })]);
+    expect((await settle(id, "made-not-delivered")).status).toBe(409);
     expect((await requestAs(user, `/api/deleted/scenes/${sceneId}/restore`, { method: "POST" })).status).toBe(204);
     // About one day is left, not none.
     const left = (at: number) => Math.round((at - Date.now()) / HOUR);
@@ -650,10 +672,14 @@ describe("a result reported as not in the scene", () => {
     expect([(await row(id))!.status, (await files(id)).length > 0]).toEqual(answer.ok ? ["succeeded", true] : ["failed", false]);
   });
 
-  it("lets an admin settle earlier, and changes nothing afterwards", async () => {
-    const { id } = await reported(), again = blocked(), { settle } = await admin();
-    expect((await settle(id, "delivered")).status).toBe(200);
+  it("lets an admin settle only a day after the credits should have gone back, and changes nothing afterwards", async () => {
+    const { id } = await reported(), again = blocked(), { item, settle } = await admin();
+    const until = new Date((await kept(id)).notPlacedSince! + 8 * DAY).toISOString();
+    expect(await item()).toMatchObject({ waits: { reason: "placing", until } });
+    const early = await settle(id, "delivered");
+    expect([early.status, await early.json()]).toEqual([409, expect.objectContaining({ error: expect.stringContaining(until), details: { reason: "placing", until } })]);
     await pass(id, 8 * DAY);
+    expect((await settle(id, "delivered")).status).toBe(200);
     await runInDurableObject(stub(id), (_i, state) => state.storage.setAlarm(Date.now() + HOUR));
     await alarm(id);
     again();
