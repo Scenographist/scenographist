@@ -5,6 +5,7 @@ import { EXPERIENCE_KEY, newExperience } from '../../shared/lens/experience/save
 import { PLAYBACK_SETTINGS_KEY, type Score } from '../../shared/playback/score';
 import { seconds } from '../../shared/playback/ticks';
 import { fixtureOwner } from './fixture-auth';
+import { startWalk } from './simple-studio';
 
 // Cues fired by walking (#1224). Synthetic data only; an emulated phone is not a real one.
 const rooms = [{ id: 'hall', name: 'Hall', z: 4 }, { id: 'stage', name: 'Stage', z: -2 }];
@@ -60,8 +61,7 @@ for (const phone of [false, true]) test(`walking into a room fires its cues and 
     }
     await page.goto(`/studio/${scene.id}?workspace=guided`);
     await expect(page.getByTestId('guided-scene').locator('canvas')).toHaveCount(1);
-    await page.getByRole('button', { name: 'Scene tools', exact: true }).click();
-    await page.getByRole('region', { name: 'Scene tools' }).getByRole('button', { name: 'Walk', exact: true }).click();
+    await startWalk(page);
     const walk = page.getByRole('group', { name: 'Walking the scene' }), cues = walk.getByRole('group', { name: 'Cues while walking' }), fired = cues.getByTestId('walk-cue');
     await expect(cues.getByRole('button', { name: 'Play cues' })).toBeVisible();
     const lit = await stillShot(page);
