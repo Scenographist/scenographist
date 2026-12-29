@@ -8,6 +8,7 @@ import { publishJob } from "./feed";
 import type { Env } from "../env";
 import { RECONCILIATION_REQUIRED, type Quality } from "../../shared/dress";
 import type { GenerationMessage, GenerationRequest } from "../queue";
+import type { JobState } from "../durable/GenerationJob";
 import { toJob, type JobRow } from "../db/rows";
 import { id, now } from "../lib/ids";
 import { ApiError, notFound } from "../lib/errors";
@@ -227,6 +228,33 @@ export async function retryJob(env: Env, userId: string, jobId: string) {
   return next;
 }
 
+type StoppedJob = Pick<JobState, "jobId" | "userId" | "kind" | "provider" | "sceneId" | "objectId">;
+
+/** A world shows its run's state in the scene; without this it stays "Generating". */
+async function showStopped(env: Env, job: StoppedJob, reason: string, taskId = "") {
+  await findAdapter(job.kind, job.provider)
+    ?.failed?.(env, { ...job, taskId, stage: "cancelled", quality: null, attempts: 0 }, reason)
+    .catch((e) => console.error(`Scene update after job ${job.jobId} stopped failed:`, e));
+}
+
+/**
+ * End a queued job that may not be sent, before any provider call. A row with
+ * no recorded start keeps no quote. False when the job was no longer queued.
+ */
+export async function refuseQueuedJob(env: Env, job: StoppedJob, reason: string): Promise<boolean> {
+  const time = now();
+  const ended = await env.DB.prepare(
+    `UPDATE generation_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ?,
+       cost_credits = CASE WHEN started_at IS NULL AND provider_job_id IS NULL THEN NULL ELSE cost_credits END
+     WHERE id = ? AND user_id = ? AND status = 'queued'`,
+  )
+    .bind(reason, time, time, job.jobId, job.userId)
+    .run();
+  if (!ended.meta.changes) return false;
+  await showStopped(env, job, reason);
+  return true;
+}
+
 export const DEFAULT_CANCEL_REASON = "Cancelled by the owner";
 
 /**
@@ -270,14 +298,8 @@ export async function cancelJob(
   await env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(jobId))
     .fetch("https://do/cancel", { method: "POST" })
     .catch((e) => console.error(`Cancel of ${jobId} not delivered:`, e));
-  // A world shows its run's state in the scene; without this it stays "Generating".
   if (row.provider)
-    await findAdapter(row.kind, row.provider)
-      ?.failed?.(env, {
-        jobId, userId, kind: row.kind, provider: row.provider, sceneId: row.scene_id, objectId: row.object_id,
-        taskId: row.provider_job_id ?? "", stage: "cancelled", quality: null, attempts: 0,
-      }, reason)
-      .catch((e) => console.error(`Scene update after cancel of ${jobId} failed:`, e));
+    await showStopped(env, { jobId, userId, kind: row.kind, provider: row.provider, sceneId: row.scene_id, objectId: row.object_id }, reason, row.provider_job_id ?? "");
   await settleJobCredits(env, userId, jobId);
   await publishJob(env, userId, jobId);
   return getJob(env, userId, jobId);

@@ -22,7 +22,7 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | One second later is 24 frames and 48,000 samples | Checked | Frame 24 to 48, sample 48,000 to 96,000, exactly. |
 | Take A unchanged after B | Checked | The browser test reads A's snapshot digest again at the end. A's four packages, made after B, name A's digest. |
 | Four packages tied to the right revision | Checked | Eight packages read. 26 planted faults refused, one of them a package from the other revision. |
-| Duplicate delivery, cancellation, overlap, finish order | Checked | `completion-orders` and `completion-orders-exhibition`: 100 seeded orders with all four packages, and 100 more with the architecture and engine packages. `duplicate-delivery` and `job-cancel` cover repeats and cancelling. |
+| Duplicate delivery, cancellation, overlap, finish order | Checked | `completion-orders` and `completion-orders-exhibition`: 100 seeded orders with all four packages, and 100 more with the architecture and engine packages. A package finished after midnight has the same files: its drawings show the day it was asked for. `duplicate-delivery` and `job-cancel` cover repeats and cancelling. |
 | Guided and Advanced share one scene and history | Checked | `full-second-revision.spec.ts` uses both. |
 | The same on deployed Cloudflare | Open | A deployed release and a run against it. |
 | Review of B, and a late approval on A | Checked | `second-revision.spec.ts`: a reviewer asks for changes on B, and a later approval on A does not clear them. |
@@ -64,7 +64,8 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #383 | Large scene cells, loss and recovery | Part | `frozen-cell-preview.spec.ts`, `native-world-cells`. Needs measurements on a physical device. |
 | #389 | Assemblies and STEP | Part | OpenCascade reads three occurrences of two parts and refuses six changed files. No CAD application opened them in this pass. |
 | #445 | Compiled take: fields, IDs, repeat build, corners | Checked | `native-q1-opening`, `native-frozen-take` |
-| #445 | The CPU renderer reads only the compiled take | Open | `native/render` still renders a synthetic take. |
+| #445 | The CPU still reads a compiled take, and shows the opening of takes A and B at its frozen corners | Checked | `native/render/testing/compiled-take-suite.ts`, run by `kernel-corpus.test.ts` |
+| #445 | The synthetic take is removed from `native/render` | Open | Compiled takes hold native geometry only: no rooms, exhibits, textures or proxies. Frames cannot follow a score yet. |
 
 Wall, door and window placement: 44 cases in four readers, 24 random walls with up to 499 openings, turned and tilted walls, and a wall far from the origin. A part's own origin may be at most 100 m away, and a larger value is refused.
 
@@ -86,7 +87,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #560 | Moved offline, nested layers, same file names | Checked | `portable-usdz`, `portable-handoff`, OpenUSD, OpenTimelineIO |
 | #560 | Missing, ambiguous or oversized files are held | Checked | `portable-handoff`, `portable-usdz` |
 | #560 | A visual-only return is not an editable round trip | Checked | `external-return` |
-| #560 | A real export is held by these checks | Open | Only tests and a script run `verifyPortableHandoff`. |
+| #560 | A real export is held by these checks | Checked | `exports`: five kinds of mesh stop the package and are named. FBX and USDZ copies from a provider are not read. |
 | #561 | Rename, local and outside edits, no silent delete | Checked | `external-return`, `review-return.spec.ts` |
 | #561 | Conflicts held, second import adds nothing | Checked | `external-return` |
 | #561 | A return from a real editor through the screen | Open | A person with Blender or another editor. |
@@ -114,7 +115,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #567 | Venue drift record | Open | A venue. |
 | #568 | 128 as data and as colour, materials kept | Checked | `check_usd_look.py`, `usd-look` |
 | #568 | 200 cd at 1, 2 and 4 m | Checked | `engine-portability`: 200, 50 and 12.5 lx |
-| #568 | A changed transform makes only the display proof out of date | Open | I found no test for it. |
+| #568 | A changed transform makes only the display proof out of date | Checked | `native/render/shot.test.ts`, Display proof: the masters, plan and manifest keep their digests and nothing is rendered again. Software only. No OCIO, no calibrated screen. |
 | #569 | Interruption, restarts, competing sources, seam | Checked | `playback-offline-rehearsal`: 20 restarts |
 | #569 | Second operator, venue record | Open | A person and a venue. |
 | #570 | Section kept, reissue against reprint | Checked | `print-proof` |
