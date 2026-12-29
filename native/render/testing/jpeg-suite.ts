@@ -16,7 +16,7 @@ test('JPEG textures decode to what an independent decoder gives', () => {
     const { width, height, rgb } = decodeTextureJpeg(bytes(f.jpeg)), want = bytes(f.rgb);
     assert.deepEqual([width, height, rgb.length], [f.width, f.height, want.length], name);
     const off = Array.from(rgb, (v, i) => Math.abs(v - want[i]));
-    // Two decoders may round differently at each step; 4 of 255 is the most seen over 333 files.
+    // Two decoders may round differently at each step; 4 of 255 is the most seen over 382 files.
     assert.ok(Math.max(...off) <= 4, `${name}: off by ${Math.max(...off)}`);
     assert.ok(off.reduce((a, b) => a + b, 0) / off.length < 0.6, name);
     assert.deepEqual(decodeTextureJpeg(bytes(f.jpeg)).rgb, rgb);
