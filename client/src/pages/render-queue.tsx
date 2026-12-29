@@ -28,6 +28,8 @@ import { StudioConsole } from "@/components/studio/console";
 import { StudioOutputs } from "@/components/studio/outputs";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { outcomeUnknown, serverReason } from "@/lib/request-reason";
+import { runOutcome, type NotStarted } from "@/lib/run-outcome";
 import { nothingFocused } from "@/lib/return-focus";
 import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -72,6 +74,11 @@ const cancelledAsFailed = (j: JobChild) => j.status === "failed" && j.error === 
 /** What the API retries: a failed or interrupted job that no newer job has replaced; never blocked or cancelled (#159). */
 const retryable = (j: JobChild) => (j.status === "failed" || j.status === "interrupted") && !cancelledAsFailed(j) && !j.superseded && !j.reconciliationRequired;
 const sceneKey = (g: JobSceneGroup) => g.sceneId ?? "none";
+/** The price a retry was shown with; null when it has none. */
+const retryPrice = (j: JobChild) => (j.retryCost !== null && j.provider ? { credits: j.retryCost, provider: j.provider } : null);
+const jobLabel = (j: JobChild) => j.objectName ?? j.id.slice(0, 8);
+const confirmed = (j: JobChild) => ({ id: j.id, price: retryPrice(j) });
+const NO_ANSWER = "No answer. The list shows whether it started; a job is never retried twice.";
 /** Sum of retry estimates, or null when any job has no estimate. */
 const sumCosts = (jobs: JobChild[]) =>
   jobs.every((j) => j.retryCost !== null) ? jobs.reduce<number>((s, j) => s + (j.retryCost ?? 0), 0) : null;
@@ -464,20 +471,27 @@ export default function RenderQueue() {
     (j: JobChild) =>
       setConfirm({
         action: "retry",
-        title: `Retry ${j.objectName ?? j.id.slice(0, 8)}`,
+        title: `Retry ${jobLabel(j)}`,
         cost: j.retryCost,
         run: async () => {
           // #9's single-job retry route.
-          await apiRequest("POST", `/api/jobs/${j.id}/retry`, {});
-          await client.invalidateQueries({ queryKey: ["/api/jobs/tree"] });
+          const price = retryPrice(j);
+          try {
+            await apiRequest("POST", `/api/jobs/${j.id}/retry`, price ? { prices: [price] } : {});
+          } catch (e) {
+            if (!outcomeUnknown(e)) throw e;
+            toast({ title: "Result not known yet", description: `${jobLabel(j)}: ${NO_ANSWER}`, variant: "destructive" });
+          } finally {
+            await client.invalidateQueries({ queryKey: ["/api/jobs/tree"] });
+          }
         },
       }),
-    [client],
+    [client, toast],
   );
-  // The scene route retries every failed job in the scene, including jobs a
-  // provider or kind filter hides; then retry exactly the jobs shown, so the
-  // confirmed estimate covers everything that is sent.
-  const partial = !!(filters.provider || filters.kind);
+  // Each scene is one request that names exactly the jobs shown and their
+  // prices, so the confirmed estimate covers everything that is sent. Each also
+  // names the jobs still to come, so that the first is refused when the whole run
+  // cannot be paid or a price in it changed.
   const retryScenes = useCallback(
     (groups: JobSceneGroup[], title: string) => {
       const jobs = groups.flatMap((g) => g.jobs.filter(retryable));
@@ -486,34 +500,45 @@ export default function RenderQueue() {
         title,
         cost: sumCosts(jobs),
         run: async () => {
-          let retried = 0;
-          const skipped: string[] = [];
+          const started: string[] = [], notStarted: NotStarted[] = [];
+          let left = jobs, stopped = false;
           try {
-            if (partial) {
-              for (const j of jobs) {
-                try {
-                  await apiRequest("POST", `/api/jobs/${j.id}/retry`, {});
-                  retried++;
-                } catch (e) {
-                  skipped.push(e instanceof Error ? e.message : String(e));
-                }
+            for (const g of groups) {
+              const own = g.jobs.filter(retryable);
+              if (stopped) {
+                notStarted.push(...own.map((j) => ({ objectName: jobLabel(j), reason: "The run stopped before this one." })));
+                continue;
               }
-            } else {
-              for (const g of groups) {
-                const res = await apiRequest("POST", `/api/scenes/${g.sceneId}/jobs/retry-failed`);
+              try {
+                const res = await apiRequest("POST", `/api/scenes/${g.sceneId}/jobs/retry-failed`, {
+                  jobs: own.map(confirmed),
+                  ...(left.length > own.length ? { later: left.filter((j) => !own.includes(j)).map(confirmed) } : {}),
+                });
                 const body = (await res.json()) as RetryFailedBody;
-                retried += body.retried.length;
-                skipped.push(...(body.skipped ?? []).map((s) => s.reason));
+                for (const j of own) {
+                  const skip = body.skipped?.find((s) => s.id === j.id);
+                  if (skip) notStarted.push({ objectName: jobLabel(j), reason: skip.reason });
+                  else if (body.retried.includes(j.id)) started.push(jobLabel(j));
+                }
+              } catch (e) {
+                const unknown = outcomeUnknown(e);
+                // Refused before anything started: the server's sentence is the whole answer.
+                if (!started.length && !unknown) throw e;
+                stopped = true;
+                notStarted.push(...own.map((j) => unknown
+                  ? { objectName: jobLabel(j), reason: NO_ANSWER, unknown }
+                  : { objectName: jobLabel(j), reason: serverReason((e as Error).message).replace(/ Nothing was sent or charged\.$/, "") }));
               }
+              left = left.filter((j) => !own.includes(j));
             }
           } finally {
             await client.invalidateQueries({ queryKey: ["/api/jobs/tree"] });
           }
-          if (skipped.length) throw new Error(`Retried ${retried}; skipped ${skipped.length}: ${skipped.join("; ")}`);
+          if (notStarted.length) toast({ title: started.length ? "Some jobs were not retried" : "No job was retried", description: runOutcome({ started, notStarted }), variant: "destructive" });
         },
       });
     },
-    [client, partial],
+    [client, toast],
   );
   const cancelJob = useCallback(
     (id: string, label: string) =>
@@ -848,7 +873,7 @@ export default function RenderQueue() {
                 const c = confirm;
                 setConfirm(null);
                 const refused = c?.action === "cancel" ? "Cancel refused" : "Retry refused";
-                c?.run().catch((e) => toast({ title: refused, description: e instanceof Error ? e.message : String(e), variant: "destructive" }));
+                c?.run().catch((e: Error) => toast({ title: refused, description: serverReason(e.message), variant: "destructive" }));
               }}
             >
               {confirm?.action === "cancel" ? "Cancel job" : "Retry"}

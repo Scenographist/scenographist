@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
 import compatibility from '../../evals/breakdown/compatibility.json' with { type: 'json' };
 import { fixtureOwner } from './fixture-auth';
-import { brief, chooseProject, reviewParts, readBrief, sheet } from './new-scene';
+import { brief, chooseProject, openSceneButton, readBrief, sheet } from './new-scene';
 import { briefDestinationKnown } from './brief-destination';
 
 // #6 request lifecycle through the normal Dashboard entry. The e2e Worker has no
@@ -145,7 +145,6 @@ test('without the AI binding nothing is stored; a fresh script-page paste then d
   await expect(page.getByLabel('Element 1', { exact: true })).toHaveValue('Bench');
   expect(creates.posts).toBe(2);
   expect(creates.projects[1]).toBe(creates.projects[0]);
-  await reviewParts(page);
   await page.keyboard.press('ControlOrMeta+Enter');
   await expect(page).toHaveURL(/\/studio\//);
   const sceneId = page.url().split('/studio/')[1].split(/[?#]/)[0];

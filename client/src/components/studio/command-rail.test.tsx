@@ -330,6 +330,8 @@ it("apply: a retry after a lost response reuses its operation id; a different se
     await answer({ error: "Synthetic answer" }, status);
   };
   await apply(1);
+  // Nobody knows what the first one did, so only that same request can be sent until there is an answer.
+  expect(screen.getByLabelText("regenerate Stepped platform A").getAttribute("aria-disabled")).toBe("true");
   await apply(2);
   expect(operation(2)).toBe(operation(1));
   // While the answer is not known the selection stays: another one could not tell what became of it.
@@ -362,6 +364,121 @@ it("apply: a stale preview says nothing was applied and Retry asks for a fresh o
   fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(calls).toHaveLength(3));
   expect(calls[2].body).toEqual(calls[0].body);
+});
+
+it("apply: names what did not start, keeps only that in the card, and applies it as a new command", async () => {
+  const { calls, answer, submit, applied } = controlled();
+  await submit("lower the truss");
+  await answer(proposal);
+  await screen.findByLabelText("Proposed operations");
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(2));
+  const first = calls[1].body as { guard: { operationId: string }; prices: unknown };
+  expect(first.prices).toEqual([{ credits: 30, provider: "unknown" }]);
+  await answer({
+    command: { id: "cmd_1" }, restRevision: 5, summary: "move Ring truss", takeId: "t", takeName: "Take 2",
+    notStarted: [{ index: 1, objectId: "a", objectName: "Stepped platform A", reason: "There are not enough credits for this." }],
+  }, 201);
+  expect(applied).toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toBe("Started: Ring truss. Not started: Stepped platform A (There are not enough credits for this).");
+  expect(screen.queryByLabelText("move Ring truss")).toBeNull();
+  expect(screen.getByLabelText("regenerate Stepped platform A")).toHaveProperty("checked", true);
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(3));
+  const second = calls[2].body as { calls: { tool: string }[]; guard: { operationId: string; baseRevision: number } };
+  expect(second.calls.map((c) => c.tool)).toEqual(["regenerate"]);
+  expect(second.guard.baseRevision).toBe(5);
+  expect(second.guard.operationId).not.toBe(first.guard.operationId);
+});
+
+it("apply: does not offer again what may have started", async () => {
+  const { calls, answer, submit } = controlled();
+  await submit("lower the truss");
+  await answer(proposal);
+  await screen.findByLabelText("Proposed operations");
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(2));
+  await answer({
+    command: { id: "cmd_1" }, restRevision: 5, summary: "", takeId: null, takeName: null,
+    notStarted: [{ index: 1, objectId: "a", objectName: "Stepped platform A", reason: "It could not be checked whether this started.", unknown: true }],
+  }, 201);
+  expect(screen.getByRole("alert").textContent).toContain("Not known: Stepped platform A");
+  expect(screen.queryByLabelText("Proposed operations")).toBeNull();
+});
+
+it("apply: shows a changed price in the card, and sends that one when applied again", async () => {
+  const { calls, answer, submit } = controlled();
+  await submit("lower the truss");
+  await answer(proposal);
+  await screen.findByLabelText("Proposed operations");
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(2));
+  await answer({ error: "The price or its provider changed.", details: { reason: "price_changed", credits: 40, prices: [{ credits: 40, provider: "tripo" }] } }, 409);
+  expect(screen.getByRole("alert").textContent).toContain("changed");
+  expect(screen.getByText("40 credits · tripo")).toBeTruthy();
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(3));
+  expect((calls[2].body as { prices: unknown }).prices).toEqual([{ credits: 40, provider: "tripo" }]);
+});
+
+it("apply: a paid command without an answer says how to see what started", async () => {
+  const { calls, answer, submit } = controlled();
+  await submit("lower the truss");
+  await answer(proposal);
+  await screen.findByLabelText("Proposed operations");
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(2));
+  await answer("", 502);
+  expect(screen.getByRole("alert").textContent).toContain("Apply again to see what started. Nothing is started or paid twice.");
+});
+
+it("apply: without a known result, sends the same request again whatever was ticked or typed since", async () => {
+  const { calls, answer, submit, applied, input } = controlled();
+  await submit("lower the truss");
+  await answer(proposal);
+  await screen.findByLabelText("Proposed operations");
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(2));
+  // Unticked while the answer was on its way.
+  fireEvent.click(screen.getByLabelText("move Ring truss"));
+  await answer("", 502);
+  expect(screen.getByLabelText("move Ring truss")).toHaveProperty("checked", true);
+  fireEvent.change(input, { target: { value: "raise platform A" } });
+  fireEvent.submit(input.closest("form")!);
+  expect(calls).toHaveLength(2);
+  expect(screen.getByRole("alert").textContent).toContain("Apply again to see its result, or discard it first");
+  fireEvent.keyDown(screen.getByLabelText("Command"), { key: "Escape" });
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(3));
+  expect(calls[2].body).toEqual(calls[1].body);
+  // Still being started is no result either.
+  await answer({ error: "This is still being started.", details: { reason: "in_progress" } }, 409);
+  // Not `disabled`, which would drop the focus: a click does nothing.
+  expect(screen.getByLabelText("move Ring truss").getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(screen.getByLabelText("move Ring truss"));
+  expect(screen.getByLabelText("move Ring truss")).toHaveProperty("checked", true);
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(4));
+  expect(calls[3].body).toEqual(calls[1].body);
+  await answer({ command: { id: "cmd_1" }, summary: "", takeId: "t", takeName: "Take 2" });
+  expect(applied).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(input.value).toBe("raise platform A");
+});
+
+it("apply: discarding a command without a known result says that it may have been carried out", async () => {
+  const { calls, answer, submit } = controlled();
+  await submit("lower the truss");
+  await answer(proposal);
+  await screen.findByLabelText("Proposed operations");
+  fireEvent.click(screen.getByText("Apply selected"));
+  await waitFor(() => expect(calls).toHaveLength(2));
+  await answer("", 502);
+  fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+  expect(screen.queryByLabelText("Proposed operations")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("may have been carried out");
+  await submit("raise platform A");
+  expect(calls).toHaveLength(3);
 });
 
 it("apply: a refusal that is not a stale preview keeps its own reason", async () => {
@@ -799,6 +916,54 @@ it("bar: choosing one of several objects keeps the focus in the bar", async () =
   fireEvent.click(button("Stepped platform A"));
   await answer(one);
   expect(document.activeElement).toBe(screen.getByTestId("ask-status"));
+});
+
+it("bar: a part that did not start stays in the card, also when the answer comes to another layout", async () => {
+  for (const variant of ["bar", "overlay"] as const) {
+    const { ask, button, answer, calls, applied, set, said } = openBar();
+    await ask("lower the truss", { ...proposal, rows: [proposal.rows[0], proposal.rows[1]] });
+    fireEvent.click(button(/^Apply/));
+    set({ variant });
+    await answer({ ...applyReply, restRevision: 5, notStarted: [{ index: 1, objectId: "a", objectName: "Stepped platform A", reason: "Not enough credits." }] });
+    expect(applied).toHaveLength(1);
+    expect(screen.getByRole("alert").textContent).toContain("Started: Ring truss. Not started: Stepped platform A (Not enough credits).");
+    expect(screen.queryByLabelText("move Ring truss")).toBeNull();
+    set({ variant: "bar", scene: { ...scene, revision: 5 } });
+    expect(said()).toContain("This part did not start.");
+    fireEvent.click(button(/^Apply/));
+    await waitFor(() => expect(calls).toHaveLength(3));
+    expect(calls[2].body.guard).toMatchObject({ baseRevision: 5 });
+    expect(calls[2].body.guard!.operationId).not.toBe(calls[1].body.guard!.operationId);
+    cleanup();
+  }
+});
+
+it("bar: a changed price that is answered to another layout stands in the card there", async () => {
+  const { ask, button, answer, calls, set } = openBar();
+  await ask("regenerate platform A", { ...proposal, rows: [proposal.rows[1]] });
+  fireEvent.click(button(/^Apply/));
+  set({ variant: "overlay" });
+  await answer({ error: "The price or its provider changed.", details: { reason: "price_changed", credits: 40, prices: [{ credits: 40, provider: "tripo" }] } }, 409);
+  expect(screen.getByText("40 credits · tripo")).toBeTruthy();
+  fireEvent.click(button(/^Apply/));
+  await waitFor(() => expect(calls).toHaveLength(3));
+  expect(calls[2].body).toMatchObject({ prices: [{ credits: 40, provider: "tripo" }] });
+});
+
+it("bar: without a known result nothing else can be asked, and too few credits is a result", async () => {
+  const { ask, button, answer, calls, input, said } = openBar();
+  await ask("regenerate platform A", { ...proposal, rows: [proposal.rows[1]] });
+  fireEvent.click(button(/^Apply/));
+  await answer({ error: "It could not be checked whether this started.", details: { reason: "unconfirmed" } }, 503);
+  fireEvent.change(input(), { target: { value: "raise platform A" } });
+  fireEvent.submit(input().closest("form")!);
+  expect(calls).toHaveLength(2);
+  expect(screen.getByRole("alert").textContent).toContain("or close it first");
+  fireEvent.click(button(/^Apply/));
+  await answer({ error: "There are not enough credits for this.", details: { reason: "insufficient" } }, 402);
+  expect(said()).toBe("Preview. Nothing has changed yet.");
+  fireEvent.submit(input().closest("form")!);
+  await waitFor(() => expect(calls).toHaveLength(4));
 });
 
 it("bar: without a connection it sends nothing, says why, and keeps the text and the proposal", async () => {

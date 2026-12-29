@@ -225,7 +225,7 @@ it("never reserves more than the balance for requests at the same moment", async
 it("refuses a whole run before its first job when the balance cannot cover it", async () => {
   expect((await edit(user, sceneId, [{ type: "add", object: primitive("platform", "second", { position: { x: 5, y: 0.5, z: 0 } }) }])).status).toBe(200);
   await fund(user, PRICE * 2 - 1);
-  const run = () => requestAs(user, `/api/scenes/${sceneId}/dress-all`, json("POST", { objects: ["deck", "second"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo" })) }));
+  const run = () => requestAs(user, `/api/scenes/${sceneId}/dress-all`, json("POST", { objects: ["deck", "second"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo" })), prices: Array(2).fill({ credits: 5, provider: "tripo" }) }));
   expect((await run()).status).toBe(402);
   expect([await jobs(), await reservations()]).toEqual([0, 0]);
   await fund(user, PRICE * 2);

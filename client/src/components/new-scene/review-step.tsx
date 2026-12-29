@@ -25,11 +25,13 @@ export function PriceAlert({ parts: { assistanceAvailable, priceQuery } }: { par
 }
 
 /** What was given, what is missing and what each way on costs. Opening it sends nothing. */
-export function ReviewStep({ form, creation, parts, uploading, heading, blankNote, error, onBack }: {
+export function ReviewStep({ form, creation, parts, uploading, heard, heading, blankNote, error, onBack }: {
   form: SceneForm;
   creation: ReturnType<typeof useSceneCreation>;
   parts: PartsDraft;
   uploading: boolean;
+  /** Words heard and not added to the brief. */
+  heard?: string;
   heading: RefObject<HTMLHeadingElement>;
   blankNote: string;
   error: ReactNode;
@@ -37,7 +39,7 @@ export function ReviewStep({ form, creation, parts, uploading, heading, blankNot
 }) {
   const id = useId();
   const {
-    units, brief, projects, destination, destinationId, destinationReady, destinationMissing, newProjectTitle, discipline, references,
+    units, brief, projects, destination, destinationId, destinationReady, destinationMissing, newProjectTitle, discipline, references, pictureName,
     given, roomSize, setSize, template, emptySize, sizeRefusal, partsSizeRefusal, freeRequest, busy,
   } = form;
   const { price, priceQuery, priceReady, assistanceAvailable, assistanceReason, assistanceRead, startedList } = parts;
@@ -127,8 +129,9 @@ export function ReviewStep({ form, creation, parts, uploading, heading, blankNot
         ? <div role="region" aria-label="Your words" tabIndex={0} className="max-h-48 overflow-y-auto whitespace-pre-wrap">{brief}</div> : "Nothing yet",
       fate: !brief.trim() ? "There is nothing to keep with the scene."
         : `${readers.length ? `Read ${readers.join("; ")}.` : "Nothing reads them."} They are kept with the scene, for you only.` },
+    ...(heard ? [{ name: "From your voice", what: heard, fate: "Not in the brief yet. Go back to the brief to add it." }] : []),
     ...references.map((key, i) => ({
-      name: `Picture ${i + 1}`, what: <img alt={`Picture ${i + 1}`} className="h-12 w-12 object-cover" src={`/api/assets/${key}`} />,
+      name: `Picture ${i + 1}`, what: <><img alt={pictureName(key)} className="h-14 w-20 rounded bg-white object-contain" src={`/api/assets/${key}`} />{pictureName(key)}</>,
       fate: reads && price?.readsImages ? "Read only if you press Read the brief. Not added to the scene." : "Not read, and not added to the scene.",
     })),
   ];
