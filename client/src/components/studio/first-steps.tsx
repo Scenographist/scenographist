@@ -38,7 +38,7 @@ export function useFirstSteps(account: string | null | undefined, sceneId: strin
   const hide = useCallback((hidden: boolean) => { if (steps) save({ ...steps, hidden }); }, [steps, save]);
   const own = steps?.sceneId === sceneId ? steps : null;
   const show = useCallback(() => hide(false), [hide]), can = useCallback(() => guided && !!own?.hidden, [guided, own?.hidden]);
-  useShortcut({ id: "studio-first-steps", label: "Guided: show the first scene steps", key: "", run: show, enabled: can });
+  useShortcut({ id: "studio-first-steps", label: "Studio: show the first scene steps", key: "", run: show, enabled: can });
   return { steps: own, hide };
 }
 export type FirstStepsState = ReturnType<typeof useFirstSteps>;
@@ -64,7 +64,7 @@ export function FirstStepsStrip({ said: place = null, steps, mobile, empty, canU
     if (steps.done.length > said.current) setSpoken(next ? `First scene, ${count} done. Next: ${text[next][0]}.` : "First scene steps done.");
     said.current = steps.done.length;
   }, [steps.done.length]);
-  const touch = mobile ? "min-h-11" : "h-7";
+  const touch = mobile ? "min-h-11" : "h-7 touch:h-11";
   return (
     <section aria-label="First scene steps" data-testid="first-steps" className={cn("text-xs", mobile ? "rounded-md border p-1" : "border-b bg-card px-3 py-1")}>
       {place && createPortal(<p className="sr-only" role="status" data-testid="first-steps-said">{spoken}</p>, place)}

@@ -99,12 +99,12 @@ Apply and undo guards (#552):
   since, or an added object was edited or given children, the whole undo is
   refused with the objects named, and the later edit is kept.
 
-The ask bar and one Undo (Guided, 1024 px and up):
+The ask bar and one Undo (the simple Studio):
 
 - Guided has the same rail as a bar under the scene. One free change is a single
   line with Reject and Apply. Several changes, or any paid one, keep the list, with
-  the cost beside Apply. It is not on a phone or a tablet, where Guided has no height
-  for it, nor in Field.
+  the cost beside Apply. On a phone the same bar is in a sheet. It is not in Field.
+- Without a connection it sends nothing and says so; the text and the proposal stay.
 - The page keeps the typed text, the proposal and the checked rows while the layout
   changes, in memory and for one scene. A reload loses them.
 - When the scene moves past the revision a preview was checked against, the bar says

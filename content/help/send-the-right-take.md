@@ -15,8 +15,8 @@ A take is a saved copy of the scene. A review link always shows one take, and la
 
 ## Send it
 
-1. Open **Takes**. In Guided it is in **Precision** or, on a phone, in **Scene tools**. If you want your newest edits in the link, press **Save take** first.
-2. Open **Share**. In Guided it is at the top or, on a phone, in **Scene tools**.
+1. Open **Takes**. In the simple Studio it is **Takes and history**, in **Precision** or, on a phone, in **Scene tools**. If you want your newest edits in the link, press **Save take** first.
+2. Open **Share**. In the simple Studio it is at the top or, on a phone, in **Scene tools**.
 3. Check the **Take** list. It starts on the current take, and marks the current, approved and latest ones.
 4. Choose **View** or **Comment and decide**, when the link expires, and a password if you want one.
 5. Press **Create link** and copy it. The link is shown only once.
