@@ -12,7 +12,7 @@ import { makeGlb } from "./fixtures/parts-glb";
 import { proposeCadPart } from "../../shared/cad-part";
 import type { CadApplyReceipt } from "../../shared/native-cad/saved";
 import { handleGenerationBatch, type GenerationMessage } from "../queue";
-import { sweepJobCredits } from "../services/job-credits";
+import { returnJobCredits, sweepJobCredits } from "../services/job-credits";
 import { priceTable, spendCeiling, studioJobs, type PriceRow } from "../services/pricing";
 import { writeScene } from "../services/scene";
 import { overrideProvider } from "../services/providers";
@@ -467,6 +467,20 @@ describe("a split the scene can never take", () => {
   });
 });
 
+const DAY = 24 * HOUR;
+const stub = (id: string) => env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(id));
+type Kept = { notPlacedSince?: number; waitingSince?: number; returning?: boolean };
+const kept = (id: string) => runInDurableObject(stub(id), async (_i, state) => (await state.storage.get<Kept>("job"))!);
+/** Let the job's own clock run: everything it noted was this much earlier. */
+const pass = (id: string, ms: number) => runInDurableObject(stub(id), async (_i, state) => {
+  const job = (await state.storage.get<Kept>("job"))!;
+  if (job.notPlacedSince) job.notPlacedSince -= ms;
+  if (job.waitingSince) job.waitingSince -= ms;
+  await state.storage.put("job", job);
+});
+/** One hourly sweep and the try it starts. */
+const hourly = async (id: string) => { await sweep(); await alarm(id); };
+
 describe("a result reported as not in the scene", () => {
   const reported = async (earlierRelease = false) => {
     const made = await world(), again = sceneAnswers((path, real) => generated(real, path));
@@ -501,5 +515,165 @@ describe("a result reported as not in the scene", () => {
     await env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - 7200").run();
     const list = await (await requestAs(admin, "/api/admin/credits/held")).json();
     expect(list).toMatchObject({ count: 1, items: [{ jobId: id, reserved: WORLD, notPlaced: true }] });
+  });
+
+  const admin = async () => {
+    await env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - 7200").run();
+    const who = await makeSuperAdmin(await registerUser("return-admin@example.test"), "sub-return");
+    return {
+      item: async () => ((await (await requestAs(who, "/api/admin/credits/held")).json()) as { items: { returnsAt?: string | null; returnPaused?: boolean }[] }).items[0],
+      settle: (id: string, outcome: string) => requestAs(who, "/api/admin/credits/settle", json("POST", { userId: user.id, jobId: id, outcome, evidence: "Checked the provider log" })),
+    };
+  };
+  const RETURNED = { status: "failed", error: expect.stringContaining("its credits were returned"), r2_key: null, output_keys: "[]" };
+  const blocked = () => sceneAnswers((path, real) => generated(real, path));
+
+  it.each([false, true])("gives the credits back after 7 days of failed tries, once, and keeps no file (left by an earlier release: %s)", async (earlier) => {
+    const { id, worldId } = await reported(earlier), again = blocked(), { item } = await admin();
+    const due = (await kept(id)).notPlacedSince! + 7 * DAY;
+    expect(await item()).toMatchObject({ returnsAt: new Date(due).toISOString(), returnPaused: false });
+    await pass(id, 7 * DAY - HOUR);
+    await hourly(id); await alarm(id);
+    expect([(await row(id))!.status, await balance(), (await files(id)).length > 0]).toEqual(["succeeded", held(WORLD), true]);
+    await pass(id, HOUR);
+    // The last try, and then the return.
+    await hourly(id);
+    expect([(await row(id))!.status, await balance()]).toEqual(["succeeded", held(WORLD)]);
+    again();
+    await Promise.all([alarm(id), sweep(), sweep()]);
+    expect([await row(id), await files(id), await balance(), await incurred(id)]).toEqual([RETURNED, [], free, WORLD]);
+    await hourly(id);
+    expect([await balance(), await incurred(id), (await object(worldId)).params.state, await item()]).toEqual([free, WORLD, "failed", undefined]);
+    expect(await runInDurableObject(stub(id), async (_i, state) => [...(await state.storage.list()).keys()])).toEqual([]);
+  });
+
+  it("gives the credits back for a World that was replaced, and leaves the new one alone", async () => {
+    const { id, worldId } = await reported();
+    await alarm((await world({ worldId, prompt: "a harbour" })).id);
+    const before = await scene();
+    await pass(id, 7 * DAY);
+    await hourly(id); await alarm(id);
+    expect([await row(id), await files(id), await balance(), await incurred(id), await scene()]).toEqual([RETURNED, [], paid(WORLD), WORLD, before]);
+  });
+
+  it("charges the last try when it succeeds", async () => {
+    const { id, worldId } = await reported();
+    await pass(id, 8 * DAY);
+    await hourly(id);
+    expect([(await object(worldId)).params.state, await balance()]).toEqual(["succeeded", paid(WORLD)]);
+  });
+
+  it("charges the last try when it arrived and its answer was lost, also when the person undid it since", async () => {
+    const { id, worldId } = await reported(), again = answerLost();
+    await pass(id, 8 * DAY);
+    await hourly(id);
+    again();
+    expect(await balance()).toEqual(held(WORLD));
+    await change({ type: "remove", id: worldId });
+    await hourly(id);
+    expect([(await row(id))!.status, (await files(id)).length > 0, await balance()]).toEqual(["succeeded", true, paid(WORLD)]);
+  });
+
+  it("charges a last try whose write reached the scene only after the job had looked", async () => {
+    const { id } = await reported(), again = blocked();
+    await pass(id, 7 * DAY);
+    await hourly(id);
+    again();
+    expect((await kept(id)).returning).toBe(true);
+    await env.DB.prepare("UPDATE scenes SET graph = json_set(graph, '$.settings.reference', ?) WHERE id = ?").bind((await row(id))!.r2_key, sceneId).run();
+    await alarm(id);
+    expect([(await row(id))!.status, (await files(id)).length > 0, await balance()]).toEqual(["succeeded", true, paid(WORLD)]);
+  });
+
+  it.each(["take", "other scene"])("never gives them back, or removes a file, when it is in a %s", async (where) => {
+    const { id } = await reported(), key = (await row(id))!.r2_key!;
+    if (where === "take") {
+      expect((await requestAs(user, `/api/scenes/${sceneId}/takes`, json("POST", {}))).status).toBe(201);
+      await env.DB.prepare("UPDATE takes SET snapshot = json_set(snapshot, '$.settings.reference', ?)").bind(key).run();
+    } else await env.DB.prepare("UPDATE scenes SET graph = json_set(graph, '$.settings.reference', ?), deleted_at = ? WHERE id = ?")
+      .bind(key, new Date().toISOString(), (await createScene(user)).id).run();
+    const again = blocked();
+    await pass(id, 30 * DAY);
+    await hourly(id); await alarm(id);
+    again();
+    expect([(await row(id))!.status, await env.BUCKET.head(key)]).toEqual(["succeeded", expect.anything()]);
+    // In a take of its own scene it had arrived, and is charged. Anywhere else an admin decides.
+    expect(await balance()).toEqual(where === "take" ? paid(WORLD) : held(WORLD));
+  });
+
+  it("does not count the time in Recently deleted, and still delivers after a restore", async () => {
+    const { id, worldId } = await reported(), { item } = await admin();
+    await pass(id, 6 * DAY);
+    expect((await requestAs(user, `/api/scenes/${sceneId}`, { method: "DELETE" })).status).toBe(204);
+    await hourly(id);
+    await pass(id, 20 * DAY);
+    await hourly(id); await alarm(id);
+    expect([(await row(id))!.status, await balance(), await item()]).toEqual(["succeeded", held(WORLD), expect.objectContaining({ returnsAt: null, returnPaused: true })]);
+    expect((await requestAs(user, `/api/deleted/scenes/${sceneId}/restore`, { method: "POST" })).status).toBe(204);
+    // About one day is left, not none.
+    const left = (at: number) => Math.round((at - Date.now()) / HOUR);
+    expect(left(Date.parse((await item()).returnsAt!))).toBe(24);
+    const again = blocked();
+    await hourly(id); await alarm(id);
+    again();
+    expect([left((await kept(id)).notPlacedSince! + 7 * DAY), await balance()]).toEqual([24, held(WORLD)]);
+    await hourly(id);
+    expect([(await object(worldId)).params.state, await balance()]).toEqual(["succeeded", paid(WORLD)]);
+  });
+
+  it("gives nothing back when the scene was deleted after the last try", async () => {
+    const { id } = await reported(), again = blocked();
+    await pass(id, 7 * DAY);
+    await hourly(id);
+    again();
+    expect((await kept(id)).returning).toBe(true);
+    expect((await requestAs(user, `/api/scenes/${sceneId}`, { method: "DELETE" })).status).toBe(204);
+    await alarm(id);
+    expect([(await row(id))!.status, (await files(id)).length > 0, await balance()]).toEqual(["succeeded", true, held(WORLD)]);
+  });
+
+  it.each(["delivered", "made-not-delivered"])("has one settlement when an admin says %s at the moment the credits go back", async (outcome) => {
+    const { id } = await reported(), again = blocked(), { settle } = await admin();
+    await pass(id, 7 * DAY);
+    await hourly(id);
+    const [answer] = await Promise.all([settle(id, outcome), alarm(id), sweep()]);
+    await sweep(); await alarm(id);
+    again();
+    const charged = answer.ok && outcome === "delivered";
+    expect([200, 409]).toContain(answer.status);
+    expect([await balance(), await incurred(id)]).toEqual([charged ? paid(WORLD) : free, WORLD]);
+    // Whoever settled: a charged result keeps its files, a returned one has none.
+    expect([(await row(id))!.status, (await files(id)).length > 0]).toEqual(answer.ok ? ["succeeded", true] : ["failed", false]);
+  });
+
+  it("lets an admin settle earlier, and changes nothing afterwards", async () => {
+    const { id } = await reported(), again = blocked(), { settle } = await admin();
+    expect((await settle(id, "delivered")).status).toBe(200);
+    await pass(id, 8 * DAY);
+    await runInDurableObject(stub(id), (_i, state) => state.storage.setAlarm(Date.now() + HOUR));
+    await alarm(id);
+    again();
+    expect([await alarm(id), (await row(id))!.status, (await files(id)).length > 0, await balance()]).toEqual([false, "succeeded", true, paid(WORLD)]);
+  });
+
+  it("gives nothing back for a job that is still being made, or that was charged", async () => {
+    const { id } = await world();
+    expect([await returnJobCredits(env, user.id, id, "synthetic"), (await row(id))!.status, await balance()]).toEqual([false, "running", held(WORLD)]);
+    await alarm(id);
+    expect([await returnJobCredits(env, user.id, id, "synthetic"), (await row(id))!.status, await balance()]).toEqual([false, "succeeded", paid(WORLD)]);
+  });
+
+  it("removes the files and settles once when the answer to the settlement is lost", async () => {
+    const { id } = await reported(), again = blocked();
+    await pass(id, 7 * DAY);
+    await hourly(id);
+    const batch = env.DB.batch.bind(env.DB);
+    const lost = vi.spyOn(env.DB, "batch").mockImplementationOnce(async (statements) => { await batch(statements); throw new Error("The answer was lost"); });
+    await alarm(id);
+    lost.mockRestore();
+    expect([await row(id), await balance()]).toEqual([RETURNED, free]);
+    await alarm(id); await alarm(id);
+    again();
+    expect([await files(id), await balance(), await incurred(id), await alarm(id)]).toEqual([[], free, WORLD, false]);
   });
 });
