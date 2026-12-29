@@ -119,8 +119,8 @@ export async function sendStripeEvent(event: object, headers: Record<string, str
   return request("/api/stripe/webhook", { method: "POST", headers: { "Content-Type": "application/json", "stripe-signature": `t=${timestamp},v1=${signature}`, ...headers }, body });
 }
 
-/** Make reservations look older: all of them, or one. Neither their date nor a settled one can change, so the guards are lifted for this statement only. */
-export async function ageReservations(seconds: number, jobId: string | null = null): Promise<void> {
+/** Make reservations look older, or without a date (null): all of them, or one. Neither their date nor a settled one can change, so the guards are lifted for this statement only. */
+export async function ageReservations(seconds: number | null, jobId: string | null = null): Promise<void> {
   const guards = ["credit_reservation_final", "credit_reservation_agreed"];
   await env.DB.batch([
     ...guards.map((name) => env.DB.prepare(`DROP TRIGGER ${name}`)),
