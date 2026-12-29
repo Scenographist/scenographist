@@ -58,6 +58,8 @@ export async function startBillingCheckout(
       if (previous.data.credentialDigest !== credentialDigest) throw unreadable();
       if (previous.data.expiresAt > clock) {
         if (previous.data.priceId !== input.priceId) throw pending();
+        // The plan may have been withdrawn since: do not hand its payment page out again.
+        await validatePrice();
         attempt = previous.data;
         validator = object!.etag;
         break;

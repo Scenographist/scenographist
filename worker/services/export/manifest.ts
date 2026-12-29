@@ -46,6 +46,15 @@ export async function loadExtras(ctx: ExportContext, kind: PackKind) {
   return extras;
 }
 
+/** Provider copies whose file references the export check cannot follow (#560), or not in every case. */
+export function uncheckedCopies(files: Pick<PlannedFile, "writer">[]): string[] {
+  const count = (writer: string) => files.filter((f) => f.writer === writer).length;
+  const fbx = count("models-fbx"), usdz = count("models-usdz"), out: string[] = [];
+  if (fbx) out.push(`${fbx} FBX ${fbx === 1 ? "copy is" : "copies are"} as the generation provider returned ${fbx === 1 ? "it" : "them"}, and ${fbx === 1 ? "its" : "their"} links to textures are not checked. If a texture is missing, use the GLB of the same object.`);
+  if (usdz) out.push(`${usdz} USDZ ${usdz === 1 ? "copy is" : "copies are"} as the generation provider returned ${usdz === 1 ? "it" : "them"}. Links in binary USD layers are not checked, so open ${usdz === 1 ? "it" : "each one"} before you send the package.`);
+  return out;
+}
+
 export function blockoutWarning(scene: Scene, kind?:PackKind): string | null {
   const objects = drawnObjects(scene).filter((o) => o.status === "blockout"), n=objects.length;
   if (!n) return null;
@@ -156,6 +165,7 @@ export function planPackage(
     warnings.push(
       `${boxed.length} generated ${boxed.length === 1 ? "object is" : "objects are"} written as nominal bounding boxes marked visual only; no generated mesh is written`,
     );
+  warnings.push(...uncheckedCopies(files));
   warnings.push(...timedOmissions(scene, files.some((f) => f.writer === TIMING_WRITER)));
   if (!drawnObjects(scene).length) warnings.push("The scene has no visible objects");
   return {
