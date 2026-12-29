@@ -23,8 +23,8 @@ other recipes run against a synthetic take and local adapters.
 
 | Need | Owner | Status | Here |
 | --- | --- | --- | --- |
-| Compiled take | #374, #445 | published, native geometry only | `compiled-take.ts` |
-| Rooms, exhibits, textures and proxies in a take | #374, #445 | not in the compiled take yet | `take-manifest.ts`, contract `local-adapter:a1-take-manifest/0` (read only) |
+| Compiled take, v1 and v2 | #374, #445 | published | `compiled-take.ts`, and `scene-objects.ts` for the objects of v2 |
+| Uploaded meshes, textures, score tracks and manual cues in a take | #374, #445 | not read from a compiled take yet | `take-manifest.ts`, contract `local-adapter:a1-take-manifest/0` (read only) |
 | Release gate and validated storage (A2) | S05 | unpublished | `release.ts`, a `ReleaseGate` port with `LocalReleaseGate` |
 | Claim, lease, settlement (F1, F2, F7) | S06, #376 #381 | unpublished | the agent's `MockControlPlane` |
 | Score clock and ticks (T1) | S09, #380 | merged (#397) | `timebase.ts` re-exports `shared/playback/ticks`; tracks still sampled locally (#392) |
@@ -57,7 +57,9 @@ Missing or corrupt inputs name the affected asset.
 - The camera uses the lens, sensor and all three rotations. A picture whose shape is not the camera's aspect is refused.
 - A light uses its lumens, level, beam and field angles, colour and colour temperature. The candela figure is the planning estimate of `shared/lens/stage/light.ts`, not photometry.
 - Stage lights are bright. `exposure` scales the light before the display transform, and is recorded. There is no automatic exposure.
-- **`notShown` lists what the picture leaves out:** a light whose output is not known, a gobo, metal, and the score's cues.
+- In a `v2` take, walls are drawn with their doors and windows cut out, and platforms, columns, volumes and ramps in their saved shape. Any other kind is a box of its saved size, and is listed in `notShown`.
+- An object whose picture is an uploaded or generated file is a stand-in, `object:<id>`. So is one the designer froze as a box. A still refuses it, unless a preview approves it.
+- **`notShown` lists what the picture leaves out:** a light whose output is not known, a gobo, metal, a scanned world, a cable, and the score's cues.
 - Frames of a take that has a score are refused, and so is `light.direct@1` for a light with a beam.
 
 There are no shadows, reflections or bounced light, for either kind of take.
