@@ -4,8 +4,9 @@
  * Two things this fixes versus the Express version:
  *
  *  1. That limiter kept counters in a per-process Map, so they reset on every
- *     restart and were not shared across instances. These bindings are enforced
- *     at the edge across every colo.
+ *     restart. These bindings survive one. Each Cloudflare location counts for
+ *     itself and not to the unit, so they slow abuse down; they are not an
+ *     exact quota. An exact limit is counted in the database.
  *  2. It derived the client IP from the `X-Forwarded-For` header, which a
  *     client can simply set to a fresh value per request to get a new bucket.
  *     `cf-connecting-ip` is stamped by Cloudflare itself and cannot be spoofed
@@ -14,6 +15,7 @@
  * Authenticated requests are keyed by user id so one abusive account cannot
  * exhaust the budget for everyone behind a shared NAT, and vice versa.
  */
+import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import type { AppEnv, Env } from "../env";
 import { serviceUnavailable, tooManyRequests } from "../lib/errors";
@@ -30,9 +32,9 @@ export type LimiterName =
 
 /**
  * Prefixes that never spend the global RL_DEFAULT budget; each applies its own
- * limiter instead (review links key by link id + IP, MCP by user).
+ * limiter instead (review links key by link id + IP, MCP and the live channel by user).
  */
-export const DEFAULT_LIMIT_EXEMPT = ["/api/review/", "/api/mcp"];
+export const DEFAULT_LIMIT_EXEMPT = ["/api/review/", "/api/mcp", "/api/feed"];
 
 export function exemptFromDefaultLimit(pathname: string) {
   return DEFAULT_LIMIT_EXEMPT.some(
@@ -42,38 +44,53 @@ export function exemptFromDefaultLimit(pathname: string) {
   );
 }
 
-export function rateLimit(binding: LimiterName) {
+/** The window of every limiter in wrangler.toml. After it, a request has room again. */
+export const PERIOD_SECONDS = 60;
+
+/**
+ * `scope` gives a route its own counters inside a shared limiter, so it has
+ * the limiter's rate without spending the budget of the routes that share it.
+ */
+export function rateLimit(binding: LimiterName, scope?: string) {
   return createMiddleware<AppEnv>(async (c, next) => {
-    const limiter = c.env[binding as keyof Env] as Env["RL_DEFAULT"] | undefined;
-
-    // Local and test configurations may run without the binding. In production
-    // a missing one is a release mistake: refuse rather than run without a limit.
-    if (!limiter?.limit) {
-      if (c.env.ENVIRONMENT === "production") {
-        console.error(`Rate limiter ${binding} is not bound`);
-        throw serviceUnavailable("This is not available right now. Please try again later.");
-      }
-      return next();
-    }
-
-    const userId = c.get("userId");
-    const review = c.get("review");
-    const ip = c.req.header("cf-connecting-ip") ?? "unknown";
-    // Review links: reviewers behind one address share a link, so key by the
-    // link and the address together rather than by address alone.
-    const key = review
-      ? `link:${review.linkId}:ip:${ip}`
-      : userId
-        ? `user:${userId}`
-        : `ip:${ip}`;
-
-    const { success } = await limiter.limit({ key: `${binding}:${key}` });
-    if (!success) {
-      // Counted by limiter name only (#127); the key never leaves this function.
-      recordAuthEvent(c, `rate_limited.${binding}`);
-      throw tooManyRequests();
-    }
-
+    await countRequest(c, binding, scope);
     await next();
   });
+}
+
+/** Count this request, or refuse it. For a route that only knows later whether the limit applies. */
+export async function countRequest(c: Context<AppEnv>, binding: LimiterName, scope?: string) {
+  const limiter = c.env[binding as keyof Env] as Env["RL_DEFAULT"] | undefined;
+
+  // Only local development and tests may run without the binding. Anywhere else a
+  // missing one is a release mistake: refuse rather than run without a limit.
+  if (!limiter?.limit) {
+    if (!["development", "test"].includes(c.env.ENVIRONMENT)) {
+      console.error(`Rate limiter ${binding} is not bound`);
+      throw serviceUnavailable("This is not available right now. Please try again later.");
+    }
+    return;
+  }
+
+  const userId = c.get("userId");
+  const review = c.get("review");
+  const ip = c.req.header("cf-connecting-ip") ?? "unknown";
+  // Review links: reviewers behind one address share a link, so key by the
+  // link and the address together rather than by address alone.
+  const key = review
+    ? `link:${review.linkId}:ip:${ip}`
+    : userId
+      ? `user:${userId}`
+      : `ip:${ip}`;
+
+  const { success } = await limiter.limit({ key: `${binding}:${scope ? `${scope}:` : ""}${key}` });
+  if (!success) {
+    // Counted by limiter name only (#127); the key never leaves this function.
+    c.header("Retry-After", String(PERIOD_SECONDS));
+    // A scoped route is not counted: the count would read as the routes it
+    // shares the limiter with (the admin overview shows RL_AUTH as refused
+    // sign-ins), and the table accepts no other names.
+    if (!scope) recordAuthEvent(c, `rate_limited.${binding}`);
+    throw tooManyRequests();
+  }
 }

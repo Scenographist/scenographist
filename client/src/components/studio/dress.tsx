@@ -19,10 +19,11 @@ import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { objectBox } from "@shared/scene";
 import { uploadFailure } from "@/lib/upload-failure";
 import { apiRequest } from "@/lib/queryClient";
-import { paidRequest } from "@/lib/paid-request";
-import { serverReason } from "@/lib/request-reason";
+import { outcomeUnknown, serverReason } from "@/lib/request-reason";
+import { runOutcome, type NotStarted } from "@/lib/run-outcome";
 import { formatLength } from "@/lib/units";
 import { postAsset } from "@/lib/post-asset";
+import { useDraft } from "@/lib/drafts";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -34,6 +35,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { CompareButton, type PutIn } from "./finish-compare";
 import type { ViewportExtras } from "./viewport";
 
 interface Options {
@@ -62,43 +64,16 @@ export function useDressOptions() {
 }
 export function useEstimate(
   sceneId: string,
-  objects: { objectId: string; quality: Quality; provider?: string }[],
+  objects: { objectId: string; quality: Quality; provider?: string; reference?: boolean }[],
+  /** Changes when the same objects need a new answer. */
+  version = "",
 ) {
   return useQuery<Estimate & { unit: string }>({
-    queryKey: [`/api/scenes/${sceneId}/estimate`, JSON.stringify(objects)],
+    queryKey: [`/api/scenes/${sceneId}/estimate`, JSON.stringify(objects), version],
     enabled: objects.length > 0,
     queryFn: async () =>
       (await apiRequest("POST", `/api/scenes/${sceneId}/estimate`, { objects })).json(),
   });
-}
-
-/**
- * Prices for repeating stored requests. A repeat runs at the job's own provider,
- * which need not be the one selected for the next run.
- */
-function useRepeatPrices(sceneId: string, jobs: GenerationJob[]) {
-  const wanted = new Map(
-    jobs.flatMap((j) => {
-      if (!j.objectId) return [];
-      const quality: Quality = j.quality ?? "draft";
-      return [[`${quality} ${j.provider}`, { objectId: j.objectId, quality, ...(j.provider ? { provider: j.provider } : {}) }] as const];
-    }),
-  );
-  const keys = Array.from(wanted.keys());
-  const prices = useEstimate(sceneId, Array.from(wanted.values()));
-  const creditsFor = (job: GenerationJob) =>
-    prices.data?.objects[keys.indexOf(`${job.quality ?? "draft"} ${job.provider}`)]?.credits;
-  return {
-    creditsFor,
-    label: (verb: string, job: GenerationJob) => {
-      const credits = creditsFor(job);
-      return credits !== undefined
-        ? `${verb} · ${credits} ${prices.data!.unit}`
-        : prices.error
-          ? `${verb} · price unavailable`
-          : `${verb} · pricing…`;
-    },
-  };
 }
 
 /** The job whose stored model an object currently shows, if any. */
@@ -120,6 +95,8 @@ export function latestJob(objectId: string, jobs: GenerationJob[]) {
 export type DressState =
   | { kind: "generating"; progress: number }
   | { kind: "failed"; error: string | null; jobId: string }
+  /** Nobody knows whether the provider made it. */
+  | { kind: "unknown" }
   | { kind: "candidates" }
   | { kind: SceneObject["status"] };
 
@@ -128,6 +105,7 @@ export function objectDressState(object: SceneObject, jobs: GenerationJob[]): Dr
   const active = activeJob(object.id, jobs);
   if (active) return { kind: "generating", progress: active.progress };
   const latest = latestJob(object.id, jobs);
+  if (latest?.reconciliationRequired) return { kind: "unknown" };
   if (latest?.status === "failed") return { kind: "failed", error: latest.error, jobId: latest.id };
   if (latest?.status === "succeeded" && latest.assetKey && latest.assetKey !== object.asset)
     return { kind: "candidates" };
@@ -263,10 +241,19 @@ export function progressExtras(scene: Scene, jobs: GenerationJob[]): ViewportExt
 
 function useJobAction(sceneId: string) {
   const client = useQueryClient();
+  // Sending the same thing again without an answer repeats the operation, so it is paid once.
+  const attempt = useRef<{ key: string; operationId: string }>();
   return useMutation({
-    /** `credits` is the price on the pressed button; without it the action is free. */
-    mutationFn: async ({ path, body = {}, credits }: { path: string; body?: Record<string, unknown>; credits?: number }) =>
-      (await (credits === undefined ? apiRequest("POST", path, body) : paidRequest(path, body, credits))).json(),
+    mutationFn: async ({ path, body, once }: { path: string; body?: object; once?: boolean }) => {
+      if (once) {
+        const key = JSON.stringify([path, body]);
+        if (attempt.current?.key !== key) attempt.current = { key, operationId: crypto.randomUUID() };
+        body = { ...body, operationId: attempt.current.operationId };
+      }
+      return (await apiRequest("POST", path, body ?? {})).json();
+    },
+    onSuccess: () => { attempt.current = undefined; },
+    onError: (e) => { if (!outcomeUnknown(e)) attempt.current = undefined; },
     onSettled: () =>
       client.invalidateQueries({
         predicate: (q) =>
@@ -281,19 +268,27 @@ export function DressControls({
   scene,
   object,
   measured,
+  putIn = {},
+  onCompare,
 }: {
   scene: Scene;
   object: SceneObject;
   measured?: { width: number; depth: number; height: number } | null;
+  putIn?: PutIn;
+  /** Opens a finished candidate beside what is there now. */
+  onCompare?: (jobId: string) => void;
 }) {
   const style = dressSettings(scene).style;
   const defaultPrompt = [object.role || object.name, style ? `${style} style` : ""]
     .filter(Boolean)
     .join(", ");
-  const [prompt, setPrompt] = useState<string | null>(null),
-    [reference, setReference] = useState<string | null>(null),
+  // Each object has its own, also after another one was selected.
+  const draft = `dress:${scene.id}:${object.id}`;
+  const [prompt, setPrompt] = useDraft<string>(`${draft}:prompt`),
+    [reference, setReference] = useDraft<string>(`${draft}:reference`),
     [uploading, setUploading] = useState(false),
-    [provider, setProvider] = useState<string>(""),
+    [chosen, setProvider] = useDraft<string>(`${draft}:provider`),
+    provider = chosen ?? "",
     [compare, setCompare] = useState<string[]>([]),
     [error, setError] = useState("");
   const options = useDressOptions();
@@ -304,6 +299,7 @@ export function DressControls({
       objectId: object.id,
       quality,
       ...(provider ? { provider } : {}),
+      ...(reference ? { reference: true } : {}),
     })),
   );
   const candidates = useQuery<GenerationJob[]>({
@@ -312,11 +308,10 @@ export function DressControls({
       q.state.data?.some((j) => j.status === "queued" || j.status === "running") ? 5000 : false,
   });
   const action = useJobAction(scene.id);
-  const report = { onError: (e: Error) => setError(serverReason(e.message)), onSuccess: () => setError("") };
-  const run = (quality: Quality, credits: number) =>
+  const run = (quality: Quality, price: { credits: number; provider: string }) =>
     action.mutate(
       {
-        credits,
+        once: true,
         path: `/api/scenes/${scene.id}/dress`,
         body: {
           objectId: object.id,
@@ -324,9 +319,10 @@ export function DressControls({
           prompt: prompt ?? defaultPrompt,
           ...(provider ? { provider } : {}),
           ...(reference ? { referenceKey: reference } : {}),
+          prices: [{ credits: price.credits, provider: price.provider }],
         },
       },
-      report,
+      { onError: (e) => setError(serverReason(e.message)), onSuccess: () => setError("") },
     );
   const upload = async (file: File) => {
     setUploading(true);
@@ -348,11 +344,37 @@ export function DressControls({
   // Candidates are newest first; a failed newest job is the object's state.
   const failed = jobs[0]?.status === "failed" ? jobs[0] : undefined;
   const promptField = useRef<HTMLTextAreaElement>(null);
-  // Retry and Regenerate repeat a stored request and spend at its price, so
-  // each shows that price first and stays disabled without one.
-  const repeat = useRepeatPrices(scene.id, jobs.filter((j, i) => i === 0 || j.status === "failed"));
-  const again = (path: "retry" | "regenerate", job: GenerationJob) =>
-    action.mutate({ path: `/api/jobs/${job.id}/${path}`, credits: repeat.creditsFor(job) }, report);
+  // Retry and Regenerate repeat a stored request and spend at its quality's
+  // price, so each shows that price first and stays disabled without one.
+  // The provider is the job's own, also when another one is chosen above.
+  const matches = (job: GenerationJob) => (o: Estimate["objects"][number]) =>
+    o.quality === (job.quality ?? "draft") && o.provider === (job.provider ?? o.provider);
+  // Work from a picture has its own price. The two are asked for apart, so that a missing one leaves the other known.
+  const others = (picture: boolean) =>
+    jobs.filter((j) => !!j.fromReference === picture &&
+      (picture !== !!reference || (priced.data && !priced.data.objects.some(matches(j)))))
+      .map((j) => ({ objectId: object.id, quality: j.quality ?? "draft", provider: j.provider!, ...(picture ? { reference: true } : {}) }));
+  const fromText = useEstimate(scene.id, others(false)), fromPicture = useEstimate(scene.id, others(true));
+  const quotesFor = (job: GenerationJob) =>
+    [...(!!job.fromReference === !!reference ? [priced] : []), job.fromReference ? fromPicture : fromText];
+  const quoteFor = (job: GenerationJob) =>
+    quotesFor(job).flatMap((q) => q.data?.objects ?? []).find(matches(job));
+  const repeat = (verb: "retry" | "regenerate", job: GenerationJob) => {
+    const quote = quoteFor(job);
+    if (!quote) return;
+    action.mutate(
+      { path: `/api/jobs/${job.id}/${verb}`, body: { prices: [{ credits: quote.credits, provider: quote.provider }] }, once: verb === "regenerate" },
+      { onError: (e) => setError(serverReason(e.message)), onSuccess: () => setError("") },
+    );
+  };
+  const priceLabel = (verb: string, job: GenerationJob) => {
+    const quote = quoteFor(job);
+    return quote
+      ? `${verb} · ${quote.credits} ${quotesFor(job).find((q) => q.data)!.data!.unit}`
+      : quotesFor(job).some((q) => q.error)
+        ? `${verb} · price unavailable`
+        : `${verb} · pricing…`;
+  };
   return (
     <fieldset className="space-y-3 border-t pt-4" aria-label="Generate">
       <legend className="text-xs font-mono flex items-center gap-2">
@@ -369,10 +391,10 @@ export function DressControls({
             {!failed.reconciliationRequired && <Button
               size="sm"
               variant="outline"
-              disabled={action.isPending || !!failed.supersededBy || repeat.creditsFor(failed) === undefined}
-              onClick={() => again("retry", failed)}
+              disabled={action.isPending || !!failed.supersededBy || !quoteFor(failed)}
+              onClick={() => repeat("retry", failed)}
             >
-              {action.isPending ? "Retrying…" : repeat.label("Retry", failed)}
+              {action.isPending ? "Retrying…" : priceLabel("Retry", failed)}
             </Button>}
             <Button size="sm" variant="ghost" onClick={() => promptField.current?.focus()}>
               Edit prompt
@@ -450,7 +472,7 @@ export function DressControls({
                 size="sm"
                 className="w-full capitalize"
                 disabled={action.isPending || !row}
-                onClick={() => row && run(quality, row.credits)}
+                onClick={() => row && run(quality, row)}
               >
                 {quality}
               </Button>
@@ -487,7 +509,7 @@ export function DressControls({
                 <img alt={`Candidate ${job.candidateIndex ?? ""}`} src={job.thumbnailUrl} className="aspect-square object-cover" />
               ) : (
                 <div className="aspect-square bg-muted grid place-items-center">
-                  {job.status === "failed" ? "failed" : `${job.progress}%`}
+                  {job.reconciliationRequired ? "not known" : job.status === "failed" ? "failed" : `${job.progress}%`}
                 </div>
               )}
               <figcaption className="capitalize">{job.quality}</figcaption>
@@ -498,7 +520,7 @@ export function DressControls({
                     onClick={() =>
                       action.mutate(
                         { path: `/api/jobs/${job.id}/choose`, body: { baseRevision: scene.revision } },
-                        report,
+                        { onError: (e) => setError(serverReason(e.message)), onSuccess: () => setError("") },
                       )
                     }
                   >
@@ -518,6 +540,7 @@ export function DressControls({
                     />{" "}
                     compare
                   </label>
+                  {onCompare && <CompareButton object={object} job={job} putIn={putIn} onCompare={onCompare} className="h-auto min-h-11 w-full whitespace-normal px-1 py-1 text-[10px] leading-tight" />}
                 </>
               )}
               {job.status === "failed" && (
@@ -527,10 +550,10 @@ export function DressControls({
                   </p>
                   {!job.reconciliationRequired && <button
                     className="underline disabled:no-underline disabled:opacity-60"
-                    disabled={action.isPending || repeat.creditsFor(job) === undefined}
-                    onClick={() => again("retry", job)}
+                    disabled={action.isPending || !quoteFor(job)}
+                    onClick={() => repeat("retry", job)}
                   >
-                    {repeat.label("Retry", job)}
+                    {priceLabel("Retry", job)}
                   </button>}
                 </>
               )}
@@ -541,10 +564,10 @@ export function DressControls({
           <Button
             size="sm"
             variant="outline"
-            disabled={action.isPending || repeat.creditsFor(jobs[0]) === undefined}
-            onClick={() => again("regenerate", jobs[0])}
+            disabled={action.isPending || !quoteFor(jobs[0])}
+            onClick={() => repeat("regenerate", jobs[0])}
           >
-            {repeat.label("Regenerate", jobs[0])}
+            {priceLabel("Regenerate", jobs[0])}
           </Button>
         )}
         {compare.length === 2 && (
@@ -587,16 +610,22 @@ export function DressAllSheet({
   >({});
   const [batch, setBatch] = useState<string[]>([]),
     [error, setError] = useState("");
-  const row = (id: string) => rows[id] ?? { checked: true, quality: "draft" as Quality, provider: "" };
+  const jobs = useSceneJobs(scene.id);
+  // One that is being made, or has a result to choose from, starts unchecked.
+  const asked = new Set((jobs.data?.jobs ?? [])
+    .filter((j) => j.kind === "object" && !j.supersededBy && (j.status === "queued" || j.status === "running" || j.status === "succeeded"))
+    .map((j) => j.objectId));
+  const row = (id: string) => rows[id] ?? { checked: !asked.has(id), quality: "draft" as Quality, provider: "" };
   const checked = undressed.filter((o) => row(o.id).checked);
-  const request = checked.map((o) => ({
+  const asRequest = (o: SceneObject) => ({
     objectId: o.id,
     quality: row(o.id).quality,
     ...(row(o.id).provider ? { provider: row(o.id).provider } : {}),
-  }));
-  const estimate = useEstimate(scene.id, request);
+  });
+  // Another size, or a job that ended, can make an equal request a new one. Closed, the sheet asks for nothing:
+  // it stays mounted, and every edit is a new revision.
+  const estimate = useEstimate(scene.id, open ? checked.map(asRequest) : [], `${scene.revision}:${Array.from(asked).join()}`);
   const options = useDressOptions();
-  const jobs = useSceneJobs(scene.id);
   const action = useJobAction(scene.id);
   const priced = useMemo(
     () => new Map(estimate.data?.objects.map((o) => [o.objectId, o])),
@@ -605,12 +634,22 @@ export function DressAllSheet({
   // A failed estimate, or one without a row for a checked object, is not a price.
   const missing = !!estimate.data && checked.some((o) => !priced.has(o.id));
   const unavailable = !!estimate.error || missing;
-  const total = !unavailable && estimate.data ? estimate.data : null;
+  // The server does not make an equal request again, so it is neither sent nor counted.
+  const equal = checked.filter((o) => priced.get(o.id)?.already);
+  const fresh = checked.filter((o) => !priced.get(o.id)?.already);
+  const total = !unavailable && estimate.data ? {
+    ...estimate.data,
+    ...(equal.length ? {
+      totalCredits: fresh.reduce((sum, o) => sum + priced.get(o.id)!.credits, 0),
+      totalMinutes: fresh.reduce((max, o) => Math.max(max, priced.get(o.id)!.minutes), 0),
+    } : {}),
+  } : null;
   const running = (jobs.data?.jobs ?? []).filter((j) => batch.includes(j.id));
-  const repeat = useRepeatPrices(scene.id, running.filter((j) => j.status === "failed"));
+  const retryable = running.filter((j) => j.status === "failed" && !j.supersededBy && !j.reconciliationRequired && j.objectId);
+  const retries = useEstimate(scene.id, retryable.map((j) => ({ objectId: j.objectId!, quality: j.quality ?? "draft", ...(j.provider ? { provider: j.provider } : {}) })));
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-[640px] sm:max-w-[640px] overflow-auto font-mono">
+      <SheetContent side="right" className="w-full sm:max-w-[640px] overflow-auto font-mono touch:[&_select]:min-h-11 touch:[&_button:not([role=checkbox])]:min-h-11">
         <SheetHeader>
           <SheetTitle>Dress all</SheetTitle>
         </SheetHeader>
@@ -662,11 +701,11 @@ export function DressAllSheet({
                     <td>
                       <select
                         aria-label={`${o.name} provider`}
-                        className="bg-background border"
+                        className="bg-background border max-sm:w-[5.5rem]"
                         value={r.provider}
                         onChange={(e) => set({ provider: e.target.value })}
                       >
-                        <option value="">Default</option>
+                        <option value="">Default{!r.provider && priced.get(o.id) ? ` (${priced.get(o.id)!.provider})` : ""}</option>
                         {options.data?.providers.map((p) => (
                           <option key={p.id} value={p.id} disabled={!p.available}>
                             {p.id}
@@ -687,7 +726,7 @@ export function DressAllSheet({
                       {!r.checked
                         ? "—"
                         : priced.get(o.id)
-                          ? priced.get(o.id)!.credits
+                          ? priced.get(o.id)!.already ? "Already asked for" : priced.get(o.id)!.credits
                           : unavailable
                             ? "Price unavailable"
                             : "…"}
@@ -708,27 +747,27 @@ export function DressAllSheet({
                       {job.status === "failed" ? (
                         <span>
                           <span className="text-destructive">{job.reconciliationRequired ? RECONCILIATION_REQUIRED : job.error}</span>{" "}
-                          {!job.supersededBy && !job.reconciliationRequired && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={action.isPending || repeat.creditsFor(job) === undefined}
-                              onClick={() =>
-                                action.mutate(
-                                  { path: `/api/jobs/${job.id}/retry`, credits: repeat.creditsFor(job) },
-                                  {
-                                    onSuccess: (next: GenerationJob) => {
-                                      setBatch((b) => [...b, next.id]);
-                                      setError("");
+                          {retryable.includes(job) && (() => {
+                            const quote = retries.data?.objects[retryable.indexOf(job)];
+                            return (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={!quote || action.isPending}
+                                onClick={() =>
+                                  action.mutate(
+                                    { path: `/api/jobs/${job.id}/retry`, body: { prices: [{ credits: quote!.credits, provider: quote!.provider }] } },
+                                    {
+                                      onSuccess: (next: GenerationJob) => { setBatch((b) => [...b, next.id]); setError(""); },
+                                      onError: (e) => setError(serverReason(e.message)),
                                     },
-                                    onError: (e) => setError(serverReason(e.message)),
-                                  },
-                                )
-                              }
-                            >
-                              {repeat.label("Retry", job)}
-                            </Button>
-                          )}
+                                  )
+                                }
+                              >
+                                {quote ? `Retry · ${quote.credits} ${retries.data!.unit}` : retries.error ? "Retry · price unavailable" : "Retry · pricing…"}
+                              </Button>
+                            );
+                          })()}
                         </span>
                       ) : job.status === "succeeded" ? (
                         "done"
@@ -743,7 +782,7 @@ export function DressAllSheet({
             <tfoot>
               <tr className="border-t">
                 <td colSpan={4} className="py-2">
-                  Total for {checked.length} {checked.length === 1 ? "object" : "objects"}
+                  Total for {fresh.length} {fresh.length === 1 ? "object" : "objects"}
                 </td>
                 <td className="text-right py-2" aria-label="Total minutes">
                   {total ? `~${total.totalMinutes} min` : unavailable ? "unavailable" : "—"}
@@ -767,6 +806,11 @@ export function DressAllSheet({
               : "no verified price for every checked object, so nothing can start."}
           </p>
         )}
+        {equal.length > 0 && (
+          <p role="status" className="text-xs text-muted-foreground mt-2">
+            Already asked for like this, so not made or paid again here: {equal.map((o) => o.name).join(", ")}. Regenerate in the inspector makes another result.
+          </p>
+        )}
         {error && (
           <p role="alert" className="text-xs text-destructive mt-2">
             {error}
@@ -774,14 +818,24 @@ export function DressAllSheet({
         )}
         <Button
           className="mt-4"
-          disabled={!checked.length || !total || action.isPending}
+          disabled={!fresh.length || !total || action.isPending}
           onClick={() =>
             action.mutate(
-              { path: `/api/scenes/${scene.id}/dress-all`, body: { objects: request }, credits: total?.totalCredits },
+              { path: `/api/scenes/${scene.id}/dress-all`, body: {
+                objects: fresh.map(asRequest),
+                prices: fresh.map((o) => ({ credits: priced.get(o.id)!.credits, provider: priced.get(o.id)!.provider })),
+              } },
               {
-                onSuccess: (result: { jobs: GenerationJob[] }) => {
-                  setBatch((b) => [...b, ...result.jobs.map((j) => j.id)]);
-                  setError("");
+                onSuccess: ({ jobs: made, already = [], notStarted = [] }: {
+                  jobs: GenerationJob[];
+                  already?: { jobId: string; objectName: string }[];
+                  notStarted?: NotStarted[];
+                }) => {
+                  setBatch((b) => Array.from(new Set([...b, ...made.map((j) => j.id), ...already.map((a) => a.jobId)])));
+                  const name = (j: GenerationJob) => scene.objects.find((o) => o.id === j.objectId)?.name ?? j.id;
+                  setError(already.length || notStarted.length
+                    ? runOutcome({ started: made.map(name), already: already.map((a) => a.objectName), notStarted })
+                    : "");
                 },
                 onError: (e) => setError(serverReason(e.message)),
               },

@@ -34,7 +34,7 @@ interface Proposed {
 type State =
   | { step: "empty" }
   | { step: "uploading" }
-  | { step: "confirm"; key: string; preview: string; price?: Estimate["price"]; configured?: boolean }
+  | { step: "confirm"; key: string; preview: string; price?: Estimate["price"]; provider?: string | null; configured?: boolean }
   | { step: "working"; key: string; preview: string; jobId?: string }
   | { step: "done"; preview: string; jobId: string; objects: Proposed[] }
   | { step: "failed"; message: string; preview?: string };
@@ -43,6 +43,7 @@ type State =
 interface Estimate {
   configured: boolean;
   price: { credits: number; minutes: number } | null;
+  provider: string | null;
   unit: string;
 }
 
@@ -112,18 +113,18 @@ function SceneFromImage({ scene }: { scene: Scene }) {
     setState({ step: "confirm", key, preview });
     const est = await fetch(`/api/scenes/${scene.id}/image-layouts/estimate`, { credentials: "include" }).catch(() => null);
     if (!est?.ok) return;
-    const { price, configured } = (await est.json()) as Estimate;
-    setState((s) => (s.step === "confirm" && s.key === key ? { ...s, price, configured } : s));
+    const { price, provider, configured } = (await est.json()) as Estimate;
+    setState((s) => (s.step === "confirm" && s.key === key ? { ...s, price, provider, configured } : s));
   }
 
-  async function start(key: string, preview: string, credits?: number) {
+  async function start({ key, preview, price, provider }: Extract<State, { step: "confirm" }>) {
     setState({ step: "working", key, preview });
     setNote(null);
     const res = await fetch(`/api/scenes/${scene.id}/image-layouts`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       // A new id every time: a lost answer sends the person to the queue, not to a second press.
-      body: JSON.stringify({ assetKey: key, ...(credits ? { confirm: { credits, operationId: crypto.randomUUID() } } : {}) }),
+      body: JSON.stringify({ assetKey: key, operationId: crypto.randomUUID(), ...(price && provider ? { prices: [{ credits: price.credits, provider }] } : {}) }),
       credentials: "include",
     }).catch(() => null);
     // The job may exist. Starting another could run, and cost, twice.
@@ -268,7 +269,7 @@ function SceneFromImage({ scene }: { scene: Scene }) {
             />
           )}
           <div className="flex gap-2">
-            <Button size="sm" onClick={() => start(state.key, state.preview, state.price?.credits)}>
+            <Button size="sm" onClick={() => start(state)}>
               Make blockout
             </Button>
             <Button size="sm" variant="outline" onClick={() => setState({ step: "empty" })}>

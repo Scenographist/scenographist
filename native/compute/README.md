@@ -4,10 +4,12 @@ Every recipe here runs on the CPU and says `"evidence": "cpu-reference"` in its 
 
 | Recipe | Input | Result | Checked against | Limits |
 |---|---|---|---|---|
-| `geometry.measure@1` | a frozen take | bounds, face area and volume of each object | authored box and frame sizes, in millimetres and metres | Volume is `null` if the surface has a gap. Overlapping parts of one mesh count twice, and area includes hidden inner faces. |
-| `light.direct@1` | a frozen take and up to 1,024 points | lux at each point, with shadows | inverse-square and cosine laws | Point sources only. No reflections, beam shapes or fixture data. A planning estimate, not a lighting or safety calculation. |
+| `geometry.measure@1` | a frozen take | bounds, face area and volume of each object | authored box and frame sizes, as scene objects, native parts and an uploaded model | Volume is `null` if the surface has a gap. A group is not listed; its parts are. Overlapping parts of one mesh count twice, and area includes hidden inner faces. |
+| `light.direct@1` | a frozen take and up to 1,024 points | lux at each point, with shadows | inverse-square and cosine laws, and the strength of a beam at its beam and field angles | Point sources with the renderer's beam. No reflections, gobos or measured fixture data. A planning estimate, not a lighting or safety calculation. |
 | `audio.ambience@1` | none | a seamless mono 48 kHz WAV and its record | length, peak, seam and band limits of #393's two-second fixture | Sine waves, not a synthesis model. Nobody has listened to it for #393. |
 | `native-calibrated-box-fit@1` | binary masks from one calibrated photo | an editable box per mask | authored boxes, within 6 cm | The method and its limits are in `shared/reconstruction/fit.ts`. Masks in the tests are drawn, not photographed. |
+
+The first two list in `notShown` what the take holds that they leave out or simplify, such as a lamp without a known output, or a chair that is measured as a box.
 
 `render.still@1` and `render.frame@1` in `native/render/` are CPU references too.
 

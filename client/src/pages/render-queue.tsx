@@ -1,4 +1,6 @@
 // #14: jobs grouped by scene, with per-object children, retries and cost.
+import { useLive } from "@/hooks/use-live-feed";
+import { pollEvery } from "@/lib/live-feed";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearch } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -24,8 +26,13 @@ import { CostLine } from "@/components/ui/cost-line";
 import { ProvenanceTag } from "@/components/ui/provenance-tag";
 import { StudioConsole } from "@/components/studio/console";
 import { StudioOutputs } from "@/components/studio/outputs";
+import { Finished } from "@/components/renders/finished";
+import { NotFinished } from "@/components/renders/not-finished";
+import type { ListedJob } from "@/components/renders/job-words";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { outcomeUnknown, serverReason } from "@/lib/request-reason";
+import { changedPrices, runOutcome, type NotStarted, type ShownPrice } from "@/lib/run-outcome";
 import { nothingFocused } from "@/lib/return-focus";
 import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -52,27 +59,24 @@ const credits = (v: number | null) => (v === null ? "—" : `${v}`);
 /** What the account was charged, from its reservation. A job that never had one says so. */
 const charged = (charge: JobCharge | undefined) =>
   !charge ? "unavailable" : charge.state === "none" ? "—" : charge.state === "reserved" ? `${charge.credits} reserved` : `${charge.credits}`;
-interface FlatRow {
-  id: string;
-  mode: string | null;
-  status: string;
-  error?: string | null;
-  reason?: string | null;
-  createdAt: string;
-  sceneId: string | null;
-  sceneTitle: string | null;
-}
 type Confirm =
-  | { action: "retry"; title: string; cost: number | null; run: () => Promise<void> }
+  | { action: "retry"; title: string; cost: number | null; note?: string; run: () => Promise<void> }
   | { action: "cancel"; title: string; run: () => Promise<void> }
   | null;
 type Filters = { scene: string; status: string; provider: string; kind: string };
 const noFilters: Filters = { scene: "", status: "", provider: "", kind: "" };
 /** Layouts and splits store their owner's cancel as this failure. */
 const cancelledAsFailed = (j: JobChild) => j.status === "failed" && j.error === "Cancelled";
+/** Pictures and old prompt jobs are asked for again in their project; the API never retries them. */
+const askedInProject = (j: JobChild) => j.kind === "image" || j.kind === "prompt";
 /** What the API retries: a failed or interrupted job that no newer job has replaced; never blocked or cancelled (#159). */
-const retryable = (j: JobChild) => (j.status === "failed" || j.status === "interrupted") && !cancelledAsFailed(j) && !j.superseded && !j.reconciliationRequired;
+const retryable = (j: JobChild) => !askedInProject(j) && (j.status === "failed" || j.status === "interrupted") && !cancelledAsFailed(j) && !j.superseded && !j.reconciliationRequired;
 const sceneKey = (g: JobSceneGroup) => g.sceneId ?? "none";
+/** The price a retry was shown with; null when it has none. */
+const retryPrice = (j: JobChild) => (j.retryCost !== null && j.provider ? { credits: j.retryCost, provider: j.provider } : null);
+const jobLabel = (j: JobChild) => j.objectName ?? j.id.slice(0, 8);
+const confirmed = (j: JobChild) => ({ id: j.id, price: retryPrice(j) });
+const NO_ANSWER = "No answer. The list shows whether it started; a job is never retried twice.";
 /** Sum of retry estimates, or null when any job has no estimate. */
 const sumCosts = (jobs: JobChild[]) =>
   jobs.every((j) => j.retryCost !== null) ? jobs.reduce<number>((s, j) => s + (j.retryCost ?? 0), 0) : null;
@@ -279,6 +283,8 @@ function JobPanel({
       setCopy("denied");
     }
   };
+  // The tree may not hold this job; its detail carries the same record.
+  const charge = job?.charge ?? d?.charge;
   const facts: [string, string][] = [
     ["Provider", job ? (job.provider ?? "—") : "unavailable"],
     ["Quality", job ? (job.quality ?? "—") : "unavailable"],
@@ -287,7 +293,7 @@ function JobPanel({
     ["Credits est.", job && job.cost !== null ? `${job.cost}` : "unavailable"],
     ["Retry est.", job && retryable(job) ? (job.retryCost !== null ? `${job.retryCost} credits` : "price unavailable") : "—"],
     ["Provider USD", "unavailable"],
-    ["Settled", job ? [charged(job.charge), job.charge?.reason].filter(Boolean).join(" · ") : "unavailable"],
+    ["Settled", [charged(charge), charge?.reason].filter(Boolean).join(" · ")],
   ];
   return (
     <Sheet open={!!id} onOpenChange={(open) => !open && onClose()}>
@@ -326,6 +332,8 @@ function JobPanel({
             </Button>
           ) : job && cancelledAsFailed(job) ? (
             <p className="text-xs text-muted-foreground">A cancelled job cannot be retried.</p>
+          ) : job && askedInProject(job) && status === "failed" ? (
+            <p className="text-xs text-muted-foreground">This cannot be retried here. Ask for it again in its project.</p>
           ) : status === "failed" || status === "interrupted" ? (
             <p className="text-xs text-muted-foreground">
               {job?.superseded ? "Already replaced by a newer job." : "Retry from the tree view, where the queue knows whether this job is retryable."}
@@ -402,12 +410,24 @@ function focusItem(key: string) {
   });
 }
 
+/** One of the simple lists could not be read. The rest of the page still works. */
+function Unread({ what, onRetry }: { what: string; onRetry: () => void }) {
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg border p-4 text-sm">
+      <p>{what} could not be loaded.</p>
+      <Button variant="outline" className="min-h-11" onClick={onRetry}>Load again</Button>
+    </div>
+  );
+}
+
 export default function RenderQueue() {
   const search = new URLSearchParams(useSearch());
   const { toast } = useToast();
   const client = useQueryClient();
+  useLive();
   const [view, setView] = useState<"tree" | "flat">("tree");
   const [filters, setFilters] = useState<Filters>({ ...noFilters, status: search.get("status") ?? "" });
+  const [detailsOpen, setDetailsOpen] = useState(search.has("status"));
   const [cursor, setCursor] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm>(null);
@@ -419,13 +439,30 @@ export default function RenderQueue() {
   const tree = useQuery<JobTree>({
     queryKey: [`/api/jobs/tree${query ? `?${query}` : ""}`],
     staleTime: 0,
-    // The default client never refetches; poll only while something is live.
-    refetchInterval: (q) => (q.state.data?.active ? 3000 : false),
+    // The default client never refetches. The live channel says when something changed; without it, poll.
+    refetchInterval: (q) => (q.state.data?.active ? pollEvery(3000) : false),
     enabled: view === "tree",
   });
-  // The unfiltered first page gives the "of <total>" count while filters are set.
-  const all = useQuery<JobTree>({ queryKey: ["/api/jobs/tree"], staleTime: 0, enabled: view === "tree" && filtersOn });
-  const flat = useQuery<FlatRow[]>({ queryKey: ["/api/generate/jobs"], enabled: view === "flat", staleTime: 0 });
+  // The unfiltered first page: what is not finished, and the "of <total>" count while filters are set.
+  const all = useQuery<JobTree>({
+    queryKey: ["/api/jobs/tree"],
+    staleTime: 0,
+    // Not finished is always on the page, so it follows live work whatever the filters or the view below.
+    refetchInterval: (q) => (q.state.data?.active ? pollEvery(3000) : false),
+  });
+  const flat = useQuery<ListedJob[]>({ queryKey: ["/api/generate/jobs"], staleTime: 0 });
+  /** Every view of the jobs, whatever its filters. */
+  const refresh = useCallback(
+    () => client.invalidateQueries({ predicate: ({ queryKey: [key] }) => typeof key === "string" && (key.startsWith("/api/jobs/tree") || key === "/api/generate/jobs") }),
+    [client],
+  );
+  // A job that starts or ends changes the finished list and any filtered tree, which may not poll.
+  const live = all.data?.scenes.flatMap((s) => s.jobs.filter((j) => cancellable(j.status)).map((j) => `${j.id}:${j.status}`)).join();
+  const wasLive = useRef(live);
+  useEffect(() => {
+    if (wasLive.current !== undefined && wasLive.current !== live) void refresh();
+    wasLive.current = live;
+  }, [refresh, live]);
   const options = useMemo(() => {
     const jobs = tree.data?.scenes.flatMap((s) => s.jobs) ?? [];
     const scenes = new Map<string, string>();
@@ -461,23 +498,35 @@ export default function RenderQueue() {
   } else if (view === "flat" && flat.data) countLine = `${flatRows.length} of ${flat.data.length} jobs`;
 
   const retryJob = useCallback(
-    (j: JobChild) =>
-      setConfirm({
-        action: "retry",
-        title: `Retry ${j.objectName ?? j.id.slice(0, 8)}`,
-        cost: j.retryCost,
-        run: async () => {
-          // #9's single-job retry route.
-          await apiRequest("POST", `/api/jobs/${j.id}/retry`, {});
-          await client.invalidateQueries({ queryKey: ["/api/jobs/tree"] });
-        },
-      }),
-    [client],
+    (j: JobChild) => {
+      const ask = (price: ShownPrice | null, note?: string): void =>
+        setConfirm({
+          action: "retry",
+          title: `Retry ${jobLabel(j)}`,
+          cost: price?.credits ?? null,
+          note,
+          run: async () => {
+            // #9's single-job retry route.
+            try {
+              await apiRequest("POST", `/api/jobs/${j.id}/retry`, price ? { prices: [price] } : {});
+            } catch (e) {
+              const [current] = changedPrices(e) ?? [];
+              if (current) ask(current, "The price is now the one below. Nothing was sent or charged.");
+              else if (!outcomeUnknown(e)) throw e;
+              else toast({ title: "Result not known yet", description: `${jobLabel(j)}: ${NO_ANSWER}`, variant: "destructive" });
+            } finally {
+              await refresh();
+            }
+          },
+        });
+      ask(retryPrice(j));
+    },
+    [refresh, toast],
   );
-  // The scene route retries every failed job in the scene, including jobs a
-  // provider or kind filter hides; then retry exactly the jobs shown, so the
-  // confirmed estimate covers everything that is sent.
-  const partial = !!(filters.provider || filters.kind);
+  // Each scene is one request that names exactly the jobs shown and their
+  // prices, so the confirmed estimate covers everything that is sent. Each also
+  // names the jobs still to come, so that the first is refused when the whole run
+  // cannot be paid or a price in it changed.
   const retryScenes = useCallback(
     (groups: JobSceneGroup[], title: string) => {
       const jobs = groups.flatMap((g) => g.jobs.filter(retryable));
@@ -486,34 +535,45 @@ export default function RenderQueue() {
         title,
         cost: sumCosts(jobs),
         run: async () => {
-          let retried = 0;
-          const skipped: string[] = [];
+          const started: string[] = [], notStarted: NotStarted[] = [];
+          let left = jobs, stopped = false;
           try {
-            if (partial) {
-              for (const j of jobs) {
-                try {
-                  await apiRequest("POST", `/api/jobs/${j.id}/retry`, {});
-                  retried++;
-                } catch (e) {
-                  skipped.push(e instanceof Error ? e.message : String(e));
-                }
+            for (const g of groups) {
+              const own = g.jobs.filter(retryable);
+              if (stopped) {
+                notStarted.push(...own.map((j) => ({ objectName: jobLabel(j), reason: "The run stopped before this one." })));
+                continue;
               }
-            } else {
-              for (const g of groups) {
-                const res = await apiRequest("POST", `/api/scenes/${g.sceneId}/jobs/retry-failed`);
+              try {
+                const res = await apiRequest("POST", `/api/scenes/${g.sceneId}/jobs/retry-failed`, {
+                  jobs: own.map(confirmed),
+                  ...(left.length > own.length ? { later: left.filter((j) => !own.includes(j)).map(confirmed) } : {}),
+                });
                 const body = (await res.json()) as RetryFailedBody;
-                retried += body.retried.length;
-                skipped.push(...(body.skipped ?? []).map((s) => s.reason));
+                for (const j of own) {
+                  const skip = body.skipped?.find((s) => s.id === j.id);
+                  if (skip) notStarted.push({ objectName: jobLabel(j), reason: skip.reason });
+                  else if (body.retried.includes(j.id)) started.push(jobLabel(j));
+                }
+              } catch (e) {
+                const unknown = outcomeUnknown(e);
+                // Refused before anything started: the server's sentence is the whole answer.
+                if (!started.length && !unknown) throw e;
+                stopped = true;
+                notStarted.push(...own.map((j) => unknown
+                  ? { objectName: jobLabel(j), reason: NO_ANSWER, unknown }
+                  : { objectName: jobLabel(j), reason: serverReason((e as Error).message).replace(/ Nothing was sent or charged\.$/, "") }));
               }
+              left = left.filter((j) => !own.includes(j));
             }
           } finally {
-            await client.invalidateQueries({ queryKey: ["/api/jobs/tree"] });
+            await refresh();
           }
-          if (skipped.length) throw new Error(`Retried ${retried}; skipped ${skipped.length}: ${skipped.join("; ")}`);
+          if (notStarted.length) toast({ title: started.length ? "Some jobs were not retried" : "No job was retried", description: runOutcome({ started, notStarted }), variant: "destructive" });
         },
       });
     },
-    [client, partial],
+    [refresh, toast],
   );
   const cancelJob = useCallback(
     (id: string, label: string) =>
@@ -524,13 +584,12 @@ export default function RenderQueue() {
           try {
             await apiRequest("POST", `/api/jobs/${id}/cancel`, {});
           } finally {
-            await client.invalidateQueries({ queryKey: ["/api/jobs/tree"] });
-            await client.invalidateQueries({ queryKey: ["/api/generate/jobs"] });
+            await refresh();
             await client.invalidateQueries({ queryKey: [`/api/generate/jobs/${id}/detail`] });
           }
         },
       }),
-    [client],
+    [client, refresh],
   );
   const retryScene = useCallback(
     (g: JobSceneGroup) => {
@@ -570,19 +629,20 @@ export default function RenderQueue() {
   }, [view, flatRows, scenes, isSceneOpen, supersededOpen]);
 
   // Shortcuts read the latest render through one ref, so they register once.
-  const state = { items, selected, open, confirm, filtersOn, eligible, loadError, retryAll, clearFilters, reload, retryJob, jobsById, scenes, isSceneOpen };
+  const state = { items, detailsOpen, selected, open, confirm, filtersOn, eligible, loadError, retryAll, clearFilters, reload, retryJob, jobsById, scenes, isSceneOpen };
   const latest = useRef(state);
   latest.current = state;
   const select = useCallback((key: string) => {
     setSelected(key);
     focusItem(key);
   }, []);
-  const free = useCallback(() => !latest.current.confirm, []);
+  // The queue's keys act on what is under All job details, so only while that is open.
+  const free = useCallback(() => !latest.current.confirm && latest.current.detailsOpen, []);
   // Arrow keys and Enter belong to the queue only while focus is on the page or
   // on a row itself, never on a control inside a row (Retry, the scene link).
   const onRows = useCallback(() => {
     const s = latest.current;
-    if (s.confirm || s.open) return false;
+    if (s.confirm || s.open || !s.detailsOpen) return false;
     return nothingFocused() || !!document.activeElement?.hasAttribute("data-queue-item");
   }, []);
   const toggleView = useCallback(() => {
@@ -590,11 +650,11 @@ export default function RenderQueue() {
     setView((v) => (v === "tree" ? "flat" : "tree"));
   }, []);
   const clearShortcut = useCallback(() => latest.current.clearFilters(), []);
-  const clearEnabled = useCallback(() => !latest.current.confirm && latest.current.filtersOn, []);
+  const clearEnabled = useCallback(() => free() && latest.current.filtersOn, [free]);
   /** R retries the open or selected job when the API would, or reloads after a load error. */
   const retryTarget = useCallback(() => {
     const s = latest.current;
-    if (s.confirm) return null;
+    if (s.confirm || !(s.open || s.detailsOpen)) return null;
     const id = s.open ?? (s.selected?.startsWith("job:") ? s.selected.slice(4) : null);
     const job = id ? s.jobsById.get(id) : undefined;
     if (job && retryable(job)) return () => s.retryJob(job);
@@ -603,7 +663,7 @@ export default function RenderQueue() {
   const retryOne = useCallback(() => retryTarget()?.(), [retryTarget]);
   const retryOneEnabled = useCallback(() => !!retryTarget(), [retryTarget]);
   const retryAllShortcut = useCallback(() => latest.current.retryAll(), []);
-  const retryAllEnabled = useCallback(() => !latest.current.confirm && latest.current.eligible.length > 0, []);
+  const retryAllEnabled = useCallback(() => free() && latest.current.eligible.length > 0, [free]);
   const step = useCallback(
     (by: 1 | -1) => {
       const { items, selected } = latest.current;
@@ -717,112 +777,137 @@ export default function RenderQueue() {
   return (
     <div className="flex-1 overflow-auto">
       <div className="max-w-6xl mx-auto p-4 md:p-8 space-y-4">
-        <header className="flex items-center justify-between large-text:flex-wrap">
-          <h1 className="font-serif text-3xl">Render queue</h1>
-          <div className="flex gap-1 items-center" role="group" aria-label="View">
-            <Button size="sm" variant={view === "tree" ? "secondary" : "ghost"} aria-pressed={view === "tree"} onClick={() => setView("tree")}>Tree</Button>
-            <Button size="sm" variant={view === "flat" ? "secondary" : "ghost"} aria-pressed={view === "flat"} onClick={() => setView("flat")}>Flat table</Button>
-            <kbd className="text-[10px] text-muted-foreground ml-1" aria-hidden>T</kbd>
-          </div>
-        </header>
-        <div className="flex flex-wrap items-center gap-2">
-          {selectFilter("scene", "scene", options.scenes.map((s) => ({ value: s.id, label: s.title })))}
-          {selectFilter("status", "status", statuses.map((s) => ({ value: s, label: s })))}
-          {selectFilter("provider", "provider", options.providers.map((p) => ({ value: p, label: p })), flatView)}
-          {selectFilter("kind", "kind", options.kinds.map((k) => ({ value: k, label: k })), flatView)}
-          {countLine && <span className="text-xs font-mono text-muted-foreground" data-testid="count-line">{countLine}</span>}
-          {filtersOn && (
-            <Button variant="ghost" size="sm" onClick={clearFilters} aria-keyshortcuts="X">
-              Clear filters <kbd className="ml-2 text-[10px] text-muted-foreground">X</kbd>
-            </Button>
-          )}
-          {view === "tree" && (
-            <span className="ml-auto flex items-center gap-2 large-text:flex-wrap">
-              <Button variant="outline" size="sm" disabled={!eligible.length} onClick={retryAll} aria-keyshortcuts="Shift+R" aria-describedby="retry-all-why">
-                Retry all eligible · {eligible.length} <kbd className="ml-2 text-[10px] text-muted-foreground">⇧R</kbd>
-              </Button>
-              <span id="retry-all-why" className="text-[11px] text-muted-foreground">
-                {eligible.length ? "Failed or interrupted jobs not yet replaced by a newer job" : "No failed jobs to retry"}
-              </span>
-            </span>
-          )}
-        </div>
-        {flatView && (
-          <p className="text-[11px] text-muted-foreground">The flat table filters by scene and status; provider and kind filter the tree.</p>
-        )}
-        <p className="text-[11px] font-mono text-muted-foreground" data-testid="provider-gates">
-          Provider gates · unavailable · the API reports no verified provider quotes. Credits est. is the price before a job runs; Settled is what was charged. Provider USD cost is unavailable.
-        </p>
-        {view === "tree" ? (
-          tree.isLoading ? (
-            loading
-          ) : tree.error ? (
-            failure(tree.error.message)
-          ) : !tree.data?.available ? (
-            <p className="border rounded-md p-6 text-sm text-muted-foreground">Jobs group by scene once per-object generation (Dress mode, #9) is deployed. The flat table lists every job meanwhile.</p>
-          ) : scenes.length === 0 ? (
-            filtersOn ? filteredEmpty : emptyState
-          ) : (
-            <div className="space-y-3">
-              {scenes.map((g) => (
-                <SceneRow
-                  key={sceneKey(g)}
-                  group={g}
-                  open={isSceneOpen(g)}
-                  onOpenChange={(o) => setSceneOpen((s) => ({ ...s, [sceneKey(g)]: o }))}
-                  supersededOpen={!!supersededOpen[sceneKey(g)]}
-                  onSupersededChange={(o) => setSupersededOpen((s) => ({ ...s, [sceneKey(g)]: o }))}
-                  selected={selected}
-                  onSelect={setSelected}
-                  onOpen={setOpen}
-                  onRetry={retryJob}
-                  onRetryScene={retryScene}
-                />
-              ))}
-              <div className="flex gap-2">
-                {cursor && <Button variant="outline" size="sm" onClick={() => setCursor(null)}>First page</Button>}
-                {tree.data.nextCursor && <Button variant="outline" size="sm" onClick={() => setCursor(tree.data!.nextCursor)}>More scenes</Button>}
-              </div>
-            </div>
-          )
-        ) : flat.isLoading ? (
-          loading
-        ) : flat.error ? (
-          failure(flat.error.message)
-        ) : !flat.data?.length ? (
-          emptyState
-        ) : !flatRows.length ? (
-          filteredEmpty
+        <h1 className="font-serif text-4xl md:text-5xl">Renders</h1>
+        {all.data?.scenes.length === 0 && flat.data?.length === 0 ? (
+          <section aria-labelledby="renders-none" className="space-y-3.5 rounded-lg border border-dashed p-6 md:p-8">
+            <h2 id="renders-none" className="font-serif text-3xl">No renders yet</h2>
+            <p className="max-w-2xl leading-relaxed text-muted-foreground">Pictures and 3D objects you ask for arrive here, with their scene, what was charged and when you asked. You can leave this page while one is running.</p>
+            <Button asChild className="min-h-11"><Link href="/dashboard">Open your scenes</Link></Button>
+          </section>
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow><TableHead>ID</TableHead><TableHead>Scene</TableHead><TableHead>Mode</TableHead><TableHead>Status</TableHead><TableHead>Created</TableHead></TableRow>
-            </TableHeader>
-            <TableBody>
-              {flatRows.map((r) => (
-                <TableRow
-                  key={r.id}
-                  className={cn("font-mono text-xs cursor-pointer", selected === `job:${r.id}` && selectedRow)}
-                  onClick={() => {
-                    setSelected(`job:${r.id}`);
-                    setOpen(r.id);
-                  }}
-                  {...rowProps(`job:${r.id}`, selected)}
-                >
-                  <TableCell>{r.id.slice(0, 8)}</TableCell>
-                  <TableCell>{r.sceneId ? <Link href={`/studio/${r.sceneId}`}>{r.sceneTitle ?? r.sceneId.slice(0, 8)}</Link> : "—"}</TableCell>
-                  <TableCell>{r.mode ?? "—"}</TableCell>
-                  <TableCell>
-                    <JobStatus status={r.status} />
-                    {r.status === "failed" && <p className="text-destructive whitespace-normal font-sans">{r.error ?? "The provider gave no reason."}</p>}
-                    {stopped.has(r.status) && <p className="text-muted-foreground whitespace-normal font-sans">{r.reason ?? "No reason recorded."}</p>}
-                  </TableCell>
-                  <TableCell>{new Date(r.createdAt).toLocaleString()}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <div className="space-y-8 pb-4 pt-2">
+            {all.data ? (
+              <NotFinished tree={all.data} left={cancelledAsFailed} retryable={retryable} cancellable={cancellable} onRetry={retryJob} onCancel={cancelJob} onOpen={setOpen} />
+            ) : all.isLoading && <p role="status" className="text-sm text-muted-foreground">Loading your renders</p>}
+            {all.error && <Unread what="What is not finished" onRetry={() => void all.refetch()} />}
+            {flat.data && <Finished jobs={flat.data} nameOf={(id) => jobsById.get(id)?.objectName} onOpen={setOpen} />}
+            {flat.error && <Unread what="The finished list" onRetry={() => void flat.refetch()} />}
+          </div>
         )}
+        <Collapsible open={detailsOpen} onOpenChange={setDetailsOpen} className="border-t pt-2">
+          <CollapsibleTrigger className="group flex min-h-11 w-full items-center gap-2 rounded-sm text-left text-sm">
+            <ChevronRight className="h-4 w-4 shrink-0 transition-transform group-data-[state=open]:rotate-90" aria-hidden />
+            All job details
+          </CollapsibleTrigger>
+          <CollapsibleContent className="space-y-4 pt-2">
+            <header className="flex items-center justify-between large-text:flex-wrap">
+              <h2 className="font-serif text-2xl">Every job</h2>
+              <div className="flex gap-1 items-center" role="group" aria-label="View">
+                <Button size="sm" variant={view === "tree" ? "secondary" : "ghost"} aria-pressed={view === "tree"} onClick={() => setView("tree")}>Tree</Button>
+                <Button size="sm" variant={view === "flat" ? "secondary" : "ghost"} aria-pressed={view === "flat"} onClick={() => setView("flat")}>Flat table</Button>
+                <kbd className="text-[10px] text-muted-foreground ml-1" aria-hidden>T</kbd>
+              </div>
+            </header>
+            <div className="flex flex-wrap items-center gap-2">
+              {selectFilter("scene", "scene", options.scenes.map((s) => ({ value: s.id, label: s.title })))}
+              {selectFilter("status", "status", statuses.map((s) => ({ value: s, label: s })))}
+              {selectFilter("provider", "provider", options.providers.map((p) => ({ value: p, label: p })), flatView)}
+              {selectFilter("kind", "kind", options.kinds.map((k) => ({ value: k, label: k })), flatView)}
+              {countLine && <span className="text-xs font-mono text-muted-foreground" data-testid="count-line">{countLine}</span>}
+              {filtersOn && (
+                <Button variant="ghost" size="sm" onClick={clearFilters} aria-keyshortcuts="X">
+                  Clear filters <kbd className="ml-2 text-[10px] text-muted-foreground">X</kbd>
+                </Button>
+              )}
+              {view === "tree" && (
+                <span className="ml-auto flex items-center gap-2 large-text:flex-wrap">
+                  <Button variant="outline" size="sm" disabled={!eligible.length} onClick={retryAll} aria-keyshortcuts="Shift+R" aria-describedby="retry-all-why">
+                    Retry all eligible · {eligible.length} <kbd className="ml-2 text-[10px] text-muted-foreground">⇧R</kbd>
+                  </Button>
+                  <span id="retry-all-why" className="text-[11px] text-muted-foreground">
+                    {eligible.length ? "Failed or interrupted jobs not yet replaced by a newer job" : "No failed jobs to retry"}
+                  </span>
+                </span>
+              )}
+            </div>
+            {flatView && (
+              <p className="text-[11px] text-muted-foreground">The flat table filters by scene and status; provider and kind filter the tree.</p>
+            )}
+            <p className="text-[11px] font-mono text-muted-foreground" data-testid="provider-gates">
+              Provider gates · unavailable · the API reports no verified provider quotes. Credits est. is the price before a job runs; Settled is what was charged. Provider USD cost is unavailable.
+            </p>
+            {view === "tree" ? (
+              tree.isLoading ? (
+                loading
+              ) : tree.error ? (
+                failure(tree.error.message)
+              ) : !tree.data?.available ? (
+                <p className="border rounded-md p-6 text-sm text-muted-foreground">Jobs group by scene once per-object generation (Dress mode, #9) is deployed. The flat table lists every job meanwhile.</p>
+              ) : scenes.length === 0 ? (
+                filtersOn ? filteredEmpty : emptyState
+              ) : (
+                <div className="space-y-3">
+                  {scenes.map((g) => (
+                    <SceneRow
+                      key={sceneKey(g)}
+                      group={g}
+                      open={isSceneOpen(g)}
+                      onOpenChange={(o) => setSceneOpen((s) => ({ ...s, [sceneKey(g)]: o }))}
+                      supersededOpen={!!supersededOpen[sceneKey(g)]}
+                      onSupersededChange={(o) => setSupersededOpen((s) => ({ ...s, [sceneKey(g)]: o }))}
+                      selected={selected}
+                      onSelect={setSelected}
+                      onOpen={setOpen}
+                      onRetry={retryJob}
+                      onRetryScene={retryScene}
+                    />
+                  ))}
+                  <div className="flex gap-2">
+                    {cursor && <Button variant="outline" size="sm" onClick={() => setCursor(null)}>First page</Button>}
+                    {tree.data.nextCursor && <Button variant="outline" size="sm" onClick={() => setCursor(tree.data!.nextCursor)}>More scenes</Button>}
+                  </div>
+                </div>
+              )
+            ) : flat.isLoading ? (
+              loading
+            ) : flat.error ? (
+              failure(flat.error.message)
+            ) : !flat.data?.length ? (
+              emptyState
+            ) : !flatRows.length ? (
+              filteredEmpty
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow><TableHead>ID</TableHead><TableHead>Scene</TableHead><TableHead>Mode</TableHead><TableHead>Status</TableHead><TableHead>Created</TableHead></TableRow>
+                </TableHeader>
+                <TableBody>
+                  {flatRows.map((r) => (
+                    <TableRow
+                      key={r.id}
+                      className={cn("font-mono text-xs cursor-pointer", selected === `job:${r.id}` && selectedRow)}
+                      onClick={() => {
+                        setSelected(`job:${r.id}`);
+                        setOpen(r.id);
+                      }}
+                      {...rowProps(`job:${r.id}`, selected)}
+                    >
+                      <TableCell>{r.id.slice(0, 8)}</TableCell>
+                      <TableCell>{r.sceneId ? <Link href={`/studio/${r.sceneId}`}>{r.sceneTitle ?? r.sceneId.slice(0, 8)}</Link> : "—"}</TableCell>
+                      <TableCell>{r.mode ?? "—"}</TableCell>
+                      <TableCell>
+                        <JobStatus status={r.status} />
+                        {r.status === "failed" && <p className="text-destructive whitespace-normal font-sans">{r.error ?? "The provider gave no reason."}</p>}
+                        {stopped.has(r.status) && <p className="text-muted-foreground whitespace-normal font-sans">{r.reason ?? "No reason recorded."}</p>}
+                      </TableCell>
+                      <TableCell>{new Date(r.createdAt).toLocaleString()}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </CollapsibleContent>
+        </Collapsible>
       </div>
       <JobPanel id={open} known={known} onClose={() => setOpen(null)} onRetry={retryJob} onCancel={cancelJob} />
       <AlertDialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
@@ -836,6 +921,7 @@ export default function RenderQueue() {
                 </div>
               ) : (
                 <div>
+                  {confirm?.note && <p className="mb-2">{confirm.note}</p>}
                   {confirm?.cost === null || confirm?.cost === undefined ? <CostLine /> : <CostLine state="known" amount={confirm.cost} unit="credits" />}
                 </div>
               )}
@@ -848,7 +934,7 @@ export default function RenderQueue() {
                 const c = confirm;
                 setConfirm(null);
                 const refused = c?.action === "cancel" ? "Cancel refused" : "Retry refused";
-                c?.run().catch((e) => toast({ title: refused, description: e instanceof Error ? e.message : String(e), variant: "destructive" }));
+                c?.run().catch((e: Error) => toast({ title: refused, description: serverReason(e.message), variant: "destructive" }));
               }}
             >
               {confirm?.action === "cancel" ? "Cancel job" : "Retry"}

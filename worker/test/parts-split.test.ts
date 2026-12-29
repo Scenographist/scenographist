@@ -1,43 +1,15 @@
-import { env, runDurableObjectAlarm } from "cloudflare:test";
+import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { json, registerUser, request, requestAs, type TestUser, resetDatabase } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
+import { registerAdapter, tripoSegmentation } from "../services/adapters";
 import { handleGenerationBatch, type GenerationMessage } from "../queue";
 import { priceTable } from "../services/pricing";
 import { glbJson, glbParts } from "../../shared/glb-parts";
 import { MAX_PARTS, placeParts, splitOps } from "../../shared/parts-split";
 import type { Scene, SceneObject } from "../../shared/scene";
+import { makeGlb } from "./fixtures/parts-glb";
 import invalidCases from "../../tests/fixtures/parts/invalid-cases.json";
-
-/** A GLB with only a JSON chunk: nodes, meshes and POSITION accessors with min/max. */
-export function makeGlb(parts: { name: string; min: number[]; max: number[]; t?: number[] }[], root = "Chair") {
-  const gltf = {
-    asset: { version: "2.0" },
-    scene: 0,
-    scenes: [{ nodes: [0] }],
-    nodes: [
-      { name: root, children: parts.map((_, i) => i + 1) },
-      ...parts.map((p, i) => ({ name: p.name, mesh: i, ...(p.t ? { translation: p.t } : {}) })),
-    ],
-    meshes: parts.map((p) => ({ name: `${p.name}-mesh`, primitives: [{ attributes: { POSITION: 0 } }] })).map((m, i) => ({
-      ...m,
-      primitives: [{ attributes: { POSITION: i } }],
-    })),
-    accessors: parts.map((p) => ({ componentType: 5126, count: 8, type: "VEC3", min: p.min, max: p.max })),
-  };
-  let text = JSON.stringify(gltf);
-  while (text.length % 4) text += " ";
-  const body = new TextEncoder().encode(text);
-  const out = new Uint8Array(20 + body.length);
-  const view = new DataView(out.buffer);
-  view.setUint32(0, 0x46546c67, true);
-  view.setUint32(4, 2, true);
-  view.setUint32(8, out.length, true);
-  view.setUint32(12, body.length, true);
-  view.setUint32(16, 0x4e4f534a, true);
-  out.set(body, 20);
-  return out;
-}
 
 const CHAIR = [
   { name: "Seat", min: [-0.5, 0.4, -0.5], max: [0.5, 0.5, 0.5] },
@@ -144,6 +116,97 @@ describe("GLB part reader", () => {
     expect(() => splitOps(scene.objects, chair, [], "k", String)).toThrow(/no parts/);
     const many = Array.from({ length: MAX_PARTS + 1 }, (_, i) => ({ meshIndex: i, name: `P${i}`, parentName: null, min: [0, 0, 0] as [number, number, number], max: [1, 1, 1] as [number, number, number] }));
     expect(() => splitOps(scene.objects, chair, many, "k", String)).toThrow(/more than/);
+  });
+});
+
+/** Leave a finished job as the release before #943 does when it stops there: still held, with no delivery record. */
+async function heldByEarlierRelease(jobId: string, finish: () => Promise<unknown>) {
+  const stub = env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(jobId));
+  const held = await runInDurableObject(stub, (_i, state) => state.storage.get("job"));
+  await finish();
+  await runInDurableObject(stub, async (_i, state) => {
+    await state.storage.put("job", held);
+    await state.storage.setAlarm(Date.now() + 60_000);
+  });
+  return () => runInDurableObject(stub, async (_i, state) => ({ job: await state.storage.get("job"), alarm: await state.storage.getAlarm() }));
+}
+
+describe("a split the release before #943 left held after it succeeded", () => {
+  const start = async (deliver: boolean) => {
+    configure();
+    const { job } = (await (await split()).json()) as { job: { id: string } };
+    await run(sent[0]);
+    await poll(job.id);
+    const undo = deliver ? () => {} : registerAdapter({ ...tripoSegmentation, finish: async () => {} });
+    const state = await heldByEarlierRelease(job.id, () => poll(job.id));
+    undo();
+    expect(await row(job.id)).toMatchObject({ status: "succeeded" });
+    return { job, state, saved: await row(job.id) };
+  };
+
+  it("puts the parts in the scene from the stored file, and the job stays succeeded", async () => {
+    const { job, state, saved } = await start(false);
+    expect(partsOf(await getScene(user, scene.id))).toHaveLength(0);
+    await poll(job.id);
+    const after = await getScene(user, scene.id);
+    expect(after.objects.find((o) => o.id === "chair")!.asset).toBe(`users/${user.id}/models/${job.id}.glb`);
+    expect(partsOf(after).map((p) => p.name)).toEqual(["Seat", "Back", "Legs"]);
+    expect([await row(job.id), await state()]).toEqual([saved, { job: undefined, alarm: null }]);
+  });
+
+  it.each(["moved a part", "went back to the unsplit model"])("changes nothing when it had arrived and the person %s", async (what) => {
+    const { job, state, saved } = await start(true);
+    const [seat] = partsOf(await getScene(user, scene.id));
+    const change = what === "moved a part"
+      ? { type: "move" as const, id: seat.id, position: { ...seat.position, y: seat.position.y + 0.2 } }
+      : { type: "set asset" as const, id: "chair", asset: ASSET() };
+    expect((await edit(user, scene.id, [change])).status).toBe(200);
+    const before = await getScene(user, scene.id);
+    await poll(job.id);
+    expect(await getScene(user, scene.id)).toEqual(before);
+    expect([await row(job.id), await state()]).toEqual([saved, { job: undefined, alarm: null }]);
+  });
+
+  it("stays succeeded and tells the person why when its parts cannot be put in the scene", async () => {
+    const { job, state, saved } = await start(false);
+    const reason = "This was made, but it could not be put in the scene.";
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const told: unknown[] = [], real = env.SCENE_GRAPH.get.bind(env.SCENE_GRAPH);
+    vi.spyOn(env.SCENE_GRAPH, "get").mockImplementation((id) => {
+      const stub = real(id);
+      return { fetch: (url: string, init?: RequestInit) => {
+        if (String(url).endsWith("/notify")) told.push(JSON.parse(String(init!.body)));
+        return stub.fetch(url, init);
+      } } as unknown as ReturnType<typeof real>;
+    });
+    await env.BUCKET.delete(`users/${user.id}/models/${job.id}.glb`);
+    for (let i = 0; i < 4; i++) await poll(job.id);
+    expect([await row(job.id), told]).toEqual([saved, []]);
+    // The reason must reach the row, so a database fault here means another try.
+    const prepare = env.DB.prepare.bind(env.DB);
+    const fault = vi.spyOn(env.DB, "prepare").mockImplementation((sql) => {
+      if (sql.startsWith("UPDATE generation_jobs SET error")) throw new Error("D1 is away");
+      return prepare(sql);
+    });
+    await poll(job.id);
+    fault.mockRestore();
+    expect([await row(job.id), told, (await state()).alarm]).toEqual([saved, [], expect.any(Number)]);
+    await poll(job.id);
+    expect(partsOf(await getScene(user, scene.id))).toHaveLength(0);
+    const { jobs } = (await (await requestAs(user, `/api/scenes/${scene.id}/objects/chair/split/jobs`)).json()) as { jobs: unknown[] };
+    expect(jobs[0]).toMatchObject({ id: job.id, status: "succeeded", error: reason });
+    expect(told).toEqual([expect.objectContaining({ type: "job", jobId: job.id, status: "succeeded", error: reason })]);
+    expect(await state()).toEqual({ job: expect.objectContaining({ jobId: job.id }), alarm: null });
+    // The credit sweep arms it again: another failure is not told twice, and a delivery takes the reason away.
+    const arm = () => env.GENERATION_JOB.get(env.GENERATION_JOB.idFromName(job.id)).fetch("https://job/undelivered", { method: "POST" });
+    await arm();
+    await poll(job.id);
+    expect(told).toHaveLength(1);
+    await env.BUCKET.put(`users/${user.id}/models/${job.id}.glb`, makeGlb(CHAIR));
+    await arm();
+    await poll(job.id);
+    expect(partsOf(await getScene(user, scene.id))).toHaveLength(3);
+    expect([await row(job.id), await state()]).toEqual([{ ...saved, updated_at: expect.any(String) }, { job: undefined, alarm: null }]);
   });
 });
 

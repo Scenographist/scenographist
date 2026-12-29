@@ -16,7 +16,8 @@
 import { z } from "zod";
 import { canonicalJson, sha256Hex } from "../export/take-publication";
 import type { Scene } from "../scene";
-import { placeEmitters, soundLayoutOf, type Emitter } from "./layout";
+import { placeEmitters, soundLayoutOf, stemsOf } from "./layout";
+import { SCATTER_SCHEDULE } from "./scatter";
 import { ROOM_ACOUSTICS } from "./listener";
 import {
   stemReferenceSchema,
@@ -29,6 +30,8 @@ import { sameStem, type StemState } from "./stems";
 import type { Cue } from "./timing";
 
 export const SOUND_EXCHANGE = "scenographist.sound-layout/v1" as const;
+/** The same, with at least one scatter source (#1208). A v1 reader refuses it instead of leaving the calls out. */
+export const SOUND_EXCHANGE_V2 = "scenographist.sound-layout/v2" as const;
 
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const vec = z
@@ -42,7 +45,7 @@ const id = z.string().min(1).max(200);
 
 export const soundExchangeSchema = z
   .object({
-    format: z.literal(SOUND_EXCHANGE),
+    format: z.enum([SOUND_EXCHANGE, SOUND_EXCHANGE_V2]),
     take: z
       .object({
         takeId: id,
@@ -65,7 +68,8 @@ export const soundExchangeSchema = z
           .object({
             id,
             name: z.string().min(1).max(200),
-            kind: z.enum(["point", "ambient"]),
+            kind: z.enum(["point", "ambient", "scatter"]),
+            /** The first recording of a scatter source; `scatter.stems` lists them all. */
             stem: stemReferenceSchema,
             gainDb: z.number().finite(),
             muted: z.boolean(),
@@ -81,6 +85,20 @@ export const soundExchangeSchema = z
               })
               .strict()
               .nullable(),
+            /** Calls follow the named schedule, from the start of the take. */
+            scatter: z
+              .object({
+                schedule: z.literal(SCATTER_SCHEDULE),
+                stems: z.array(stemReferenceSchema).min(1).max(16),
+                region_m: vec,
+                turn_deg: vec,
+                interval_s: z.object({ min: z.number().positive(), max: z.number().positive() }).strict(),
+                gainVaryDb: z.number().nonnegative(),
+                pitchVary: z.number().nonnegative(),
+                seed: z.number().int().nonnegative(),
+              })
+              .strict()
+              .optional(),
           })
           .strict(),
       )
@@ -115,7 +133,11 @@ export const soundExchangeSchema = z
       )
       .max(10000),
   })
-  .strict();
+  .strict()
+  .refine((m) => (m.format === SOUND_EXCHANGE_V2) === m.emitters.some((e) => e.kind === "scatter"), {
+    path: ["format"],
+    message: "version 2 is for a layout with a scatter source, and only that",
+  });
 export type SoundExchange = z.infer<typeof soundExchangeSchema>;
 
 export type ExchangeRefusal =
@@ -178,9 +200,14 @@ export async function buildSoundExchange(input: {
     if (!emitterIds.has(c.emitterId))
       reasons.push(`cue ${c.id}: no emitter ${c.emitterId}`);
   const stems: SoundExchange["stems"] = [];
-  const unique = new Map<string, Emitter["stem"]>();
+  const unique = new Map<string, StemReference>();
   for (const e of layout.layout.emitters)
-    unique.set(`${e.stem.assetId}@${e.stem.version}`, e.stem);
+    for (const s of stemsOf(e)) {
+      const known = unique.get(`${s.assetId}@${s.version}`);
+      // One released version has one digest, so a second one is a mistake in the layout.
+      if (known && known.sha256 !== s.sha256) reasons.push(`${e.id}: ${s.assetId}@${s.version} is listed with two digests`);
+      unique.set(`${s.assetId}@${s.version}`, s);
+    }
   for (const [key, ref] of Array.from(unique).sort(([a], [b]) =>
     a < b ? -1 : 1,
   )) {
@@ -208,7 +235,7 @@ export async function buildSoundExchange(input: {
   }
   if (reasons.length) return { state: "refused", reasons };
   const manifest = soundExchangeSchema.parse({
-    format: SOUND_EXCHANGE,
+    format: layout.layout.emitters.some((e) => e.kind === "scatter") ? SOUND_EXCHANGE_V2 : SOUND_EXCHANGE,
     take: {
       takeId: input.take.takeId,
       digest: input.take.digest,
@@ -223,10 +250,10 @@ export async function buildSoundExchange(input: {
         id: e.id,
         name: e.name,
         kind: e.kind,
-        stem: e.stem,
+        stem: stemsOf(e)[0],
         gainDb: e.gainDb,
         muted: e.muted,
-        anchorObjectId: e.kind === "point" ? e.anchorObjectId : null,
+        anchorObjectId: e.kind === "ambient" ? null : e.anchorObjectId,
         position_m:
           p.state === "placed"
             ? {
@@ -236,9 +263,12 @@ export async function buildSoundExchange(input: {
               }
             : null,
         distance:
-          e.kind === "point"
-            ? { ...e.distance, model: "inverse" as const }
-            : null,
+          e.kind === "ambient"
+            ? null
+            : { ...e.distance, model: "inverse" as const },
+        ...(e.kind === "scatter" && p.state === "placed" && p.kind === "scatter"
+          ? { scatter: { schedule: SCATTER_SCHEDULE, stems: e.stems, region_m: e.region, turn_deg: p.turn, interval_s: e.interval, gainVaryDb: e.gainVaryDb, pitchVary: e.pitchVary, seed: e.seed } }
+          : {}),
       };
     }),
     stems,
@@ -288,10 +318,12 @@ export async function readSoundExchange(
   const stems = new Map(m.stems.map((s) => [`${s.assetId}@${s.version}`, s]));
   const emitters = new Set(m.emitters.map((e) => e.id));
   for (const e of m.emitters) {
-    const s = stems.get(`${e.stem.assetId}@${e.stem.version}`);
-    if (!s || s.sha256 !== e.stem.sha256)
-      reasons.push(`${e.id}: stem not listed with the same digest`);
-    if ((e.kind === "point") !== (e.position_m !== null))
+    for (const ref of e.scatter?.stems ?? [e.stem])
+      if (stems.get(`${ref.assetId}@${ref.version}`)?.sha256 !== ref.sha256)
+        reasons.push(`${e.id}: stem not listed with the same digest`);
+    if ((e.kind === "scatter") !== !!e.scatter)
+      reasons.push(`${e.id}: scatter settings do not match kind`);
+    if ((e.kind !== "ambient") !== (e.position_m !== null))
       reasons.push(`${e.id}: position does not match kind`);
   }
   for (const s of m.stems)

@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { closeSizes, objectRow, openObjects, openRow, openTools, pickObject, simpleEntry, simpleStudio, sizePanel, toAdvanced, toSimple, toolsButton } from './simple-studio';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 
 // What a person keeps between Guided, Advanced, Field and a lost 3D view:
@@ -44,16 +45,16 @@ const uncovered = (control: Locator) => control.evaluate(el => {
 const readout = (page: Page) => page.getByTestId('plan-zoom-readout');
 const plan = (page: Page) => page.getByRole('button', { name: 'Plan', exact: true });
 const threeD = (page: Page) => page.getByRole('button', { name: '3D', exact: true });
-const workspace = (page: Page, name: 'Guided' | 'Advanced') => page.getByRole('group', { name: 'Studio workspace' }).getByRole('button', { name, exact: true });
-const row = (page: Page, name: string) => page.getByRole('listbox', { name: 'Scene objects' }).getByRole('option', { name, exact: true });
+const row = objectRow;
 
-for (const [width, height] of [[1440, 900], [1024, 768]] as const) test(`3D lost at ${width}×${height}: Restart takes a click with the object list open and with the size panel open`, async ({ page, context }, info) => {
+for (const [width, height] of [[1440, 900], [1024, 768]] as const) test(`3D lost at ${width}×${height}: Restart takes a click with the object list open and with an object's sizes open`, async ({ page, context }, info) => {
   await page.setViewportSize({ width, height });
   const scene = await harbour(context, `kept-lost-${width}`);
   await page.goto(`/studio/${scene.id}`);
   const restart = page.getByTestId('button-restart-viewport'), notice = page.getByTestId('viewport-context-lost');
+  await openObjects(page);
   for (const open of ['list', 'panel'] as const) {
-    if (open === 'panel') { await row(page, 'Bench 2').click(); await expect(page.getByRole('complementary', { name: 'Bench 2 size and position' })).toBeVisible(); }
+    if (open === 'panel') { await row(page, 'Bench 2').click(); await expect(sizePanel(page, 'Bench 2')).toBeVisible(); }
     else await expect(page.getByTestId('guided-object-list')).toBeVisible();
     await loseContext(page);
     await info.attach(`lost-${open}-${width}`, { body: await page.screenshot(), contentType: 'image/png' });
@@ -89,9 +90,9 @@ test('3D lost on a 390 × 844 phone: a compact notice, the list in the freed roo
     expect(await uncovered(page.getByText('3D paused', { exact: false }).first())).toBe(true);
     // The size sheet opens over the notice and leaves Restart in reach.
     await row(page, 'Bench 2').tap();
-    const sheet = page.getByRole('complementary', { name: 'Bench 2 size and position' });
+    const sheet = sizePanel(page, 'Bench 2');
     await expect(sheet).toBeVisible();
-    await sheet.getByLabel('Length', { exact: true }).fill('2.4');await page.keyboard.press('Enter');
+    await sheet.getByLabel('Width', { exact: true }).fill('2.4');await page.keyboard.press('Enter');
     await expect.poll(async () => (await size(context, scene.id, 'bench-2')).width).toBe(2.4);
     await info.attach('lost-phone-sheet', { body: await page.screenshot(), contentType: 'image/png' });
     expect(await uncovered(restart)).toBe(true);
@@ -114,13 +115,13 @@ test('3D lost at 320 × 568: Restart stays in reach with the size sheet open, an
     await page.goto(`/studio/${scene.id}`);
     await plan(page).tap();
     await row(page, 'Bench 2').tap();
-    const sheet = page.getByRole('complementary', { name: 'Bench 2 size and position' }), restart = page.getByTestId('button-restart-viewport');
+    const sheet = sizePanel(page, 'Bench 2'), restart = page.getByTestId('button-restart-viewport');
     await expect(sheet).toBeVisible();
     await loseContext(page);await settled(sheet);
     await info.attach('lost-320-sheet', { body: await page.screenshot(), contentType: 'image/png' });
     expect((await restart.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await uncovered(restart)).toBe(true);
-    await sheet.getByLabel('Length', { exact: true }).fill('2.4');await page.keyboard.press('Enter');
+    await sheet.getByLabel('Width', { exact: true }).fill('2.4');await page.keyboard.press('Enter');
     await expect.poll(async () => (await size(context, scene.id, 'bench-2')).width).toBe(2.4);
     await expect(page.getByRole('group', { name: 'Scale bar' })).toHaveCount(0);
     for (const label of await page.getByRole('group', { name: /^Selection (width|depth|height)$/, includeHidden: true }).all()) await expect(label).toBeHidden();
@@ -130,7 +131,7 @@ test('3D lost at 320 × 568: Restart stays in reach with the size sheet open, an
   } finally { await context.close(); }
 });
 
-for (const touch of [false, true]) test(`a long name in the selection bar leaves the Plan zoom free at 1024 × 768 (${touch ? 'touch' : 'mouse'})`, async ({ browser }, info) => {
+for (const touch of [false, true]) test(`a long name in the object bar leaves the Plan zoom free at 1024 × 768 (${touch ? 'touch' : 'mouse'})`, async ({ browser }, info) => {
   const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, hasTouch: touch, isMobile: touch, reducedMotion: 'reduce' });
   try {
     const page = await context.newPage();
@@ -139,16 +140,16 @@ for (const touch of [false, true]) test(`a long name in the selection bar leaves
     expect(name).toHaveLength(61);
     expect((await context.request.post(`/api/scenes/${scene.id}/ops`, { data: { baseRevision: scene.revision, ops: [{ type: 'rename', id: 'bench-2', name }] } })).status()).toBe(200);
     await page.goto(`/studio/${scene.id}`);await plan(page).click();
-    await row(page, name).click();
-    const panel = page.getByRole('complementary', { name: `${name} size and position` }), bar = page.getByTestId('guided-selection-bar');
+    await pickObject(page, name);
+    const panel = sizePanel(page, name), bar = page.getByTestId('guided-selection-bar');
     for (const open of [true, false]) {
-      if (!open) { await panel.getByRole('button', { name: 'Close' }).click();await expect(bar.getByRole('button', { name: 'Adjust' })).toBeVisible(); }
+      if (!open) { await closeSizes(page, name);await expect(bar.getByRole('button', { name: 'More' })).toBeVisible(); }
       else await expect(panel).toBeVisible();
       await expect(bar).toContainText(name);
       await info.attach(`long-name-${touch}-${open}`, { body: await page.screenshot(), contentType: 'image/png' });
       for (const button of ['Zoom out', 'Zoom in', 'Fit']) expect(await uncovered(page.getByRole('button', { name: button, exact: true })), button).toBe(true);
-      const scale = (await page.getByRole('group', { name: 'Scale bar' }).boundingBox())!;
-      expect(scale.y + scale.height, 'the bar stays under the scale').toBeLessThanOrEqual((await bar.boundingBox())!.y);
+      const scale = (await page.getByRole('group', { name: 'Scale bar' }).boundingBox())!, over = (await bar.boundingBox())!;
+      expect(over.y + over.height, 'the bar stays above the scale').toBeLessThanOrEqual(scale.y);
     }
   } finally { await context.close(); }
 });
@@ -182,10 +183,10 @@ test('Plan zoom: buttons, readout, keys and Fit, kept through 3D, Field, Back an
   await page.getByRole('button', { name: 'Back to Studio', exact: true }).click();
   await expect(page.getByTestId('field-return-notice')).toContainText(`Back from Field · Plan, zoom ${zoom}`);
   await expect(readout(page)).toHaveText(zoom);
-  await workspace(page, 'Advanced').click();
+  await toAdvanced(page);
   // Advanced's own Plan opens there too, and says so.
   await expect(page.getByText(`fps · plan · ${zoom}`)).toBeVisible();
-  await workspace(page, 'Guided').click();await expect(readout(page)).toHaveText(zoom);
+  await toSimple(page);await expect(readout(page)).toHaveText(zoom);
   // Fit shows the whole 20 m × 12 m scene: the bounds touch no edge.
   await page.getByRole('button', { name: 'Fit', exact: true }).click();await expect(readout(page)).not.toHaveText(zoom);
   const fitted = Number((await readout(page).textContent())!.replace('%', '')) / 100, half = 20 * 0.65 / fitted;
@@ -243,7 +244,7 @@ test('Field at 844 × 390 closes the rail and reads the selection in full; leavi
     const scene = await harbour(context, 'kept-landscape');
     await page.goto(`/studio/${scene.id}`);
     const rail = page.getByRole('link', { name: /^Studio/ });
-    await expect(rail).toBeInViewport();await expect(page.getByRole('region', { name: 'Guided Studio' })).toBeVisible();
+    await expect(rail).toBeInViewport();await expect(simpleStudio(page)).toBeVisible();
     await page.locator('body').press('Shift+B');
     await page.getByRole('navigation', { name: 'Field actions' }).getByRole('button', { name: /^Select/ }).tap();
     await page.getByRole('dialog').getByRole('button', { name: 'Projector 1', exact: true }).tap();
@@ -329,12 +330,13 @@ for (const phone of [false, true]) test(`a Field draft and measurement are read 
     await page.getByRole('button', { name: 'Save draft', exact: true }).click();await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.getByRole('button', { name: 'Back to Studio', exact: true }).click();
     await page.getByTestId('field-return-notice').getByRole('button', { name: 'Dismiss' }).click();
-    // Guided: the list marks the object, its size panel has the text.
-    if (!phone) await page.getByRole('complementary', { name: 'Vitrine 4 size and position' }).getByRole('button', { name: 'Close' }).click();
+    // Guided: the list marks the object; Precision, or a phone's sheet, has the text.
+    await openObjects(page);
     await expect(row(page, 'Vitrine 4')).toContainText('note');
     await expect(row(page, 'Bench 1')).not.toContainText('note');
     await row(page, 'Vitrine 4').click();
-    const panel = page.getByRole('complementary', { name: 'Vitrine 4 size and position' });
+    const panel = phone ? sizePanel(page, 'Vitrine 4') : page.getByRole('complementary', { name: 'Precision' });
+    if (!phone) await openRow(page, 'From the site');
     for (const text of ['Measured in Field · 5.00 m', 'Move 0.30 m west for turning space.', 'Draft · not posted · kept in this browser']) await expect(panel.getByTestId('field-drafts')).toContainText(text);
     await info.attach(`drafts-guided-${phone}`, { body: await page.screenshot(), contentType: 'image/png' });
     await panel.getByRole('button', { name: 'Open in Field, draft note on Vitrine 4' }).click();
@@ -343,11 +345,12 @@ for (const phone of [false, true]) test(`a Field draft and measurement are read 
     await page.getByLabel('Draft note', { exact: true }).fill('Move 0.40 m west for turning space.');
     await page.getByRole('button', { name: 'Save draft', exact: true }).click();await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.getByRole('button', { name: 'Back to Studio', exact: true }).click();
-    // Scene tools lists every draft, whatever is selected.
-    await page.locator('body').press('Shift+K');
-    await expect(page.getByRole('region', { name: 'Scene tools' }).getByTestId('field-drafts')).toContainText('Move 0.40 m west');
+    // Scene tools lists every draft, whatever is selected. Precision is as it was left.
+    if (phone) await openRow(page, 'From the site');
+    await expect((await openTools(page)).getByTestId('field-drafts')).toContainText('Move 0.40 m west');
     await page.keyboard.press('Escape');
     // Advanced: beside the inspector.
+    await toAdvanced(page);
     await page.locator('body').press('i');
     const drafts = page.getByTestId('field-drafts');
     await expect(drafts).toContainText('Move 0.40 m west for turning space.');await expect(drafts).toContainText('Measured in Field · 5.00 m');
@@ -374,22 +377,21 @@ for (const phone of [false, true]) test(`back from Advanced, Guided says what wa
     const page = await context.newPage();
     const scene = await harbour(context, `kept-return-${phone}`);
     await page.goto(`/studio/${scene.id}`);
-    await row(page, 'Bench 2').click();
-    const panel = page.getByRole('complementary', { name: 'Bench 2 size and position' });await expect(panel).toBeVisible();
-    await workspace(page, 'Advanced').click();
+    const panel = await pickObject(page, 'Bench 2');await expect(panel).toBeVisible();
+    await toAdvanced(page);
     await page.locator('body').press('w');
     if (phone) await page.getByRole('button', { name: 'Inspector', exact: true }).click();
     const width = page.getByLabel('size width', { exact: true });await width.fill('2.4');await width.press('Tab');
     await expect.poll(async () => (await size(context, scene.id, 'bench-2')).width).toBe(2.4);
-    await workspace(page, 'Guided').click();
+    await toSimple(page);
     const notice = page.getByTestId('guided-return-notice');
     await expect(notice).toHaveAttribute('role', 'status');
-    await expect(notice).toContainText('Back in Guided · Bench 2 still selected');
+    await expect(notice).toContainText('Back in the simple Studio · Bench 2 still selected');
     await expect(notice).toContainText('Camera, Move tool and undo kept');
-    await expect(notice).toContainText('Changed while in Advanced: Length 1.80 m → 2.40 m · Undo reverts your last edit');
-    await expect(workspace(page, 'Guided')).toBeFocused();
+    await expect(notice).toContainText('Changed in the full workspace: Width 1.80 m → 2.40 m · Undo reverts your last edit');
+    await expect(simpleEntry(page)).toBeFocused();
     await info.attach(`back-in-guided-${phone}`, { body: await page.screenshot(), contentType: 'image/png' });
-    // On the phone the scene stays in view: Adjust opens the sheet. The desktop panel is beside it.
+    // On the phone the scene stays in view: Adjust opens the sheet. The desktop has Precision as it was left.
     await expect(panel).toHaveCount(phone ? 0 : 1);
     expect(await uncovered(notice.getByRole('button', { name: 'Dismiss' }))).toBe(true);
     // It leaves the Plan zoom free, however long it stays.
@@ -397,7 +399,7 @@ for (const phone of [false, true]) test(`back from Advanced, Guided says what wa
       await plan(page).tap();await expect(notice).toBeVisible();
       for (const name of ['Zoom out', 'Zoom in', 'Fit']) expect(await uncovered(page.getByRole('button', { name, exact: true })), name).toBe(true);
     }
-    if (!phone) await panel.getByRole('button', { name: 'Close' }).click();
+    await openObjects(page);
     // An edit made in Advanced is marked in the list, with the whole name on the row.
     await expect(row(page, 'Bench 2')).toContainText('edited');
     expect(await row(page, 'Bench 2').locator('span').filter({ hasText: /^Bench 2$/ }).evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -410,21 +412,21 @@ for (const phone of [false, true]) test(`back from Advanced, Guided says what wa
     await expect.poll(async () => (await size(context, scene.id, 'bench-2')).width).toBe(1.8);
     await expect(notice).toHaveCount(0);
     // Nothing changed this time; Dismiss returns focus.
-    await workspace(page, 'Advanced').click();await workspace(page, 'Guided').click();
-    await expect(notice).toContainText('Back in Guided');await expect(notice).not.toContainText('Changed while');
+    await toAdvanced(page);await toSimple(page);
+    await expect(notice).toContainText('Back in the simple Studio');await expect(notice).not.toContainText('Changed while');
     await notice.getByRole('button', { name: 'Dismiss' }).click();
-    await expect(notice).toHaveCount(0);await expect(workspace(page, 'Guided')).toBeFocused();
+    await expect(notice).toHaveCount(0);await expect(simpleEntry(page)).toBeFocused();
   } finally { await context.close(); }
 });
 
 /** Guided in Plan with Bench 2 selected, just back from Advanced, so the note is up. */
 async function backInGuided(page: Page, scene: Scene) {
   await page.goto(`/studio/${scene.id}`);
-  await plan(page).click();await row(page, 'Bench 2').click();
-  await workspace(page, 'Advanced').click();await workspace(page, 'Guided').click();
+  await plan(page).click();await pickObject(page, 'Bench 2');
+  await toAdvanced(page);await toSimple(page);
   await expect(page.getByTestId('plan-zoom')).toBeVisible();
   const note = page.getByTestId('guided-return-notice');
-  await expect(note).toContainText('Back in Guided · Bench 2 still selected');
+  await expect(note).toContainText('Back in the simple Studio · Bench 2 still selected');
   return note;
 }
 const press = (target: Locator, touch: boolean) => touch ? target.tap() : target.click();
@@ -446,7 +448,7 @@ for (const [width, height] of [[390, 844], [320, 568]] as const) for (const touc
     const restored = page.getByTestId('viewport-restored').getByRole('button', { name: 'Dismiss' });
     await expect(restored).toBeVisible();expect(await uncovered(restored)).toBe(true);
     await press(restored, touch);
-    await expect(note).toContainText('Back in Guided · Bench 2 still selected');
+    await expect(note).toContainText('Back in the simple Studio · Bench 2 still selected');
     await press(note.getByRole('button', { name: 'Dismiss' }), touch);await expect(note).toHaveCount(0);
   } finally { await context.close(); }
 });
@@ -460,8 +462,8 @@ for (const [width, height, touch] of [[768, 1024, true], [1024, 768, false]] as 
       await page.evaluate(value => { document.documentElement.style.fontSize = value; }, text);
       await info.attach(`return-note-${width}-${text}`, { body: await page.screenshot(), contentType: 'image/png' });
       expect((await note.locator('p').first().boundingBox())!.width, text).toBeGreaterThanOrEqual(200);
-      const free = [note.getByRole('button', { name: 'Dismiss' }), workspace(page, 'Guided'), workspace(page, 'Advanced'), ...['Zoom out', 'Zoom in', 'Fit'].map(name => page.getByRole('button', { name, exact: true }))];
-      if (!touch) free.push(page.getByRole('complementary', { name: 'Bench 2 size and position' }).getByRole('button', { name: 'Close' }));
+      const free = [note.getByRole('button', { name: 'Dismiss' }), toolsButton(page), ...['Zoom out', 'Zoom in', 'Fit'].map(name => page.getByRole('button', { name, exact: true }))];
+      if (!touch) free.push(page.getByRole('button', { name: 'Close Precision' }));
       for (const control of free) expect(await uncovered(control), `${text} ${control}`).toBe(true);
     }
   } finally { await context.close(); }
@@ -478,7 +480,7 @@ for (const [width, height, touch] of [[844, 390, true], [844, 390, false], [667,
       await info.attach(`return-note-${width}x${height}`, { body: await page.screenshot(), contentType: 'image/png' });
       const over = (await note.boundingBox())!, zoom = (await page.getByTestId('plan-zoom').boundingBox())!;
       expect(over.y + over.height, 'the note ends above the zoom').toBeLessThanOrEqual(zoom.y);
-      for (const name of ['Guided', 'Advanced'] as const) expect(await uncovered(workspace(page, name)), name).toBe(true);
+      expect(await uncovered(page.getByRole('button', { name: 'Scene tools', exact: true }))).toBe(true);
     } finally { await context.close(); }
   });
   test(`${how}: with 3D lost the size sheet still edits, and Restart is free with it open or closed`, async ({ browser }, info) => {
@@ -488,7 +490,7 @@ for (const [width, height, touch] of [[844, 390, true], [844, 390, false], [667,
       const scene = await harbour(context, `kept-sideways-lost-${width}-${touch}`);
       await page.goto(`/studio/${scene.id}`);
       await press(row(page, 'Bench 2'), touch);
-      const sheet = page.getByRole('complementary', { name: 'Bench 2 size and position' }), length = sheet.getByLabel('Length', { exact: true });
+      const sheet = sizePanel(page, 'Bench 2'), length = sheet.getByLabel('Width', { exact: true });
       const restart = page.getByTestId('button-restart-viewport');
       await expect(sheet).toBeVisible();await loseContext(page);await settled(sheet);
       await expect(page.getByTestId('viewport-context-lost')).toContainText('the size panel still edits');

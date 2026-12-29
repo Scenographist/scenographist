@@ -3,25 +3,24 @@
  * charging on, a synthetic ceiling and synthetic providers; nothing is paid.
  */
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { JobDetail, JobTree } from "../../shared/schema";
-import { TEST_ORIGIN, fundWallet, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
+import { pricePictures } from "./fixtures/picture-prices";
+import { ageReservations, fundWallet, json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, primitive } from "./scene-fixtures";
 import { providerGlb } from "./fixtures/provider-assets";
-import worker, { createApp } from "../index";
+import worker from "../index";
 import { registerAdapter, type PollResult, type ProviderAdapter } from "../services/adapters";
 import { evaluateCapabilities } from "../services/capabilities";
-import { confirmedRun, jobEvidence, sweepJobCredits } from "../services/job-credits";
-import { cancelJob, insertJob, jobsById, retryJob } from "../services/jobs";
+import { jobEvidence, NO_RESERVATION, sweepJobCredits } from "../services/job-credits";
+import { cancelJob, insertJob, retryJob, SCENE_GONE } from "../services/jobs";
 import { spendCeiling, studioJobs } from "../services/pricing";
+import { revokeProjectFile } from "../services/file-scan";
 import { overrideProvider } from "../services/providers";
 import { recoveryReport } from "../services/recovery/consistency";
 import { workspaceCreditBalance } from "../services/workspace-credits";
 import { handleGenerationBatch, startJob, type GenerationMessage, type GenerationRequest } from "../queue";
-import { createProposal } from "../services/mcp/proposals";
-import { COMMAND_MODEL, defaultCommandModel } from "../services/sceneCommands";
-import { assistanceModel, overrideAssistanceModel, overrideRuntimePolicy, workersAiAllowedPolicy } from "../services/assistanceModels";
 import { ApiError } from "../lib/errors";
+import { userRoot } from "../lib/storage-keys";
 import { SubmissionUnknown } from "../lib/providerHttp";
 
 const PRICE = 5_000_000, FUNDED = 20_000_000, HOUR = 3_600_000;
@@ -46,11 +45,7 @@ const fund = (who: TestUser, amount = FUNDED) =>
   fundWallet(who.id, amount);
 const request = (): GenerationRequest =>
   ({ kind: "object", provider: "tripo", quality: "draft", userId: user.id, sceneId, objectId: "deck", prompt: "Synthetic" }) as GenerationRequest;
-/** A new press at the price shown. */
-const confirm = (credits = PRICE / 1_000_000) => ({ credits, operationId: crypto.randomUUID() });
-const insert = (agreed: ReturnType<typeof confirm> | undefined = confirm()) =>
-  confirmedRun(env, user.id, agreed, { deck: true }, [{ kind: "object", provider: "tripo", quality: "draft" }],
-    (run) => insertJob(env, { userId: user.id, sceneId, objectId: "deck", run, request: request() }), async (ids) => (await jobsById(env, user.id, ids))[0]);
+const insert = () => insertJob(env, { userId: user.id, sceneId, objectId: "deck", request: request() });
 async function deliver(body = sent[0], attempts = 1) {
   const outcome: string[] = [];
   await handleGenerationBatch({ messages: [{ id: body.jobId, timestamp: new Date(), body, attempts,
@@ -188,6 +183,25 @@ describe("when the database goes away while the result is put in the scene", () 
   });
 });
 
+it("keeps a finished job succeeded when an earlier release left it without a delivery record", async () => {
+  const job = await running();
+  const held = await runInDurableObject(stub(job.id), (_i, state) => state.storage.get("job"));
+  // Interrupted after the row was written: the job is still held, in the older shape.
+  await env.DB.prepare("CREATE TRIGGER refuse_settle BEFORE UPDATE ON workspace_credit_reservations BEGIN SELECT RAISE(ABORT, 'synthetic'); END").run();
+  try {
+    poll.mockResolvedValue(done);
+    await alarm(job.id);
+  } finally { await env.DB.prepare("DROP TRIGGER refuse_settle").run(); }
+  const row = () => env.DB.prepare("SELECT * FROM generation_jobs WHERE id = ?").bind(job.id).first();
+  const before = await row();
+  expect([before?.status, await balance()]).toEqual(["succeeded", HELD]);
+  await runInDurableObject(stub(job.id), async (_i, state) => { await state.storage.put("job", held); await state.storage.setAlarm(Date.now() + HOUR); });
+  expect(await alarm(job.id)).toBe(true);
+  expect([await row(), await balance(), poll.mock.calls.length]).toEqual([before, PAID, 1]);
+  expect(await runInDurableObject(stub(job.id), async (_i, state) => [...(await state.storage.list()).keys()])).toEqual([]);
+  expect(await alarm(job.id)).toBe(false);
+});
+
 it("refuses with nothing written: unfunded, too little, over a ceiling, or no ceiling approved", async () => {
   await fund(user, PRICE - 1);
   await expect(insert()).rejects.toMatchObject({ status: 402, details: { reason: "insufficient" } });
@@ -204,7 +218,7 @@ it("refuses with nothing written: unfunded, too little, over a ceiling, or no ce
 
 it("never reserves more than the balance for requests at the same moment", async () => {
   await fund(user, PRICE * 2);
-  const all = await Promise.allSettled(Array.from({ length: 5 }, () => insert()));
+  const all = await Promise.allSettled(Array.from({ length: 5 }, insert));
   expect(all.filter((r) => r.status === "fulfilled")).toHaveLength(2);
   expect([await balance(), await jobs(), sent.length]).toEqual([{ available: 0, reserved: PRICE * 2, spent: 0 }, 2, 2]);
 });
@@ -212,7 +226,7 @@ it("never reserves more than the balance for requests at the same moment", async
 it("refuses a whole run before its first job when the balance cannot cover it", async () => {
   expect((await edit(user, sceneId, [{ type: "add", object: primitive("platform", "second", { position: { x: 5, y: 0.5, z: 0 } }) }])).status).toBe(200);
   await fund(user, PRICE * 2 - 1);
-  const run = () => requestAs(user, `/api/scenes/${sceneId}/dress-all`, json("POST", { objects: ["deck", "second"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo" })), confirm: confirm(10) }));
+  const run = () => requestAs(user, `/api/scenes/${sceneId}/dress-all`, json("POST", { objects: ["deck", "second"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo" })), prices: Array(2).fill({ credits: 5, provider: "tripo" }) }));
   expect((await run()).status).toBe(402);
   expect([await jobs(), await reservations()]).toEqual([0, 0]);
   await fund(user, PRICE * 2);
@@ -227,7 +241,7 @@ it("returns the credits when the row cannot be written, and when a second retry 
   const job = await running();
   poll.mockResolvedValue({ status: "failed", error: "Synthetic refusal" });
   await alarm(job.id);
-  const [a, b] = await Promise.all([retryJob(env, user.id, job.id, confirm()), retryJob(env, user.id, job.id, confirm())].map((p) => p.catch((e) => e)));
+  const [a, b] = await Promise.all([retryJob(env, user.id, job.id), retryJob(env, user.id, job.id)].map((p) => p.catch((e) => e)));
   const made = [a, b].filter((r) => !(r instanceof Error)).map((r) => r.id);
   expect(new Set(made).size).toBe(1);
   expect(await balance()).toEqual(HELD);
@@ -287,8 +301,7 @@ it("holds the credits when the last check has no answer, until an admin settles 
   const job = await running();
   const admin = await makeSuperAdmin(await registerUser("job-credits-admin@example.test"), "sub-admin");
   const settle = () => requestAs(admin, "/api/admin/credits/settle", json("POST", { userId: user.id, jobId: job.id, outcome: "made-not-delivered", evidence: "Checked the provider log" }));
-  const age = () => env.DB.prepare("UPDATE workspace_credit_reservations SET created_at = created_at - 7200").run();
-  await age();
+  await ageReservations(7200);
   // Still running after two hours: not held, and not for an admin to settle.
   expect((await recoveryReport(env)).heldCredits.count).toBe(0);
   expect((await settle()).status).toBe(409);
@@ -326,6 +339,17 @@ it("does not send a job that has no open reservation", async () => {
   studioJobs.charge = true;
   expect(await deliver()).toEqual(["ack"]);
   expect(start).not.toHaveBeenCalled();
+  expect(await env.DB.prepare("SELECT status, error, cost_credits FROM generation_jobs").first()).toEqual({ status: "failed", error: NO_RESERVATION, cost_credits: null });
+});
+
+it("ends a queued job whose scene was deleted for good, and gives its credits back once", async () => {
+  const { id } = await insert();
+  expect(await balance()).toEqual(HELD);
+  await env.DB.prepare("DELETE FROM scenes WHERE id = ?").bind(sceneId).run();
+  for (let i = 0; i < 2; i++) await deliver();
+  expect(start).not.toHaveBeenCalled();
+  expect(await env.DB.prepare("SELECT status, error FROM generation_jobs WHERE id = ?").bind(id).first()).toEqual({ status: "failed", error: SCENE_GONE });
+  expect([await balance(), await incurred(id)]).toEqual([FREE, 0]);
 });
 
 it("leaves a job finished by an earlier version as it is", async () => {
@@ -365,231 +389,6 @@ it("keeps accounts apart: the same job id elsewhere is another reservation", asy
   expect([await balance(), await balance(other)]).toEqual([FREE, HELD]);
 });
 
-describe("one confirmed press (#1196)", () => {
-  const post = (path: string, body: object) => requestAs(user, path, json("POST", body));
-  const dress = (body: object) => post(`/api/scenes/${sceneId}/dress`, { objectId: "deck", quality: "draft", provider: "tripo", ...body });
-  const reason = async (r: Response) => [r.status, ((await r.json()) as { details?: { reason?: string } }).details?.reason];
-
-  it("starts one job and one reservation, however often and however close together it is sent", async () => {
-    const agreed = confirm();
-    const first = (await (await dress({ confirm: agreed })).json()) as { id: string };
-    expect(((await (await dress({ confirm: agreed })).json()) as { id: string }).id).toBe(first.id);
-    const twice = confirm();
-    const both = await Promise.all([dress({ confirm: twice }), dress({ confirm: twice })]);
-    const ids = await Promise.all(both.filter((r) => r.status === 202).map(async (r) => ((await r.json()) as { id: string }).id));
-    expect([ids.length >= 1, new Set(ids).size]).toEqual([true, 1]);
-    expect([await jobs(), await reservations(), sent.length]).toEqual([2, 2, 2]);
-  });
-
-  it("refuses without a price, at another price, or for another request, with nothing written", async () => {
-    expect(await reason(await dress({}))).toEqual([409, "confirmation_required"]);
-    expect(await reason(await dress({ confirm: confirm(4) }))).toEqual([409, "price_changed"]);
-    expect([await jobs(), await reservations()]).toEqual([0, 0]);
-    const agreed = confirm();
-    await dress({ confirm: agreed });
-    expect(await reason(await dress({ confirm: agreed, prompt: "Something else" }))).toEqual([409, "operation_reused"]);
-    await expect(insertJob(env, { userId: user.id, sceneId, objectId: "deck", request: request() })).rejects.toMatchObject({ status: 409, details: { reason: "confirmation_required" } });
-    expect(await jobs()).toBe(1);
-  });
-
-  it("does not let one account use another's operation id", async () => {
-    const agreed = confirm();
-    await insert(agreed);
-    const elsewhere = (await createScene(other)).id;
-    await edit(other, elsewhere, [{ type: "add", object: primitive("platform", "deck") }]);
-    expect((await requestAs(other, `/api/scenes/${elsewhere}/dress`, json("POST", { objectId: "deck", quality: "draft", provider: "tripo", confirm: agreed }))).status).toBe(202);
-    expect([await jobs(), await reservations()]).toEqual([2, 2]);
-  });
-
-  it("gives back only the jobs of a run that were never started", async () => {
-    await edit(user, sceneId, [{ type: "add", object: primitive("platform", "second", { position: { x: 5, y: 0.5, z: 0 } }) }]);
-    await env.DB.prepare("CREATE TRIGGER refuse_second BEFORE INSERT ON generation_jobs WHEN NEW.object_id = 'second' BEGIN SELECT RAISE(ABORT, 'synthetic'); END").run();
-    const body = { objects: ["deck", "second"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo" })), confirm: confirm(10) };
-    try { expect((await post(`/api/scenes/${sceneId}/dress-all`, body)).status).toBe(500); } finally { await env.DB.prepare("DROP TRIGGER refuse_second").run(); }
-    expect([await balance(), await jobs()]).toEqual([HELD, 1]);
-    // The same press again reports the job that did start, and starts nothing.
-    const again = (await (await post(`/api/scenes/${sceneId}/dress-all`, body)).json()) as { jobs: unknown[]; totalCredits: number };
-    expect([again.jobs.length, again.totalCredits, await jobs()]).toEqual([1, 5, 1]);
-  });
-
-  it("covers retry and regenerate, and a repeated retry returns the job it made", async () => {
-    const job = await running();
-    poll.mockResolvedValue({ status: "failed", error: "Synthetic refusal" });
-    await alarm(job.id);
-    expect(await reason(await post(`/api/jobs/${job.id}/retry`, {}))).toEqual([409, "confirmation_required"]);
-    const agreed = confirm();
-    const next = (await (await post(`/api/jobs/${job.id}/retry`, { confirm: agreed })).json()) as { id: string };
-    expect(((await (await post(`/api/jobs/${job.id}/retry`, { confirm: agreed })).json()) as { id: string }).id).toBe(next.id);
-    expect((await post(`/api/jobs/${job.id}/retry`, { confirm: confirm() })).status).toBe(409);
-    expect(await reason(await post(`/api/jobs/${next.id}/regenerate`, {}))).toEqual([409, "confirmation_required"]);
-    expect((await post(`/api/jobs/${next.id}/regenerate`, { confirm: confirm() })).status).toBe(202);
-    expect(await jobs()).toBe(3);
-  });
-
-  it("covers a command that regenerates: no scene change without the credits, and one charge (#1079)", async () => {
-    const calls = [{ tool: "move", input: { id: "deck", position: { x: 1, y: 0.5, z: 0 } } }, { tool: "regenerate", input: { id: "deck", quality: "draft" } }];
-    // The deck's provider is the one that made it before.
-    studioJobs.charge = false; await insert(); studioJobs.charge = true;
-    const revision = async () => (await env.DB.prepare("SELECT revision FROM scenes WHERE id = ?").bind(sceneId).first<number>("revision"))!;
-    const before = await revision(), operationId = crypto.randomUUID();
-    const apply = (guard: object) => post(`/api/scenes/${sceneId}/commands/apply`, { instruction: "Move and remake the deck", calls, guard: { operationId, baseRevision: before, ...guard } });
-    expect(await reason(await apply({}))).toEqual([409, "confirmation_required"]);
-    await fund(user, PRICE - 1);
-    expect(await reason(await apply({ credits: 5 }))).toEqual([402, "insufficient"]);
-    expect([await revision(), await jobs()]).toEqual([before, 1]);
-    await fund(user);
-    const done = await apply({ credits: 5 });
-    expect(done.status).toBeLessThan(300);
-    expect((await apply({ credits: 5 })).status).toBeLessThan(300);
-    expect([await jobs(), await balance()]).toEqual([2, HELD]);
-  });
-
-  it("shows in Queue what each job was charged (#1080)", async () => {
-    const charge = async (id: string) => {
-      const tree = (await (await requestAs(user, "/api/jobs/tree")).json()) as JobTree;
-      const detail = (await (await requestAs(user, `/api/generate/jobs/${id}/detail`)).json()) as JobDetail;
-      const child = tree.scenes.flatMap((s) => s.jobs).find((j) => j.id === id)!;
-      expect(detail.charge).toEqual(child.charge);
-      return child.charge;
-    };
-    const paid = await running();
-    expect(await charge(paid.id)).toEqual({ state: "reserved", credits: 5, reason: null });
-    poll.mockResolvedValue(done); await alarm(paid.id);
-    expect(await charge(paid.id)).toEqual({ state: "settled", credits: 5, reason: null });
-    const stopped = await insert(); await cancelJob(env, user.id, stopped.id);
-    expect(await charge(stopped.id)).toEqual({ state: "released", credits: 0, reason: "Stopped before it was made. Not charged." });
-    studioJobs.charge = false; const free = await insert(); studioJobs.charge = true;
-    expect(await charge(free.id)).toEqual({ state: "none", credits: null, reason: null });
-  });
-});
-
-describe("a breakdown (#1079)", () => {
-  const good = { header: { period: "", mood: "", palette: [], performerCount: 0 }, missing: [],
-    rows: [{ element: "Oak table", type: "set", quantity: 1, size: { width: 2, depth: 1, height: 0.8 }, material: "oak", sourcePhrase: "long oak table" }] };
-  const post = async (path: string, body: object, model: () => Promise<unknown>) => {
-    const headers = { "Content-Type": "application/json", Origin: TEST_ORIGIN, Cookie: user.cookie };
-    return createApp(async () => { calls++; return model(); }).fetch(new Request(`${TEST_ORIGIN}${path}`, { method: "POST", headers, body: JSON.stringify(body) }), env);
-  };
-  const run = (model: () => Promise<unknown>, extra: object = { confirm: confirm(1) }) =>
-    post("/api/breakdowns", { projectId, brief: "A small stage kitchen with one long oak table in the centre.", discipline: "stage", ...extra }, model);
-  let calls = 0, projectId = "";
-  beforeEach(async () => {
-    calls = 0;
-    projectId = ((await (await requestAs(user, "/api/projects", json("POST", { title: "Set", category: "stage-design", chatType: "concept" }))).json()) as { id: string }).id;
-  });
-  const stored = () => env.DB.prepare("SELECT count(*) AS n FROM breakdowns").first<number>("n");
-  const all = () => env.DB.prepare("SELECT settled_microcredits AS settled, incurred_microcredits AS incurred FROM workspace_credit_reservations").all().then((r) => r.results);
-
-  it("is refused before the model without credits", async () => {
-    await fund(user, 0);
-    const r = await run(async () => good);
-    expect([r.status, calls]).toEqual([402, 0]);
-    expect((await r.json()) as object).toMatchObject({ details: { credits: 1 } });
-  });
-  it("is charged once when it succeeds", async () => {
-    expect((await run(async () => good)).status).toBe(201);
-    expect([await all(), await balance()]).toEqual([[{ settled: 1_000_000, incurred: 1_000_000 }], { available: FUNDED - 1_000_000, reserved: 0, spent: 1_000_000 }]);
-  });
-  it("is not charged for an unusable answer, but that counts as spent", async () => {
-    expect((await run(async () => ({ nonsense: true }))).status).toBe(502);
-    expect(await all()).toEqual([{ settled: 0, incurred: 1_000_000 }]);
-  });
-  it("stays reserved when the model gave no answer", async () => {
-    expect((await run(async () => { throw new Error("synthetic outage"); })).status).toBe(503);
-    expect(await all()).toEqual([{ settled: null, incurred: 0 }]);
-  });
-  it("does not run while no price is approved, charged or not", async () => {
-    studioJobs.approved = false;
-    try {
-      for (studioJobs.charge of [true, false]) {
-        const r = await run(async () => good);
-        expect([r.status, ((await r.json()) as { details: { reason: string } }).details.reason]).toEqual([503, "price_missing"]);
-      }
-    } finally { studioJobs.approved = true; }
-    expect([calls, await stored(), await all()]).toEqual([0, 0, []]);
-  });
-  it.each([["no confirmed price", {}, "confirmation_required"], ["another price", { confirm: confirm(2) }, "price_changed"]])(
-    "does not run with %s", async (_, extra, reason) => {
-      const r = await run(async () => good, extra);
-      expect([r.status, await r.json()]).toMatchObject([409, { details: { reason, credits: 1 } }]);
-      expect([calls, await stored(), await all()]).toEqual([0, 0, []]);
-    });
-  it("runs once for one press, however often it is sent", async () => {
-    const press = { confirm: confirm(1) };
-    const both = await Promise.all([run(async () => good, press), run(async () => good, press)]);
-    expect(both.map((r) => r.status).sort()).toEqual([200, 201]);
-    const ids = await Promise.all(both.map(async (r) => ((await r.json()) as { id: string }).id));
-    expect([ids[0] === ids[1], calls, await stored()]).toEqual([true, 1, 1]);
-    const other = await run(async () => good, { ...press, brief: "Another brief: one tall steel door on the left of the stage." });
-    expect([other.status, await other.json()]).toMatchObject([409, { details: { reason: "operation_reused" } }]);
-    expect([calls, await balance()]).toEqual([1, { available: FUNDED - 1_000_000, reserved: 0, spent: 1_000_000 }]);
-  });
-  it("needs a new confirmation for a retry, which counts once too", async () => {
-    await run(async () => ({ nonsense: true }));
-    const id = (await env.DB.prepare("SELECT id FROM breakdowns").first<string>("id"))!;
-    const retry = (body: object, answer: unknown = { nonsense: true }) => post(`/api/breakdowns/${id}/retry`, body, async () => answer);
-    expect((await retry({})).status).toBe(409);
-    const press = { confirm: confirm(1) };
-    expect((await retry(press)).status).toBe(502);
-    const again = await retry(press, good);
-    expect([again.status, await again.json(), calls]).toMatchObject([409, { details: { reason: "already_submitted" } }, 2]);
-    expect((await retry({ confirm: confirm(1) }, good)).status).toBe(200);
-    expect([calls, await balance()]).toEqual([3, { available: FUNDED - 1_000_000, reserved: 0, spent: 1_000_000 }]);
-  });
-});
-
-describe("work a connected app proposed", () => {
-  // A first draft is made at Meshy, for all the credits this account has.
-  const held = { available: 0, reserved: FUNDED, spent: 0 };
-  beforeEach(() => { settings.MESHY_API_KEY = "synthetic"; undo.push(() => { delete settings.MESHY_API_KEY; }); });
-  const propose = async () => {
-    await env.DB.prepare("INSERT INTO api_tokens (id, user_id, label, client_kind, token_hash) VALUES ('tok', ?, 'App', 'other', 'hash')").bind(user.id).run();
-    const { revision } = (await (await requestAs(user, `/api/scenes/${sceneId}`)).json()) as { revision: number };
-    return createProposal(env, {
-      userId: user.id, sceneId, tokenId: "tok", clientKind: "other", revision,
-      calls: [{ tool: "move", input: { id: "deck", position: { x: 1, y: 1, z: 1 } } }, { tool: "regenerate", input: { id: "deck", quality: "draft" } }] as never,
-      rows: [{ credits: 0 }, { credits: 20 }] as never,
-    });
-  };
-  const approve = (id: string) => requestAs(user, `/api/live-links/proposals/${id}/approve`, json("POST", {}));
-
-  it("is charged at the price it was approved at", async () => {
-    const { id } = await propose();
-    expect((await approve(id)).status).toBe(201);
-    expect([await jobs(), await balance()]).toEqual([1, held]);
-  });
-  it("is refused when the price has changed since", async () => {
-    const { id } = await propose();
-    await env.DB.prepare("UPDATE mcp_proposals SET rows = '[{\"credits\":0},{\"credits\":1}]' WHERE id = ?").bind(id).run();
-    const r = await approve(id);
-    expect([r.status, await r.json()]).toMatchObject([409, { details: { reason: "price_changed" } }]);
-    expect([await jobs(), await balance()]).toEqual([0, FREE]);
-  });
-  it.each([["after its job started", "takes", 1], ["between the edit and its job", "scene_commands", 0]])(
-    "starts one job when the first try broke %s", async (_, table, started) => {
-      const { id } = await propose();
-      await env.DB.exec(`CREATE TRIGGER break_it BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT, 'synthetic'); END`);
-      try { expect((await approve(id)).status).toBe(500); } finally { await env.DB.exec("DROP TRIGGER break_it"); }
-      expect(await jobs()).toBe(started);
-      // Someone else's edit in between does not make it new work.
-      await edit(user, sceneId, [{ type: "add", object: primitive("platform", "later") }]);
-      const again = await approve(id);
-      expect([again.status, await jobs()]).toEqual(started ? [201, 1] : [409, 0]);
-      expect(await env.DB.prepare("SELECT count(*) AS n FROM scene_commands").first<number>("n")).toBe(started);
-      expect(await balance()).toEqual(started ? held : FREE);
-    });
-});
-
-it("never sends a written command to a model while it has no price", async () => {
-  const restore = overrideRuntimePolicy(workersAiAllowedPolicy);
-  const allow = overrideAssistanceModel({ ...assistanceModel(COMMAND_MODEL)!, status: "available", retiredOn: null });
-  const run = vi.fn();
-  try {
-    await expect(defaultCommandModel({ ...env, AI: { run } } as unknown as typeof env, {} as never)).rejects.toMatchObject({ details: { reason: "price_missing" } });
-  } finally { allow(); restore(); }
-  expect(run).not.toHaveBeenCalled();
-});
-
 it("reads only what a row proves", () => {
   const row = { status: "failed", status_reason: null, error: "x", provider_job_id: null, started_at: null, finished_at: "t", cancellation_disposition: null, cap_microcredits: PRICE };
   const kind = (change: object) => jobEvidence({ ...row, ...change }).kind;
@@ -602,4 +401,107 @@ it("reads only what a row proves", () => {
     { error: "Generation timed out", provider_job_id: "remote" }, { status: "succeeded" }, { status: "interrupted" }, { status: "blocked" },
     { status: "cancelled", cancellation_disposition: "unverified" }, { status: "cancelled" }, { status: "running" },
   ]) expect([unclear, kind(unclear)]).toEqual([unclear, "usage-pending"]);
+});
+
+describe("what an admin sees of a job, and when it can be settled", () => {
+  const MINUTE = 60_000;
+  let admin: TestUser;
+  beforeEach(async () => { admin = await makeSuperAdmin(await registerUser("job-waits-admin@example.test"), "sub-waits"); });
+  /** Reserved two hours ago; the job's last change was `ago` before now. */
+  const age = async (id: string, ago: number) => {
+    await ageReservations(7200);
+    await env.DB.prepare("UPDATE generation_jobs SET updated_at = ? WHERE id = ?").bind(new Date(Date.now() - ago).toISOString(), id).run();
+  };
+  const item = async () => ((await (await requestAs(admin, "/api/admin/credits/held")).json()) as { items: Record<string, unknown>[] }).items[0];
+  const settle = async (id: string, outcome = "not-run") => {
+    const res = await requestAs(admin, "/api/admin/credits/settle", json("POST", { userId: user.id, jobId: id, outcome, evidence: "Checked the provider log" }));
+    return { status: res.status, body: (await res.json()) as { error?: string; details?: { reason: string; until: string | null } } };
+  };
+  async function unsettled(work: () => Promise<unknown>) {
+    await env.DB.prepare("CREATE TRIGGER refuse_settle BEFORE UPDATE OF settlement_event_id ON workspace_credit_reservations BEGIN SELECT RAISE(ABORT, 'synthetic'); END").run();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    try { await work(); } finally { await env.DB.prepare("DROP TRIGGER refuse_settle").run(); }
+  }
+
+  it.each([["delivered", done, PAID], ["ended without a result", { status: "failed", error: "Synthetic" } as PollResult, FREE]])(
+    "leaves a job that %s to the sweep for a day", async (_how, result, end) => {
+      const job = await running();
+      poll.mockResolvedValue(result);
+      await unsettled(() => alarm(job.id));
+      await age(job.id, HOUR);
+      const waits = { reason: "ending", until: expect.any(String) };
+      expect(await item()).toMatchObject({ jobId: job.id, provider: "tripo", providerJobId: "remote", startedAt: expect.any(String), endedAt: expect.any(String), waits });
+      expect(await settle(job.id)).toMatchObject({ status: 409, body: { error: expect.stringContaining("still settled by itself"), details: waits } });
+      expect(Math.round((Date.parse((await settle(job.id)).body.details!.until!) - Date.now()) / HOUR)).toBe(23);
+      // The admin and the sweep at the same moment: only the sweep settles.
+      const [answer] = await Promise.all([settle(job.id), sweepJobCredits(env, Date.now() + HOUR)]);
+      expect([answer.status, await balance()]).toEqual([409, end]);
+    });
+
+  it("can be settled after that day, when the sweep did not manage it", async () => {
+    const job = await running();
+    poll.mockResolvedValue(done);
+    await unsettled(() => alarm(job.id));
+    await age(job.id, 25 * HOUR);
+    expect([(await item()).waits, (await settle(job.id, "delivered")).status, await balance()]).toEqual([null, 200, PAID]);
+  });
+
+  it("gives a cancel while it was being sent time to learn whether it was", async () => {
+    const job = await insert();
+    start.mockImplementationOnce(async () => {
+      await cancelJob(env, user.id, job.id);
+      await age(job.id, MINUTE);
+      expect(await item()).toMatchObject({ providerJobId: null, status: "cancelled", waits: { reason: "ending", until: expect.any(String) } });
+      expect((await settle(job.id, "made-not-delivered")).status).toBe(409);
+      throw new ApiError(422, "Synthetic refusal");
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await deliver();
+    expect(await balance()).toEqual(FREE);
+  });
+
+  it("can be settled at once when the outcome is unknown, and says when the job does not answer", async () => {
+    const job = await running();
+    poll.mockRejectedValue(new SubmissionUnknown());
+    await alarm(job.id);
+    await age(job.id, MINUTE);
+    expect(await item()).toMatchObject({ status: "failed", waits: null });
+    expect((await settle(job.id)).status).toBe(200);
+
+    const second = await running2();
+    poll.mockResolvedValue(done);
+    await unsettled(() => alarm(second.id));
+    await age(second.id, 25 * HOUR);
+    const get = vi.spyOn(env.GENERATION_JOB, "get").mockImplementation(() => ({ fetch: async () => { throw new Error("away"); } }) as never);
+    expect((await item()).waits).toEqual({ reason: "unanswered", until: null });
+    expect((await settle(second.id)).status).toBe(409);
+    get.mockRestore();
+    expect((await settle(second.id, "delivered")).status).toBe(200);
+  });
+  const running2 = async () => { const job = await insert(); await deliver(sent.at(-1)); return job; };
+});
+
+it("never gives two accounts the same job id, also when they start at the same moment", async () => {
+  // The first group alone used to be the id.
+  let n = 0;
+  const random = vi.spyOn(crypto, "randomUUID").mockImplementation(() => `aaaaaaaa-0000-4000-8000-${String(++n).padStart(12, "0")}`);
+  const theirs = await createScene(other).then((s) => s.id);
+  const [mine, foreign] = await Promise.all([insert(), insertJob(env, { userId: other.id, sceneId: theirs, objectId: "deck", request: { ...request(), userId: other.id, sceneId: theirs } as GenerationRequest })]);
+  random.mockRestore();
+  expect(mine.id).not.toBe(foreign.id);
+  expect([await balance(), await balance(other), await jobs()]).toEqual([HELD, HELD, 2]);
+  await stub(mine.id).fetch("https://do/cancel", { method: "POST" });
+  expect(await env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ?").bind(foreign.id).first("status")).toBe("queued");
+});
+
+it("holds no credits for a job that names a withdrawn file", async () => {
+  // Work that starts from a picture has a price of its own.
+  onTestFinished(pricePictures());
+  const project = (await env.DB.prepare("SELECT project_id FROM scenes WHERE id = ?").bind(sceneId).first<string>("project_id"))!, digest = "a".repeat(64);
+  await env.DB.prepare(`INSERT INTO project_media_versions (project_id, tenant_id, source_id, revision, digest, byte_length, policy_version, verifier, media_type, state, attempts, created_at, updated_at)
+    VALUES (?, ?, 'project-file:synthetic:image/png', ?, ?, 3, 'v', 'synthetic', 'image/png', 'released', 1, 1, 1)`).bind(project, user.id, digest, digest).run();
+  const named = { ...request(), referenceKey: `${userRoot(user.id)}projects/${project}/files/${digest}` } as GenerationRequest;
+  await revokeProjectFile(env, user.id, project, digest);
+  await expect(insertJob(env, { userId: user.id, sceneId, objectId: "deck", request: named })).rejects.toMatchObject({ status: 422, details: { reason: "file_rejected" } });
+  expect([await reservations(), await jobs(), await balance()]).toEqual([0, 0, FREE]);
 });

@@ -1,6 +1,9 @@
-import { chargeCall } from "./job-credits";
+import { publishChange } from "./feed";
+import { openCall, type PaidCall } from "./job-credits";
 import { liveScene } from "../db/deleted";
 import { briefLengthRefusal } from "../../shared/brief-policy";
+import { withoutDrawing } from "../../shared/drawing/document";
+import { inputBytes, inputTooLarge, MODEL_INPUT_BYTES } from "./model-input";
 import {
   modelBreakdownSchema,
   normalizeBreakdownRows,
@@ -15,10 +18,12 @@ import { assistanceModelDecision, MANUAL_NEXT_STEP, type AssistanceRole } from "
 import { gatewayOptions } from "./generation";
 import { assertProvider } from "./providers";
 import { sceneRequest } from "./scene";
+import { ensureFirstTake } from "./takes";
 import { CREDIT, priceFor } from "./pricing";
 import { validateBreakdownReferences } from "./breakdown-references";
+import { requireUsableFiles } from "./file-scan";
 import { MAX_SCENE_OBJECTS } from "../../shared/scene";
-import { describeUnitConflict, explicitUnitConflicts } from "../../shared/breakdown-units";
+import { describeUnitConflict, explicitUnitConflicts, unstatedSizes } from "../../shared/breakdown-units";
 import { proposalFromModel } from "../../shared/breakdown-proposal";
 export const BREAKDOWN_MODEL = "@cf/meta/llama-3.1-8b-instruct";
 /**
@@ -92,6 +97,9 @@ export interface BreakdownRun {
   model: string;
   /** Reference images as data URIs; empty for the text model. */
   images: string[];
+  /** The account that owns the run, for a model service that keeps accounts apart. */
+  accountId?: string;
+  signal?: AbortSignal;
 }
 export type BreakdownModel = (
   env: Env,
@@ -216,6 +224,7 @@ export function breakdownPrice(referenceCount = 0) {
     vision = visionAvailable();
   return {
     state: "known" as const,
+    provider,
     credits: row.credits,
     usd: Math.round(row.credits * CREDIT.usd * 100) / 100,
     unit: CREDIT.name,
@@ -229,19 +238,23 @@ export function breakdownPrice(referenceCount = 0) {
   };
 }
 /** References have already passed ownership, size, type and signature validation. */
-async function referenceImages(env: Env, keys: string[]) {
+async function referenceImages(env: Env, userId: string, keys: string[]) {
   const images: string[] = [];
   for (const key of keys) {
     const object = await env.BUCKET.get(key);
     if (!object || object.size > MAX_VISION_IMAGE_BYTES)
       throw new ApiError(400, "Reference image changed or is no longer available");
     const type = object.httpMetadata?.contentType ?? "";
-    const bytes = new Uint8Array(await object.arrayBuffer());
+    // A sketch's PNG also holds its strokes, erased ones too. The model gets only the picture.
+    const bytes = withoutDrawing(new Uint8Array(await object.arrayBuffer()));
+    if (!bytes) throw new ApiError(400, "This drawing's file is damaged, so its picture cannot be sent. Save the drawing again.");
     let binary = "";
     for (let i = 0; i < bytes.length; i += 0x8000)
       binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     images.push(`data:${type};base64,${btoa(binary)}`);
   }
+  // Again after the read: a check withdrawn meanwhile still stops it.
+  await requireUsableFiles(env, userId, keys);
   return images;
 }
 /** What one breakdown call is priced as. */
@@ -253,7 +266,7 @@ export async function runBreakdown(
   env: Env,
   id: string,
   model: BreakdownModel = defaultBreakdownModel,
-  /** From confirmCall(). Null when the call is not charged. */
+  /** From confirmCall(). A charged run is refused without one. */
   callId: string | null = null,
 ) {
   const record = await env.DB.prepare("SELECT * FROM breakdowns WHERE id=?")
@@ -273,20 +286,22 @@ export async function runBreakdown(
     .bind(run.model, price, id, record.user_id, record.updated_at)
     .run();
   if (!claimed.meta.changes) throw new ApiError(409, "The breakdown run changed; reload it");
+  let call: PaidCall | undefined;
   try {
     // The rule the page shows (#836), before any reference read or model call.
     const short = briefLengthRefusal(breakdown.brief);
     if (short) throw new ApiError(422, `${short} Add a place and the objects or spatial details.`);
+    if (inputBytes([BREAKDOWN_SYSTEM, VISION_NOTE, BREAKDOWN_JSON_SCHEMA, breakdown.brief, breakdown.fixedDimensions]) > MODEL_INPUT_BYTES)
+      throw inputTooLarge("This brief is too long to break down in one go. Shorten it, or split it into scenes.");
     await validateBreakdownReferences(env, record.user_id, breakdown.referenceKeys);
     assertProvider(provider);
     if (provider === "workersai-vision")
-      run.images = await referenceImages(env, breakdown.referenceKeys);
-    // A retry is a new press with its own id and price.
-    await chargeCall(env, record.user_id, callId, breakdownJob(breakdown.referenceKeys.length), async (call) => {
+      run.images = await referenceImages(env, record.user_id, breakdown.referenceKeys);
+    call = await openCall(env, record.user_id, callId, breakdownJob(breakdown.referenceKeys.length));
     let raw: unknown;
     try {
       call.sent();
-      raw = await model(env, breakdown, run);
+      raw = await model(env, breakdown, { ...run, accountId: record.user_id });
       call.answered();
     } catch (error) {
       // An answer that could not be read, or a model the list refused before it was called.
@@ -332,6 +347,9 @@ export async function runBreakdown(
         502,
         `Breakdown model sizes contradict units stated in the brief: ${conflicts.map(describeUnitConflict).join("; ")}`.slice(0, 1000),
       );
+    // In the field order an edit stores, so that saving an unchanged draft writes nothing.
+    rows = rows.map(({ source, assumed, ...row }) => (
+      { ...row, assumedSize: unstatedSizes(row.size, source, breakdown.brief), source, assumed }));
     // Rooms, placements, ambience and cues are kept only when offered; an
     // unparseable proposal is a model fault like an invalid row.
     let proposal = null;
@@ -357,13 +375,15 @@ export async function runBreakdown(
       )
       .run();
     if (!accepted.meta.changes) throw new ApiError(409, "The breakdown run changed; its late response was discarded");
-    });
+    await call.end(true);
+    await publishChange(env, record.user_id, { topic: "breakdown", id, status: "draft" });
   } catch (error) {
+    await call?.end(false);
     const failure =
       error instanceof ApiError
         ? error
         : new ApiError(502, "Could not validate the model breakdown");
-    await env.DB.prepare(
+    const failed = await env.DB.prepare(
       "UPDATE breakdowns SET status='failed',duration_ms=?,error=?,updated_at=? WHERE id=? AND user_id=? AND status='working' AND updated_at=?",
     )
       .bind(
@@ -375,6 +395,7 @@ export async function runBreakdown(
         record.updated_at,
       )
       .run();
+    if (failed.meta.changes) await publishChange(env, record.user_id, { topic: "breakdown", id, status: "failed" });
     // A refusal by the model list or runtime policy keeps its capability and reason next to the run id.
     const refused = failure.details as { capability?: string; reason?: string; credits?: number } | undefined;
     throw new ApiError(failure.status, failure.message, {
@@ -419,6 +440,7 @@ export async function recoverBreakdown(
       const r = await env.DB.prepare(`UPDATE breakdowns SET status='confirmed', updated_at=? ${guard}`)
         .bind(time, record.id, record.user_id, record.updated_at)
         .run();
+      if (r.meta.changes) await ensureFirstTake(env, record.user_id, record.scene_id);
       return !!r.meta.changes;
     }
     if (scene) await sceneRequest(env, record.user_id, record.scene_id, "/delete", "DELETE");

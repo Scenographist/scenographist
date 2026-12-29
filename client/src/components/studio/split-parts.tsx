@@ -180,15 +180,16 @@ export function SplitParts({
     return () => clearInterval(timer);
   }, [active, refresh]);
 
-  /** `credits` is the price shown for paid work; without it the request is free. */
-  async function call(url: string, body: Record<string, unknown> = {}, credits?: number) {
+  /** Paid work sends the price shown; a cancel is free. */
+  async function call(url: string, body: Record<string, unknown> = {}, paid = false) {
     if (pending.current) return;
     pending.current = true;
     const current = generation.current;
     setBusy(true);
     setError(null);
     try {
-      await (credits === undefined ? apiRequest("POST", url, body) : paidRequest(url, body, credits));
+      const price = estimate?.price && { credits: estimate.price.credits, provider: estimate.provider };
+      await (paid ? paidRequest(url, body, price) : apiRequest("POST", url, body));
       if (current === generation.current) await refresh();
     } catch (e) {
       // Read before the reason is shown: a price that loads clears the message.
@@ -301,7 +302,7 @@ export function SplitParts({
           size="sm"
           disabled={disabled || busy || !!blocked}
           aria-describedby={blocked ? "split-blocked" : undefined}
-          onClick={() => void call(base, { granularity }, estimate.price?.credits)}
+          onClick={() => void call(base, { granularity }, true)}
         >
           Split into parts
         </Button>
@@ -321,7 +322,7 @@ export function SplitParts({
               size="sm"
               variant="outline"
               disabled={busy || !!blocked}
-              onClick={() => void call(`/api/jobs/${job.id}/retry`, {}, estimate.price?.credits)}
+              onClick={() => void call(`/api/jobs/${job.id}/retry`, {}, true)}
             >
               Retry split
             </Button>
@@ -333,12 +334,19 @@ export function SplitParts({
           Split {job.status}{job.reason ? `: ${job.reason}` : ""}
         </p>
       )}
-      {job?.status === "succeeded" && (
+      {/* A finished split can carry the reason its parts never reached the scene. */}
+      {job?.status === "succeeded" && job.error && (
+        <p role="alert" data-testid="split-not-placed" className="text-destructive">
+          {job.error}
+        </p>
+      )}
+      {job?.status === "succeeded" && !job.error && (
         <p data-testid="split-done">Parts updated from the last split.</p>
       )}
       {!active &&
-        job?.status !== "succeeded" &&
-        ((job?.status === "failed" && job.error !== "Cancelled") || !!blocked) && (
+        (job?.status === "succeeded"
+          ? !!job.error
+          : (job?.status === "failed" && job.error !== "Cancelled") || !!blocked) && (
           <StillWorks onOpenMaterials={onOpenMaterials} onDressMode={onDressMode} />
         )}
       {(error || pollError) && (

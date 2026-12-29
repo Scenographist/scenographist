@@ -147,6 +147,6 @@ it("sends the price that was shown with one id for the press (#1196)", async () 
   await begin();
   await waitFor(() => {
     const sent = vi.mocked(fetch).mock.calls.find(([url]) => url === "/api/scenes/scene/image-layouts");
-    expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ assetKey: "users/u/a.png", confirm: { credits: 16, operationId: expect.stringMatching(/^[A-Za-z0-9_-]{16,100}$/) } });
+    expect(JSON.parse(String(sent?.[1]?.body))).toEqual({ assetKey: "users/u/a.png", operationId: expect.stringMatching(/^[A-Za-z0-9_-]{16,100}$/), prices: [{ credits: 16, provider: "sam3d" }] });
   });
 });

@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusLabel } from "@/components/ui/status-label";
@@ -7,6 +7,7 @@ import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import type { SceneCreation } from "@shared/scene-creation";
 import { useCreationCheck, useFreeSceneRecovery, useIsCreationSheetOpen, type CreationCheck } from "@/lib/free-scene-recovery";
+import type { AskFirst } from "./leave-question";
 import { openNewScene } from "./new-scene-sheet";
 
 const row = "border rounded-md p-3 [[role=dialog]_&]:mt-4 flex flex-wrap items-center gap-2 text-sm";
@@ -30,7 +31,8 @@ const says = {
 };
 
 /** The server had saved a scene whose reply never arrived: say so, with the way to it (#543). */
-export function RecoveredCreationRow({ testId = "creation-recovered", onOpen }: { testId?: string; onOpen?: () => void }) {
+export function RecoveredCreationRow({ testId = "creation-recovered", onOpen, askFirst }: { testId?: string; onOpen?: () => void; askFirst?: AskFirst }) {
+  const [, navigate] = useLocation();
   const { recoveredCreation: found, dismissRecovered } = useFreeSceneRecovery();
   // In the sheet, the control in use goes with the request it was for. Focus
   // moves to the saved scene, not on to a form that would make another.
@@ -53,7 +55,11 @@ export function RecoveredCreationRow({ testId = "creation-recovered", onOpen }: 
       </span>
       {found.state === "saved" && (
         <Button asChild variant="outline" className={touch}>
-          <Link ref={open} href={`/studio/${found.scene.id}`} onClick={() => { dismissRecovered(); onOpen?.(); }}>Open scene</Link>
+          <Link ref={open} href={`/studio/${found.scene.id}`} onClick={(e) => {
+            const leave = () => { dismissRecovered(); onOpen?.(); };
+            if (askFirst?.("close", () => { navigate(`/studio/${found.scene.id}`); leave(); })) e.preventDefault();
+            else leave();
+          }}>Open scene</Link>
         </Button>
       )}
       <Button type="button" variant="outline" className={touch} onClick={(e) => { focusAround(e.currentTarget); dismissRecovered(); }}>Dismiss</Button>

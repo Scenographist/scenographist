@@ -23,7 +23,7 @@ const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 describe('#392 frame jobs through the #388 agent', () => {
   it('24 frame jobs; frame 12 interrupted and requeued alone; 23 accepted hashes unchanged; one publication and one charge', async () => {
     const engine = await engineDigest();
-    const { take, plan } = h2Plan(engine);
+    const { take, plan } = await h2Plan(engine);
     const mock = new MockControlPlane(); mock.leaseMs = 30_000;
     const accepted = new Map<string, Map<string, Uint8Array>>(); // attemptId → outputs
     const upload = mock.upload.bind(mock);

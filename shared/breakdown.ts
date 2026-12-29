@@ -5,11 +5,13 @@ import {
   MAX_SCENE_OBJECTS,
   type SceneObjectInput,
 } from "./scene";
+import { assumedSizeSchema, holdingSize } from "./assumed-sizes";
 import { modelProposalSchema, proposalSchema } from "./breakdown-proposal";
 export const REFERENCE_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
 export const MAX_REFERENCE_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_REFERENCE_TOTAL_BYTES = 15 * 1024 * 1024;
-export const breakdownRowInputSchema = z
+/** A row as a model may answer it: a model never says which sizes are assumed. */
+const modelBreakdownRowSchema = z
   .object({
     element: z.string().trim().min(1).max(200),
     type: z.enum(["set", "prop", "light", "people"]),
@@ -17,6 +19,13 @@ export const breakdownRowInputSchema = z
     size: boundsSchema,
     material: z.string().max(1000),
     sourcePhrase: z.string().max(10000).nullable(),
+  })
+  .strict();
+export const breakdownRowInputSchema = modelBreakdownRowSchema
+  .extend({
+    /** The sizes nobody gave. Missing: not recorded. `{}`: checked, nothing assumed.
+     * Not `assumed` below, which says the phrase is not in the brief. */
+    assumedSize: assumedSizeSchema.optional(),
   })
   .strict();
 export const breakdownRowSchema = breakdownRowInputSchema
@@ -42,7 +51,7 @@ export const breakdownHeaderSchema = z
 export const modelBreakdownSchema = z
   .object({
     header: breakdownHeaderSchema,
-    rows: z.array(breakdownRowInputSchema).max(MAX_SCENE_OBJECTS),
+    rows: z.array(modelBreakdownRowSchema).max(MAX_SCENE_OBJECTS),
     missing: z.array(z.string().max(300)).max(10),
     /** Optional rooms, placements, ambience and cues (breakdown-proposal.ts). A response without it is the legacy shape. */
     proposal: modelProposalSchema.optional(),
@@ -95,9 +104,13 @@ export const patchBreakdownSchema = z
     expectedUpdatedAt: z.string().max(40).optional(),
   })
   .strict();
-/** Confirm body: optionally the updatedAt of the draft the user reviewed. */
+/** Confirm body: optionally the updatedAt of the draft the user reviewed, and a
+ * name for the scene. */
 export const confirmBreakdownSchema = z
-  .object({ expectedUpdatedAt: z.string().max(40).optional() })
+  .object({
+    expectedUpdatedAt: z.string().max(40).optional(),
+    title: z.string().trim().min(1).max(200).optional(),
+  })
   .strict();
 /** The model id stored for a draft a person wrote: no model ran and nothing was quoted. */
 export const MANUAL_BREAKDOWN_MODEL = "manual";
@@ -142,6 +155,8 @@ export function normalizeBreakdownRows(
       start >= 0 ? { start, end: start + row.sourcePhrase!.length } : null;
     return {
       ...row,
+      // A mark ends when its size changes.
+      ...(row.assumedSize ? { assumedSize: holdingSize(row.size, row.assumedSize) } : {}),
       sourcePhrase: source ? row.sourcePhrase : null,
       source,
       assumed: !source,

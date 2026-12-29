@@ -69,7 +69,7 @@ describe("Split into parts", () => {
     );
     expect(calls[0]).toEqual({
       url: "/api/scenes/s1/objects/chair/split",
-      body: { granularity: "detailed", confirm: { credits: 3, operationId: expect.stringMatching(/^[A-Za-z0-9_-]{16,100}$/) } },
+      body: { granularity: "detailed", prices: [{ credits: 3, provider: "tripo" }], operationId: expect.stringMatching(/^[A-Za-z0-9_-]{16,100}$/) },
     });
     fireEvent.click(screen.getByRole("button", { name: "Cancel split" }));
     await waitFor(() =>
@@ -110,7 +110,7 @@ describe("Split into parts", () => {
       "Tripo task failed",
     );
     fireEvent.click(screen.getByRole("button", { name: "Retry split" }));
-    await waitFor(() => expect(calls[0]).toEqual({ url: "/api/jobs/j1/retry", body: { confirm: { credits: 3, operationId: expect.any(String) } } }));
+    await waitFor(() => expect(calls[0]).toEqual({ url: "/api/jobs/j1/retry", body: { prices: [{ credits: 3, provider: "tripo" }], operationId: expect.any(String) } }));
     cleanup();
     mount(estimate(), [
       [{ id: "j2", status: "failed", progress: 0, error: "Cancelled" }],
@@ -176,14 +176,14 @@ it("retains detail and recovers from a rejected network request", async () => {
   fail = false;
   fireEvent.click(screen.getByRole("button", { name: "Split into parts" }));
   await waitFor(() => expect(bodies).toHaveLength(2));
-  const confirm = { credits: 3, operationId: expect.any(String) };
+  const sent = { granularity: "detailed", prices: [{ credits: 3, provider: "tripo" }], operationId: expect.any(String) };
   expect(bodies).toEqual([
-    { granularity: "detailed", confirm },
-    { granularity: "detailed", confirm },
+    sent,
+    sent,
   ]);
   // Nobody knows whether the first one arrived, so it is the same press.
-  const [first, second] = bodies as { confirm: { operationId: string } }[];
-  expect(second.confirm.operationId).toBe(first.confirm.operationId);
+  const [first, second] = bodies as { operationId: string }[];
+  expect(second.operationId).toBe(first.operationId);
 });
 it("ignores an old object estimate after selection changes", async () => {
   let resolve!: (response: Response) => void;
@@ -317,6 +317,15 @@ describe("Split recovery", () => {
       view.unmount();
     }
   });
+});
+
+it("says why a finished split is not in the scene, never that the parts were updated", async () => {
+  const reason = "This was made, but it could not be put in the scene.";
+  mount(estimate(), [[{ id: "held", status: "succeeded", progress: 100, error: reason }]]);
+  expect((await screen.findByRole("alert")).textContent).toBe(reason);
+  expect(screen.queryByTestId("split-done")).toBeNull();
+  expect(screen.getByTestId("split-still-works")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Split into parts" }) as HTMLButtonElement).disabled).toBe(false);
 });
 
 it.each(["cancelled", "blocked", "interrupted"] as const)("#159: a %s split says so, with the reason, and can be started again", async (status) => {
