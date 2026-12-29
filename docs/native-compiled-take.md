@@ -132,7 +132,7 @@ When a test reports a different digest, find out what changed in the recipe, the
 ## Limits
 
 - The Q1 takes contain the framed opening only, not the rooms, exhibits, cameras or lights of the three-room fixture.
-- The CPU renderer in `native/render` still reads its own local take format.
+- The still recipe in `native/render` reads this form (see its README), with no other scene input. Its tests also use a local synthetic take, for rooms, exhibits, textures and proxies that this form does not hold yet. Frames cannot follow a score's cues yet.
 - `worldMatrix` uses the runtime's sine and cosine. The bytes repeat within a runtime. Different JavaScript engines have not been compared.
 
 ## Rollback

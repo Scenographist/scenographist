@@ -18,7 +18,7 @@ import type { Env } from "../env";
 import type { Quality } from "../../shared/dress";
 import { ApiError, capabilityRefused } from "../lib/errors";
 import { requiresReconciliation } from "../lib/job-reconciliation";
-import { PRICE_LIST_VERSION, approvedCeiling, priceFor, studioJobs } from "./pricing";
+import { PRICE_LIST_VERSION, approvedCeiling, priceFor, priceTable, studioJobs } from "./pricing";
 import {
   HELD_AFTER_SECONDS,
   cannotPay,
@@ -95,13 +95,23 @@ export async function releaseUnwrittenJob(env: Env, userId: string, jobId: strin
     .catch(() => console.error(`Credits of unwritten job ${jobId} are still reserved`));
 }
 
-/** Checked just before submission: a job queued without a reservation is never sent. */
-export async function assertReserved(env: Env, userId: string, jobId: string, job: Priced) {
-  if (!charged(job)) return;
+export const NO_PRICE = "This has no approved price, so it was not started. Nothing was sent or charged.";
+export const NO_RESERVATION = "No credits were reserved for this, so it was not started. Nothing was sent or charged.";
+
+/**
+ * Why a queued job may not be sent, or null. Jobs queued by an earlier release,
+ * or replayed from the dead-letter queue, never passed today's checks. `job` is
+ * the stored row: a message can be old or incomplete.
+ */
+export async function sendRefusal(env: Env, userId: string, jobId: string, job: Priced): Promise<string | null> {
+  const { kind, provider, quality } = job;
+  if (quality === null) return studioJobs.charge ? NO_PRICE : null;
+  if (!studioJobs.approved || !priceTable.some((r) => r.kind === kind && r.provider === provider && r.quality === quality)) return NO_PRICE;
+  if (!charged(job)) return null;
   const open = await env.DB.prepare(
     "SELECT 1 FROM workspace_credit_reservations WHERE user_id = ? AND job_id = ? AND settlement_event_id IS NULL",
   ).bind(userId, jobId).first();
-  if (!open) throw new ApiError(409, "This job has no reserved credits. It was not sent.");
+  return open ? null : NO_RESERVATION;
 }
 
 interface Ended {

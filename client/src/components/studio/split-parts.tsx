@@ -334,12 +334,19 @@ export function SplitParts({
           Split {job.status}{job.reason ? `: ${job.reason}` : ""}
         </p>
       )}
-      {job?.status === "succeeded" && (
+      {/* A finished split can carry the reason its parts never reached the scene. */}
+      {job?.status === "succeeded" && job.error && (
+        <p role="alert" data-testid="split-not-placed" className="text-destructive">
+          {job.error}
+        </p>
+      )}
+      {job?.status === "succeeded" && !job.error && (
         <p data-testid="split-done">Parts updated from the last split.</p>
       )}
       {!active &&
-        job?.status !== "succeeded" &&
-        ((job?.status === "failed" && job.error !== "Cancelled") || !!blocked) && (
+        (job?.status === "succeeded"
+          ? !!job.error
+          : (job?.status === "failed" && job.error !== "Cancelled") || !!blocked) && (
           <StillWorks onOpenMaterials={onOpenMaterials} onDressMode={onDressMode} />
         )}
       {(error || pollError) && (
