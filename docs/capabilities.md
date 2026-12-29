@@ -80,7 +80,7 @@ To offer images, the owner approves a price, adds one `image` / `workersai` row 
 
 | Id | Read by | Today |
 | --- | --- | --- |
-| `analysis.commands` | The command rail, which says so before anyone types | Model retired and hosted models refused |
+| `analysis.commands` | The command rail, which says before anyone types when it is not available | Available everywhere: fixed rules read simple changes, with no binding or model ([takes-and-command-rail.md](takes-and-command-rail.md)) |
 | `render.still` | **Render still** in Takes | `no_machine`; with a machine, `not_offered` until a render route exists (#1112, #391) |
 | `render.sequence`, `inference.first-party` | Nothing yet | As `render.still` |
 | `render.machine` | Nothing yet | Whether any machine is ready: active, in an open pool, seen in the last 45 seconds, with a valid credential and release, and not failing. Only yes or no is shown. Machines can enrol only in the test environment, so elsewhere it is always no |

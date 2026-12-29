@@ -17,6 +17,7 @@ import { requiresReconciliation } from "../lib/job-reconciliation";
 import { assertProvider, assertProviderOpen, isProviderId, type ProviderId } from "./providers";
 import { findAdapter, requireAdapter } from "./adapters";
 import { priceFor, startsFromPicture } from "./pricing";
+import { filesNamed, requireUsableFiles } from "./file-scan";
 import {
   releaseUnwrittenJob, requireBalance, requireShownPrices, requireStudioPrice, reserveJobCredits, settleJobCredits,
   unusedReservation, type ShownPrice,
@@ -43,6 +44,8 @@ export interface JobInput {
   operation?: string;
   /** What the person agreed to. Absent only for a caller that is not a person's request. */
   confirm?: Confirm;
+  /** The stored plan that this job belongs to, and the operation that `claimStep` gave (#1214). */
+  plan?: { id: string; operation: string };
 }
 export interface Confirm { prices?: ShownPrice[] }
 
@@ -85,6 +88,7 @@ export async function insertJob(env: Env, input: JobInput): Promise<GenerationJo
     return toJob(earlier);
   }
   const { kind, provider, reference, cost } = quoteJob(env, input.request);
+  await requireUsableFiles(env, input.userId, filesNamed(input.request));
   if (input.confirm && cost !== null) requireShownPrices([{ credits: cost, provider }], input.confirm.prices);
   const priced = { kind, provider, quality: quality(input.request), reference };
   if (!(await reserveJobCredits(env, input.userId, jobId, priced))) {
@@ -171,8 +175,8 @@ async function writeJob(
     await env.DB.prepare(
       `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, refined_prompt,
        provider, scene_id, object_id, quality, cost_credits, candidate_index, batch_id,
-       request_json, created_at, updated_at, dedupe_key, retry_of)
-     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       request_json, created_at, updated_at, dedupe_key, retry_of${input.plan ? ", plan_id, plan_operation_id" : ""})
+     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${input.plan ? ", ?, ?" : ""})`,
     )
       .bind(
         jobId,
@@ -194,6 +198,7 @@ async function writeJob(
         time,
         dedupeKey,
         input.retryOf ?? null,
+        ...(input.plan ? [input.plan.id, input.plan.operation] : []),
       )
       .run();
   } catch (error) {
@@ -269,6 +274,7 @@ export async function retryJob(env: Env, userId: string, jobId: string, confirm?
     candidateIndex: old.candidate_index,
     retryOf: old.id,
     confirm,
+    ...(old.plan_id && old.plan_operation_id ? { plan: { id: old.plan_id, operation: old.plan_operation_id } } : {}),
   });
   // The new job is there either way; without the mark, trying again finds it by retry_of.
   await env.DB.prepare(
@@ -325,10 +331,11 @@ export async function planRetries(env: Env, userId: string, ids: string[], run: 
     try {
       const request = retryRequest(await jobRow(env, userId, jobId));
       const { kind, provider, reference, cost } = quoteJob(env, request);
+      await requireUsableFiles(env, userId, filesNamed(request));
       ready.push({ id: jobId, price: cost === null ? null : { credits: cost, provider }, quote: { kind, provider, quality: quality(request), reference } });
     } catch (e) {
       if (!(e instanceof ApiError)) throw e;
-      if (e.status !== 409) refusal ??= e;
+      if (e.status !== 409 && e.status !== 422) refusal ??= e;
       skipped.push({ id: jobId, reason: itemReason(e) });
     }
   }

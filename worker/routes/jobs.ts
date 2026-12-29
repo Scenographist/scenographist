@@ -228,8 +228,8 @@ export function createJobRoutes(services: JobServices = {}) {
     const failed = results.map((r) => r.id),
       asked = run.data.jobs?.map((j) => j.id),
       ids = asked ? failed.filter((id) => asked.includes(id)) : failed;
-    // A job #9 refuses (no stored request, already retried, still running)
-    // is reported and skipped, so one old job does not stop the rest.
+    // A job #9 refuses (no stored request, already retried, still running, a
+    // file that may no longer be used) is reported and skipped, so one old job does not stop the rest.
     const plan = services.plan ? await services.plan(c.env, userId, ids, run.data) : { ready: ids.map((id) => ({ id, price: null })), skipped: [] };
     const retried: string[] = [],
       created: string[] = [],
@@ -244,7 +244,7 @@ export function createJobRoutes(services: JobServices = {}) {
         created.push((await services.retry(c.env, userId, id, price ? { prices: [price] } : undefined)).id);
         retried.push(id);
       } catch (e) {
-        if (!(e instanceof ApiError && e.status === 409)) {
+        if (!(e instanceof ApiError && (e.status === 409 || e.status === 422))) {
           // Nothing has started yet, so the refusal alone is the whole answer.
           if (!created.length) throw e;
           stopped = e;

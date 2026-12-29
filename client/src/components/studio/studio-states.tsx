@@ -4,6 +4,7 @@
  * for a scene with nothing dressed yet.
  */
 import { Link } from "wouter";
+import { ASSUMED_SIZES_KEY } from "@shared/assumed-sizes";
 import type { Scene, SceneOp } from "@shared/scene";
 import { dressableObjects, objectsToDress } from "@shared/dress";
 import type { RefusedEdit } from "@/hooks/use-scene";
@@ -64,6 +65,7 @@ export function describeOp(scene: Scene, op: SceneOp): string {
     const o = op.object;
     return `Add ${o.name} · ${formatLength(o.size.width)} × ${formatLength(o.size.depth)} at ${point(o.position.x, o.position.z)}`;
   }
+  if (op.type === "set scene setting" && op.key === ASSUMED_SIZES_KEY) return "Update assumed sizes";
   if (op.type === "set scene setting") return `Change scene setting ${op.key}`;
   const name = scene.objects.find((o) => o.id === op.id)?.name ?? op.id;
   switch (op.type) {

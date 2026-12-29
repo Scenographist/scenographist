@@ -24,6 +24,7 @@ import { assertJobSource } from "./services/jobSource";
 import { sendRefusal, settleJobCredits } from "./services/job-credits";
 import { ApiError } from "./lib/errors";
 import { ownsKey } from "./lib/storage-keys";
+import { filesNamed, requireUsableFiles } from "./services/file-scan";
 import { handleExportMessage, type ExportMessage } from "./services/export/handler";
 import { recordExportRepair } from "./services/export/dispatch";
 import { recentTripoSource } from "./services/tripo";
@@ -270,12 +271,6 @@ async function recordUnbilledCancellation(
     .run();
 }
 
-/** Every stored file a message or a stored request asks the provider to read. */
-function filesNamed(job: Partial<Record<"referenceKey" | "modelKey", unknown>> & { request?: unknown }): string[] {
-  const { assetKey } = (job.request ?? {}) as { assetKey?: unknown };
-  return [job.referenceKey, job.modelKey, assetKey].filter((key): key is string => typeof key === "string" && key !== "");
-}
-
 export async function startJob(
   job: GenerationMessage,
   env: Env,
@@ -302,13 +297,15 @@ export async function startJob(
   // would leave the job queued, and the recovery alarm resending it.
   if (named.sceneId && !row.scene_id && named.sceneId === stored.sceneId) throw new ApiError(409, SCENE_GONE);
   if ((named.sceneId ?? null) !== row.scene_id || (named.objectId ?? null) !== row.object_id) return "skipped";
-  const foreign = filesNamed(job as object).filter((key) => !ownsKey(job.userId, key));
+  const foreign = filesNamed(job).filter((key) => !ownsKey(job.userId, key));
   if (foreign.length) {
     // The stored request itself is wrong: end the job. Otherwise only the message is.
     const own = filesNamed(stored);
     if (foreign.every((key) => own.includes(key))) throw new ApiError(400, "Every file must belong to the job owner");
     return "skipped";
   }
+  // Checked again here: a check can be withdrawn while the job waits.
+  await requireUsableFiles(env, job.userId, filesNamed(job));
 
   // Decided before the cap and the retry budget, so a redelivered or
   // replayed message ends here.
@@ -416,6 +413,8 @@ export async function startJob(
       input.imageUrl = await referenceImage(env, job.userId, job.referenceKey);
     if ("modelKey" in job && job.modelKey)
       input.file = await modelFile(env, job.userId, job.modelKey);
+    // Again after the read: a check withdrawn meanwhile still stops it.
+    await requireUsableFiles(env, job.userId, filesNamed(job));
     await assertJobSource(env, { ...job, kind });
   } catch (error) {
     // Input preparation made no provider call, so retry is safe.

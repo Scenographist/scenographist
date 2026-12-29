@@ -3,7 +3,8 @@
  * charging on, a synthetic ceiling and synthetic providers; nothing is paid.
  */
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
+import { pricePictures } from "./fixtures/picture-prices";
 import { json, makeSuperAdmin, registerUser, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, primitive } from "./scene-fixtures";
 import { providerGlb } from "./fixtures/provider-assets";
@@ -13,11 +14,13 @@ import { evaluateCapabilities } from "../services/capabilities";
 import { jobEvidence, NO_RESERVATION, sweepJobCredits } from "../services/job-credits";
 import { cancelJob, insertJob, retryJob, SCENE_GONE } from "../services/jobs";
 import { spendCeiling, studioJobs } from "../services/pricing";
+import { revokeProjectFile } from "../services/file-scan";
 import { overrideProvider } from "../services/providers";
 import { recoveryReport } from "../services/recovery/consistency";
 import { workspaceCreditBalance } from "../services/workspace-credits";
 import { handleGenerationBatch, startJob, type GenerationMessage, type GenerationRequest } from "../queue";
 import { ApiError } from "../lib/errors";
+import { userRoot } from "../lib/storage-keys";
 import { SubmissionUnknown } from "../lib/providerHttp";
 
 const PRICE = 5_000_000, FUNDED = 20_000_000, HOUR = 3_600_000;
@@ -490,4 +493,16 @@ it("never gives two accounts the same job id, also when they start at the same m
   expect([await balance(), await balance(other), await jobs()]).toEqual([HELD, HELD, 2]);
   await stub(mine.id).fetch("https://do/cancel", { method: "POST" });
   expect(await env.DB.prepare("SELECT status FROM generation_jobs WHERE id = ?").bind(foreign.id).first("status")).toBe("queued");
+});
+
+it("holds no credits for a job that names a withdrawn file", async () => {
+  // Work that starts from a picture has a price of its own.
+  onTestFinished(pricePictures());
+  const project = (await env.DB.prepare("SELECT project_id FROM scenes WHERE id = ?").bind(sceneId).first<string>("project_id"))!, digest = "a".repeat(64);
+  await env.DB.prepare(`INSERT INTO project_media_versions (project_id, tenant_id, source_id, revision, digest, byte_length, policy_version, verifier, media_type, state, attempts, created_at, updated_at)
+    VALUES (?, ?, 'project-file:synthetic:image/png', ?, ?, 3, 'v', 'synthetic', 'image/png', 'released', 1, 1, 1)`).bind(project, user.id, digest, digest).run();
+  const named = { ...request(), referenceKey: `${userRoot(user.id)}projects/${project}/files/${digest}` } as GenerationRequest;
+  await revokeProjectFile(env, user.id, project, digest);
+  await expect(insertJob(env, { userId: user.id, sceneId, objectId: "deck", request: named })).rejects.toMatchObject({ status: 422, details: { reason: "file_rejected" } });
+  expect([await reservations(), await jobs(), await balance()]).toEqual([0, 0, FREE]);
 });

@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Scene, SceneObject, SceneOp } from "@shared/scene";
 import { useShortcuts } from "@/lib/shortcuts";
 import { GuidedStudio, type GuidedView, walkedScenes } from "./guided-studio";
+import type { ViewportExtras } from "./viewport";
 import { viewportBridge } from "./viewport-bridge";
 import {
   STUDIO_WORKSPACE_KEY,
@@ -14,7 +16,7 @@ import {
 } from "./guided-model";
 
 // WebGL is not available here; the stand-in records what Guided hands it.
-const viewports: { view?: string; onPlanPoint?: (point: { x: number; z: number }) => void; onCamera?: unknown; goTo?: unknown }[] = [];
+const viewports: { view?: string; onPlanPoint?: (point: { x: number; z: number }) => void; onCamera?: unknown; goTo?: unknown; extras?: unknown }[] = [];
 vi.mock("./viewport", () => ({
   Viewport: (props: (typeof viewports)[number]) => {
     viewports.push(props);
@@ -104,7 +106,7 @@ it("nudges in plan by 0.1 m, or 1.0 m with Shift", () => {
   expect(nudge(bench, "forward", true)).toEqual({ x: 0, y: 0.25, z: 4 });
 });
 
-function renderGuided(options: { objects?: SceneObject[]; selected?: string[]; view?: GuidedView; disabled?: boolean; goTo?: unknown; mobile?: boolean } = {}) {
+function renderGuided(options: { objects?: SceneObject[]; selected?: string[]; view?: GuidedView; disabled?: boolean; goTo?: unknown; mobile?: boolean; ask?: ReactNode; extras?: ViewportExtras } = {}) {
   const edits: SceneOp[][] = [], selections: string[][] = [], views: GuidedView[] = [], workspaces: string[] = [], next: string[] = [];
   const ref = { current: null as HTMLButtonElement | null };
   const props = {
@@ -128,6 +130,8 @@ function renderGuided(options: { objects?: SceneObject[]; selected?: string[]; v
     tools: { onRehearse: vi.fn(), onExport: vi.fn(), onShare: vi.fn(), onTakes: vi.fn(), onField: vi.fn(), onNewScene: vi.fn(), onDraw: vi.fn() },
     placeKeyAvailable: true,
     guidedRef: ref,
+    ask: options.ask,
+    extras: options.extras,
   };
   const view = render(<GuidedStudio {...props} />);
   return { ...view, props, edits, selections, views, workspaces, next };
@@ -463,4 +467,26 @@ it("warns before a reload while a typed size or name is not applied, and Esc cle
   expect(warns()).toBe(true);
   fireEvent.keyDown(screen.getByLabelText("Name"), { key: "Escape" });
   expect(warns()).toBe(false);
+});
+
+it("has the ask bar under the scene, and keeps it mounted out of sight during a walk", () => {
+  renderGuided({ ask: <input aria-label="Command" defaultValue="lower the bench" /> });
+  const field = screen.getByLabelText("Command");
+  expect(screen.getByTestId("guided-scene").contains(field)).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Walk the stage" }));
+  expect(field.isConnected).toBe(true);
+  expect(field.closest("[hidden]")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Stop walking" }));
+  expect(field.closest("[hidden]")).toBeNull();
+});
+
+it("draws a proposal's outlines, and not during a walk", () => {
+  const outlines: ViewportExtras = () => {};
+  const { edits } = renderGuided({ extras: outlines });
+  expect(viewports.at(-1)?.extras).toBe(outlines);
+  fireEvent.click(screen.getByRole("button", { name: "Walk the stage" }));
+  expect(viewports.at(-1)?.extras).toBeUndefined();
+  fireEvent.click(screen.getByRole("button", { name: "Stop walking" }));
+  expect(viewports.at(-1)?.extras).toBe(outlines);
+  expect(edits).toEqual([]);
 });

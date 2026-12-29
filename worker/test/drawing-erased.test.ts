@@ -1,6 +1,6 @@
 /** #1231: what was erased isn't in the saved strokes, and the picture they paint is the same. */
 import { describe, expect, it } from "vitest";
-import { drawingDocument, DRAWING_SIZE, drawingDocumentSchema, type DrawAction } from "../../shared/drawing/document";
+import { drawingDocument, DRAWING_SIZE, drawingDocumentSchema, MAX_DRAWING_ACTIONS, type DrawAction } from "../../shared/drawing/document";
 
 type P = { x: number; y: number };
 const pen = (...points: [number, number][]): DrawAction => ({ type: "path", points: points.map(([x, y]) => ({ x, y })), endPoint: { x: points[0][0], y: points[0][1] }, color: "#112233", strokeWidth: 4, erase: false });
@@ -100,5 +100,15 @@ describe("what the eraser removed", () => {
     const start = Date.now();
     saved(...scribble(false), ...scribble(true));
     expect(Date.now() - start).toBeLessThan(5000);
+  });
+  it("takes thousands of short strokes in a moment", () => {
+    // Each eraser stroke covers the pen stroke before it, so nothing is left.
+    const strokes = Array.from({ length: MAX_DRAWING_ACTIONS }, (_, i) => {
+      const x = (i >> 1) * 37 % 780 + 5, y = (i >> 1) * 53 % 580 + 5;
+      return i % 2 ? eraser(12, [x, y], [x + 6, y + 4]) : pen([x, y], [x + 6, y + 4]);
+    });
+    const start = Date.now();
+    expect(saved(...strokes)).toEqual([]);
+    expect(Date.now() - start).toBeLessThan(1000);
   });
 });
