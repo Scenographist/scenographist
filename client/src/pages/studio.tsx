@@ -372,7 +372,7 @@ export default function Studio() {
     // Typed text and the open proposal stay when the layout changes.
     railMemory = useRef<RailMemory | null>(null),
     [railOutcome, setRailOutcome] = useState<RailOutcome | null>(null),
-    [railWaiting, setRailWaiting] = useState(false),
+    [railWaiting, setRailWaiting] = useState<boolean | "answer">(false),
     [railFailed, setRailFailed] = useState<string | null>(null),
     // Opens Ask where it is a phone's sheet.
     askSheet = useRef<(() => void) | null>(null),
@@ -966,6 +966,7 @@ export default function Studio() {
       <CommandRail
         ref={rail}
         scene={scene}
+        selected={selected}
         memory={railMemory}
         onGhosts={(g) => setGhosts(() => g)}
         onApplied={onApplied}
@@ -1080,7 +1081,7 @@ export default function Studio() {
         askWaiting={railWaiting}
         askFailed={railFailed}
         ask={<CommandRail
-          ref={rail} variant="bar" sheet={phone} onProposal={setRailWaiting} onFailed={setRailFailed} memory={railMemory} scene={scene}
+          ref={rail} variant="bar" sheet={phone} onProposal={setRailWaiting} onFailed={setRailFailed} memory={railMemory} scene={scene} selected={selected}
           waiting={query.pending || !!query.unsaved} outcome={railOutcome} onOutcome={setRailOutcome}
           onGhosts={(g) => setGhosts(() => g)} onApplied={onApplied}
         />}
