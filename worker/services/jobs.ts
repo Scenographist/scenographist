@@ -31,6 +31,8 @@ export interface JobInput {
   batchId?: string | null;
   candidateIndex?: number | null;
   retryOf?: string;
+  /** The stored plan that this job belongs to, and the operation that `claimStep` gave (#1214). */
+  plan?: { id: string; operation: string };
 }
 
 const quality = (request: GenerationRequest): Quality | null =>
@@ -99,8 +101,8 @@ async function writeJob(
     await env.DB.prepare(
       `INSERT INTO generation_jobs (id, user_id, project_id, kind, mode, status, prompt, refined_prompt,
        provider, scene_id, object_id, quality, cost_credits, candidate_index, batch_id,
-       request_json, created_at, updated_at, dedupe_key, retry_of)
-     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       request_json, created_at, updated_at, dedupe_key, retry_of${input.plan ? ", plan_id, plan_operation_id" : ""})
+     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${input.plan ? ", ?, ?" : ""})`,
     )
       .bind(
         jobId,
@@ -122,6 +124,7 @@ async function writeJob(
         time,
         dedupeKey,
         input.retryOf ?? null,
+        ...(input.plan ? [input.plan.id, input.plan.operation] : []),
       )
       .run();
   } catch (error) {
@@ -215,6 +218,7 @@ export async function retryJob(env: Env, userId: string, jobId: string) {
     batchId: old.batch_id,
     candidateIndex: old.candidate_index,
     retryOf: old.id,
+    ...(old.plan_id && old.plan_operation_id ? { plan: { id: old.plan_id, operation: old.plan_operation_id } } : {}),
   });
   await env.DB.prepare(
     "UPDATE generation_jobs SET superseded_by = ?, updated_at = ? WHERE id = ? AND user_id = ?",

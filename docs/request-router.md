@@ -44,8 +44,8 @@ Only `text` is required. The answer (`scenographist.request/v1`) has one `kind`:
 
 ## Not done yet
 
-- **Saving a plan** and following its jobs (#1214). That needs a database change, which
-  has to wait for the numbers handed out before it.
+- **Running a stored plan** (#1179) and pricing it as a whole (#1215). [generation-plans.md](generation-plans.md)
+  says how a plan is stored and how a step is started and ended.
 - **The three prompt boxes** still use their own routes, unchanged.
 - **English only,** and one style vocabulary of fixed words.
 - Photos and sketches are only counted. A transcript is sent as text.

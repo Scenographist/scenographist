@@ -59,6 +59,11 @@ itself stays, so a replay is still refused, as a deleted scene and not as a
 changed request. A breakdown is not part of its scene: it keeps its own brief
 until its project is deleted.
 
+`assumedBounds` is optional: the axes (`width`, `depth`, `height`, each once) of
+`bounds` that nobody gave. It is kept in the receipt like the rest of the request,
+so a retry must send the same list. The page does not send it yet, and the scene
+gets no mark from it yet (`docs/scene-foundation.md`, Assumed sizes).
+
 The sheet proposes a scene name the destination does not already hold (#353).
 It waits for the scene list to do so unless a name is typed, and says when the
 list could not be read.

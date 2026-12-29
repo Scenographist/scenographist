@@ -10,14 +10,15 @@ import type { Scene, SceneOp, SceneViolation } from "@shared/scene";
 import type { SpatialQuantity } from "@shared/spatial-intent";
 import type { Direction, Observer } from "@shared/spatial-meaning";
 import type { WorkspaceAction } from "@shared/workspace-edit";
-import type { WorkspaceHelp } from "@shared/workspace-repairs";
+import type { TriedValue, WorkspaceHelp } from "@shared/workspace-repairs";
 import { ConflictPlan } from "./conflict-plan";
+import { TriedValues } from "./tried-values";
 
 type Approval = { id: string; digest: string; quotedCredits: 0 };
 type Preview =
   | ({ state: "ready"; before: number; after: number; revision: number; evidence: SpatialQuantity } & Approval)
   | { state: "clarify"; reason: string }
-  | { state: "blocked"; revision: number; op?: SceneOp; violations: SceneViolation[]; help?: WorkspaceHelp | null };
+  | { state: "blocked"; revision: number; op?: SceneOp; violations: SceneViolation[]; help?: WorkspaceHelp | null; tried?: TriedValue[] };
 
 /** Why nothing is offered, in the designer's terms. */
 function noAlternative(help: Exclude<WorkspaceHelp, { state: "alternatives" }>): string {
@@ -30,7 +31,6 @@ function noAlternative(help: Exclude<WorkspaceHelp, { state: "alternatives" }>):
     case "locked": return "It is locked. Unlock it before changing it.";
     case "unknown": return `Some requirements can't be measured${help.requirements.length ? `: ${help.requirements.join("; ")}` : ""}. Fix them first.`;
     case "inconclusive": return "No checked alternative was found. One may still exist.";
-    case "not-searched": return "Other values were not tried for this kind of change. A different one may still pass.";
   }
 }
 
@@ -202,6 +202,7 @@ export function WorkspaceEditDialog({ scene }: { scene: Scene }) {
               </div>
             </section>
           ) : preview.help && <p role="status">{noAlternative(preview.help)}</p>}
+          {preview.tried && <TriedValues tried={preview.tried} />}
         </>}
         {error && <p role="alert">{error}</p>}
         {status && <p role="status">{status}</p>}
