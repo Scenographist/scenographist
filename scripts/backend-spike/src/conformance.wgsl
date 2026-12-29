@@ -1,4 +1,4 @@
-// The twelve kernels of native/render/kernels/spec.json, one entry point each.
+// The kernels of native/render/kernels/spec.json, one entry point each.
 // The same shader runs on both candidates. Spike code for #444, not a renderer.
 @group(0) @binding(0) var<storage, read> params: array<u32>;
 @group(0) @binding(1) var<storage, read> input: array<u32>;
@@ -132,4 +132,34 @@ fn cover(p0: vec2<f32>, p1: vec2<f32>, p2: vec2<f32>, s: vec2<f32>) -> Hit {
   let encoded = select(1.055 * pow(max(c, vec3<f32>(0.0031308)), vec3<f32>(1.0 / 2.4)) - 0.055, 12.92 * c, c <= vec3<f32>(0.0031308));
   let code = vec3<u32>(floor(encoded * 255.0 + 0.5));
   for (var k = 0u; k < 3u; k++) { output[g.x * 3u + k] = code[k]; }
+}
+
+// WGSL lets atan2 be 4096 units off, so the arctangent is made of basic operations (Cephes atanf).
+fn arctangent(y: f32, x: f32) -> f32 {
+  let a = abs(x); let high = max(a, y);
+  if (high == 0.0) { return 0.0; }
+  var m = min(a, y) / high; var base = 0.0;
+  if (m > 0.41421356) { base = 0.78539816; m = (m - 1.0) / (m + 1.0); }
+  let z = m * m;
+  var angle = base + ((((8.05374449538e-2 * z - 1.38776856032e-1) * z + 1.99777106478e-1) * z - 3.33329491539e-1) * z * m + m);
+  if (y > a) { angle = 1.57079633 - angle; }
+  return select(angle, 3.14159265 - angle, x < 0.0);
+}
+@compute @workgroup_size(1) fn beam_shape(@builtin(global_invocation_id) g: vec3<u32>) {
+  let away = f3(g.x * 3u) - p3(0u); let axis = p3(3u);
+  let r = arctangent(length(cross(axis, away)), dot(axis, away)) / p(6u); let n = p(7u);
+  if (n == 0.0) { put(g.x, select(0.0, 1.0, r <= 1.0)); return; }
+  if (r == 0.0) { put(g.x, 1.0); return; }
+  // Past 2^7 the beam is far below what a picture holds, and the power would overflow.
+  put(g.x, exp(-0.69314718 * exp2(min(n * log2(r), 7.0))));
+}
+
+@compute @workgroup_size(1) fn texture_wrap(@builtin(global_invocation_id) g: vec3<u32>) {
+  for (var k = 0u; k < 2u; k++) {
+    let x = f(g.x * 2u + k); let how = p(k);
+    var wrapped = x;
+    if (how == 1.0) { wrapped = x - floor(x); }
+    if (how == 2.0) { wrapped = 1.0 - abs(x - 2.0 * floor(x / 2.0) - 1.0); }
+    put(g.x * 2u + k, wrapped);
+  }
 }

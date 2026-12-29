@@ -68,8 +68,10 @@ Every issue from #559 to #575, and #552, also asks for redacted results with fix
 | #445 | The CPU still draws the walls, openings, floors, columns and ramps of a compiled take | Checked | `native/render/testing/scene-objects-suite.ts`, run by `kernel-corpus.test.ts` |
 | #445 | Frames of a compiled take follow its score | Checked | `native/render/testing/score-frames-suite.ts`, run by `kernel-corpus.test.ts` |
 | #445 | The synthetic take is removed from `native/render` | Checked | The compiled take is the only scene input (`take-manifest.ts`), and every recipe's test starts from one (`testing/fixture.ts`) |
-| #445 | Models with compressed geometry, and WebP or KTX2 textures, are drawn | Open | They are refused as stand-ins, with the reason. Models with PNG and JPEG textures are drawn (`upload-mesh-suite.ts`, `jpeg-suite.ts`). |
-| #446 | The twelve kernels cover a real take | Open | A lamp's beam, and repeated or mirrored textures, are not in the kernel contract. The CPU renderer draws them. |
+| #445 | Models with meshopt compression are drawn | Checked | Khronos' meshopt test file has the shape that Studio's loader gives (`meshopt-suite.ts`, run by `kernel-corpus.test.ts`) |
+| #445 | Models with Draco compression, and WebP or KTX2 textures, are drawn | Open | They are refused as stand-ins, with the reason. Models with PNG and JPEG textures are drawn (`upload-mesh-suite.ts`, `jpeg-suite.ts`). |
+| #446 | The kernel contract covers a real take | Checked | `beam-shape` and `texture-wrap` were added. The kernels in order give the renderer's image of a compiled take, bit for bit (`conformance-suite.ts`), and both candidates pass on a software device. |
+| #446 | A GPU passes the kernels | Open | Needs an authorised machine with a GPU, and owner decision D5. |
 
 Wall, door and window placement: 44 cases in four readers, 24 random walls with up to 499 openings, turned and tilted walls, and a wall far from the origin. A part's own origin may be at most 100 m away, and a larger value is refused.
 
@@ -175,7 +177,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 
 No issue was closed by this pass, and none is ready to close on this page alone.
 
-An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #374, #378, #380, #382, #559, #563 and #572 were completed, read against their full text and closed. #380 has an accepted difference. So has #560, which waits for its final reading.
+An independent acceptance review of #374, #378, #380, #382, #559, #560, #563 and #572 on 27 December found requirements in the issue text that the checks here do not cover. The ones still missing are the Open and Part rows above. Since then #374, #378, #380, #382, #559, #563 and #572 were completed, read against their full text and closed. #380 has an accepted difference. So has #560, which was read again and closed on 29 December.
 
 #373, #379 and #568 are closed too. #568 was closed with its unrun cases named: Unity, Unreal, a calibrated screen and measured light.
 

@@ -32,6 +32,11 @@ export const KERNELS = [
   { id: 'id-pass', cpu: 'instance id at pixel centre (0.5, 0.5)', parity: 'integer target' },
   { id: 'display-encode', cpu: 'COLOR_CONFIG sRGB / Standard, displayByte = round(encode(linear)·255)', parity: 'encode once, after accumulation' },
 ] as const;
+/** What real takes also need (#445). Kept apart, because GPU receipts already list the twelve above. */
+export const ADDED_KERNELS = [
+  { id: 'beam-shape', cpu: 'beamShape(angle from the axis): exp(-ln 2·(angle/half beam)^n), or an even cone; multiplies the candela', parity: 'angle from a cross and a dot product, never from acos' },
+  { id: 'texture-wrap', cpu: 'raster.ts wrapped: clamp, repeat or mirror, before texture-nearest', parity: 'a sampler\'s own address modes are not used' },
+] as const;
 
 export type Probed<T> = { state: 'available'; value: T } | { state: 'unavailable'; reason: string };
 export interface DeviceInfo { adapter: string; device: string; driver: string | null }
