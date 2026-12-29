@@ -205,34 +205,42 @@
       "match": "exact | equivalent | different | missing | not-run"
     },
     {
-      "id": "settings-section-account",
+      "id": "settings-section-plan",
       "issue": 154,
-      "control": "Section chooser, \"Settings sections\" navigation",
-      "expected": "Account, button, current page when active",
+      "control": "\"Settings sections\" navigation (phones)",
+      "expected": "Plan and tokens, button",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"
     },
     {
-      "id": "settings-section-appearance",
+      "id": "settings-section-connections",
       "issue": 154,
-      "control": "Section chooser, \"Settings sections\" navigation",
-      "expected": "Appearance, button, current page when active",
+      "control": "\"Settings sections\" navigation (phones)",
+      "expected": "Connections, button",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"
     },
     {
-      "id": "settings-section-behavior",
+      "id": "settings-section-preferences",
       "issue": 154,
-      "control": "Section chooser, \"Settings sections\" navigation",
-      "expected": "Behavior, button, current page when active",
+      "control": "\"Settings sections\" navigation (phones)",
+      "expected": "Preferences, button",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"
     },
     {
       "id": "settings-section-data",
       "issue": 154,
-      "control": "Section chooser, \"Settings sections\" navigation",
-      "expected": "Data Controls, button, current page when active",
+      "control": "\"Settings sections\" navigation (phones)",
+      "expected": "Files and data, button",
+      "heard": "",
+      "match": "exact | equivalent | different | missing | not-run"
+    },
+    {
+      "id": "settings-section-version",
+      "issue": 154,
+      "control": "\"Settings sections\" navigation (phones)",
+      "expected": "App version, button",
       "heard": "",
       "match": "exact | equivalent | different | missing | not-run"
     },

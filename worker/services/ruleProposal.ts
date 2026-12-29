@@ -61,11 +61,11 @@ export function readByRules(scene: Scene, request: string, mentions: string[], s
   if (reading.kind === "which" && mentioned.some((m) => listing.every((o) => !reading.ids.includes(o.id) || bare(o.name) === bare(m.name))))
     return none("same-name", SAME_NAME);
   // The scene refuses this on Apply, so it is not offered first.
-  if (reading.kind === "edit" && cadSize(reading.call)) return none("cad-part", CAD_SIZE);
+  if (reading.kind === "edit" && [reading.call, ...(reading.more ?? [])].some(cadSize)) return none("cad-part", CAD_SIZE);
   if (reading.kind !== "none")
     return {
       reader: "rules", reason: null, message: null, examples: [],
-      ...(reading.kind === "edit" ? plan([reading.call], null) : plan([], { phrase: reading.phrase, candidates: reading.ids })),
+      ...(reading.kind === "edit" ? plan([reading.call, ...(reading.more ?? [])], null) : plan([], { phrase: reading.phrase, candidates: reading.ids })),
     };
 
   const works = (text: string) => {

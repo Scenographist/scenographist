@@ -1,6 +1,6 @@
 import { heldReservations } from "../services/workspace-credits";
 import { creditAccount, creditHistory } from "../services/credit-ledger";
-import { isMonthlyPlanPrice } from "../../shared/billing-sale";
+import { isMonthlyPlanPrice, planOnSale } from "../../shared/billing-sale";
 import { FREE_PLAN, paidPlan, planRank, type PlanId } from "../../shared/plans";
 import { pendingCheckout, startBillingCheckout } from "../services/billing-checkout";
 import type { BillingStatus } from "../../shared/billing-status";
@@ -223,7 +223,7 @@ billing.post("/api/stripe/checkout", rateLimit("RL_GENERATION"), async (c) => {
       const product = price.product;
       const tier = product?.metadata?.tier;
       return price.id === body.priceId && product?.active === true
-        && paidPlan(tier) && isMonthlyPlanPrice(price, tier);
+        && planOnSale(tier) && isMonthlyPlanPrice(price, tier);
     });
     if (!allowed) throw badRequest("Choose an available monthly plan price");
   });
