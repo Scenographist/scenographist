@@ -87,9 +87,11 @@ it is **settled**, and it is settled once.
 | Refused: no price, no limit, no funds, over the limit | Nothing saved, sent or charged | The same. A run of several objects is refused as a whole when the balance cannot cover it |
 | Row not written, or another request already made the same retry | – | Settled at zero |
 | Submit | Once per operation id | Only with an open reservation; one delivery wins |
+| Already queued without an approved price or a reservation, for example by an earlier release or replayed from the dead-letter queue | – | Refused before any provider call and never retried: the job ends as failed with the reason. A reservation it did hold is settled at zero |
 | Provider refuses, or the job never leaves the queue | – | Settled at zero |
 | Usable result stored | Full price | Full price, after the result is in the scene |
 | Putting the result in the scene is interrupted | – | Still reserved. The job finishes it later and then charges, or fails and charges zero |
+| The same, left by a release before this one | – | Never failed. Put in the scene from the stored files, unless the scene or its history shows it had arrived. If that fails five times the job stays succeeded and still reserved, its files are kept, the reason is stored on its row and shown, and it is logged. The hourly sweep tries once more each time |
 | Provider's final answer is a failure, or the files cannot be stored | Zero, counts towards the limit | The same |
 | Cancelled before it is sent, or the provider refused it | – | Settled at zero |
 | Cancelled after the provider accepted it | – | **Held** |

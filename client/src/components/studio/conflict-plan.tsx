@@ -4,13 +4,14 @@
  * Each state has its own line style and number, so none relies on colour.
  */
 import { assessAuthoringRules } from "@shared/authoring-constraints";
+import { resized } from "@shared/resize";
 import type { Scene, SceneObject, SceneOp, SceneViolation } from "@shared/scene";
 import { footprint } from "./object-list-model";
 
 /** The object after the change. Moving or resizing one object never moves another. */
 function changed(object: SceneObject, op: SceneOp | undefined): SceneObject | null {
   if (op?.type === "move" && op.id === object.id) return { ...object, position: op.position };
-  if (op?.type === "resize" && op.id === object.id) return { ...object, size: op.size };
+  if (op?.type === "resize" && op.id === object.id) return resized(object, op.size); // As it is saved: the base stays in place.
   return null;
 }
 type Box = ReturnType<typeof footprint>;
