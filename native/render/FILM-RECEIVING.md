@@ -52,7 +52,7 @@ python -I scripts/receiving/check_display_proof.py /tmp/display-proof --self-tes
 
 The check needs `opencolorio==2.6.0`, `openexr==3.5.5` and `numpy`, and is not part of CI.
 
-- The colour configuration pinned in the take covers the working space as well as the display, so a take that pins another one is still refused as a whole.
+- The colour configuration pinned in the shot plan covers the working space as well as the display, so a plan that pins another one is refused as a whole.
 
 ## Receiver used here
 | Receiver | Version | Role |
@@ -85,12 +85,12 @@ by this repository's reader and by ffmpeg's EXR decoder.
 - **Not verified at all:**
   - a named film receiver (import, conform, timeline cadence, colour management);
   - an owned-GPU render;
-  - real A1, T1, F2 or F7 services;
+  - real F2 or F7 services;
   - a real interrupted node.
 
 ## For Session 08 (USD material and empty-asset issue)
 This recipe produces no USD and reads no USD. Isolation:
-- **Empty meshes:** refused before rendering (`TakeError missing`, naming the mesh). An empty asset can therefore not reach a frame silently. If one shows up in a USD export, it comes from the export, not this renderer.
+- **Empty meshes:** refused before rendering (`TakeError proxy`, naming the object). An empty asset can therefore not reach a frame silently. If one shows up in a USD export, it comes from the export, not this renderer.
 - **Materials:** bound by ID and version from the frozen take, with textures checked by digest. A missing binding is refused. Any material loss seen in a USD receiver is an export-side difference.
 - **Hand-off to S08:** the fixture take (`testing/fixture.ts`) and its digest, for comparing a USD export of the same take.
 
@@ -98,4 +98,4 @@ This recipe produces no USD and reads no USD. Isolation:
 1. On an owned GPU: render frames 0–23, interrupt frame 12, requeue it alone, confirm the 23 other hashes, and record driver/runtime, wall time and peak VRAM.
 2. A duplicate completion and settlement reply on the real F2/F7 services: one publication, one logical charge under the quote.
 3. Import into a named, versioned film receiver: 24 frames, one-second duration, cue at frame 12, framing and colour transform within these tolerances. Record receiver settings, outcome and losses under #148.
-4. Replace the A1 adapter with S05's manifest and the settlement mock with S06's F7. (The T1 port was replaced by `shared/playback/ticks` once #397 merged.)
+4. Replace the settlement mock with S06's F7. (The scene input is the compiled take of #445, and the clock is `shared/playback/ticks`.)

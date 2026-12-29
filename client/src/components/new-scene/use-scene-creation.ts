@@ -100,12 +100,17 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
       setCreationStart(request.sample ? SAMPLE : "blank");
       const { bounds } = request;
       const least = replaced ? HARBOUR_LIGHT_SIZE : { width: 0, depth: 0, height: 0 };
-      // A request holds three sizes whichever were typed. One that an empty field gives comes back
-      // empty: it is sent the same again. That is known for a new project, or once the list is read.
+      // A size the request names as assumed was an empty field, and one from the project's venue may as well be:
+      // it is sent the same again. That is known for a new project, or once the list is read. A request from
+      // before the names holds a default size without saying who gave it: that comes back empty too.
       const known = request.project.kind === "new" || !!projectsQuery.data;
       const project = request.project.kind === "new" ? NEW_PROJECT : request.project.id;
       const sizes: Partial<Scene["bounds"]> = Object.fromEntries(axes.map((axis) => [axis, Math.max(bounds[axis], least[axis])])
-        .filter(([axis, value]) => !known || value !== emptySize(axis as Axis, project).value));
+        .filter(([axis, value]) => {
+          const empty = emptySize(axis as Axis, project);
+          return !request.assumedBounds?.includes(axis as Axis)
+            && !(known && value === empty.value && (empty.fromVenue || !request.assumedBounds));
+        }));
       setSizes(sizes);
       // Beside the draft's own words these choices are shown, not written: the draft keeps its own.
       setAsShown((was) => ({ sizes, kind: request.discipline, title: request.project.kind === "new" ? request.project.title : was.title }));
@@ -173,7 +178,10 @@ export function useSceneCreation(form: SceneForm, { initial, onClose, isCurrent,
         discipline,
         // The sample's rooms do not fit a smaller size, such as a template's: it gets the least one that holds them.
         bounds: Object.fromEntries(axes.map((axis) => [axis, Math.max(given[axis] ?? emptySize(axis).value, start === "blank" ? 0 : HARBOUR_LIGHT_SIZE[axis])])),
-        ...(start !== "blank" ? { sample: start } : brief.trim() ? { brief } : {}),
+        ...(start !== "blank" ? { sample: start } : {
+          ...(brief.trim() ? { brief } : {}),
+          assumedBounds: axes.filter((axis) => given[axis] === undefined && !emptySize(axis).fromVenue),
+        }),
       });
       // Persist before dispatch. Closing the sheet or losing its acknowledgement
       // must retry the same operation, including its original inputs.

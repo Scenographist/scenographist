@@ -12,7 +12,7 @@ import { inspectPng } from '../png';
 import { resolveScene } from '../scene';
 import { renderStill, verifyStill, type StillRequest } from '../still';
 import { readTake, TakeError } from '../take-manifest';
-import { h2Plan } from './shot-plan';
+import { planFor } from './shot-plan';
 
 type V = [number, number, number];
 const optics = { sensorFormat: 'Super 35 (4-perf)', sensorWidth: 24.89, sensorHeight: 18.66, focalLength: 25, focusDistance: 5, aperture: 2.8, aspect: '16:9' };
@@ -153,7 +153,7 @@ test('what the picture leaves out is listed with it', async () => {
   assert.deepEqual(metadata.notShown!.map(n => n.id), ['steel', 'self', 'shaped', 'unknown', 'score']);
   assert.deepEqual(metadata.lights.map(l => l.id), ['shaped']);
   assert.equal(inspectPng(png).width, 320);
-  const { plan } = h2Plan('test-engine'), read = readTake(take.bundle, take.digest);
+  const plan = planFor(take.digest, 'test-engine'), read = readTake(take.bundle, take.digest);
   const mine: typeof plan = { ...plan, take: { takeId: 'take', takeDigest: take.digest, sceneRevision: 7 }, camera: { id: 'cam', revision: 7 }, lighting: [{ id: 'shaped', revision: 7 }], trace: null };
   const { meta } = renderFrame(read, mine, 0, 'test-engine');
   assert.equal(meta.take.takeDigest, take.digest);

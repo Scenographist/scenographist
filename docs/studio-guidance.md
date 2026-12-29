@@ -70,19 +70,32 @@ fields are in Precision.
 **Precision** is one panel beside the scene, opened from the header, with More, with
 Shift+K, with O (at the object list) or with I (at all fields). It has the selection's
 sizes, moves with an arrow step of 10 mm, 50 mm or 0.1 m, and its lock; then one row open
-at a time: what Field left, the object list with the outliner's groups, hide and lock,
-the whole Inspector, and what a visitor sees. Below are Takes, Export, Build sheet, Field
-mode, New scene and Display units, and links that open the full workspace (Advanced)
-already on Dress, Light, Rehearsal, Shoot, Blockout, Console or Scene JSON. A line in
-amber names a model that did not load, or rigging outside the playing area.
+at a time: what Field left, the object list with the outliner's groups, hide and lock, the
+whole Inspector, Finish, Lights and cues, and what a visitor sees. Below are Takes,
+Export, Build sheet, Field mode, New scene and Display units, and links that open the full
+workspace (Advanced) already on Dress, Light, Rehearsal, Shoot, Blockout, Console or Scene
+JSON. A line in amber names a model that did not load, or rigging outside the playing
+area.
+
+**Finish** has the full workspace's Dress controls for the one selected object (its prompt,
+provider, price, candidates and Retry), Dress all and the scene's budget. Shift+D opens Dress
+all while the row is open. Nothing is priced until it is open, and nothing starts until Draft,
+Final or Start is pressed. **Lights and cues** has the light plot, patch and sightlines of a
+stage scene, or the daylight of architecture and interior, then what the selected bar or
+fixture does, and Rehearsal. A bar that moves takes its fixtures along, and their focus points
+stay. Beams, the sun and a seat's view are drawn only while the row is open, and a rehearsal
+stops with it. Camera shots stay in the full workspace, because Film uses the visit's [ and ].
 
 - Opening it folds the app's rail, and closing brings the rail back unless the person
   opened it meanwhile. Menu in the header does both.
 - Close, or Escape, returns the focus to what opened it. Enter on a row of the list goes
   to Width, and Escape comes back to the row.
 - When 3D is lost it opens at the object list by itself and leaves the focus alone.
-- A CAD part's draft, and the place in a visit that plays, are kept while their row is
-  closed. The panel and the guided path are not open together.
+- A CAD part's draft, a typed prompt, a daylight setting, a cue that is not saved and the place
+  in a visit that plays are kept while their row is closed, also in a phone's Scene tools and
+  when the device is turned. A prompt (for each object), a daylight setting and a cue also stay
+  over Field mode and the full workspace, until the page is left or reloaded. The panel and the
+  guided path are not open together.
 - The visit's keys, [ and ], and play or pause in Commands open Precision at What a
   visitor sees when the visit is closed, then act.
 - A size or a name that is typed and not saved goes on, with the focus, when a tablet is

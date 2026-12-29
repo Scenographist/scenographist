@@ -1,5 +1,5 @@
 // Helpers shared by the four lens panels (#15–#18).
-import { useEffect, type ReactNode } from "react";
+import { createContext, useContext, useEffect, type ReactNode } from "react";
 import type { Scene, SceneObject, SceneObjectInput, SceneOp } from "@shared/scene";
 import type { Vec2 } from "@shared/lens/geometry";
 import { footprint } from "@shared/lens/geometry";
@@ -71,29 +71,35 @@ export function slug(scene: Pick<Scene, "title">) {
   return scene.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "scene";
 }
 
+/** False around a panel that is kept, with what is typed in it, but out of sight: then it has nothing to show in the viewport. */
+export const LensShown = createContext(true);
 /** Set a viewport overlay while mounted (and whenever deps change). */
 export function useOverlay(id: string, make: Parameters<typeof viewportBridge.setOverlay>[1], deps: unknown[]) {
+  const shown = useContext(LensShown);
   useEffect(() => {
+    if (!shown) return;
     viewportBridge.setOverlay(id, make);
     return () => viewportBridge.setOverlay(id, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
+  }, [...deps, shown]);
 }
 export function useView(view: ViewOverride | null) {
-  const key = JSON.stringify(view);
+  const shown = useContext(LensShown), key = JSON.stringify(view);
   useEffect(() => {
+    if (!shown) return;
     viewportBridge.setView(view);
     return () => viewportBridge.setView(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, shown]);
 }
 export function useSun(sun: SunLight | null) {
-  const key = JSON.stringify(sun);
+  const shown = useContext(LensShown), key = JSON.stringify(sun);
   useEffect(() => {
+    if (!shown) return;
     viewportBridge.setSun(sun);
     return () => viewportBridge.setSun(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, shown]);
 }
 
 function toPlan(svg: SVGSVGElement, clientX: number, clientY: number): Vec2 | null {

@@ -123,6 +123,10 @@ export interface CapabilitiesData {
   capabilities: CapabilityRow[];
 }
 
+export interface ScheduleData {
+  tasks: { task: string; lastOkAt: string | null; lastFailedAt: string | null; late: boolean }[];
+}
+
 export interface Overview {
   contractVersion?: number;
   generatedAt: string;
@@ -137,10 +141,12 @@ export interface Overview {
     connectors?: SectionEnvelope<ConnectorsData>;
     /** Absent from servers before #132's admin wiring: shown as not reported. */
     capabilities?: SectionEnvelope<CapabilitiesData>;
+    /** Hourly jobs (#1323); absent from earlier servers. */
+    schedule?: SectionEnvelope<ScheduleData>;
   };
 }
 export type SectionKey = keyof Overview["sections"];
-export const SECTION_KEYS: SectionKey[] = ["api", "queue", "providers", "usage", "storage", "exports", "auth", "connectors", "capabilities"];
+export const SECTION_KEYS: SectionKey[] = ["api", "queue", "providers", "usage", "storage", "exports", "auth", "connectors", "capabilities", "schedule"];
 
 export interface IncidentRef {
   id: string;

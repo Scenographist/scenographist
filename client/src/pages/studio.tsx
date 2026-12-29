@@ -109,6 +109,8 @@ import { useFirstSteps } from "@/components/studio/first-steps";
 import { useStudioGuidanceCommand } from "@/components/studio/studio-guide";
 import { GuidedStudio, WorkspaceSwitch, type GuidedView } from "@/components/studio/guided-studio";
 import type { PrecisionAt } from "@/components/studio/precision-panel";
+import { FinishRow, LightsRow } from "@/components/studio/precision-tools";
+import { Drafts, DraftsContext } from "@/lib/drafts";
 import { useRailFold } from "@/components/app-sidebar";
 import { movedToSimple, readStudioWorkspace, requestedStudioWorkspace, storeStudioWorkspace, STUDIO_WORKSPACE_PARAM, type StudioWorkspace } from "@/components/studio/guided-model";
 import "@/components/lens";
@@ -372,6 +374,8 @@ export default function Studio() {
     undoRail = useRef<(commandId: string) => Promise<void>>(async () => {}),
     // Typed text and the open proposal stay when the layout changes.
     railMemory = useRef<RailMemory | null>(null),
+    // So do a prompt, a daylight setting and a cue that are not saved.
+    [drafts] = useState(() => new Drafts()),
     [railOutcome, setRailOutcome] = useState<RailOutcome | null>(null),
     [railWaiting, setRailWaiting] = useState<boolean | "answer">(false),
     [railFailed, setRailFailed] = useState<string | null>(null),
@@ -418,6 +422,7 @@ export default function Studio() {
   );
   const sceneJobs = useSceneJobs(id),
     [dressAll, setDressAll] = useState(false),
+    finishOpen = useRef(false),
     // The finished result being compared, and what each one put in from here took the place of.
     [comparing, setComparing] = useState<string | null>(null),
     [putIn, setPutIn] = useState<PutIn>({}),
@@ -582,6 +587,7 @@ export default function Studio() {
     setIsolated,
     setExplode,
     openDressAll: () => setDressAll(true),
+    finishOpen,
   });
   const layouts = (
     <>
@@ -861,16 +867,16 @@ export default function Studio() {
         : r,
     ),
   ].sort((a, b) => a.time.localeCompare(b.time));
-  const generate =
-    mode === "Dress" && selectedObject ? (
-      <DressControls
-        scene={scene}
-        object={selectedObject}
-        measured={chosenJob(selectedObject, objectJobs)?.bbox ?? null}
-        putIn={putIn}
-        onCompare={setComparing}
-      />
-    ) : undefined;
+  const dressControls = selectedObject && (
+    <DressControls
+      scene={scene}
+      object={selectedObject}
+      measured={chosenJob(selectedObject, objectJobs)?.bbox ?? null}
+      putIn={putIn}
+      onCompare={setComparing}
+    />
+  );
+  const generate = mode === "Dress" ? dressControls : undefined;
   const outlinerHeader =
     mode === "Dress" ? (
       <div className="flex items-center justify-between">
@@ -906,7 +912,6 @@ export default function Studio() {
   // column, if that is shorter); what no longer fits scrolls.
   const centre = (
     <div className="relative flex min-h-[min(100%,25rem)] flex-1 flex-col">
-      <DressAllSheet key={scene.id} scene={scene} open={dressAll} onOpenChange={setDressAll} />
       {mode === "Blockout" && !isolated ? (
         <div className="flex-1 min-h-0 flex flex-col" data-testid="blockout-area">
         <BlockoutWorkspace
@@ -1022,6 +1027,7 @@ export default function Studio() {
     </div>
   );
   return (
+    <DraftsContext.Provider value={drafts}>
     <div className={`flex flex-col flex-1 min-h-0 font-mono ${mobile && !fieldMode && !guided ? 'overflow-y-auto' : ''}`}>
       {fieldMode ? <FieldStudio key={scene.id} scene={scene} selected={selected} tool={tool} panel={fieldPanel} onPanelChange={setFieldPanel}
         onSelect={choose} onEdit={edit} onTool={setTool} onExit={() => setFieldMode(false)}
@@ -1067,6 +1073,8 @@ export default function Studio() {
             onOpenMaterials={() => { applyWorkspace("advanced", null); openMaterials(); }} onDressMode={() => { if (isolated) setSelected([isolated]); setIsolated(null); setMode("Dress"); applyWorkspace("advanced"); }} />,
           fields: (active) => <Inspector active={active} scene={scene} object={selectedObject} selection={selection} onSelect={setSelected}
             onIsolate={canIsolate ? setIsolated : undefined} onEdit={edit} disabled={query.pending} />,
+          finish: (open) => <FinishRow key={scene.id} open={open} shown={finishOpen} scene={scene} selected={selected} controls={dressControls} onDressAll={() => setDressAll(true)} onEdit={edit} disabled={query.pending} />,
+          lights: (open) => <LightsRow key={scene.id} open={open} scene={scene} selected={selected} onSelect={choose} onEdit={edit} disabled={query.pending} />,
           keepFields: selectedObject?.kind === CAD_KIND, units: displayUnits,
           siteCount: Object.keys(fieldNotes).length + (fieldMeasurement ? 1 : 0),
         }}
@@ -1310,6 +1318,7 @@ export default function Studio() {
         onSave={() => void query.resolveConflict()} onKeep={query.dismissConflict} />
       <FinishCompare key={`finish-${scene.id}`} scene={scene} job={objectJobs.find((j) => j.id === comparing)} jobs={objectJobs} putIn={putIn}
         onPutIn={(jobId, before) => setPutIn((all) => ({ ...all, [jobId]: before }))} onClose={() => setComparing(null)} assetUrl={resolveAsset} />
+      <DressAllSheet key={`dress-${scene.id}`} scene={scene} open={dressAll} onOpenChange={setDressAll} />
       {/* Keyed: a pending restore, a new link or a package belongs to one scene. */}
       <TakesPanel
         key={`takes-${scene.id}`}
@@ -1379,6 +1388,7 @@ export default function Studio() {
         </SheetContent>
       </Sheet>
     </div>
+    </DraftsContext.Provider>
   );
 }
 

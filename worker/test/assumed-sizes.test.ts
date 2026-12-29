@@ -5,7 +5,7 @@ import {
   accept, acceptAll, ASSUMED_SIZES_KEY, assumedSizes, assumedSizesSchema, countOpen, marksFromRows, openParts, type AssumedSizes,
 } from "../../shared/assumed-sizes";
 import { layoutBreakdown, modelBreakdownSchema, normalizeBreakdownRows, type Breakdown } from "../../shared/breakdown";
-import { applyOps, bytes, type Scene, type SceneOp } from "../../shared/scene";
+import { applyOps, bytes, MAX_SCENE_BYTES, MAX_SCENE_LOG_BYTES, MAX_SCENE_OBJECTS, type Scene, type SceneOp } from "../../shared/scene";
 import { sceneCreationSchema } from "../../shared/scene-creation";
 import { handleExportMessage } from "../services/export/handler";
 import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
@@ -188,21 +188,38 @@ it("puts no mark in any export package", async () => {
   }
 });
 
-it("takes the new optional fields in a draft, a confirm and a blank scene, and marks no scene yet", async () => {
+it("carries the marks of a hand-written list into the scene it makes", async () => {
   const { projectId } = await createScene(user);
-  const made = await requestAs(user, "/api/breakdowns/manual", json("POST", { projectId, brief: "Chairs", discipline: "stage", rows: [{ ...row, assumedSize: one }] }));
+  const made = await requestAs(user, "/api/breakdowns/manual", json("POST", { projectId, brief: "Chairs", discipline: "stage", rows: [{ ...row, quantity: 5, assumedSize: one }] }));
   expect(made.status).toBe(201);
   const draft = await made.json() as Breakdown;
   expect(draft.rows[0].assumedSize).toEqual(one);
-  const patched = await requestAs(user, `/api/breakdowns/${draft.id}`, json("PATCH", { rows: [{ ...row, size: { ...one, width: 2 }, assumedSize: one }] }));
+  const patched = await requestAs(user, `/api/breakdowns/${draft.id}`, json("PATCH", { rows: [{ ...row, quantity: 5, size: { ...one, width: 2 }, assumedSize: one }] }));
   expect(((await patched.json()) as Breakdown).rows[0].assumedSize).toEqual({ depth: 1, height: 1 });
   const confirmed = await requestAs(user, `/api/breakdowns/${draft.id}/confirm`, json("POST", { title: "Chairs in a hall" }));
   expect(confirmed.status).toBe(200);
-  expect((await confirmed.json() as Scene).settings).not.toHaveProperty([ASSUMED_SIZES_KEY]);
-  const body = { requestId: crypto.randomUUID(), project: { kind: "existing", id: projectId }, title: "Blank", discipline: "stage", assumedBounds: ["height"] };
-  const [first, again] = [await requestAs(user, "/api/scenes/create", json("POST", body)), await requestAs(user, "/api/scenes/create", json("POST", body))];
-  expect([first.status, again.status]).toEqual([201, 201]);
-  const blank = await first.json() as Scene;
-  expect(((await again.json()) as Scene).id).toBe(blank.id);
-  expect(blank.settings).not.toHaveProperty([ASSUMED_SIZES_KEY]);
+  const scene = await confirmed.json() as Scene;
+  expect(scene.title).toBe("Chairs in a hall");
+  // Nobody gave a room, so the one worked out from the chairs is assumed too.
+  expect(assumedSizes(scene)).toEqual({
+    version: 1, room: { assumed: scene.bounds }, parts: [{ ids: scene.objects.map((o) => o.id), assumed: { depth: 1, height: 1 } }],
+  });
+  expect(scene.objects).toHaveLength(5);
+  expect(countOpen(scene)).toBe(2);
 });
+
+it("builds the longest list, every size assumed, inside the scene and log limits", async () => {
+  const { projectId } = await createScene(user);
+  const rows = Array.from({ length: MAX_SCENE_OBJECTS }, (_, n) => ({ ...row, element: `Part ${n + 1}`, size: { ...one, width: 1 + n / 1000 }, assumedSize: { ...one, width: 1 + n / 1000 } }));
+  const draft = await (await requestAs(user, "/api/breakdowns/manual", json("POST", { projectId, brief: "Parts", discipline: "stage", rows }))).json() as Breakdown;
+  const confirmed = await requestAs(user, `/api/breakdowns/${draft.id}/confirm`, json("POST", {}));
+  expect(confirmed.status, await confirmed.clone().text()).toBe(200);
+  const scene = await confirmed.json() as Scene;
+  expect(assumedSizes(scene)!.parts).toHaveLength(MAX_SCENE_OBJECTS);
+  expect(bytes(scene)).toBeLessThan(MAX_SCENE_BYTES);
+  // The change log still holds the change that built it: nothing was cut for size.
+  const log = await env.DB.prepare("SELECT entry FROM scene_operations WHERE scene_id = ? ORDER BY revision LIMIT 1").bind(scene.id).first<{ entry: string }>();
+  expect(JSON.parse(log!.entry).ops).toHaveLength(MAX_SCENE_OBJECTS + 1);
+  expect(bytes(JSON.parse(log!.entry))).toBeLessThan(MAX_SCENE_LOG_BYTES);
+  expect((await edit(user, scene.id, [setMarks(acceptAll(scene))])).status).toBe(200);
+}, 60_000);

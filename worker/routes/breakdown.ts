@@ -15,6 +15,7 @@ import {
   breakdownSummary,
   type Breakdown,
 } from "../../shared/breakdown";
+import { ASSUMED_SIZES_KEY, marksFromRows } from "../../shared/assumed-sizes";
 import { validateScene, type Scene } from "../../shared/scene";
 import { proposalIssues } from "../../shared/breakdown-proposal";
 import { parseBody, ownedProject } from "./projects";
@@ -345,13 +346,19 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
         e instanceof Error ? e.message : "Could not place objects",
       );
     }
+    // Without a given room, its size was worked out from the parts: nobody gave it.
+    const marks = marksFromRows(
+      current.rows,
+      layout.objects.map((o) => o.id),
+      current.fixedDimensions ? {} : layout.bounds,
+    );
     const check: Scene = {
       id: "pending",
       projectId: current.projectId,
       title: "Draft",
       discipline: current.discipline,
       revision: 0,
-      settings: {},
+      settings: marks ? { [ASSUMED_SIZES_KEY]: marks } : {},
       bounds: layout.bounds,
       objects: layout.objects.map((o) => ({ ...o, provenance: "exact" })),
     };
@@ -378,9 +385,10 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
     let sceneId: string | undefined;
     try {
       const scene = await createScene(c.env, userId, current.projectId, {
-        title: current.header.period
-          ? `${current.header.period} scene`
-          : current.brief.slice(0, 80),
+        title: body.title
+          ?? (current.header.period
+            ? `${current.header.period} scene`
+            : current.brief.slice(0, 80)),
         discipline: current.discipline,
         bounds: layout.bounds,
       });
@@ -396,7 +404,11 @@ export function createBreakdownRoutes(model?: BreakdownModel) {
         scene.id,
         {
           baseRevision: 0,
-          ops: layout.objects.map((object) => ({ type: "add", object })),
+          ops: [
+            ...layout.objects.map((object) => ({ type: "add" as const, object })),
+            // With the objects, so the scene never has one without the other.
+            ...(marks ? [{ type: "set scene setting" as const, key: ASSUMED_SIZES_KEY, value: marks }] : []),
+          ],
         },
         "breakdown-confirm",
         "drawn",

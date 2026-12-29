@@ -16,10 +16,10 @@ import type { Score } from '../../shared/playback/score';
 import { score48ToLegacy, versionedScoreSchema } from '../../shared/playback/score48';
 import type { SceneObject } from '../../shared/scene';
 import { canonicalJson } from './canonical';
-import { COLOR_CONFIG, COLOR_CONFIG_DIGEST, srgbDecode } from './color';
+import { srgbDecode } from './color';
 import { modelFiles, sceneShapes, uploadMaterialId } from './scene-objects';
 import { readUpload, type Upload } from './upload-mesh';
-import { checkNumbers, fileEntry, TakeError, TAKE_ADAPTER, type MeshFile, type TextureFile, type TakeInstance, type TakeLight, type TakeManifest, type TakeMesh, type VerifiedTake, type Xyz } from './take-manifest';
+import { checkNumbers, TakeError, type MeshFile, type TextureFile, type TakeInstance, type TakeLight, type TakeManifest, type TakeMesh, type VerifiedTake, type Xyz } from './take-manifest';
 
 type Compiled = Awaited<ReturnType<typeof compileFrozenNativeTake>>['compiled'];
 export const COMPILED_BUNDLE = 'scenographist.compiled-take-bundle/0' as const;
@@ -66,7 +66,7 @@ function featureMeshes(glb: Uint8Array): Map<string, MeshFile> {
     const { primitives } = json.meshes[node.mesh], shift = node.translation ?? [0, 0, 0];
     if (primitives.length !== 1 || !node.extras.featureId) throw new Error('a part needs one surface and a feature ID');
     const { attributes, indices } = primitives[0];
-    out.set(node.extras.featureId, { units: 'metres', positions: values(attributes.POSITION).map((v, i) => v + shift[i % 3]), uvs: values(attributes.TEXCOORD_0), indices: values(indices) });
+    out.set(node.extras.featureId, { positions: values(attributes.POSITION).map((v, i) => v + shift[i % 3]), uvs: values(attributes.TEXCOORD_0), indices: values(indices) });
   }
   return out;
 }
@@ -112,7 +112,7 @@ export function readCompiledTake(bundle: CompiledBundle, expectedDigest: string)
     const targets = Array.from(new Set(cue.changes.flatMap(change => away.get(change.trackId) ?? [])));
     return targets.length ? [{ id: cue.id, reason: `it changes ${targets.join(', ')}, which this take does not hold` }] : [];
   });
-  return { ...at(null), playback: { score, at: values => { const now = at(cueState(known, values)); return { ...now, notShown: [...(now.notShown ?? []), ...missing] }; } } };
+  return { ...at(null), playback: { score, at: values => { const now = at(cueState(known, values)); return { ...now, notShown: [...now.notShown, ...missing] }; } } };
 }
 
 type FrozenScore = NonNullable<Compiled['score']>;
@@ -139,7 +139,7 @@ interface Read { files: Map<string, Uint8Array>; parts: Map<string, Map<string, 
 /** The take as saved, or as its cues have it at one moment. */
 function sceneAt(c: Compiled, digest: string, { files, parts, uploads, score }: Read, state: ReadonlyMap<string, ObjectCueState> | null): VerifiedTake {
   const now = <T extends { id: string; visible: boolean; position: Xyz; rotation: Xyz }>(o: T): T => { const s = state?.get(o.id); return s ? { ...o, visible: s.visible, position: s.position, rotation: s.rotation } : o; };
-  const meshes = new Map<string, MeshFile>([[MOUNT, { units: 'metres', positions: [], uvs: [], indices: [] }]]);
+  const meshes = new Map<string, MeshFile>([[MOUNT, { positions: [], uvs: [], indices: [] }]]);
   const textures = new Map<string, TextureFile>(), textureId = (hash: string, image: number) => `${hash}#image${image}`;
   const version = c.source.sceneRevision, notShown: { id: string; reason: string }[] = [];
   // The native parts and the other objects list the materials they use from the one palette.
@@ -209,12 +209,9 @@ function sceneAt(c: Compiled, digest: string, { files, parts, uploads, score }: 
   if (score && state) for (const cue of score.cues) if (cue.trigger.type === 'zone-entry') notShown.push({ id: cue.id, reason: 'it waits for a visitor to enter a zone, so it does not fire' });
 
   const manifest: TakeManifest = {
-    contract: TAKE_ADAPTER,
     source: { projectId: c.source.projectId, sceneId: c.source.sceneId, takeId: c.source.takeId, sceneRevision: version },
-    frame: SOURCE_FRAME, color: { configDigest: COLOR_CONFIG_DIGEST, display: COLOR_CONFIG.display, view: COLOR_CONFIG.view },
     meshes: Array.from(meshes.keys(), id => standIns.get(id) ?? { id, file: id, fidelity: 'exact' as const }), materials, instances, cameras, lights,
     ...(score ? { manualCues: score.cues.flatMap(cue => cue.trigger.type === 'manual' ? [{ id: cue.id, tick: cue.trigger.at }] : []) } : {}),
-    files: Array.from(files, ([hash, data]) => fileEntry(hash, hash === c.score?.sha256 ? 'application/json' : 'model/gltf-binary', data)),
   };
   checkNumbers(manifest, meshes);
   return { manifest, digest, files, meshes, textures, frozenTakeDigest: c.takeDigest, notShown };

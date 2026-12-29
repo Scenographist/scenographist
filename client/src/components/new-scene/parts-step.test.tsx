@@ -85,6 +85,9 @@ it("says a size is assumed, given or not recorded only as far as the draft says"
   expect(sizeSources(row("Bench", { size, ...inWords("oak bench") }), brief)).toEqual(all("Not recorded"));
   expect(sizeSources(row("Bench", { size, ...inWords("oak bench"), assumedSize: { height: 1 } }), brief))
     .toEqual({ width: "From your words", depth: "Set by you", height: "Assumed" });
+  // Also where the phrase itself holds the size.
+  expect(sizeSources(row("Bench", { size, ...inWords("oak bench 1.8 m wide"), assumedSize: { height: 1 } }), brief))
+    .toEqual({ width: "From your words", depth: "Set by you", height: "Assumed" });
   // A mark is only for the size it was made for.
   expect(sizeSources(row("Bench", { size, assumedSize: { height: 2 } }), brief)).toEqual(all("Set by you"));
   const listed = "Plinth | prop | 1 | 3ft x 1ft x 2m | birch";

@@ -1,5 +1,6 @@
 import type { Env } from '../env';
-import { NO_BRIEF_TEXT, sampleContent, type CreationOutcome, type SceneBrief, type SceneCreation, type SceneFromTake } from '../../shared/scene-creation';
+import { DEFAULT_SCENE_BOUNDS, NO_BRIEF_TEXT, sampleContent, type CreationOutcome, type SceneBrief, type SceneCreation, type SceneFromTake } from '../../shared/scene-creation';
+import { ASSUMED_SIZES_KEY, AXES, marksFromRows, type AssumedSize } from '../../shared/assumed-sizes';
 import { sceneAssetKeys, sceneSchema, SceneValidationError, validateScene, type Scene } from '../../shared/scene';
 import { defaultTakeCamera, takesSettings } from '../../shared/takes';
 import { isOwnerSceneMedia } from '../lib/scene-media-access';
@@ -19,6 +20,14 @@ const withoutBrief = (request: string) => {
   const { brief, ...rest } = JSON.parse(request) as SceneCreation;
   return { brief, rest: JSON.stringify(rest) };
 };
+/** The marks of a blank room. The request says which axes nobody gave, and is believed only
+ * where the size is the default and not the project's own: a given size is never marked. */
+function roomMarks({ bounds, assumedBounds = [] }: SceneCreation, venue: Partial<Scene['bounds']>) {
+  const room: AssumedSize = {};
+  for (const axis of AXES)
+    if (assumedBounds.includes(axis) && bounds[axis] === DEFAULT_SCENE_BOUNDS[axis] && venue[axis] !== bounds[axis]) room[axis] = bounds[axis];
+  return marksFromRows([], [], room);
+}
 const changed = () => new ApiError(409, 'Creation request changed; retry the original request or start a new scene');
 const readReceipt = (env: Env, userId: string, requestId: string) =>
   env.DB.prepare('SELECT * FROM scene_creations WHERE user_id=? AND request_id=?').bind(userId, requestId).first<Receipt>();
@@ -64,14 +73,17 @@ export async function createFreeScene(env: Env, userId: string, input: SceneCrea
   const encoded = JSON.stringify(input), asked = withoutBrief(encoded);
   let receipt = await readReceipt(env, userId, input.requestId);
   if (receipt && withoutBrief(receipt.request).rest !== asked.rest) throw changed();
-  const target = async () => { if (input.project.kind === 'existing') await ownedProject(env.DB, input.project.id, userId); };
-  await target();
+  const target = async () => input.project.kind === 'existing' ? ownedProject(env.DB, input.project.id, userId) : null;
+  const project = await target();
   // A sample is laid out before anything is written, so one that does not fit
   // the requested bounds is refused with no receipt, project or scene.
   let content: Pick<Scene, 'objects' | 'settings'> = { objects: [], settings: {} };
   if (input.sample) {
     try { content = sampleContent(input.sample, input.bounds); }
     catch (e) { throw new ApiError(422, e instanceof Error ? e.message : 'The sample could not be laid out'); }
+  } else {
+    const marks = roomMarks(input, JSON.parse(project?.spatial_constraints ?? '{}'));
+    if (marks) content.settings = { [ASSUMED_SIZES_KEY]: marks };
   }
   receipt ??= await reserve(env, userId, input.requestId, asked.rest, input.project.kind === 'existing' ? input.project.id : projectId());
   if (!receipt.completed) {
