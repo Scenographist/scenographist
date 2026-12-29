@@ -79,10 +79,10 @@ export function SceneFormFields({ form, creation, parts, images, speech, helpId,
   const {
     units, brief, projects, projectsMoved, destination, destinationId, setProjectId, destinationTouched, destinationRestored, setDestinationPicks,
     newProjectTitle, setNewProjectTitle, setNewProjectCategory, discipline, setDiscipline, setSizes, setTyped, keepSizes, given, template, setTemplate,
-    emptySize, invalidSizes, droppedSizes, busy, setError, setView, typedName, setTypedName,
+    emptySize, invalidSizes, droppedSizes, busy, setError, setView, typedName, setTypedName, kept, showings,
   } = form;
   const { sceneName, nameFor, nameNote, creationStart, canCreate, firstReplyDue, empty } = creation;
-  const project = useRef<HTMLSelectElement>(null), blank = useRef<HTMLButtonElement>(null), sample = useRef<HTMLButtonElement>(null);
+  const project = useRef<HTMLSelectElement>(null), blank = useRef<HTMLButtonElement>(null), sample = useRef<HTMLButtonElement>(null), clearing = useRef<HTMLButtonElement>(null);
   const refusal = useRefusal(form.error, busy);
   useLayoutEffect(() => { refusal.action.current = creationStart === "blank" ? blank.current : sample.current; });
   // A button that waits for the project list cannot hold focus yet, and focus the person has moved is left alone.
@@ -108,6 +108,8 @@ export function SceneFormFields({ form, creation, parts, images, speech, helpId,
   useShortcut({ id: "new-scene-try-sample", label: "New scene: open the free sample", key: "", group: "New scene", run: useCallback(() => sample.current?.focus(), []) });
   useShortcut({ id: "new-scene-change-destination", label: "New scene: change destination", key: "", group: "New scene", run: useCallback(() => project.current?.focus(), []) });
   useShortcut({ id: "new-scene-write-brief", label: "New scene: write the brief", key: "", group: "New scene", run: useCallback(() => briefField.current?.focus(), [briefField]) });
+
+  useShortcut({ id: "new-scene-clear-draft", label: "New scene: clear the draft kept on this device", key: "", group: "New scene", run: useCallback(() => clearing.current?.focus(), []), enabled: useCallback(() => !!clearing.current, []) });
 
   const chooseKind = (kind: Discipline) => { setDiscipline(kind); setNewProjectCategory(categoryFor[kind]); };
   // New fields for each template: one that keeps its value would keep showing what was typed over it.
@@ -174,7 +176,7 @@ export function SceneFormFields({ form, creation, parts, images, speech, helpId,
 
         <fieldset aria-describedby={`${id}-size`}>
           <legend>Room size, if known</legend>
-          <RoomFields key={filled} form={form} />
+          <RoomFields key={`${filled}-${showings}`} form={form} />
           <p id={`${id}-size`} className="mt-1 text-xs text-muted-foreground" data-testid="size-note">
             {sizeNote}{discipline === "stage" && " For a stage, this is the playing area that scenery must fit in; seating and lighting may sit outside it."} Units change in Settings.
           </p>
@@ -186,6 +188,15 @@ export function SceneFormFields({ form, creation, parts, images, speech, helpId,
         <div className="space-y-2">
           <BriefField form={form} speech={speech} helpId={helpId} picturesDisabled={images.uploading || images.references.length >= 6}
             onAttach={() => images.picker.current?.click()} onSketch={() => onSketch()} onReview={goOn} />
+          <p className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground" data-testid="form-kept">
+            {/* Said once when it is not kept; the time of each change is only shown. */}
+            <span role="status" className={kept.unkept && kept.status ? undefined : "sr-only"}>{kept.unkept && kept.status}</span>
+            {!kept.unkept && kept.status && <span>{kept.status}</span>}
+            {kept.clearable && <button ref={clearing} type="button" className="min-h-11 underline underline-offset-4 sm:min-h-6 touch:min-h-11" disabled={images.uploading}
+              onClick={() => { speech.dictation.stop(); kept.clear(); briefField.current?.focus({ preventScroll: true }); }}>Clear draft</button>}
+            {kept.cleared && <button type="button" className="min-h-11 underline underline-offset-4 sm:min-h-6 touch:min-h-11"
+              onClick={() => { speech.dictation.stop(); kept.undoClear(); briefField.current?.focus({ preventScroll: true }); }}>Undo clear</button>}
+          </p>
           <ReferenceImages {...images} onEdit={onSketch} />
         </div>
         {parts.unfinished && (
