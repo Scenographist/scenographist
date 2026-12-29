@@ -16,13 +16,15 @@ npx tsc -p tsconfig.native.json
 ```
 
 **Fixture results are not acceptance.** Everything here runs on the CPU
-reference renderer, against a synthetic take and local adapters.
+reference renderer. The still also runs on real compiled takes (below); the
+other recipes run against a synthetic take and local adapters.
 
 ## Ownership and adapters
 
 | Need | Owner | Status | Here |
 | --- | --- | --- | --- |
-| Immutable take manifest (A1) | S05, #374 | unpublished | `take-manifest.ts`, contract `local-adapter:a1-take-manifest/0` (read only) |
+| Compiled take | #374, #445 | published, native geometry only | `compiled-take.ts` |
+| Rooms, exhibits, textures and proxies in a take | #374, #445 | not in the compiled take yet | `take-manifest.ts`, contract `local-adapter:a1-take-manifest/0` (read only) |
 | Release gate and validated storage (A2) | S05 | unpublished | `release.ts`, a `ReleaseGate` port with `LocalReleaseGate` |
 | Claim, lease, settlement (F1, F2, F7) | S06, #376 #381 | unpublished | the agent's `MockControlPlane` |
 | Score clock and ticks (T1) | S09, #380 | merged (#397) | `timebase.ts` re-exports `shared/playback/ticks`; tracks still sampled locally (#392) |
@@ -47,6 +49,18 @@ only).
 - Every mesh, material, texture and parent reference resolves.
 
 Missing or corrupt inputs name the affected asset.
+
+**A compiled take (#445).** `encodeCompiledBundle(compiled bytes, files)` packs the file described in
+`docs/native-compiled-take.md` with the meshes it names, and `readTake` reads it. Nothing else is looked up.
+- `takeDigest` in the job is the SHA-256 of the compiled file. The output also names the frozen take it came from, as `frozenTakeDigest`.
+- Each part is its own object, `<instance>/<feature>`, with its own material. A part without one is the grey of its mesh.
+- The camera uses the lens, sensor and all three rotations. A picture whose shape is not the camera's aspect is refused.
+- A light uses its lumens, level, beam and field angles, colour and colour temperature. The candela figure is the planning estimate of `shared/lens/stage/light.ts`, not photometry.
+- Stage lights are bright. `exposure` scales the light before the display transform, and is recorded. There is no automatic exposure.
+- **`notShown` lists what the picture leaves out:** a light whose output is not known, a gobo, metal, and the score's cues.
+- Frames of a take that has a score are refused, and so is `light.direct@1` for a light with a beam.
+
+There are no shadows, reflections or bounced light, for either kind of take.
 
 **Units.** Mesh units are converted to metres once per vertex, in
 `scene.ts`. Instance transforms compose with their parents, and scale

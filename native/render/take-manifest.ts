@@ -7,12 +7,14 @@
  * transforms, geometry source and fidelity, material/texture bindings,
  * camera and light definitions, and a file list with media type, byte length
  * and SHA-256. The contract string says it is a local adapter. It is not a
- * proposal for A1; when A1 publishes, `readTake` is the only thing to swap.
+ * proposal for A1. `readTake` also reads the published compiled take (#445),
+ * through `compiled-take.ts`, and gives both in this one form.
  */
 import { createHash } from 'node:crypto';
 import { SOURCE_FRAME } from '../../shared/export/take-publication';
 import { canonicalJson } from './canonical';
 import { COLOR_CONFIG_DIGEST } from './color';
+import { COMPILED_BUNDLE, readCompiledTake, type CompiledBundle } from './compiled-take';
 
 export const TAKE_ADAPTER = 'local-adapter:a1-take-manifest/0' as const;
 const sha = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex');
@@ -47,8 +49,8 @@ export interface TakeInstance {
   /** The scene object's kind (deck, truss, screen …), for segmentation. Takes frozen before this field have none. */
   kind?: string;
 }
-export interface TakeCamera { id: string; revision: number; name: string; position_m: Xyz; target_m: Xyz; verticalFovDeg: number; near_m: number }
-export interface TakeLight { id: string; revision: number; kind: 'point'; position_m: Xyz; colorLinear: [number, number, number]; intensityCd: number }
+export interface TakeCamera { id: string; revision: number; name: string; position_m: Xyz; target_m: Xyz; verticalFovDeg: number; near_m: number; /** Which way is up in the picture; world up when absent. */ up?: Xyz; /** Width over height the lens settings are for. */ aspect?: number }
+export interface TakeLight { id: string; revision: number; kind: 'point'; position_m: Xyz; colorLinear: [number, number, number]; /** On the axis, when it has a beam. */ intensityCd: number; /** Unit direction, and full angles at half and a tenth of the peak. Without one it shines all round. */ beam?: { direction: Xyz; beamAngle: number; fieldAngle?: number } }
 /**
  * Score extension point (A1 reserves "optional score/stem references"; the
  * score itself is T1's). Only what a shot reads: keyed linear tracks on
@@ -58,7 +60,7 @@ export interface TakeTrack { id: string; target: { kind: 'instance' | 'light'; i
 export interface TakeManualCue { id: string; tick: number }
 export interface TakeManifest {
   contract: typeof TAKE_ADAPTER;
-  source: { projectId: string; sceneId: string; takeId: string; takeNumber: number; sceneRevision: number };
+  source: { projectId: string; sceneId: string; takeId: string; takeNumber?: number; sceneRevision: number };
   frame: typeof SOURCE_FRAME;
   color: { configDigest: string; display: string; view: string };
   meshes: TakeMesh[];
@@ -90,12 +92,14 @@ export const manifestDigest = (m: TakeManifest) => sha(canonicalJson(normalizeMa
 export interface TakeBundle { manifest: TakeManifest; files: Record<string, string /* base64 */> }
 export const encodeBundle = (b: TakeBundle) => Buffer.from(canonicalJson(b));
 
-export interface VerifiedTake { manifest: TakeManifest; digest: string; files: Map<string, Uint8Array>; meshes: Map<string, MeshFile>; textures: Map<string, TextureFile> }
+export interface VerifiedTake { manifest: TakeManifest; digest: string; files: Map<string, Uint8Array>; meshes: Map<string, MeshFile>; textures: Map<string, TextureFile>;
+  /** From a compiled take only: the frozen take it was derived from, and what the renderer leaves out. */
+  frozenTakeDigest?: string; hasScore?: boolean; notShown?: { id: string; reason: string }[] }
 
 const finite = (...n: unknown[]) => n.every(Number.isFinite), notNegative = (n: unknown[]) => n.every(x => Number.isFinite(x) && (x as number) >= 0);
 const point = (p: Xyz) => finite(p?.x, p?.y, p?.z);
 /** Numbers no renderer can use. They would give a blank or negative image that looks like a finished one. */
-function checkNumbers(m: TakeManifest, meshes: Map<string, MeshFile>) {
+export function checkNumbers(m: TakeManifest, meshes: Map<string, MeshFile>) {
   const need = (ok: boolean, id: string, what: string) => { if (!ok) throw new TakeError('number', `${id}: ${what}`, id); };
   for (const c of m.cameras) {
     need(point(c.position_m) && point(c.target_m) && ['x', 'y', 'z'].some(k => c.position_m[k as keyof Xyz] !== c.target_m[k as keyof Xyz]), c.id, 'the camera needs a position and a different target');
@@ -119,8 +123,9 @@ function checkNumbers(m: TakeManifest, meshes: Map<string, MeshFile>) {
  * cross-reference and every number. Missing or corrupt required inputs name the affected asset.
  */
 export function readTake(bundleBytes: Uint8Array, expectedDigest: string): VerifiedTake {
-  const bundle = JSON.parse(Buffer.from(bundleBytes).toString('utf8')) as TakeBundle;
-  const m = bundle.manifest;
+  const bundle = JSON.parse(Buffer.from(bundleBytes).toString('utf8')) as TakeBundle | CompiledBundle;
+  if ('contract' in bundle && bundle.contract === COMPILED_BUNDLE) return readCompiledTake(bundle, expectedDigest);
+  const m = (bundle as TakeBundle).manifest;
   if (m?.contract !== TAKE_ADAPTER) throw new TakeError('digest', 'Unknown take manifest contract');
   const digest = manifestDigest(m);
   if (digest !== expectedDigest) throw new TakeError('digest', `Take manifest digest ${digest.slice(0, 12)} does not match the frozen take ${expectedDigest.slice(0, 12)}`);
