@@ -360,10 +360,11 @@ pure(
     {
       path: "engine/manifest.json",
       write: (scene, extra) => {
-        const { target, variants, collision, textureSize, profile } = extra as {
+        const { target, variants, unstored, collision, textureSize, profile } = extra as {
           target: EngineTarget;
           profile?: number;
           variants?: Record<string, string[]>;
+          unstored?: string[];
           collision?: boolean;
           textureSize?: number;
         };
@@ -410,7 +411,8 @@ pure(
                 position_m: o.position,
                 size_m: o.size,
                 rotation_deg: o.rotation,
-                mesh: o.asset ? `models/${fileStem(o.id)}.glb` : null,
+                // Only a mesh the package carries: one no longer stored is drawn as a box (model#425).
+                mesh: o.asset && !unstored?.includes(o.id) ? `models/${fileStem(o.id)}.glb` : null,
                 fbx: variants?.[o.id]?.includes("fbx") ? `models/${fileStem(o.id)}.fbx` : null,
                 lods: verifiedLodKeys(lods,o).map((_, i) => lodPath(o.id, i + 1)),
                 ...(doors?.has(o.id) ? { opensWall: doors.get(o.id) } : {}),
@@ -430,6 +432,7 @@ pure(
     target: engineTarget(ctx),
     profile: writerProfile(ctx),
     variants: ctx.scene ? await variantFormats(ctx, ctx.scene) : {},
+    unstored: ctx.scene ? await unstoredMeshes(ctx, ctx.scene) : [],
     ...(packOptions(ctx.options).collision === false ? { collision: false } : {}),
     ...(packOptions(ctx.options).textureSize ? { textureSize: packOptions(ctx.options).textureSize } : {}),
   }),
@@ -462,6 +465,12 @@ async function variantFormats(ctx: ExportContext, scene: Scene) {
     if (formats.length) out[o.id] = formats;
   }
   return out;
+}
+/** Objects whose own mesh the "models" writer leaves out, by the same test it uses. */
+async function unstoredMeshes(ctx: ExportContext, scene: Scene) {
+  const carried = new Set<string>();
+  for (const o of assetObjects(scene)) if (owned(ctx, o.asset) && (await ctx.env.BUCKET.head(o.asset))) carried.add(o.id);
+  return drawnObjects(scene).filter((o) => o.asset && !carried.has(o.id)).map((o) => o.id);
 }
 const variant = (format: "fbx" | "usdz") => async (scene: Scene, ctx: ExportContext) => {
   const out: { path: string; key: string; label: string }[] = [];

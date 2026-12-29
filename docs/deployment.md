@@ -301,7 +301,7 @@ These are owner operations. Verify the target, preserve the incident/change reco
 
 Every secret, how to change it and what to do if it leaks: [outside-parties.md](outside-parties.md#secrets).
 
-`SESSION_SECRET` signs two kinds of short-lived token: the 12-hour grant a reviewer gets after unlocking a password-protected review link, and the 2-hour file addresses given to a GPU host for one job. Sign-ins are not affected; they are database sessions. Review links themselves are stored as hashes and do not depend on this secret.
+`SESSION_SECRET` signs two kinds of short-lived token: the 12-hour grant a reviewer gets after unlocking a password-protected review link, and the 2-hour file addresses given to a GPU host for one job. Sign-ins are not affected; they are database sessions. Review links themselves are stored as hashes and keep working when this secret changes.
 
 The Worker signs new tokens with `SESSION_SECRET` only. When `SESSION_SECRET_PREVIOUS` is also set, it still accepts tokens signed with that older value.
 

@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { json, registerUser, request, resetDatabase, type TestUser } from "./helpers";
+import { json, registerUser, request, requestAs, resetDatabase, type TestUser } from "./helpers";
 import { createScene, edit, getScene, primitive } from "./scene-fixtures";
 import { createApp } from "../index";
 import {
@@ -10,6 +10,7 @@ import {
   type CommandModelRequest,
   type PlanRow,
 } from "../services/sceneCommands";
+import type { RuleProposal } from "../services/ruleProposal";
 import { proposeCadPart } from "../../shared/cad-part";
 import { findTool, sceneTools } from "../../shared/scene-tools";
 import { defaultBlockoutSettings, operationSchema, type Scene, type SceneLog } from "../../shared/scene";
@@ -64,7 +65,8 @@ afterEach(() => {
 });
 
 const lower = { tool: "move", input: { id: "truss", position: { x: 0, y: 7.5, z: 0 } } };
-const propose = async (instruction = "lower the ring truss by 1.5 m", extra: Record<string, unknown> = {}) => {
+/** Rules answer first, so the model's own tests ask for something the rules do not read. */
+const propose = async (instruction = "bring the ring truss closer to the deck", extra: Record<string, unknown> = {}) => {
   const res = await call(`/api/scenes/${scene.id}/commands/propose`, json("POST", { instruction, ...extra }));
   return { status: res.status, body: (await res.json()) as { rows: PlanRow[]; discarded: number; error?: string } };
 };
@@ -117,6 +119,22 @@ describe("propose", () => {
     // The model saw the registry's tools and a compact listing.
     expect(seen!.tools.map((t) => t.name)).toEqual(sceneTools.map((t) => t.name));
     expect(seen!.scene.objects.find((o) => o.id === "truss")).toMatchObject({ name: "Ring truss", locked: false });
+  });
+
+  it("reads a simple change by rules, without asking the model, and applies and undoes it", async () => {
+    reply = new Error("the model must not be asked");
+    const { status, body } = await propose("lower the ring truss by 1.5 m");
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ reader: "rules", reason: null, message: null, examples: [], discarded: 0 });
+    expect(body.rows).toEqual([expect.objectContaining({ kind: "operation", call: lower, free: true, summary: "move Ring truss, height 9.0 m to 7.5 m, free" })]);
+    expect(seen).toBeNull();
+    const res = await apply([(body.rows[0] as { call: unknown }).call]);
+    expect(res.status).toBe(201);
+    const height = async () => (await getScene(user, scene.id)).objects.find((o) => o.id === "truss")!.position.y;
+    expect(await height()).toBe(7.5);
+    const { command } = (await res.json()) as { command: { id: string } };
+    expect((await call(`/api/commands/${command.id}/undo`, json("POST", {}))).status).toBe(200);
+    expect(await height()).toBe(9);
   });
 
   it("prices regenerate in credits and keeps move, resize, rotate, material, add and remove free", async () => {
@@ -209,6 +227,111 @@ describe("propose", () => {
       "overlap",
       "invalid-operation",
     ]);
+  });
+});
+
+describe("rules, where no model may run", () => {
+  /** The deployed app: its own default model, which is refused, and a binding that must stay unused. */
+  const ask = async (instruction: string, extra: Record<string, unknown> = {}, as = user) => {
+    const run = vi.spyOn(env.AI, "run").mockRejectedValue(new Error("no model may be called"));
+    const res = await requestAs(as, `/api/scenes/${scene.id}/commands/propose`, json("POST", { instruction, ...extra }));
+    expect(run).not.toHaveBeenCalled();
+    return { status: res.status, body: (await res.json()) as RuleProposal & { revision: number; error?: string } };
+  };
+  const NOT_READ = "I can't read that yet. I can change the width, depth, position, turn or material of an object you name.";
+  const operation = async (instruction: string, extra?: Record<string, unknown>) => {
+    const { body } = await ask(instruction, extra);
+    const [row] = body.rows as Extract<PlanRow, { kind: "operation" }>[];
+    return [row?.kind, row?.objectId, ...(row?.changes ?? []).map((c) => [c.field, c.before, c.after])];
+  };
+  const twins = async () => {
+    await edit(user, scene.id, ["one", "two"].map((id, i) => ({ type: "add" as const, object: primitive("column", id, { name: "Column", position: { x: 9, y: 1.5, z: 4 * i } }) })));
+    scene = await getScene(user, scene.id);
+  };
+
+  it("proposes a named change, or a change to the one selected object, and saves nothing", async () => {
+    expect(await operation("lower the ring truss by 1.5 m")).toEqual(["operation", "truss", ["height", 9, 7.5]]);
+    expect(await operation("widen by 20 cm", { selection: ["truss"] })).toEqual(["operation", "truss", ["width", 6, 6.2]]);
+    expect(await operation("make it 5 m deep", { selection: ["truss"] })).toEqual(["operation", "truss", ["depth", 6, 5]]);
+    expect(await getScene(user, scene.id)).toEqual(scene);
+  });
+
+  it("follows an exact name over another selection, and an object picked in the text over both", async () => {
+    expect(await operation("make the ring truss 5 m wide", { selection: ["platform-a"] })).toEqual(["operation", "truss", ["width", 6, 5]]);
+    // The rail writes a picked object as "@Name" in the text.
+    expect(await operation("make @Ring truss 5 m wide", { mentions: ["truss"], selection: ["platform-a"] })).toEqual(["operation", "truss", ["width", 6, 5]]);
+    expect(await operation("make it 5 m wide", { mentions: ["truss"], selection: ["platform-a", "gone"] })).toEqual(["operation", "truss", ["width", 6, 5]]);
+  });
+
+  it("asks one question with a fixed code and wording", async () => {
+    const { status, body } = await ask("move the ring truss 1 m left");
+    expect(status).toBe(200);
+    expect(body).toEqual({ revision: scene.revision, reader: "rules", rows: [], discarded: 0, reason: "unknown-observer", examples: [],
+      message: "Whose left or right? Say stage left, stage right, house left or house right." });
+  });
+
+  it("offers a choice between two with one name, and the answer settles it, also for the object measured from", async () => {
+    await twins();
+    for (const [words, field] of [["widen the column by 20 cm", "width"], ["put the ring truss 1 m upstage of the column, centre to centre", "z"]]) {
+      const { body } = await ask(words, { selection: ["proscenium"] });
+      expect(body).toMatchObject({ reason: null, rows: [{ kind: "choice", candidates: [{ id: "one" }, { id: "two" }] }] });
+      const [kind, id, ...changes] = await operation(words, { mentions: ["two"], selection: ["proscenium"] });
+      expect([kind, id]).toEqual(["operation", field === "width" ? "two" : "truss"]);
+      expect(changes.map((c) => c![0])).toContain(field);
+    }
+  });
+
+  it("settles a request that names two objects of one name, or says why it cannot", async () => {
+    await twins();
+    const both = "put the column 2 m upstage of the column, centre to centre", it = "put it 2 m upstage of the column, centre to centre";
+    expect((await ask(both)).body).toMatchObject({ rows: [{ kind: "choice", candidates: [{ id: "one" }, { id: "two" }] }] });
+    expect(await operation(both, { mentions: ["one"] })).toEqual(["operation", "one", ["z", 0, 2]]);
+    expect(await operation(it, { selection: ["two"] })).toEqual(["operation", "two", ["z", 4, -2]]);
+    // The answer names the column measured from. "It" is still the selection.
+    expect((await operation(it, { mentions: ["one"], selection: ["truss"] }))[1]).toBe("truss");
+    expect((await ask(it, { mentions: ["one"] })).body).toMatchObject({ reason: "unknown-object", rows: [] });
+    // A choice between two that are both picked already would come back for ever.
+    expect((await ask(both.replaceAll("the column", "@Column"), { mentions: ["one", "two"] })).body).toMatchObject({
+      reason: "same-name", rows: [], message: "Several objects share that name, so this cannot tell which one is meant. Rename one, or change it in the inspector.",
+    });
+  });
+
+  it("goes on to the next question once the object measured from is picked", async () => {
+    await twins();
+    const words = "put the ring truss 1 m upstage of the column";
+    expect((await ask(words)).body).toMatchObject({ rows: [{ kind: "choice" }] });
+    expect((await ask(words, { mentions: ["two"] })).body).toMatchObject({ reason: "unknown-measure", rows: [] });
+  });
+
+  it("says what can be asked when it cannot read the request, with examples that all work here", async () => {
+    await edit(user, scene.id, [{ type: "set locked", id: "truss", locked: true }]);
+    for (const words of ["make it feel warmer", "widen by 20 cm", "\u00e9largis la fosse", "add a bench"]) {
+      const { status, body } = await ask(words);
+      expect(status).toBe(200);
+      expect(body).toMatchObject({ reader: "rules", reason: "not-read", message: NOT_READ, rows: [] });
+      expect(body.examples).toHaveLength(3);
+      expect(body.examples.join()).not.toContain("Ring truss");
+      for (const example of body.examples) expect((await operation(example))[0], example).toBe("operation");
+    }
+  });
+
+  it("offers no example in an empty scene", async () => {
+    await edit(user, scene.id, scene.objects.map((o) => ({ type: "remove" as const, id: o.id })));
+    expect((await ask("make it feel warmer")).body).toMatchObject({ message: NOT_READ, examples: [] });
+  });
+
+  it("shows a locked object's refusal, and does not offer a CAD part a size that Apply refuses", async () => {
+    const spec = proposeCadPart("panel width 2000mm depth 10cm height 1m");
+    const made = await call(`/api/scenes/${scene.id}/cad-parts/apply`, json("POST", { operationId: "panel", baseRevision: scene.revision, spec }));
+    const { objectId } = (await made.json()) as { objectId: string };
+    expect((await ask("make it 1 m wide", { selection: [objectId] })).body).toMatchObject({ reason: "cad-part", rows: [], message: expect.stringContaining("CAD part") });
+    expect((await operation("move it 50 cm upstage", { selection: [objectId] }))[0]).toBe("operation");
+    await edit(user, scene.id, [{ type: "set locked", id: "truss", locked: true }]);
+    expect((await ask("lower the ring truss by 1.5 m")).body).toMatchObject({ reason: null, rows: [{ kind: "blocked", reason: "Ring truss is locked: move refused" }] });
+  }, 10_000);
+
+  it("keeps another person out", async () => {
+    expect((await ask("lower the ring truss by 1.5 m", { selection: ["truss"] }, other)).status).toBe(404);
   });
 });
 

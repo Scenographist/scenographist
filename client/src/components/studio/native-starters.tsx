@@ -3,11 +3,13 @@ import * as THREE from 'three';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import type { RefusedEdit } from '@/hooks/use-scene';
-import { duplicate, groupWith, linkedCopies, ungroup, withChildren, type Dimensions, type Placement } from '@/lib/native-edits';
+import { duplicate, groupWith, linkedCopies, removePiece, ungroup, withChildren, type Dimensions, type Placement } from '@/lib/native-edits';
 import { composeNativeWorld, NATIVE_COMPOSITION_KEY, type NativeComposition } from '@shared/native/composition';
 import { compileNativeRecipe, nativeRecipeSchema, type NativeRecipe } from '@shared/native/recipe';
 import { isProductionKind, type ProductionKind, type ProductionMesh } from '@shared/native/production';
 import { blockoutSettings, paletteOf, type Scene, type SceneOp } from '@shared/scene';
+import { NativeBrief } from './native-brief';
+import { NativeLayouts } from './native-layouts';
 import { NativeSharedEdit, type SharedEdit } from './native-shared-edit';
 
 type Instance = NativeComposition['instances'][number];
@@ -114,7 +116,7 @@ export function NativeStarters({ scene, disabled, onEdit, refused }: {
   const refusedNativeEdit = refused?.ops.some(op => op.type === 'set scene setting' && op.key === NATIVE_COMPOSITION_KEY);
 
   const write = (world: NativeComposition) => onEdit([{ type: 'set scene setting', key: NATIVE_COMPOSITION_KEY, value: world }]);
-  function add(kind: NativeRecipe['kind']) {
+  function add(kind: NativeRecipe['kind'], stated: Record<string, number> = {}) {
     const world = saved ?? { version: 1, id: crypto.randomUUID(), units: 'm', revision: -1, definitions: [], instances: [] };
     const id = crypto.randomUUID();
     const dimensions = kind === 'platform' ? { width: 2, height: 0.25, depth: 2 } :
@@ -122,7 +124,7 @@ export function NativeStarters({ scene, disabled, onEdit, refused }: {
     const exact = isProductionKind(kind) ? production[kind] : undefined, label = exact?.label ?? kind;
     const definition: NativeRecipe = {
       version: 1, units: 'm', id, revision: 0, kind, name: `${label[0].toUpperCase()}${label.slice(1)} ${items.length + 1}`,
-      ...(exact?.start ?? dimensions), ...(kind === 'frame' ? { openingWidth: 2, openingHeight: 1.5 } : {}),
+      ...(exact?.start ?? dimensions), ...(kind === 'frame' ? { openingWidth: 2, openingHeight: 1.5 } : {}), ...stated,
     } as NativeRecipe;
     const placed: Instance = {
       id: crypto.randomUUID(), definitionId: id, parentId: null,
@@ -144,6 +146,7 @@ export function NativeStarters({ scene, disabled, onEdit, refused }: {
         {starterKinds.map(kind => <Button key={kind} size="sm" variant="outline" disabled={disabled || structuralLock || atCapacity}
           className="capitalize" onClick={() => add(kind)}>Add {kind}</Button>)}
       </div>
+      <NativeBrief disabled={disabled || structuralLock || atCapacity} onAdd={({ kind, sizes }) => add(kind, sizes)} />
       <details className="text-sm">
         <summary className="cursor-pointer py-2">Production shapes</summary>
         <p className="mb-2 text-xs text-muted-foreground">Exact shapes made by Scenographist from your measurements. They are for planning, not fabrication or load.</p>
@@ -152,6 +155,8 @@ export function NativeStarters({ scene, disabled, onEdit, refused }: {
             onClick={() => add(kind)}>Add {production[kind].label}</Button>)}
         </div>
       </details>
+      {!items.length && <NativeLayouts scene={scene} disabled={disabled || structuralLock}
+        onAdd={(ops, rootId) => { onEdit(ops); setSelected(rootId); }} />}
       {saved && instance && <>
         <label className="grid gap-1 text-sm">Native instance
           <select ref={picker} className="rounded border bg-background p-2" value={instance.id} onChange={event => { setSelected(event.target.value); setShared(null); }}>
@@ -176,6 +181,10 @@ export function NativeStarters({ scene, disabled, onEdit, refused }: {
           onCancel={endPreview} onApply={composition => { write(composition); endPreview(); }} />}
         <NativeCopies key={`copies:${instance.id}:${saved.revision}`} saved={saved} instance={instance} name={name} disabled={off}
           onApply={(composition, id) => { setShared(null); write(composition); setSelected(id); }} />
+        <Button size="sm" variant="ghost" className="justify-self-start" disabled={off}
+          onClick={() => { picker.current?.focus(); setShared(null); write(removePiece(saved, instance.id)); }}>
+          Remove {instance.definitionId === null ? 'group' : 'this piece'}
+        </Button>
         {recipe && <NativePartEditor key={`parts:${instance.id}:${saved.revision}`} recipe={recipe} instance={instance}
           materials={paletteOf(scene)?.materials ?? []} disabled={off}
           onApply={updated => write({ ...saved, revision: saved.revision + 1,
