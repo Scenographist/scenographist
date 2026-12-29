@@ -151,8 +151,9 @@ test('what the picture leaves out is listed with it', async () => {
   assert.equal(inspectPng(png).width, 320);
   const { plan } = h2Plan('test-engine'), read = readTake(take.bundle, take.digest);
   const mine: typeof plan = { ...plan, take: { takeId: 'take', takeDigest: take.digest, sceneRevision: 7 }, camera: { id: 'cam', revision: 7 }, lighting: [{ id: 'shaped', revision: 7 }], trace: null };
-  assert.throws(() => renderFrame(read, mine, 0, 'test-engine'), /has a score/);
-  assert.equal(renderFrame({ ...read, hasScore: false }, mine, 0, 'test-engine').meta.take.takeDigest, take.digest);
+  const { meta } = renderFrame(read, mine, 0, 'test-engine');
+  assert.equal(meta.take.takeDigest, take.digest);
+  assert.deepEqual(meta.notShown!.map(n => n.id), ['steel', 'self', 'shaped', 'unknown']);
   assert.throws(() => directLight(take.bundle, { takeDigest: take.digest, points: [{ id: 'p', position_m: [0, 0, 0], normal: [0, 1, 0] }] }), /has a beam/);
 });
 
