@@ -61,6 +61,14 @@ export function ticksToFrames(tick: number, rate: FrameRate, rounding: Rounding 
   return Number(divide(BigInt(tick) * BigInt(rate.num), BigInt(rate.den) * BigInt(TICKS_PER_SECOND), rounding));
 }
 
+/** The tick at the same frame number, and the same part of a frame, at another rate. `exact` is false when it was rounded to the nearest tick. */
+export function rescaleTick(tick: number, from: FrameRate, to: FrameRate): { tick: number; exact: boolean } {
+  assertRate(from); assertRate(to);
+  if (!isTick(tick)) throw new RangeError("Tick must be a whole number in the playable range");
+  const n = BigInt(tick) * BigInt(from.num) * BigInt(to.den), d = BigInt(from.den) * BigInt(to.num);
+  return { tick: checked(divide(n, d, "nearest")), exact: n % d === BigInt(0) };
+}
+
 /** True when every frame boundary of this rate falls on a whole tick. */
 export function exactRate(rate: FrameRate): boolean {
   assertRate(rate);
