@@ -12,6 +12,8 @@
  */
 import { createHash } from 'node:crypto';
 import { SOURCE_FRAME } from '../../shared/export/take-publication';
+import type { TrackValue } from '../../shared/playback/engine';
+import type { Score } from '../../shared/playback/score';
 import { canonicalJson } from './canonical';
 import { COLOR_CONFIG_DIGEST } from './color';
 import { COMPILED_BUNDLE, readCompiledTake, type CompiledBundle } from './compiled-take';
@@ -27,6 +29,7 @@ export interface TakeMesh {
   /** exact: authored or native geometry. proxy: a stand-in, usable only in a preview the designer approved. */
   fidelity: 'exact' | 'proxy';
 }
+export type TextureWrap = 'clamp' | 'repeat' | 'mirror';
 export interface TakeMaterial {
   id: string;
   version: number;
@@ -34,7 +37,7 @@ export interface TakeMaterial {
   baseColorLinear: [number, number, number];
   /** Unlit materials emit their colour (and texture) unchanged: used for colour patches. */
   unlit?: boolean;
-  texture?: { file: string; version: number };
+  texture?: { file: string; version: number; /** Across and down, outside 0..1. Held at the edge when absent. */ wrap?: [TextureWrap, TextureWrap] };
 }
 export interface TakeInstance {
   id: string;
@@ -73,9 +76,9 @@ export interface TakeManifest {
   manualCues?: TakeManualCue[];
 }
 /** A mesh file: indexed triangles with per-vertex UVs, in the units it declares. */
-export interface MeshFile { units: 'metres' | 'millimetres'; positions: number[]; uvs: number[]; indices: number[] }
+export interface MeshFile { units: 'metres' | 'millimetres'; positions: number[]; uvs: number[]; indices: number[]; /** A material ID for each triangle, in place of the instance's: an uploaded model has its own. */ faceMaterials?: string[] }
 /** A texture file: 8-bit sRGB-encoded RGB, row-major from the top-left. */
-export interface TextureFile { width: number; height: number; rgb: number[] }
+export interface TextureFile { width: number; height: number; rgb: ArrayLike<number> }
 
 export class TakeError extends Error {
   constructor(readonly code: 'digest' | 'frame' | 'file' | 'missing' | 'reference' | 'proxy' | 'camera' | 'color' | 'number', message: string, readonly assetId?: string) { super(message); this.name = 'TakeError'; }
@@ -94,7 +97,9 @@ export const encodeBundle = (b: TakeBundle) => Buffer.from(canonicalJson(b));
 
 export interface VerifiedTake { manifest: TakeManifest; digest: string; files: Map<string, Uint8Array>; meshes: Map<string, MeshFile>; textures: Map<string, TextureFile>;
   /** From a compiled take only: the frozen take it was derived from, and what the renderer leaves out. */
-  frozenTakeDigest?: string; hasScore?: boolean; notShown?: { id: string; reason: string }[] }
+  frozenTakeDigest?: string; notShown?: { id: string; reason: string }[];
+  /** From a compiled take with a score: the score, and the whole scene as its tracks have it. */
+  playback?: { score: Score; at: (values: readonly TrackValue[]) => VerifiedTake } }
 
 const finite = (...n: unknown[]) => n.every(Number.isFinite), notNegative = (n: unknown[]) => n.every(x => Number.isFinite(x) && (x as number) >= 0);
 const point = (p: Xyz) => finite(p?.x, p?.y, p?.z);
