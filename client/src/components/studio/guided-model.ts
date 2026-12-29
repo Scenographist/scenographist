@@ -99,9 +99,12 @@ export function editable(object: SceneObject) {
   return object.kind !== "part" && object.kind !== "world";
 }
 
+/** How far an arrow key moves the selection, in metres. */
+export const ARROW_STEPS = [0.01, 0.05, 0.1] as const;
+
 /** Nudge in plan: left/right along x, back/forward along z. Shift is 1.0 m. */
-export function nudge(object: Pick<SceneObject, "position">, direction: "left" | "right" | "back" | "forward", large = false) {
-  const step = large ? 1 : 0.1;
+export function nudge(object: Pick<SceneObject, "position">, direction: "left" | "right" | "back" | "forward", large = false, small = 0.1) {
+  const step = large ? 1 : small;
   const round = (value: number) => Math.round(value * 1000) / 1000;
   const { x, y, z } = object.position;
   if (direction === "left") return { x: round(x - step), y, z };
@@ -110,7 +113,7 @@ export function nudge(object: Pick<SceneObject, "position">, direction: "left" |
   return { x, y, z: round(z + step) };
 }
 
-/** Everything that left the default view, listed once with where it went. */
+/** Everything that left a phone's default view, listed once with where it went. A wide screen has Precision for it. */
 export const deferredControls: { name: string; where: "Advanced" | "At Render" | "At Dress" }[] = [
   { name: "Second view and outliner", where: "Advanced" },
   { name: "Object groups, including empty ones", where: "Advanced" },
