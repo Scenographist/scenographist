@@ -29,6 +29,7 @@ export const EXPORTED: Record<string, Table> = {
   projects: {}, project_chats: {}, chat_messages: {}, project_versions: {}, tasks: {}, sprints: {},
   scenes: { page: LARGE }, takes: { page: LARGE }, scene_operations: { where: OF_MY_SCENES, page: LARGE }, scene_commands: {},
   breakdowns: { page: LARGE }, generation_jobs: { page: 50 },
+  generation_plans: { page: LARGE }, generation_plan_steps: {},
   build_pieces: { page: 50 }, build_parts: { where: OF_MY_PIECES }, build_dimension_checks: { where: OF_MY_PIECES, omit: ["checked_by"] },
   export_packages: { omit: ["snapshot"], page: 50 }, take_publications: { page: 50 },
   review_links: { omit: ["token_hash", "password_hash"] }, review_comments: {}, review_decisions: {}, review_viewpoints: {},
