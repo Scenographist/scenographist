@@ -1,6 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
-import { openObjects, sizePanel } from './simple-studio';
+import { openObjects, simpleStudio, sizePanel } from './simple-studio';
 import type { Scene, SceneObjectInput } from '../../shared/scene';
 import { PLAYBACK_SETTINGS_KEY, emptyScore } from '../../shared/playback/score';
 import { TICKS_PER_SECOND } from '../../shared/playback/ticks';
@@ -140,7 +140,7 @@ test('desktop: go to a bench by keyboard, edit it, come back to the list, lose 3
   await expect(captions).toContainText('Cue 1 of 2 · Arrival');
 
   // A camera the person moved, to check it survives the recovery.
-  const header = page.getByRole('region', { name: 'Guided Studio' }).locator('header');
+  const header = simpleStudio(page).locator('header');
   const revision = Number((await header.textContent())!.match(/revision (\d+)/)![1]);
   await expect(header).toContainText('1 edited this visit');
   const canvas = page.locator('[data-testid="guided-scene"] canvas');
