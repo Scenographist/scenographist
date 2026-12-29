@@ -4,7 +4,7 @@
 
 The current state of each requirement is in the [programme register](programme-register.md) and, for programs, in [acceptance-manifest.json](acceptance-manifest.json). Tests keep both in step with [qualification-levels.json](qualification-levels.json). Of 32 requirements, 0 are met, 22 need an owner decision and 28 wait for something outside this repository.
 
-**The research counts below were not recalculated.** They come from the first private import. The seven archives and the original specification can't be opened from here.
+**The research counts below were not recalculated.** They come from the first private import. The seven archives and the original specification can't be opened from here. **On 29 December** a [second import](research-reconciliation.md#second-import-29-december-2026), run outside these sessions, gave the same counts.
 
 ## 1. Implemented and verified
 
@@ -59,7 +59,7 @@ No model, runtime, machine or corpus is approved either.
 
 ## 6. Decisions for the owner
 
-1. **Give access to the specification and the seven archives**, or name someone who runs the [commands](resource-register.md) on them.
+1. **Give access to the specification and the seven archives**, or name someone who runs the [commands](resource-register.md) on them. **Done for the import on 29 December.** The specification is still missing, and so are the originals behind the 20 IDs.
 2. **Answer the 22 open rows.** The [register](programme-register.md) has a proposal for each.
 3. **Approve one model, one runtime and one machine**, separately.
 4. **Name people:** an author of sealed cases and tasks, a runner, a grader and a reviewer, and who reviews resource rights. None of them may have worked on the agents.
@@ -75,7 +75,7 @@ No model, runtime, machine or corpus is approved either.
 | Issue | Left | Can it close? |
 | --- | --- | --- |
 | #598, #601 to #604, #606 to #609, #611, #612, #614 to #618, #621 to #623, #625, #626, #629 to #632 | Real runs belong to the levels, not to these issues | Closed |
-| #613 | The import has not run on the real archives | **Only after that run**, or if the owner accepts the recorded count |
+| #613 | The import ran again on the real archives on 29 December, with the same counts | Yes, once the owner accepts that run |
 | #624 | #613 | With #613 |
 | #605 | One real failure with its repair | No |
 | #627 | #605 | With #605 |

@@ -33,6 +33,12 @@ const ready = process.platform === 'linux' && existsSync('/usr/bin/setpriv') &&
   cc('-o', 'mapper', source('mapper.c')).status === 0;
 const skip = ready ? false : 'needs Linux, setpriv and a C compiler';
 
+/** What still listens. A killed process takes a moment to go, longer on a busy machine; one that was not killed stays. */
+async function left(endpoint) {
+  for (let tries = 0; tries < 100 && listeners(endpoint).length; tries++) await sleep(50);
+  return listeners(endpoint).length;
+}
+
 async function freePort() {
   const s = createServer().listen(0, '127.0.0.1');
   await once(s, 'listening');
@@ -135,16 +141,14 @@ test('a script, a hidden child and code from elsewhere are refused', { skip }, a
   await refused(f.start(), /not running the approved program/);
   const g = await setup(t, { mode: 'f' });
   await refused(g.start({ readyMs: 1_500 }), /not the only one that listens/);
-  await sleep(50);
-  assert.equal(listeners(g.admission.runtime.endpoint).length, 0, 'the child is gone too');
+  assert.equal(await left(g.admission.runtime.endpoint), 0, 'the child is gone too');
   const extra = join(built, 'extra.so');
   copyFileSync(join(built, 'libanswer.so'), extra);
   const h = await setup(t, { mode: `d${extra}` });
   await refused(h.start(), /code from a file that is not approved: .*extra\.so/);
   const i = await setup(t, { mode: 'b' });
   await refused(i.start(), /has ended/);
-  await sleep(50);
-  assert.equal(listeners(i.admission.runtime.endpoint).length, 0, 'what it left behind is gone too');
+  assert.equal(await left(i.admission.runtime.endpoint), 0, 'what it left behind is gone too');
 });
 
 test('a program that ends before Node has heard of it is said to have ended', { skip }, async (t) => {

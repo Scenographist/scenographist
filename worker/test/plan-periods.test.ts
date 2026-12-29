@@ -9,7 +9,7 @@ import { planRules, type AccountEntitlements, type EntitlementKey, type PlanRefu
 import { giveOverride, removeOverride } from "../services/admin/plans";
 import { accountPlan } from "../services/entitlements";
 import { registerAdapter } from "../services/adapters";
-import { insertJob, insertJobs } from "../services/jobs";
+import { insertJob } from "../services/jobs";
 import { overrideProvider } from "../services/providers";
 import { adminActor, googleSessionFor, json, makeSuperAdmin, registerUser, request, requestAs, resetDatabase, setPlanValue, type TestUser } from "./helpers";
 import { createScene, edit, primitive } from "./scene-fixtures";
@@ -182,16 +182,22 @@ describe("generations in a day and in a period", () => {
     expect((await read("jobs.day")).one).toMatchObject({ limit: 2, used: 2, resetsAt: "2027-01-21T00:00:00.000Z" });
   });
 
-  it("counts every job of a run together, and none of a run that did not fit", async () => {
+  it("counts each job of a run, one request sent twice only once, and none of a run that does not fit", async () => {
     set("concept", "jobs.day", 3);
     const input = { userId: user.id, sceneId: scene, objectId: "deck", request: { kind: "object", provider: "tripo", quality: "draft", userId: user.id, sceneId: scene, objectId: "deck", prompt: "Synthetic" } as never };
-    const run = () => insertJobs(env, [{ ...input, candidateIndex: 0 }, { ...input, candidateIndex: 0 }]);
-    const all = await Promise.all([run(), run()].map(refused));
-    expect(all.filter((r) => r === null)).toHaveLength(1);
-    expect(all.find((r) => r !== null)).toMatchObject({ status: 429, reason: "plan_limit", entitlement: "jobs.day", limit: 3, used: 2 });
-    const { results } = await env.DB.prepare("SELECT candidate_index AS n FROM generation_jobs ORDER BY n").all();
-    expect(results).toEqual([{ n: 0 }, { n: 1 }]);
-    expect((await read("jobs.period")).one).toMatchObject({ used: 2 });
+    const twice = await Promise.allSettled([insertJob(env, { ...input, operation: "same" }), insertJob(env, { ...input, operation: "same" })]);
+    expect(twice.some((r) => r.status === "fulfilled")).toBe(true);
+    await insertJob(env, { ...input, operation: "same" });
+    expect((await read("jobs.period")).one).toMatchObject({ used: 1 });
+    const run = (prompt: string) => requestAs(user, `/api/scenes/${scene}/dress-all`, json("POST", { objects: ["deck", "second"].map((objectId) => ({ objectId, quality: "draft", provider: "tripo", prompt })) }));
+    expect((await edit(user, scene, [{ type: "add", object: primitive("platform", "second", { position: { x: 5, y: 0.5, z: 0 } }) }])).status).toBe(200);
+    expect((await run("Oak")).status).toBe(202);
+    expect((await read("jobs.period")).one).toMatchObject({ used: 3 });
+    const late = await run("Ash");
+    expect(late.status).toBe(429);
+    expect(((await late.json()) as { details: PlanRefusal }).details).toMatchObject({ reason: "plan_limit", entitlement: "jobs.day", limit: 3, used: 3 });
+    expect((await read("jobs.period")).one).toMatchObject({ used: 3 });
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM generation_jobs").first("n")).toBe(3);
   });
 
   it("starts again at the second the day ends, with nothing running to reset it", async () => {

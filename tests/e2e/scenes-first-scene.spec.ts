@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { fixtureOwner } from './fixture-auth';
+import { expectStart, projectName, sheet, trySample } from './new-scene';
 import { openAllScenes, openSceneOptions } from './brief-destination';
 import type { DashboardScene } from '../../shared/schema';
 
@@ -8,7 +9,6 @@ import type { DashboardScene } from '../../shared/schema';
 // Resume on the last saved scene, then New scene. Zero counters, usage and
 // filters fold into Scene options, and a failed list keeps work reachable.
 
-const sheet = (page: Page) => page.getByRole('dialog', { name: 'New scene' });
 function watchPaid(page: Page) {
   const paid: string[] = [];
   page.on('request', (r) => {
@@ -64,7 +64,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     // Enter on the focused primary opens the one sheet on Try a sample.
     await page.keyboard.press('Enter');
     await expect(sheet(page)).toBeVisible();
-    await expect(sheet(page).getByRole('radio', { name: /Try a sample/ })).toBeChecked();
+    await expectStart(page, 'sample');
     // Esc closes with no write and focus returns to Try a sample.
     await page.keyboard.press('Escape');
     await expect(sheet(page)).toHaveCount(0);
@@ -72,8 +72,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     expect(await (await context.request.get('/api/projects')).json()).toEqual([]);
 
     await sample.click();
-    await sheet(page).getByLabel('Project name', { exact: true }).fill('Synthetic harbour project');
-    await sheet(page).getByRole('button', { name: /^Create project and scene/ }).click();
+    await projectName(page).fill('Synthetic harbour project');
+    await trySample(page);
     await expect(page).toHaveURL(/\/studio\//);
     const sceneId = new URL(page.url()).pathname.split('/').pop()!;
 

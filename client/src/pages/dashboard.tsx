@@ -1,10 +1,9 @@
 // #13: scenes moving through five stages. #362: a newcomer sees Try a sample
 // first (Start blank and From brief beside it); a returning artist sees Resume
 // on the last saved scene, then New scene. Every start opens the one New scene
-// sheet (#353); the brief opens it at its Breakdown step. Filters, Needs you
+// sheet (#353); the brief opens it at its free review. Filters, Needs you
 // and usage fold into Scene options. This page creates no scene itself.
 import { markFirstRun } from "@/components/studio/first-steps-model";
-import { briefLengthRefusal, briefLongEnough } from "@shared/brief-policy";
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { Link } from "wouter";
 import { useId } from "react";
@@ -21,6 +20,7 @@ import { hasFields, normalizeFields, type BriefDraft, type BriefFields, type Dra
 import { SceneCard, takeLabel } from "@/components/dashboard/scene-card";
 import { ItemMenu } from "@/components/lists/item-menu";
 import { openNewScene, type BreakdownPrice } from "@/components/new-scene/new-scene-sheet";
+import { categoryFor } from "@/lib/project-category";
 import { SAMPLE, type CreationStart } from "@/components/new-scene/creation-panel";
 import { CreationNotice } from "@/components/new-scene/creation-notice";
 import { useFreeSceneRecovery } from "@/lib/free-scene-recovery";
@@ -57,13 +57,6 @@ const examples = [
   "Derelict freighter cargo bay, two levels joined by a ramp, crates for cover.",
   "Skyline terrace lounge: bar counter, eight lounge chairs, planters along the glass edge.",
 ];
-const categoryFor: Record<Discipline, string> = {
-  stage: "stage-design",
-  film: "film-scenography",
-  game: "set-design",
-  architecture: "architecture-concept",
-  interior: "interior-design",
-};
 const MAX_REFERENCES = 6;
 /** One line per stage for the first-run list, in sceneStages order. */
 const stageDescriptions: Record<SceneStage, string> = {
@@ -153,6 +146,10 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
     if (!to) forget();
     setBrief(to);
     setReferences(stay);
+    // An empty composer takes what was kept with the text as well: this page writes the draft from here on.
+    const there = now.current.brief ? null : readKeptBrief(user?.id);
+    if (!there) return;
+    setReferences(there.references); setDiscipline(there.discipline); setProjectId(there.projectId); setNewName(there.newName);
   }), [user?.id, empty, forget]);
   useEffect(() => onKeptBriefElsewhere(user?.id, () => {
     const there = readKeptBrief(user?.id);
@@ -181,10 +178,8 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
     newName,
     brief,
   );
-  const missing = destinationReason(destination);
-  // The one brief rule the sheet and the server also apply (#836), said before
-  // anything opens instead of after.
-  const reason = missing ?? (brief.trim() ? briefLengthRefusal(brief) : null);
+  // Any length can be reviewed: only the paid reading needs more words (#836), and the review says so.
+  const reason = destinationReason(destination);
   const existingProject = destination.state === "chosen" ? destination.projectId : undefined;
   // A project's own file stays with that project; an uploaded picture goes with the text.
   const scopedReferences = references.filter(({ ref, projectId }) => ref.kind === "asset" || !projectId || projectId === existingProject);
@@ -222,7 +217,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
       setUploading(false);
     }
   }
-  const canStart = briefLongEnough(brief) && !uploading && destinationKnown(destination);
+  const canStart = !!brief.trim() && !uploading && destinationKnown(destination);
   // One start per press: while the New scene sheet is open over the page, or
   // in the moment before it renders, a second click or ⌘↵ is ignored, so a
   // rapid double submit opens one flow.
@@ -232,9 +227,9 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
     if (destination.state !== "chosen" && destination.state !== "new") return;
     starting.current = true;
     setTimeout(() => (starting.current = false), 300);
-    // A new project is named here and created by the New scene sheet only
-    // when it first sends something (the breakdown or an empty scene), so a
-    // brief that fails its check, or a closed sheet, leaves no project.
+    // Opens the free review and sends nothing. A new project is named here and
+    // created by the New scene sheet only when it first sends something (a parts
+    // list or an empty scene), so a closed sheet leaves no project.
     openNewScene({
       ...(destination.state === "chosen"
         ? { projectId: destination.projectId }
@@ -242,6 +237,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
       brief,
       discipline,
       referenceKeys: scopedReferences.flatMap(r => r.key ? [r.key] : []),
+      referenceNames: Object.fromEntries(scopedReferences.flatMap(r => r.key ? [[r.key, r.name]] : [])),
       ...(fixedDimensions ? { fixedDimensions } : {}),
       startBreakdown: true,
     });
@@ -255,7 +251,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
   // The field, the button and this command all run start(), one guard.
   useShortcut({
     id: "dashboard-start-breakdown",
-    label: "Dashboard: start breakdown from the brief (⌘ / Ctrl+Enter in the brief)",
+    label: "Dashboard: review the brief (⌘ / Ctrl+Enter in the brief)",
     key: "",
     run: useCallback(() => void startRef.current(), []),
     enabled: useCallback(() => canStartRef.current, []),
@@ -295,7 +291,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
             <button type="button" className="underline underline-offset-4 min-h-11 sm:min-h-0" onClick={() => { cleared(); setCleared(null); briefRef.current?.focus({ preventScroll: true }); }}>Undo clear</button>
           )}
           <span className="hidden sm:inline" data-testid="brief-keys">
-            <kbd>F</kbd> to open · <kbd>⌘⏎</kbd> to start
+            <kbd>F</kbd> to open · <kbd>⌘⏎</kbd> to review
           </span>
         </span>
       </div>
@@ -388,7 +384,7 @@ function BriefBox({ projects, briefRef, open }: { projects: UseQueryResult<Proje
             aria-describedby={reason ? "brief-start-reason" : undefined}
             data-testid="button-start-breakdown"
           >
-            {destination.state === "new" ? "Create project and start" : "Start breakdown"} <kbd aria-hidden className="ml-2 text-xs">⌘⏎</kbd>
+            Review brief · free <kbd aria-hidden className="ml-2 text-xs">⌘⏎</kbd>
           </Button>
         </div>
         {reason && (
@@ -1252,7 +1248,7 @@ export default function Dashboard() {
   );
 }
 
-/** The breakdown price from the price table, shown before Start breakdown. */
+/** What having the brief read costs, from the price table. The review that opens first is free. */
 function BriefPrice({ references }: { references: number }) {
   const assistance=useAssistanceAvailability();
   const { data } = useQuery<BreakdownPrice>({ queryKey: [`/api/breakdowns/price?references=${references}`] });
@@ -1260,6 +1256,7 @@ function BriefPrice({ references }: { references: number }) {
   if (!data) return <CostLine state="estimating" />;
   return (
     <span title={data.imagesNote ?? undefined} data-testid="brief-price">
+      <span className="text-xs text-muted-foreground">Having it read, after the review</span>
       <CostLine state="known" amount={data.credits} unit={data.unit} />
     </span>
   );

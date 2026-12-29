@@ -61,6 +61,13 @@ export function keepBrief(accountId: string | null | undefined, kept: KeptBrief)
   }
 }
 
+/** Words typed in the New scene sheet, kept where there was no draft. An empty composer under the sheet shows them. */
+export function keepTypedBrief(accountId: string | null | undefined, kept: KeptBrief): boolean {
+  if (!accountId || !keepBrief(accountId, kept)) return false;
+  window.dispatchEvent(new CustomEvent(CHANGED, { detail: { accountId, change: { from: "", to: kept.brief, referenceKeys: [] } } }));
+  return true;
+}
+
 /** The references a change leaves behind: an image no scene received is not dropped with the text. */
 const left = <T extends { key: string | null }>(references: T[], change: KeptBriefChange) =>
   change.to ? references : references.filter(({ key }) => key && !change.referenceKeys.includes(key));
