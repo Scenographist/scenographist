@@ -114,6 +114,7 @@ Wall, door and window placement: 44 cases in four readers, 24 random walls with 
 | #567 | Ten markers with a +4,000 sample control | Checked | `scripts/sound/verify-av-sync.py` with FFmpeg 6.1.1: offsets of exactly 0 and 4,000 samples. Not part of CI. |
 | #567 | Venue drift record | Open | A venue. |
 | #568 | 128 as data and as colour, materials kept | Checked | `check_usd_look.py`, `usd-look` |
+| #568 | Each glTF and USD mapping described | Checked | [`material-mappings.md`](material-mappings.md), kept equal to the writers by `worker/test/material-mappings.test.ts`. Blender 5.3.1 reads the glTF values (`check_gltf_materials.py`, not part of CI). MaterialX is not written. |
 | #568 | 200 cd at 1, 2 and 4 m | Checked | `engine-portability`: 200, 50 and 12.5 lx |
 | #568 | A changed transform makes only the display proof out of date | Checked | `native/render/shot.test.ts`, Display proof: the masters, plan and manifest keep their digests and nothing is rendered again. Software only. No OCIO, no calibrated screen. |
 | #569 | Interruption, restarts, competing sources, seam | Checked | `playback-offline-rehearsal`: 20 restarts |
