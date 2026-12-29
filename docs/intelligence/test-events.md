@@ -109,12 +109,20 @@ What remains:
 A file whose reported path is outside the checkout is dropped. Its path is not
 repeated in the problem.
 
-Titles are limited to 300 characters and 20 levels, with control characters and
-lone UTF-16 surrogates refused. Direction marks, zero-width spaces and U+FEFF,
-which the evidence reader (#587) refuses, are written as visible text such as
-`\u200f`, and the assertion identity uses that text. The writer redacts recognized
-sensitive text (#587), and the markers of `scripts/ci/artifact-check.mjs`, before
-computing assertion identities or writing titles. If sensitive text
+A published title has at most 300 characters and 20 levels. One unusual title
+must not cost the evidence of a whole suite, so the writer keeps such a test
+under visible text, and the assertion identity uses that text:
+
+| Title in the source | Published as |
+|---|---|
+| empty, as `it.each([""])("%s")` gives | `(empty title)` |
+| direction marks, zero-width spaces, U+FEFF (the evidence reader, #587, refuses them) and control characters | an escape such as `\u200f` |
+| over 300 characters | the first 260, then `… (412 characters, 9f86d081884c7d65)`: the length and a digest of the whole, so two long titles stay apart |
+
+A title that is not a string, has a lone UTF-16 surrogate or is over 20,000
+characters is refused. The writer redacts recognized sensitive text (#587), and
+the markers of `scripts/ci/artifact-check.mjs`, before cutting a title, taking its
+digest, computing assertion identities or writing titles. If sensitive text
 remains in a required identity field, the writer refuses the document.
 
 The reader caps the raw report at 64 MiB and requires valid UTF-8. Reporter-only
@@ -127,7 +135,7 @@ fields, including escaped control characters in failure output, are discarded.
 | `empty-report` | no test files at all |
 | `unsafe-path` | a reported file is outside the checkout or is not a test file path |
 | `unknown-file-status`, `unknown-test-status` | a status this adapter does not know (for example, a future Vitest); the file counts as a setup failure, and the test is left out |
-| `invalid-title` | a title that is not a string, is empty, is over 300 characters, contains a control character, or a path deeper than 20 |
+| `invalid-title` | a title that is not a string, has a lone surrogate or is over 20,000 characters, or a path deeper than 20 |
 | `count-mismatch` | the report's `numTotalTests`, `numPassedTests` or `numFailedTests` disagrees with the tests it lists (truncated or edited report) |
 | `too-many` | more than 20,000 files or 200,000 tests |
 

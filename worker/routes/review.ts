@@ -48,11 +48,11 @@ import type { CameraParams } from "../../shared/lens/film/schema";
 import { currentSessionId, generateToken, hashToken } from "../auth/session";
 import { hashPassword, verifyPassword } from "../lib/password";
 import { ApiError, badRequest, forbidden, notFound, unauthorized } from "../lib/errors";
-import { noRoom, requireEntitlement, room } from "../services/entitlements";
+import { accountPlan, noRoom, room } from "../services/entitlements";
 import { rateLimit } from "../middleware/rateLimit";
 import { id as newId } from "../lib/ids";
 import { linkState, type ReviewLinkRow } from "../review/auth";
-import { signGrant } from "../review/grant";
+import { linkToken, signGrant } from "../review/grant";
 import type { Scene, SceneObject } from "../../shared/scene";
 import { sha256Hex } from "../../shared/export/take-publication";
 
@@ -455,6 +455,18 @@ review.post("/api/scenes/:id/review-links", async (c) => {
   const body = await parseBody(c, createLinkSchema);
   const hours = linkHours(body.expiresInHours);
   if (hours === "too-long") throw new ApiError(400, `A review link can work for at most ${reviewPolicy.longestHours} hours.`, { reason: "link_too_long", longestHours: reviewPolicy.longestHours });
+  // An optional Idempotency-Key names one request, as for comments below: a
+  // repeat of it answers with the link that was made instead of a second one.
+  const header = c.req.header("Idempotency-Key");
+  if (header !== undefined && !operationKey.safeParse(header).success) throw badRequest("Idempotency-Key: 8 to 100 letters, digits, - or _");
+  const token = header === undefined ? generateToken() : await linkToken(c.env.SESSION_SECRET, [userId, row.id, header, body]);
+  const tokenHash = await hashToken(token);
+  const made = () => c.env.DB.prepare("SELECT * FROM review_links WHERE token_hash = ?").bind(tokenHash).first<ReviewLinkRow>();
+  const before = header === undefined ? null : await made();
+  if (before) {
+    if (linkState(before) !== "active") throw new ApiError(409, "This link was already made and has ended. Create a new one.");
+    return c.json({ link: toLinkSummary(before), token, path: `/review/${token}` });
+  }
   let take = body.takeId
     ? await takeOf(c.env, userId, body.takeId)
     : await latestTake(c.env, userId, row.id);
@@ -465,9 +477,8 @@ review.post("/api/scenes/:id/review-links", async (c) => {
     take = await latestTake(c.env, userId, row.id);
   }
   const chosen = take!;
-  const account = await requireEntitlement(c.env, userId, "review-link.count", 1);
-  const free = room(account, "review-link.count");
-  const token = generateToken();
+  // The write itself decides whether there is room, so a repeat never meets a limit that its own first try filled.
+  const account = await accountPlan(c.env.DB, userId), free = room(account, "review-link.count");
   const linkId = newId("rvw");
   const expiresAt = hours === null ? null : new Date(Date.now() + hours * 3600_000).toISOString();
   // As for an API token: a person whose access ended while this ran makes no new link.
@@ -475,7 +486,8 @@ review.post("/api/scenes/:id/review-links", async (c) => {
     `INSERT INTO review_links (id, user_id, scene_id, take_id, take_name, scene_revision,
        token_hash, access, expires_at, password_hash, created_at)
      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${free.sql}
-       AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)`,
+       AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)
+     ON CONFLICT(token_hash) DO NOTHING`,
   )
     .bind(
       linkId,
@@ -484,7 +496,7 @@ review.post("/api/scenes/:id/review-links", async (c) => {
       chosen.id,
       chosen.name,
       chosen.scene_revision,
-      await hashToken(token),
+      tokenHash,
       body.access,
       expiresAt,
       body.password ? await hashPassword(body.password) : null,
@@ -494,12 +506,11 @@ review.post("/api/scenes/:id/review-links", async (c) => {
       userId,
     )
     .run();
-  if (!inserted.meta.changes) throw await noRoom(c.env, account, "review-link.count") ?? unauthorized();
-  const link = await c.env.DB.prepare("SELECT * FROM review_links WHERE id = ?")
-    .bind(linkId)
-    .first<ReviewLinkRow>();
+  // No new row: the same request made the link a moment ago, the plan has no room, or this person's access ended.
+  const link = inserted.meta.changes || header !== undefined ? await made() : null;
+  if (!link) throw await noRoom(c.env, account, "review-link.count") ?? unauthorized();
   // The token is shown once; only its hash is stored.
-  return c.json({ link: toLinkSummary(link!), token, path: `/review/${token}` }, 201);
+  return c.json({ link: toLinkSummary(link), token, path: `/review/${token}` }, 201);
 });
 
 review.get("/api/scenes/:id/review-links", async (c) => {

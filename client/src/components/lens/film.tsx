@@ -1,7 +1,7 @@
 import { cameraPiece, ledWallPiece } from "@shared/equipment/place";
 import { formatLength } from "@/lib/units";
 // Film lens (#15): Shoot mode with cameras, a shot list and an LED wall check.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -30,7 +30,8 @@ import { registerShortcut } from "@/lib/shortcuts";
 import type { InspectorSectionProps, PanelProps } from "@/components/studio/mode-panels";
 import { viewportBridge } from "@/components/studio/viewport-bridge";
 import { PathPreview, type OrbitDraft } from "./film-path";
-import { ShotReview } from "./film-review";
+import { onDemand } from "@/components/on-demand";
+import type { ShotReview as ShotReviewPart } from "./film-review";
 import {
   Footprints,
   NumberField,
@@ -47,6 +48,11 @@ import {
   useOverlay,
   useView,
 } from "./common";
+
+const ShotReview = onDemand<ComponentProps<typeof ShotReviewPart>>({
+  part: "The shot review", load: async () => (await import("./film-review")).ShotReview,
+  dialog: { open: (props) => props.open, close: (props) => props.onOpenChange(false) },
+});
 
 export { cameraView };
 export const cameraOp = (scene: Scene): SceneOp => ({ type: "add", object: cameraPiece(scene, newId("camera")) });
